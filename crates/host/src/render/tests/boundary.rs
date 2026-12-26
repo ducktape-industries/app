@@ -14,6 +14,8 @@ fn line(key: &str, text: &str) -> wire::Node {
         code_line: None,
         language: None,
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     }
 }
 

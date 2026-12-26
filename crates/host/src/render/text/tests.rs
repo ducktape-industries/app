@@ -32,6 +32,8 @@ fn fills(text: &str, marked: &str, width: f32) -> Vec<Bounds<ScaledPixels>> {
             mark: wire::Mark::Code,
         }]
         .into(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     };
     let window = cx
         .open_window(size(px(width), px(200.)), |_, cx| {

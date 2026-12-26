@@ -34,7 +34,7 @@ impl Told {
     }
 
     /// Each node's role and words, in the order they are read, those with no words left out.
-    fn read_aloud(&self) -> Vec<String> {
+    pub(super) fn read_aloud(&self) -> Vec<String> {
         let is_a_child = |id: &String| {
             let mut children = self
                 .nodes

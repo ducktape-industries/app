@@ -789,6 +789,38 @@ fn words_that_are_cut_short_take_the_room_there_is_once_they_grow(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn what_a_text_draws_among_its_words_is_as_wide_as_what_it_says_now(cx: &mut TestAppContext) {
+    let name = Rc::new(Cell::new("Ada"));
+    let above = Rc::new(Cell::new(10.));
+    let says = name.clone();
+    let row = piece(cx, move |_, _| {
+        let named = div().bg(red()).child(says.get()).into_any_element();
+        div().child(StyledText::new("Thanks @ada for this").with_elements([(7..11, named)]))
+    });
+    let (held, height) = (row.clone(), above.clone());
+    let root = piece(cx, move |_, _| {
+        column()
+            .size_full()
+            .child(boxed(5., height.get()))
+            .child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    for says in ["Ada Lovelace", "Al"] {
+        name.set(says);
+        let around = renders([&root], &native);
+        change(&row, &mut native);
+        assert_eq!(renders([&root], &native), around, "{says} is drawn alone");
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+    for says in ["Grace Hopper", "Bo"] {
+        name.set(says);
+        above.set(above.get() + 5.);
+        change(&root, &mut native);
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
+#[gpui_kit::test]
 fn a_window_that_changes_scale_lays_out_anew_what_its_views_had_kept(cx: &mut TestAppContext) {
     let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));
     let held = row.clone();

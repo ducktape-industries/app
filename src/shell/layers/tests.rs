@@ -534,6 +534,8 @@ pub(in crate::shell) fn line(text: &str) -> wire::Node {
         code_line: None,
         language: None,
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     }
 }
 

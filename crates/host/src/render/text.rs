@@ -346,6 +346,22 @@ impl ViewTree {
         .into_any_element()
     }
 
+    fn drawn_over_words(
+        &mut self,
+        children: &[wire::Node],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let unselected = std::mem::replace(&mut self.unselected, true);
+        let unseen = std::mem::replace(&mut self.unseen, true);
+        let drawn = (children.iter())
+            .map(|child| self.node(child, window, cx))
+            .collect();
+        self.unselected = unselected;
+        self.unseen = unseen;
+        drawn
+    }
+
     pub(super) fn rich_text(
         &mut self,
         node: &wire::Node,
@@ -365,6 +381,8 @@ impl ViewTree {
             marks,
             language,
             code_line,
+            drawn_ranges,
+            children,
         } = node
         else {
             unreachable!()
@@ -374,6 +392,7 @@ impl ViewTree {
             self.render_index += 1;
             host_id(format!("rich-{index}"))
         });
+        let drawn = self.drawn_over_words(children, window, cx);
         let shared: SharedString = text.clone().into();
         let code_ranges: Vec<std::ops::Range<usize>> = marks
             .iter()
@@ -417,7 +436,9 @@ impl ViewTree {
             )
             .collect();
         families.sort_by_key(|(range, _)| range.start);
-        styled = styled.with_font_family_overrides(families);
+        styled = styled
+            .with_font_family_overrides(families)
+            .with_elements(drawn_ranges.iter().cloned().zip(drawn));
         let layout = styled.layout().clone();
         let rich_id: ElementId = "rich-text".into();
         let mut interactive = InteractiveText::new(rich_id, styled);

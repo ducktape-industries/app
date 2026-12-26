@@ -138,6 +138,8 @@ fn a_rich_text_without_links_is_no_tab_stop(cx: &mut gpui_kit::TestAppContext) {
         code_line: None,
         language: None,
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     };
     let (tree, mut native) = open(cx, plain);
     assert_eq!(press(&tree, &mut native, "tab"), None);

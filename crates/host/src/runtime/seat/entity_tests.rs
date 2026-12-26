@@ -234,6 +234,8 @@ fn an_idle_view_renders_no_more_than_it_ticks(cx: &mut TestAppContext) {
         code_line: None,
         language: None,
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     };
     let card = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("card".into())),

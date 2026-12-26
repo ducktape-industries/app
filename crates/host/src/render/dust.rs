@@ -101,6 +101,7 @@ fn letters(inks: &[Ink]) -> Vec<Letter> {
             let drawn: Vec<Letter> = text
                 .char_indices()
                 .filter(|(_, letter)| !letter.is_whitespace())
+                .filter(|(at, _)| layout.inline_element_at(*at).is_none())
                 .filter_map(|(at, letter)| {
                     let from = layout.position_for_index(at)?;
                     let to = layout.position_for_index(at + letter.len_utf8());
@@ -346,6 +347,9 @@ impl ViewTree {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::prelude::*;
+    use gpui_kit::{StyledText, TestAppContext, div};
+
     use super::*;
 
     #[test]
@@ -374,6 +378,20 @@ mod tests {
             size: size(px(100.), px(20.)),
         };
         assert!(Cloud::over(bounds, &[], &[]).dots.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn words_an_element_is_drawn_over_leave_no_dots(cx: &mut TestAppContext) {
+        let text = StyledText::new("to @ada now");
+        let layout = text.layout().clone();
+        let cx = cx.add_empty_window();
+        cx.draw(point(px(0.), px(0.)), size(px(500.), px(100.)), |_, _| {
+            let drawn = div().w(px(40.)).h(px(10.)).into_any_element();
+            div().child(text.with_elements([(3..7, drawn)]))
+        });
+        let colour = Rc::new(Cell::new(Some(gpui_kit::black())));
+        let letters = letters(&[Ink::Words { layout, colour }]);
+        assert_eq!(letters.len(), "tonow".len());
     }
 
     #[test]

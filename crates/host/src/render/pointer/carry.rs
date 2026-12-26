@@ -364,7 +364,8 @@ fn words_of(node: &wire::Node) -> Option<String> {
             words.extend((!words.is_empty()).then_some(' '));
             words.extend(said.chars().take(WORDS));
         }
-        for child in node.children() {
+        let is_said = matches!(node, wire::Node::RichText { .. });
+        for child in node.children().iter().filter(|_| !is_said) {
             if words.len() < WORDS {
                 gather(child, words);
             }

@@ -267,6 +267,8 @@ fn rich() -> wire::Node {
         code_line: None,
         language: None,
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     }
 }
 
@@ -324,6 +326,7 @@ mod code;
 mod consumed_keys;
 mod detents;
 mod dialog_focus;
+mod drawn_ranges;
 mod element_cost;
 mod embedded;
 #[cfg(target_os = "linux")]

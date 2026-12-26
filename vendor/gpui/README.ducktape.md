@@ -456,6 +456,22 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/text.rs`.
   Tests: `crates/host/src/render/tests/primitives.rs`:
   `truncated_text_draws_its_line_breaks_on_one_line`.
+- **An element stands in a text in place of some of its words.** The published crate draws a text as
+  glyphs alone, so a face in a sentence means a row of small texts, which wraps, selects and copies as
+  many. `StyledText::with_elements` puts an element on the line at a range of the text: it takes its own
+  width there (`InlineRoom`, which `LineLayout::with_rooms` holds open once the words are shaped), wraps
+  whole and leaves the line its height, and the text keeps its words and their indices, any place on the
+  element being the start of its range. `TextLayout::inline_element_at` says which words those are. A
+  text cut short draws its words. Such an element is laid out by itself while the view around the text is
+  asked for its layout, so where the view takes over the nodes it kept, those in the element answer for
+  its new words first (`ask_adopted_in`).
+  Files: `src/elements/text.rs`, `src/text_system.rs`, `src/text_system/line.rs`,
+  `src/text_system/line_layout.rs`.
+  Tests: `an_element_stands_on_its_line_in_the_room_it_asks_and_the_words_keep_their_indices`,
+  `an_element_goes_to_the_next_row_whole_and_is_no_wider_than_it`,
+  `an_element_follows_its_lines_alignment_and_a_text_cut_short_draws_its_words`;
+  `crates/host/src/render/tests/drawn_ranges.rs`; `crates/host/src/render/tests/gpui_reuse.rs`:
+  `what_a_text_draws_among_its_words_is_as_wide_as_what_it_says_now`.
 - **A picture can ask how large a texture may be.** `Window::max_image_side` gives the sprite atlas's
   tile limit (`PlatformAtlas::max_tile_side`), so a picture clipped by a viewport asks for its actual
   display resolution and never for more than the device's texture holds.

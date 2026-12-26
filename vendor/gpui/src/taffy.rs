@@ -536,6 +536,7 @@ impl TaffyLayoutEngine {
         {
             self.taffy.remove_child(parent, id.0).expect(EXPECT_MESSAGE);
         }
+        self.ask_adopted_in(id.0, window, cx);
 
         if !self.computed_layouts.insert(id) {
             let stack = &mut self.layout_bounds_scratch_space;

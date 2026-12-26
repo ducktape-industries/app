@@ -148,6 +148,8 @@ struct Adoption {
     same: bool,
     /// The measured nodes whose size does not stand by their key.
     measured: Vec<NodeId>,
+    /// Whether one of them was laid out before the adoption ended, and answered otherwise.
+    answered_otherwise: bool,
 }
 
 /// Where a frame laid the root of a kept layout, kept past what the root lay in.
@@ -438,6 +440,7 @@ impl TaffyLayoutEngine {
             next: 0,
             same: true,
             measured: Vec::new(),
+            answered_otherwise: false,
         };
         self.begin(owner, Some(adoption))
     }
@@ -505,6 +508,7 @@ impl TaffyLayoutEngine {
             }
         }
         nodes.extend(made);
+        self.kept.unsettled |= adoption.answered_otherwise;
         for node in adoption.measured {
             if !self.answers_as_before(node_key(node), window, cx) {
                 self.kept.unsettled = true;
@@ -638,6 +642,7 @@ impl TaffyLayoutEngine {
             .expect("an adoption ends where it began");
         self.kept.owner = began.owner;
         let stands = adoption.same
+            && !adoption.answered_otherwise
             && adoption.kept.root == root
             && (adoption.measured.iter())
                 .all(|node| self.answers_as_before(node_key(*node), window, cx));
@@ -647,6 +652,32 @@ impl TaffyLayoutEngine {
             }
         }
         stands
+    }
+
+    /// Asks the measured nodes that lie in `root` for their sizes before it is laid out by itself. An
+    /// element that a text draws among its words is, as the view around it is asked for its layout:
+    /// amid the adoption, when the engine still holds what the elements before these answered.
+    #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
+    pub(super) fn ask_adopted_in(&mut self, root: NodeId, window: &mut Window, cx: &mut App) {
+        let Some(adoption) = &mut self.kept.adoption else {
+            return;
+        };
+        let taffy = &self.taffy;
+        let (within, others) = mem::take(&mut adoption.measured)
+            .into_iter()
+            .partition::<Vec<_>, _>(|node| {
+                std::iter::successors(Some(*node), |node| taffy.parent(*node))
+                    .any(|node| node == root)
+            });
+        adoption.measured = others;
+        for node in within {
+            if !self.answers_as_before(node_key(node), window, cx) {
+                self.ask_anew(node);
+                if let Some(adoption) = &mut self.kept.adoption {
+                    adoption.answered_otherwise = true;
+                }
+            }
+        }
     }
 
     fn ask_anew(&mut self, node: NodeId) {

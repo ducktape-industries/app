@@ -773,6 +773,8 @@ fn a_press_on_a_link_leaves_its_row_alone(cx: &mut gpui_kit::TestAppContext) {
         code_line: None,
         language: None,
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     };
     leaves_the_row_alone(Pane::of(a_row(Some(1), vec![link]), cx), cx);
 }

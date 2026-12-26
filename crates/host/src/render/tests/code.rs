@@ -47,6 +47,8 @@ fn code(text: &str, language: Option<&str>, code_line: Option<wire::CodeLine>) -
         code_line,
         language: language.map(Into::into),
         marks: Default::default(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     }
 }
 

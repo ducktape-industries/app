@@ -217,6 +217,8 @@ mod tests {
             }]),
             language: None,
             code_line: None,
+            drawn_ranges: Default::default(),
+            children: Vec::new(),
         }
     }
 

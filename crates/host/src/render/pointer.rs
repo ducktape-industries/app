@@ -802,13 +802,17 @@ fn caret(text: &str, layout: &TextLayout, at: Point<Pixels>) -> usize {
     let (height, right) = (layout.line_height(), layout.bounds().right());
     let mut row_end = None;
     for (offset, glyph) in text.char_indices() {
-        let Some(start) = layout.position_for_index(offset) else {
+        let held = layout.inline_element_at(offset);
+        if held.as_ref().is_some_and(|held| held.start < offset) {
+            continue;
+        }
+        let Some(start) = layout.letter_position(offset) else {
             continue;
         };
         if at.y < start.y || at.y >= start.y + height {
             continue;
         }
-        let next = offset + glyph.len_utf8();
+        let next = held.map_or(offset + glyph.len_utf8(), |held| held.end);
         let end = layout
             .position_for_index(next)
             .filter(|end| end.y == start.y)
@@ -829,7 +833,7 @@ fn around(rows: &Rows, on: &Spot, clicks: usize) -> Option<(Spot, Spot)> {
     let row = rows.iter().find(|row| row.borrow().id == on.id)?;
     let row = row.borrow();
     let range = match clicks {
-        2 => word_at(&row.text, on.index),
+        2 => word_at(&row.text, &row.layout, on.index),
         _ => line_at(&row.text, on.index),
     };
     (!range.is_empty()).then_some((
@@ -844,17 +848,23 @@ fn around(rows: &Rows, on: &Spot, clicks: usize) -> Option<(Spot, Spot)> {
     ))
 }
 
-fn word_at(text: &str, index: usize) -> Range<usize> {
-    let word = |glyph: char| glyph.is_alphanumeric() || glyph == '_';
+fn word_at(text: &str, layout: &TextLayout, index: usize) -> Range<usize> {
+    let before = || layout.inline_element_at(index.checked_sub(1)?);
+    if let Some(drawn_as_one) = layout.inline_element_at(index).or_else(before) {
+        return drawn_as_one;
+    }
+    let word = |at: usize, glyph: char| {
+        (glyph.is_alphanumeric() || glyph == '_') && layout.inline_element_at(at).is_none()
+    };
     let start = text[..index]
         .char_indices()
         .rev()
-        .take_while(|(_, glyph)| word(*glyph))
+        .take_while(|(at, glyph)| word(*at, *glyph))
         .last()
         .map_or(index, |(at, _)| at);
     let end = text[index..]
         .char_indices()
-        .take_while(|(_, glyph)| word(*glyph))
+        .take_while(|(at, glyph)| word(index + at, *glyph))
         .last()
         .map_or(index, |(at, glyph)| index + at + glyph.len_utf8());
     match (start == end, text[index..].chars().next()) {

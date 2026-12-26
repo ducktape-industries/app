@@ -11,6 +11,7 @@ use std::{
     cell::RefCell,
     cmp,
     hash::{Hash, Hasher},
+    mem,
     ops::Range,
     sync::{
         Arc,
@@ -35,6 +36,13 @@ pub struct LineLayout {
     pub runs: Vec<ShapedRun>,
     /// The length of the line in utf-8 bytes
     pub len: usize,
+}
+
+/// Room held open on a line for something drawn there in place of the words at `range`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct InlineRoom {
+    pub(crate) range: Range<usize>,
+    pub(crate) width: Pixels,
 }
 
 /// A run of text that has been shaped .
@@ -250,6 +258,59 @@ pub struct ShapedGlyph {
 }
 
 impl LineLayout {
+    /// This line with one glyph that paints nothing, as wide as its room, in place of the glyphs of each
+    /// of `rooms`. The words keep their indices: anywhere on a room is the start of its range, and the
+    /// line breaks beside a room and never in it.
+    fn with_rooms(&self, rooms: &[InlineRoom]) -> Self {
+        let shaped = self.runs.iter().flat_map(|run| run.glyphs.iter());
+        let mut next_xs = shaped
+            .skip(1)
+            .map(|glyph| glyph.position.x)
+            .chain([self.width]);
+        let mut is_open = vec![false; rooms.len()];
+        let mut shift = px(0.);
+        let runs = self
+            .runs
+            .iter()
+            .map(|run| {
+                let mut glyphs = ShapedGlyphs::with_capacity(run.glyphs.len());
+                for glyph in &run.glyphs {
+                    let next_x = next_xs.next().unwrap_or(self.width);
+                    let mut glyph = glyph.clone();
+                    let shaped_x = glyph.position.x;
+                    glyph.position.x += shift;
+                    let room_ix = rooms.partition_point(|room| room.range.end <= glyph.index);
+                    let room = rooms
+                        .get(room_ix)
+                        .filter(|room| room.range.contains(&glyph.index));
+                    let Some(room) = room else {
+                        glyphs.push(glyph);
+                        continue;
+                    };
+                    shift -= next_x - shaped_x;
+                    if !mem::replace(&mut is_open[room_ix], true) {
+                        shift += room.width;
+                        glyphs.push(ShapedGlyph {
+                            id: GlyphId::BLANK,
+                            index: room.range.start,
+                            is_emoji: false,
+                            ..glyph
+                        });
+                    }
+                }
+                ShapedRun {
+                    font_id: run.font_id,
+                    glyphs,
+                }
+            })
+            .collect();
+        Self {
+            width: self.width + shift,
+            runs,
+            ..*self
+        }
+    }
+
     /// The index for the character at the given x coordinate
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
         if x >= self.width {
@@ -914,6 +975,30 @@ impl LineLayoutCache {
 
             layout
         }
+    }
+
+    /// As [`Self::layout_wrapped_line`], with each of `rooms` held open in the line. The words' own
+    /// shaping is kept from frame to frame, and what is made of it for the rooms by whoever asks.
+    pub(crate) fn layout_wrapped_line_around(
+        &self,
+        text: &SharedString,
+        font_size: Pixels,
+        runs: &[FontRun],
+        rooms: &[InlineRoom],
+        wrap_width: Option<Pixels>,
+        max_lines: Option<usize>,
+    ) -> Arc<WrappedLineLayout> {
+        let shaped = self.layout_line(text, font_size, runs, None);
+        let unwrapped_layout = Arc::new(shaped.with_rooms(rooms));
+        let scratch = &mut self.wrap_scratch.borrow_mut();
+        let wrap_boundaries = wrap_width
+            .map(|width| unwrapped_layout.compute_wrap_boundaries(text, width, max_lines, scratch))
+            .unwrap_or_default();
+        Arc::new(WrappedLineLayout {
+            unwrapped_layout,
+            wrap_boundaries,
+            wrap_width,
+        })
     }
 
     pub fn layout_line<Text>(

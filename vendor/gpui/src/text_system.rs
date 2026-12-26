@@ -833,6 +833,19 @@ impl WindowTextSystem {
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        self.shape_text_around(text, font_size, runs, &[], wrap_width, line_clamp)
+    }
+
+    /// As [`Self::shape_text`], with each of `rooms` held open on its line in place of its words.
+    pub(crate) fn shape_text_around(
+        &self,
+        text: SharedString,
+        font_size: Pixels,
+        runs: &[TextRun],
+        rooms: &[InlineRoom],
+        wrap_width: Option<Pixels>,
+        line_clamp: Option<usize>,
+    ) -> Result<SmallVec<[WrappedLine; 1]>> {
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
 
@@ -893,13 +906,23 @@ impl WindowTextSystem {
                 run_start += run_len_within_line;
             }
 
-            let layout = self.line_layout_cache.layout_wrapped_line(
-                &line_text,
-                font_size,
-                &font_runs,
-                wrap_width,
-                max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
-            );
+            let max_lines = max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines));
+            let rooms: SmallVec<[InlineRoom; 4]> = rooms
+                .iter()
+                .filter(|room| line_start <= room.range.start && room.range.end <= line_end)
+                .map(|room| InlineRoom {
+                    range: room.range.start - line_start..room.range.end - line_start,
+                    width: room.width,
+                })
+                .collect();
+            let layout = if rooms.is_empty() {
+                self.line_layout_cache
+                    .layout_wrapped_line(&line_text, font_size, &font_runs, wrap_width, max_lines)
+            } else {
+                self.line_layout_cache.layout_wrapped_line_around(
+                    &line_text, font_size, &font_runs, &rooms, wrap_width, max_lines,
+                )
+            };
             wrapped_lines += layout.wrap_boundaries.len();
 
             lines.push(WrappedLine {
@@ -1219,6 +1242,11 @@ impl TextRun {
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 #[repr(C)]
 pub struct GlyphId(pub u32);
+
+impl GlyphId {
+    /// What stands on a line for an [`InlineRoom`]: it takes its place and paints nothing.
+    pub(crate) const BLANK: Self = Self(u32::MAX);
+}
 
 /// Parameters for rendering a glyph, used as cache keys for raster bounds.
 ///

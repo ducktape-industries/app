@@ -1,6 +1,6 @@
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+    App, Bounds, DevicePixels, GlyphId, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams,
+    Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
@@ -486,6 +486,43 @@ impl WrappedLine {
         Ok(())
     }
 
+    /// Where the glyph at the byte `index` is painted, from the line's origin, with `align` in
+    /// `align_width`. One that begins a row is at that row's start, where
+    /// [`WrappedLineLayout::position_for_index`] answers the end of the row before.
+    pub(crate) fn painted_position(
+        &self,
+        index: usize,
+        line_height: Pixels,
+        align: TextAlign,
+        align_width: Pixels,
+    ) -> Option<Point<Pixels>> {
+        let layout = &self.layout.unwrapped_layout;
+        let mut wraps = self.layout.wrap_boundaries.iter().peekable();
+        let mut row_origin = Point::default();
+        for (run_ix, run) in layout.runs.iter().enumerate() {
+            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                if wraps
+                    .next_if(|wrap| **wrap == WrapBoundary { run_ix, glyph_ix })
+                    .is_some()
+                {
+                    row_origin = point(glyph.position.x, row_origin.y + line_height);
+                }
+                if glyph.index == index {
+                    let left = aligned_origin_x(
+                        Point::default(),
+                        align_width,
+                        row_origin.x,
+                        &align,
+                        layout,
+                        wraps.peek(),
+                    );
+                    return Some(point(left + glyph.position.x - row_origin.x, row_origin.y));
+                }
+            }
+        }
+        None
+    }
+
     /// Paint the background of line of text to the window.
     pub fn paint_background(
         &self,
@@ -717,6 +754,10 @@ fn paint_line(
                         glyph_origin.x - strikethrough_origin.x,
                         &strikethrough_style,
                     );
+                }
+
+                if glyph.id == GlyphId::BLANK {
+                    continue;
                 }
 
                 let max_glyph_bounds = Bounds {

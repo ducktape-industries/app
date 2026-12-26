@@ -743,6 +743,8 @@ fn the_ground_under_code_covers_each_row_it_is_drawn_on(cx: &mut gpui_kit::TestA
             mark: wire::Mark::Code,
         }]
         .into(),
+        drawn_ranges: Default::default(),
+        children: Vec::new(),
     };
     let column = div().w(px(120.)).style().clone();
     let column = container_with_style("column", column, [said]);

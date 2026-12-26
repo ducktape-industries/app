@@ -52,6 +52,7 @@ class Origin:
     def checkout(self, depth=1):
         work = self.root / f"work-{depth}"
         git(self.root, "init", "-q", str(work))
+        git(work, "config", "maintenance.auto", "false")
         git(work, "remote", "add", "origin", self.repo.as_uri())
         head = git(self.repo, "rev-parse", "HEAD")
         git(work, "fetch", "-q", f"--depth={depth}", "origin", head)

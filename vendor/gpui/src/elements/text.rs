@@ -1,9 +1,10 @@
 use crate::{
-    ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
-    TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    ActiveTooltip, AnyElement, AnyView, App, AvailableSpace, Bounds, DispatchPhase, Element,
+    ElementId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    SharedString, Size, TextAlign, TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom,
+    WhiteSpace, Window, WrappedLine, WrappedLineLayout, point, px, register_tooltip_mouse_handlers,
+    set_tooltip_on_window, size, text_system::InlineRoom,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -271,7 +272,8 @@ impl Element for &'static str {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(SharedString::new_static(self), None, window, cx);
+        let text = SharedString::new_static(self);
+        let layout_id = state.layout(text, None, Vec::new(), window, cx);
         (layout_id, state)
     }
 
@@ -341,7 +343,7 @@ impl Element for SharedString {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(self.clone(), None, window, cx);
+        let layout_id = state.layout(self.clone(), None, Vec::new(), window, cx);
         (layout_id, state)
     }
 
@@ -382,6 +384,15 @@ pub struct StyledText {
     delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
     delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
     layout: TextLayout,
+    inline_elements: Vec<InlineElement>,
+}
+
+/// What stands on a line of a [`StyledText`] in place of the words at `range`.
+struct InlineElement {
+    range: Range<usize>,
+    element: AnyElement,
+    size: Size<Pixels>,
+    is_placed: bool,
 }
 
 impl StyledText {
@@ -393,6 +404,63 @@ impl StyledText {
             delayed_highlights: None,
             delayed_font_family_overrides: None,
             layout: TextLayout::default(),
+            inline_elements: Vec::new(),
+        }
+    }
+
+    /// Draws each element on its line in place of the words at its range, which are one line's; the
+    /// ranges are in order and none is over another. An element takes its own width, no more than the
+    /// line's, wraps whole and stands in the middle of its line, whose height stays the text's. The text
+    /// keeps its words: an index on the element is the start of its range. A text cut short
+    /// ([`TextOverflow`]) draws the words, since where it is cut is reckoned from theirs.
+    pub fn with_elements(
+        mut self,
+        elements: impl IntoIterator<Item = (Range<usize>, AnyElement)>,
+    ) -> Self {
+        self.inline_elements = elements
+            .into_iter()
+            .map(|(range, element)| InlineElement {
+                range,
+                element,
+                size: Size::default(),
+                is_placed: false,
+            })
+            .collect();
+        self
+    }
+
+    fn measure_inline_elements(&mut self, window: &mut Window, cx: &mut App) -> Vec<InlineRoom> {
+        if window.text_style().text_overflow.is_some() {
+            self.inline_elements.clear();
+        }
+        let unbounded = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        self.inline_elements
+            .iter_mut()
+            .map(|inline| {
+                inline.size = inline.element.layout_as_root(unbounded, window, cx);
+                InlineRoom {
+                    range: inline.range.clone(),
+                    width: inline.size.width,
+                }
+            })
+            .collect()
+    }
+
+    fn place_inline_elements(&mut self, window: &mut Window, cx: &mut App) {
+        let align = window.text_style().text_align;
+        for inline in &mut self.inline_elements {
+            let Some(room) = self.layout.room_at(inline.range.start, align) else {
+                continue;
+            };
+            if inline.size.width > room.size.width {
+                let width = AvailableSpace::Definite(room.size.width);
+                let space = size(width, AvailableSpace::MaxContent);
+                inline.size = inline.element.layout_as_root(space, window, cx);
+            }
+            let above = (room.size.height - inline.size.height) / 2.;
+            let origin = room.origin + point(px(0.), above);
+            inline.element.prepaint_at(origin, window, cx);
+            inline.is_placed = true;
         }
     }
 
@@ -563,7 +631,8 @@ impl Element for StyledText {
             Self::apply_font_family_overrides(runs, overrides);
         }
 
-        let layout_id = self.layout.layout(self.text.clone(), runs, window, cx);
+        let rooms = self.measure_inline_elements(window, cx);
+        let layout_id = (self.layout).layout(self.text.clone(), runs, rooms, window, cx);
         (layout_id, ())
     }
 
@@ -573,10 +642,11 @@ impl Element for StyledText {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) {
-        self.layout.prepaint(bounds, &self.text)
+        self.layout.prepaint(bounds, &self.text);
+        self.place_inline_elements(window, cx);
     }
 
     fn paint(
@@ -589,7 +659,10 @@ impl Element for StyledText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.layout.paint(&self.text, window, cx)
+        self.layout.paint(&self.text, window, cx);
+        for inline in self.inline_elements.iter_mut().filter(|it| it.is_placed) {
+            inline.element.paint(window, cx);
+        }
     }
 }
 
@@ -615,6 +688,7 @@ enum TextPaintPass {
 struct TextLayoutInner {
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
+    rooms: Vec<InlineRoom>,
     line_height: Pixels,
     wrap_width: Option<Pixels>,
     truncate_width: Option<Pixels>,
@@ -627,6 +701,7 @@ struct TextLayoutInner {
 pub(crate) struct TextMeasure {
     text: SharedString,
     runs: Vec<TextRun>,
+    rooms: Vec<InlineRoom>,
     text_style: TextStyle,
     font_size: Pixels,
     line_height: Pixels,
@@ -645,6 +720,7 @@ impl TextMeasure {
             || self.scale_factor != previous.scale_factor
             || self.font_generation != previous.font_generation
             || self.runs != previous.runs
+            || self.rooms != previous.rooms
             || self.text_style != previous.text_style
         {
             return false;
@@ -687,6 +763,7 @@ impl TextMeasure {
         let Self {
             text,
             runs,
+            rooms,
             text_style,
             font_size,
             line_height,
@@ -774,14 +851,21 @@ impl TextMeasure {
             (text.clone(), Cow::Borrowed(runs.as_slice()))
         };
         let len = text.len();
+        let mut rooms = rooms.clone();
+        if let Some(wrap_width) = wrap_width {
+            for room in &mut rooms {
+                room.width = room.width.min(wrap_width);
+            }
+        }
 
         // Text that fails to shape is measured as empty.
         let (lines, len) = window
             .text_system()
-            .shape_text(
+            .shape_text_around(
                 text,
                 font_size,
                 &runs,
+                &rooms,
                 wrap_width,            // Wrap if we know the width.
                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
             )
@@ -798,6 +882,7 @@ impl TextMeasure {
         if final_layout || element_state.0.borrow().is_none() {
             element_state.0.borrow_mut().replace(TextLayoutInner {
                 lines,
+                rooms,
                 len,
                 line_height,
                 wrap_width,
@@ -811,6 +896,24 @@ impl TextMeasure {
 }
 
 impl TextLayoutInner {
+    /// Where the glyph at the byte `index` is painted with `align`.
+    fn painted_position(&self, index: usize, align: TextAlign) -> Option<Point<Pixels>> {
+        let bounds = self.bounds?;
+        let mut line_origin = bounds.origin;
+        let mut line_start = 0;
+        for line in &self.lines {
+            if index <= line_start + line.len() {
+                let index = index - line_start;
+                let width = bounds.size.width;
+                let within = line.painted_position(index, self.line_height, align, width)?;
+                return Some(line_origin + within);
+            }
+            line_origin.y += line.size(self.line_height).height;
+            line_start += line.len() + 1;
+        }
+        None
+    }
+
     fn clone_measurement(&self) -> Self {
         Self {
             len: self.len,
@@ -823,6 +926,7 @@ impl TextLayoutInner {
                     decoration_runs: line.decoration_runs.clone(),
                 })
                 .collect(),
+            rooms: self.rooms.clone(),
             line_height: self.line_height,
             wrap_width: self.wrap_width,
             truncate_width: self.truncate_width,
@@ -837,12 +941,16 @@ impl TextLayout {
         &self,
         text: SharedString,
         runs: Option<Vec<TextRun>>,
+        rooms: Vec<InlineRoom>,
         window: &mut Window,
         _: &mut App,
     ) -> LayoutId {
         window.request_keyed_measure(
             &crate::Style::default(),
-            self.measurement(text, runs, window),
+            TextMeasure {
+                rooms,
+                ..self.measurement(text, runs, window)
+            },
             TextMeasure::reuse_measurement,
             TextMeasure::measure,
         )
@@ -871,6 +979,7 @@ impl TextLayout {
         TextMeasure {
             text,
             runs,
+            rooms: Vec::new(),
             text_style,
             font_size,
             line_height,
@@ -952,6 +1061,39 @@ impl TextLayout {
             line_origin.y += line.size(line_height).height;
         }
         Ok(())
+    }
+
+    /// The words around the byte `index` that an element stands on the line in place of
+    /// ([`StyledText::with_elements`]).
+    pub fn inline_element_at(&self, index: usize) -> Option<Range<usize>> {
+        let element_state = self.0.borrow();
+        let rooms = &element_state
+            .as_ref()
+            .expect("measurement has not been performed")
+            .rooms;
+        let room = rooms.iter().find(|room| room.range.contains(&index))?;
+        Some(room.range.clone())
+    }
+
+    /// The part of its row that is held open for the element over the words from the byte `start`.
+    fn room_at(&self, start: usize, align: TextAlign) -> Option<Bounds<Pixels>> {
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let room = (element_state.rooms.iter()).find(|room| room.range.start == start)?;
+        Some(Bounds {
+            origin: element_state.painted_position(start, align)?,
+            size: size(room.width, element_state.line_height),
+        })
+    }
+
+    /// Where the letter at the byte `index` starts: [`Self::position_for_index`], but for a letter that
+    /// begins a row, which is at the start of that row and not at the end of the one before.
+    pub fn letter_position(&self, index: usize) -> Option<Point<Pixels>> {
+        let element_state = self.0.borrow();
+        let painted = element_state
+            .as_ref()?
+            .painted_position(index, TextAlign::Left);
+        painted.or_else(|| self.position_for_index(index))
     }
 
     /// Get the byte index into the input of the pixel position.
@@ -1408,6 +1550,110 @@ impl Element for InteractiveText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        Div, ParentElement as _, Styled as _, TestAppContext, VisualTestContext, canvas, div,
+    };
+
+    const SAID: &str = "hi @ada\nto @eddy, ok";
+    const NAMED: [Range<usize>; 2] = [3..7, 11..16];
+    const WIDE: Pixels = px(50.);
+    const TALL: Pixels = px(10.);
+
+    /// Where the elements over [`NAMED`] stood as [`SAID`] was drawn in `parent`.
+    fn stood(
+        parent: impl FnOnce(Div) -> Div,
+        cx: &mut VisualTestContext,
+    ) -> (TextLayout, Vec<Bounds<Pixels>>) {
+        let stood = Rc::new(RefCell::new(Vec::new()));
+        let styled = StyledText::new(SAID);
+        let layout = styled.layout().clone();
+        let places = stood.clone();
+        let space = size(px(2000.), px(2000.));
+        cx.draw(Point::default(), space, move |_, _| {
+            let elements = NAMED.map(|range| {
+                let places = places.clone();
+                let tells = move |bounds, _: &mut Window, _: &mut App| {
+                    places.borrow_mut().push(bounds);
+                };
+                let element = canvas(tells, |_, _, _, _| {}).w(WIDE).max_w_full().h(TALL);
+                (range, element.into_any_element())
+            });
+            parent(div()).child(styled.with_elements(elements))
+        });
+        (layout, stood.take())
+    }
+
+    /// Whether `found` are at `wanted` but for what is lost to whole pixels.
+    #[track_caller]
+    fn assert_near(found: &[Bounds<Pixels>], wanted: &[Bounds<Pixels>]) {
+        let is_near = |found: Pixels, wanted: Pixels| (found - wanted).abs() < px(1.);
+        let are_near = found.len() == wanted.len()
+            && found.iter().zip(wanted).all(|(found, wanted)| {
+                found.size == wanted.size
+                    && is_near(found.origin.x, wanted.origin.x)
+                    && is_near(found.origin.y, wanted.origin.y)
+            });
+        assert!(are_near, "{found:?} for {wanted:?}");
+    }
+
+    #[crate::test]
+    fn an_element_stands_on_its_line_in_the_room_it_asks_and_the_words_keep_their_indices(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let (layout, stood) = stood(|it| it.w(px(1000.)), cx);
+        let line = layout.line_height();
+        let letter = layout.position_for_index(1).unwrap().x;
+        let place = |row: f32| Bounds {
+            origin: point(letter * 3., line * row + (line - TALL) / 2.),
+            size: size(WIDE, TALL),
+        };
+        assert_near(&stood, &[place(0.), place(1.)]);
+        assert_eq!(layout.bounds().size.height, line * 2.);
+        assert_eq!(layout.text(), SAID);
+        for along in [1., 25., 49.] {
+            let on = stood[1].origin + point(px(along), px(5.));
+            assert_eq!(layout.index_for_position(on), Ok(NAMED[1].start));
+        }
+        let after = layout.position_for_index(NAMED[1].end).unwrap();
+        assert_eq!(after.y, line);
+        assert!((after.x - letter * 3. - WIDE).abs() < px(0.1));
+        assert_eq!(layout.inline_element_at(13), Some(NAMED[1].clone()));
+        assert_eq!(layout.inline_element_at(16), None);
+    }
+
+    #[crate::test]
+    fn an_element_goes_to_the_next_row_whole_and_is_no_wider_than_it(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let (layout, wide) = stood(|it| it.w(px(1000.)), cx);
+        let line = layout.line_height();
+        let letter = layout.position_for_index(1).unwrap().x;
+
+        let short_of_it = letter * 3. + WIDE - px(1.);
+        let (layout, wrapped) = stood(|it| it.w(short_of_it), cx);
+        let moved = wide[0].origin + point(-letter * 3., line);
+        assert_near(&wrapped[..1], &[Bounds::new(moved, wide[0].size)]);
+        assert_eq!(layout.wrapped_text().lines().next(), Some("hi "));
+
+        let (_, narrow) = stood(|it| it.w(px(30.)), cx);
+        assert!(narrow.iter().all(|it| it.size == size(px(30.), TALL)));
+    }
+
+    #[crate::test]
+    fn an_element_follows_its_lines_alignment_and_a_text_cut_short_draws_its_words(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let (layout, stood_right) = stood(|it| it.w(px(1000.)).text_right(), cx);
+        let after_it = px(1000.) - layout.position_for_index(1).unwrap().x * 4.;
+        let [first, second] = [stood_right[0].right(), stood_right[1].right()];
+        assert!((first - px(1000.)).abs() < px(1.), "{first:?}");
+        assert!((second - after_it).abs() < px(1.), "{second:?}");
+
+        let (layout, cut) = stood(|it| it.w(px(1000.)).truncate(), cx);
+        assert!(cut.is_empty());
+        assert_eq!(layout.inline_element_at(3), None);
+    }
 
     #[crate::test]
     fn text_measurement_depends_only_on_its_inputs(cx: &mut crate::TestAppContext) {
