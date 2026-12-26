@@ -27,7 +27,6 @@ use gpui_kit::{
     Window, div, px, svg,
 };
 
-#[cfg(feature = "recovery")]
 mod recovery;
 
 /// What the join shows.
@@ -40,18 +39,15 @@ pub enum Step {
     /// This phone's code, waiting for a device on the account.
     Code,
     /// A recovery key's words typed, to add this device.
-    #[cfg(feature = "recovery")]
     Recover,
     /// A new recovery key's words to write down, then three of them asked back.
-    #[cfg(feature = "recovery")]
     Phrase,
 }
 
 /// The join step `screen` shows on a phone; `None` for the desk. The
-/// desktop's own steps (the layout question, which a phone's one layout
-/// never asks, and without feature `recovery` the recovery key's) never come
-/// up on a phone and draw as the address; the passkey's as the name, which
-/// says it is waiting.
+/// desktop's own step (the layout question, which a phone's one layout
+/// never asks) never comes up on a phone and draws as the address; the
+/// passkey's as the name, which says it is waiting.
 pub fn step(screen: Screen) -> Option<Step> {
     match screen {
         Screen::Desk => None,
@@ -59,12 +55,8 @@ pub fn step(screen: Screen) -> Option<Step> {
             step: AccountStep::Link,
         } => Some(Step::Code),
         Screen::Account { .. } => Some(Step::Name),
-        #[cfg(feature = "recovery")]
         Screen::Recover { .. } => Some(Step::Recover),
-        #[cfg(feature = "recovery")]
         Screen::Phrase => Some(Step::Phrase),
-        #[cfg(not(feature = "recovery"))]
-        Screen::Phrase | Screen::Recover { .. } => Some(Step::Node),
         Screen::Connect | Screen::Unlock { .. } | Screen::Founding | Screen::Layout => {
             Some(Step::Node)
         }
@@ -113,7 +105,6 @@ pub struct Join {
     pub(super) scroll: ScrollHandle,
     /// The name step was opened from Settings, and its Back goes there.
     from_settings: bool,
-    #[cfg(feature = "recovery")]
     recovery: recovery::Fields,
     _subscriptions: Vec<Subscription>,
 }
@@ -186,7 +177,6 @@ impl Join {
             name_keys,
             scroll: ScrollHandle::new(),
             from_settings: false,
-            #[cfg(feature = "recovery")]
             recovery: recovery::Fields::new(window, cx),
             _subscriptions: subscriptions,
         };
@@ -273,7 +263,6 @@ impl Join {
     /// where it was opened there ([`Join::open_from_settings`]), else it
     /// leaves the network ([`Join::leave`]).
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "recovery")]
         if self.recovery_back(cx) {
             return;
         }
@@ -370,16 +359,12 @@ impl Join {
                 keyboard(window, None);
             }
         }
-        #[cfg(feature = "recovery")]
         self.recovery_moved(window, cx);
         cx.notify();
     }
 
     fn account_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(feature = "recovery")]
         self.recovery_moved(window, cx);
-        #[cfg(not(feature = "recovery"))]
-        let _ = window;
         cx.notify();
     }
 
@@ -876,9 +861,8 @@ impl Join {
             .child(form)
             .child(about::section("join/joining", joining, None, palette))
             .child(add)
-            .children(use_a_passkey);
-        #[cfg(feature = "recovery")]
-        let body = body.child(self.use_a_recovery_key(palette, cx));
+            .children(use_a_passkey)
+            .child(self.use_a_recovery_key(palette, cx));
         div()
             .flex_1()
             .min_h_0()
@@ -1100,9 +1084,7 @@ impl Render for Join {
         match self.shown(cx) {
             Some(Step::Code) => self.code_step(cx),
             Some(Step::Name) => self.name_step(window, cx),
-            #[cfg(feature = "recovery")]
             Some(Step::Recover) => self.recover_step(window, cx),
-            #[cfg(feature = "recovery")]
             Some(Step::Phrase) => self.phrase_step(window, cx),
             Some(Step::Node) | None => self.node_step(window, cx),
         }
@@ -1364,7 +1346,7 @@ pub(super) mod tests {
         panic!("the join never got there");
     }
 
-    fn on_the_account_step(
+    pub(super) fn on_the_account_step(
         cx: &mut TestAppContext,
     ) -> (Entity<Join>, Shared, &mut VisualTestContext) {
         use ducktape_host::session::tests::{source, status};
@@ -1517,7 +1499,7 @@ pub(super) mod tests {
         touch_first_for_test(false);
     }
 
-    fn press(cx: &mut VisualTestContext, id: &'static str) {
+    pub(super) fn press(cx: &mut VisualTestContext, id: &'static str) {
         let at = cx
             .debug_bounds(id)
             .unwrap_or_else(|| panic!("{id} not drawn"));

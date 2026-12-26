@@ -11,6 +11,13 @@ const SPACED: Both<&'static str> = Both::new(
     "띄어쓰기로 구분한 복구 단어",
 );
 
+fn words_keyboard() -> Keyboard {
+    Keyboard {
+        kind: view_wire::VirtualKeyboard::Text,
+        secure: true,
+    }
+}
+
 pub(super) struct Fields {
     phrase: Entity<InputState>,
     phrase_keys: Entity<TextInput<InputMode>>,
@@ -76,7 +83,7 @@ fn typed(
             .account
             .update(cx, |account, cx| account.clear_error(cx)),
         InputEvent::PressEnter { .. } => entered(join, cx),
-        InputEvent::Focus => keyboard(window, Some(Keyboard::default())),
+        InputEvent::Focus => keyboard(window, Some(words_keyboard())),
         InputEvent::Blur => keyboard(window, None),
     }
 }
@@ -228,7 +235,7 @@ impl Join {
             .child(
                 Field {
                     input: &self.recovery.phrase,
-                    keys: Keyboard::default(),
+                    keys: words_keyboard(),
                     id: "join/recover-phrase",
                     label: t.says("Recovery key", "복구 키"),
                     placeholder: Some(SPACED.said(t)),
@@ -443,7 +450,7 @@ impl Join {
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let field = Field {
             input,
-            keys: Keyboard::default(),
+            keys: words_keyboard(),
             id: ids[blank],
             label: t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
             placeholder: None,
@@ -499,5 +506,176 @@ impl Join {
                 .child(problem)
                 .children(again),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{on_the_account_step, paste_over, press, until};
+    use super::*;
+    use ducktape_host::backend::recovery::{new_recovery_phrase, not_a_recovery_phrase};
+    use ducktape_host::contract::testing::{
+        keyboards_asked_for_test, os_edits_touched_text_for_test, touch_first_for_test,
+    };
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+
+    fn a_keyboard_that_learns_nothing() -> SoftKeyboard {
+        SoftKeyboard::Show(Keyboard {
+            kind: view_wire::VirtualKeyboard::Text,
+            secure: true,
+        })
+    }
+
+    fn typing_the_words(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Join>,
+        Shared,
+        Entity<InputState>,
+        &mut VisualTestContext,
+    ) {
+        touch_first_for_test(true);
+        os_edits_touched_text_for_test(true);
+        let (join, shared, cx) = on_the_account_step(cx);
+        press(cx, "join/recover");
+        assert_eq!(shown(&join, cx), Some(Step::Recover));
+        keyboards_asked_for_test();
+        press(cx, "join/recover-phrase");
+        let phrase = join.read_with(cx, |join, _| join.recovery.phrase.clone());
+        (join, shared, phrase, cx)
+    }
+
+    fn shown(join: &Entity<Join>, cx: &mut VisualTestContext) -> Option<Step> {
+        join.read_with(cx, |join, cx| join.shown(cx))
+    }
+
+    fn write(field: &Entity<InputState>, words: &str, cx: &mut VisualTestContext) {
+        press(cx, "join/recover-phrase");
+        assert_eq!(paste_over(field, words, cx), words);
+    }
+
+    fn typed(field: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
+        field.read_with(cx, |field, _| field.value().to_string())
+    }
+
+    fn refused(shared: &Shared, cx: &mut VisualTestContext) -> Phrase {
+        (shared.account).read_with(cx, |account, _| account.get().error.clone())
+    }
+
+    fn busy(shared: &Shared, cx: &mut VisualTestContext) -> bool {
+        (shared.account).read_with(cx, |account, _| account.get().busy)
+    }
+
+    #[gpui_kit::test]
+    fn words_that_make_no_key_are_refused_and_stay_to_be_mended_until_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (join, shared, phrase, cx) = typing_the_words(cx);
+        let whole = new_recovery_phrase();
+        let (cut_short, last) = whole.rsplit_once(' ').expect("twelve words");
+        let misspelt = format!("{cut_short} ducktape");
+        for wrong in [cut_short, last, &misspelt] {
+            write(&phrase, wrong, cx);
+            press(cx, "join/recover-submit");
+            assert_eq!(refused(&shared, cx), not_a_recovery_phrase());
+            assert!(cx.debug_bounds("join/problem").is_some());
+            assert_eq!(shown(&join, cx), Some(Step::Recover));
+            assert_eq!(typed(&phrase, cx), wrong);
+            assert!(!busy(&shared, cx));
+        }
+        write(&phrase, &whole, cx);
+        assert!(refused(&shared, cx).is_empty(), "an edit takes it down");
+        join.update(cx, |join, cx| join.back(cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&join, cx), Some(Step::Name));
+        assert_eq!(typed(&phrase, cx), "", "the words outlived their step");
+    }
+
+    #[gpui_kit::test]
+    fn words_whose_network_does_not_answer_stay_to_be_sent_again(cx: &mut TestAppContext) {
+        let (join, shared, phrase, cx) = typing_the_words(cx);
+        let whole = new_recovery_phrase();
+        write(&phrase, &whole, cx);
+        for _ in 0..2 {
+            press(cx, "join/recover-submit");
+            until(cx, |cx| {
+                !busy(&shared, cx) && !refused(&shared, cx).is_empty()
+            });
+            assert_ne!(refused(&shared, cx), not_a_recovery_phrase());
+            assert_eq!(shown(&join, cx), Some(Step::Recover));
+            assert_eq!(typed(&phrase, cx), whole);
+            shared
+                .account
+                .update(cx, |account, cx| account.clear_error(cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_press_sends_nothing_and_back_lets_go_of_what_was_sent(cx: &mut TestAppContext) {
+        let (join, shared, phrase, cx) = typing_the_words(cx);
+        write(&phrase, &new_recovery_phrase(), cx);
+        let sent = |cx: &mut VisualTestContext| {
+            let (held, let_go) = futures::channel::oneshot::channel::<()>();
+            shared.account.update(cx, |account, cx| {
+                let call = cx.spawn(async move |_, _| {
+                    let _held = held;
+                    std::future::pending::<()>().await
+                });
+                account.begin_call(call, cx)
+            });
+            cx.run_until_parked();
+            let_go
+        };
+        let mut let_go = sent(cx);
+        press(cx, "join/recover-submit");
+        let field = cx.debug_bounds("join/recover-phrase").expect("the field");
+        cx.simulate_click(field.center(), Modifiers::none());
+        cx.simulate_keystrokes("enter");
+        assert_eq!(let_go.try_recv(), Ok(None), "a second press took its place");
+        assert!(busy(&shared, cx));
+
+        join.update(cx, |join, cx| join.back(cx));
+        cx.run_until_parked();
+        assert!(let_go.try_recv().is_err(), "Back left it going");
+        assert_eq!(shown(&join, cx), Some(Step::Name));
+        assert!(!busy(&shared, cx));
+        assert_eq!(typed(&phrase, cx), "");
+    }
+
+    #[gpui_kit::test]
+    fn the_words_leave_the_screen_once_this_device_is_on_the_account(cx: &mut TestAppContext) {
+        let (join, shared, phrase, cx) = typing_the_words(cx);
+        write(&phrase, &new_recovery_phrase(), cx);
+        keyboards_asked_for_test();
+        (shared.account).update(cx, |account, cx| account.joined(Ok(()), cx));
+        cx.run_until_parked();
+        assert_ne!(shown(&join, cx), Some(Step::Recover));
+        assert_eq!(typed(&phrase, cx), "");
+        assert_eq!(keyboards_asked_for_test().last(), Some(&SoftKeyboard::Hide));
+    }
+
+    #[gpui_kit::test]
+    fn every_recovery_word_is_typed_on_a_keyboard_that_learns_nothing(cx: &mut TestAppContext) {
+        let (join, shared, _, cx) = typing_the_words(cx);
+        let secret = a_keyboard_that_learns_nothing();
+        assert_eq!(keyboards_asked_for_test().last(), Some(&secret));
+        press(cx, "join/recover-phrase");
+        assert_eq!(keyboards_asked_for_test(), [secret], "a tap in the field");
+
+        join.update(cx, |join, cx| join.back(cx));
+        shared.account.update(cx, |account, cx| {
+            account.recovery_key_start(new_recovery_phrase().into(), cx)
+        });
+        cx.run_until_parked();
+        press(cx, "join/phrase-done");
+        for word in [
+            "join/phrase-word-1",
+            "join/phrase-word-2",
+            "join/phrase-word-3",
+        ] {
+            keyboards_asked_for_test();
+            press(cx, word);
+            assert_eq!(keyboards_asked_for_test().last(), Some(&secret), "{word}");
+        }
     }
 }

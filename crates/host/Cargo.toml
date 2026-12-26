@@ -82,13 +82,13 @@ catch = ["ui"]
 # checking the frame it signs: the desktop and the web shell, which offer passkeys. Off by
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
 passkey = ["dep:keyscheme"]
-# a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
-# the ML-DSA-65 key they hold, or the ed25519 key they held before): the desktop and the web shell.
-# Off by default for the same reason
 # this device reaching its nodes from anywhere (`backend/access.rs`, `backend/reach.rs`,
 # `crates/reach`): the nodes' signed access info and a halo on the device's own key, both of which
 # link commonware's ed25519; the desktop and iOS turn it on
 reach = ["dep:ducktape-reach", "node-seal/reach"]
+# a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
+# the ML-DSA-65 key they hold, or the ed25519 key they held before): every shell. Off by default, so
+# the host stays key-blind (tools/dep-gate.sh row 1)
 recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/keyscheme", "dep:mldsa"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;

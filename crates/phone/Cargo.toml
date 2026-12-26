@@ -27,12 +27,12 @@ name = "ducktape_phone"
 # I/O); on, as the desktop's default is
 default = ["call"]
 call = ["ducktape-host/call", "ducktape-av/call"]
-# a recovery key on the account step and the Account tab (the host's `recovery`): the web shell's
-# touch screen
-recovery = ["ducktape-host/recovery"]
 
 [dependencies]
 publisher = { package = "ducktape-publisher", path = "../publisher" }
+# what every phone screen takes of the host, the iPhone's and a browser's: a recovery key on the
+# account step and the Account tab (`recovery`); each target adds its own below
+ducktape-host = { path = "../host", default-features = false, features = ["recovery"] }
 ducktape-artifact-fence.workspace = true
 # the host's runner is the phone's own pick (`os::runner`): wasmtime below,
 # JavaScriptCore on iOS, where no wasmtime is linked

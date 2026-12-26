@@ -1092,7 +1092,6 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         .child(reset)
 }
 
-#[cfg(feature = "recovery")]
 fn make_a_recovery_key(
     words: Option<RecoveryWords>,
     palette: Palette,
@@ -1129,16 +1128,6 @@ fn make_a_recovery_key(
     })
 }
 
-#[cfg(not(feature = "recovery"))]
-fn make_a_recovery_key(
-    _: Option<RecoveryWords>,
-    _: Palette,
-    _: &mut Context<Root>,
-) -> Option<Stateful<Div>> {
-    None
-}
-
-#[cfg(feature = "recovery")]
 fn type_the_recovery_key(
     retype: Option<Retype>,
     palette: Palette,
@@ -1179,15 +1168,6 @@ fn type_the_recovery_key(
                 .update(cx, |account, cx| account.recover_show(cx))
         }))
     })
-}
-
-#[cfg(not(feature = "recovery"))]
-fn type_the_recovery_key(
-    _: Option<Retype>,
-    _: Palette,
-    _: &mut Context<Root>,
-) -> Option<Stateful<Div>> {
-    None
 }
 
 fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> Vec<Stateful<Div>> {

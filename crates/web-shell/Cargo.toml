@@ -24,7 +24,7 @@ ducktape-host = { path = "../host", default-features = false, features = ["ui", 
 ducktape-av = { path = "../av" }
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
-ducktape-phone = { path = "../phone", default-features = false, features = ["recovery"] }
+ducktape-phone = { path = "../phone", default-features = false }
 ducktape-web-store = { path = "../web-store" }
 # this page enrolled for pushes with each network it is on
 push = { package = "ducktape-push", path = "../push" }

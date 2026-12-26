@@ -41,7 +41,6 @@ pub enum Under {
     /// Why what is typed was refused, under the field.
     Refused(Words),
     /// Why what is typed was refused, which the page draws itself.
-    #[cfg(feature = "recovery")]
     RefusedOnThePage(Words),
 }
 
@@ -50,7 +49,6 @@ impl Under {
         match self {
             Self::Nothing => None,
             Self::Hint(said) | Self::Refused(said) => Some(said),
-            #[cfg(feature = "recovery")]
             Self::RefusedOnThePage(said) => Some(said),
         }
     }
@@ -59,7 +57,6 @@ impl Under {
         match self {
             Self::Nothing | Self::Hint(_) => false,
             Self::Refused(_) => true,
-            #[cfg(feature = "recovery")]
             Self::RefusedOnThePage(_) => true,
         }
     }
@@ -96,7 +93,6 @@ impl Field<'_> {
                 Some(caption(palette.danger()).child(alert.child(said.clone())))
             }
             Under::Nothing => None,
-            #[cfg(feature = "recovery")]
             Under::RefusedOnThePage(_) => None,
         };
         let boxed = self.boxed(palette);
