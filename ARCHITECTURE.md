@@ -416,14 +416,18 @@ stop (`Net::leave`).
 What is open on a console fills the desk, or shares it. The desk is a tree
 (`src/ui/layout/split.rs`): each branch divides its room side by side or one
 over another, and each leaf is a place, holding every pane opened in it and
-showing one. So no pane stands over another or moves about freely, a line between
-two is moved or pressed twice to make them even, and closing a pane shows what was open
-in its place, or gives its room to the neighbours. A view says how narrow it can
+showing one. The panes of a place keep their order (`Place`), and a strip shows
+them as tabs wherever there is more than one to turn to (`Layout::tabs`): what is
+opened in front stands after the one shown, and closing that one shows the one
+before it, or gives the place's room to its neighbours where it was the last. A
+pane stays in its place until a person moves it, so no pane stands over another
+or moves about by itself, and a line between two is moved or pressed twice to
+make them even. A view says how narrow it can
 be used (its `MIN_WINDOW_WIDTH`), and its pane is never narrower (`Pane::least`):
 the ones beside it make room, and a side is taken only where all of them still
 have what they need. A desk too small for its places, or
-one pane of it shown alone, shows the one with the keys, and the others are tabs
-in its strip (`Layout::one_at_a_time`) until it shows them all again. Where even
+one pane of it shown alone, shows the one with the keys, whose strip then has the
+tabs of every place until it shows them all again. Where even
 the whole desk is narrower than the view needs, the view keeps its width and is
 scrolled sideways (`seat_element`).
 

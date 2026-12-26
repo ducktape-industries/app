@@ -1,7 +1,7 @@
 //! The windows each network last had, as `windows.json` beside the prefs keeps them: each one's display, bounds, panes,
 //! routes and text size, where the control center was, and each program's last window size. `Windows` keeps it and
 //! takes it up on a desk; which networks a launch opens is `OpenNetworks`'.
-use crate::ui::layout::{Content, Frame, Layout, Pane, Split};
+use crate::ui::layout::{Content, Frame, Layout, Pane, Place, Split};
 use ducktape_host::session::TextSize;
 use gpui_kit::{
     App, Bounds, DisplayId, Pixels, PlatformDisplay, Window, WindowBounds, point, px, size,
@@ -38,9 +38,11 @@ pub(crate) enum State {
     Fullscreen,
 }
 
-/// `split` is how the desk was shared, its panes by their place in `panes`. An app from before desks
-/// were shared reads the rest of this and of `KeptPane` as windows, the ones that showed side by side
-/// where they stood; one it wrote has no `split`, and its windows open in one place, `z` their order.
+/// `split` is how the desk was shared, its panes by their place in `panes`, and `shown` the ones its places
+/// showed. An app from before places had tabs reads a place as showing its last pane, and one it wrote
+/// has no `shown` and is read so. An app from before desks were shared reads the rest of this and of
+/// `KeptPane` as windows, the ones that showed side by side where they stood; one it wrote has no
+/// `split`, and its windows open in one place, `z` their order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct KeptDesk {
     pub(crate) panes: Vec<KeptPane>,
@@ -49,6 +51,8 @@ pub(crate) struct KeptDesk {
     pub(crate) desk: Option<(f32, f32)>,
     #[serde(default)]
     pub(crate) split: Option<Split>,
+    #[serde(default)]
+    pub(crate) shown: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,8 +275,9 @@ impl KeptDesk {
             let mut panes = layout.panes.iter();
             panes.position(|pane| pane.instance == instance)
         };
-        let places = split.places().concat().into_iter();
-        let mut order: Vec<usize> = places.filter_map(index_of).collect();
+        let places = split.places().into_iter();
+        let held = places.clone().flat_map(Place::held).copied();
+        let mut order: Vec<usize> = held.filter_map(index_of).collect();
         order.sort_by_key(|&index| (index == focused, shown.contains(&index)));
         let placed: BTreeMap<usize, Frame> = layout.placed().into_iter().collect();
         let kept = |(index, pane)| {
@@ -286,6 +291,9 @@ impl KeptDesk {
             filled: layout.alone() || !split.is_shared(),
             desk: layout.desk,
             split: Some(split.map(&|instance| Some(index_of(instance)? as u64))),
+            shown: places
+                .filter_map(|place| Some(index_of(place.shown()?)? as u64))
+                .collect(),
         }
     }
 
@@ -296,7 +304,7 @@ impl KeptDesk {
             let pane = panes.get(usize::try_from(index).ok()?)?;
             pane.as_ref().map(|pane| pane.instance)
         };
-        let split = match &self.split {
+        let mut split = match &self.split {
             Some(split) => split.map(&instance_of),
             None => {
                 let mut order: Vec<usize> = (0..panes.len()).collect();
@@ -304,9 +312,11 @@ impl KeptDesk {
                 let held = order
                     .into_iter()
                     .filter_map(|index| instance_of(index as u64));
-                Split::Place(held.collect())
+                Split::Place(held.collect::<Vec<_>>().into())
             }
         };
+        let shown = self.shown.iter().filter_map(|&index| instance_of(index));
+        shown.for_each(|instance| split.turn_to(instance));
         let desk = self.desk.filter(|(w, h)| w.is_finite() && h.is_finite());
         let panes = panes.into_iter().flatten().collect();
         Layout::restored(panes, split, focused, self.filled, desk)
@@ -357,6 +367,7 @@ mod tests {
             filled: false,
             desk: None,
             split: None,
+            shown: Vec::new(),
         };
         let layout = desk.layout();
         let held: Vec<Content> = layout.panes.iter().map(|pane| pane.content).collect();

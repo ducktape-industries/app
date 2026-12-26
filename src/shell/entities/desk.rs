@@ -6,7 +6,7 @@
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
 use super::{Rail, Slice};
 use crate::runtime::Network;
-use crate::ui::layout::{Content, Landing, Layout, Pane, PaneMessage, Seat, Side};
+use crate::ui::layout::{Content, Landing, Layout, Pane, PaneMessage, Place, Seat, Side};
 use ducktape_host::history::{Arrival, History, Return, Stood};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Context, Entity};
@@ -76,7 +76,7 @@ impl Desk {
             .get()
             .split()
             .place(instance)
-            .unwrap_or_default()
+            .map_or(&[], Place::held)
     }
 }
 
@@ -332,6 +332,14 @@ impl Desk {
         self.moved(|layout| _ = layout.cycle(forward), cx);
     }
 
+    pub(crate) fn turn(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.moved(|layout| _ = layout.turn(forward), cx);
+    }
+
+    pub(crate) fn turn_to_nth(&mut self, nth: usize, cx: &mut Context<Self>) {
+        self.moved(|layout| _ = layout.turn_to_nth(nth), cx);
+    }
+
     pub(crate) fn toggle_alone(&mut self, index: usize, cx: &mut Context<Self>) {
         self.moved(|layout| layout.toggle_alone(index), cx);
     }
@@ -440,6 +448,8 @@ impl Desk {
             PaneMessage::Another(content) => self.another(content, cx),
             PaneMessage::Focus(index) => self.focus(index, cx),
             PaneMessage::Cycle { forward } => self.cycle(forward, cx),
+            PaneMessage::Turn { forward } => self.turn(forward, cx),
+            PaneMessage::Tab(nth) => self.turn_to_nth(nth, cx),
             PaneMessage::Alone(index) => self.toggle_alone(index, cx),
             PaneMessage::Side(side) => self.split_to(side, cx),
             PaneMessage::Put(index, landing) => self.put(index, landing, cx),

@@ -1,0 +1,288 @@
+//! A pane's windows as tabs in its strip, while it has more than one: a tab turns the pane to its window, and
+//! its × closes that window. No tab is narrower than `LEAST`: where they do not all fit they stand in pages,
+//! so a press on one moves none, and the button after them counts the rest and lists them all.
+
+use super::super::super::entities::{Popover, StripDrawn, TabDrawn};
+use super::super::super::ink::{self, Ink, sans};
+use super::super::super::{PaneMessage, chord_label};
+use super::super::carried::mixed;
+use super::menus::opener;
+use super::{BUTTON, GAP, PaneAction, Strip, sides};
+use crate::a11y::Control as _;
+use crate::render::pointer::{Load, lifts};
+use ducktape_host::locale::{Tongue, Words};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::ops::Range;
+
+const TAB: f32 = 220.;
+const LEAST: f32 = 120.;
+const REST: f32 = 48.;
+const BESIDE_REST: f32 = 2.;
+const CLOSE: f32 = 24.;
+
+/// How many tabs stand at once in the strip of a pane `width` wide.
+pub(in crate::shell) fn tabs_fitting(shown: &StripDrawn, width: f32) -> usize {
+    let buttons = PaneAction::of(shown).len() + usize::from(shown.leads_back);
+    let (left, right) = sides(shown);
+    let room = width - left - right - buttons as f32 * (BUTTON + GAP);
+    fitting(room, shown.tabs.len())
+}
+
+fn fitting(room: f32, count: usize) -> usize {
+    let whole = |room: f32| (room / LEAST) as usize;
+    match whole(room) >= count {
+        true => count,
+        false => whole(room - REST - 2. * BESIDE_REST).max(1),
+    }
+}
+
+fn page(at: usize, fits: usize, count: usize) -> Range<usize> {
+    let from = at / fits * fits;
+    from..(from + fits).min(count)
+}
+
+pub(super) fn chord_of(shown: &StripDrawn, nth: usize) -> Option<String> {
+    let has_a_key = shown.focused & (nth < 9);
+    has_a_key.then(|| chord_label(&(nth + 1).to_string()))
+}
+
+pub(super) fn icon(tab: &TabDrawn) -> Option<Icon> {
+    let icon = tab.icon.clone();
+    icon.map(|icon| Icon::empty().path(icon))
+}
+
+impl Strip {
+    pub(super) fn tabs(
+        &self,
+        shown: &StripDrawn,
+        ink: &Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = shown.tabs.len();
+        let own = |tab: &TabDrawn| tab.index == shown.index;
+        let at = shown.tabs.iter().position(own).unwrap_or_default();
+        let page = page(at, shown.fits, count);
+        let left_out = count - page.len();
+        let tabs: Vec<_> = page.map(|nth| self.tab(shown, nth, ink, cx)).collect();
+        let list = div()
+            .id("tabs")
+            .control_known_as(
+                format!("pane/{}/tabs", shown.index).into(),
+                Role::TabList,
+                Popover::Tabs(shown.instance).name(Tongue::of(cx)),
+            )
+            .flex()
+            .min_w_0()
+            .h_full()
+            .children(tabs);
+        let order: Vec<usize> = shown.tabs.iter().map(|tab| tab.index).collect();
+        let root = self.window.clone();
+        let list = crate::a11y::roving(
+            list,
+            &self.stop,
+            accesskit::Orientation::Horizontal,
+            [at, count],
+            move |to, window, cx| {
+                let turns = PaneMessage::Focus(order[to]);
+                let _ = root.update(cx, |root, cx| root.pane_message(turns, window, cx));
+            },
+        );
+        let rest = (left_out > 0).then(|| self.rest(shown, left_out, ink, window, cx));
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .min_w_0()
+            .h_full()
+            .child(list)
+            .children(rest)
+            .into_any_element()
+    }
+
+    fn tab(&self, shown: &StripDrawn, nth: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let (tab, index) = (&shown.tabs[nth], shown.index);
+        let (other, instance) = (tab.index, tab.instance);
+        let is_shown = other == index;
+        let known_as = match is_shown {
+            true => format!("pane/{index}/title"),
+            false => format!("pane/{index}/show/{other}"),
+        };
+        let chord = chord_of(shown, nth);
+        let told = std::iter::once(tab.name()).chain(chord.clone().map(Words::as_is));
+        let body = div()
+            .id(("tab", instance))
+            .tooltip(ink::tip(Words::joined(told, "  ")))
+            .control_known_as(known_as.into(), Role::Tab, tab.name())
+            .aria_selected(is_shown)
+            .when_some(chord, |body, chord| body.aria_keyshortcuts(chord))
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap(px(8.))
+            .min_w_0()
+            .h_full()
+            .pl(px(10.))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.pane_message(PaneMessage::Focus(other), window, cx);
+            }))
+            .children(icon(tab).map(drawn_icon))
+            .child(div().flex_1().min_w_0().truncate().child(tab.said()));
+        let body = crate::a11y::roving_item(body, is_shown.then_some(&self.stop), ink.ink);
+        let words = tab.said().to_string();
+        let body = lifts(("strip", instance), Load::Own(instance), words, body);
+        let group = SharedString::from(format!("tab/{instance}"));
+        let close = self.close_tab(tab, index, group.clone(), ink, cx);
+        let (weight, tone) = match is_shown {
+            true => (500, ink.ink),
+            false => (400, ink.muted),
+        };
+        let (over, lit) = (mixed(ink.bg, ink.surface, 0.55), ink.ink);
+        let cell = sans(weight, 13.)
+            .id(("cell", instance))
+            .group(group)
+            .flex()
+            .items_center()
+            .w(px(TAB))
+            .min_w_0()
+            .h_full()
+            .pr(px(4.))
+            .text_color(tone);
+        let cell = match is_shown {
+            true => cell.bg(ink.surface),
+            false => cell.hover(move |cell| cell.bg(over).text_color(lit)),
+        };
+        cell.child(body).child(close).into_any_element()
+    }
+
+    /// Drawn where the pointer is over its tab, and always on the tab shown.
+    fn close_tab(
+        &self,
+        tab: &TabDrawn,
+        index: usize,
+        group: SharedString,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let other = tab.index;
+        let is_shown = other == index;
+        let known_as = match is_shown {
+            true => format!("pane/{index}/close"),
+            false => format!("pane/{index}/close/{other}"),
+        };
+        let (_, name, glyph) = PaneAction::Close.parts(&tab.label, tab.content, Tongue::of(cx));
+        let name = super::titled(name, tab.title.as_deref());
+        let hover = match is_shown {
+            true => ink.line,
+            false => ink.surface,
+        };
+        let close = div()
+            .id(("close", tab.instance))
+            .tooltip(ink::tip(name.clone()))
+            .control_known_as(known_as.into(), Role::Button, name)
+            .size(px(CLOSE))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |close| close.bg(hover))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.pane_message(PaneMessage::Close(other), window, cx);
+            }))
+            .child(Icon::new(glyph).size(px(13.)));
+        match is_shown {
+            true => crate::a11y::keyboard(close, ink.ink).into_any_element(),
+            false => close
+                .opacity(0.)
+                .group_hover(group, |close| close.opacity(1.))
+                .into_any_element(),
+        }
+    }
+
+    fn rest(
+        &self,
+        shown: &StripDrawn,
+        left_out: usize,
+        ink: &Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu = Popover::Tabs(shown.instance);
+        let more = match left_out {
+            1 => "1 more window".to_owned(),
+            count => format!("{count} more windows"),
+        };
+        let name = Tongue::of(cx).says(more, format!("창 {left_out}개 더"));
+        let surface = ink.surface;
+        let button = div()
+            .id("rest")
+            .tooltip(ink::tip(name.clone()))
+            .control_known_as(
+                format!("pane/{}/tabs/rest", shown.index).into(),
+                Role::Button,
+                name,
+            )
+            .w(px(REST))
+            .h(px(BUTTON))
+            .mx(px(BESIDE_REST))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .text_color(ink.muted)
+            .cursor_pointer()
+            .hover(move |button| button.bg(surface))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle(menu, cx);
+            }))
+            .child(crate::a11y::said_otherwise(sans(500, 13.)).child(format!("+{left_out}")))
+            .child(Icon::new(IconName::ChevronDown).size(px(13.)));
+        let list = (shown.open == Some(menu)).then(|| {
+            let rows = (0..shown.tabs.len()).map(|nth| self.listed(shown, nth, ink, cx));
+            let rows = rows.collect();
+            self.hung(menu, rows, ink, window, cx)
+        });
+        let button = crate::a11y::keyboard(button, ink.ink);
+        opener(button, list.flatten(), ink)
+    }
+}
+
+pub(super) fn drawn_icon(icon: Icon) -> Div {
+    let place = div().w(px(16.)).flex_shrink_0().flex().justify_center();
+    place.child(icon.size(px(15.)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fitting, page};
+
+    #[test]
+    fn tabs_that_do_not_all_fit_leave_room_for_the_button_that_lists_them() {
+        assert_eq!(fitting(360., 3), 3);
+        assert_eq!(fitting(359., 3), 2);
+        assert_eq!(fitting(291., 3), 1);
+        assert_eq!(fitting(0., 3), 1);
+        assert_eq!(fitting(f32::INFINITY, 40), 40);
+    }
+
+    #[test]
+    fn a_tab_stands_where_it_did_whichever_of_its_page_is_shown() {
+        for at in 2..4 {
+            assert_eq!(page(at, 2, 5), 2..4);
+        }
+        assert_eq!(page(4, 2, 5), 4..5);
+    }
+}

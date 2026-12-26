@@ -29,6 +29,27 @@ pub(in crate::shell) fn label(
     }
 }
 
+/// The icon a program's view declares, or the app's own for what it shows itself.
+pub(in crate::shell) fn icon(
+    rail: &[crate::runtime::RailRow],
+    content: Content,
+) -> Option<gpui_kit::SharedString> {
+    let own = match content {
+        Content::Empty => "icons/search.svg",
+        Content::Help => "icons/book-open.svg",
+        Content::Memory => "icons/memory-stick.svg",
+        Content::Artifact => "icons/frame.svg",
+        Content::Settings => "icons/settings.svg",
+        Content::HaloLog => "icons/square-terminal.svg",
+        Content::View(program) => {
+            let row = rail.iter().find(|row| row.program == program);
+            let declared = row.map(|row| row.icon.clone());
+            return declared.filter(|icon| !icon.is_empty()).map(Into::into);
+        }
+    };
+    Some(own.into())
+}
+
 /// The key that keeps a menu's pick, as this machine's keyboards name it.
 pub(super) fn keep_key() -> &'static str {
     match super::keys::mac_labels() {

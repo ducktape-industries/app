@@ -135,8 +135,9 @@ impl WindowRoot {
         let stands = own.stands.clone();
         let voice = cx.new(|cx| Voice::new(window, cx));
         let panes = {
-            let (app, root, this) = (app.clone(), focus.clone(), cx.weak_entity());
-            cx.new(|cx| PaneLayer::new(app, key, kind, own.clone(), root, this, window, cx))
+            let (app, this) = (app.clone(), cx.weak_entity());
+            let keys = (focus.clone(), menu.clone());
+            cx.new(|cx| PaneLayer::new(app, key, kind, own.clone(), keys, this, window, cx))
         };
         let carried = console.then(|| {
             let (page, this) = (panes.read(cx).page.clone(), cx.weak_entity());

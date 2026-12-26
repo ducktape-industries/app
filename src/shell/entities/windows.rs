@@ -1273,6 +1273,7 @@ impl Windows {
                 notifications: net.notifications.clone(),
                 trails: net.trails.clone(),
                 prefs: self.common.prefs.clone(),
+                overlays: overlays.clone(),
             };
             cx.new(|cx| super::Panes::new(sources, cx))
         };

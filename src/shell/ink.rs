@@ -369,6 +369,7 @@ pub(super) fn radio_button(
 }
 
 /// How often a control was pressed to copy, known for as long as the control is drawn.
+#[derive(Clone)]
 pub(super) struct Copies(Entity<u64>);
 
 impl Copies {

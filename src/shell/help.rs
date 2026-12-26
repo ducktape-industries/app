@@ -39,6 +39,7 @@ pub(super) fn help_view(
     use super::ink::*;
     use gpui_kit::*;
     let side = layout == DrawnLayout::Sidebar;
+    let headless = layout == DrawnLayout::Headless;
     let ink = Ink::of(look, dark);
     let chord = |key| Words::as_is(chord_label(key));
     let section = |id: &'static str, title: Words| {
@@ -82,13 +83,12 @@ pub(super) fn help_view(
     let click = chrome.names_in.as_ref().map(|names_in| {
         t.says(
             format!(
-                "Click a program's name in {names_in}. It opens in the window you are \
-                 in, over what was there, which comes back once you close it. If the \
-                 desk shows it already, you go there."
+                "Click a program's name in {names_in}. It opens as a tab next to the \
+                 window you are in. If it is open already, you go there."
             ),
             format!(
-                "{names_in}에서 프로그램 이름을 누르세요. 지금 창 위에 열리고, 닫으면 그 자리에 \
-                 있던 것이 다시 보입니다. 이미 데스크에 보이고 있으면 그 창으로 갑니다."
+                "{names_in}에서 프로그램 이름을 누르세요. 지금 창 바로 옆에 탭으로 열립니다. \
+                 이미 열려 있으면 그 창으로 갑니다."
             ),
         )
     });
@@ -115,11 +115,24 @@ pub(super) fn help_view(
     let open: Vec<Words> = click.into_iter().chain(unfolds).chain(open).collect();
     let windows = [
         t.says(
+            format!(
+                "Windows open in one place are tabs in its title bar. Click a tab to turn to its \
+                 window, or drag it to a side to put it beside the others. {w} closes the window \
+                 you see and shows the tab to its left. Tabs with no room are listed by the + and \
+                 a number after the last one."
+            ),
+            format!(
+                "한자리에 연 창은 그 자리의 제목 막대에 탭으로 나란히 보입니다. 탭을 누르면 그 창이 \
+                 나오고, 끌어서 한쪽에 놓으면 나란히 놓입니다. {w}은(는) 보던 창을 닫고 바로 왼쪽 \
+                 탭의 창을 보여 줍니다. 자리가 모자란 탭은 마지막 탭 옆의 +숫자를 누르면 나옵니다."
+            ),
+        ),
+        t.says(
             "Drag a program's name, a row or a link onto a side of a window: it opens there, \
              beside what is open, in the place drawn as you drag. Let go in the middle and it \
-             opens over that window.",
+             opens as a tab next to that window.",
             "프로그램 이름이나 목록의 줄, 링크를 끌어 창의 한쪽에 놓으면, 끄는 동안 그려지는 \
-             그 자리에 나란히 열립니다. 가운데에 놓으면 그 창 위에 열립니다.",
+             그 자리에 나란히 열립니다. 가운데에 놓으면 그 창 옆에 탭으로 열립니다.",
         ),
         t.says(
             "Drag a title bar to move its window to another side, and the line between two \
@@ -232,7 +245,26 @@ pub(super) fn help_view(
             ),
         )),
         Some((Words::as_is(w), t.says("Close the window", "창 닫기"))),
-        Some((chord("`"), t.says("The next window", "다음 창"))),
+        (!headless & !cfg!(target_arch = "wasm32")).then(|| {
+            let tab = match super::keys::mac_labels() {
+                true => "⌃Tab",
+                false => "Ctrl Tab",
+            };
+            (
+                Words::as_is(tab),
+                t.says(
+                    "The next tab, and with Shift the one before",
+                    "다음 탭, Shift와 함께 누르면 이전 탭",
+                ),
+            )
+        }),
+        Some((
+            chord("`"),
+            match headless {
+                true => t.says("The next window", "다음 창"),
+                false => t.says("The window beside this one", "옆에 나란히 놓인 창"),
+            },
+        )),
         Some((
             Words::as_is(super::keys::step_labels().join(" ")),
             t.says(
@@ -243,7 +275,10 @@ pub(super) fn help_view(
         )),
         Some((
             chord("1–9"),
-            t.says("A window by its place", "자리 순서로 창 고르기"),
+            t.says(
+                "A tab by its place, or a window where this one has no tabs",
+                "순서로 탭 고르기, 탭이 없으면 자리 순서로 창 고르기",
+            ),
         )),
         Some((
             Words::as_is(network_label()),
@@ -433,11 +468,11 @@ fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
          다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.",
     );
     let desk_buttons = t.says(
-        "In a title bar, + opens another window of the same program, the \
-         arrow moves the window out into one of its own (its arrow brings it \
-         back), and × closes it.",
-        "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
-         (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.",
+        "In a title bar, ··· copies the window's link, opens another window of the \
+         same program, shows the window alone, or moves it out into one of its own \
+         (its arrow brings it back), and × closes it.",
+        "제목 막대의 ···에서는 창의 링크를 복사하고, 같은 프로그램의 창을 하나 더 열고, 그 창만 \
+         보거나 창을 따로 떼어 냅니다(떼어 낸 창의 화살표로 되돌립니다). ×는 창을 닫습니다.",
     );
     let column = t.says(
         format!(
@@ -506,8 +541,8 @@ mod tests {
         assert!(headless.line.contains(sidebar.line.as_str()));
         assert!(headless.line.contains("Open Ducktape"));
         assert_eq!(headless.names_in, None);
-        assert!(!headless.buttons.contains('+'));
-        assert!(bar.buttons.contains("+ opens another window"));
+        assert!(!headless.buttons.contains("···"));
+        assert!(bar.buttons.contains("··· copies the window's link"));
         assert!(!bar.line.contains("network's name"));
         assert!(!sidebar.line.contains("to switch networks;"));
         assert!(bar.line.contains("Manage networks…"));

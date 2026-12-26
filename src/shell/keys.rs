@@ -107,6 +107,8 @@ gpui_kit::actions!(
         CloseWindow,
         CycleForward,
         CycleBack,
+        NextTab,
+        PreviousTab,
         GoBack,
         GoForward,
         PaneAlone,
@@ -202,8 +204,8 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
         KeyBinding::new(kept("~"), CycleForward, DESK),
         KeyBinding::new(kept("shift-`"), CycleBack, DESK),
         KeyBinding::new(kept("shift-~"), CycleBack, DESK),
-        KeyBinding::new("ctrl-tab", CycleForward, DESK),
-        KeyBinding::new("ctrl-shift-tab", CycleBack, DESK),
+        KeyBinding::new("ctrl-tab", NextTab, DESK),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, DESK),
         KeyBinding::new(back, GoBack, STEPS),
         KeyBinding::new("mouseback", GoBack, STEPS),
         KeyBinding::new(forward, GoForward, STEPS),
@@ -293,6 +295,8 @@ fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
             ),
             MenuItem::action(t.says("Keep on Top", "항상 위에"), KeepOnTop).checked(on_top),
             MenuItem::separator(),
+            MenuItem::action(t.says("Next Tab", "다음 탭"), NextTab),
+            MenuItem::action(t.says("Previous Tab", "이전 탭"), PreviousTab),
             MenuItem::action(t.says("Next Window", "다음 윈도우"), CycleForward),
             MenuItem::action(t.says("Previous Window", "이전 윈도우"), CycleBack),
         ]),
@@ -359,12 +363,19 @@ impl WindowRoot {
         });
     }
 
-    fn cycle(&mut self, forward: bool, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+    /// `moves` on the desk; in the Headless layout, which has none, the keys go to the next OS window.
+    fn cycle(
+        &mut self,
+        forward: bool,
+        moves: PaneMessage,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.app.windows.read(cx).headless() {
             let (windows, key) = (self.app.windows.clone(), self.key);
             cx.defer(move |cx| windows.update(cx, |windows, cx| windows.cycle(key, forward, cx)));
         } else {
-            self.pane_message(PaneMessage::Cycle { forward }, window, cx);
+            self.pane_message(moves, window, cx);
         }
     }
 
@@ -411,21 +422,27 @@ impl WindowRoot {
                     .windows
                     .update(cx, |windows, cx| windows.toggle_on_top(key, cx));
             }))
-            .on_action(
-                cx.listener(|this, _: &CycleForward, window, cx| this.cycle(true, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &CycleBack, window, cx| this.cycle(false, window, cx)))
+            .on_action(cx.listener(|this, _: &CycleForward, window, cx| {
+                this.cycle(true, PaneMessage::Cycle { forward: true }, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CycleBack, window, cx| {
+                this.cycle(false, PaneMessage::Cycle { forward: false }, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.cycle(true, PaneMessage::Turn { forward: true }, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+                this.cycle(false, PaneMessage::Turn { forward: false }, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
                 this.pane_message(PaneMessage::Back, window, cx)
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 this.pane_message(PaneMessage::Forward, window, cx)
             }))
-            .on_action(
-                cx.listener(|this, FocusPane(index): &FocusPane, window, cx| {
-                    this.pane_message(PaneMessage::Focus(*index), window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, FocusPane(nth): &FocusPane, window, cx| {
+                this.pane_message(PaneMessage::Tab(*nth), window, cx)
+            }))
             .on_action(
                 cx.listener(|this, SwitchNetwork(place): &SwitchNetwork, _, cx| {
                     let (windows, key, place) = (this.app.windows.clone(), this.key, *place);

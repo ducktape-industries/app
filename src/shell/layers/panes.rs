@@ -3,9 +3,11 @@
 //! the places of a split desk and follows the one a person has hold of
 //! (`pane_drag.rs`), and reports the desk's size. A `PaneView` draws a pane's
 //! strip (`Strip`: its title bar and, while its view asks to notify, the
-//! permission bar, and the split's other places as tabs while the desk shows
-//! one at a time) and its body (a seat's tree, an empty window's finder or
-//! Help); both are cached views of their own. Neither layer nor pane view
+//! permission bar) and its body (a seat's tree, an empty window's finder or
+//! Help); both are cached views of their own. A title bar on the desk is the
+//! window's name, or the tabs of all the pane can turn to where that is more
+//! than one (`panes/tabs.rs`), with what else is done with the window in one
+//! menu (`panes/menus.rs`); `PaneAction` says which buttons it has. Neither layer nor pane view
 //! is cached: an uncached parent lets the cached views inside it hit (P6),
 //! so a seat's tree draws again only when its seat moves, and a strip only
 //! when what it shows does. A bare desk is its words (`EmptyPane`) and the
@@ -26,9 +28,10 @@
 //! the window (`WindowRoot::pane_message`).
 
 use super::super::entities::{
-    Derived, Desk, Entities, HelpDrawn, Notifications, Observed, Overlays, PaneDrawn, Panes, Prefs,
-    Seats, Slice, Stands, StripDrawn, TabDrawn, WindowEntities, Windows,
+    Derived, Desk, Entities, HelpDrawn, Notifications, Observed, Overlay, Overlays, PaneDrawn,
+    Panes, Popover, Prefs, Seats, Slice, Stands, StripDrawn, WindowEntities, Windows,
 };
+use super::super::ink::{self, Copies, Ink};
 use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, theme,
 };
@@ -43,10 +46,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 
+mod menus;
+mod tabs;
+
 pub(in crate::shell) use layout::TITLE;
+pub(in crate::shell) use tabs::tabs_fitting;
 /// A pane's strip on the desk; in an OS window of its own it is `TITLE`, a title bar's.
 pub(in crate::shell) const STRIP: f32 = 36.;
-const TAB: f32 = 220.;
+const BUTTON: f32 = 28.;
+const GAP: f32 = 8.;
 
 pub(in crate::shell) fn view_body(
     on_desk: bool,
@@ -58,6 +66,16 @@ pub(in crate::shell) fn view_body(
         true => (layout.room(index)).map(|room| (room.w, (room.h - STRIP).max(0.))),
         false => desk.map(|(width, height)| (width, height - TITLE)),
     }
+}
+
+/// What a strip on the desk keeps clear at its ends: its first tab begins at the pane's edge.
+fn sides(shown: &StripDrawn) -> (f32, f32) {
+    let left = match (shown.tabs.is_empty(), shown.leads_back) {
+        (true, _) => 16.,
+        (false, true) => 4.,
+        (false, false) => 0.,
+    };
+    (left, 4.)
 }
 
 fn strip_height(on_desk: bool) -> f32 {
@@ -112,7 +130,11 @@ pub(in crate::shell) fn strip_name(
     }
 }
 
-struct Drawn(layout::Layout);
+struct Drawn {
+    layout: layout::Layout,
+    /// The keys were on the tabs of the window in front as this frame began.
+    on_the_tabs: bool,
+}
 
 struct Measured {
     desk: (f32, f32),
@@ -137,6 +159,7 @@ pub(in crate::shell) struct PaneLayer {
     pub(in crate::shell) pane_keys: HashMap<u64, (FocusHandle, Option<FocusHandle>)>,
     pub(in crate::shell) panes_moved: bool,
     front: Option<u64>,
+    menu: Option<FocusHandle>,
     pub(in crate::shell) line: Option<pane_drag::HeldLine>,
     /// Where its page begins in the window, for what is carried over it.
     pub(in crate::shell) page: Page,
@@ -163,7 +186,7 @@ impl PaneLayer {
         key: WindowKey,
         kind: WindowKind,
         own: WindowEntities,
-        root: FocusHandle,
+        (root, menu): (FocusHandle, Option<FocusHandle>),
         desk_window: WeakEntity<WindowRoot>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -192,7 +215,7 @@ impl PaneLayer {
             cx.subscribe_in(
                 &cx.entity(),
                 window,
-                |this, _, drawn: &Drawn, window, cx| this.drawn(&drawn.0, window, cx),
+                |this, _, drawn: &Drawn, window, cx| this.drawn(drawn, window, cx),
             ),
         ];
         let mut this = Self {
@@ -213,6 +236,7 @@ impl PaneLayer {
             pane_keys: HashMap::new(),
             panes_moved: false,
             front: None,
+            menu,
             line: None,
             page: Page::default(),
             _subscriptions: subscriptions,
@@ -257,12 +281,13 @@ impl PaneLayer {
             let (app, key, kind, desk) = (self.app.clone(), self.key, self.kind, self.desk.clone());
             let (help, dark) = (self.help.clone(), self.dark.clone());
             let desk_window = self.window.clone();
+            let menus = (self.overlays.clone(), self.menu.clone());
             let (content, instance) = (pane.content, pane.instance);
             let slices = self.panes.update(cx, |panes, cx| panes.of(instance, cx));
             let view = cx.new(|cx| {
                 let strip = cx.new(|cx| {
                     let root = desk_window.clone();
-                    Strip::new(key, kind, &app, &slices.strip, root, window, cx)
+                    Strip::new((key, kind), &app, &slices.strip, menus, root, window, cx)
                 });
                 let body = match (seat, content) {
                     (Some(seat), _) => Body::Seat(Observed::new(&seat, cx)),
@@ -327,16 +352,52 @@ impl PaneLayer {
         }
     }
 
-    fn drawn(&mut self, shown: &layout::Layout, window: &mut Window, cx: &mut Context<Self>) {
+    fn drawn(&mut self, drawn: &Drawn, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.layout(cx);
-        if *shown != layout {
+        if drawn.layout != layout {
             return;
         }
+        self.close_a_menu_gone(&layout, cx);
+        let front = layout.front_pane().map(|pane| pane.instance);
+        let turned_by_its_tab = drawn.on_the_tabs & (self.front != front);
         let moved = self.front_pane_or_layout_changed(&layout, cx);
         for index in layout.shown() {
             let pane = &layout.panes[index];
-            let focused = layout.front() == Some(index);
-            self.pane_focus(pane.instance, focused && moved, window, cx);
+            let restore = moved & (layout.front() == Some(index));
+            let tabs = self.tabs(pane.instance, cx);
+            match tabs.filter(|_| restore & turned_by_its_tab) {
+                Some(tabs) => tabs.focus(window, cx),
+                None => self.pane_focus(pane.instance, restore, window, cx),
+            }
+        }
+    }
+
+    /// Where the keys stand on the tabs of the pane `instance`, while it has any.
+    pub(in crate::shell) fn tabs(&self, instance: u64, cx: &App) -> Option<FocusHandle> {
+        let strip = self.views.get(&instance)?.read(cx).strip.read(cx);
+        let has_tabs = !strip.drawn.read(cx).get().tabs.is_empty();
+        has_tabs.then(|| strip.stop.clone())
+    }
+
+    /// An open menu holds the desk's keys and presses: one whose button is gone would hold them with nothing
+    /// drawn to close.
+    fn close_a_menu_gone(&self, layout: &layout::Layout, cx: &mut App) {
+        let Some(Overlay::Menu(menu)) = *self.overlays.read(cx).get() else {
+            return;
+        };
+        let Some(pane) = menu.pane() else {
+            return;
+        };
+        let mut shown = layout.shown().into_iter();
+        let is_shown = shown.any(|index| layout.panes[index].instance == pane);
+        let view = self.views.get(&pane).filter(|_| is_shown);
+        let has_its_button = view.is_some_and(|view| {
+            let strip = view.read(cx).strip.read(cx);
+            strip.drawn.read(cx).get().opens(menu)
+        });
+        if !has_its_button {
+            self.overlays
+                .update(cx, |overlays, cx| overlays.close(Overlay::Menu(menu), cx));
         }
     }
 
@@ -409,7 +470,7 @@ impl PaneLayer {
 }
 
 impl Render for PaneLayer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.panes", 1);
         let layout = self.layout(cx);
         if layout
@@ -417,7 +478,11 @@ impl Render for PaneLayer {
             .iter()
             .all(|pane| self.views.contains_key(&pane.instance))
         {
-            cx.emit(Drawn(layout.clone()));
+            let tabs = self.front.and_then(|front| self.tabs(front, cx));
+            cx.emit(Drawn {
+                layout: layout.clone(),
+                on_the_tabs: tabs.is_some_and(|tabs| tabs.is_focused(window)),
+            });
         }
         let this = cx.entity();
         let (measure, desk, windows) = (this.clone(), self.desk.clone(), self.app.windows.clone());
@@ -668,7 +733,10 @@ impl Render for PaneView {
                     },
                 )
                 .when(self.kind == WindowKind::Console, |view| {
-                    view.aria_keyshortcuts(chord_label(&(index + 1).to_string()))
+                    view.aria_keyshortcuts(match drawn.nth.filter(|nth| *nth < 9) {
+                        Some(nth) => chord_label(&(nth + 1).to_string()),
+                        None => chord_label("`"),
+                    })
                 })
                 .track_focus(&self.own))
             .flex_1()
@@ -695,6 +763,9 @@ pub(in crate::shell) struct Strip {
     kind: WindowKind,
     window: WeakEntity<WindowRoot>,
     drawn: Observed<Derived<StripDrawn>>,
+    stop: FocusHandle,
+    overlays: Entity<Overlays>,
+    menu: Option<FocusHandle>,
     notifications: Entity<Notifications>,
     prefs: Entity<Slice<Prefs>>,
     _names_its_window: Option<Subscription>,
@@ -710,13 +781,51 @@ enum PaneAction {
     Close,
     CopyLink,
     Back,
+    More,
 }
 
 impl PaneAction {
+    /// The buttons at the end of a strip. On the desk they are what brings the split back while one pane
+    /// covers it, the menu of the rest, and what closes the pane where no tab does.
+    fn of(shown: &StripDrawn) -> Vec<Self> {
+        Self::those(match shown.on_desk {
+            true => [
+                (Self::Split, shown.alone == Some(true)),
+                (Self::More, true),
+                (Self::Close, shown.tabs.is_empty()),
+            ],
+            false => [
+                (Self::CopyLink, shown.links),
+                (Self::PopIn, !shown.headless),
+                (Self::Close, true),
+            ],
+        })
+    }
+
+    /// The rows of `More`.
+    fn listed(shown: &StripDrawn) -> Vec<Self> {
+        Self::those([
+            (Self::CopyLink, shown.links),
+            (Self::Another, true),
+            (Self::Alone, shown.alone == Some(false)),
+            (Self::PopOut, shown.pops_out),
+        ])
+    }
+
+    fn those<const N: usize>(actions: [(Self, bool); N]) -> Vec<Self> {
+        let there = actions.into_iter().filter(|(_, there)| *there);
+        there.map(|(action, _)| action).collect()
+    }
+
     fn is_of_one_window(self) -> bool {
+        !matches!(self, Self::Another | Self::Split | Self::Back)
+    }
+
+    fn chord(self) -> Option<String> {
         match self {
-            Self::PopOut | Self::PopIn | Self::Close | Self::CopyLink | Self::Alone => true,
-            Self::Another | Self::Split | Self::Back => false,
+            Self::Alone | Self::Split => Some(chord_label("⇧↩")),
+            Self::Back => Some(super::super::keys::step_labels()[0].to_owned()),
+            _ => None,
         }
     }
 
@@ -739,7 +848,7 @@ impl PaneAction {
             ),
             Self::Alone => (
                 "alone",
-                t.says(format!("Show only {window}"), format!("{window}만 보기")),
+                t.says("Show only this window", "이 창만 보기"),
                 IconName::Maximize,
             ),
             Self::Split => (
@@ -749,10 +858,7 @@ impl PaneAction {
             ),
             Self::PopOut => (
                 "popout",
-                t.says(
-                    format!("Open {label} in a new window"),
-                    format!("{label}을(를) 새 창으로 열기"),
-                ),
+                t.says("Move to a new window", "새 창으로 떼어 내기"),
                 IconName::SquareArrowOutUpRight,
             ),
             Self::PopIn => (
@@ -770,23 +876,25 @@ impl PaneAction {
             ),
             Self::CopyLink => (
                 "copy-link",
-                t.says(
-                    format!("Copy link to {label}"),
-                    format!("{label} 링크 복사"),
-                ),
+                t.says("Copy link", "링크 복사"),
                 IconName::Link,
             ),
             Self::Back => ("back", t.says("Back", "뒤로"), IconName::ArrowLeft),
+            Self::More => (
+                "more",
+                t.says(format!("{window} menu"), format!("{window} 메뉴")),
+                IconName::Ellipsis,
+            ),
         }
     }
 }
 
 impl Strip {
     fn new(
-        key: WindowKey,
-        kind: WindowKind,
+        (key, kind): (WindowKey, WindowKind),
         app: &Entities,
         drawn: &Entity<Derived<StripDrawn>>,
+        (overlays, menu): (Entity<Overlays>, Option<FocusHandle>),
         root: WeakEntity<WindowRoot>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -803,6 +911,9 @@ impl Strip {
             kind,
             window: root,
             drawn: Observed::new(drawn, cx),
+            stop: cx.focus_handle().tab_stop(true),
+            overlays,
+            menu,
             notifications: app.notifications.clone(),
             prefs: app.prefs.clone(),
             _names_its_window: names_its_window,
@@ -823,43 +934,73 @@ impl Strip {
         panes.get(index).and_then(|pane| pane.link(chain))
     }
 
-    fn pane_button(
+    fn act(
         &self,
-        index: usize,
-        content: Content,
         action: PaneAction,
-        ink: &super::super::ink::Ink,
+        copies: Option<&Copies>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        use super::super::ink::{Copies, done_for_a_moment, icon};
+    ) {
+        let shown = self.drawn.read(cx).get();
+        let (index, instance, content) = (shown.index, shown.instance, shown.content);
+        let message = match action {
+            PaneAction::Another => PaneMessage::Another(content),
+            PaneAction::Alone | PaneAction::Split => PaneMessage::Alone(index),
+            PaneAction::Close => PaneMessage::Close(index),
+            PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
+            PaneAction::PopIn => PaneMessage::PopIn,
+            PaneAction::Back => PaneMessage::Back,
+            PaneAction::More => {
+                self.toggle(Popover::Window(instance), cx);
+                return;
+            }
+            PaneAction::CopyLink => {
+                if let Some((copies, link)) = copies.zip(self.link_of(index, cx)) {
+                    copies.copy(link, cx)
+                }
+                return;
+            }
+        };
+        self.pane_message(message, window, cx);
+    }
+
+    /// `copies` is what the strip was asked to copy so far, which the button that copies says, or the one
+    /// whose menu does.
+    fn pane_button(
+        &self,
+        action: PaneAction,
+        copies: Option<&Copies>,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let hover = ink.surface;
         let drawn = self.drawn.read(cx).get();
-        let (id, name, glyph) = action.parts(&drawn.label, content, Tongue::of(cx));
-        let tip = super::super::ink::tip(name.clone());
-        let name = match (action.is_of_one_window(), &drawn.title) {
-            (true, Some(title)) => Words::joined([name, Words::as_is(title.clone())], ", "),
-            _ => name,
+        let (id, name, glyph) = action.parts(&drawn.label, drawn.content, Tongue::of(cx));
+        let known_as = format!("pane/{}/{id}", drawn.index);
+        let tip = ink::tip(name.clone());
+        let name = match action.is_of_one_window() {
+            true => titled(name, drawn.title.as_deref()),
+            false => name,
         };
-        let (id, known_as) = (SharedString::from(id), format!("pane/{index}/{id}"));
-        let [back, _] = super::super::keys::step_labels();
-        let chord = matches!(action, PaneAction::Back).then_some(back);
-        let glyph = gpui_kit::component::Icon::new(glyph).size(px(18.));
-        let copies = matches!(action, PaneAction::CopyLink).then(|| Copies::of(&id, window, cx));
-        let glyph = match &copies {
+        let copies = copies.filter(|_| matches!(action, PaneAction::CopyLink | PaneAction::More));
+        let glyph = div().child(gpui_kit::component::Icon::new(glyph).size(px(18.)));
+        let glyph = match copies {
             Some(copies) => {
-                let done = icon("icons/check.svg", ink.ok).size(px(18.));
-                done_for_a_moment(copies.times(cx), div().child(done), div().child(glyph))
+                let done = ink::icon("icons/check.svg", ink.ok).size(px(18.));
+                ink::done_for_a_moment(copies.times(cx), div().child(done), glyph)
             }
-            None => div().child(glyph),
+            None => glyph,
         };
+        let copies = copies.cloned();
         crate::a11y::keyboard(
             div()
                 .id(id)
                 .tooltip(tip)
                 .control_known_as(known_as.into(), Role::Button, name)
-                .when_some(chord, |button, chord| button.aria_keyshortcuts(chord))
-                .size(px(28.))
+                .when_some(action.chord(), |button, chord| {
+                    button.aria_keyshortcuts(chord)
+                })
+                .size(px(BUTTON))
                 .text_color(ink.muted)
                 .flex()
                 .items_center()
@@ -869,160 +1010,53 @@ impl Strip {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    let message = match action {
-                        PaneAction::Another => PaneMessage::Another(content),
-                        PaneAction::Alone | PaneAction::Split => PaneMessage::Alone(index),
-                        PaneAction::Close => PaneMessage::Close(index),
-                        PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
-                        PaneAction::PopIn => PaneMessage::PopIn,
-                        PaneAction::Back => PaneMessage::Back,
-                        PaneAction::CopyLink => {
-                            let link = this.link_of(index, cx);
-                            if let Some((copies, link)) = copies.as_ref().zip(link) {
-                                copies.copy(link, cx)
-                            }
-                            return;
-                        }
-                    };
-                    this.pane_message(message, window, cx);
+                    this.act(action, copies.as_ref(), window, cx);
                 }))
                 .child(glyph),
             ink.ink,
         )
     }
 
-    /// The place the split shows instead of this one once it is pressed, in the strip of pane `index`.
-    fn tab(
-        &self,
-        index: usize,
-        tab: &TabDrawn,
-        ink: &super::super::ink::Ink,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = Tongue::of(cx);
-        let window = window_name(&tab.label, tab.content, t);
-        let shows = t.says(format!("Show {window}"), format!("{window} 보기"));
-        let (name, said) = match &tab.title {
-            Some(title) => {
-                let title = Words::as_is(title.clone());
-                (Words::joined([shows, title.clone()], ", "), title)
-            }
-            None => (shows, tab.label.clone()),
-        };
-        let (other, hover) = (tab.index, ink.surface);
-        let tab = super::super::ink::sans(400, 13.)
-            .id(("tab", tab.instance))
-            .tooltip(super::super::ink::tip(name.clone()))
-            .control_known_as(
-                format!("pane/{index}/show/{other}").into(),
-                Role::Button,
-                name,
-            )
-            .flex()
-            .flex_1()
-            .items_center()
-            .min_w_0()
-            .max_w(px(TAB))
-            .h_full()
-            .px(px(10.))
-            .text_color(ink.muted)
-            .cursor_pointer()
-            .hover(move |tab| tab.bg(hover))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.pane_message(PaneMessage::Focus(other), window, cx);
-            }))
-            .child(div().min_w_0().truncate().child(said));
-        crate::a11y::keyboard(tab, ink.ink).into_any_element()
-    }
-
-    fn title_bar(
-        &self,
-        ink: &super::super::ink::Ink,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn title_bar(&self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.drawn.read(cx).get().clone();
         let StripDrawn {
             index,
-            instance,
             focused,
-            leads_back,
             on_desk,
-            alone,
-            content,
-            pops_out,
-            links,
-            headless,
             ..
         } = shown;
-        let console = self.kind == WindowKind::Console;
+        let copies = (shown.links).then(|| Copies::of(&"copy-link".into(), window, cx));
+        let buttons = PaneAction::of(&shown).into_iter();
+        let buttons: Vec<_> = buttons
+            .map(|action| match action {
+                PaneAction::More => self.more(&shown, copies.as_ref(), ink, window, cx),
+                action => self
+                    .pane_button(action, copies.as_ref(), ink, cx)
+                    .into_any_element(),
+            })
+            .collect();
         let controls = div()
             .flex()
             .items_center()
-            .gap(px(if on_desk { 8. } else { 2. }))
-            .when(links, |strip| {
-                strip.child(self.pane_button(index, content, PaneAction::CopyLink, ink, window, cx))
-            })
-            .when(console, |strip| {
-                strip.child(self.pane_button(index, content, PaneAction::Another, ink, window, cx))
-            })
-            .when(console && pops_out, |strip| {
-                strip.child(self.pane_button(index, content, PaneAction::PopOut, ink, window, cx))
-            })
-            .when(!console && !headless, |strip| {
-                strip.child(self.pane_button(index, content, PaneAction::PopIn, ink, window, cx))
-            })
-            .when_some(alone, |strip, alone| {
-                let action = match alone {
-                    false => PaneAction::Alone,
-                    true => PaneAction::Split,
-                };
-                strip.child(self.pane_button(index, content, action, ink, window, cx))
-            })
-            .child(self.pane_button(index, content, PaneAction::Close, ink, window, cx));
+            .gap(px(if on_desk { GAP } else { 2. }))
+            .children(buttons);
         let lights = theme::traffic_lights(window).filter(|_| !on_desk);
-        let tools = (!console && headless && index == 0)
+        let console = self.kind == WindowKind::Console;
+        let tools = (!console && shown.headless && index == 0)
             .then(|| self.window.upgrade())
             .flatten()
             .and_then(|root| root.read(cx).chrome.clone())
             .map(gpui_kit::AnyView::from);
         let handle = lights.is_some();
-        let back = leads_back.then(|| {
-            self.pane_button(index, content, PaneAction::Back, ink, window, cx)
-                .into_any_element()
-        });
+        let back = (shown.leads_back).then(|| self.pane_button(PaneAction::Back, None, ink, cx));
         let (left, right) = match on_desk {
-            true => (16., 4.),
+            true => sides(&shown),
             false => (lights.unwrap_or(12.), 2.),
         };
-        let has_the_keys = focused && alone == Some(false);
-        let named = {
-            let title = div().flex().items_center().flex_1().min_w_0().h_full();
-            let title = title.when(on_desk || handle, |title| {
-                let title_said = shown.title.as_deref().unwrap_or_default();
-                let said = std::iter::once(&*shown.label)
-                    .chain(shown.within.iter().map(String::as_str))
-                    .chain(Some(title_said).filter(|said| !said.is_empty()));
-                let said = Words::as_is(said.collect::<Vec<_>>().join(", "));
-                let known_as = format!("pane/{index}/title");
-                let named = div().id("title").min_w_0();
-                title.child(
-                    crate::a11y::read_as_known(named, known_as.into(), said).child(strip_name(
-                        &shown.label,
-                        &shown.within,
-                        shown.title.as_deref(),
-                        on_desk,
-                        ink,
-                    )),
-                )
-            });
-            let words = shown
-                .title
-                .clone()
-                .unwrap_or_else(|| shown.label.to_string());
-            lifts(("strip", instance), Load::Own(instance), words, title)
+        let has_the_keys = focused && shown.alone == Some(false);
+        let named = match shown.tabs.is_empty() {
+            true => Self::named(&shown, on_desk || handle, ink),
+            false => self.tabs(&shown, ink, window, cx),
         };
         div()
             .id("strip")
@@ -1031,7 +1065,7 @@ impl Strip {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(GAP))
             .pl(px(left))
             .pr(px(right))
             .border_b_1()
@@ -1053,23 +1087,7 @@ impl Strip {
                 }),
             )
             .children(back)
-            .child(match shown.tabs.is_empty() {
-                true => named,
-                false => {
-                    let own = div().flex().flex_1().min_w_0().max_w(px(TAB)).h_full();
-                    let mut own = Some(own.px(px(10.)).bg(ink.surface).child(named));
-                    let tabs = shown
-                        .tabs
-                        .iter()
-                        .filter_map(|tab| match tab.index == index {
-                            true => own.take().map(IntoElement::into_any_element),
-                            false => Some(self.tab(index, tab, ink, cx)),
-                        });
-                    let tabs: Vec<_> = tabs.collect();
-                    let row = div().flex().flex_1().min_w_0().h_full();
-                    row.children(tabs).into_any_element()
-                }
-            })
+            .child(named)
             .children(tools)
             .child(controls)
             .when(has_the_keys, |strip| {
@@ -1077,6 +1095,34 @@ impl Strip {
                 strip.child(mark.h(px(2.)).bg(ink.ink))
             })
             .into_any_element()
+    }
+
+    /// The name of the window a strip shows, which carries it; in an OS window whose own title bar says it,
+    /// room alone.
+    fn named(shown: &StripDrawn, says_it: bool, ink: &Ink) -> AnyElement {
+        let title = div().flex().items_center().flex_1().min_w_0().h_full();
+        let title = title.when(says_it, |title| {
+            let title_said = shown.title.as_deref().unwrap_or_default();
+            let said = std::iter::once(&*shown.label)
+                .chain(shown.within.iter().map(String::as_str))
+                .chain(Some(title_said).filter(|said| !said.is_empty()));
+            let said = Words::as_is(said.collect::<Vec<_>>().join(", "));
+            let known_as = format!("pane/{}/title", shown.index);
+            let named = div().id("title").min_w_0();
+            title.child(
+                crate::a11y::read_as_known(named, known_as.into(), said).child(strip_name(
+                    &shown.label,
+                    &shown.within,
+                    shown.title.as_deref(),
+                    shown.on_desk,
+                    ink,
+                )),
+            )
+        });
+        let title_said = shown.title.clone();
+        let words = title_said.unwrap_or_else(|| shown.label.to_string());
+        let (id, load) = (("strip", shown.instance), Load::Own(shown.instance));
+        lifts(id, load, words, title)
     }
 
     fn permission_bar(
@@ -1163,6 +1209,14 @@ fn window_name(label: &str, content: Content, t: Tongue) -> Words {
     match content {
         Content::Empty => t.says("empty window", "빈 창"),
         _ => t.says(format!("{label} window"), format!("{label} 창")),
+    }
+}
+
+/// `name`, and which of the program's windows it is of.
+fn titled(name: Words, title: Option<&str>) -> Words {
+    match title {
+        Some(title) => Words::joined([name, Words::as_is(title.to_owned())], ", "),
+        None => name,
     }
 }
 

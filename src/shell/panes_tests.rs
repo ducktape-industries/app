@@ -53,22 +53,30 @@ pub(super) fn console(
 
 #[gpui_kit::test]
 fn pane_strip_ax_actions_open_close_and_move_instances(cx: &mut TestAppContext) {
-    let (app, key, view, mut native) = console(cx);
+    let (app, console_key, view, mut native) = console(cx);
+    press_front("more", &view, &mut native);
     let nodes = native.update(draw);
-    for control in ["another", "close", "popout"] {
+    for (control, role) in [
+        ("more", "Button"),
+        ("close", "Button"),
+        ("another", "MenuItem"),
+        ("popout", "MenuItem"),
+    ] {
         let id = format!("console:pane/0/{control}");
         assert!(
             nodes
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|node| node["id"] == id && node["role"] == "Button"),
+                .any(|node| node["id"] == id && node["role"] == role),
             "missing {id}: {nodes}"
         );
     }
+    key(&mut native, "escape");
+    assert_eq!(open_now(&view, &mut native), None);
     const MANY: usize = 12;
     for expected in 2..=MANY {
-        press_front("another", &view, &mut native);
+        choose_front("another", &view, &mut native);
         native.update(|window, cx| {
             draw(window, cx);
             assert_eq!(view.read(cx).layout(cx).panes.len(), expected);
@@ -79,9 +87,9 @@ fn pane_strip_ax_actions_open_close_and_move_instances(cx: &mut TestAppContext) 
         layout.panes[layout.focused()].instance
     });
     // the pane leaves for a window of its own, which `Windows` opens
-    press_front("popout", &view, &mut native);
+    choose_front("popout", &view, &mut native);
     native.run_until_parked();
-    let (popped_key, popped_handle, popped) = popped(&app, key, &mut native);
+    let (popped_key, popped_handle, popped) = popped(&app, console_key, &mut native);
     native.update(|_, cx| {
         assert_eq!(view.read(cx).layout(cx).panes.len(), MANY - 1);
         assert_eq!(popped.read(cx).layout(cx).panes[0].instance, instance);
@@ -120,9 +128,15 @@ fn press_front(control: &str, view: &Entity<WindowRoot>, native: &mut VisualTest
     });
 }
 
+/// A row of the menu of the window with the keys, pressed.
+fn choose_front(row: &str, view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+    press_front("more", view, native);
+    press_front(row, view, native);
+}
+
 /// Two windows side by side, the second on the right with the keys.
 fn side_by_side(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
-    press_front("another", view, native);
+    choose_front("another", view, native);
     pane(view, PaneMessage::Side(layout::Side::Right), native);
     settle(native);
     let layout = native.update(|_, cx| view.read(cx).layout(cx));
@@ -257,7 +271,7 @@ fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
     let whole = [left as i64, top as i64, width as i64, height as i64];
     assert_eq!([split[0][0], split[1][2]], [whole[0], whole[2]]);
     assert_eq!(split[1][0] - split[0][2], 1, "a line between them");
-    press_front("alone", &view, &mut native);
+    choose_front("alone", &view, &mut native);
     settle(&mut native);
     assert_eq!(pane_box(&mut native, 1), whole);
     assert_eq!(
@@ -277,8 +291,8 @@ fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
         Some((width - left, height - top - layers::STRIP)),
         "its view is laid out at the desk's size"
     );
-    let strip = (width / 2., top + 18.);
-    drag(&mut native, strip, (strip.0 + 80., top + 120.));
+    let its_tab = (left + 300., top + 18.);
+    drag(&mut native, its_tab, (its_tab.0 + 80., top + 120.));
     assert_eq!(pane_box(&mut native, 1), whole);
     press_front("split", &view, &mut native);
     settle(&mut native);
@@ -287,7 +301,7 @@ fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
         split,
         "back as it was"
     );
-    press_front("popout", &view, &mut native);
+    choose_front("popout", &view, &mut native);
     native.run_until_parked();
     settle(&mut native);
     assert_eq!(pane_box(&mut native, 0), whole);
@@ -376,6 +390,127 @@ fn tab_never_reaches_a_window_another_stands_alone_over(cx: &mut TestAppContext)
     assert!(
         ids(&nodes).contains(&format!("console:pane/{covered}/close")),
         "back: {nodes}"
+    );
+}
+
+/// What the strip of the window in front says of its tabs: each one's window, and whether it is the one shown.
+fn strip_tabs(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> Vec<(usize, bool)> {
+    let front = native.update(|_, cx| view.read(cx).layout(cx).focused());
+    let (own, other) = (
+        format!("console:pane/{front}/title"),
+        format!("console:pane/{front}/show/"),
+    );
+    let nodes = native.update(draw);
+    let tabs = nodes.as_array().unwrap().iter();
+    tabs.filter(|node| node["role"] == "Tab")
+        .filter_map(|node| {
+            let id = node["id"].as_str()?;
+            let shown = (id == own).then_some((front, true));
+            shown.or_else(|| Some((id.strip_prefix(&other)?.parse().ok()?, false)))
+        })
+        .collect()
+}
+
+/// A pane that holds more than one window says so, and which it shows: each has its tab, a press on one
+/// shows its window, its × closes that window alone, and what ⌘W shows next is the tab to the left.
+#[gpui_kit::test]
+fn a_pane_lists_its_windows_as_tabs_and_shows_which_is_next(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    assert!(strip_tabs(&view, &mut native).is_empty(), "one window");
+    for _ in 0..2 {
+        key(&mut native, "secondary-n");
+    }
+    settle(&mut native);
+    let tabs = strip_tabs(&view, &mut native);
+    assert_eq!(tabs, [(0, false), (1, false), (2, true)]);
+    native.update(|window, cx| press("pane/2/show/1", window, cx));
+    settle(&mut native);
+    let tabs = strip_tabs(&view, &mut native);
+    assert_eq!(tabs, [(0, false), (1, true), (2, false)]);
+    assert!(in_front(&mut native, &view), "a press puts the keys in it");
+    key(&mut native, "secondary-w");
+    let tabs = strip_tabs(&view, &mut native);
+    assert_eq!(tabs, [(0, true), (1, false)], "the one to the left");
+    native.update(|window, cx| press("pane/0/close/1", window, cx));
+    settle(&mut native);
+    assert_eq!(panes(&mut native, &view), (1, 0));
+    assert!(strip_tabs(&view, &mut native).is_empty());
+}
+
+/// The arrows go along the tabs and keep the keys on them, whichever window they show; Enter on the one
+/// shown puts the keys in it.
+#[gpui_kit::test]
+fn the_arrows_turn_a_panes_tabs_and_stay_on_them(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    key(&mut native, "secondary-n");
+    let holds = |native: &mut VisualTestContext| {
+        native.update(|window, cx| {
+            draw(window, cx);
+            let held = super::layers::tests::holding(window, cx);
+            held.map(|held| held.borrow().id.clone())
+                .unwrap_or_default()
+        })
+    };
+    native.update(|window, cx| {
+        draw(window, cx);
+        let front = view.read(cx).layout(cx).panes[1].instance;
+        let panes = view.read(cx).panes.clone();
+        let tabs = panes.read(cx).tabs(front, cx).expect("two windows");
+        tabs.focus(window, cx);
+    });
+    assert_eq!(holds(&mut native), "pane/1/title");
+    for shown in [0, 1, 0] {
+        key(&mut native, "left");
+        settle(&mut native);
+        assert_eq!(panes(&mut native, &view), (2, shown));
+        assert_eq!(holds(&mut native), format!("pane/{shown}/title"));
+    }
+    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+    key(&mut native, "enter");
+    native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+    settle(&mut native);
+    assert!(in_front(&mut native, &view));
+}
+
+/// Tabs that do not all fit are counted by a button whose menu lists every one; it goes with the button.
+#[gpui_kit::test]
+fn tabs_with_no_room_are_listed_by_the_button_that_counts_them(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    let (_, height) = layers::tests::WINDOW;
+    let resized = |width: f32, native: &mut VisualTestContext| {
+        native.simulate_resize(gpui_kit::size(px(width), px(height)));
+        settle(native);
+    };
+    for _ in 0..4 {
+        key(&mut native, "secondary-n");
+    }
+    let rest = "console:pane/4/tabs/rest".to_owned();
+    settle(&mut native);
+    assert!(!ids(&native.update(draw)).contains(&rest));
+    resized(layers::NETWORK_RAIL + 420., &mut native);
+    let tabs = strip_tabs(&view, &mut native);
+    assert_eq!(tabs, [(4, true)], "two stand at a time, by their places");
+    native.update(|window, cx| press("pane/4/tabs/rest", window, cx));
+    let listed = ids(&native.update(draw));
+    for index in 0..5 {
+        let row = format!("console:pane-tabs-menu/{index}");
+        assert!(listed.contains(&row), "{listed:?}");
+    }
+    native.update(|window, cx| press("pane-tabs-menu/1", window, cx));
+    settle(&mut native);
+    assert_eq!(panes(&mut native, &view), (5, 1));
+    let tabs = strip_tabs(&view, &mut native);
+    assert_eq!(tabs, [(0, false), (1, true)]);
+    let is_open = |native: &mut VisualTestContext| {
+        native.update(|_, cx| view.read(cx).overlays.read(cx).get().is_some())
+    };
+    native.update(|window, cx| press("pane/1/tabs/rest", window, cx));
+    settle(&mut native);
+    assert!(is_open(&mut native));
+    resized(layers::tests::WINDOW.0, &mut native);
+    assert!(
+        !is_open(&mut native),
+        "a menu no button opened covers the desk"
     );
 }
 
@@ -1014,8 +1149,12 @@ fn help_opens_in_a_window_the_app_draws(cx: &mut TestAppContext) {
             .filter_map(|node| node["id"].as_str())
             .collect();
         assert!(ids.contains(&"console:help/page"), "{ids:?}");
-        assert!(!ids.contains(&format!("console:pane/{index}/popout").as_str()));
+        assert_eq!(layout.focused(), index);
     });
+    press_front("more", &view, &mut native);
+    let menu = ids(&native.update(draw));
+    assert!(menu.iter().any(|id| id.ends_with("/another")), "{menu:?}");
+    assert!(!menu.iter().any(|id| id.ends_with("/popout")), "{menu:?}");
 }
 
 /// The window with the keys on the right of the desk, as narrow as it goes.
@@ -2993,7 +3132,9 @@ fn a_popped_out_seat_moves_into_its_window_when_it_opens(cx: &mut TestAppContext
         "the seat starts in the console"
     );
     // the pane leaves for a window of its own, which `Windows` opens
-    native.update(|window, cx| press(&format!("pane/{index}/popout"), window, cx));
+    for control in ["more", "popout"] {
+        native.update(|window, cx| press(&format!("pane/{index}/{control}"), window, cx));
+    }
     native.run_until_parked();
     let (_, popped_handle, _) = popped(&app, key, &mut native);
     assert_eq!(
@@ -3141,8 +3282,8 @@ fn a_switch_between_panes_or_windows_renders_no_view_tree(cx: &mut TestAppContex
         pane(&view, PaneMessage::Another(name.into()), &mut native);
     }
     let (_, out, _) = pop_out(&app, key, &view, &mut native);
-    pane(&view, PaneMessage::Focus(1), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Left), &mut native);
+    pane(&view, PaneMessage::Focus(2), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     let mut windows = [VisualTestContext::from_window(out, &native), native];
     let settled = |windows: &mut [VisualTestContext; 2]| {
         for _ in 0..8 {
@@ -3523,6 +3664,7 @@ fn copy_link_copies_the_route_the_panes_view_shows(cx: &mut TestAppContext) {
     seed.session.chain = "testkit#0a1b2c3d".into();
     let (_, _, view, mut native) = super::layers::tests::open_console(seed, cx);
     let copied = |native: &mut VisualTestContext| {
+        native.update(|window, cx| press("pane/0/more", window, cx));
         native.update(|window, cx| press("pane/0/copy-link", window, cx));
         native.read_from_clipboard().and_then(|item| item.text())
     };
@@ -3568,6 +3710,7 @@ fn a_copied_link_stays_marked_as_a_window_opens_and_closes_before_its_own(cx: &m
     pane(&view, PaneMessage::Another(LINKED.into()), &mut native);
     pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     assert_eq!(marked(&mut native), 0);
+    native.update(|window, cx| press("pane/1/more", window, cx));
     native.update(|window, cx| press("pane/1/copy-link", window, cx));
     pane(&view, PaneMessage::Focus(0), &mut native);
     assert_eq!(marked(&mut native), 1);

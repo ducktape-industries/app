@@ -55,9 +55,13 @@ impl Address {
             Overlay::Menu(Popover::Account) => Self::Account,
             Overlay::Menu(Popover::Notifications) => Self::Notifications,
             Overlay::Network
-            | Overlay::Menu(Popover::Node | Popover::Group(_) | Popover::NetworkTile(_)) => {
-                Self::Desk(chain)
-            }
+            | Overlay::Menu(
+                Popover::Node
+                | Popover::Group(_)
+                | Popover::NetworkTile(_)
+                | Popover::Tabs(_)
+                | Popover::Window(_),
+            ) => Self::Desk(chain),
         }
     }
 
@@ -196,12 +200,13 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_of_the_bar_is_addressed_as_the_console_it_hangs_from() {
+    fn a_menu_is_addressed_as_the_console_it_hangs_in() {
         let chain = Some("duckpond-725bcad1".to_owned());
         let menus = [
             Overlay::Network,
             Overlay::Menu(Popover::Node),
             Overlay::Menu(Popover::NetworkTile(0)),
+            Overlay::Menu(Popover::Tabs(1)),
         ];
         for menu in menus {
             assert_eq!(

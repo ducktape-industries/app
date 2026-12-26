@@ -1,7 +1,7 @@
 //! How a desk is shared: one place that takes all of it, or places side by side and one above the other
 //! that take it without a gap and without covering each other. A place holds the panes opened there, by
-//! instance, the one it shows last. `Layout` keeps the panes and which has the keys; this keeps only
-//! where each stands, so a change of the tree is a change of nothing else.
+//! instance, in the order their tabs stand, and shows one of them (`Place`). `Layout` keeps the panes and
+//! which has the keys; this keeps only where each stands, so a change of the tree is a change of nothing else.
 
 use super::{Frame, MIDDLE, MIN_HEIGHT, Side};
 
@@ -39,10 +39,77 @@ impl Side {
     }
 }
 
+/// The panes opened in one place, in the order their tabs stand, and which of them it shows. On disk it is
+/// the panes alone, which an app that kept the one shown last reads too: `KeptDesk::shown` says which is.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "Vec<u64>", into = "Vec<u64>")]
+pub(crate) struct Place {
+    held: Vec<u64>,
+    shown: usize,
+}
+
+impl From<Vec<u64>> for Place {
+    fn from(held: Vec<u64>) -> Self {
+        let shown = held.len().saturating_sub(1);
+        Self { held, shown }
+    }
+}
+
+impl From<Place> for Vec<u64> {
+    fn from(place: Place) -> Self {
+        place.held
+    }
+}
+
+impl Place {
+    pub(crate) fn held(&self) -> &[u64] {
+        &self.held
+    }
+
+    pub(crate) fn holds(&self, instance: u64) -> bool {
+        self.held.contains(&instance)
+    }
+
+    pub(crate) fn shown(&self) -> Option<u64> {
+        self.held.get(self.shown).copied()
+    }
+
+    /// The one it shows of those that are `there`: the nearest before it where it is not, else after it.
+    pub(crate) fn shown_of(&self, there: impl Fn(u64) -> bool) -> Option<u64> {
+        let (upto, after) = self.held.split_at((self.shown + 1).min(self.held.len()));
+        let mut nearest = upto.iter().rev().chain(after).copied();
+        nearest.find(|&instance| there(instance))
+    }
+
+    fn turn_to(&mut self, instance: u64) {
+        let at = self.held.iter().position(|&held| held == instance);
+        self.shown = at.unwrap_or(self.shown);
+    }
+
+    fn put_next(&mut self, instance: u64) {
+        let next = (self.shown + 1).min(self.held.len());
+        self.held.insert(next, instance);
+        self.shown = next;
+    }
+
+    /// Only those it `keeps`: where the one it showed is not among them, it shows the one before it, else after.
+    fn keep(&mut self, keeps: &mut impl FnMut(u64) -> bool) {
+        let kept: Vec<bool> = self.held.iter().map(|&held| keeps(held)).collect();
+        let upto_shown = kept.iter().take(self.shown + 1).filter(|kept| **kept);
+        self.shown = upto_shown.count().saturating_sub(1);
+        let mut kept = kept.into_iter();
+        self.held.retain(|_| kept.next().unwrap_or(false));
+    }
+
+    fn take(&mut self, instance: u64) {
+        self.keep(&mut |held| held != instance);
+    }
+}
+
 /// `Shared` holds two parts or more, their shares adding to one, and no part shared along its own axis.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Split {
-    Place(Vec<u64>),
+    Place(Place),
     Shared(Axis, Vec<(f32, Split)>),
 }
 
@@ -63,7 +130,7 @@ struct AtLine<'a> {
 
 impl Default for Split {
     fn default() -> Self {
-        Split::Place(Vec::new())
+        Split::Place(Place::default())
     }
 }
 
@@ -220,16 +287,17 @@ fn spans(parts: &[(f32, Split)], axis: Axis, long: f32, widths: Widths) -> Vec<(
 }
 
 impl Split {
-    pub(crate) fn place(&self, instance: u64) -> Option<&[u64]> {
+    pub(crate) fn place(&self, instance: u64) -> Option<&Place> {
         match self {
-            Split::Place(held) => held.contains(&instance).then_some(held.as_slice()),
+            Split::Place(place) => Some(place).filter(|place| place.holds(instance)),
             Split::Shared(_, parts) => parts.iter().find_map(|(_, part)| part.place(instance)),
         }
     }
 
-    pub(crate) fn places(&self) -> Vec<&[u64]> {
+    /// Its places in reading order: from the left, and from the top.
+    pub(crate) fn places(&self) -> Vec<&Place> {
         match self {
-            Split::Place(held) => vec![held.as_slice()],
+            Split::Place(place) => vec![place],
             Split::Shared(_, parts) => parts.iter().flat_map(|(_, part)| part.places()).collect(),
         }
     }
@@ -238,30 +306,37 @@ impl Split {
         matches!(self, Split::Shared(..))
     }
 
-    fn held(&mut self, instance: u64) -> Option<&mut Vec<u64>> {
+    fn place_mut(&mut self, instance: u64) -> Option<&mut Place> {
         match self {
-            Split::Place(held) => held.contains(&instance).then_some(held),
-            Split::Shared(_, parts) => parts.iter_mut().find_map(|(_, part)| part.held(instance)),
+            Split::Place(place) => Some(place).filter(|place| place.holds(instance)),
+            Split::Shared(_, parts) => {
+                let mut parts = parts.iter_mut();
+                parts.find_map(|(_, part)| part.place_mut(instance))
+            }
         }
     }
 
-    fn first(&mut self) -> &mut Vec<u64> {
+    fn first(&mut self) -> &mut Place {
         match self {
-            Split::Place(held) => held,
+            Split::Place(place) => place,
             Split::Shared(_, parts) => parts[0].1.first(),
         }
     }
 
     /// Only what shows of it: each place with the one pane `shown` says, a place that shows none left out
     /// and its room given to the others.
-    pub(crate) fn seen(&self, shown: &impl Fn(&[u64]) -> Option<u64>) -> Option<Split> {
+    pub(crate) fn seen(&self, shown: &impl Fn(&Place) -> Option<u64>) -> Option<Split> {
         match self {
-            Split::Place(held) => shown(held).map(|instance| Split::Place(vec![instance])),
+            Split::Place(place) => shown(place).map(Split::one),
             Split::Shared(axis, parts) => {
                 let seen = |(share, part): &(f32, Split)| Some((*share, part.seen(shown)?));
                 Self::shared(*axis, parts.iter().filter_map(seen).collect())
             }
         }
+    }
+
+    pub(crate) fn one(instance: u64) -> Split {
+        Split::Place(vec![instance].into())
     }
 
     fn shared(axis: Axis, parts: Vec<(f32, Split)>) -> Option<Split> {
@@ -284,7 +359,7 @@ impl Split {
     /// The least it can be along `axis` with every place in it still wide and high enough to be used.
     fn least(&self, axis: Axis, widths: Widths) -> f32 {
         let (along, parts) = match (self, axis) {
-            (Split::Place(held), Axis::Across) => return held.last().map_or(0., |&at| widths(at)),
+            (Split::Place(place), Axis::Across) => return place.shown().map_or(0., widths),
             (Split::Place(_), Axis::Down) => return MIN_HEIGHT,
             (Split::Shared(along, parts), _) => (*along, parts),
         };
@@ -303,9 +378,9 @@ impl Split {
 
     pub(crate) fn frames(&self, within: Frame, widths: Widths) -> Vec<(u64, Frame)> {
         match self {
-            Split::Place(held) => held
-                .last()
-                .map(|&shown| (shown, within))
+            Split::Place(place) => place
+                .shown()
+                .map(|shown| (shown, within))
                 .into_iter()
                 .collect(),
             Split::Shared(axis, parts) => spans(parts, *axis, within.long(*axis), widths)
@@ -397,58 +472,48 @@ impl Split {
         }
     }
 
-    /// `instance` shown in the place `at` stands in, over what was there; in the first where `at` stands in none.
-    pub(crate) fn put_over(&mut self, at: Option<u64>, instance: u64) {
-        self.place_or_first(at).push(instance);
+    /// `instance` shown in the place `at` stands in, next to what it showed; in the first where `at` stands in none.
+    pub(crate) fn put_next(&mut self, at: Option<u64>, instance: u64) {
+        self.place_or_first(at).put_next(instance);
     }
 
-    /// `instance` in the place `at` stands in, just under what it shows.
-    pub(crate) fn put_under(&mut self, at: Option<u64>, instance: u64) {
-        let held = self.place_or_first(at);
-        held.insert(held.len().saturating_sub(1), instance);
+    /// `instance` after all the others in the place `at` stands in, which shows what it showed.
+    pub(crate) fn put_last(&mut self, at: Option<u64>, instance: u64) {
+        self.place_or_first(at).held.push(instance);
     }
 
-    fn place_or_first(&mut self, at: Option<u64>) -> &mut Vec<u64> {
+    fn place_or_first(&mut self, at: Option<u64>) -> &mut Place {
         match at.filter(|&at| self.place(at).is_some()) {
-            Some(at) => self.held(at).expect("the place just found"),
+            Some(at) => self.place_mut(at).expect("the place just found"),
             None => self.first(),
         }
     }
 
-    /// A place that is there, shown to hold something else on top: `instance` is of that place.
-    pub(crate) fn raise(&mut self, instance: u64) {
-        if let Some(held) = self.held(instance) {
-            held.retain(|&other| other != instance);
-            held.push(instance);
-        }
-    }
-
-    /// `instance` shown in its place, the others in the order they had round it.
+    /// `instance` shown in its place, every pane where it stands.
     pub(crate) fn turn_to(&mut self, instance: u64) {
-        if let Some(held) = self.held(instance) {
-            let at = held.iter().position(|&other| other == instance);
-            held.rotate_left(at.map_or(0, |at| at + 1));
+        if let Some(place) = self.place_mut(instance) {
+            place.turn_to(instance);
         }
     }
 
     pub(crate) fn rename(&mut self, was: u64, now: u64) {
-        if let Some(held) = self.held(was) {
-            held.iter_mut()
+        if let Some(place) = self.place_mut(was) {
+            (place.held.iter_mut())
                 .filter(|held| **held == was)
                 .for_each(|held| *held = now);
         }
     }
 
-    /// The place `at` stands in halved, the half at `side` a place of its own for `held`.
-    pub(crate) fn halve(&mut self, at: u64, side: Side, held: Vec<u64>) {
-        let halved = std::mem::take(self).halved(at, side, &held);
+    /// The place `at` stands in halved, the half at `side` a place of its own for `instance`.
+    pub(crate) fn halve(&mut self, at: u64, side: Side, instance: u64) {
+        let halved = std::mem::take(self).halved(at, side, instance);
         *self = halved;
     }
 
-    fn halved(self, at: u64, side: Side, held: &[u64]) -> Split {
+    fn halved(self, at: u64, side: Side, instance: u64) -> Split {
         match self {
-            Split::Place(there) if there.contains(&at) => {
-                let new = (0.5, Split::Place(held.to_vec()));
+            Split::Place(there) if there.holds(at) => {
+                let new = (0.5, Split::one(instance));
                 let old = (0.5, Split::Place(there));
                 let parts = match side.leads() {
                     true => vec![new, old],
@@ -460,7 +525,7 @@ impl Split {
             Split::Shared(axis, parts) => {
                 let parts = parts
                     .into_iter()
-                    .map(|(share, part)| (share, part.halved(at, side, held)))
+                    .map(|(share, part)| (share, part.halved(at, side, instance)))
                     .collect();
                 Split::shared(axis, parts).unwrap_or_default()
             }
@@ -469,9 +534,9 @@ impl Split {
 
     /// `instance` gone from it; a place left with none is gone too, its room its neighbour's.
     pub(crate) fn take(&mut self, instance: u64) {
-        if let Some(held) = self.held(instance) {
-            held.retain(|&other| other != instance);
-            let is_left_empty = held.is_empty();
+        if let Some(place) = self.place_mut(instance) {
+            place.take(instance);
+            let is_left_empty = place.held.is_empty();
             if is_left_empty {
                 *self = std::mem::take(self).without_empty().unwrap_or_default();
             }
@@ -479,18 +544,20 @@ impl Split {
     }
 
     /// The whole place `instance` stands in, out of it.
-    pub(crate) fn take_place(&mut self, instance: u64) -> Vec<u64> {
-        let Some(held) = self.held(instance) else {
-            return Vec::new();
+    pub(crate) fn take_place(&mut self, instance: u64) -> Place {
+        let Some(place) = self.place_mut(instance) else {
+            return Place::default();
         };
-        let held = std::mem::take(held);
+        let place = std::mem::take(place);
         *self = std::mem::take(self).without_empty().unwrap_or_default();
-        held
+        place
     }
 
     fn without_empty(self) -> Option<Split> {
         let (axis, parts) = match self {
-            Split::Place(held) => return (!held.is_empty()).then_some(Split::Place(held)),
+            Split::Place(place) => {
+                return (!place.held.is_empty()).then_some(Split::Place(place));
+            }
             Split::Shared(axis, parts) => (axis, parts),
         };
         let mut left: Vec<(f32, Split)> = Vec::with_capacity(parts.len());
@@ -505,9 +572,9 @@ impl Split {
         Split::shared(axis, left)
     }
 
-    /// `held` a place of its own at the desk's `side`, as large as each of the parts it stands among.
-    pub(crate) fn at_the_edge(&mut self, side: Side, held: Vec<u64>) {
-        let new = Split::Place(held);
+    /// `place` at the desk's `side`, as large as each of the parts it stands among.
+    pub(crate) fn at_the_edge(&mut self, side: Side, place: Place) {
+        let new = Split::Place(place);
         let rest = std::mem::take(self);
         let axis = side.axis();
         let mut parts = match rest {
@@ -522,12 +589,12 @@ impl Split {
         *self = Split::Shared(axis, whole(parts));
     }
 
-    /// One place again, `shown` the one it shows.
+    /// One place again, its panes in the order they stood, `shown` the one it shows.
     pub(crate) fn join(&mut self, shown: u64) {
-        let mut held = self.places().concat();
-        held.retain(|&instance| instance != shown);
-        held.push(shown);
-        *self = Split::Place(held);
+        let held: Vec<&[u64]> = self.places().into_iter().map(Place::held).collect();
+        let mut one = Place::from(held.concat());
+        one.turn_to(shown);
+        *self = Split::Place(one);
     }
 
     /// It holds each of `panes` once and nothing else: what a file said is made so.
@@ -536,16 +603,13 @@ impl Split {
         self.keep(&mut |instance| panes.contains(&instance) && seen.insert(instance));
         let mut kept = self.without_empty().unwrap_or_default();
         let missing = panes.iter().filter(|&instance| !seen.contains(instance));
-        let first = kept.first();
-        for (nth, &instance) in missing.enumerate() {
-            first.insert(nth, instance);
-        }
+        kept.first().held.extend(missing);
         kept
     }
 
     fn keep(&mut self, keeps: &mut impl FnMut(u64) -> bool) {
         match self {
-            Split::Place(held) => held.retain(|&instance| keeps(instance)),
+            Split::Place(place) => place.keep(keeps),
             Split::Shared(_, parts) => parts.iter_mut().for_each(|(share, part)| {
                 *share = share.max(0.);
                 part.keep(keeps);
@@ -555,11 +619,12 @@ impl Split {
 
     pub(crate) fn map(&self, named: &impl Fn(u64) -> Option<u64>) -> Split {
         match self {
-            Split::Place(held) => Split::Place(
-                held.iter()
-                    .filter_map(|&instance| named(instance))
-                    .collect(),
-            ),
+            Split::Place(place) => {
+                let mut place = place.clone();
+                place.keep(&mut |instance| named(instance).is_some());
+                let held = place.held.into_iter().filter_map(named).collect();
+                Split::Place(Place { held, ..place })
+            }
             Split::Shared(axis, parts) => {
                 let mapped = parts.iter().map(|(share, part)| (*share, part.map(named)));
                 Split::Shared(*axis, mapped.collect())

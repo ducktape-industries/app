@@ -484,7 +484,7 @@ fn a_pane_shown_alone_leaves_the_split_as_it_was() {
         (layout.stands_alone(), layout.lines()),
         (Some(true), vec![])
     );
-    assert_eq!(layout.one_at_a_time(), [0, 1]);
+    assert_eq!(layout.tabs(1), [0, 1], "of every place");
     assert!(layout.focus(0));
     assert_eq!(seen(&layout), [("chat", WHOLE)], "the keys take it along");
     layout.toggle_alone(0);
@@ -492,7 +492,6 @@ fn a_pane_shown_alone_leaves_the_split_as_it_was() {
     let mut one = desk(&["chat", "files"]);
     one.toggle_alone(1);
     assert_eq!((one.alone(), one.stands_alone()), (false, None));
-    assert!(one.one_at_a_time().is_empty());
 }
 
 #[test]
@@ -509,11 +508,11 @@ fn a_drop_on_a_pane_that_stands_alone_splits_what_is_seen() {
 #[test]
 fn a_desk_too_small_for_its_split_shows_the_pane_with_the_keys() {
     let mut layout = pair();
-    assert_eq!(layout.one_at_a_time(), Vec::<usize>::new());
+    assert_eq!(layout.tabs(1), [1]);
     layout.desk = Some((500., 861.));
     assert_eq!(seen(&layout), [("files", frame(0., 0., 500., 861.))]);
     assert_eq!((layout.stands_alone(), layout.lines()), (None, vec![]));
-    assert_eq!(layout.one_at_a_time(), [0, 1]);
+    assert_eq!(layout.tabs(1), [0, 1]);
     layout.desk = Some(DESK);
     assert_eq!(seen(&layout), seen(&pair()));
 }
@@ -549,7 +548,7 @@ fn a_line_held_while_a_notice_stands_over_the_desk_goes_where_the_pointer_does()
 }
 
 #[test]
-fn opening_what_shows_gives_it_the_keys_and_anything_else_opens_where_they_are() {
+fn opening_what_is_open_shows_it_where_it_stands_and_anything_else_opens_where_the_keys_are() {
     let mut layout = pair();
     assert!(layout.open("chat", Seat::Root));
     assert_eq!((programs(&layout).len(), front(&layout)), (2, "chat"));
@@ -557,9 +556,89 @@ fn opening_what_shows_gives_it_the_keys_and_anything_else_opens_where_they_are()
     assert_eq!(programs(&layout), ["task", "files"]);
     layout.focus(index(&layout, "files"));
     layout.open("chat", Seat::Root);
-    assert_eq!(programs(&layout), ["task", "chat"], "from under task");
+    assert_eq!(programs(&layout), ["chat", "files"], "in task's place");
+    assert_eq!(front(&layout), "chat");
     layout.close(layout.focused);
     assert_eq!(programs(&layout), ["task", "files"]);
+}
+
+fn tabs(layout: &Layout) -> Vec<&'static str> {
+    let row = layout.tabs(layout.front().unwrap()).into_iter();
+    row.map(|index| layout.panes[index].content.word())
+        .collect()
+}
+
+#[test]
+fn a_new_tab_stands_after_the_one_shown_and_one_opened_behind_after_them_all() {
+    let mut layout = desk(&["chat", "files", "calendar"]);
+    layout.focus(index(&layout, "chat"));
+    layout.open("task", Seat::Root);
+    assert_eq!(tabs(&layout), ["chat", "task", "files", "calendar"]);
+    let asking = layout.panes[layout.focused].instance;
+    layout.open_new("pages", None, Some(asking), false);
+    assert_eq!(
+        tabs(&layout),
+        ["chat", "task", "files", "calendar", "pages"]
+    );
+    assert_eq!(front(&layout), "task");
+    for to in ["pages", "files", "task"] {
+        layout.focus(index(&layout, to));
+        assert_eq!(seen(&layout), [(to, WHOLE)]);
+        assert_eq!(
+            tabs(&layout),
+            ["chat", "task", "files", "calendar", "pages"],
+            "none moves as another is shown"
+        );
+    }
+}
+
+#[test]
+fn closing_a_window_shows_the_tab_before_it() {
+    let mut layout = desk(&["chat", "files", "calendar"]);
+    layout.focus(index(&layout, "files"));
+    layout.open("task", Seat::Root);
+    for next in ["files", "chat", "calendar"] {
+        layout.close(layout.focused);
+        assert_eq!(front(&layout), next);
+    }
+    let mut layout = desk(&["chat", "files", "calendar"]);
+    layout.close(index(&layout, "chat"));
+    assert_eq!(front(&layout), "calendar", "one behind takes no keys");
+    assert_eq!(tabs(&layout), ["files", "calendar"]);
+}
+
+#[test]
+fn the_keys_turn_the_tabs_of_a_place_and_go_from_place_to_place_where_it_has_one() {
+    let mut layout = pair();
+    layout.open("task", Seat::Root);
+    assert_eq!(tabs(&layout), ["files", "task"]);
+    for next in ["files", "task"] {
+        assert!(layout.turn(true));
+        assert_eq!(programs(&layout), ["chat", next]);
+    }
+    assert!(layout.turn_to_nth(0));
+    assert_eq!(front(&layout), "files");
+    assert!(!layout.turn_to_nth(2));
+    assert_eq!(layout.nth(index(&layout, "task")), Some(1));
+    assert_eq!(layout.nth(index(&layout, "chat")), None);
+    assert!(layout.cycle(true));
+    assert_eq!(front(&layout), "chat");
+    assert_eq!(layout.nth(index(&layout, "files")), Some(1));
+    assert!(layout.turn(true));
+    assert_eq!(front(&layout), "files", "chat stands alone in its place");
+}
+
+#[test]
+fn a_tab_let_go_over_its_own_pane_is_shown_there_and_at_a_side_of_it_stands_beside() {
+    let mut layout = desk(&["chat", "files", "task"]);
+    layout.put(index(&layout, "chat"), side_of(&layout, "task", None));
+    assert_eq!(seen(&layout), [("chat", WHOLE)]);
+    assert_eq!(tabs(&layout), ["chat", "files", "task"]);
+    let beside = side_of(&layout, "chat", Some(Side::Right));
+    layout.put(index(&layout, "task"), beside);
+    assert_eq!(programs(&layout), ["chat", "task"]);
+    layout.focus(index(&layout, "chat"));
+    assert_eq!(tabs(&layout), ["chat", "files"]);
 }
 
 #[test]
@@ -577,7 +656,7 @@ fn opening_in_the_background_shows_nothing_new() {
 fn a_file_naming_panes_wrongly_still_holds_each_once() {
     let panes: Vec<Pane> = ["chat", "files", "task"].map(Pane::new).into();
     let ids: Vec<u64> = panes.iter().map(|pane| pane.instance).collect();
-    let place = |held: &[u64]| Split::Place(held.to_vec());
+    let place = |held: &[u64]| Split::Place(held.to_vec().into());
     let parts = vec![
         (-1., place(&[ids[0], ids[0]])),
         (0., place(&[9_000_000])),
@@ -585,7 +664,8 @@ fn a_file_naming_panes_wrongly_still_holds_each_once() {
     ];
     let split = Split::Shared(Axis::Across, parts);
     let layout = Layout::restored(panes, split, 2, false, Some(DESK));
-    let mut held = layout.split().places().concat();
+    let places = layout.split().places().into_iter();
+    let mut held: Vec<u64> = places.flat_map(Place::held).copied().collect();
     held.sort_unstable();
     assert_eq!(held, ids);
     shares_the_desk(&layout);

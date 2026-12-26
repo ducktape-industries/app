@@ -1,19 +1,21 @@
 //! What each pane of one window draws, derived at the top: its place and ink (`PaneDrawn`), its title strip's
-//! words (`StripDrawn`), where a title says more than the program's own name (`beside`), and the link it shows.
+//! words and tabs (`StripDrawn`), where a title says more than the program's own name (`beside`), and the
+//! link it shows.
 //! One set per pane, made the first time a pane's views ask and let go once the pane leaves the desk.
-use super::{Desk, Notifications, Prefs, Rail, Slice};
-use crate::shell::{WindowKind, panes};
+use super::{Desk, Notifications, Overlay, Overlays, Popover, Prefs, Rail, Slice};
+use crate::shell::{WindowKind, layers, panes};
 use crate::ui::layout::{Content, Frame, Pane};
 use ducktape_host::locale::Words;
 use ducktape_host::session::{Derived, Reads, Trails};
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription};
 use std::collections::BTreeMap;
 
-/// A pane's place on its desk, its words and the ink it is drawn in.
+/// A pane's place on its desk, its words and the ink it is drawn in. `nth` is its place in what ⌘1–9 counts.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PaneDrawn {
     pub(crate) here: bool,
     pub(crate) index: usize,
+    pub(crate) nth: Option<usize>,
     pub(crate) content: Content,
     pub(crate) title: Option<String>,
     pub(crate) label: Words,
@@ -23,19 +25,33 @@ pub(crate) struct PaneDrawn {
     pub(crate) dark: bool,
 }
 
-/// A place of a split that shows one of them at a time, by the pane it shows.
+/// A window a pane can turn to, by its tab.
 #[derive(Clone, PartialEq)]
 pub(crate) struct TabDrawn {
     pub(crate) index: usize,
     pub(crate) instance: u64,
     pub(crate) content: Content,
+    pub(crate) icon: Option<SharedString>,
     pub(crate) label: Words,
     pub(crate) title: Option<String>,
 }
 
-/// What a pane's title strip shows: never its frame, so a line dragged leaves it still. `alone` is the pane
-/// shown alone on a desk that is split, none where nothing else would show; `tabs` are the places of a split
-/// that shows one of them at a time, its own among them, none where the desk shows them all.
+impl TabDrawn {
+    pub(crate) fn said(&self) -> Words {
+        let title = self.title.clone().map(Words::as_is);
+        title.unwrap_or_else(|| self.label.clone())
+    }
+
+    pub(crate) fn name(&self) -> Words {
+        let title = self.title.clone().map(Words::as_is);
+        Words::joined(std::iter::once(self.label.clone()).chain(title), ", ")
+    }
+}
+
+/// What a pane's title strip shows: never its frame, so a line dragged leaves it still until another tab
+/// fits. `alone` is the pane shown alone on a desk that is split, none where nothing else would show; `tabs`
+/// are the windows it can turn to, itself among them, none where it is the only one, `fits` how many of them
+/// stand at once, and `open` which of its menus is.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct StripDrawn {
     pub(crate) here: bool,
@@ -46,6 +62,8 @@ pub(crate) struct StripDrawn {
     pub(crate) on_desk: bool,
     pub(crate) alone: Option<bool>,
     pub(crate) tabs: Vec<TabDrawn>,
+    pub(crate) fits: usize,
+    pub(crate) open: Option<Popover>,
     pub(crate) title: Option<String>,
     pub(crate) within: Vec<String>,
     pub(crate) content: Content,
@@ -58,6 +76,17 @@ pub(crate) struct StripDrawn {
     pub(crate) headless: bool,
 }
 
+impl StripDrawn {
+    /// It has the button `menu` hangs from.
+    pub(crate) fn opens(&self, menu: Popover) -> bool {
+        match menu {
+            Popover::Tabs(_) => self.tabs.len() > self.fits,
+            Popover::Window(_) => self.on_desk,
+            _ => false,
+        }
+    }
+}
+
 /// The entities a window's panes are derived from.
 #[derive(Clone)]
 pub(crate) struct PaneSources {
@@ -67,6 +96,7 @@ pub(crate) struct PaneSources {
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) trails: Entity<Trails>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) overlays: Entity<Overlays>,
 }
 
 /// The slices one pane's views draw.
@@ -143,6 +173,7 @@ impl PaneSources {
         PaneDrawn {
             here: true,
             index,
+            nth: layout.nth(index),
             content: pane.content,
             title: beside(&label, &[], pane.title.as_ref()),
             label,
@@ -182,13 +213,19 @@ impl PaneSources {
                 index,
                 instance: pane.instance,
                 content: pane.content,
+                icon: panes::icon(reads.read(&self.rail).rows(), pane.content),
                 title: beside(&label, &[], pane.title.as_ref()),
                 label,
             }
         };
-        let tabs = layout.one_at_a_time().into_iter().map(tab).collect();
+        let row = Some(layout.tabs(index)).filter(|row| on_desk & (row.len() > 1));
+        let tabs = row.into_iter().flatten().map(tab).collect();
+        let open = match *reads.read(&self.overlays).get() {
+            Some(Overlay::Menu(menu)) if menu.pane() == Some(instance) => Some(menu),
+            _ => None,
+        };
         let label = label(pane.content);
-        StripDrawn {
+        let drawn = StripDrawn {
             here: true,
             index,
             instance,
@@ -197,6 +234,8 @@ impl PaneSources {
             on_desk,
             alone: layout.stands_alone().filter(|_| on_desk),
             tabs,
+            fits: 0,
+            open,
             title: beside(&label, &within, pane.title.as_ref()),
             within,
             content: pane.content,
@@ -207,6 +246,11 @@ impl PaneSources {
             asking: self.asks(pane, reads),
             dark: prefs.dark(),
             headless: prefs.layout_or_default() == crate::backend::Layout::Headless,
+        };
+        let width = layout.room(index).map_or(f32::INFINITY, |room| room.w);
+        StripDrawn {
+            fits: layers::tabs_fitting(&drawn, width),
+            ..drawn
         }
     }
 

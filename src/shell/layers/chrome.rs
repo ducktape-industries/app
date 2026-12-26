@@ -31,7 +31,8 @@ use super::super::entities::{
 };
 use super::super::ink::{self, Copies, Ink, done_for_a_moment, mono, sans, words};
 use super::super::layouts::DrawnLayout;
-use super::super::{PaneMessage, WindowKey, WindowRoot, chord_label, keys, panes, screens, theme};
+use super::super::{PaneMessage, WindowKey, WindowRoot, chord_label, panes, screens, theme};
+use super::hung;
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
 use ducktape_host::locale::{Tongue, Words};
@@ -57,8 +58,6 @@ use refused::SteppedOut;
 pub(in crate::shell) use network_rail::NETWORK_RAIL;
 
 pub(in crate::shell) const BAR: f32 = 36.;
-const HANGING_EDGE: f32 = 1.;
-const MENU_MARGIN: f32 = 8.;
 
 pub(in crate::shell) const MENU_SIZE: (f32, f32) = (400., 560.);
 pub(in crate::shell) const SIDEBAR: f32 = 220.;
@@ -454,7 +453,7 @@ impl Chrome {
         f32::from(window.viewport_size().height)
             - self.inset(window, cx).menus
             - clear
-            - 2. * HANGING_EDGE
+            - 2. * hung::EDGE
     }
 
     fn backdrop(&self, id: &'static str, closes: Overlay, window: &Window, cx: &App) -> AnyElement {
@@ -481,23 +480,13 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let down = match event.keystroke.key.as_str() {
-            "down" => true,
-            "up" => false,
-            _ => return,
+        let Some(down) = hung::arrow(event) else {
+            return;
         };
         if self.bell_rows_take(event, down, window) {
             return;
         }
-        let step = |window: &mut Window, cx: &mut App, down| match down {
-            true => window.focus_next(cx),
-            false => window.focus_prev(cx),
-        };
-        cx.stop_propagation();
-        step(window, cx, down);
-        if !self.menu.contains_focused(window, cx) {
-            step(window, cx, !down);
-        }
+        hung::walk(&self.menu, down, window, cx);
     }
 
     #[allow(clippy::too_many_arguments, reason = "one shape, four menus")]
@@ -513,35 +502,12 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let room = f32::from(window.viewport_size().width) - 2. * MENU_MARGIN;
-        let card = div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .control(role, name)
-            .occlude()
-            .flex()
-            .flex_col()
-            .bg(ink.bg)
-            .text_color(ink.ink)
-            .border(px(HANGING_EDGE))
-            .border_color(ink.line)
-            .shadow_lg()
-            .w(px(width.min(room.max(0.))))
-            .child(body);
-        let corner = div()
-            .absolute()
-            .size_0()
-            .track_focus(&self.menu)
-            .capture_key_down(cx.listener(Self::arrows_walk_the_menu))
-            .key_context(keys::MENU)
-            .on_action(cx.listener(|this, _: &keys::MenuTab, window, cx| {
-                window.focus_next(cx);
-                this.keys_left(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &keys::MenuTabBack, window, cx| {
-                window.focus_prev(cx);
-                this.keys_left(window, cx);
-            }));
+        let card = hung::card(id, role, name, width, body, ink, window);
+        let arrows = cx.listener(Self::arrows_walk_the_menu);
+        let chrome = cx.weak_entity();
+        let corner = hung::corner(&self.menu, arrows, move |window, cx| {
+            _ = chrome.update(cx, |chrome, cx| chrome.keys_left(window, cx));
+        });
         let (anchor, corner) = match (self.menus_rise(cx), hang) {
             (_, Hang::Beside) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
             (false, Hang::From(Anchor::TopLeft)) => {
@@ -551,16 +517,7 @@ impl Chrome {
             (true, Hang::From(Anchor::TopLeft)) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
             (true, Hang::From(_)) => (Anchor::BottomLeft, corner.top(px(-5.)).left_0()),
         };
-        deferred(
-            corner.child(
-                anchored()
-                    .anchor(anchor)
-                    .snap_to_window_with_margin(px(MENU_MARGIN))
-                    .child(card),
-            ),
-        )
-        .with_priority(crate::render::deferred::HOST_BAND + 2)
-        .into_any_element()
+        hung::hang(corner, anchor, card)
     }
 
     fn footed(button: Stateful<Div>, menu: Option<AnyElement>) -> Div {
@@ -591,13 +548,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let (id, name) = match which {
-            Popover::Node => ("node-status", t.says("Node status", "노드 상태")),
-            Popover::Account => ("account-menu", t.says("Account", "계정")),
-            Popover::Notifications => ("notifications", t.says("Notifications", "알림")),
-            Popover::Group(group) => ("group-menu", Words::as_is(group)),
-            Popover::NetworkTile(_) => ("network-tile-menu", t.says("Network", "네트워크")),
-        };
+        let (id, name) = (which.id(), which.name(t));
         let room = self.menu_room(window, cx);
         let body = div()
             .id(SharedString::from(format!("{id}-body")))
@@ -1060,14 +1011,7 @@ impl Chrome {
                 Some(self.backdrop("network-menu", Overlay::Network, window, cx))
             }
             Some(Overlay::Menu(which)) => {
-                let id = match which {
-                    Popover::Node => "node-status",
-                    Popover::Account => "account-menu",
-                    Popover::Notifications => "notifications",
-                    Popover::Group(_) => "group-menu",
-                    Popover::NetworkTile(_) => "network-tile-menu",
-                };
-                Some(self.backdrop(id, Overlay::Menu(which), window, cx))
+                Some(self.backdrop(which.id(), Overlay::Menu(which), window, cx))
             }
             _ => None,
         }

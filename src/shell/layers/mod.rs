@@ -11,6 +11,7 @@ mod empty_pane;
 mod fields;
 mod halo_log_pane;
 mod help_pane;
+mod hung;
 mod launcher;
 mod memory_pane;
 mod overlays;
@@ -44,6 +45,6 @@ pub(crate) use overlays::Kept;
 pub(super) use overlays::{OverlayLayer, dialog_size};
 #[cfg(test)]
 pub(super) use panes::STRIP;
-pub(super) use panes::{PaneLayer, TITLE, view_body};
+pub(super) use panes::{PaneLayer, TITLE, tabs_fitting, view_body};
 pub(super) use root::WindowRoot;
 pub(super) use toast::{Column, Notices};

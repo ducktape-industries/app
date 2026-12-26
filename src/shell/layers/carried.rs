@@ -283,7 +283,7 @@ impl CarriedLayer {
     }
 }
 
-fn mixed(from: Hsla, to: Hsla, share: f32) -> Hsla {
+pub(super) fn mixed(from: Hsla, to: Hsla, share: f32) -> Hsla {
     from.blend(to.opacity(share))
 }
 

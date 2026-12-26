@@ -51,6 +51,44 @@ pub(crate) enum Popover {
     Group(&'static str),
     /// A network rail tile's menu, by the tile's place.
     NetworkTile(usize),
+    /// The windows a pane can turn to, from its strip.
+    Tabs(u64),
+    /// What a pane's strip does past closing it.
+    Window(u64),
+}
+
+impl Popover {
+    /// The pane whose strip it hangs from.
+    pub(crate) fn pane(self) -> Option<u64> {
+        match self {
+            Self::Tabs(pane) | Self::Window(pane) => Some(pane),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Node => "node-status",
+            Self::Account => "account-menu",
+            Self::Notifications => "notifications",
+            Self::Group(_) => "group-menu",
+            Self::NetworkTile(_) => "network-tile-menu",
+            Self::Tabs(_) => "pane-tabs-menu",
+            Self::Window(_) => "pane-menu",
+        }
+    }
+
+    pub(crate) fn name(self, t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
+        match self {
+            Self::Node => t.says("Node status", "노드 상태"),
+            Self::Account => t.says("Account", "계정"),
+            Self::Notifications => t.says("Notifications", "알림"),
+            Self::Group(group) => ducktape_host::locale::Words::as_is(group),
+            Self::NetworkTile(_) => t.says("Network", "네트워크"),
+            Self::Tabs(_) => t.says("Open windows", "열린 창"),
+            Self::Window(_) => t.says("Window menu", "창 메뉴"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

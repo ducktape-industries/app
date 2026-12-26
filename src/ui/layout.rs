@@ -3,14 +3,16 @@
 //! `shell::entities` slice) holds one and moves it by its methods; the
 //! shell draws it and reports the desk's size. What is open fills the desk,
 //! or the desk is split into places that share it with no gap and no pane
-//! over another (`split::Split`). A place holds every pane opened in it and
-//! shows one; the pane with the keys is always one that shows.
+//! over another (`split::Split`). A place holds every pane opened in it, in
+//! the order their tabs stand (`tabs`), and shows one; the pane with the keys
+//! is always one that shows. A pane stays in the place it opened in until a
+//! person drags it out: turning to it shows it there.
 //! While the network's programs are unread, the panes that need them are kept
 //! where they are and are not on the desk: `shown`, `covered` and `front`
 //! answer over the panes that are, so no reader takes the others away.
 
 mod split;
-pub(crate) use split::{Axis, LINE, Line, Split};
+pub(crate) use split::{Axis, LINE, Line, Place, Split};
 
 use crate::runtime::Network;
 use ducktape_host::session::TextSize;
@@ -255,9 +257,16 @@ pub(crate) enum PaneMessage {
     PopIn,
     Back,
     Forward,
+    /// The keys to the next place.
     Cycle {
         forward: bool,
     },
+    /// The keys to the next tab.
+    Turn {
+        forward: bool,
+    },
+    /// The keys to the tab so many after the first.
+    Tab(usize),
     Alone(usize),
     Side(Side),
     Put(usize, Landing),
@@ -314,18 +323,20 @@ impl Layout {
         self.alone
     }
 
-    fn top_of(&self, held: &[u64]) -> Option<u64> {
-        held.iter().rev().copied().find(|&instance| {
-            let index = self.index_of(instance);
-            index.is_some_and(|index| self.on_the_desk(index))
-        })
+    fn is_on_the_desk(&self, instance: u64) -> bool {
+        let index = self.index_of(instance);
+        index.is_some_and(|index| self.on_the_desk(index))
+    }
+
+    fn top_of(&self, place: &Place) -> Option<u64> {
+        place.shown_of(|instance| self.is_on_the_desk(instance))
     }
 
     /// What each place shows, whether or not the others stand beside it now.
     fn tops(&self) -> Vec<usize> {
         let places = self.split.places().into_iter();
         places
-            .filter_map(|held| self.index_of(self.top_of(held)?))
+            .filter_map(|place| self.index_of(self.top_of(place)?))
             .collect()
     }
 
@@ -342,16 +353,18 @@ impl Layout {
     /// The desk as it is seen: every place that shows something, or only the pane with the keys where
     /// it stands alone or the desk is too small for them all.
     fn seen(&self) -> Option<Split> {
-        let shows_all = !self.alone & self.all_fits();
-        if shows_all {
-            return self.every_place();
+        match self.shows_every_place() {
+            true => self.every_place(),
+            false => self.front_pane().map(|pane| Split::one(pane.instance)),
         }
-        self.front_pane()
-            .map(|pane| Split::Place(vec![pane.instance]))
+    }
+
+    fn shows_every_place(&self) -> bool {
+        !self.alone & self.all_fits()
     }
 
     fn every_place(&self) -> Option<Split> {
-        self.split.seen(&|held| self.top_of(held))
+        self.split.seen(&|place| self.top_of(place))
     }
 
     fn all_fits(&self) -> bool {
@@ -378,19 +391,27 @@ impl Layout {
         let seen = self.seen();
         let places = seen.iter().flat_map(|seen| seen.places());
         places
-            .flatten()
-            .filter_map(|&at| self.index_of(at))
+            .filter_map(|place| self.index_of(place.shown()?))
             .collect()
     }
 
-    /// What each place shows, where the desk shows one of them at a time; none where it shows them all.
-    pub(crate) fn one_at_a_time(&self) -> Vec<usize> {
-        let tops = self.tops();
-        let shows_them_all = self.shown().len() == tops.len();
-        match shows_them_all {
-            true => Vec::new(),
-            false => tops,
-        }
+    /// The panes a person turns to where `instance` stands, itself among them, in the order of their tabs: its
+    /// place's, or while the desk shows one place at a time, every place's.
+    fn row(&self, instance: u64) -> Vec<u64> {
+        let shows_every_place = self.shows_every_place();
+        let places = self.split.places().into_iter();
+        let here = places.filter(|place| !shows_every_place | place.holds(instance));
+        here.flat_map(Place::held).copied().collect()
+    }
+
+    /// The row of the pane at `index`, of the panes that are on the desk.
+    pub(crate) fn tabs(&self, index: usize) -> Vec<usize> {
+        let instance = self.panes.get(index).map(|pane| pane.instance);
+        let row = instance.map_or(Vec::new(), |instance| self.row(instance));
+        row.into_iter()
+            .filter_map(|instance| self.index_of(instance))
+            .filter(|&index| self.on_the_desk(index))
+            .collect()
     }
 
     pub(crate) fn covered(&self, index: usize) -> bool {
@@ -424,9 +445,10 @@ impl Layout {
     /// The room the pane has where it stands, or would have were it the one its place shows.
     pub(crate) fn room(&self, index: usize) -> Option<Frame> {
         let instance = self.panes.get(index)?.instance;
-        let place = self.split.place(instance).unwrap_or_default();
+        let place = self.split.place(instance);
         let mut frames = self.frames().into_iter();
-        let its_place = frames.find(|&(at, _)| place.contains(&self.panes[at].instance));
+        let its_place =
+            frames.find(|&(at, _)| place.is_some_and(|it| it.holds(self.panes[at].instance)));
         its_place.map(|(_, frame)| frame).or_else(|| self.page())
     }
 
@@ -533,7 +555,7 @@ impl Layout {
         let shares_its_place = self
             .split
             .place(instance)
-            .is_some_and(|held| held.len() > 1);
+            .is_some_and(|place| place.held().len() > 1);
         side.is_some() & shares_its_place
     }
 
@@ -573,7 +595,7 @@ impl Layout {
         let focused = focused.min(panes.len().saturating_sub(1));
         let mut split = split.of(&instances);
         if let Some(&front) = instances.get(focused) {
-            split.raise(front);
+            split.turn_to(front);
         }
         Self {
             focused,
@@ -625,7 +647,7 @@ impl Layout {
     pub(crate) fn load(&mut self, content: impl Into<Content>) {
         let mut pane = Pane::new(content);
         let Some(index) = self.front() else {
-            self.split.put_over(self.keys(), pane.instance);
+            self.split.put_next(self.keys(), pane.instance);
             self.panes.push(pane);
             self.focused = self.panes.len() - 1;
             return;
@@ -637,43 +659,60 @@ impl Layout {
         self.focused = index;
     }
 
-    /// The keys to the next place where the desk is split, else what was opened before or after in its one place.
+    /// The keys to the next place, or on a desk that is one place, to its next tab.
     pub(crate) fn cycle(&mut self, forward: bool) -> bool {
-        let Some(front) = self.front() else {
-            return false;
-        };
         let tops = self.tops();
-        if tops.len() > 1 {
-            let at = tops.iter().position(|&index| index == front).unwrap_or(0);
-            let next = match forward {
-                true => at + 1,
-                false => at + tops.len() - 1,
-            };
-            self.focused = tops[next % tops.len()];
-            return true;
-        }
-        let instance = self.panes[front].instance;
-        let mut held = self.split.place(instance).unwrap_or_default().to_vec();
-        let at = held.iter().position(|&other| other == instance);
-        held.rotate_left(at.unwrap_or(0));
-        let is_there = |other: &&u64| {
-            let index = self.index_of(**other);
-            index.is_some_and(|index| self.on_the_desk(index))
+        let row = match tops.len() > 1 {
+            true => tops,
+            false => self.front_tabs(),
         };
-        let mut others = held.iter().skip(1);
-        let next = match forward {
-            true => others.find(is_there),
-            false => others.rfind(is_there),
-        };
-        let Some(&next) = next else {
-            return false;
-        };
-        self.split.turn_to(next);
-        self.give_keys(next);
-        true
+        self.step_along(row, forward)
     }
 
-    /// `content` in a pane of its own over the one with the keys.
+    /// The keys to the next tab where the pane that has them stands, or where it is the only one, to the next place.
+    pub(crate) fn turn(&mut self, forward: bool) -> bool {
+        self.step_along(self.turned_through(), forward)
+    }
+
+    /// The keys to the tab so many after the first of what `turn` goes through.
+    pub(crate) fn turn_to_nth(&mut self, nth: usize) -> bool {
+        let row = self.turned_through();
+        row.get(nth).is_some_and(|&index| self.focus(index))
+    }
+
+    /// The pane's place in what `turn_to_nth` counts.
+    pub(crate) fn nth(&self, index: usize) -> Option<usize> {
+        let row = self.turned_through();
+        row.into_iter().position(|at| at == index)
+    }
+
+    fn turned_through(&self) -> Vec<usize> {
+        let tabs = self.front_tabs();
+        match tabs.len() > 1 {
+            true => tabs,
+            false => self.tops(),
+        }
+    }
+
+    fn front_tabs(&self) -> Vec<usize> {
+        let front = self.front();
+        front.map_or(Vec::new(), |front| self.tabs(front))
+    }
+
+    fn step_along(&mut self, row: Vec<usize>, forward: bool) -> bool {
+        let front = self.front();
+        let Some(at) = row.iter().position(|&index| Some(index) == front) else {
+            return false;
+        };
+        let next = match forward {
+            true => at + 1,
+            false => at + row.len() - 1,
+        };
+        let to = row[next % row.len()];
+        (Some(to) != front) && self.focus(to)
+    }
+
+    /// `content` in a pane of its own over the one with the keys, its tab next to that one's.
     pub(crate) fn another(&mut self, content: impl Into<Content>) {
         let pane = Pane::new(content);
         let finds_nothing = self.unread && pane.is_empty();
@@ -684,7 +723,7 @@ impl Layout {
     }
 
     fn insert(&mut self, pane: Pane, index: usize) {
-        self.split.put_over(self.keys(), pane.instance);
+        self.split.put_next(self.keys(), pane.instance);
         let index = index.min(self.panes.len());
         self.panes.insert(index, pane);
         self.focused = index;
@@ -719,7 +758,7 @@ impl Layout {
             return instance;
         };
         let place = beside.filter(|_| asking.is_some()).unwrap_or(kept);
-        self.split.put_under(Some(place), instance);
+        self.split.put_last(Some(place), instance);
         self.panes.insert(index, pane);
         self.give_keys(kept);
         instance
@@ -756,10 +795,8 @@ impl Layout {
             };
             return self.land_new(pane, landing);
         };
-        let instance = self.panes[covered].instance;
-        self.split.take(instance);
-        self.land(instance, landing);
-        instance
+        self.put(covered, landing);
+        self.panes[self.focused].instance
     }
 
     fn land_new(&mut self, pane: Pane, landing: Landing) -> u64 {
@@ -769,19 +806,27 @@ impl Layout {
         instance
     }
 
-    /// The pane at `index` where `landing` says, with the keys.
+    /// The pane at `index` where `landing` says, with the keys. Let go in the middle of a pane whose strip has
+    /// its tab, it is shown there.
     pub(crate) fn put(&mut self, index: usize, landing: Landing) {
         let Some(instance) = self.panes.get(index).map(|pane| pane.instance) else {
             return;
         };
         let lands_on_itself = landing.at == Some(instance);
-        if lands_on_itself && !self.leaves_one_behind(instance, landing.side) {
-            return self.give_keys(instance);
+        let has_its_tab_there = landing
+            .at
+            .is_some_and(|at| self.row(at).contains(&instance));
+        let stays_where_it_is = match landing.side {
+            Some(side) => lands_on_itself & !self.leaves_one_behind(instance, Some(side)),
+            None => has_its_tab_there,
+        };
+        if stays_where_it_is {
+            self.focus(index);
+            return;
         }
         self.settle_on_what_is_seen();
-        let left = (self.split.place(instance).into_iter().flatten().rev())
-            .find(|&&other| other != instance)
-            .copied();
+        let place = self.split.place(instance).map(Place::held);
+        let left = place.and_then(|held| held.iter().find(|&&other| other != instance).copied());
         self.split.take(instance);
         let at = match lands_on_itself {
             true => left,
@@ -793,8 +838,8 @@ impl Layout {
     fn land(&mut self, instance: u64, landing: Landing) {
         let at = landing.at.filter(|&at| self.split.place(at).is_some());
         match at.zip(landing.side) {
-            Some((at, side)) => self.split.halve(at, side, vec![instance]),
-            None => self.split.put_over(at.or(self.keys()), instance),
+            Some((at, side)) => self.split.halve(at, side, instance),
+            None => self.split.put_next(at.or(self.keys()), instance),
         }
         let covers = at.filter(|_| landing.side.is_none());
         let covered = covers.and_then(|at| self.index_of(at));
@@ -816,8 +861,8 @@ impl Layout {
         }
     }
 
-    /// The pane with the keys at that side of the desk and the rest beside it: what was opened before it
-    /// in its place, or an empty pane where there was nothing. In a split its place goes there whole.
+    /// The pane with the keys at that side of the desk and the rest beside it: the others of its place, or
+    /// an empty pane where there were none. In a split its place goes there whole.
     pub(crate) fn split_to(&mut self, side: Side) {
         let Some(front) = self.front_pane() else {
             return;
@@ -825,14 +870,15 @@ impl Layout {
         let (instance, is_empty) = (front.instance, front.is_empty());
         let before = self.clone();
         self.settle_on_what_is_seen();
-        let held = match self.split.is_shared() {
+        let place = match self.split.is_shared() {
             true => self.split.take_place(instance),
             false => {
                 self.split.take(instance);
-                vec![instance]
+                vec![instance].into()
             }
         };
-        let nothing_beside = self.split.places().concat().is_empty();
+        let mut beside = self.split.places().into_iter();
+        let nothing_beside = beside.all(|place| place.held().is_empty());
         let finds_nothing = self.unread | is_empty;
         if nothing_beside && finds_nothing {
             *self = before;
@@ -842,7 +888,7 @@ impl Layout {
         if nothing_beside {
             self.insert(Pane::new(Content::Empty), self.focused + 1);
         }
-        self.split.at_the_edge(side, held);
+        self.split.at_the_edge(side, place);
         if !self.all_fits() {
             *self = before;
         }
@@ -875,46 +921,41 @@ impl Layout {
         }
     }
 
-    /// The keys to the pane at `index`: where it shows, or in the place that has them now.
+    /// The keys to the pane at `index`, shown in the place it stands in.
     pub(crate) fn focus(&mut self, index: usize) -> bool {
         let Some(instance) = self.panes.get(index).map(|pane| pane.instance) else {
             return false;
         };
         let before = (self.focused, self.split.clone());
-        let at = self.keys();
-        let shows = self.tops().contains(&index) | (at == Some(instance));
-        if !shows {
-            self.split.take(instance);
-            self.split.put_over(at, instance);
-        }
-        self.split.raise(instance);
+        self.split.turn_to(instance);
         self.focused = index;
         before != (self.focused, self.split.clone())
     }
 
+    /// The pane at `index` gone. Where it had the keys they go to the tab before its own, or after it where it
+    /// was the first; where it had none beside it, to the place before.
     pub(crate) fn close(&mut self, index: usize) -> Option<Pane> {
         let instance = self.panes.get(index)?.instance;
-        let places = self.split.places();
-        let place = places.iter().position(|held| held.contains(&instance));
-        let place = place.unwrap_or(0);
-        let leaves_its_place = places[place].len() < 2;
-        let had_keys = self.focused == index;
-        let keys = self.keys().filter(|_| !had_keys);
+        let kept = self.keys().filter(|_| self.focused != index);
+        let next = kept.or_else(|| self.beside(instance));
         self.split.take(instance);
         let pane = self.panes.remove(index);
-        let next = match leaves_its_place {
-            true => place.saturating_sub(1),
-            false => place,
-        };
-        let shown = self
-            .split
-            .places()
-            .get(next)
-            .and_then(|held| held.last().copied());
-        self.give_keys(keys.or(shown).unwrap_or_default());
-        let left_alone = had_keys & leaves_its_place;
-        self.alone &= self.split.is_shared() & !left_alone;
+        if let Some(next) = next {
+            self.split.turn_to(next);
+        }
+        self.give_keys(next.unwrap_or_default());
+        self.alone &= self.split.is_shared();
         Some(pane)
+    }
+
+    fn beside(&self, instance: u64) -> Option<u64> {
+        let row = self.row(instance);
+        let places = self.split.places().into_iter();
+        let shown = places.filter_map(|place| match place.holds(instance) {
+            true => Some(instance),
+            false => place.shown(),
+        });
+        neighbour(&row, instance).or_else(|| neighbour(&shown.collect::<Vec<_>>(), instance))
     }
 
     pub(crate) fn popin(&mut self, pane: Pane) {
@@ -968,6 +1009,13 @@ impl Layout {
             _ => false,
         }
     }
+}
+
+/// The one before `instance`, or after it where it is the first.
+fn neighbour(row: &[u64], instance: u64) -> Option<u64> {
+    let at = row.iter().position(|&other| other == instance)?;
+    let before = at.checked_sub(1);
+    row.get(before.unwrap_or(at + 1)).copied()
 }
 
 #[cfg(test)]
