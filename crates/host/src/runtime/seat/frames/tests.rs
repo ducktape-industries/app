@@ -1361,11 +1361,7 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
         load_said(&mut native).as_deref(),
         Some("Loading the screen…")
     );
-    let path = vec![
-        wire::ElementIdWire::Name("root".into()),
-        wire::ElementIdWire::Name("frame-0".into()),
-    ];
-    let child = seated(&shown(&parent, &native), &path);
+    let child = seated(&shown(&parent, &native), &the_first_frame());
     stand_in(&child, Standin::from(&Slot::Compiling), &mut native);
     assert_eq!(
         load_said(&mut native).as_deref(),
@@ -1373,20 +1369,18 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
     );
     let failed = Standin::from(ducktape_locale::Phrase::as_is("out of fuel"));
     stand_in(&child, failed, &mut native);
-    assert_eq!(
-        load_said(&mut native),
-        None,
-        "a view that stopped is its embedder's to say"
-    );
+    assert_eq!(load_said(&mut native), None, "the load is over");
 }
 
-#[gpui_kit::test]
-fn a_link_in_the_content_takes_no_height_while_its_view_loads(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestWindowExt as _;
-    const PARENT: &str = "frames-unfolds-parent";
-    let network = crate::runtime::Network::new();
-    cx.update(gpui_kit::init);
-    let mut page = page_framing("frames-unfolds-child", false);
+fn the_first_frame() -> AuthoredPath {
+    vec![
+        wire::ElementIdWire::Name("root".into()),
+        wire::ElementIdWire::Name("frame-0".into()),
+    ]
+}
+
+fn page_framing_over_a_row(child: &str) -> wire::Node {
+    let mut page = page_framing(child, false);
     let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut page else {
         unreachable!()
     };
@@ -1396,6 +1390,16 @@ fn a_link_in_the_content_takes_no_height_while_its_view_loads(cx: &mut TestAppCo
         interactivity: Default::default(),
         children: vec![],
     }));
+    page
+}
+
+#[gpui_kit::test]
+fn a_link_in_the_content_takes_no_height_while_its_view_loads(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    const PARENT: &str = "frames-unfolds-parent";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let page = page_framing_over_a_row("frames-unfolds-child");
     crate::runtime::seat_drawing_for_test(&network, PARENT, 320, page);
     let (_parent, mut native) = opened(cx, &network, PARENT);
     draw_now(&mut native);
@@ -1430,6 +1434,138 @@ fn a_frame_within_a_link_in_the_content_says_no_load(cx: &mut TestAppContext) {
     let said = within(cx, composed_of(links()));
     assert_eq!(said.as_deref(), Some("Loading the screen…"));
     assert_eq!(within(cx, links()), None);
+}
+
+fn stop_said(native: &mut VisualTestContext) -> Option<String> {
+    use gpui_kit::test::TestWindowExt as _;
+    native.run_until_parked();
+    native.update(crate::render::refresh_and_draw);
+    native.update(|window, _| {
+        let why = window.try_find("view-unavailable")?;
+        why.label().map(str::to_owned)
+    })
+}
+
+#[derive(Debug, PartialEq)]
+enum Press {
+    On,
+    Off,
+}
+
+fn retry_drawn(native: &mut VisualTestContext) -> Option<(String, Press)> {
+    use gpui_kit::test::TestWindowExt as _;
+    native.update(|window, _| {
+        let button = window.try_find("view-retry")?;
+        let press = match button.disabled() {
+            Some(true) => Press::Off,
+            Some(false) | None => Press::On,
+        };
+        Some((button.label()?.to_owned(), press))
+    })
+}
+
+fn reads(words: &str, press: Press) -> Option<(String, Press)> {
+    Some((words.to_owned(), press))
+}
+
+#[gpui_kit::test]
+fn a_frame_says_why_its_view_stopped_and_stands_still_while_it_is_asked_for_again(
+    cx: &mut TestAppContext,
+) {
+    use super::super::standin::Standin;
+    use gpui_kit::test::TestWindowExt as _;
+    const PARENT: &str = "frames-stop-parent";
+    const WHY: &str = "The node does not have this screen yet: Try again in a moment.";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let page = page_framing_over_a_row("frames-stop-child");
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, page);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    let under = |native: &mut VisualTestContext| {
+        native.update(|window, _| window.find(crate::render::view_id("under")).bounds().top())
+    };
+    assert_eq!(stop_said(&mut native), None, "its view is on its way");
+    let on_its_way = under(&mut native);
+
+    let child = seated(&shown(&parent, &native), &the_first_frame());
+    let not_held = || Standin::from(&Failure::NotHeld);
+    stand_in(&child, not_held(), &mut native);
+    assert_eq!(stop_said(&mut native).as_deref(), Some(WHY));
+    let stopped = under(&mut native);
+    assert!(stopped > on_its_way, "it takes the room its words need");
+    assert_eq!(retry_drawn(&mut native), reads("Try again", Press::On));
+
+    stand_in(&child, Standin::from(&Slot::Compiling), &mut native);
+    assert_eq!(stop_said(&mut native).as_deref(), Some(WHY));
+    assert_eq!(retry_drawn(&mut native), reads("Trying again…", Press::Off));
+    assert_eq!(under(&mut native), stopped);
+    stand_in(&child, not_held(), &mut native);
+    assert_eq!(stop_said(&mut native).as_deref(), Some(WHY));
+    assert_eq!(retry_drawn(&mut native), reads("Try again", Press::On));
+    assert_eq!(under(&mut native), stopped);
+
+    let key = child.read_with(&native, |seat, _| (seat.program(), seat.instance()));
+    let mounted = network.seats.lock().unwrap()[&key].clone();
+    native.update(|window, cx| window.click("view-retry", cx));
+    super::super::tests::wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(..)));
+    assert_eq!(
+        stop_said(&mut native).as_deref(),
+        Some("Couldn't open this yet: It opens by itself once the network connects."),
+        "the press asked for the view, and here no node answers"
+    );
+    assert_eq!(retry_drawn(&mut native), None, "nobody has to ask again");
+}
+
+#[gpui_kit::test]
+fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_may_be_reported_there(
+    cx: &mut TestAppContext,
+) {
+    use super::super::standin::Standin;
+    use gpui_kit::test::TestWindowExt as _;
+    const PARENT: &str = "frames-fault-parent";
+    const CHILD: &str = "frames-fault-child";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
+    let framing = filled_by("test:frames-fault-child");
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    draw_now(&mut native);
+    let child = seated(&shown(&parent, &native), &the_first_frame());
+    let draws_its_view = |native: &VisualTestContext| {
+        child.read_with(native, |seat, _| seat.tree_in_its_frame().is_some())
+    };
+    assert!(draws_its_view(&native));
+    assert_eq!(stop_said(&mut native), None);
+
+    let instance = child.read_with(&native, |seat, _| seat.instance());
+    crate::runtime::fault_for_test(&network, CHILD, instance);
+    assert_eq!(
+        stop_said(&mut native).as_deref(),
+        Some("This screen stopped: trapped for the test")
+    );
+    assert!(!draws_its_view(&native), "what it drew last is dead");
+
+    let offers = |button: &'static str, native: &mut VisualTestContext| {
+        native.update(|window, _| window.try_find(button).is_some())
+    };
+    assert!(offers("view-retry", &mut native));
+    assert!(offers("view-report", &mut native));
+    child.update(&mut native, |seat, cx| seat.submit_ticket(cx));
+    draw_now(&mut native);
+    assert!(
+        offers("view-report-cancel", &mut native),
+        "the report is read through before it is sent"
+    );
+    stand_in(&child, Standin::from(&Slot::Loading), &mut native);
+    draw_now(&mut native);
+    assert_eq!(retry_drawn(&mut native), reads("Trying again…", Press::Off));
+    assert!(
+        offers("view-report-cancel", &mut native),
+        "a load takes no report away"
+    );
 }
 
 #[gpui_kit::test]

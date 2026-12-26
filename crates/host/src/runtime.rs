@@ -72,13 +72,13 @@ pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SpotlightOffer, chain_named,
     chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
 };
-#[cfg(feature = "ui")]
-pub(crate) use seat::Standin;
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{
     Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, Settled, Until, serve_starts,
 };
+#[cfg(feature = "ui")]
+pub(crate) use seat::{Standin, Stop};
 
 pub(crate) use owners::owners as memory_owners;
 use roster::{Connection, code_digest, networks, rail_moved};

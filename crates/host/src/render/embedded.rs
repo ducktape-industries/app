@@ -1,10 +1,8 @@
-//! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and
-//! told the body it lays out in and whether it shows; a line that says how far its view's load has
-//! come, once that is a wait and where the frame is part of a screen
-//! (`Seat::loads_in_its_frame`); a card where no view opens its link; and, its box styled by the
-//! view alone, always holding a body of the least height that can show.
+//! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and told
+//! the body it lays out in and whether it shows; its view, or how far that has come, or why it
+//! stopped (`Seated`), or a card where no view opens its link.
 use super::*;
-use crate::runtime::{Framed, Standin};
+use crate::runtime::{Framed, Standin, Stop};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::rc::{Rc, Weak};
 
@@ -29,13 +27,14 @@ pub(super) struct Frames {
     _seats: Vec<Subscription>,
 }
 
-/// What a frame draws of its seat: its view's tree and whether that fills the frame, or the load
-/// it waits on.
+/// What a frame draws of its seat: its view's tree and whether that fills the frame, the load it
+/// waits on, or why its view stopped.
 #[derive(Clone, Default, PartialEq)]
 struct Seated {
     tree: Option<Entity<ViewTree>>,
     fills: bool,
     loads: Option<Standin>,
+    stop: Option<Stop>,
 }
 
 /// Held by the owner whose drawing a frame is in.
@@ -72,6 +71,7 @@ impl ViewTree {
                                     tree: seat.tree_in_its_frame(),
                                     fills: seat.fills_its_body(),
                                     loads: seat.loads_in_its_frame().cloned(),
+                                    stop: seat.stop_in_its_frame(),
                                 }
                             },
                             cx,
@@ -197,10 +197,16 @@ impl ViewTree {
             }
         };
         self.frame_drawn(&path);
-        let Seated { tree, fills, loads } = (self.frames.seated.get(&path))
+        let Seated {
+            tree,
+            fills,
+            loads,
+            stop,
+        } = (self.frames.seated.get(&path))
             .map(|drawn| drawn.read(cx).get().clone())
             .unwrap_or_default();
         let loads = loads.map(|loads| loads.in_its_frame(seat.read(cx), cx));
+        let stop = stop.map(|stop| stop.element(seat.clone(), cx));
         if fills {
             style.size.height = cap;
         }
@@ -268,7 +274,10 @@ impl ViewTree {
                 }
             })
             .child(super::deferred::Lending(
-                body.children(framed).children(loads).into_any_element(),
+                body.children(framed)
+                    .children(loads)
+                    .children(stop)
+                    .into_any_element(),
                 lent,
             ))
             .when(self.follows.contains_key(&path), |frame| {

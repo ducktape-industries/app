@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
+const TRYING_AGAIN: Both<&str> = Both::new("Trying again…", "다시 시도하는 중…");
 
 /// `standin` unseen on `clock` for as long as gpui leaves any load unsaid, so a view that comes
 /// sooner takes its empty pane and no skeleton flashes ahead of it; then faded in.
@@ -36,6 +37,20 @@ pub struct Standin {
     pub loading: bool,
     pub retry: bool,
     pub report: Option<String>,
+}
+
+/// Why a view stopped, as its frame draws it until one is there again; drawn anew as any of it moves.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Stop {
+    pub(super) why: Standin,
+    pub(super) asks_again: bool,
+    pub(super) report: Option<super::report::Progress>,
+}
+
+impl Stop {
+    pub(crate) fn element(&self, seat: gpui_kit::Entity<Seat>, cx: &gpui_kit::App) -> AnyElement {
+        self.why.element(seat, cx)
+    }
 }
 
 impl From<Phrase> for Standin {
@@ -182,13 +197,17 @@ impl Standin {
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
         let words = words.of(t).clone();
-        let says_retry = TRY_AGAIN.said(t);
         let seat = entity.read(cx);
+        let asks_again = seat.asks_again();
+        let says_retry = match asks_again {
+            true => TRYING_AGAIN.said(t),
+            false => TRY_AGAIN.said(t),
+        };
         let network = seat.network();
         let program = seat.program();
         let instance = seat.instance();
         let mark = seat.ax_mark();
-        let ticket = seat.ticket().map(|ticket| {
+        let ticket = seat.ticket().filter(|_| !loading).map(|ticket| {
             (
                 ticket.progress.clone(),
                 ticket.header().to_owned(),
@@ -214,33 +233,40 @@ impl Standin {
         };
         let said = match loading {
             true => self.stage(program, t),
-            false => crate::a11y::live(
-                div().id(UNAVAILABLE),
-                Role::Alert,
-                Live::Assertive,
-                alert_label,
-            )
-            .accessibility_id(crate::render::in_view(program, UNAVAILABLE.to_owned()))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(4.))
-            .text_center()
-            .children(title.map(|title| {
-                div()
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(title)
-            }))
-            .child(
-                div()
-                    .max_w(px(280.))
-                    .text_size(px(12.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(words),
-            )
-            .into_any_element(),
+            false => {
+                let why = crate::a11y::live(
+                    div().id(UNAVAILABLE),
+                    Role::Alert,
+                    Live::Assertive,
+                    alert_label,
+                )
+                .accessibility_id(crate::render::in_view(program, UNAVAILABLE.to_owned()))
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .text_center()
+                .children(title.map(|title| {
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title)
+                }))
+                .child(
+                    div()
+                        .max_w(px(280.))
+                        .text_size(px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(words),
+                );
+                #[cfg(test)]
+                let why = {
+                    use gpui_kit::test::TestSupportExt as _;
+                    why.test_support()
+                };
+                why.into_any_element()
+            }
         };
         let reason = reason
             .child(said)
@@ -249,6 +275,8 @@ impl Standin {
                     .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
                     .label(says_retry.clone())
                     .outline()
+                    .disabled(asks_again)
+                    .map(|button| Patch::default().live(Live::Polite).on(button))
                     .on_click(crate::haptics::answered(move |_, _, cx| {
                         cx.stop_propagation();
                         retry(&network, program, instance);

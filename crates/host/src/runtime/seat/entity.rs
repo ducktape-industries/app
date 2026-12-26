@@ -37,7 +37,7 @@ mod test_support;
 use super::super::faces::Face;
 use super::super::left::Close;
 use super::notice::Notice;
-use super::standin::Standin;
+use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
 use super::*;
 use futures::FutureExt as _;
@@ -275,6 +275,7 @@ pub struct Seat {
     min_width: f32,
     fills: bool,
     standin: Option<Standin>,
+    why_it_stopped: Option<Standin>,
     waits: gpui_kit::AnimationClock,
     notice: Notice,
     ticket: Option<super::report::Ticket>,
@@ -419,6 +420,7 @@ impl Seat {
             min_width: 0.,
             fills: false,
             standin: None,
+            why_it_stopped: None,
             waits: Default::default(),
             notice,
             ticket: None,
@@ -509,15 +511,30 @@ impl Seat {
 
     /// What a frame draws of this seat: nothing of the place it left, while it is on its way to another.
     pub(crate) fn tree_in_its_frame(&self) -> Option<Entity<crate::render::ViewTree>> {
-        self.tree().filter(|_| self.on_its_way.is_none())
+        let is_there = self.on_its_way.is_none() & self.why_it_stopped.is_none();
+        self.tree().filter(|_| is_there)
     }
 
-    /// The load a frame of this seat says: none once there is a view to draw, and none where the
-    /// load failed, which its embedder is told. In content it says none either: a line there comes
-    /// and goes over what the person is about to press, where a view that draws moves it once.
+    /// The load a frame of this seat says: none once there is a view to draw or a stop to say why. In
+    /// content it says none either: a line there comes and goes over what the person is about to
+    /// press, where a view that draws moves it once.
     pub(crate) fn loads_in_its_frame(&self) -> Option<&Standin> {
-        let says_it = self.tree.is_none() & !self.nesting.is_in_content();
+        let has_nothing_to_draw = self.tree.is_none() & self.why_it_stopped.is_none();
+        let says_it = has_nothing_to_draw & !self.nesting.is_in_content();
         self.standin().filter(|standin| says_it & standin.loading)
+    }
+
+    pub(crate) fn stop_in_its_frame(&self) -> Option<Stop> {
+        Some(Stop {
+            why: self.why_it_stopped.clone()?,
+            asks_again: self.asks_again(),
+            report: self.ticket().map(|ticket| ticket.progress.clone()),
+        })
+    }
+
+    pub(super) fn asks_again(&self) -> bool {
+        let loads = self.standin().is_some_and(|standin| standin.loading);
+        loads & self.why_it_stopped.is_some()
     }
 
     /// Whoever draws this seat has just sent it to another place, away from the one it shows: nothing
@@ -2186,6 +2203,7 @@ impl Seat {
         let is_drawn = self.window.is_some() && self.in_sight() && self.on_its_way.is_none();
         self.holding = fresh.is_some() && is_drawn;
         if self.on_its_way.is_none() && self.standin.take().is_some() {
+            self.why_it_stopped = None;
             self.ticket = None;
             cx.notify();
         }
@@ -2367,27 +2385,33 @@ impl Seat {
             self.waits = Default::default();
         }
         if self.standin.as_ref() != Some(&standin) {
-            self.ticket = standin.report.as_ref().map(|diagnostics| {
-                let connection = lock(&self.network.connection);
-                let app = noded_client::wire::client().unwrap_or_else(|| "unknown build".into());
-                super::report::Ticket::new(
-                    connection.network.clone(),
-                    format!(
-                        "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
-                        self.program(),
-                        connection.chain,
-                        standin.words.of(Tongue::English),
-                    ),
-                    diagnostics.clone(),
-                )
-            });
-            let stopped = (!standin.loading).then(|| standin.words.of(Tongue::of(cx)).to_string());
+            let stop = (!standin.loading).then(|| standin.clone());
             self.standin = Some(standin);
             cx.notify();
-            if let Some(words) = stopped {
-                cx.emit(crate::runtime::Turn(vec![Intent::Stopped(words)]));
+            if let Some(stop) = stop {
+                self.view_stopped(stop, cx);
             }
         }
+    }
+
+    fn view_stopped(&mut self, why: Standin, cx: &mut Context<Self>) {
+        self.ticket = why.report.as_ref().map(|diagnostics| {
+            let connection = lock(&self.network.connection);
+            let app = noded_client::wire::client().unwrap_or_else(|| "unknown build".into());
+            super::report::Ticket::new(
+                connection.network.clone(),
+                format!(
+                    "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
+                    self.program(),
+                    connection.chain,
+                    why.words.of(Tongue::English),
+                ),
+                diagnostics.clone(),
+            )
+        });
+        let words = why.words.of(Tongue::of(cx)).to_string();
+        self.why_it_stopped = Some(why);
+        cx.emit(crate::runtime::Turn(vec![Intent::Stopped(words)]));
     }
 
     /// A first tree, or a new deployment's: a fresh `ViewTree` carrying the

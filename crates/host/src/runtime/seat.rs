@@ -2044,7 +2044,7 @@ pub use entity::{Backgrounded, MayEnd, Placed, Seat, Settled, serve_starts};
 #[cfg(feature = "ui")]
 pub use frames::{Framed, MOST_NESTED, Opener};
 #[cfg(feature = "ui")]
-pub(crate) use standin::Standin;
+pub(crate) use standin::{Standin, Stop};
 #[cfg(feature = "ui")]
 pub use way::Until;
 
