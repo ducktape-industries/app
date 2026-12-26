@@ -310,7 +310,7 @@ fn measured(width: f32) -> wire::Node {
     }
 }
 
-fn told(
+pub(super) fn told(
     events: &RefCell<Vec<wire::Event>>,
     native: &mut gpui_kit::VisualTestContext,
 ) -> Vec<[f32; 4]> {

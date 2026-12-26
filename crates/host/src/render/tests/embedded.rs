@@ -942,6 +942,76 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
     );
 }
 
+fn frame_with_a_sensor_over_it() -> wire::Node {
+    let above = div().w_full().flex_none().h(px(100.)).style().clone();
+    container_with_style(
+        "root",
+        div().size_full().flex().flex_col().style().clone(),
+        [
+            container_with_style("above", above, []),
+            wire::Node::Container(view_wire::ContainerNode {
+                id: None,
+                style: crate::render::test_style(
+                    div().relative().w_full().flex_none().style().clone(),
+                ),
+                interactivity: Default::default(),
+                children: vec![
+                    wire::Node::Embed {
+                        id: named_id("frame"),
+                        link: "test:frames-render".into(),
+                        style: crate::render::test_style(
+                            div().w_full().max_h(px(240.)).style().clone(),
+                        ),
+                        shares_layer: false,
+                        given: Vec::new(),
+                        on_ask: None,
+                        on_stopped: None,
+                        flows: false,
+                        body: false,
+                        retired_lend: false,
+                        fits: false,
+                    },
+                    wire::Node::Sensor {
+                        id: named_id("opens"),
+                        on_bounds: Some(7),
+                        style: crate::render::test_style(
+                            div().absolute().inset_0().style().clone(),
+                        ),
+                        child: Box::new(container_with_style(
+                            "all-of-it",
+                            div().size_full().style().clone(),
+                            [],
+                        )),
+                    },
+                ],
+            }),
+        ],
+    )
+}
+
+#[gpui_kit::test]
+fn a_sensor_over_a_frame_in_the_content_hears_the_framed_view_open(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    let nothing_yet = container("card", []);
+    let around = frame_with_a_sensor_over_it();
+    let (tree, inner, mut native) = framed_in(&network, cx, "frames-opens", nothing_yet, around);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let words = container_with_style("card", div().w_full().h(px(120.)).style().clone(), []);
+    inner.update(&mut native, |inner, cx| inner.replace(words, &[], cx));
+    let mut heard = Vec::new();
+    for _ in 0..3 {
+        heard.extend(super::primitives::told(&events, &mut native));
+        native.run_until_parked();
+    }
+    assert_eq!(
+        heard,
+        [[0., 100., 300., 120.]],
+        "once, though only the framed view was drawn anew"
+    );
+}
+
 fn code_block() -> wire::Node {
     let mut scroller = div().w_full().h(px(100.)).flex_none().flex();
     scroller.style().overflow.x = Some(gpui_kit::Overflow::Scroll);
