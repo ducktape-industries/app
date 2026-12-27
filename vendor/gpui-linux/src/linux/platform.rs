@@ -38,11 +38,11 @@ use crate::linux::{
 };
 use gpui::{
     AccessibilityPreferences, Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor,
-    ClipboardItem, CursorStyle, ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem,
-    OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, RunnableVariant,
-    Task, ThermalState, WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes,
-    WindowingRequest,
+    ClipboardItem, ClipboardWriteError, CursorStyle, ForegroundExecutor, GraphicalEnvironment,
+    Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
+    Result, RunnableVariant, Task, ThermalState, WindowAppearance, WindowButtonLayout,
+    WindowParams, WindowingModes, WindowingRequest,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use gpui::{Pixels, Point, px};
@@ -1215,7 +1215,15 @@ impl Platform for LinuxPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.connection.borrow().write_to_clipboard(item)
+        let written = self.connection.borrow().write_to_clipboard(item);
+        written.log_err();
+    }
+
+    fn write_to_clipboard_async(
+        &self,
+        item: ClipboardItem,
+    ) -> Task<Result<(), ClipboardWriteError>> {
+        Task::ready(self.connection.borrow().write_to_clipboard(item))
     }
 
     fn read_from_primary(&self) -> Option<ClipboardItem> {
@@ -2273,6 +2281,21 @@ mod display_mode_tests {
                         ))
                     });
                     assert_error_contains(attach.await, "failed to connect to Wayland compositor");
+                })
+            },
+        );
+    }
+
+    #[test]
+    fn a_copy_that_no_desktop_took_is_told_as_refused() {
+        run_scenario(
+            "a_copy_that_no_desktop_took_is_told_as_refused",
+            WindowingModes::HEADLESS,
+            |cx| {
+                Box::pin(async move {
+                    let words = ClipboardItem::new_string("words".to_owned());
+                    let written = cx.update(|cx| cx.write_to_clipboard_async(words));
+                    assert_eq!(written.await, Err(ClipboardWriteError::Unavailable));
                 })
             },
         );

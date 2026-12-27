@@ -39,6 +39,27 @@ Published sources and the Apache-2.0 license retained.
   `src/linux/wayland/clipboard.rs`, `src/linux/x11/clipboard.rs`.
   Tests: `wait_runs_between_polls_until_the_writer_answers`, `slow_writer_resets_deadline_between_chunks`,
   `what_was_written_in_time_is_read_however_late_the_reader_looks`.
+- **Another program gets the picture that was copied.** The published crate offers a copied picture as text:
+  an empty one on X11, and one whose pipe closes with nothing in it on Wayland. `Copied` (`src/linux/copied.rs`)
+  holds what was copied and says what it is offered as, and both clipboards offer from it and answer each type
+  asked with that type's bytes. A picture is offered in its own format and as a PNG, the one most programs take,
+  which is drawn off the main thread as soon as the picture is copied. On X11, what is larger than one request to
+  the server goes in pieces (`INCR`), where the published crate's clipboard thread ends and nothing copied later
+  reaches another program. On Wayland, a task writes what is asked as fast as it is read, where the published crate
+  holds the main thread up to the end of a slow read. What an X server hands on is tested where there is one, which
+  the machines that check a change have not: `cargo test -p gpui_platform_linux -- --ignored another_program`.
+  Files: `Cargo.toml`, `Cargo.toml.orig`, `src/linux.rs`, `src/linux/copied.rs`, `src/linux/wayland/client.rs`,
+  `src/linux/wayland/clipboard.rs`, `src/linux/x11/client.rs`, `src/linux/x11/clipboard.rs`.
+  Tests: `a_picture_is_offered_as_it_is_and_as_a_png`, `the_png_keeps_the_colors_the_photo_was_taken_in`,
+  `a_drawing_is_offered_as_a_png_of_its_own_size`, `each_type_offered_is_answered_with_its_own_bytes`,
+  `a_program_that_reads_slowly_holds_nothing_up`, `another_program_is_handed_what_was_copied`.
+- **A copy the desktop did not take is told as refused.** `write_to_clipboard_async` answers what became of the
+  write. On Wayland the clipboard is asked for in the name of a press, and this crate asks only while one of the
+  app's windows is in use, so a picture that had to be fetched first is refused once the person has gone to another
+  program; on X11 a write fails once the clipboard's thread has ended. The published crate logs that at most.
+  Files: `src/linux/platform.rs`, `src/linux/display_connection.rs`, `src/linux/wayland/client.rs`,
+  `src/linux/x11/client.rs`.
+  Tests: `a_copy_that_no_desktop_took_is_told_as_refused`.
 - **A finger's scroll has its phases (Wayland).** The first frame of a finger-source scroll is
   `TouchPhase::Started`, the frame that carries `wl_pointer.axis_stop` is `Ended`, the rest `Moved`
   (published: every frame `Moved`), so the window keeps one scroller for the whole gesture (`vendor/gpui`

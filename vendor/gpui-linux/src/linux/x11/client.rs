@@ -51,9 +51,10 @@ use super::{
 };
 
 use crate::linux::{
-    DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
-    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
-    log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context, open_uri_internal,
+    Copied, DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names,
+    get_xkb_compose_state, is_within_click_distance, keystroke_from_xkb,
+    keystroke_underlying_dead_key, log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context,
+    open_uri_internal,
     platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
     reveal_path_internal,
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
@@ -61,7 +62,7 @@ use crate::linux::{
 use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
 
 use gpui::{
-    AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
+    AnyWindowHandle, Bounds, ClipboardWriteError, CursorStyle, FileDropEvent, FrameRequestSource,
     Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
     RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
@@ -244,7 +245,6 @@ pub struct X11ClientState {
 
     pub(crate) common: Rc<RefCell<LinuxCommon>>,
     pub(crate) clipboard: Clipboard,
-    pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
 }
 
@@ -572,7 +572,6 @@ impl X11Connection {
                 supports_xinput_gestures,
 
                 clipboard,
-                clipboard_item: None,
                 xdnd_state: Xdnd::default(),
             })
         })));
@@ -1867,30 +1866,30 @@ impl X11Client {
     }
 
     pub(crate) fn write_to_primary(&self, item: gpui::ClipboardItem) {
-        let state = self.0.borrow_mut();
-        state
-            .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
-                clipboard::ClipboardKind::Primary,
-                clipboard::WaitConfig::None,
-            )
+        self.copy(item, clipboard::ClipboardKind::Primary)
             .context("X11 Failed to write to clipboard (primary)")
             .log_with_level(log::Level::Debug);
     }
 
-    pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
-        let mut state = self.0.borrow_mut();
+    pub(crate) fn write_to_clipboard(
+        &self,
+        item: gpui::ClipboardItem,
+    ) -> Result<(), ClipboardWriteError> {
+        self.copy(item, clipboard::ClipboardKind::Clipboard)
+            .map_err(|error| ClipboardWriteError::Denied(error.to_string()))
+    }
+
+    fn copy(
+        &self,
+        item: gpui::ClipboardItem,
+        selection: clipboard::ClipboardKind,
+    ) -> Result<(), clipboard::Error> {
+        let executor = self.with_common(|common| common.background_executor.clone());
+        let copied = Copied::new(item, &executor);
+        let state = self.0.borrow();
         state
             .clipboard
-            .set_text(
-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
-                clipboard::ClipboardKind::Clipboard,
-                clipboard::WaitConfig::None,
-            )
-            .context("X11: Failed to write to clipboard (clipboard)")
-            .log_with_level(log::Level::Debug);
-        state.clipboard_item.replace(item);
+            .set(copied, selection, clipboard::WaitConfig::None)
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
@@ -1904,14 +1903,6 @@ impl X11Client {
 
     pub(crate) fn read_from_clipboard(&self) -> Option<gpui::ClipboardItem> {
         let state = self.0.borrow_mut();
-        // if the last copy was from this app, return our cached item
-        // which has metadata attached.
-        if state
-            .clipboard
-            .is_owner(clipboard::ClipboardKind::Clipboard)
-        {
-            return state.clipboard_item.clone();
-        }
         state
             .clipboard
             .get_any(clipboard::ClipboardKind::Clipboard)

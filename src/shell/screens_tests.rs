@@ -926,7 +926,7 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     press(addresses[0], &mut native);
     native.run_until_parked();
     assert_eq!(copied(&mut native).as_deref(), Some("before"));
-    let refused = "The browser did not let this page copy. Press copy again.";
+    let refused = "This was not copied. Press copy again.";
     assert_eq!(said(&mut native).as_deref(), Some(refused));
     native.refuse_clipboard_writes(None);
 

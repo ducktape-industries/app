@@ -131,7 +131,7 @@ fn a_copy_the_browser_refuses_is_not_said_to_be_done(cx: &mut TestAppContext) {
     click(address, cx);
     assert_eq!(copied(cx).as_deref(), Some("before"));
     assert_eq!(passing(&shared, cx), "", "it was said to be copied");
-    assert!(said(&shared, cx).contains("did not let this page copy"));
+    assert!(said(&shared, cx).contains("not copied"));
     cx.refuse_clipboard_writes(None);
     copies(address, HERE, &shared, cx);
     assert_eq!(said(&shared, cx), "", "the refusal stands beside a copy");

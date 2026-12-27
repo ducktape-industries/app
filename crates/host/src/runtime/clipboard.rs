@@ -356,7 +356,7 @@ mod tests {
             };
             assert!(answer.is_err());
             assert_eq!(refusal.code, refusal::HOST_FAULT);
-            assert!(refusal.message.contains("did not let this page copy"));
+            assert!(refusal.message.contains("not copied"));
         }
     }
 

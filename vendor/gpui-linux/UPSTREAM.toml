@@ -1,4 +1,4 @@
 crate = "gpui_platform_linux"
 version = "0.3.0"
 sha256 = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
-why = "Honor window bounds and held keys, pump the clipboard owner's loop, and report Wayland finger scroll phases."
+why = "Honor window bounds and held keys, pump the clipboard owner's loop, report Wayland finger scroll phases, and hand copied pictures to other programs."

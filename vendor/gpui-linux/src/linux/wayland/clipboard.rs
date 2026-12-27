@@ -1,17 +1,20 @@
 use std::{
     fs::File,
-    io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
+    sync::Arc,
 };
 
-use calloop::{LoopHandle, PostAction};
 use filedescriptor::Pipe;
+use smol::io::AsyncWriteExt as _;
 use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
-use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+use crate::linux::{
+    Copied, OfferedAs,
+    platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout},
+};
+use gpui::{BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
@@ -23,12 +26,12 @@ pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8
 
 pub(crate) struct Clipboard {
     connection: Connection,
-    loop_handle: LoopHandle<'static, ()>,
+    executor: BackgroundExecutor,
     self_mime: String,
 
     // Internal clipboard
-    contents: Option<ClipboardItem>,
-    primary_contents: Option<ClipboardItem>,
+    contents: Option<Arc<Copied>>,
+    primary_contents: Option<Arc<Copied>>,
 
     // External clipboard
     cached_read: Option<ClipboardItem>,
@@ -136,10 +139,10 @@ impl<T: ReceiveData> DataOffer<T> {
 }
 
 impl Clipboard {
-    pub fn new(connection: Connection, loop_handle: LoopHandle<'static, ()>) -> Self {
+    pub fn new(connection: Connection, executor: BackgroundExecutor) -> Self {
         Self {
             connection,
-            loop_handle,
+            executor,
             self_mime: format!("pid/{}", std::process::id()),
 
             contents: None,
@@ -152,12 +155,15 @@ impl Clipboard {
         }
     }
 
-    pub fn set(&mut self, item: ClipboardItem) {
-        self.contents = Some(item);
+    pub fn set(&mut self, item: ClipboardItem) -> Vec<String> {
+        let copied = self.contents.insert(Copied::new(item, &self.executor));
+        offered_mime_types(copied, &self.self_mime)
     }
 
-    pub fn set_primary(&mut self, item: ClipboardItem) {
-        self.primary_contents = Some(item);
+    pub fn set_primary(&mut self, item: ClipboardItem) -> Vec<String> {
+        let copied = Copied::new(item, &self.executor);
+        let copied = self.primary_contents.insert(copied);
+        offered_mime_types(copied, &self.self_mime)
     }
 
     pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
@@ -170,24 +176,31 @@ impl Clipboard {
         self.current_primary_offer = data_offer;
     }
 
-    pub fn self_mime(&self) -> String {
-        self.self_mime.clone()
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        self.send_copied(self.contents.clone(), mime_type, fd);
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_bytes(fd, text.as_bytes().to_owned());
-        }
+    pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
+        self.send_copied(self.primary_contents.clone(), mime_type, fd);
     }
 
-    pub fn send_primary(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self
-            .primary_contents
-            .as_ref()
-            .and_then(|contents| contents.text())
-        {
-            self.send_bytes(fd, text.as_bytes().to_owned());
-        }
+    fn send_copied(&self, copied: Option<Arc<Copied>>, mime_type: String, fd: OwnedFd) {
+        let Some(copied) = copied else {
+            return;
+        };
+        self.executor
+            .spawn(async move {
+                if let Some(bytes) = bytes_as(&copied, &mime_type) {
+                    write_to_pipe(fd, bytes).await;
+                }
+            })
+            .detach();
+    }
+
+    pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
+        self.executor
+            .spawn(async move { write_to_pipe(fd, &bytes).await })
+            .detach();
     }
 
     pub fn read(&mut self) -> Option<ClipboardItem> {
@@ -197,7 +210,7 @@ impl Clipboard {
         }
 
         if offer.has_mime_type(&self.self_mime) {
-            return self.contents.clone();
+            return self.contents.as_ref().map(|copied| copied.item().clone());
         }
 
         let item = offer
@@ -215,7 +228,10 @@ impl Clipboard {
         }
 
         if offer.has_mime_type(&self.self_mime) {
-            return self.primary_contents.clone();
+            return self
+                .primary_contents
+                .as_ref()
+                .map(|copied| copied.item().clone());
         }
 
         let item = offer
@@ -225,33 +241,106 @@ impl Clipboard {
         self.cached_primary_read = Some(item.clone());
         Some(item)
     }
+}
 
-    pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
-        let mut written = 0;
-        self.loop_handle
-            .insert_source(
-                calloop::generic::Generic::new(
-                    File::from(fd),
-                    calloop::Interest::WRITE,
-                    calloop::Mode::Level,
-                ),
-                move |_, file, _| {
-                    let file = unsafe { file.get_mut() };
-                    loop {
-                        match file.write(&bytes[written..]) {
-                            Ok(n) if written + n == bytes.len() => {
-                                written += n;
-                                break Ok(PostAction::Remove);
-                            }
-                            Ok(n) => written += n,
-                            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                                break Ok(PostAction::Continue);
-                            }
-                            Err(_) => break Ok(PostAction::Remove),
-                        }
-                    }
-                },
+fn offered_mime_types(copied: &Copied, self_mime: &str) -> Vec<String> {
+    let offered = copied.offered_as().into_iter().flat_map(mime_types_of);
+    let offered = offered.map(str::to_owned);
+    offered.chain([self_mime.to_owned()]).collect()
+}
+
+fn mime_types_of(offered: OfferedAs) -> Vec<&'static str> {
+    match offered {
+        OfferedAs::Text => TEXT_MIME_TYPES.to_vec(),
+        OfferedAs::Picture(format) => vec![format.mime_type()],
+    }
+}
+
+fn bytes_as<'a>(copied: &'a Copied, mime_type: &str) -> Option<&'a [u8]> {
+    let mut offered = copied.offered_as().into_iter();
+    let asked = offered.find(|offered| mime_types_of(*offered).contains(&mime_type))?;
+    copied.bytes(asked)
+}
+
+async fn write_to_pipe(fd: OwnedFd, bytes: &[u8]) {
+    let written = match smol::Async::new(File::from(fd)) {
+        Ok(mut pipe) => pipe.write_all(bytes).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = written {
+        log::debug!("a program stopped reading what it asked of the clipboard: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use std::{
+        io::Read as _,
+        os::fd::{FromRawFd as _, IntoRawFd as _},
+    };
+
+    fn pipe() -> (File, OwnedFd) {
+        let pipe = Pipe::new().unwrap();
+        // SAFETY: each end is let go of by the pipe and owned here alone.
+        unsafe {
+            (
+                File::from_raw_fd(pipe.read.into_raw_fd()),
+                OwnedFd::from_raw_fd(pipe.write.into_raw_fd()),
             )
-            .unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn each_type_offered_is_answered_with_its_own_bytes(cx: &mut TestAppContext) {
+        let executor = &cx.background_executor;
+        let words = Copied::new(ClipboardItem::new_string("words".to_owned()), executor);
+        assert_eq!(
+            offered_mime_types(&words, "pid/7"),
+            [&TEXT_MIME_TYPES[..], &["pid/7"]].concat()
+        );
+        for mime_type in TEXT_MIME_TYPES {
+            assert_eq!(bytes_as(&words, mime_type), Some(&b"words"[..]));
+        }
+        assert_eq!(bytes_as(&words, "image/png"), None);
+
+        let gif = Image::from_bytes(ImageFormat::Gif, b"GIF89a".to_vec());
+        let picture = Copied::new(ClipboardItem::new_image(&gif), executor);
+        assert_eq!(
+            offered_mime_types(&picture, "pid/7"),
+            ["image/gif", "image/png", "pid/7"]
+        );
+        assert_eq!(bytes_as(&picture, "image/gif"), Some(&b"GIF89a"[..]));
+        for mime_type in TEXT_MIME_TYPES {
+            assert_eq!(bytes_as(&picture, mime_type), None);
+        }
+    }
+
+    #[test]
+    fn a_program_that_reads_slowly_holds_nothing_up() {
+        let (mut read, write) = pipe();
+        let picture = vec![7; 1 << 20];
+        let mut sent = std::pin::pin!(write_to_pipe(write, &picture));
+        smol::block_on(async {
+            assert!(
+                smol::future::poll_once(&mut sent).await.is_none(),
+                "more than a pipe holds waits for its reader"
+            );
+        });
+        let reader = std::thread::spawn(move || {
+            let mut pasted = Vec::new();
+            read.read_to_end(&mut pasted).unwrap();
+            pasted
+        });
+        smol::block_on(sent);
+        assert_eq!(reader.join().unwrap(), picture);
+    }
+
+    #[test]
+    fn a_program_that_stops_reading_ends_the_write() {
+        let (read, write) = pipe();
+        drop(read);
+        smol::block_on(write_to_pipe(write, &[7; 1 << 20]));
     }
 }

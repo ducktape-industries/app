@@ -19,7 +19,6 @@
 // https://freedesktop.org/wiki/ClipboardManager/
 
 use std::{
-    borrow::Cow,
     cell::RefCell,
     collections::hash_map::Entry,
     sync::{
@@ -34,19 +33,21 @@ use std::{
 use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
 use x11rb::{
     COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, NONE,
-    connection::Connection,
+    connection::{Connection, RequestConnection as _},
+    cookie::VoidCookie,
     protocol::{
         Event,
         xproto::{
-            Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, Property,
-            PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
-            SelectionRequestEvent, Time, WindowClass,
+            Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux,
+            EventMask, PropMode, Property, PropertyNotifyEvent, SELECTION_NOTIFY_EVENT,
+            SelectionNotifyEvent, SelectionRequestEvent, Time, Window, WindowClass,
         },
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
 };
 
+use crate::linux::{Copied, OfferedAs};
 use gpui::{ClipboardItem, Image, ImageFormat, hash};
 use gpui_util::collections::FxHashMap;
 use strum::IntoEnumIterator;
@@ -187,7 +188,7 @@ impl XContext {
 
 #[derive(Default)]
 struct Selection {
-    data: RwLock<Option<Vec<ClipboardData>>>,
+    data: RwLock<Option<Arc<Copied>>>,
     /// Mutex around nothing to use with the below condvar.
     mutex: Mutex<()>,
     /// A condvar that is notified when the contents of this clipboard are changed.
@@ -196,12 +197,34 @@ struct Selection {
     data_changed: Condvar,
 }
 
-#[derive(Debug, Clone)]
 struct ClipboardData {
     bytes: Vec<u8>,
 
     /// The atom representing the format in which the data is encoded.
     format: Atom,
+}
+
+/// The window and its property that a program asked to have the clipboard written to.
+type Asker = (Window, Atom);
+
+/// What no single request to the X server holds, handed over a piece at a time (ICCCM 2.7.2): the
+/// program that asked deletes each piece once it has it, and an empty one is the last.
+struct InPieces {
+    copied: Arc<Copied>,
+    offered: OfferedAs,
+    target: Atom,
+    handed_bytes: usize,
+}
+
+/// How a program that asked for the clipboard was answered.
+#[derive(PartialEq, Eq)]
+enum Answered {
+    /// With all of it.
+    Whole,
+    /// With the word that pieces follow.
+    InPieces,
+    /// With none of it.
+    Refused,
 }
 
 enum ReadSelNotifyResult {
@@ -231,12 +254,7 @@ impl Inner {
         })
     }
 
-    fn write(
-        &self,
-        data: Vec<ClipboardData>,
-        selection: ClipboardKind,
-        wait: WaitConfig,
-    ) -> Result<()> {
+    fn write(&self, copied: Arc<Copied>, selection: ClipboardKind, wait: WaitConfig) -> Result<()> {
         if self.serve_stopped.load(Ordering::Relaxed) {
             return Err(Error::unknown(
                 "The clipboard handler thread seems to have stopped. Logging messages may reveal the cause. (See the `log` crate.)",
@@ -257,7 +275,7 @@ impl Inner {
         // Just setting the data, and the `serve_requests` will take care of the rest.
         let selection = self.selection_of(selection);
         let mut data_guard = selection.data.write();
-        *data_guard = Some(data);
+        *data_guard = Some(copied);
 
         // Lock the mutex to both ensure that no wakers of `data_changed` can wake us between
         // dropping the `data_guard` and calling `wait[_for]` and that we don't we wake other
@@ -287,20 +305,6 @@ impl Inner {
     /// The first format from `formats`, which the clipboard owner supports will be the
     /// format of the return value.
     fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
-        // if we are the current owner, we can get the current clipboard ourselves
-        if self.is_owner(selection)? {
-            let data = self.selection_of(selection).data.read();
-            if let Some(data_list) = &*data {
-                for data in data_list {
-                    for format in formats {
-                        if *format == data.format {
-                            return Ok(data.clone());
-                        }
-                    }
-                }
-            }
-            return Err(Error::ContentNotAvailable);
-        }
         let reader = XContext::new(&self.display)?;
 
         let highest_precedence_format =
@@ -672,39 +676,59 @@ impl Inner {
         Ok(false)
     }
 
-    fn handle_selection_request(&self, event: SelectionRequestEvent) -> Result<()> {
-        let selection = match self.kind_of(event.selection) {
-            Some(kind) => kind,
-            None => {
-                log::warn!(
-                    "Received a selection request to a selection other than the CLIPBOARD, PRIMARY or SECONDARY. This is unexpected."
-                );
-                return Ok(());
-            }
-        };
+    fn image_format_atom(&self, format: ImageFormat) -> Atom {
+        match format {
+            ImageFormat::Png => self.atoms.PNG__MIME,
+            ImageFormat::Jpeg => self.atoms.JPEG_MIME,
+            ImageFormat::Webp => self.atoms.WEBP_MIME,
+            ImageFormat::Gif => self.atoms.GIF__MIME,
+            ImageFormat::Svg => self.atoms.SVG__MIME,
+            ImageFormat::Bmp => self.atoms.BMP__MIME,
+            ImageFormat::Tiff => self.atoms.TIFF_MIME,
+            ImageFormat::Ico => self.atoms.ICO__MIME,
+            ImageFormat::Pnm => self.atoms.PNM__MIME,
+        }
+    }
 
-        let success;
+    fn targets_of(&self, offered: OfferedAs) -> Vec<Atom> {
+        match offered {
+            OfferedAs::Text => vec![
+                self.atoms.UTF8_STRING,
+                self.atoms.UTF8_MIME_0,
+                self.atoms.UTF8_MIME_1,
+            ],
+            OfferedAs::Picture(format) => vec![self.image_format_atom(format)],
+        }
+    }
+
+    fn largest_property_bytes(&self) -> usize {
+        const LARGEST_CHANGE_PROPERTY_HEADER: usize = 28;
+        self.server.conn.maximum_request_bytes() - LARGEST_CHANGE_PROPERTY_HEADER
+    }
+
+    fn handle_selection_request(
+        &self,
+        event: SelectionRequestEvent,
+        in_pieces: &mut FxHashMap<Asker, InPieces>,
+    ) -> Result<Answered> {
+        let Some(selection) = self.kind_of(event.selection) else {
+            log::warn!(
+                "Received a selection request to a selection other than the CLIPBOARD, PRIMARY or SECONDARY. This is unexpected."
+            );
+            return Ok(Answered::Refused);
+        };
+        let copied = self.selection_of(selection).data.read().clone();
+        let offered = copied.as_ref().map(|copied| copied.offered_as());
+        let mut offered = offered.into_iter().flatten();
+
         // we are asked for a list of supported conversion targets
-        if event.target == self.atoms.TARGETS {
+        let answered = if event.target == self.atoms.TARGETS {
             log::trace!(
                 "Handling TARGETS, dst property is {}",
                 self.atom_name(event.property)
             );
-            let mut targets = Vec::with_capacity(10);
-            targets.push(self.atoms.TARGETS);
-            targets.push(self.atoms.SAVE_TARGETS);
-            let data = self.selection_of(selection).data.read();
-            if let Some(data_list) = &*data {
-                for data in data_list {
-                    targets.push(data.format);
-                    if data.format == self.atoms.UTF8_STRING {
-                        // When we are storing a UTF8 string,
-                        // add all equivalent formats to the supported targets
-                        targets.push(self.atoms.UTF8_MIME_0);
-                        targets.push(self.atoms.UTF8_MIME_1);
-                    }
-                }
-            }
+            let mut targets = vec![self.atoms.TARGETS, self.atoms.SAVE_TARGETS];
+            targets.extend(offered.flat_map(|offered| self.targets_of(offered)));
             self.server
                 .conn
                 .change_property32(
@@ -717,40 +741,19 @@ impl Inner {
                 )
                 .map_err(into_unknown)?;
             self.server.conn.flush().map_err(into_unknown)?;
-            success = true;
+            Answered::Whole
         } else {
             log::trace!("Handling request for (probably) the clipboard contents.");
-            let data = self.selection_of(selection).data.read();
-            if let Some(data_list) = &*data {
-                success = match data_list.iter().find(|d| d.format == event.target) {
-                    Some(data) => {
-                        self.server
-                            .conn
-                            .change_property8(
-                                PropMode::REPLACE,
-                                event.requestor,
-                                event.property,
-                                event.target,
-                                &data.bytes,
-                            )
-                            .map_err(into_unknown)?;
-                        self.server.conn.flush().map_err(into_unknown)?;
-                        true
-                    }
-                    None => false,
-                };
-            } else {
-                // This must mean that we lost ownership of the data
-                // since the other side requested the selection.
-                // Let's respond with the property set to none.
-                success = false;
+            let asked = offered.find(|offered| self.targets_of(*offered).contains(&event.target));
+            match copied.zip(asked) {
+                Some((copied, offered)) => self.hand_over(&event, copied, offered, in_pieces)?,
+                None => Answered::Refused,
             }
-        }
+        };
         // on failure we notify the requester of it
-        let property = if success {
-            event.property
-        } else {
-            AtomEnum::NONE.into()
+        let property = match answered {
+            Answered::Whole | Answered::InPieces => event.property,
+            Answered::Refused => AtomEnum::NONE.into(),
         };
         // tell the requestor that we finished sending data
         self.server
@@ -771,7 +774,103 @@ impl Inner {
             )
             .map_err(into_unknown)?;
 
-        self.server.conn.flush().map_err(into_unknown)
+        self.server.conn.flush().map_err(into_unknown)?;
+        Ok(answered)
+    }
+
+    fn hand_over(
+        &self,
+        event: &SelectionRequestEvent,
+        copied: Arc<Copied>,
+        offered: OfferedAs,
+        in_pieces: &mut FxHashMap<Asker, InPieces>,
+    ) -> Result<Answered> {
+        let Some(bytes) = copied.bytes(offered) else {
+            return Ok(Answered::Refused);
+        };
+        if bytes.len() <= self.largest_property_bytes() {
+            self.server
+                .conn
+                .change_property8(
+                    PropMode::REPLACE,
+                    event.requestor,
+                    event.property,
+                    event.target,
+                    bytes,
+                )
+                .map_err(into_unknown)?;
+            return Ok(Answered::Whole);
+        }
+        if !self.begin_in_pieces(event, bytes.len())? {
+            return Ok(Answered::Refused);
+        }
+        let pieces = InPieces {
+            copied,
+            offered,
+            target: event.target,
+            handed_bytes: 0,
+        };
+        in_pieces.insert((event.requestor, event.property), pieces);
+        Ok(Answered::InPieces)
+    }
+
+    fn begin_in_pieces(&self, event: &SelectionRequestEvent, bytes: usize) -> Result<bool> {
+        let heard = EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY;
+        let asker_is_there = self
+            .hear_of(event.requestor, heard)?
+            .check()
+            .inspect_err(|error| log::debug!("Whoever asked for the clipboard is gone: {error}"))
+            .is_ok();
+        if asker_is_there {
+            self.server
+                .conn
+                .change_property32(
+                    PropMode::REPLACE,
+                    event.requestor,
+                    event.property,
+                    self.atoms.INCR,
+                    &[u32::try_from(bytes).unwrap_or(u32::MAX)],
+                )
+                .map_err(into_unknown)?;
+        }
+        Ok(asker_is_there)
+    }
+
+    fn hear_of(&self, window: Window, events: EventMask) -> Result<VoidCookie<'_, RustConnection>> {
+        let heard = ChangeWindowAttributesAux::new().event_mask(events);
+        self.server
+            .conn
+            .change_window_attributes(window, &heard)
+            .map_err(into_unknown)
+    }
+
+    fn hand_next_piece(
+        &self,
+        asker: Asker,
+        in_pieces: &mut FxHashMap<Asker, InPieces>,
+    ) -> Result<bool> {
+        let Some(pieces) = in_pieces.get_mut(&asker) else {
+            return Ok(false);
+        };
+        let bytes = pieces.copied.bytes(pieces.offered).unwrap_or_default();
+        let left = &bytes[pieces.handed_bytes..];
+        let piece = &left[..left.len().min(self.largest_property_bytes())];
+        let (window, property) = asker;
+        self.server
+            .conn
+            .change_property8(PropMode::REPLACE, window, property, pieces.target, piece)
+            .map_err(into_unknown)?;
+        pieces.handed_bytes += piece.len();
+        let was_the_last = piece.is_empty();
+        if was_the_last {
+            in_pieces.remove(&asker);
+            let awaits_others = in_pieces.keys().any(|(other, _)| *other == window);
+            if !awaits_others {
+                self.hear_of(window, EventMask::NO_EVENT)?;
+            }
+        }
+        self.server.conn.flush().map_err(into_unknown)?;
+        Ok(was_the_last)
     }
 
     fn ask_clipboard_manager_to_request_our_data(&self) -> Result<()> {
@@ -849,6 +948,18 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
         clip.handover_cv.notify_all();
     }
 
+    fn contents_handed_over(clip: &Arc<Inner>, written: &mut bool, notified: bool) {
+        let handover_state = clip.handover_state.lock();
+        if *handover_state != ManagerHandoverState::InProgress {
+            return;
+        }
+        log::trace!("The contents were written to the clipboard manager.");
+        *written = true;
+        if notified {
+            handover_finished(clip, handover_state);
+        }
+    }
+
     log::trace!("Started serve requests thread.");
 
     let _guard = gpui_util::defer(|| {
@@ -857,13 +968,22 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
 
     let mut written = false;
     let mut notified = false;
+    let mut in_pieces = FxHashMap::default();
 
     loop {
         match context.server.conn.wait_for_event().map_err(into_unknown)? {
-            Event::DestroyNotify(_) => {
+            Event::DestroyNotify(event) if event.window == context.server.win_id => {
                 // This window is being destroyed.
                 log::trace!("Clipboard server window is being destroyed x_x");
                 return Ok(());
+            }
+            Event::DestroyNotify(event) => {
+                in_pieces.retain(|(asker, _), _| *asker != event.window);
+            }
+            Event::PropertyNotify(event) if event.state == Property::DELETE => {
+                if context.hand_next_piece((event.window, event.atom), &mut in_pieces)? {
+                    contents_handed_over(&context, &mut written, notified);
+                }
             }
             Event::SelectionClear(event) => {
                 // TODO: check if this works
@@ -892,24 +1012,18 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                     context.atom_name(event.target),
                 );
                 // Someone is requesting the clipboard content from us.
-                context
-                    .handle_selection_request(event)
+                let asked_for_contents = event.target != context.atoms.TARGETS;
+                let answered = context
+                    .handle_selection_request(event, &mut in_pieces)
                     .map_err(into_unknown)?;
 
                 // if we are in the progress of saving to the clipboard manager
                 // make sure we save that we have finished writing
-                let handover_state = context.handover_state.lock();
-                if *handover_state == ManagerHandoverState::InProgress {
-                    // Only set written, when the actual contents were written,
-                    // not just a response to what TARGETS we have.
-                    if event.target != context.atoms.TARGETS {
-                        log::trace!("The contents were written to the clipboard manager.");
-                        written = true;
-                        // if we have written and notified, make sure to notify that we are done
-                        if notified {
-                            handover_finished(&context, handover_state);
-                        }
-                    }
+                // Only set written, when the actual contents were written,
+                // not just a response to what TARGETS we have.
+                let was_answered_for_good = answered != Answered::InPieces;
+                if asked_for_contents && was_answered_for_good {
+                    contents_handed_over(&context, &mut written, notified);
                 }
             }
             Event::SelectionNotify(event) => {
@@ -985,51 +1099,23 @@ impl Clipboard {
         Ok(Self { inner: ctx })
     }
 
-    pub(crate) fn set_text(
+    pub(crate) fn set(
         &self,
-        message: Cow<'_, str>,
+        copied: Arc<Copied>,
         selection: ClipboardKind,
         wait: WaitConfig,
     ) -> Result<()> {
-        let data = vec![ClipboardData {
-            bytes: message.into_owned().into_bytes(),
-            format: self.inner.atoms.UTF8_STRING,
-        }];
-        self.inner.write(data, selection, wait)
-    }
-
-    fn image_format_atom(&self, format: ImageFormat) -> Atom {
-        match format {
-            ImageFormat::Png => self.inner.atoms.PNG__MIME,
-            ImageFormat::Jpeg => self.inner.atoms.JPEG_MIME,
-            ImageFormat::Webp => self.inner.atoms.WEBP_MIME,
-            ImageFormat::Gif => self.inner.atoms.GIF__MIME,
-            ImageFormat::Svg => self.inner.atoms.SVG__MIME,
-            ImageFormat::Bmp => self.inner.atoms.BMP__MIME,
-            ImageFormat::Tiff => self.inner.atoms.TIFF_MIME,
-            ImageFormat::Ico => self.inner.atoms.ICO__MIME,
-            ImageFormat::Pnm => self.inner.atoms.PNM__MIME,
-        }
-    }
-
-    #[allow(unused)]
-    pub(crate) fn set_image(
-        &self,
-        image: Image,
-        selection: ClipboardKind,
-        wait: WaitConfig,
-    ) -> Result<()> {
-        let format = self.image_format_atom(image.format);
-        let data = vec![ClipboardData {
-            bytes: image.bytes,
-            format: self.inner.atoms.PNG__MIME,
-        }];
-        self.inner.write(data, selection, wait)
+        self.inner.write(copied, selection, wait)
     }
 
     pub(crate) fn get_any(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
+        if self.inner.is_owner(selection)? {
+            let copied = self.inner.selection_of(selection).data.read();
+            let item = copied.as_ref().map(|copied| copied.item().clone());
+            return item.ok_or(Error::ContentNotAvailable);
+        }
         let image_entries = ImageFormat::iter()
-            .map(|format| (self.image_format_atom(format), format))
+            .map(|format| (self.inner.image_format_atom(format), format))
             .collect::<Vec<_>>();
 
         let text_format_atoms: &[Atom] = &[
@@ -1074,10 +1160,6 @@ impl Clipboard {
             String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
         };
         Ok(ClipboardItem::new_string(text))
-    }
-
-    pub fn is_owner(&self, selection: ClipboardKind) -> bool {
-        self.inner.is_owner(selection).unwrap_or(false)
     }
 }
 
@@ -1287,5 +1369,78 @@ impl Error {
         Error::Unknown {
             description: message.into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    #[ignore = "asks an X server, which the machines that check a change have none of"]
+    fn another_program_is_handed_what_was_copied(cx: &mut TestAppContext) {
+        let display = std::env::var("DISPLAY").expect("DISPLAY names an X server");
+        let clipboard = Clipboard::new(&display).unwrap();
+        let inner = &clipboard.inner;
+        let copy = |item: ClipboardItem| {
+            let copied = Copied::new(item, &cx.background_executor);
+            clipboard
+                .set(copied.clone(), ClipboardKind::Clipboard, WaitConfig::None)
+                .unwrap();
+            copied
+        };
+        let another_program = XContext::new(&display).unwrap();
+        let paste = |target| {
+            inner
+                .read_single(&another_program, ClipboardKind::Clipboard, target)
+                .map(|pasted| pasted.bytes)
+        };
+        let offered = || Inner::parse_formats(&paste(inner.atoms.TARGETS).unwrap());
+        let of_every_copy = [inner.atoms.TARGETS, inner.atoms.SAVE_TARGETS];
+
+        copy(ClipboardItem::new_string("words".to_owned()));
+        let text = inner.targets_of(OfferedAs::Text);
+        assert_eq!(offered(), [&of_every_copy[..], &text[..]].concat());
+        for target in text {
+            assert_eq!(paste(target).unwrap(), b"words");
+        }
+        assert!(paste(inner.atoms.PNG__MIME).is_err());
+
+        let jpeg =
+            include_bytes!("../../../../gpui/examples/image/exif-orientation-rotate-180.jpg");
+        let photo = Image::from_bytes(ImageFormat::Jpeg, jpeg.to_vec());
+        let photo = copy(ClipboardItem::new_image(&photo));
+        let pictures = [inner.atoms.JPEG_MIME, inner.atoms.PNG__MIME];
+        assert_eq!(offered(), [of_every_copy, pictures].concat());
+        assert_eq!(paste(inner.atoms.JPEG_MIME).unwrap(), jpeg);
+        assert_eq!(
+            Some(&paste(inner.atoms.PNG__MIME).unwrap()[..]),
+            photo.bytes(OfferedAs::Picture(ImageFormat::Png))
+        );
+        assert!(paste(inner.atoms.UTF8_STRING).is_err());
+
+        let over_two_pieces = inner.largest_property_bytes() * 2 + 1;
+        let large = Vec::from_iter((0..over_two_pieces).map(|at| (at % 251) as u8));
+        let shot = Image::from_bytes(ImageFormat::Png, large.clone());
+        copy(ClipboardItem::new_image(&shot));
+        assert!(paste(inner.atoms.PNG__MIME).unwrap() == large);
+        assert!(paste(inner.atoms.PNG__MIME).unwrap() == large, "and again");
+
+        let stops_reading = XContext::new(&display).unwrap();
+        stops_reading
+            .conn
+            .convert_selection(
+                stops_reading.win_id,
+                inner.atoms.CLIPBOARD,
+                inner.atoms.PNG__MIME,
+                inner.atoms.ARBOARD_CLIPBOARD,
+                Time::CURRENT_TIME,
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        drop(stops_reading);
+        assert!(paste(inner.atoms.PNG__MIME).unwrap() == large);
     }
 }

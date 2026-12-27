@@ -15,8 +15,8 @@ pub(crate) fn why(refusal: &ClipboardWriteError) -> Phrase {
     tracing::warn!(target: "ducktape::app", reason = "copy_refused", %refusal, "nothing was copied");
     match refusal {
         ClipboardWriteError::Denied(_) => phrase(
-            "The browser did not let this page copy. Press copy again.",
-            "브라우저가 이 페이지의 복사를 막았습니다. 복사를 다시 눌러 주세요.",
+            "This was not copied. Press copy again.",
+            "복사되지 않았습니다. 복사를 다시 눌러 주세요.",
         ),
         ClipboardWriteError::Unavailable => phrase(
             "The browser lets no page at this address copy.",
