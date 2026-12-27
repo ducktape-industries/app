@@ -1349,21 +1349,47 @@ mod tests {
         assert!(!undecoded.refused_by_the_node());
     }
 
-    #[tokio::test]
-    async fn a_read_carries_its_readers_pass_until_the_pass_ages_out() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    fn read_by_a_signer(listener: &tokio::net::TcpListener, anchor: Tip) -> Client {
         let readers: Readers = std::sync::Arc::new(|_: &str| {
             let signer: std::sync::Arc<dyn Signer> = std::sync::Arc::new(FixedSigner);
             signer
         });
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let client = Client::new(base.clone()).reading_as(readers);
+        let client = Client::new(base).reading_as(readers);
         *client.network.lock().unwrap() = Some("net".into());
+        client.heard(anchor);
+        client
+    }
+
+    #[tokio::test]
+    async fn the_slow_blocks_are_read_with_the_readers_pass_too() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let anchor = Tip {
             height: 5,
             id: [4; 32],
         };
-        client.heard(anchor);
+        let client = read_by_a_signer(&listener, anchor);
+        let health = serde_json::to_vec(&wire::health::Health::default()).unwrap();
+        let served = tokio::spawn(served_once(listener, health));
+        let ask = health::SlowBlocksAsk {
+            since: 4,
+            ..health::SlowBlocksAsk::default()
+        };
+        client.slow_blocks(&ask).await.unwrap();
+        let (head, _) = served.await.unwrap();
+        assert_eq!(head.split(' ').nth(1), Some("/v1/health?since=4"));
+        assert!(pass_in(&head).is_some(), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_read_carries_its_readers_pass_until_the_pass_ages_out() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let anchor = Tip {
+            height: 5,
+            id: [4; 32],
+        };
+        let client = read_by_a_signer(&listener, anchor);
+        let base = client.endpoint().to_owned();
         let served = tokio::spawn(served_once(listener, abi::encode(&7u8)));
         assert_eq!(client.prove::<u8, u8>(&1).await.unwrap(), 7);
         let (head, _) = served.await.unwrap();

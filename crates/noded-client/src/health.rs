@@ -46,21 +46,30 @@ fn page(health: Health, ask: &SlowBlocksAsk) -> SlowBlocksPage {
     }
 }
 
+/// The route answers in JSON and refuses a height it keeps no block at in JSON too. Who may read is
+/// judged before it, as for every read of the chain, and refused as every read is.
+fn answered(status: u16, plain: bool, body: &[u8]) -> crate::Result<Health> {
+    if status == 200 {
+        return serde_json::from_slice(body).map_err(|error| crate::undecoded(&error.to_string()));
+    }
+    Err(match serde_json::from_slice::<Refused>(body) {
+        Ok(refused) => crate::Error::Failed {
+            status,
+            sentence: refused.error,
+        },
+        Err(_) => crate::refusal(status, plain, body),
+    })
+}
+
 impl crate::Client {
     pub async fn slow_blocks(&self, ask: &SlowBlocksAsk) -> crate::Result<SlowBlocksPage> {
-        let url = self.url(&format!("{}?since={}", route::HEALTH, ask.since));
-        let answer = self.http().get(&url).await?;
-        let status = answer.status();
-        let body = answer.bytes().await?;
-        if status != 200 {
-            let sentence = serde_json::from_slice::<Refused>(&body)
-                .map(|refused| refused.error)
-                .unwrap_or_else(|_| String::from_utf8_lossy(&body).into_owned());
-            return Err(crate::Error::Failed { status, sentence });
-        }
-        let health: Health =
-            serde_json::from_slice(&body).map_err(|error| crate::undecoded(&error.to_string()))?;
-        Ok(page(health, ask))
+        let path = format!("{}?since={}", route::HEALTH, ask.since);
+        let read = self.read(&path, |url, pass| async move {
+            let answer = self.http().get_with(&url, &crate::carrying(pass)).await?;
+            let (status, plain) = (answer.status(), answer.plain());
+            answered(status, plain, &answer.bytes().await?)
+        });
+        Ok(page(read.await?, ask))
     }
 }
 

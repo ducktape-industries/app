@@ -79,3 +79,23 @@ fn absent_or_zero_limit_never_invents_measurements_or_a_cursor() {
     assert!(page.blocks.is_empty());
     assert_eq!(page.oldest_remembered, Some(4));
 }
+
+#[test]
+fn a_reader_turned_away_is_refused_in_the_networks_words_and_a_height_in_the_routes() {
+    let sentence = "this network answers its own accounts";
+    let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, sentence);
+    let turned_away = answered(400, false, &abi::encode(&refusal)).unwrap_err();
+    assert!(
+        matches!(&turned_away, crate::Error::Refused(said) if said.sentence == sentence),
+        "{turned_away:?}"
+    );
+    let pruned = br#"{"error":"the node keeps no block at 4"}"#;
+    let pruned = answered(400, false, pruned).unwrap_err();
+    assert!(
+        matches!(
+            &pruned,
+            crate::Error::Failed { status: 400, sentence } if sentence == "the node keeps no block at 4"
+        ),
+        "{pruned:?}"
+    );
+}

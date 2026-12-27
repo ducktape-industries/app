@@ -673,7 +673,9 @@ Both ids name where an install keeps its device key, so they change only for an 
 ## Slow-block observations
 
 The optional `chain.slow_blocks` method in the existing Chain capability reads
-`/v1/health?since=<height>` from the configured node. `noded-client::health`
+`/v1/health?since=<height>` from the configured node, with the reader's pass as
+every read of the chain is, since a network may answer only its own accounts: a
+reader it turns away is told why in the network's words. `noded-client::health`
 decodes the existing JSON response; the host adapts it to view-wire's typed
 Borsh page. The view supplies an inclusive lower height, exclusive `before`
 cursor and explicit limit. Pages are newest first and retain the observation
