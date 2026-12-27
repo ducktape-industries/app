@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Once};
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
-use objc2::rc::{Allocated, Retained};
+use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_av_foundation::AVAssetResourceLoaderDelegate;
@@ -615,9 +615,9 @@ impl Loader {
             let key = asked.key();
             let ended = Arc::new(AtomicBool::new(false));
             let (to, done, open) = (asked.clone(), ended.clone(), reads.clone());
-            let piece = Box::new(move |piece: &[u8]| to.respond(piece));
+            let piece = Box::new(move |piece: &[u8]| autoreleasepool(|_| to.respond(piece)));
             let to = asked.clone();
-            let end = Box::new(move |result: Result<(), Phrase>| {
+            let end = move |result: Result<(), Phrase>| {
                 done.store(true, Ordering::Release);
                 let read = open.lock().expect("movie reads").remove(&key);
                 drop(read);
@@ -628,7 +628,8 @@ impl Loader {
                     }
                     Err(why) => to.fail(&refused, why),
                 }
-            });
+            };
+            let end = Box::new(move |result| autoreleasepool(move |_| end(result)));
             let read = reader.read(offset, len, piece, end);
             let mut open = reads.lock().expect("movie reads");
             if !ended.load(Ordering::Acquire) && !asked.cancelled() {
@@ -638,7 +639,9 @@ impl Loader {
         let cached = *length.lock().expect("movie length");
         match cached {
             Some(length) => then(Ok(length)),
-            None => bytes.length(Box::new(then)),
+            None => bytes.length(Box::new(move |length| {
+                autoreleasepool(move |_| then(length))
+            })),
         }
     }
 }
@@ -752,6 +755,9 @@ impl Asked {
 mod tests {
     use super::*;
     use ducktape_locale::Tongue;
+    use objc2::Message;
+    use objc2::rc::Weak;
+    use std::sync::mpsc;
 
     #[link(name = "VideoToolbox", kind = "framework")]
     unsafe extern "C" {
@@ -784,6 +790,104 @@ mod tests {
         let mut player = Player::open(file, "holiday.mp4", false, Box::new(|| {})).unwrap();
         assert_eq!(player.play(), Ok(()));
         assert!(player.picture().is_none());
+    }
+
+    type Job = Box<dyn FnOnce() + Send>;
+
+    struct ReadOnAThreadThatStays(mpsc::Sender<Job>);
+
+    impl MovieBytes for ReadOnAThreadThatStays {
+        fn length(&self, answer: Box<dyn FnOnce(Result<u64, Phrase>) + Send>) {
+            self.0.send(Box::new(move || answer(Ok(4096)))).unwrap();
+        }
+
+        fn read(
+            &self,
+            _: u64,
+            len: u64,
+            mut piece: crate::MoviePiece,
+            end: crate::MovieEnd,
+        ) -> Box<dyn Send> {
+            let answer = move || {
+                piece(&vec![7; len as usize]);
+                end(Ok(()));
+            };
+            self.0.send(Box::new(answer)).unwrap();
+            Box::new(())
+        }
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements, and `Request` does not implement `Drop`.
+        #[unsafe(super(NSObject))]
+        #[name = "DucktapeMovieRequestInATest"]
+        #[ivars = mpsc::Sender<()>]
+        struct Request;
+
+        impl Request {
+            #[unsafe(method(isCancelled))]
+            fn is_cancelled(&self) -> Bool {
+                Bool::NO
+            }
+
+            #[unsafe(method(contentInformationRequest))]
+            fn information(&self) -> *mut AnyObject {
+                std::ptr::null_mut()
+            }
+
+            #[unsafe(method(dataRequest))]
+            fn lent_until_the_pool_drains(&self) -> *mut Self {
+                Retained::autorelease_ptr(self.retain())
+            }
+
+            #[unsafe(method(requestedOffset))]
+            fn offset(&self) -> i64 {
+                0
+            }
+
+            #[unsafe(method(requestedLength))]
+            fn length(&self) -> isize {
+                4096
+            }
+
+            #[unsafe(method(requestsAllDataToEndOfResource))]
+            fn to_the_end(&self) -> Bool {
+                Bool::NO
+            }
+
+            #[unsafe(method(respondWithData:))]
+            fn respond(&self, _: &AnyObject) {}
+
+            #[unsafe(method(finishLoading))]
+            fn finish(&self) {
+                self.ivars().send(()).unwrap();
+            }
+        }
+    );
+
+    #[test]
+    fn a_thread_that_read_for_a_video_and_lives_on_keeps_nothing_of_it() {
+        let (thread, jobs) = mpsc::channel::<Job>();
+        std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
+        let loader = Loader::new(Loading {
+            bytes: Arc::new(ReadOnAThreadThatStays(thread.clone())),
+            kind: kind("holiday.mp4"),
+            length: Arc::default(),
+            reads: Arc::default(),
+            refused: Arc::default(),
+        });
+        let (finish, finished) = mpsc::channel();
+        let request = Request::alloc().set_ivars(finish);
+        let request: Retained<Request> = unsafe { msg_send![super(request), init] };
+        let kept = Weak::from_retained(&request);
+        loader.load(Arc::new(Asked(request.into_super().into_super())));
+        finished.recv().unwrap();
+        let (tell, idle) = mpsc::channel();
+        thread
+            .send(Box::new(move || tell.send(()).unwrap()))
+            .unwrap();
+        idle.recv().unwrap();
+        assert!(kept.load().is_none(), "the thread still holds the request");
     }
 
     #[test]
