@@ -6,7 +6,7 @@ workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-
 `stable` dispatch, and `release-development.toml`, each push to `main`). Each is called as
 `<tool> <inputs> <out>`, with every needed job's outputs at `inputs/<job>/<path>` and `SIGNER_*`
 set; what it writes in `out` the signer records as the check's outputs. A needed job that
-kept nothing, as core's `founds` does, holds the tool back until it passes and hands it no folder, so
+kept nothing holds the tool back until it passes and hands it no folder, so
 each tool refuses by itself, before it signs or uploads anything, when a file it reads is missing. No job asks a running network anything: a release serves every
 network, and the node's `/v1` wire only grows, so it goes out whatever any node runs or whether it
 answers (`signer-tools-test.py` reads the workflows for it). The jobs still run on duckpond's forge and
