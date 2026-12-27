@@ -85,12 +85,6 @@ fn holds_words(said: &str, words: &str) -> bool {
 }
 
 impl ViewTree {
-    /// Whether `node` is `invisible()`: it keeps its room, or is shown under the pointer alone.
-    pub(super) fn is_drawn_unseen(&self, node: &wire::Node) -> bool {
-        let hidden = Some(gpui_kit::Visibility::Hidden);
-        (node.style()).is_some_and(|style| self.styles[style].visibility == hidden)
-    }
-
     /// Whether `node` is a node of its own to a reader.
     pub(super) fn is_heard(&self, node: &wire::Node) -> bool {
         !self.unseen && !self.within.has_said(node)
@@ -162,20 +156,18 @@ impl Within {
     }
 
     /// What the children of `node`, itself drawn in this, stand in.
-    pub(super) fn inside(&self, node: &wire::Node) -> Self {
+    pub(super) fn inside(&self, node: &wire::Node, styles: &DrawnStyles) -> Self {
         let interactivity = node.interactivity().unwrap_or(wire::Interactivity::none());
         let Some(role) = interactivity.role.filter(|_| *self != Self::One) else {
             return self.clone();
         };
         let aria = &interactivity.aria;
+        let drawn = || accessibility::descendant_text(node, styles).map(SharedString::from);
         let said = || {
             let words = aria.value.clone().or_else(|| aria.label.clone());
-            words.or_else(|| accessibility::descendant_text(node).map(SharedString::from))
+            words.or_else(drawn)
         };
-        let line = || {
-            let words = aria.label.clone();
-            words.or_else(|| accessibility::descendant_text(node).map(SharedString::from))
-        };
+        let line = || aria.label.clone().or_else(drawn);
         match role {
             role if is_one_thing(role) => Self::One,
             Role::Label if aria.label.is_some() || aria.value.is_some() => Self::One,

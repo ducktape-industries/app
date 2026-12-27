@@ -163,7 +163,7 @@ fn walk<T>(
 }
 
 /// What the inspector says of `node`, filed at `address`.
-fn inspected(node: &wire::Node, address: &str) -> Inspected {
+fn inspected(node: &wire::Node, address: &str, styles: &DrawnStyles) -> Inspected {
     let heard = accessibility::accessible(node);
     let mut seen = Inspected {
         path: address.to_owned(),
@@ -174,7 +174,7 @@ fn inspected(node: &wire::Node, address: &str) -> Inspected {
         value: heard.value,
         text: node.text().map(str::to_owned),
         disabled: heard.disabled,
-        presses: Vec::new(),
+        presses: presses(node),
         scope: Vec::new(),
         undrawn: false,
     };
@@ -186,7 +186,7 @@ fn inspected(node: &wire::Node, address: &str) -> Inspected {
         if let Some(label) = &aria.label {
             seen.label = Some(label.to_string());
         } else if interactivity.on_click.is_some() && seen.label.is_none() {
-            seen.label = accessibility::descendant_text(node);
+            seen.label = accessibility::descendant_text(node, styles);
         }
         if let Some(description) = &aria.description {
             seen.description = Some(description.to_string());
@@ -197,18 +197,25 @@ fn inspected(node: &wire::Node, address: &str) -> Inspected {
         if let Some(disabled) = aria.disabled {
             seen.disabled = disabled;
         }
+    }
+    seen
+}
+
+fn presses(node: &wire::Node) -> Vec<&'static str> {
+    let mut presses = Vec::new();
+    if let Some(interactivity) = node.interactivity() {
         if interactivity.on_click.is_some() {
-            seen.presses.push("click");
+            presses.push("click");
         }
         if interactivity.on_aux_click.is_some() {
-            seen.presses.push("aux_click");
+            presses.push("aux_click");
         }
     }
     match node {
         wire::Node::Field { on_submit, .. } => {
-            seen.presses.push("type");
+            presses.push("type");
             if on_submit.is_some() {
-                seen.presses.push("submit");
+                presses.push("submit");
             }
         }
         wire::Node::Overlay {
@@ -218,10 +225,10 @@ fn inspected(node: &wire::Node, address: &str) -> Inspected {
         | wire::Node::Sheet {
             on_dismiss: Some(_),
             ..
-        } => seen.presses.push("dismiss"),
+        } => presses.push("dismiss"),
         _ => {}
     }
-    seen
+    presses
 }
 
 impl ViewTree {
@@ -230,7 +237,7 @@ impl ViewTree {
     pub fn inspect(&self, window: &Window, cx: &App) -> Vec<Inspected> {
         let mut nodes = Vec::new();
         walk::<()>(self.tree.root(), &mut |address, path, node| {
-            let mut seen = inspected(node, address);
+            let mut seen = inspected(node, address, &self.styles);
             seen.scope = path.clone();
             if let wire::Node::Field { secure, .. } = node {
                 seen.value = match secure {
@@ -369,7 +376,7 @@ fn pressed(node: &wire::Node, press: &str) -> Result<wire::Event, String> {
         _ => None,
     };
     route.ok_or_else(|| {
-        let can = inspected(node, "").presses;
+        let can = presses(node);
         format!("a {} takes no {press}; it takes {can:?}", kind(node))
     })
 }

@@ -207,7 +207,7 @@ impl ViewTree {
             self.recoloured = round.recolours(&colours_around);
         }
         let inside = match window.is_a11y_active() {
-            true => self.within.inside(node),
+            true => self.within.inside(node, &self.styles),
             false => Default::default(),
         };
         let around = std::mem::replace(&mut self.within, inside);

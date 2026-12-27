@@ -34,8 +34,8 @@ fn named(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-pub(super) fn descendant_text(node: &wire::Node) -> Option<String> {
-    fn gather<'a>(node: &'a wire::Node, words: &mut Vec<&'a str>) {
+pub(super) fn descendant_text(node: &wire::Node, styles: &DrawnStyles) -> Option<String> {
+    fn gather<'a>(node: &'a wire::Node, styles: &DrawnStyles, words: &mut Vec<&'a str>) {
         match node {
             wire::Node::Text(view_wire::TextNode { content, .. })
             | wire::Node::RichText { text: content, .. } => {
@@ -49,13 +49,15 @@ pub(super) fn descendant_text(node: &wire::Node) -> Option<String> {
                 let label = interactivity.filter(|it| it.role == Some(gpui_kit::Role::Label));
                 match label.and_then(|label| label.aria.label.as_deref()) {
                     Some(label) => words.push(label.trim()),
-                    None => (node.children().iter()).for_each(|child| gather(child, words)),
+                    None => (node.children().iter())
+                        .filter(|child| !styles.hides(child))
+                        .for_each(|child| gather(child, styles, words)),
                 }
             }
         }
     }
     let mut words = Vec::new();
-    gather(node, &mut words);
+    gather(node, styles, &mut words);
     named(&words.join(" "))
 }
 
@@ -356,7 +358,10 @@ impl ViewTree {
             element = element.accessibility_id(self.in_its_view(segment));
         }
         let named_so = |role: &_| super::hush::is_named_by_its_words(*role, interactivity);
-        let drawn = || role.filter(named_so).and_then(|_| descendant_text(node));
+        let drawn = || {
+            role.filter(named_so)
+                .and_then(|_| descendant_text(node, &self.styles))
+        };
         if let Some(value) = &aria.label {
             element = element.aria_label(value.clone());
         } else if let Some(name) = own.name {

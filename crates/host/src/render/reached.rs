@@ -154,9 +154,9 @@ impl ViewTree {
             if interactivity.role.is_none() {
                 element = element.role(Role::Group);
             }
-            if interactivity.aria.label.is_none()
-                && let Some(words) = first_words(node)
-            {
+            let is_unnamed = interactivity.aria.label.is_none();
+            let words = is_unnamed.then(|| first_words(node, &self.styles));
+            if let Some(words) = words.flatten() {
                 element = element.aria_label(words);
             }
         }
@@ -200,23 +200,27 @@ pub(super) fn claims(node: &wire::Node) -> bool {
     node.interactivity().is_some_and(claims_itself) || node.children().iter().any(claims)
 }
 
-fn first_words(node: &wire::Node) -> Option<String> {
-    first(node, &|node| {
+fn first_words(node: &wire::Node, styles: &DrawnStyles) -> Option<String> {
+    let drawn = |node: &wire::Node| accessibility::descendant_text(node, styles);
+    first(node, styles, &|node| {
         let interactivity = node.interactivity()?;
         let heading = (interactivity.role == Some(Role::Heading)).then_some(interactivity)?;
         let said = heading.aria.label.as_deref().map(str::to_owned);
-        said.or_else(|| accessibility::descendant_text(node))
+        said.or_else(|| drawn(node))
     })
     .or_else(|| {
-        first(node, &|node| match node {
-            wire::Node::Text(_) | wire::Node::RichText { .. } => {
-                accessibility::descendant_text(node)
-            }
+        first(node, styles, &|node| match node {
+            wire::Node::Text(_) | wire::Node::RichText { .. } => drawn(node),
             _ => None,
         })
     })
 }
 
-fn first(node: &wire::Node, said: &dyn Fn(&wire::Node) -> Option<String>) -> Option<String> {
-    said(node).or_else(|| node.children().iter().find_map(|child| first(child, said)))
+fn first(
+    node: &wire::Node,
+    styles: &DrawnStyles,
+    said: &dyn Fn(&wire::Node) -> Option<String>,
+) -> Option<String> {
+    let mut seen = (node.children().iter()).filter(|child| !styles.hides(child));
+    said(node).or_else(|| seen.find_map(|child| first(child, styles, said)))
 }

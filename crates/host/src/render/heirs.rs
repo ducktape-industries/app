@@ -115,9 +115,7 @@ impl Around {
     /// What takes the keys at `node`, which stands at `path`; what is around it is around its
     /// children from here on.
     fn meets(&mut self, node: &wire::Node, path: &AuthoredPath, styles: &DrawnStyles) -> Stands {
-        let hidden = Some(gpui_kit::Visibility::Hidden);
-        let style = node.style().map(|style| &styles[style]);
-        self.is_passed |= style.is_some_and(|style| style.visibility == hidden);
+        self.is_passed |= styles.hides(node);
         let interactivity = node.interactivity().unwrap_or(wire::Interactivity::none());
         let takes_the_keys = keys::takes_the_keys(interactivity);
         let is_a_row = interactivity.role.is_some_and(keys::is_a_row) && !takes_the_keys;

@@ -209,6 +209,62 @@ fn what_only_the_pointer_shows_is_neither_heard_nor_stopped_at(cx: &mut gpui_kit
 }
 
 #[gpui_kit::test]
+fn a_name_made_of_what_is_drawn_has_no_word_drawn_unseen(cx: &mut gpui_kit::TestAppContext) {
+    let unseen = || div().invisible().style().clone();
+    let counted = |id: &str, words: &str, count: &str, style: gpui_kit::StyleRefinement| {
+        let count = wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(style),
+            interactivity: None,
+            children: vec![text("count", count)],
+        });
+        container(id, [text("words", words), count])
+    };
+    let page = |count: &str, style: gpui_kit::StyleRefinement| {
+        let title = with(
+            counted("title", "Change", "0", unseen()),
+            Role::Heading,
+            None,
+        );
+        let mut tab = with(counted("files", "Files", count, style), Role::Tab, None);
+        tab.interactivity_mut().unwrap().on_click = Some(1);
+        let tabs = with(container("tabs", [tab]), Role::TabList, Some("Parts"));
+        container("page", [title, tabs])
+    };
+    let (tree, mut native) = super::typed::seated(page("0", unseen()), cx);
+    native.update(|window, _| window.simulate_a11y());
+    let is_read_and_inspected_as = |name: &str, native: &mut VisualTestContext| {
+        let mut lines = told_to_a_reader(native).read_aloud();
+        lines.retain(|line| !line.starts_with("Window"));
+        let tab = format!("Tab {name}");
+        assert_eq!(lines, ["Heading Change", "TabList Parts", tab.as_str()]);
+        let nodes = native.update(|window, cx| tree.read(cx).inspect(window, cx));
+        let tab = nodes.iter().find(|node| node.path == "page/tabs/files");
+        assert_eq!(tab.unwrap().label.as_deref(), Some(name));
+    };
+    is_read_and_inspected_as("Files", &mut native);
+    let read = page("1", Default::default());
+    native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(read, &[], cx)));
+    is_read_and_inspected_as("Files 1", &mut native);
+}
+
+#[gpui_kit::test]
+fn a_scroller_called_by_its_first_words_passes_those_drawn_unseen(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut scrolls = div().w_full().h(px(100.));
+    scrolls.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let unseen = div().invisible().style().clone();
+    let room = container_with_style("room", unseen, [text("kept", "0")]);
+    let words = [room, text("words", "The plan")];
+    let scroller = container_with_style("scroller", scrolls.style().clone(), words);
+    let mut native = opened(container("page", [scroller]), cx);
+    let mut lines = told_to_a_reader(&mut native).read_aloud();
+    lines.retain(|line| !line.starts_with("Window"));
+    assert_eq!(lines, ["Group The plan", "Label The plan"]);
+}
+
+#[gpui_kit::test]
 fn a_list_its_view_did_not_name_is_not_named_by_all_it_holds(cx: &mut gpui_kit::TestAppContext) {
     let row = |key: &str, words: &str| {
         let row = container(key, [text(&format!("{key}-text"), words)]);

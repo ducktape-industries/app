@@ -820,7 +820,7 @@ impl ViewTree {
             return element;
         }
         let outer_unseen = self.unseen;
-        self.unseen |= self.is_drawn_unseen(node);
+        self.unseen |= self.styles.hides(node);
         let outer_pressed_at = self.pressed_at.take();
         let outer_tip_source = self.tip_source.take();
         let outer_lifts = self.lifts.take();

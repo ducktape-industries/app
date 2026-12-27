@@ -42,6 +42,11 @@ impl DrawnStyles {
             .expect("a sanitized tree names styles the table holds")
             .clone()
     }
+
+    pub fn hides(&self, node: &wire::Node) -> bool {
+        let hidden = Some(kit::Visibility::Hidden);
+        (node.style()).is_some_and(|style| self[style].visibility == hidden)
+    }
 }
 
 impl std::ops::Index<wire::StyleId> for DrawnStyles {
