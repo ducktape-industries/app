@@ -1059,6 +1059,12 @@ impl Moving {
         self.ghosts.iter().any(lies_over_it) || !self.waiting.is_empty()
     }
 
+    /// What leaves and what folds close over, the last to leave first.
+    pub(super) fn copies(&self) -> impl Iterator<Item = &super::copies::Copied> {
+        let ghosts = self.ghosts.iter().rev().map(|ghost| &ghost.copied);
+        ghosts.chain(self.formers.values().map(|former| &former.copied))
+    }
+
     pub(super) fn just_left(&self) -> impl Iterator<Item = AuthoredPath> {
         let leaving = self.ghosts.iter().filter(|ghost| !ghost.has_set_off());
         leaving.filter_map(|ghost| Some(ghost.holder.as_ref()?.path.clone()))

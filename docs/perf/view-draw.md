@@ -206,7 +206,9 @@ drawing: a letter in a page of thousands of lines costs its line there too.
   much came to it (`ViewTree::arrived`).
 - What is drawn after the view took it back (a node that fades, a sheet going
   down) is a copy, which no frame says anything of: what drawing it keeps is let
-  go of with the first frame after it was drawn last (`render/copies.rs`).
+  go of with the first frame after it was drawn last (`render/copies.rs`). A
+  scroller in it is the copy's own from the frame that took it back, so it stays
+  where it stood, and a node that comes to the same path meanwhile begins anew.
 - What may cost the page: a tree that comes whole, a page that turns, and a node
   with a handle that leaves (whoever takes the keys next is found among all that
   have one).

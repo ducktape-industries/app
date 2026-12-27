@@ -1,5 +1,6 @@
 //! What a screen reader meets while something goes: the page that came and not the one still sliding
-//! off, no sheet on its way down, no node its view took away.
+//! off, no sheet on its way down, no node its view took away. And how it goes: as it stood, a list at
+//! the rows it was scrolled to.
 use super::*;
 use gpui_kit::{Role, VisualTestContext};
 
@@ -31,17 +32,22 @@ fn labelled(id: &str, words: &str, own: wire::Interactivity) -> wire::Node {
 }
 
 fn sheet(open: bool) -> wire::Node {
-    let sheet = wire::Node::Sheet {
+    let copy = labelled("copy", "Copy text", Default::default());
+    sheet_of(open.then_some(copy))
+}
+
+fn sheet_of(held: Option<wire::Node>) -> wire::Node {
+    let sheet = held.map(|held| wire::Node::Sheet {
         id: named_id("actions"),
         label: Some("Message actions".into()),
         style: crate::render::plain_style(),
         detents: vec![0.5],
         on_dismiss: None,
         docks_below: None,
-        child: Box::new(labelled("copy", "Copy text", Default::default())),
-    };
+        child: Box::new(held),
+    });
     let under = labelled("room", "room", Default::default());
-    let children = std::iter::once(under).chain(open.then_some(sheet));
+    let children = std::iter::once(under).chain(sheet);
     let page = container("page", children);
     sized("view", page, Some(fill()), Some(fill()))
 }
@@ -186,14 +192,83 @@ fn nothing_is_kept_of_a_node_that_is_gone(cx: &mut gpui_kit::TestAppContext) {
     let mut reader = Reader::of(container("view", [still(), gone]), cx);
     let kept = |reader: &Reader| {
         reader.tree.read_with(&reader.native, |tree, _| {
-            let mut kept = tree.kept_within(&[Vec::new()]);
-            kept.retain(|path| tree.tree.at(path).is_none());
-            kept.len()
+            let within = tree.kept_within(&[Vec::new()]).into_iter();
+            let kept = within.chain(tree.scrollers());
+            kept.filter(|path| tree.tree.at(path).is_none()).count()
         })
     };
     reader.turns(container("view", [still()]));
-    assert_eq!(kept(&reader), 1, "the scroller is drawn while it goes");
+    let is_drawn = |reader: &mut Reader| reader.said()[0].contains(&"more".to_owned());
+    assert!(is_drawn(&mut reader), "the scroller is drawn while it goes");
+    assert_eq!(
+        kept(&reader),
+        0,
+        "by its copy, which the tree keeps nothing of"
+    );
     reader.rests();
     reader.turns(container("view", [still()]));
+    assert!(!is_drawn(&mut reader));
     assert_eq!(kept(&reader), 0);
+}
+
+fn rows_at(path: &[&str], sent: std::ops::Range<usize>) -> wire::Node {
+    let mut list = super::uniform_list::uniform_node("rows", 2_000, sent);
+    let wire::Node::UniformList { path: at, .. } = &mut list else {
+        unreachable!("it is a list")
+    };
+    *at = path.iter().copied().map(named_id).collect();
+    list
+}
+
+fn a_list_goes_at_the_rows_it_was_scrolled_to(
+    path: &[&str],
+    held: impl Fn(Option<wire::Node>) -> wire::Node,
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (far, at_the_top) = ("Row 500".to_owned(), "Row 1".to_owned());
+    let mut reader = Reader::of(held(Some(rows_at(path, 0..10))), cx);
+    reader.rests();
+    let list: AuthoredPath = path.iter().copied().map(named_id).collect();
+    reader.tree.update(&mut reader.native, |tree, _| {
+        let list = tree.uniform_lists.get(&list).expect("the list is drawn");
+        (list.scroll).scroll_to_item(500, gpui_kit::ScrollStrategy::Top);
+    });
+    reader.turns(held(Some(rows_at(path, 495..510))));
+    assert!(reader.said()[1].contains(&far));
+    reader.turns(held(None));
+    let [drawn, met] = reader.said();
+    assert!(drawn.contains(&far), "it goes as it stood: {drawn:?}");
+    assert!(!met.contains(&far));
+    reader.turns(held(Some(rows_at(path, 0..10))));
+    reader.rests();
+    let [_, met] = reader.said();
+    assert!(
+        met.contains(&at_the_top),
+        "the next begins at its top: {met:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_list_in_a_node_that_goes_is_drawn_where_it_stood(cx: &mut gpui_kit::TestAppContext) {
+    let held = |list: Option<wire::Node>| {
+        let holder = list.map(|list| {
+            let mut holder = goes("holder");
+            let wire::Node::Container(own) = &mut holder else {
+                unreachable!("it is a container")
+            };
+            own.children.push(list);
+            holder
+        });
+        let still = labelled("kept", "kept", Default::default());
+        container("view", std::iter::once(still).chain(holder))
+    };
+    a_list_goes_at_the_rows_it_was_scrolled_to(&["view", "holder", "rows"], held, cx);
+}
+
+#[gpui_kit::test]
+fn a_list_in_a_sheet_going_down_is_drawn_where_it_stood(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let path = ["view", "page", "actions", "rows"];
+    a_list_goes_at_the_rows_it_was_scrolled_to(&path, sheet_of, cx);
+    crate::contract::testing::touch_first_for_test(false);
 }

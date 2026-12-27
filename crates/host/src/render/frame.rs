@@ -1,6 +1,7 @@
 //! A frame's arrival: `replace` adopts the view's new tree and lets go of the native state of each
 //! node it took away, asking of what the frame moved alone.
 
+use super::copies::Scrollers;
 use super::*;
 use std::collections::HashSet;
 
@@ -129,10 +130,10 @@ impl ViewTree {
         }
         self.fields_stand(&stood, asked);
         let asks_every_scroller = is_another_table | turned.is_some();
-        match asks_every_scroller {
+        let scrollers = match asks_every_scroller {
             true => self.scrollers_let_go(&self.scrollers()),
             false => self.scrollers_let_go(&stood),
-        }
+        };
         self.settles_no_scroller_let_go();
         let let_go = self.holding.take_if(|holding| !holding.lasts(&now));
         self.webs.retain(&self.placed);
@@ -165,6 +166,7 @@ impl ViewTree {
             || boundary::holds(&self.root_owner, &self.owners),
             self.text_scale,
         );
+        self.copies_take(scrollers);
         for path in &stood {
             if now.at(path).is_none() {
                 self.motions.forgets(path);
@@ -326,24 +328,23 @@ impl ViewTree {
         self.scrolls.keys().chain(lists).cloned().collect()
     }
 
-    /// Lets go of each scroller at `paths` that is none any more, save in a sheet going down.
-    fn scrollers_let_go(&mut self, paths: &HashSet<AuthoredPath>) {
-        let leaving = self.leaving.as_ref().map(|leaving| leaving.path.clone());
-        let in_what_leaves =
-            |path: &&AuthoredPath| (leaving.as_ref()).is_some_and(|left| path.starts_with(left));
+    /// Lets go of each scroller at `paths` that is none any more.
+    fn scrollers_let_go(&mut self, paths: &HashSet<AuthoredPath>) -> Scrollers {
         let tree = self.tree.clone();
-        for path in paths.iter().filter(|path| !in_what_leaves(path)) {
+        let mut let_go = Scrollers::default();
+        for path in paths {
             let node = tree.find(path);
             if !node.is_some_and(|node| self.scrolls_here(node)) {
-                self.scrolls.remove(path);
+                (let_go.scrolls).extend(self.scrolls.remove_entry(path));
             }
             if !matches!(node, Some(wire::Node::UniformList { .. })) {
-                self.uniform_lists.remove(path);
+                (let_go.uniform_lists).extend(self.uniform_lists.remove_entry(path));
             }
             if !matches!(node, Some(wire::Node::List { .. })) {
-                self.variable_lists.remove(path);
+                (let_go.variable_lists).extend(self.variable_lists.remove_entry(path));
             }
         }
+        let_go
     }
 
     fn scrolls_here(&self, node: &wire::Node) -> bool {

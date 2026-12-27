@@ -39,7 +39,7 @@ pub(super) struct Height {
 }
 
 pub(super) struct Former {
-    copied: super::copies::Copied,
+    pub(super) copied: super::copies::Copied,
     styles: super::DrawnStyles,
     closed: Rc<Cell<bool>>,
 }

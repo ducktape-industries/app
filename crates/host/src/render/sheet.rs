@@ -262,7 +262,7 @@ impl Drag {
 }
 
 pub(super) struct Leaving {
-    copied: super::copies::Copied,
+    pub(super) copied: super::copies::Copied,
     styles: super::DrawnStyles,
     pub(super) path: AuthoredPath,
     moving: Moving,
