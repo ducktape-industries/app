@@ -454,13 +454,6 @@ impl Account {
         }
     }
 
-    /// The network `keyring` names becomes the one in hand, on `client`'s
-    /// node.
-    /// Another chain than the last (a switch, not a second node of the same
-    /// network): nothing of the last one carries over (its seated key, its
-    /// account, any sign-in half done), and the key step comes first; `true`
-    /// then, for what leaving the last network clears. A second node of the
-    /// same network keeps the screen it was on.
     pub fn take_up(
         &mut self,
         keyring: String,
@@ -469,8 +462,10 @@ impl Account {
         cx: &mut Context<Self>,
     ) -> bool {
         let _timed = timed();
-        let left = keyring != self.keyring || seat.chain() != self.seat.chain();
-        if left {
+        let is_a_second_node_of_the_same_network =
+            keyring == self.keyring && seat.chain() == self.seat.chain();
+        let starts_afresh = !is_a_second_node_of_the_same_network;
+        if starts_afresh {
             self.leave_network(cx);
         }
         if self.screen(cx) == Screen::Connect {
@@ -484,7 +479,7 @@ impl Account {
             self.follow_seat(self.keys.seat_moves(), cx);
         }
         self.seat_moved(cx);
-        left
+        starts_afresh
     }
 
     fn follow_seat(&mut self, moves: async_channel::Receiver<()>, cx: &mut Context<Self>) {

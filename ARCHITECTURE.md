@@ -470,7 +470,10 @@ Whose network a link names is read by one function on the desktop and the
 phone, `Rail::opening`, before anything about this network's programs: a
 link of another chain is `Elsewhere` whatever is listed here. A reach ends
 in one named outcome, `Connected`, `NotReached` or `Elsewhere` (which carries
-what the node answered, so it is asked once).
+what the node answered, so it is asked once). A session holds one network for as
+long as it lives, so reaching one leaves none: `LeftNetwork` is said by
+`Session::disconnect` alone, where one is in hand. A link opened while none is
+waits until the next one reached lists its programs.
 
 A notice (`Toast`, `crates/host/src/session/toast.rs`) is only words, and
 nothing is decided on one. Whoever raises it says which kind it is: what

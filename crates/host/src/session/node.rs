@@ -253,8 +253,7 @@ impl Typed {
 /// What other entities do for the session (`Windows`, `Rail`, `Toast`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
-    /// The network in hand was left (disconnected, or another chain taken
-    /// up): every desk's panes, the badges and the active program go.
+    /// The network in hand was let go: every desk's panes, the badges and the active program go.
     LeftNetwork,
     /// A node is reached for: what an earlier reach failed with is over.
     Reaching,
@@ -1415,7 +1414,7 @@ impl Session {
         let signed_in = known.node(&origin).is_some_and(|node| node.signed_in);
         let other_chain = known.shares_its_name(&chain);
         let taken = seat.clone();
-        let left = self.account.update(cx, |account, cx| {
+        let starts_afresh = self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), taken, cx)
         });
         self.confirming = false;
@@ -1437,15 +1436,12 @@ impl Session {
             cx,
         );
         self.apply_status(&status, cx);
-        if left {
-            self.left_network(cx);
-        }
         self.starts_views_over_after_a_long_silence();
         if !self.hand_runtime(&client, &seat, cx) {
             return;
         }
         cx.emit(SessionEvent::Connected { origin });
-        let lands_on_its_desk = signed_in && left;
+        let lands_on_its_desk = signed_in && starts_afresh;
         self.account.update(cx, |account, cx| {
             account.open_device_key(cx);
             if lands_on_its_desk {
@@ -2092,6 +2088,7 @@ impl Session {
         self.silent_since = None;
         self.let_go(cx);
         self.confirming = false;
+        let one_is_in_hand = self.state.connected;
         self.edit(
             |state| {
                 state.connected = false;
@@ -2119,10 +2116,6 @@ impl Session {
         });
         self.screen
             .update(cx, |screen, cx| screen.set(Screen::Connect, cx));
-        self.left_network(cx);
-    }
-
-    fn left_network(&mut self, cx: &mut Context<Self>) {
         if self.hands_runtime {
             self.network.disconnected();
         }
@@ -2130,7 +2123,9 @@ impl Session {
         self.client = None;
         self.armed = None;
         self.roster.clear();
-        cx.emit(SessionEvent::LeftNetwork);
+        if one_is_in_hand {
+            cx.emit(SessionEvent::LeftNetwork);
+        }
     }
 
     /// Another node from the switcher: reached first, and only once it

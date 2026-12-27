@@ -17,7 +17,6 @@ use super::{
 use crate::backend::NodeStatus;
 use ducktape_locale::{Phrase, Tongue, phrase};
 use gpui_kit::{Entity, Subscription, TestAppContext};
-#[cfg(feature = "reach")]
 use noded_client::words::own;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -134,7 +133,6 @@ fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_
     });
 }
 
-#[cfg(feature = "reach")]
 fn unanswered() -> super::StatusSource {
     let silent = |_| {
         Err(noded_client::Error::Unreachable(own(
@@ -804,6 +802,40 @@ fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
         9,
         "the heads were followed after leaving"
     );
+}
+
+#[gpui_kit::test]
+fn a_network_is_said_left_as_it_is_let_go_and_never_as_one_is_reached(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    const NODE: &str = "http://127.0.0.1:21";
+    let session = cx.update(session);
+    let (heard, _heard) = events(&session, cx);
+    let reach = |cx: &mut TestAppContext| {
+        let (answers, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(NODE.into(), answers, cx)
+        });
+        cx.run_until_parked();
+        assert!(state(&session, cx).connected);
+        heard.take()
+    };
+    let reached = [
+        SessionEvent::Reaching,
+        SessionEvent::Connected {
+            origin: NODE.into(),
+        },
+    ];
+    session.update(cx, |session, cx| {
+        session.connect_through(NODE.into(), unanswered(), cx);
+        session.disconnect(cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(heard.take(), [SessionEvent::Reaching], "a reach given up");
+    assert_eq!(reach(cx), reached, "the first network reached");
+    session.update(cx, |session, cx| session.disconnect(cx));
+    cx.run_until_parked();
+    assert_eq!(heard.take(), [SessionEvent::LeftNetwork]);
+    assert_eq!(reach(cx), reached, "a network reached after one was left");
 }
 
 const ELSEWHERE: &str = "http://127.0.0.1:3";

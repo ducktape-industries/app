@@ -807,7 +807,14 @@ fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut Test
         .windows
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
     overlays.update(cx, |it, cx| it.open(Overlay::Spotlight, cx));
-    app.session.update(cx, |session, cx| session.disconnect(cx));
+    let connected = SessionState {
+        connected: true,
+        ..SessionState::default()
+    };
+    app.session.update(cx, |session, cx| {
+        session.seed(connected, cx);
+        session.disconnect(cx)
+    });
     cx.run_until_parked();
     let layout = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().clone());
     assert!(layout.panes.is_empty(), "leaving left panes");
