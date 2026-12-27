@@ -1168,6 +1168,10 @@ pub fn copy(window: &mut Window, cx: &mut App) {
         cx.propagate();
         return;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the words picked stay picked, and nothing says that they were copied"
+    )]
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
 }
 

@@ -10,7 +10,7 @@ use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{READS_ACCESS, has_address};
 use ducktape_host::contract::Keyboard;
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
 use ducktape_host::session::{
@@ -23,8 +23,8 @@ use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Autocapitalize, ClipboardItem, Context, Div, Entity,
-    EventEmitter, Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Autocapitalize, Context, Div, Entity, EventEmitter,
+    Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, TextInputConfiguration,
     Window, div, px, svg,
@@ -981,11 +981,7 @@ impl Join {
             )
             .on_press({
                 let toast = self.shared.toast.clone();
-                move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                    let copied = phrase("Copied", "복사됨");
-                    toast.update(cx, |toast, cx| toast.done(copied, cx));
-                }
+                move |_, _, cx| super::notice::copy(code.clone(), &toast, cx)
             })
         });
         let code = match code {
@@ -1362,8 +1358,9 @@ pub(super) mod tests {
     use crate::shell::tests::phone_window;
     use ducktape_host::contract::SoftKeyboard;
     use ducktape_host::contract::testing::keyboards_asked_for_test;
+    use ducktape_host::locale::phrase;
     use ducktape_host::session::tests::joining;
-    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui_kit::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext};
     use noded_client::join::Unjoined;
     use std::time::Duration;
 

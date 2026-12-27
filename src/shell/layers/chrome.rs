@@ -29,7 +29,7 @@ use super::super::entities::{
     MenuStates, Net, NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs,
     Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
-use super::super::ink::{self, Copies, Ink, done_for_a_moment, mono, sans, words};
+use super::super::ink::{self, Copies, Ink, mono, sans, words};
 use super::super::layouts::DrawnLayout;
 use super::super::{PaneMessage, WindowKey, WindowRoot, panes, screens, shortcuts, theme};
 use super::hung;
@@ -624,7 +624,7 @@ fn row_of(
     )
 }
 
-/// A menu's row that copies `text`, and says in its own place for a moment that it did.
+/// A menu's row that copies `text`, and says in its own place for a moment that it did, or could not.
 #[derive(IntoElement)]
 struct CopyRow {
     id: SharedString,
@@ -636,14 +636,11 @@ struct CopyRow {
 impl RenderOnce for CopyRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let copies = Copies::of(&self.id, window, cx);
-        let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
-        let shown = done_for_a_moment(
-            copies.times(cx),
-            div().child(crate::a11y::said_otherwise(div().child(copied))),
-            div().child(self.label.clone()),
-        );
+        let failed = copies.word(cx).text_color(self.ink.danger);
+        let rests = div().child(self.label.clone());
+        let shown = copies.mark(copies.word(cx), failed, rests, cx);
         let text = self.text;
-        let run = move |cx: &mut App| copies.copy(text.clone(), cx);
+        let run = move |cx: &mut App| crate::shell::spoken::copy(&copies, text.clone(), cx);
         row_of(self.id, self.label, shown, run, &self.ink)
     }
 }

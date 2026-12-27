@@ -961,7 +961,7 @@ impl Strip {
             }
             PaneAction::CopyLink => {
                 if let Some((copies, link)) = copies.zip(self.link_of(index, cx)) {
-                    copies.copy(link, cx)
+                    super::super::spoken::copy(copies, link, cx)
                 }
                 return;
             }
@@ -991,8 +991,9 @@ impl Strip {
         let glyph = div().child(gpui_kit::component::Icon::new(glyph).size(px(18.)));
         let glyph = match copies {
             Some(copies) => {
-                let done = ink::icon("icons/check.svg", ink.ok).size(px(18.));
-                ink::done_for_a_moment(copies.times(cx), div().child(done), glyph)
+                let mark = |path, lit| div().child(ink::icon(path, lit).size(px(18.)));
+                let failed = mark("icons/circle-x.svg", ink.danger);
+                copies.mark(mark("icons/check.svg", ink.ok), failed, glyph, cx)
             }
             None => glyph,
         };

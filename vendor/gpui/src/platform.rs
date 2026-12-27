@@ -663,6 +663,20 @@ pub trait Platform: 'static {
         Task::ready(Ok(self.read_from_clipboard()))
     }
 
+    /// Writes the clipboard, resolving once it holds `item` or was refused it.
+    ///
+    /// Most platforms take a write as it is asked and return a ready task. A
+    /// browser takes it later and may refuse it, so whoever tells a person
+    /// that something was copied waits for this method;
+    /// [`Platform::write_to_clipboard`] says nothing of a refusal.
+    fn write_to_clipboard_async(
+        &self,
+        item: ClipboardItem,
+    ) -> Task<Result<(), ClipboardWriteError>> {
+        self.write_to_clipboard(item);
+        Task::ready(Ok(()))
+    }
+
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -3581,6 +3595,39 @@ impl std::fmt::Display for ClipboardReadError {
 }
 
 impl std::error::Error for ClipboardReadError {}
+
+/// An error produced by [`Platform::write_to_clipboard_async`].
+///
+/// Callers surface these failures to users, so the variants distinguish
+/// conditions that call for different user-facing guidance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClipboardWriteError {
+    /// The platform clipboard is not available in this context, e.g. the
+    /// browser does not expose the async clipboard API or the page is not a
+    /// secure context.
+    Unavailable,
+    /// The platform refused the write, e.g. the browser took it for one no
+    /// press of the user asked for.
+    Denied(String),
+    /// The platform's clipboard cannot hold the [`ClipboardItem`].
+    UnsupportedContent,
+}
+
+impl std::fmt::Display for ClipboardWriteError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => formatter.write_str("the clipboard is unavailable"),
+            Self::Denied(message) => {
+                write!(formatter, "the clipboard refused the write: {message}")
+            }
+            Self::UnsupportedContent => {
+                formatter.write_str("the clipboard cannot hold this content")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ClipboardWriteError {}
 
 /// Either a ClipboardString or a ClipboardImage
 #[derive(Clone, Debug, Eq, PartialEq)]

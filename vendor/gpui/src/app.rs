@@ -53,16 +53,17 @@ use crate::subscription::SingleSubscriberSet;
 use crate::{
     AccessibilityPreferences, Action, ActionBuildError, ActionRegistry, ActivationPolicy,
     ActivityGuard, Any, AnyView, AnyWindowHandle, AppContext, AppLifecyclePhase, Arena, ArenaBox,
-    Asset, AssetSource, BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle,
-    DispatchPhase, DisplayChanges, DisplayEvent, DisplayId, DrawTeller, EventEmitter,
-    ExternalDragPayload, FocusHandle, FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext,
-    Keymap, Keystroke, LayoutId, Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions,
-    Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point,
-    PowerMode, Priority, PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render,
-    RenderImage, RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString,
-    SubscriberSet, Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
-    TextRenderingMode, TextSystem, ThermalState, Whole, Window, WindowAppearance,
-    WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
+    Asset, AssetSource, BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError,
+    ClipboardWriteError, CursorStyle, DispatchPhase, DisplayChanges, DisplayEvent, DisplayId,
+    DrawTeller, EventEmitter, ExternalDragPayload, FocusHandle, FocusMap, ForegroundExecutor,
+    Global, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId, Menu, MenuItem, MissingGlyph,
+    OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder, PromptButton, PromptHandle,
+    PromptLevel, Render, RenderImage, RenderablePromptHandle, Reservation, ScreenCaptureSource,
+    SharedString, SubscriberSet, Subscription, SvgRenderer, SystemNotification,
+    SystemNotificationResponse, Task, TextRenderingMode, TextSystem, ThermalState, Whole, Window,
+    WindowAppearance, WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator,
+    WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
@@ -2178,6 +2179,19 @@ impl App {
     /// Writes data to the platform clipboard.
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
         self.platform.write_to_clipboard(item)
+    }
+
+    /// Writes data to the platform clipboard, resolving once it is there or
+    /// the platform refused it.
+    ///
+    /// Prefer this over [`App::write_to_clipboard`] wherever the user is told
+    /// that something was copied: a browser may refuse a write, and only this
+    /// method says so.
+    pub fn write_to_clipboard_async(
+        &self,
+        item: ClipboardItem,
+    ) -> Task<Result<(), ClipboardWriteError>> {
+        self.platform.write_to_clipboard_async(item)
     }
 
     /// Reads data from the primary selection buffer.

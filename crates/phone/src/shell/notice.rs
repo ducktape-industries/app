@@ -5,13 +5,15 @@
 use super::Root;
 use super::look::{self, Palette};
 use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::copies;
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::locale::{Tongue, Words, phrase};
 use ducktape_host::motion;
+use ducktape_host::session::Toast;
 use gpui_kit::{
-    AnyElement, AvailableSpace, Context, Div, Edges, FontWeight, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Pixels, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit, div, px, size, svg,
+    AnyElement, App, AvailableSpace, Context, Div, Edges, Entity, FontWeight,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px, size, svg,
 };
 
 /// The strip in one frame, and the room the page gives it.
@@ -21,6 +23,22 @@ pub(super) struct Strip {
     pub(super) height: Pixels,
     /// Its height when it has come, or none when it is going.
     pub(super) settled: Pixels,
+}
+
+/// `text` on the clipboard for a press on one of the shell's rows, and the notice that it is, or of why
+/// it is not, which the next copy takes down.
+pub(super) fn copy(text: String, toast: &Entity<Toast>, cx: &mut App) {
+    const COPY: &str = "copy";
+    let toast = toast.clone();
+    copies::copy(text, cx, move |written, cx| {
+        toast.update(cx, |toast, cx| match written {
+            Ok(()) => {
+                toast.mended(COPY, cx);
+                toast.done(phrase("Copied", "복사됨"), cx);
+            }
+            Err(why) => toast.failing(COPY, why, cx),
+        })
+    });
 }
 
 fn words(said: &Words, safe: &Edges<Pixels>, width: Pixels, palette: Palette) -> Stateful<Div> {

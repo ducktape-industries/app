@@ -3,6 +3,7 @@
 use super::*;
 use ducktape_host::backend::{KeySeat, Layout, RecentEndpoint};
 use ducktape_host::session::{Link, SessionState};
+use gpui_kit::{ClipboardItem, ClipboardWriteError};
 
 const HERE: &str = "https://north.example";
 const BESIDE: &str = "https://second-north.example";
@@ -116,6 +117,24 @@ fn a_nodes_address_is_copied_from_its_row_or_its_menu(cx: &mut TestAppContext) {
     run_out(cx);
     click(THERES, cx);
     copies("network/node/https://south.example", THERE, &shared, cx);
+}
+
+#[gpui_kit::test]
+fn a_copy_the_browser_refuses_is_not_said_to_be_done(cx: &mut TestAppContext) {
+    let (_, shared, cx) = connected(cx);
+    click("tab/account", cx);
+    click(HERES, cx);
+    let address = "network/node/https://north.example";
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    let refusal = ClipboardWriteError::Denied("NotAllowedError".into());
+    cx.refuse_clipboard_writes(Some(refusal));
+    click(address, cx);
+    assert_eq!(copied(cx).as_deref(), Some("before"));
+    assert_eq!(passing(&shared, cx), "", "it was said to be copied");
+    assert!(said(&shared, cx).contains("did not let this page copy"));
+    cx.refuse_clipboard_writes(None);
+    copies(address, HERE, &shared, cx);
+    assert_eq!(said(&shared, cx), "", "the refusal stands beside a copy");
 }
 
 #[gpui_kit::test]

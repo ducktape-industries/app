@@ -78,3 +78,10 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/a11y-web/src/dom/tests.rs`, `a_press_is_the_readers_or_the_canvass_and_never_both`,
   `the_focus_of_the_page_is_gpuis`, `the_focus_goes_to_another_element_for_each_field_typed_in`,
   `a_field_come_to_never_holds_the_words_of_the_one_before`.
+- **The browser's answer to a copy is heard, and a picture is copied.** The published crate drops what
+  `clipboard.writeText` answers and writes nothing for an item without text. `write_to_clipboard_async` waits for the
+  answer, and `write_to_clipboard` goes through it and logs a refusal. A browser takes a PNG or an SVG and no other
+  picture, so any other is drawn into a PNG by the browser itself, and handed over as one still to come: the browser
+  has to be asked while the press that copies is still under way.
+  Files: `Cargo.toml`, `Cargo.toml.orig`, `src/platform.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `a_copy_is_answered_as_the_browser_answered_it`.

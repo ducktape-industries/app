@@ -29,7 +29,7 @@ test opens it. What the rules need is drawn by a few pieces, so a screen is made
   sheet, alert and scan. A string drawn as a bare child says nothing, and is right only inside a control that says it.
 - **A row** is `row::Row`: its title is its name, and what stands under or beside the title its description. One whose
   press copies what it shows (a node's address, this phone's key, the version) is `Row::copies` with `Root::copy`, which
-  says Copied.
+  says Copied once the clipboard has it, or why it does not.
 - **A field** is `field::Field`: its label, and the hint or the refusal under it, are the field's to say, once.
 - **A control** is a button by `Control::control` and `a11y::keyboard`, and takes a finger in 44 (`look::HIT`) however low it
   is drawn. A choice of one among several is `a11y::roving`: one Tab stop, the arrows inside it.

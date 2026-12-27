@@ -416,10 +416,10 @@ impl ArtifactPane {
         };
         let copies = ink::Copies::of(&link.clone().into(), window, cx);
         let label = Tongue::of(cx).says("Copy code", "코드 복사");
-        let said = ink::copied_over(&copies, label.clone(), cx);
+        let said = copies.word_over(label.clone(), ink.danger, cx);
         let copy = move |pane: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             if let Some((_, Some(Ok(text)))) = &pane.code {
-                copies.copy(text.clone(), cx)
+                crate::shell::spoken::copy(&copies, text.clone(), cx)
             }
         };
         let button = self.bar_control("artifact-copy-code", label, ink, cx, copy);

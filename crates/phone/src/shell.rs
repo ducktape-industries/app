@@ -82,10 +82,10 @@ use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, ClipboardItem, Context, Entity,
-    Focusable as _, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
-    Window, WindowOptions, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, Focusable as _,
+    FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    WindowOptions, div, px,
 };
 use look::Spoken as _;
 use sheet::Sheet;
@@ -1806,11 +1806,8 @@ impl Root {
         });
     }
 
-    /// `said` on the clipboard, and that it is: how a press on the shell's rows that copies answers.
     fn copy(&self, said: impl Into<String>, cx: &mut App) {
-        cx.write_to_clipboard(ClipboardItem::new_string(said.into()));
-        let copied = phrase("Copied", "복사됨");
-        (self.shared.toast).update(cx, |toast, cx| toast.done(copied, cx));
+        notice::copy(said.into(), &self.shared.toast, cx);
     }
 
     /// The link to `program` on the clipboard: to what its view on top shows, as the desktop's does.

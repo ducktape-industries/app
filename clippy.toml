@@ -11,6 +11,7 @@ disallowed-methods = [
     { path = "gpui::StatefulInteractiveElement::aria_position_in_set", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::StatefulInteractiveElement::aria_row_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::StatefulInteractiveElement::aria_column_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
+    { path = "gpui::App::write_to_clipboard", allow-invalid = true, reason = "it says nothing of a browser that refused it; copy with ducktape_host::copies, or wait for write_to_clipboard_async, before saying that it was copied" },
     { path = "gpui::App::refresh_windows", allow-invalid = true, reason = "it draws every window anew and says nothing of what changed; keep the fact in an entity and let what draws it observe it (ARCHITECTURE.md, The entity graph)" },
 ]
 disallowed-types = [

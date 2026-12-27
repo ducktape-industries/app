@@ -2,7 +2,8 @@
 //! in the window in front. Each window's root draws a [`Voice`], which nobody sees and whose node is a new one each
 //! time, so the same words are said again.
 
-use ducktape_host::locale::Words;
+use ducktape_host::copies::Copies;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -23,10 +24,15 @@ pub(super) fn say(said: Words, cx: &mut App) {
     spoken.said = Some((window.window_id(), said));
 }
 
-/// `text` on the clipboard, and the word that it is.
-pub(super) fn copy(text: String, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    say(ducktape_host::locale::says(cx, "Copied", "복사됨"), cx);
+/// `text` on the clipboard for the control `copies` is of, and the word that it is, or why it is not.
+pub(super) fn copy(copies: &Copies, text: String, cx: &mut App) {
+    copies.copy(text, cx, |written, cx| {
+        let said = match written {
+            Ok(()) => ducktape_host::locale::says(cx, "Copied", "복사됨"),
+            Err(why) => why.of(Tongue::of(cx)).clone(),
+        };
+        say(said, cx)
+    });
 }
 
 pub(super) struct Voice {

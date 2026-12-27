@@ -185,7 +185,8 @@ pub(crate) fn open(
                 Row::CopyLink(link) => menu.item(
                     PopupMenuItem::new(t.says("Copy link address", "링크 주소 복사")).on_click(
                         move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                            cx.write_to_clipboard_async(ClipboardItem::new_string(link.clone()))
+                                .detach();
                         },
                     ),
                 ),

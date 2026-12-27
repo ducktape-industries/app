@@ -1828,9 +1828,7 @@ fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut Test
         "the drag selects the view's line"
     );
     let copied = |native: &mut VisualTestContext| {
-        native.update(|_, cx| {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(POISON.into()))
-        });
+        native.write_to_clipboard(gpui_kit::ClipboardItem::new_string(POISON.into()));
         native.simulate_keystrokes(copy_key);
         native.run_until_parked();
         native.update(|_, cx| {

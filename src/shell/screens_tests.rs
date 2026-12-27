@@ -921,6 +921,14 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
         assert_eq!(shown(&mut native), nth + 1, "{address}");
         assert_eq!(said(&mut native).as_deref(), Some("Copied"), "{address}");
     }
+    let refusal = gpui_kit::ClipboardWriteError::Denied("NotAllowedError".into());
+    native.refuse_clipboard_writes(Some(refusal));
+    press(addresses[0], &mut native);
+    native.run_until_parked();
+    assert_eq!(copied(&mut native).as_deref(), Some("before"));
+    let refused = "The browser did not let this page copy. Press copy again.";
+    assert_eq!(said(&mut native).as_deref(), Some(refused));
+    native.refuse_clipboard_writes(None);
 
     roving::press_by_key(&mut native, "shell:settings/node/address");
     assert_eq!(copied(&mut native).as_deref(), Some(URL));

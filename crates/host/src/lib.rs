@@ -59,6 +59,8 @@ pub mod backend;
 pub mod browser;
 pub mod code;
 pub mod contract;
+#[cfg(feature = "ui")]
+pub mod copies;
 pub mod disk;
 #[cfg(feature = "ui")]
 pub mod emptied;

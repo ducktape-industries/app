@@ -11,9 +11,9 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{
     AccessibilityPreferences, Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor,
-    ClipboardEntry, ClipboardItem, ClipboardReadError, ClipboardString, CursorStyle,
-    DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Image, ImageFormat, Keymap, Menu,
-    MenuItem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures,
+    ClipboardEntry, ClipboardItem, ClipboardReadError, ClipboardString, ClipboardWriteError,
+    CursorStyle, DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Image, ImageFormat,
+    Keymap, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures,
     PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow,
     ScrollPhysics, Task, ThermalState, WindowAppearance, WindowKind, WindowParams,
     popup::PopupNotSupportedError,
@@ -681,12 +681,7 @@ impl Platform for WebPlatform {
 
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         let navigator = self.browser_window.navigator();
-        // `navigator.clipboard` is undefined outside secure contexts; probing
-        // first avoids a wasm-bindgen abort from invoking a method on
-        // `undefined`.
-        let clipboard_available = js_sys::Reflect::get(navigator.as_ref(), &"clipboard".into())
-            .is_ok_and(|clipboard| !clipboard.is_undefined() && !clipboard.is_null());
-        if !clipboard_available {
+        if !clipboard_available(&navigator) {
             return Task::ready(Err(ClipboardReadError::Unavailable));
         }
         // `read()` must be called synchronously so it is still covered by the
@@ -741,13 +736,45 @@ impl Platform for WebPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        if let Some(text) = item.text()
-            && let Some(window) = web_sys::window()
-        {
-            // Fire-and-forget; called synchronously inside the user's input
-            // event, which satisfies the browser's user-activation requirement.
-            drop(window.navigator().clipboard().write_text(&text));
+        let written = self.write_to_clipboard_async(item);
+        self.foreground_executor
+            .spawn(async move {
+                if let Err(error) = written.await {
+                    log::error!("nothing was copied: {error}");
+                }
+            })
+            .detach();
+    }
+
+    fn write_to_clipboard_async(
+        &self,
+        item: ClipboardItem,
+    ) -> Task<Result<(), ClipboardWriteError>> {
+        let navigator = self.browser_window.navigator();
+        if !clipboard_available(&navigator) {
+            return Task::ready(Err(ClipboardWriteError::Unavailable));
         }
+        let clipboard = navigator.clipboard();
+        let image = item.entries.iter().find_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some(image),
+            ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
+        });
+        // As with `read()`, the browser is asked synchronously, so the write is
+        // still covered by the user activation that triggered it.
+        let written = match (item.text(), image) {
+            (Some(text), _) => clipboard.write_text(&text),
+            (None, Some(image)) => match clipboard_image(&self.browser_window, image) {
+                Ok(item) => clipboard.write(&js_sys::Array::of1(&item)),
+                Err(error) => return Task::ready(Err(clipboard_write_rejection_error(error))),
+            },
+            (None, None) => return Task::ready(Err(ClipboardWriteError::UnsupportedContent)),
+        };
+        self.foreground_executor.spawn(async move {
+            wasm_bindgen_futures::JsFuture::from(written)
+                .await
+                .map(drop)
+                .map_err(clipboard_write_rejection_error)
+        })
     }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
@@ -777,6 +804,65 @@ impl Platform for WebPlatform {
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
         self.callbacks.borrow_mut().keyboard_layout_change = Some(callback);
     }
+}
+
+/// `navigator.clipboard` is undefined outside secure contexts; probing for it
+/// first avoids a throw from the typed binding.
+fn clipboard_available(navigator: &web_sys::Navigator) -> bool {
+    js_sys::Reflect::get(navigator.as_ref(), &"clipboard".into())
+        .is_ok_and(|clipboard| !clipboard.is_undefined() && !clipboard.is_null())
+}
+
+/// Maps a rejected clipboard write to a [`ClipboardWriteError`], as
+/// [`clipboard_read_rejection_error`] does a read's.
+fn clipboard_write_rejection_error(error: JsValue) -> ClipboardWriteError {
+    match js_error_name(&error).as_deref() {
+        Some("NotAllowedError") | Some("SecurityError") => {
+            ClipboardWriteError::Denied(js_error_message(&error))
+        }
+        _ => ClipboardWriteError::UnsupportedContent,
+    }
+}
+
+/// `image` as a browser takes it. A clipboard item holds a PNG or an SVG and no
+/// other picture, so any other is drawn into a PNG. The item is made with that
+/// PNG still to come, since drawing it first would outlast the user activation.
+fn clipboard_image(
+    window: &web_sys::Window,
+    image: &Image,
+) -> Result<web_sys::ClipboardItem, JsValue> {
+    let mime_type = image.format.mime_type();
+    let bytes = js_sys::Uint8Array::from(image.bytes.as_slice());
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime_type);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(
+        &js_sys::Array::of1(&bytes),
+        &options,
+    )?;
+    let (mime_type, blob): (_, JsValue) = match image.format {
+        ImageFormat::Png | ImageFormat::Svg => (mime_type, blob.into()),
+        _ => {
+            let bitmap = window.create_image_bitmap_with_blob(&blob)?;
+            let png = wasm_bindgen_futures::future_to_promise(png_of(bitmap));
+            (ImageFormat::Png.mime_type(), png.into())
+        }
+    };
+    let held = js_sys::Object::new();
+    js_sys::Reflect::set(&held, &mime_type.into(), &blob)?;
+    web_sys::ClipboardItem::new_with_record_from_str_to_blob_promise(&held)
+}
+
+async fn png_of(bitmap: js_sys::Promise) -> Result<JsValue, JsValue> {
+    let bitmap = wasm_bindgen_futures::JsFuture::from(bitmap).await?;
+    let bitmap: web_sys::ImageBitmap = bitmap.unchecked_into();
+    let canvas = web_sys::OffscreenCanvas::new(bitmap.width(), bitmap.height())?;
+    let context = canvas
+        .get_context("2d")?
+        .ok_or_else(|| JsValue::from_str("the canvas has no 2d context"))?;
+    let context: web_sys::OffscreenCanvasRenderingContext2d = context.unchecked_into();
+    context.draw_image_with_image_bitmap(&bitmap, 0., 0.)?;
+    bitmap.close();
+    wasm_bindgen_futures::JsFuture::from(canvas.convert_to_blob()?).await
 }
 
 /// Maps a `navigator.clipboard.read()` rejection to a [`ClipboardReadError`].

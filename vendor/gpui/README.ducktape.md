@@ -1022,3 +1022,11 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/platform.rs`, `src/app.rs`, `src/platform/test/platform.rs`, `src/app/test_context.rs`.
   Tests: `accessibility_preferences_are_read_and_followed`; `crates/host/src/motion.rs`:
   `less_motion_is_what_the_system_asks_as_it_changes`.
+- **A copy says whether it was made.** `write_to_clipboard` answers nothing, and a browser may refuse a write, late.
+  `write_to_clipboard_async` on `Platform` and `App` resolves once the clipboard has the item, or to the
+  `ClipboardWriteError` it was refused with, as `read_from_clipboard_async` does for a read. A platform that takes a
+  write as it is asked keeps the default, which is ready at once. `TestAppContext::refuse_clipboard_writes` refuses as
+  a browser does.
+  Files: `src/platform.rs`, `src/app.rs`, `src/app/test_context.rs`, `src/platform/test/platform.rs`.
+  Tests: `crates/host/src/runtime/clipboard.rs`: `a_copy_is_done_only_once_the_clipboard_has_it`;
+  `src/shell/ink.rs`: `a_copy_button_says_for_a_moment_how_each_press_went`.

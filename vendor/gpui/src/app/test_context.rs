@@ -1,8 +1,8 @@
 use crate::{
     AccessibilityPreferences, Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp,
     AvailableSpace, BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem,
-    Decorations, DisplayId, DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter,
-    ForegroundExecutor, Global, InputEvent, KeyDownEvent, Keystroke, Modifiers,
+    ClipboardWriteError, Decorations, DisplayId, DrawPhase, Drawable, Element, Empty, EntityId,
+    EventEmitter, ForegroundExecutor, Global, InputEvent, KeyDownEvent, Keystroke, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Platform, PlatformTextSystem, Point, Render, Result, SharedString, Size, SystemNotification,
     SystemNotificationResponse, Task, TestDispatcher, TestPlatform, TestScreenCaptureSource,
@@ -406,6 +406,12 @@ impl TestAppContext {
     /// Simulates writing to the platform clipboard
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
         self.test_platform.write_to_clipboard(item)
+    }
+
+    /// Has the platform refuse what is written with `write_to_clipboard_async`, answering later as a
+    /// browser does, or take it again with `None`.
+    pub fn refuse_clipboard_writes(&self, refusal: Option<ClipboardWriteError>) {
+        self.test_platform.refuse_clipboard_writes(refusal);
     }
 
     /// Simulates reading from the platform clipboard.

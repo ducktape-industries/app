@@ -177,7 +177,7 @@ pub const DONE_STANDS: Duration = ms(1500);
 
 /// `done` over what `rests` there, for a moment from the last of `times` presses it answers.
 #[cfg(feature = "ui")]
-pub fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
+pub(crate) fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
     let place = div().relative().flex_none();
     if times == 0 {
         return place.child(rests);

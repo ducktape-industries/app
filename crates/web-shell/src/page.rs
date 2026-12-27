@@ -337,6 +337,52 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    async fn a_copy_is_answered_as_the_browser_answered_it() {
+        use gpui_kit::{ClipboardItem, ClipboardWriteError, Image, ImageFormat, Platform as _};
+        const GIF: &[u8] =
+            b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+        let platform = gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
+            false,
+            gpui_kit::web::WebBackendPreference::Auto,
+            gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
+        );
+        let navigator = crate::node::page().navigator();
+        let clipboard: js_sys::Object = js_sys::Reflect::get(&navigator, &"clipboard".into())
+            .expect("a page of this machine has a clipboard")
+            .unchecked_into();
+        let answers = |asked: &str, how: &str| {
+            let answer = js_sys::Function::new_with_args("asked", how);
+            js_sys::Reflect::set(&clipboard, &asked.into(), &answer).expect("the page's own");
+        };
+        let copies = |item| platform.write_to_clipboard_async(item);
+        let link = || ClipboardItem::new_string("duck://duckpond-725bcad1".into());
+        let picture = |bytes: &[u8]| {
+            let picture = Image::from_bytes(ImageFormat::Gif, bytes.to_vec());
+            ClipboardItem::new_image(&picture)
+        };
+
+        answers("writeText", "return Promise.resolve()");
+        assert_eq!(copies(link()).await, Ok(()));
+        answers(
+            "writeText",
+            "return Promise.reject(new DOMException('too late', 'NotAllowedError'))",
+        );
+        let refused = ClipboardWriteError::Denied("too late".into());
+        assert_eq!(copies(link()).await, Err(refused));
+
+        answers(
+            "write",
+            "return asked[0].getType('image/png').then(png => createImageBitmap(png))",
+        );
+        assert_eq!(copies(picture(GIF)).await, Ok(()));
+        assert!(copies(picture(b"no picture")).await.is_err());
+        for asked in ["writeText", "write"] {
+            js_sys::Reflect::delete_property(&clipboard, &asked.into())
+                .expect("the browser's own again");
+        }
+    }
+
+    #[wasm_bindgen_test]
     fn the_path_after_app_is_the_duck_link_it_opens() {
         assert_eq!(
             super::opened_by("/app/duckpond-725bcad1/chat/room/7"),

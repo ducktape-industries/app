@@ -393,7 +393,7 @@ impl gpui_kit::RenderOnce for CopyDiagnostics {
         cx: &mut gpui_kit::App,
     ) -> impl gpui_kit::IntoElement {
         use gpui_kit::accesskit::Live;
-        use gpui_kit::component::button::Button;
+        use gpui_kit::component::{ActiveTheme as _, button::Button};
         use gpui_kit::{
             InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
             Styled as _, div, px,
@@ -402,15 +402,10 @@ impl gpui_kit::RenderOnce for CopyDiagnostics {
         const COPIED: &str = "view-report-copied";
         let Self { program, text } = self;
         let t = Tongue::of(cx);
-        let (says, copied) = (
-            t.says("Copy diagnostics", "진단 내용 복사"),
-            t.says("Copied", "복사됨"),
-        );
-        let copies = window.use_keyed_state(COPIED, cx, |_, _| 0_u64);
-        let times = *copies.read(cx);
-        let done = crate::a11y::said_otherwise(div().child(copied.clone()));
-        let shown =
-            crate::motion::done_for_a_moment(times, div().child(done), div().child(says.clone()));
+        let says = t.says("Copy diagnostics", "진단 내용 복사");
+        let copies = crate::copies::Copies::of(&COPIED.into(), window, cx);
+        let (times, said) = (copies.times(cx), copies.said(cx));
+        let shown = copies.word_over(says.clone(), cx.theme().danger, cx);
         let button = Button::new(COPY)
             .accessibility_id(crate::render::in_view(program, COPY.into()))
             .accessibility_label(says.clone())
@@ -418,11 +413,7 @@ impl gpui_kit::RenderOnce for CopyDiagnostics {
             .outline()
             .on_click(crate::haptics::answered(move |_, _, cx| {
                 cx.stop_propagation();
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
-                copies.update(cx, |times, cx| {
-                    *times += 1;
-                    cx.notify()
-                });
+                copies.copy(text.clone(), cx, |_, _| {});
             }));
         let told = (times > 0).then(|| {
             let told = div()
@@ -430,7 +421,7 @@ impl gpui_kit::RenderOnce for CopyDiagnostics {
                 .absolute()
                 .size(px(1.))
                 .overflow_hidden();
-            crate::a11y::live(told, Role::Status, Live::Polite, copied)
+            crate::a11y::live(told, Role::Status, Live::Polite, said)
                 .accessibility_id(crate::render::in_view(program, COPIED.into()))
         });
         crate::a11y::inspected(div().id(COPY).relative().child(button), move || {

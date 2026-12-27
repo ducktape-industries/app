@@ -22,11 +22,11 @@ use futures::channel::oneshot;
 use gpui::{
     A11yCallbacks, AccessibilityPreferences, Action, ActivationPolicy, ActivityGuard,
     AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, Bounds, Capslock, ClipboardItem,
-    ClipboardReadError, Corners, CursorStyle, Decorations, DispatchEventResult,
-    ExternalDragPayload, ForegroundExecutor, GpuSpecs, GraphicalEnvironment, KeptKey, KeyDownEvent,
-    KeybindingKeystroke, Keymap, Menu, MenuItem, Modifiers, NativeViewId, OwnedMenu,
-    PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformGestures,
-    PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    ClipboardReadError, ClipboardWriteError, Corners, CursorStyle, Decorations,
+    DispatchEventResult, ExternalDragPayload, ForegroundExecutor, GpuSpecs, GraphicalEnvironment,
+    KeptKey, KeyDownEvent, KeybindingKeystroke, Keymap, Menu, MenuItem, Modifiers, NativeViewId,
+    OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay,
+    PlatformGestures, PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, PowerMode, PromptButton,
     PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, ScreenCaptureSource, Size,
     SystemNotification, SystemNotificationResponse, SystemWindowTab, Task, TextInputConfiguration,
@@ -469,6 +469,12 @@ impl Platform for A11yPlatform {
     }
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         self.inner.read_from_clipboard_async()
+    }
+    fn write_to_clipboard_async(
+        &self,
+        item: ClipboardItem,
+    ) -> Task<Result<(), ClipboardWriteError>> {
+        self.inner.write_to_clipboard_async(item)
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem> {

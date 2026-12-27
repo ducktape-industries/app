@@ -1,11 +1,11 @@
 use crate::{
     AccessibilityPreferences, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
-    BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels, DummyKeyboardMapper,
-    ForegroundExecutor, Keymap, OwnedMenu, Platform, PlatformDisplay, PlatformHeadlessRenderer,
-    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PromptButton,
-    ScreenCaptureFrame, ScreenCaptureSource, ScreenCaptureStream, SharedString, SourceMetadata,
-    SystemNotification, SystemNotificationResponse, Task, TestDisplay, TestWindow, ThermalState,
-    WindowAppearance, WindowParams, size,
+    BackgroundExecutor, ClipboardItem, ClipboardWriteError, CursorStyle, DevicePixels,
+    DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu, Platform, PlatformDisplay,
+    PlatformHeadlessRenderer, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+    PromptButton, ScreenCaptureFrame, ScreenCaptureSource, ScreenCaptureStream, SharedString,
+    SourceMetadata, SystemNotification, SystemNotificationResponse, Task, TestDisplay, TestWindow,
+    ThermalState, WindowAppearance, WindowParams, size,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
@@ -36,6 +36,7 @@ pub(crate) struct TestPlatform {
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
+    refused_clipboard_writes: Mutex<Option<ClipboardWriteError>>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     current_primary_item: Mutex<Option<ClipboardItem>>,
     #[cfg(target_os = "macos")]
@@ -130,6 +131,10 @@ pub(crate) struct TestPrompts {
 }
 
 impl TestPlatform {
+    pub(crate) fn refuse_clipboard_writes(&self, refusal: Option<ClipboardWriteError>) {
+        *self.refused_clipboard_writes.lock() = refusal;
+    }
+
     #[cfg(test)]
     pub(crate) fn cursor_style(&self) -> CursorStyle {
         *self.active_cursor.lock()
@@ -257,6 +262,7 @@ impl TestPlatform {
             active_window: Default::default(),
             expect_restart: Default::default(),
             current_clipboard_item: Mutex::new(None),
+            refused_clipboard_writes: Mutex::new(None),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
             #[cfg(target_os = "macos")]
@@ -853,6 +859,17 @@ impl Platform for TestPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.current_clipboard_item.lock().clone()
+    }
+
+    fn write_to_clipboard_async(
+        &self,
+        item: ClipboardItem,
+    ) -> Task<Result<(), ClipboardWriteError>> {
+        let Some(refusal) = self.refused_clipboard_writes.lock().clone() else {
+            self.write_to_clipboard(item);
+            return Task::ready(Ok(()));
+        };
+        self.foreground_executor.spawn(async move { Err(refusal) })
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {

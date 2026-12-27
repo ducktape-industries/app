@@ -1,5 +1,6 @@
 //! The clipboard, read and written on the window thread for one view. A browser's page is answered
-//! late, once the person lets it read, so a read starts under the press and is waited for.
+//! late, once the person lets it read, so a read starts under the press and is waited for; it may refuse
+//! a write, so a view hears of one only once the clipboard has it.
 //! `clipboard.files` holds the files and pictures as a pick's are (`picker`), its text beside them.
 #[cfg(feature = "ui")]
 use super::Seat;
@@ -13,7 +14,9 @@ use super::{by_hand, kernel, picker};
 #[cfg(feature = "ui")]
 use futures::FutureExt as _;
 #[cfg(feature = "ui")]
-use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardReadError, Context, Task};
+use gpui_kit::{
+    ClipboardEntry, ClipboardItem, ClipboardReadError, ClipboardWriteError, Context, Task,
+};
 
 #[derive(Default)]
 pub(super) struct Clipboard {
@@ -79,8 +82,8 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
                 }
             }
             Request::Write(text) => {
-                cx.write_to_clipboard(by_hand::copied(text));
-                view.done(id);
+                let write = cx.write_to_clipboard_async(by_hand::copied(text));
+                written(view, id, write);
             }
             Request::Files => files(view, id, cx.read_from_clipboard_async()),
             Request::Image(picture) => image(view, id, picture, cx),
@@ -130,6 +133,27 @@ fn text(view: &mut View, id: u64, read: Task<Read>) {
 }
 
 #[cfg(feature = "ui")]
+type Write = Result<(), ClipboardWriteError>;
+
+#[cfg(feature = "ui")]
+fn taken(write: Write) -> kernel::Answer {
+    let refusal = match write {
+        Ok(()) => return kernel::done(),
+        Err(refusal) => crate::copies::why(&refusal),
+    };
+    let why = refusal.of(crate::locale::Tongue::English);
+    Err(picker::fault(why.to_string()))
+}
+
+#[cfg(feature = "ui")]
+fn written(view: &mut View, id: u64, mut write: Task<Write>) {
+    match (&mut write).now_or_never() {
+        Some(write) => view.reply(id, taken(write)),
+        None => kernel::spawn_reply(view, id, async move { taken(write.await) }),
+    }
+}
+
+#[cfg(feature = "ui")]
 pub(super) fn picture_format(name: &str, bytes: &[u8]) -> Option<gpui_kit::ImageFormat> {
     use gpui_kit::ImageFormat;
     match image::guess_format(bytes) {
@@ -162,8 +186,7 @@ fn image(view: &mut View, id: u64, picture: methods::SaveFile, cx: &mut Context<
             Some(format) => {
                 let item =
                     gpui_kit::ClipboardItem::new_image(&gpui_kit::Image::from_bytes(format, bytes));
-                cx.update(|cx| cx.write_to_clipboard(item));
-                kernel::done()
+                taken(cx.update(|cx| cx.write_to_clipboard_async(item)).await)
             }
             None => Err(wire::Error::new(
                 refusal::MALFORMED_REQUEST,
@@ -302,6 +325,51 @@ mod tests {
         );
         let held: methods::Clipboard = wire::decode(&heard(&view).unwrap()).unwrap();
         assert_eq!(held.text, "", "what no view takes is no clipboard at all");
+    }
+
+    fn unheard(view: &View) -> bool {
+        let mut events = Vec::new();
+        view.replies.drain_into(&mut events);
+        let is_answer = |event: &wire::Event| matches!(event, wire::Event::Response { .. });
+        !events.iter().chain(&view.pending).any(is_answer)
+    }
+
+    #[gpui_kit::test]
+    fn a_copy_is_done_only_once_the_clipboard_has_it(cx: &mut TestAppContext) {
+        let refused = ClipboardWriteError::Denied("NotAllowedError".into());
+        for answer in [Ok(()), Err(refused)] {
+            let mut view = view();
+            let (answers, answered) = tokio::sync::oneshot::channel::<Write>();
+            let write = cx
+                .background_executor
+                .spawn(async move { answered.await.expect("the browser answers") });
+            written(&mut view, 1, write);
+            cx.run_until_parked();
+            assert!(unheard(&view), "said to be copied before it was");
+            answers
+                .send(answer.clone())
+                .expect("the write is waited for");
+            cx.run_until_parked();
+            let Err(refusal) = heard(&view) else {
+                assert_eq!(answer, Ok(()), "a refused copy was called done");
+                continue;
+            };
+            assert!(answer.is_err());
+            assert_eq!(refusal.code, refusal::HOST_FAULT);
+            assert!(refusal.message.contains("did not let this page copy"));
+        }
+    }
+
+    #[test]
+    fn a_copy_taken_at_once_is_answered_at_once() {
+        let mut view = view();
+        written(&mut view, 1, Task::ready(Ok(())));
+        let done = wire::Event::Response {
+            id: 1,
+            result: kernel::done(),
+            done: true,
+        };
+        assert!(view.pending.contains(&done));
     }
 
     #[test]
