@@ -239,8 +239,8 @@ impl Signing {
         let (program, target) = (&self.program, &self.target);
         match role {
             Some(RoleAsk::Vote) => t.says(
-                format!("{program} asks to vote on this network as you"),
-                format!("{program} 프로그램이 내 이름으로 네트워크 투표를 하려고 합니다"),
+                format!("{program} asks to act on this network's votes as you"),
+                format!("{program} 프로그램이 내 이름으로 네트워크 투표를 다루려고 합니다"),
             ),
             Some(RoleAsk::Account) => t.says(
                 format!("{program} asks to change your account"),
@@ -720,6 +720,7 @@ fn value(shown: &describe::Value, t: Tongue, names: &Names) -> String {
             .collect::<Vec<_>>()
             .join(", "),
         Value::Op { op, .. } => value(&Value::bytes(op), t, names),
+        Value::Item { said, .. } => said.clone(),
     }
 }
 

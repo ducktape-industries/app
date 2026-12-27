@@ -1909,7 +1909,7 @@ fn an_op_to_a_programs_old_name_asks_what_that_program_asks() {
         (
             2,
             "valset-before",
-            "request-test asks to vote on this network as you",
+            "request-test asks to act on this network's votes as you",
         ),
     ] {
         press(&mut view);
@@ -2086,7 +2086,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         (
             1,
             "acl-valset",
-            "request-test asks to vote on this network as you",
+            "request-test asks to act on this network's votes as you",
             "hi",
         ),
         (

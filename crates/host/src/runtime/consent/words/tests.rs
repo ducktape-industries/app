@@ -179,7 +179,7 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
         (
             "valset",
             RoleAsk::Vote,
-            "chat asks to vote on this network as you",
+            "chat asks to act on this network's votes as you",
         ),
         (
             identity::PROGRAM,
@@ -343,6 +343,12 @@ fn a_description_reads_as_its_title_then_its_fields() {
     assert_eq!(shown(Value::bytes(&[])), "0 bytes");
     let both = Value::List(vec![Value::Account(7), Value::Account(9)]);
     assert_eq!(shown(both), "ada, #9");
+    let room = Value::Item {
+        program: "chat".into(),
+        path: vec!["9f2c".into()],
+        said: "#9f2c".into(),
+    };
+    assert_eq!(shown(room), "#9f2c");
     let long = shown(Value::text("x".repeat(400)));
     assert_eq!(long, format!("{}…", "x".repeat(MAX_VALUE)));
     let forged = "a\nb\u{202e}c\u{2029}";
