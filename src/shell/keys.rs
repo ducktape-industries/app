@@ -25,11 +25,13 @@ use super::shortcuts::{Does, Held, Toward};
 use super::*;
 use crate::ui::layout::{Content, Side};
 use ducktape_host::session::TextSize;
+use ducktape_host::shortcuts::{Chosen, written};
 use gpui_kit::{
-    Action, App, Context, Entity, KeyBinding, KeyBindingContextPredicate, KeyContext, Keystroke,
-    Menu, MenuItem,
+    Action, App, Context, Entity, KeyBinding, KeyBindingContextPredicate, KeyContext, Menu,
+    MenuItem,
 };
 use std::rc::Rc;
+use view_wire::gpui::Keystroke;
 
 pub(crate) fn os() -> gpui_kit::OperatingSystem {
     match mac() {
@@ -191,7 +193,7 @@ fn shortcut_bindings(held: &Held, cx: &App) -> Vec<KeyBinding> {
                 },
                 key_char: None,
             };
-            let press = press.unparse(os());
+            let press = written(&press, mac());
             bindings.extend(heard.iter().filter_map(|within| {
                 let within = within.map(KeyBindingContextPredicate::parse).transpose();
                 let within = within.ok()?.map(Rc::new);
@@ -229,6 +231,10 @@ fn hear(prefs: &Entity<Slice<Prefs>>, cx: &mut App) {
     let held = Held::of(prefs.read(cx).get(), super::windows::can_keep_above(cx));
     if cx.try_global::<Held>() != Some(&held) {
         bind(held, cx);
+    }
+    let chosen = super::shortcuts::chosen_for_views(prefs.read(cx).get());
+    if cx.try_global::<Chosen>() != Some(&chosen) {
+        cx.set_global(chosen);
     }
 }
 
@@ -561,7 +567,7 @@ mod tests {
             },
             ..key.clone()
         };
-        key.unparse(os())
+        written(&key, mac())
     }
 
     fn resolve(
@@ -794,7 +800,7 @@ mod tests {
             let (heard, actions) = answers(does);
             let action = actions.first()?.name().to_owned();
             let is_the_desks = [DESK[0], UNCOVERED[0]].contains(&heard[0]);
-            Some((&*key.unparse(os()).leak(), action, is_the_desks))
+            Some((&*written(key, mac()).leak(), action, is_the_desks))
         });
         let own: Vec<(&'static str, String, bool)> = own.collect();
         cx.update(|cx| {

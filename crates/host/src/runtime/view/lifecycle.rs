@@ -17,6 +17,7 @@ pub struct Ambient {
     pub touch: Option<bool>,
     pub viewport: Option<(f32, f32, f32)>,
     pub locale: Option<Vec<String>>,
+    pub chosen: Chosen,
 }
 
 impl View {
@@ -488,6 +489,7 @@ impl View {
                 .zip(self.rem_sent)
                 .map(|((width, height), rem)| (width, height, rem)),
             locale: self.locale_sent.clone(),
+            chosen: self.chosen.clone(),
         }
     }
 
@@ -508,6 +510,7 @@ impl View {
             self.sync_locale(tags);
         }
         self.sync_offset(kernel::offset_minutes());
+        self.sync_shortcuts(&ambient.chosen);
         self.sync_keys();
     }
 
@@ -685,6 +688,7 @@ impl View {
             rem_sent: _,
             offset_sent: _,
             keys_sent: _,
+            chosen: _,
             locale_sent: _,
             drawn: _,
             drawn_sent: _,
@@ -1189,6 +1193,7 @@ impl View {
             rem_sent: None,
             offset_sent: None,
             keys_sent: None,
+            chosen: Chosen::default(),
             locale_sent: None,
             drawn: true,
             drawn_sent: true,

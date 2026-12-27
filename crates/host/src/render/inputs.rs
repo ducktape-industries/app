@@ -775,6 +775,12 @@ impl ViewTree {
         }
     }
 
+    pub(super) fn is_typed_in(&self, window: &Window, cx: &App) -> bool {
+        self.fields
+            .values()
+            .any(|field| field.is_focused(window, cx) && field.is_editable(cx))
+    }
+
     pub(super) fn field_key(
         &mut self,
         keystroke: &Keystroke,
@@ -817,10 +823,7 @@ impl ViewTree {
                 cx.stop_propagation();
                 true
             }
-            Pressed::Passed
-                if typed(keystroke)
-                    && engine!(&field.engine, |state| state.read(cx).is_editable()) =>
-            {
+            Pressed::Passed if typed(keystroke) & field.is_editable(cx) => {
                 window.prevent_default();
                 true
             }
@@ -903,6 +906,10 @@ impl Field {
 
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.focus_handle(cx).is_focused(window)
+    }
+
+    fn is_editable(&self, cx: &App) -> bool {
+        engine!(&self.engine, |state| state.read(cx).is_editable())
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -1436,6 +1443,7 @@ impl Field {
                     prefer_character_input: false,
                     at_micros: super::host_clock_micros(rt::time::Instant::now()),
                     inside: false,
+                    typing: self.is_editable(cx),
                 },
             }));
         }

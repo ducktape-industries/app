@@ -6,6 +6,7 @@
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
 use crate::runtime::{Door, Link, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer};
+use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -141,6 +142,7 @@ fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> 
 pub struct Rail {
     rows: Vec<RailRow>,
     spotlights: Vec<SpotlightOffer>,
+    shortcuts: Vec<Hears>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
     list: ProgramList,
@@ -191,6 +193,7 @@ impl Rail {
         Self {
             rows: rows(&network, &roster, cx.asset_source().as_ref()),
             spotlights: network.spotlights(&roster),
+            shortcuts: network.shortcuts(&roster),
             badges: BTreeMap::new(),
             list: roster.list(),
             recalls: roster.recalls(),
@@ -315,6 +318,10 @@ impl Rail {
         &self.spotlights
     }
 
+    pub fn shortcuts(&self) -> &[Hears] {
+        &self.shortcuts
+    }
+
     pub fn list(&self) -> ProgramList {
         self.list
     }
@@ -366,13 +373,15 @@ impl Rail {
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
         let spotlights = self.network.spotlights(&self.roster);
+        let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
-        let unmoved = (&rows, &spotlights) == (&self.rows, &self.spotlights)
+        let unmoved = (&rows, &spotlights, &shortcuts)
+            == (&self.rows, &self.spotlights, &self.shortcuts)
             && (list, recalls) == (self.list, self.recalls);
         if unmoved {
             return false;
         }
-        (self.rows, self.spotlights) = (rows, spotlights);
+        (self.rows, self.spotlights, self.shortcuts) = (rows, spotlights, shortcuts);
         (self.list, self.recalls) = (list, recalls);
         cx.notify();
         true

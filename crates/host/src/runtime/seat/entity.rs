@@ -40,6 +40,7 @@ use super::notice::Notice;
 use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
 use super::*;
+use crate::shortcuts::Chosen;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Subscription};
@@ -377,6 +378,7 @@ impl Seat {
     ) -> Self {
         let theme = cx.observe_global::<gpui_kit::component::Theme>(|this, cx| this.turn(cx));
         let languages = cx.observe_global::<crate::locale::Languages>(|this, cx| this.turn(cx));
+        let shortcuts = cx.observe_global::<Chosen>(|this, cx| this.turn(cx));
         let text_size = cx.observe_global::<crate::session::TextSize>(|this, cx| this.turn(cx));
         let phase = cx.observe_global::<Backgrounded>(|this, cx| {
             this.tell_the_view_whether_it_is_on_screen(cx);
@@ -453,7 +455,7 @@ impl Seat {
             clock: None,
             turns_again: false,
             animation_frame: Default::default(),
-            _observers: vec![theme, languages, text_size, phase],
+            _observers: vec![theme, languages, shortcuts, text_size, phase],
             frames: Default::default(),
             visits: Default::default(),
             opener: None,
@@ -2067,6 +2069,9 @@ impl Seat {
         let touch = crate::contract::os().facts().touch_first;
         view.sync_pointer(touch);
         view.sync_locale(crate::locale::languages(cx));
+        if let Some(chosen) = cx.try_global::<Chosen>() {
+            view.sync_shortcuts(chosen);
+        }
         let width = if touch {
             width
         } else {

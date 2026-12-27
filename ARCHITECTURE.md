@@ -818,8 +818,30 @@ computers both stand and a Mac's keys never reach a Linux computer. The key that
 opens Search from another app is the system's to hold (`src/tray/shortcut.rs`),
 which every computer has its own of, so that one stays on its computer
 (`Prefs::launcher_shortcut`). The keys that edit text, move and pick are no rows,
-and Settings lets none of them be taken. What a view hears in its own part of the
-window is the view's (`consumes_keys` in the wire), and no row here.
+and Settings lets none of them be taken.
+
+What a view hears for itself is the view's to say, in its manifest's `shortcuts`:
+some acts that every view shares, bold, italic, code and find, and what it alone
+does, each with its name, the keys it comes with, and whether it is heard while
+the person types. The app knows no view and none of those names. A rail hands on
+what its network's views say (`Rail::shortcuts`), Settings › Shortcuts lists all
+of it beside the app's own (`Listed`), and what a person changes there is kept as
+the app's shortcuts are, under the program's id
+(`shortcut/linux/ducktape-industries/sketch/pen`), or under the act alone, since
+it has one key in every view. The keys in force are settled by one rule for all of
+them (`crates/host/src/shortcuts.rs`, `Settled`): the page draws by it, and each
+view is told by it the keys of what it says (`View::sync_keys`), before its first
+frame and as they change. The view listens for them itself. One that says nothing
+is told of none and is listed nowhere. Shortcuts of two programs may have one key,
+so before a key moves the page names all that have it and what each keeps
+(`Settled::holders`).
+
+A press goes to a text field, then to what of a view has the keyboard and claims
+the key (`consumes_keys` in the wire, or `consumes_keys_at_rest` for a shortcut
+that is not heard while a field is typed in), and then to the app. So a view's
+shortcut never clashes with the app's: where both have a key, the app's row says
+what it is in that view. Whether the person types is told with each key
+(`KeyDown.typing`), since the host alone knows it as the key is pressed.
 
 A press of a shortcut always reaches the element that hears it. Where nothing
 drawn has the keys, they are the window's own outermost element's

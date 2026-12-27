@@ -3,6 +3,7 @@
 //! block starts, and the reading of a `duck://` link against a roster.
 use super::faces::{Face, Faces};
 use super::*;
+use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, phrase};
 
 /// What every view is handed: its session, and whether a node has said which account its key holds.
@@ -538,6 +539,19 @@ impl Network {
                 self.view_says(program, lays_out)?
             })
             .collect()
+    }
+
+    pub fn shortcuts(&self, roster: &Roster) -> Vec<Hears> {
+        let listed = roster.listed_codes().into_iter();
+        let hears = listed.filter_map(|(program, _)| {
+            let hears = |listing: &Listing| Hears {
+                program,
+                name: listing.name.clone(),
+                shortcuts: listing.shortcuts.clone(),
+            };
+            self.view_says(program, hears)
+        });
+        hears.filter(|view| !view.shortcuts.is_empty()).collect()
     }
 
     /// The code of a view this network lists, read from its node, or off this device where it was

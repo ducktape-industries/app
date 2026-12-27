@@ -90,6 +90,7 @@ pub mod secrets;
 pub(crate) mod send_trace;
 #[cfg(feature = "ui")]
 pub mod session;
+pub mod shortcuts;
 #[cfg(feature = "ui")]
 pub mod soft_keyboard;
 pub mod spent;

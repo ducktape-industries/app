@@ -1,4 +1,5 @@
 use super::*;
+use crate::shortcuts::Chosen;
 use ducktape_locale::{Phrase, phrase};
 
 mod kept;
@@ -162,6 +163,7 @@ pub(super) struct View {
     pub rem_sent: Option<f32>,
     pub offset_sent: Option<i32>,
     pub keys_sent: Option<bool>,
+    pub chosen: Chosen,
     pub locale_sent: Option<Vec<String>>,
     pub drawn: bool,
     pub drawn_sent: bool,

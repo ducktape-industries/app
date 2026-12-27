@@ -271,8 +271,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
-                let takes =
-                    (taken.as_ref()).is_some_and(|keys| keys.holds(&event.keystroke, !inside));
+                let typing = is_typing(cx);
+                let press = (&event.keystroke, !inside, typing);
+                let takes = taken.as_ref().is_some_and(|keys| keys.holds(press));
                 if takes {
                     this.keep_keys_waiting(window, cx);
                 }
@@ -282,6 +283,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
                         inside,
+                        typing,
                         ..event.to_wire()
                     },
                 });
@@ -301,8 +303,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
-                let takes =
-                    (taken.as_ref()).is_some_and(|keys| keys.holds(&event.keystroke, !inside));
+                let typing = is_typing(cx);
+                let press = (&event.keystroke, !inside, typing);
+                let takes = taken.as_ref().is_some_and(|keys| keys.holds(press));
                 if takes {
                     this.keep_keys_waiting(window, cx);
                 }
@@ -312,6 +315,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
                         inside,
+                        typing,
                         ..event.to_wire()
                     },
                 });
@@ -375,7 +379,8 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                     return;
                 }
                 let is_its_own = this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
-                if taken.holds(&event.keystroke, is_its_own) {
+                let press = (&event.keystroke, is_its_own, is_typing(cx));
+                if taken.holds(press) {
                     cx.stop_propagation();
                 }
             }));
@@ -389,22 +394,33 @@ fn parsed(keys: &[wire::gpui::SharedString]) -> Vec<Keystroke> {
         .collect()
 }
 
-/// The keys a node takes: wherever in it the keyboard is, and while the node itself has it.
+/// The keys a node takes with the keyboard anywhere in it, then only at rest, and on itself alone.
+#[derive(Clone)]
 struct TakenKeys {
     within: Vec<Keystroke>,
+    at_rest: Vec<Keystroke>,
     own: Vec<Keystroke>,
 }
 
 impl TakenKeys {
     fn of(interactivity: &wire::Interactivity) -> Option<Self> {
         let within = parsed(&interactivity.consumes_keys);
+        let at_rest = parsed(&interactivity.consumes_keys_at_rest);
         let own = parsed(&interactivity.consumes_own_keys);
-        let takes_none = within.is_empty() && own.is_empty();
-        (!takes_none).then_some(Self { within, own })
+        let takes_none = within.is_empty() && at_rest.is_empty() && own.is_empty();
+        (!takes_none).then_some(Self {
+            within,
+            at_rest,
+            own,
+        })
     }
 
-    fn holds(&self, stroke: &Keystroke, is_its_own: bool) -> bool {
-        takes(&self.within, stroke) || (is_its_own && takes(&self.own, stroke))
+    fn takes_within(&self, stroke: &Keystroke, typing: bool) -> bool {
+        takes(&self.within, stroke) || (!typing && takes(&self.at_rest, stroke))
+    }
+
+    fn holds(&self, (stroke, is_its_own, typing): (&Keystroke, bool, bool)) -> bool {
+        self.takes_within(stroke, typing) || (is_its_own && takes(&self.own, stroke))
     }
 }
 
@@ -413,18 +429,27 @@ fn takes(keys: &[Keystroke], stroke: &Keystroke) -> bool {
         .any(|key| key.key == stroke.key && key.modifiers == stroke.modifiers)
 }
 
+/// The trees that hear a press ahead of its dispatch, and whether it falls in a field, in any of them.
 struct Keys {
     trees: Vec<WeakEntity<ViewTree>>,
+    typing: bool,
     _heard: Subscription,
 }
 
 impl Global for Keys {}
+
+fn is_typing(cx: &App) -> bool {
+    cx.try_global::<Keys>().is_some_and(|keys| keys.typing)
+}
 
 fn key_down(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let keys = cx.global_mut::<Keys>();
     keys.trees.retain(|tree| tree.upgrade().is_some());
     let trees: Vec<Entity<ViewTree>> = keys.trees.iter().filter_map(WeakEntity::upgrade).collect();
     let keystroke = &event.keystroke;
+    let mut read = trees.iter().map(|tree| tree.read(cx));
+    let typing = read.any(|tree| tree.is_typed_in(window, cx));
+    cx.global_mut::<Keys>().typing = typing;
     let mut held = false;
     for tree in &trees {
         held |= tree.update(cx, |tree, cx| {
@@ -439,7 +464,7 @@ fn key_down(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         for consumer in tree.read(cx).holding(keystroke, window, cx) {
             let outer = taker
                 .as_ref()
-                .is_some_and(|(_, inner)| !inner.focus.contains(&consumer.focus, window));
+                .is_some_and(|(_, inner)| !inner.way.contains(&consumer.way, window));
             if !outer {
                 taker = Some((tree.clone(), consumer));
             }
@@ -460,13 +485,13 @@ fn key_down(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
+/// A node that takes keys ahead of the app, wherever on `way` through it the keyboard is.
 #[derive(Clone)]
 pub(super) struct Consumer {
-    focus: FocusHandle,
+    way: FocusHandle,
     own: Option<u64>,
     path: Option<AuthoredPath>,
-    keys: Vec<Keystroke>,
-    own_keys: Vec<Keystroke>,
+    keys: TakenKeys,
     capture: Option<u32>,
     bubble: Option<u32>,
     holds: Option<AuthoredPath>,
@@ -502,6 +527,7 @@ impl ViewTree {
             let heard = cx.intercept_keystrokes(key_down);
             cx.set_global(Keys {
                 trees: Vec::new(),
+                typing: false,
                 _heard: heard,
             });
         }
@@ -509,43 +535,42 @@ impl ViewTree {
         cx.global_mut::<Keys>().trees.push(tree);
     }
 
-    pub(super) fn consume_keys(
+    pub(super) fn takes_keys_on_the_way(
         &mut self,
-        focus: &FocusHandle,
-        interactivity: &wire::Interactivity,
-        identified: bool,
+        node: &wire::Node,
+        told: Option<FocusHandle>,
         cx: &mut Context<Self>,
-    ) {
-        let keys = parsed(&interactivity.consumes_keys);
-        let own_keys = parsed(&interactivity.consumes_own_keys);
-        let consumes_nothing = keys.is_empty() && own_keys.is_empty();
-        if consumes_nothing {
-            return;
-        }
+    ) -> Option<FocusHandle> {
+        let Some(interactivity) = node.interactivity() else {
+            return told;
+        };
+        let Some(keys) = TakenKeys::of(interactivity) else {
+            return told;
+        };
+        let way = told.unwrap_or_else(|| cx.focus_handle());
         let listens_up =
             interactivity.on_key_up.is_some() || interactivity.capture_key_up.is_some();
-        let holds = (identified && listens_up).then(|| self.authored_path.clone());
-        let path = identified.then(|| self.authored_path.clone());
+        let path = (node.identity().is_some()).then(|| self.authored_path.clone());
         self.owned().consumers.push(Consumer {
-            focus: focus.clone(),
+            way: way.clone(),
             own: interactivity.focus_handle,
+            holds: path.clone().filter(|_| listens_up),
             path,
             keys,
-            own_keys,
             capture: interactivity.capture_key_down,
             bubble: interactivity.on_key_down,
-            holds,
         });
         self.hear_keystrokes(cx);
+        Some(way)
     }
 
     fn holding(&self, keystroke: &Keystroke, window: &Window, cx: &App) -> Vec<Consumer> {
         (self.holds().iter())
             .flat_map(|owned| owned.borrow().consumers.clone())
             .filter(|consumer| {
-                let takes_within =
-                    takes(&consumer.keys, keystroke) && consumer.focus.contains_focused(window, cx);
-                let takes_as_its_own = takes(&consumer.own_keys, keystroke)
+                let takes_within = consumer.keys.takes_within(keystroke, is_typing(cx))
+                    && consumer.way.contains_focused(window, cx);
+                let takes_as_its_own = takes(&consumer.keys.own, keystroke)
                     && self.holds_the_keyboard(consumer.path.as_ref(), consumer.own, window);
                 takes_within || takes_as_its_own
             })
@@ -566,6 +591,7 @@ impl ViewTree {
         };
         mark_key(self, &down);
         let inside = !self.holds_the_keyboard(taker.path.as_ref(), taker.own, window);
+        let typing = is_typing(cx);
         let phases = [
             (taker.capture, wire::DispatchPhase::Capture),
             (taker.bubble, wire::DispatchPhase::Bubble),
@@ -579,6 +605,7 @@ impl ViewTree {
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
                         inside,
+                        typing,
                         ..down.to_wire()
                     },
                 });

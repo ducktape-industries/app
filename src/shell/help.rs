@@ -268,8 +268,9 @@ pub(super) fn help_view(
     });
     let keys = keys.map(IntoElement::into_any_element);
     let changes = t.says(
-        "Settings, Shortcuts changes any of them but the last ones.",
-        "설정의 단축키에서 바꿀 수 있습니다. 마지막 몇 개만 정해져 있습니다.",
+        "Settings, Shortcuts changes any of them but the last ones, and has those of each program.",
+        "설정의 단축키에서 바꿀 수 있습니다. 마지막 몇 개만 정해져 있고, 프로그램마다 따로 쓰는 \
+         단축키도 거기에 있습니다.",
     );
     let changes = div()
         .pb(px(6.))

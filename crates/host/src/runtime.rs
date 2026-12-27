@@ -523,6 +523,7 @@ pub struct Listing {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub capabilities: Vec<Capability>,
+    pub shortcuts: Vec<view_wire::shortcuts::Declared>,
     pub wire: String,
 }
 
@@ -552,6 +553,7 @@ fn said_by(text: &str) -> Listing {
             order: view_wire::manifest::order(text),
             doorless: view_wire::manifest::doorless(text),
             places: view_wire::manifest::places(text),
+            shortcuts: view_wire::manifest::shortcuts(text),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
@@ -670,6 +672,22 @@ pub fn seat_spotlight_for_test(
     let listing = Listing {
         name: name.into(),
         capabilities: asks.copied().collect(),
+        ..Default::default()
+    };
+    network.faces.wear_for_test(program, Some(listing));
+    seat_slot_for_test(network, program, Slot::Listed);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_hearing_for_test(
+    network: &Network,
+    program: &'static str,
+    name: &str,
+    shortcuts: Vec<view_wire::shortcuts::Declared>,
+) {
+    let listing = Listing {
+        name: name.into(),
+        shortcuts,
         ..Default::default()
     };
     network.faces.wear_for_test(program, Some(listing));

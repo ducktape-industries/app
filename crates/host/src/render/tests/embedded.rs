@@ -281,6 +281,54 @@ fn a_field_inside_a_node_that_consumes_keys_types_them(cx: &mut gpui_kit::TestAp
 }
 
 #[gpui_kit::test]
+fn a_key_taken_only_at_rest_is_the_hosts_while_a_field_is_typed_in_even_one_in_a_frame(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    let bound = Rc::new(RefCell::new(0));
+    let counted = bound.clone();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-f8", Bound, None),
+            KeyBinding::new("ctrl-f9", Bound, None),
+        ]);
+        cx.on_action(move |_: &Bound, _| *counted.borrow_mut() += 1);
+    });
+    let mut around = grid(framing(div().w_full().h(px(120.))));
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut around {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.consumes_keys = vec!["ctrl-f8".into()];
+        interactivity.consumes_keys_at_rest = vec!["ctrl-f9".into()];
+    }
+    let (tree, inner, mut native) =
+        framed_composer(&network, cx, around, "frames-keys-at-rest", |cx| {
+            cx.new(|cx| Seat::on(network.clone(), "frames-keys-at-rest", 1 << 46, cx))
+        });
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let typing = || {
+        let events = events.borrow();
+        let heard = events.iter().filter_map(|event| match event {
+            wire::Event::KeyDown {
+                handler: GRID,
+                event,
+                ..
+            } => Some(event.typing),
+            _ => None,
+        });
+        heard.collect::<Vec<_>>()
+    };
+    composer(&inner, vec![named_id("doc")], &mut native);
+    key(&mut native, "ctrl-f8");
+    assert_eq!((typing(), *bound.borrow()), (vec![true], 0));
+    key(&mut native, "ctrl-f9");
+    assert_eq!((typing(), *bound.borrow()), (vec![true], 1));
+    super::consumed_keys::focus(&tree, &["root"], &mut native);
+    key(&mut native, "ctrl-f9");
+    assert_eq!((typing(), *bound.borrow()), (vec![true, false], 1));
+}
+
+#[gpui_kit::test]
 fn the_grid_around_a_frame_hears_its_keys_outside_the_frame_and_the_ones_nothing_in_it_takes(
     cx: &mut gpui_kit::TestAppContext,
 ) {

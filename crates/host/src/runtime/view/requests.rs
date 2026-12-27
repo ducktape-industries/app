@@ -87,13 +87,26 @@ impl View {
         }
     }
 
+    pub fn sync_shortcuts(&mut self, chosen: &Chosen) {
+        if self.chosen != *chosen {
+            self.chosen = chosen.clone();
+            self.keys_sent = None;
+        }
+    }
+
     pub fn sync_keys(&mut self) {
         let command = crate::contract::os().facts().mac_modifiers;
         if self.keys_sent != Some(command) {
             self.keys_sent = Some(command);
             self.pending
                 .retain(|event| !matches!(event, wire::Event::Keys { .. }));
-            self.pending.push(wire::Event::Keys { command });
+            let chosen = &self.chosen;
+            let shortcuts = chosen.in_force(self.program, &self.listing.shortcuts, command);
+            self.pending.push(wire::Event::Keys {
+                command,
+                shortcuts,
+                mac: chosen.mac,
+            });
         }
     }
 

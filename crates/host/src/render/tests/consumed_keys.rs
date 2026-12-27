@@ -1,6 +1,6 @@
-//! A key a focused node of the view consumes reaches the view ahead of a
-//! host binding of the same key; a key it does not consume, or one pressed
-//! with the focus outside it, reaches the binding.
+//! A key a node of the view consumes reaches it ahead of a host binding while the
+//! focus is on it or in it, whoever gave it that. One it does not consume, or one
+//! pressed with the focus outside it, reaches the binding.
 
 use super::*;
 use gpui_kit::{KeyBinding, VisualTestContext};
@@ -9,26 +9,26 @@ gpui_kit::actions!(consumed_keys_test, [Bound]);
 
 const DOWN: u32 = 1;
 
-fn page() -> wire::Node {
+fn page(focus: Option<u64>) -> wire::Node {
     let mut node = container_with_style(
         "page",
-        div().w(px(60.)).h(px(40.)).style().clone(),
+        div().w(px(60.)).h(px(70.)).style().clone(),
         [button("link", "Link")],
     );
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut node {
         let interactivity = interactivity.get_or_insert_default();
-        interactivity.focus_handle = Some(1);
+        interactivity.focus_handle = focus;
         interactivity.on_key_down = Some(DOWN);
         interactivity.consumes_keys = vec!["ctrl-w".into()];
     }
     node
 }
 
-fn screen() -> wire::Node {
+fn screen(focus: Option<u64>) -> wire::Node {
     container_with_style(
         "screen",
         div().size_full().flex().style().clone(),
-        [page(), button("other", "Other")],
+        [page(focus), button("other", "Other")],
     )
 }
 
@@ -56,10 +56,10 @@ pub(super) fn focus(tree: &Entity<ViewTree>, target: &[&str], native: &mut Visua
     });
 }
 
-#[gpui_kit::test]
-fn a_consumed_key_reaches_the_focused_view_ahead_of_the_hosts_binding(
+fn opened(
+    focus: Option<u64>,
     cx: &mut gpui_kit::TestAppContext,
-) {
+) -> (Entity<ViewTree>, VisualTestContext, Rc<RefCell<usize>>) {
     let bound = Rc::new(RefCell::new(0));
     let counted = bound.clone();
     cx.update(|cx| {
@@ -70,9 +70,17 @@ fn a_consumed_key_reaches_the_focused_view_ahead_of_the_hosts_binding(
         ]);
         cx.on_action(move |_: &Bound, _| *counted.borrow_mut() += 1);
     });
-    let window = cx.open_window(size(px(200.), px(80.)), |_, _| ViewTree::new(screen()));
+    let window = cx.open_window(size(px(200.), px(80.)), |_, _| ViewTree::new(screen(focus)));
     let tree = window.root(cx).unwrap();
-    let mut native = VisualTestContext::from_window(window.into(), cx);
+    let native = VisualTestContext::from_window(window.into(), cx);
+    (tree, native, bound)
+}
+
+#[gpui_kit::test]
+fn a_consumed_key_reaches_the_focused_view_ahead_of_the_hosts_binding(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native, bound) = opened(Some(1), cx);
     let (events, _subscription) = emitted(&tree, &mut native);
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
@@ -105,5 +113,41 @@ fn a_consumed_key_reaches_the_focused_view_ahead_of_the_hosts_binding(
         (heard(&events), *bound.borrow()),
         (2, 2),
         "with the focus outside it the key is the host's"
+    );
+}
+
+#[gpui_kit::test]
+fn a_node_no_press_gives_the_keyboard_to_takes_its_keys_ahead_of_the_host_too(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native, bound) = opened(None, cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    focus(&tree, &["screen", "other"], &mut native);
+    native.simulate_click(point(px(30.), px(60.)), gpui_kit::Modifiers::none());
+    press(&mut native, "ctrl-w");
+    assert_eq!(
+        (heard(&events), *bound.borrow()),
+        (0, 1),
+        "a press on the node leaves the keyboard outside it"
+    );
+    focus(&tree, &["screen", "page", "link"], &mut native);
+    press(&mut native, "ctrl-w");
+    assert_eq!(
+        (heard(&events), *bound.borrow()),
+        (1, 1),
+        "focus inside the node is in it"
+    );
+    focus(&tree, &["screen", "page"], &mut native);
+    press(&mut native, "ctrl-w");
+    assert_eq!(
+        (heard(&events), *bound.borrow()),
+        (2, 1),
+        "and so is focus on the node itself, given by its path"
+    );
+    press(&mut native, "ctrl-r");
+    assert_eq!(
+        (heard(&events), *bound.borrow()),
+        (2, 2),
+        "a key it does not consume is the host's"
     );
 }

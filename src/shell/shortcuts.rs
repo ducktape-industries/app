@@ -1,16 +1,16 @@
-//! Every shortcut of the app, in one table: what each does (`Does`), what it is called, the keys it
-//! comes with on each kind of keyboard, and the keys that hold it now (`Held`), which are the
-//! person's where they chose some (`Prefs::shortcuts`). `keys` binds from it, and Settings, Help,
-//! the menus, Search and every tip draw their keys from it. A key stands here as every platform
-//! hands a press on: Shift and ` is ~, with no Shift, since which key gives a symbol differs by
-//! layout. So one press is one key here, bound, said, taken and moved as that one.
+//! Every shortcut of the app in one table: what each does (`Does`), what it is called, and the keys
+//! that hold it (`Held`), the person's own or those it came with. The keys bound, Settings, Help, the
+//! menus, Search and every tip come from it, and Settings lists the views' own beside them (`Listed`).
 
-use super::entities::{Prefs, Slice};
-use super::keys::{mac_labels, os};
+use super::entities::{Net, Prefs, Reads, Slice};
+use super::keys::{mac, mac_labels};
 use crate::backend::Layout;
 use crate::ui::layout::Side;
 use ducktape_host::locale::{Both, Tongue, Words};
-use gpui_kit::{App, Entity, Global, Keystroke, Modifiers};
+use ducktape_host::shortcuts::{Chosen, Heard, Hears, Own, Settled, Shortcut, written};
+use gpui_kit::{App, Entity, Global};
+use view_wire::gpui::{Keystroke, Modifiers};
+use view_wire::shortcuts::{Act, Signs, Which, capital, is_the_press, read};
 
 /// The kinds of keyboard whose keys differ. In a page on a Mac `ctrl` is the ⌘ key and `cmd` the ⌃
 /// key, as the web hands them on.
@@ -41,8 +41,16 @@ impl Keyboard {
         }
     }
 
-    fn is_a_macs(self) -> bool {
-        matches!(self, Self::Mac | Self::MacPage)
+    fn signs(self) -> Signs {
+        match self {
+            Self::Mac => Signs::Mac,
+            Self::MacPage => Signs::MacPage,
+            Self::Linux | Self::Page => Signs::Words,
+        }
+    }
+
+    pub(crate) fn is_a_macs(self) -> bool {
+        self.signs().are_a_macs()
     }
 
     pub(crate) fn is_a_pages(self) -> bool {
@@ -92,50 +100,19 @@ impl Keyboard {
     }
 
     fn held(self, modifiers: Modifiers) -> String {
-        let Modifiers {
-            control,
-            alt,
-            shift,
-            platform,
-            ..
-        } = modifiers;
-        let named = match self {
-            Self::Mac => [(control, "⌃"), (alt, "⌥"), (platform, "⌘"), (shift, "⇧")],
-            Self::MacPage => [(platform, "⌃"), (alt, "⌥"), (control, "⌘"), (shift, "⇧")],
-            Self::Linux | Self::Page => [
-                (control, "Ctrl "),
-                (alt, "Alt "),
-                (platform, "Super "),
-                (shift, "Shift "),
-            ],
-        };
-        let held = named.into_iter().filter(|(is_held, _)| *is_held);
-        held.map(|(_, name)| name).collect()
+        self.signs().held(modifiers)
     }
 
     pub(crate) fn cap(self, key: &str) -> String {
-        let named = match (key, self.is_a_macs()) {
-            ("left", _) => "←",
-            ("right", _) => "→",
-            ("up", _) => "↑",
-            ("down", _) => "↓",
-            ("enter", true) => "↩",
-            ("backspace", true) => "⌫",
-            ("delete", true) => "⌦",
-            ("escape", _) => "Esc",
-            ("pageup", _) => "Page Up",
-            ("pagedown", _) => "Page Down",
-            _ => return capital(key),
-        };
-        named.to_owned()
+        self.signs().cap(key)
     }
 
     pub(crate) fn says(self, key: &Keystroke) -> String {
-        format!("{}{}", self.held(key.modifiers), self.cap(&key.key))
+        self.signs().says(key)
     }
 
     /// The names of the keys, for what reads them out.
-    pub(crate) fn aloud(self, does: Does, key: &Keystroke) -> String {
+    pub(crate) fn aloud(self, one: &One, key: &Keystroke) -> String {
         let Modifiers {
             control,
             alt,
@@ -152,15 +129,15 @@ impl Keyboard {
         let held = held
             .filter(|(is_held, _)| *is_held)
             .map(|(_, name)| name.to_owned());
-        let cap = match does.counts() {
+        let cap = match one.counts() {
             true => "1–9".to_owned(),
             false => capital(&key.key),
         };
         held.chain([cap]).collect::<Vec<_>>().join(" ")
     }
 
-    pub(crate) fn says_for(self, does: Does, key: &Keystroke) -> String {
-        match does.counts() {
+    pub(crate) fn says_for(self, one: &One, key: &Keystroke) -> String {
+        match one.counts() {
             true => format!("{}1–9", self.held(key.modifiers)),
             false => self.says(key),
         }
@@ -489,11 +466,6 @@ impl Does {
         read_all(&strokes)
     }
 
-    /// The name its keys are kept under, for each kind of keyboard apart.
-    fn kept_as(self, on: Keyboard) -> String {
-        format!("{}/{}", on.word(), self.word())
-    }
-
     fn chosen(self, prefs: &Prefs, on: Keyboard) -> Option<Vec<Keystroke>> {
         if self == Self::Launcher {
             let chord = prefs.launcher_shortcut.as_deref()?;
@@ -501,15 +473,9 @@ impl Does {
         }
         prefs
             .shortcuts
-            .get(&self.kept_as(on))
+            .get(&One::App(self).kept_as(on))
             .map(|strokes| read_all(strokes))
     }
-}
-
-fn capital(key: &str) -> String {
-    let mut letters = key.chars();
-    let first = letters.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(letters).collect()
 }
 
 fn side_word(side: Side) -> &'static str {
@@ -522,9 +488,8 @@ fn side_word(side: Side) -> &'static str {
 }
 
 fn read_all(strokes: &[String]) -> Vec<Keystroke> {
-    let read = strokes.iter();
-    read.filter_map(|stroke| Keystroke::parse_with_os(stroke, os()).ok())
-        .collect()
+    let strokes = strokes.iter();
+    strokes.filter_map(|stroke| read(stroke, mac())).collect()
 }
 
 fn is_a_function_key(key: &str) -> bool {
@@ -544,30 +509,90 @@ fn meet((one, key): (Does, &Keystroke), (other, its): (Does, &Keystroke)) -> boo
     is_the_key & (key.modifiers == its.modifiers)
 }
 
-/// The keys of one shortcut now, those it would have were none of them another's, and whether the
-/// person chose them.
+/// A shortcut of the app's, or one its views hear for themselves.
 #[derive(Clone, Debug, PartialEq)]
-struct Own {
-    wanted: Vec<Keystroke>,
-    keys: Vec<Keystroke>,
-    is_chosen: bool,
+pub(crate) enum One {
+    App(Does),
+    View(Heard),
 }
 
-/// The keys in force, so that no press is ever two shortcuts'. What a person chose holds, and a
-/// shortcut that came with one of those keys is left without it. Two of them given one key, each on
-/// another computer, are judged by their order in the table, so every computer leaves it to the same.
+impl From<Does> for One {
+    fn from(does: Does) -> Self {
+        Self::App(does)
+    }
+}
+
+impl From<&One> for One {
+    fn from(one: &One) -> Self {
+        one.clone()
+    }
+}
+
+impl Shortcut for One {
+    type Key = Keystroke;
+
+    fn meets(&self, key: &Keystroke, other: &Self, its: &Keystroke) -> bool {
+        match (self, other) {
+            (Self::App(one), Self::App(other)) => meet((*one, key), (*other, its)),
+            (Self::View(one), Self::View(other)) => one.meets(key, other, its),
+            (Self::App(_), Self::View(_)) | (Self::View(_), Self::App(_)) => false,
+        }
+    }
+
+    fn stands(&self) -> usize {
+        match self {
+            Self::App(_) => 0,
+            Self::View(heard) => heard.stands(),
+        }
+    }
+}
+
+impl One {
+    pub(crate) fn word(&self) -> String {
+        match self {
+            Self::App(does) => does.word(),
+            Self::View(heard) => heard.word(),
+        }
+    }
+
+    pub(crate) fn name(&self, cx: &App) -> Words {
+        match self {
+            Self::App(does) => does.name().said(Tongue::of(cx)),
+            Self::View(heard) => {
+                let languages = ducktape_host::locale::languages(cx);
+                Words::as_is(heard.says.name(&languages).to_owned())
+            }
+        }
+    }
+
+    pub(crate) fn counts(&self) -> bool {
+        match self {
+            Self::App(does) => does.counts(),
+            Self::View(_) => false,
+        }
+    }
+
+    fn is_typed(&self) -> bool {
+        matches!(self, Self::View(heard) if heard.says.typing == Some(true))
+    }
+
+    fn kept_as(&self, on: Keyboard) -> String {
+        format!("{}/{}", on.word(), self.word())
+    }
+}
+
+/// The keys in force. A key the launcher was given that no press here reads as stands as typed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Held {
     pub(crate) on: Keyboard,
-    own: Vec<(Does, Own)>,
+    own: Settled<One>,
     launcher: Option<String>,
 }
 
 impl Global for Held {}
 
-/// What a person's pick asks of the prefs: each shortcut whose keys change, with what they are then,
-/// none of them for those it came with.
-pub(crate) type Picks = Vec<(Does, Option<Vec<Keystroke>>)>;
+pub(crate) type Picks = ducktape_host::shortcuts::Picks<One>;
+pub(crate) type Holder = ducktape_host::shortcuts::Holder<One>;
 
 impl Held {
     pub(crate) fn of(prefs: &Prefs, keeps_above: bool) -> Self {
@@ -591,39 +616,30 @@ impl Held {
         there: &[Does],
         chosen: impl Fn(Does) -> Option<Vec<Keystroke>>,
     ) -> Self {
-        let mut taken: Vec<(Does, Keystroke)> = Vec::new();
-        let mut free = |does: Does, wanted: &[Keystroke]| {
-            let mut keys = wanted.to_vec();
-            keys.retain(|key| !taken.iter().any(|(by, its)| meet((does, key), (*by, its))));
-            taken.extend(keys.iter().map(|key| (does, key.clone())));
-            keys
-        };
-        let picked: Vec<Option<Own>> = there
-            .iter()
-            .map(|&does| {
-                let wanted = chosen(does)?;
-                Some(Own {
-                    keys: free(does, &wanted),
-                    wanted,
-                    is_chosen: true,
-                })
-            })
-            .collect();
-        let own = there.iter().zip(picked).map(|(&does, own)| {
-            let own = own.unwrap_or_else(|| {
-                let wanted = does.given(on);
-                Own {
-                    keys: free(does, &wanted),
-                    wanted,
-                    is_chosen: false,
-                }
-            });
-            (does, own)
-        });
+        let there = there.iter();
         Self {
             on,
-            own: own.collect(),
+            own: Settled::of(there.map(|&does| (does.into(), does.given(on), chosen(does)))),
             launcher: None,
+        }
+    }
+
+    fn beside(&self, views: &[Hears], chosen: &Chosen) -> Self {
+        let app = self.own.rows().map(|(one, own)| {
+            let chosen = own.is_chosen.then(|| own.wanted.clone());
+            (one.clone(), own.given.clone(), chosen)
+        });
+        let views = views.iter();
+        let own = views.flat_map(|view| Heard::own_of(view.program, &view.shortcuts));
+        let heard = Heard::acts().chain(own).map(|heard| {
+            let given = heard.says.comes_with(mac());
+            let chosen = chosen.keys_of(&heard, mac());
+            (One::View(heard), given, chosen)
+        });
+        Self {
+            on: self.on,
+            own: Settled::of(app.chain(heard)),
+            launcher: self.launcher.clone(),
         }
     }
 
@@ -637,68 +653,61 @@ impl Held {
             .or_else(|| own.keys.first().map(write_chord))
     }
 
-    fn own(&self, does: Does) -> Option<&Own> {
-        let own = self.own.iter().find(|(own, _)| *own == does);
-        own.map(|(_, own)| own)
+    fn own(&self, one: impl Into<One>) -> Option<&Own<Keystroke>> {
+        self.own.own(&one.into())
     }
 
     pub(crate) fn launcher(&self) -> Option<&str> {
         self.launcher.as_deref()
     }
 
-    pub(crate) fn is_there(&self, does: Does) -> bool {
-        self.own(does).is_some()
+    pub(crate) fn is_there(&self, one: impl Into<One>) -> bool {
+        self.own(one).is_some()
     }
 
-    pub(crate) fn is_chosen(&self, does: Does) -> bool {
-        self.own(does).is_some_and(|own| own.is_chosen)
+    pub(crate) fn is_chosen(&self, one: impl Into<One>) -> bool {
+        self.own(one).is_some_and(|own| own.is_chosen)
     }
 
-    pub(crate) fn keys(&self, does: Does) -> &[Keystroke] {
-        self.own(does).map(|own| &*own.keys).unwrap_or_default()
+    pub(crate) fn keys(&self, one: impl Into<One>) -> &[Keystroke] {
+        self.own.keys(&one.into())
     }
 
     pub(crate) fn every_key(&self) -> impl Iterator<Item = (Does, &Keystroke)> {
-        let own = self.own.iter();
-        own.flat_map(|(does, own)| own.keys.iter().map(move |key| (*does, key)))
-    }
-
-    pub(crate) fn hears(&self, does: Does, press: &Keystroke) -> bool {
-        self.every_key().any(|(own, key)| {
-            let is_the_press = (key.key == press.key) & (key.modifiers == press.modifiers);
-            is_the_press & (own == does)
+        let every = self.own.every_key();
+        every.filter_map(|(one, key)| match one {
+            One::App(does) => Some((*does, key)),
+            One::View(_) => None,
         })
     }
 
-    pub(crate) fn labels(&self, does: Does) -> Vec<String> {
-        let unread = self.launcher().filter(|_| does == Does::Launcher);
-        let keys = self.keys(does);
-        match (keys.is_empty(), unread) {
-            (true, Some(chord)) => vec![chord.to_owned()],
-            _ => (keys.iter())
-                .map(|key| self.on.says_for(does, key))
-                .collect(),
-        }
+    pub(crate) fn hears(&self, does: Does, press: &Keystroke) -> bool {
+        let mut every = self.every_key();
+        every.any(|(own, key)| is_the_press(key, press) & (own == does))
     }
 
-    pub(crate) fn aloud(&self, does: Does) -> Vec<String> {
-        let unread = self.launcher().filter(|_| does == Does::Launcher);
-        let keys = self.keys(does);
-        match (keys.is_empty(), unread) {
-            (true, Some(chord)) => vec![chord.to_owned()],
-            _ => (keys.iter()).map(|key| self.on.aloud(does, key)).collect(),
-        }
+    fn unread(&self, one: &One) -> Option<String> {
+        let is_the_launcher = *one == One::App(Does::Launcher);
+        let stands_alone = is_the_launcher & self.own.keys(one).is_empty();
+        self.launcher().filter(|_| stands_alone).map(str::to_owned)
     }
 
-    /// What `by` is left with once `key` is `does`'s.
-    pub(crate) fn left_to(&self, by: Does, does: Does, key: &Keystroke) -> Vec<String> {
-        let keys = self.keys(by).iter();
-        let kept = keys.filter(|its| !meet((does, key), (by, its)));
-        kept.map(|key| self.on.says_for(by, key)).collect()
+    pub(crate) fn labels(&self, one: impl Into<One>) -> Vec<String> {
+        let one = one.into();
+        let keys = self.own.keys(&one).iter();
+        let said = keys.map(|key| self.on.says_for(&one, key));
+        self.unread(&one).into_iter().chain(said).collect()
     }
 
-    pub(crate) fn label(&self, does: Does) -> Option<String> {
-        self.labels(does).into_iter().next()
+    pub(crate) fn aloud(&self, one: impl Into<One>) -> Vec<String> {
+        let one = one.into();
+        let keys = self.own.keys(&one).iter();
+        let said = keys.map(|key| self.on.aloud(&one, key));
+        self.unread(&one).into_iter().chain(said).collect()
+    }
+
+    pub(crate) fn label(&self, one: impl Into<One>) -> Option<String> {
+        self.labels(one).into_iter().next()
     }
 
     /// The key of the one so many after the first, of a shortcut that counts.
@@ -727,61 +736,216 @@ impl Held {
         })
     }
 
-    /// The keys `does` came with, in one line.
-    pub(crate) fn given_label(&self, does: Does) -> Option<String> {
-        let given = does.given(self.on);
-        let said = given.iter().map(|key| self.on.says_for(does, key));
-        let said = said.collect::<Vec<_>>().join(", ");
+    pub(crate) fn said(&self, one: &One, keys: &[Keystroke]) -> String {
+        let said = keys.iter().map(|key| self.on.says_for(one, key));
+        said.collect::<Vec<_>>().join(", ")
+    }
+
+    pub(crate) fn given(&self, one: &One) -> &[Keystroke] {
+        self.own.own(one).map(|own| &*own.given).unwrap_or_default()
+    }
+
+    pub(crate) fn given_label(&self, one: &One) -> Option<String> {
+        let said = self.said(one, self.given(one));
         (!said.is_empty()).then_some(said)
     }
 
-    /// Who has the key besides `does`, where it would be `does`'s.
-    pub(crate) fn holder(&self, does: Does, key: &Keystroke) -> Option<Does> {
-        let holder =
-            (self.every_key()).find(|&(own, its)| (own != does) & meet((does, key), (own, its)));
-        holder.map(|(own, _)| own)
+    pub(crate) fn holders(&self, one: impl Into<One>, keys: &[Keystroke]) -> Vec<Holder> {
+        self.own.holders(&one.into(), keys)
     }
 
-    /// The key `does` came with that is another's now.
-    pub(crate) fn given_away(&self, does: Does) -> Option<(Keystroke, Does)> {
-        self.away(does, does.given(self.on))
+    pub(crate) fn lost(&self, one: impl Into<One>) -> Vec<Holder> {
+        let one = one.into();
+        let wanted = self.own.own(&one).map(|own| &*own.wanted);
+        self.own.holders(&one, wanted.unwrap_or_default())
     }
 
-    /// The key `does` would have now, were it not another's.
-    pub(crate) fn lost(&self, does: Does) -> Option<(Keystroke, Does)> {
-        self.away(does, self.own(does)?.wanted.clone())
+    pub(crate) fn pick(&self, one: impl Into<One>, keys: Option<Vec<Keystroke>>) -> Picks {
+        self.own.pick(&one.into(), keys)
+    }
+}
+
+pub(crate) fn chosen_for_views(prefs: &Prefs) -> Chosen {
+    let on = Keyboard::here();
+    let kept = prefs.shortcuts.iter();
+    let here = kept.filter_map(|(name, keys)| Some((name.strip_prefix(on.word())?, keys)));
+    let here = here.filter_map(|(name, keys)| Some((name.strip_prefix('/')?, keys)));
+    let views = here.filter(|(word, _)| word.contains('/') | Act::parse(word).is_some());
+    Chosen {
+        keys: views
+            .map(|(word, keys)| (word.to_owned(), keys.clone()))
+            .collect(),
+        mac: on.is_a_macs(),
+    }
+}
+
+/// What Settings lists: the app's shortcuts, and those of each view a network in hand lists, by name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Listed {
+    pub(crate) held: Held,
+    pub(crate) views: Vec<Hears>,
+}
+
+impl Listed {
+    pub(crate) fn read(nets: &Entity<Slice<Vec<Net>>>, reads: &Reads) -> Option<Self> {
+        let held = reads.global::<Held>()?;
+        let chosen = reads.global::<Chosen>()?;
+        let nets = reads.read(nets).get().iter();
+        let views = one_of_each_program(nets.flat_map(|net| reads.read(&net.rail).shortcuts()));
+        Some(Self {
+            held: held.beside(&views, chosen),
+            views,
+        })
     }
 
-    fn away(&self, does: Does, keys: Vec<Keystroke>) -> Option<(Keystroke, Does)> {
-        let mut away = keys.into_iter().filter_map(|key| {
-            let by = self.holder(does, &key)?;
-            Some((key, by))
+    fn has(&self, act: Act) -> bool {
+        !self.that_have(act).is_empty()
+    }
+
+    pub(crate) fn finds(&self) -> Vec<One> {
+        self.acts(|act| !is_writing(act))
+    }
+
+    pub(crate) fn writes(&self) -> Vec<One> {
+        self.acts(is_writing)
+    }
+
+    fn acts(&self, is_among: impl Fn(Act) -> bool) -> Vec<One> {
+        let acts = Act::ALL.into_iter().filter(|act| self.has(*act));
+        let acts = acts.filter(|act| is_among(*act));
+        acts.map(|act| One::View(Heard::act(act))).collect()
+    }
+
+    fn that_have(&self, act: Act) -> Vec<String> {
+        let has = |view: &&Hears| {
+            let mut shortcuts = view.shortcuts.iter();
+            shortcuts.any(|one| one.which == Which::Act(act))
+        };
+        let views = self.views.iter().filter(has);
+        views.map(|view| view.name.clone()).collect()
+    }
+
+    pub(crate) fn name_of(&self, program: &str) -> &str {
+        let view = self.views.iter().find(|view| view.program == program);
+        view.map(|view| &*view.name).unwrap_or_default()
+    }
+
+    pub(crate) fn about(&self, one: &One, cx: &App) -> Option<Words> {
+        let t = Tongue::of(cx);
+        let heard = match one {
+            One::App(does) => {
+                let about = does.about(self.held.on).map(|about| about.said(t));
+                let instead = self
+                    .instead_of(*does)
+                    .map(|heard| self.said_instead(heard, cx));
+                let lines: Vec<Words> = about.into_iter().chain(instead).collect();
+                return (!lines.is_empty()).then(|| Words::joined(lines, " "));
+            }
+            One::View(heard) => heard,
+        };
+        match &heard.says.which {
+            Which::Act(_) if one.is_typed() => None,
+            Which::Act(act) => {
+                let views = self.that_have(*act);
+                Some(t.says(
+                    format!("In {}.", in_line(&views, " and ")),
+                    format!("{}에서 씁니다.", in_line(&views, ", ")),
+                ))
+            }
+            Which::Own(_) => one
+                .is_typed()
+                .then(|| t.says("While you write.", "글을 쓰는 동안 씁니다.")),
+        }
+    }
+
+    fn instead_of(&self, does: Does) -> impl Iterator<Item = &Heard> {
+        let keys = self.held.keys(does);
+        let heard = self.held.own.rows().filter_map(|(one, own)| match one {
+            One::View(heard) => Some((heard, own)),
+            One::App(_) => None,
         });
-        away.next()
-    }
-
-    /// `keys` for `does`, or those it came with, taken from whoever has them.
-    pub(crate) fn pick(&self, does: Does, keys: Option<Vec<Keystroke>>) -> Picks {
-        let given = does.given(self.on);
-        let keys = keys.filter(|keys| *keys != given);
-        let takes = keys.as_ref().unwrap_or(&given);
-        let left = self.own.iter().filter_map(|(other, own)| {
-            let is_met = |its: &Keystroke| takes.iter().any(|key| meet((does, key), (*other, its)));
-            let loses = own.is_chosen & (*other != does) & own.wanted.iter().any(is_met);
-            loses.then(|| {
-                let kept = own.wanted.iter().filter(|key| !is_met(key)).cloned();
-                (*other, Some(kept.collect()))
-            })
+        let is_said = |heard: &Heard| match heard.says.which {
+            Which::Act(act) => self.has(act),
+            Which::Own(_) => true,
+        };
+        let heard = heard.filter(move |(heard, _)| is_said(heard));
+        let instead = heard.filter(move |(_, own)| {
+            let mut own = own.keys.iter();
+            own.any(|its| keys.iter().any(|key| is_one_press((does, key), its)))
         });
-        let left = left.collect::<Picks>();
-        [(does, keys)].into_iter().chain(left).collect()
+        instead.map(|(heard, _)| heard)
     }
 
-    /// Every shortcut the person changed, as it came.
-    pub(crate) fn all_back(&self) -> Picks {
-        let chosen = self.own.iter().filter(|(_, own)| own.is_chosen);
-        chosen.map(|(does, _)| (*does, None)).collect()
+    fn said_instead(&self, heard: &Heard, cx: &App) -> Words {
+        let t = Tongue::of(cx);
+        let one = One::View(heard.clone());
+        let (name, is_typed) = (one.name(cx), one.is_typed());
+        let view = match &heard.says.which {
+            Which::Act(_) if is_typed => {
+                return t.says(
+                    format!("While you write, this is {name}."),
+                    format!("글을 쓰는 동안에는 {name} 키입니다."),
+                );
+            }
+            Which::Act(act) => t.says(
+                in_line(&self.that_have(*act), " and "),
+                in_line(&self.that_have(*act), ", "),
+            ),
+            Which::Own(_) => {
+                let program = heard.program.as_deref().unwrap_or_default();
+                Words::as_is(self.name_of(program).to_owned())
+            }
+        };
+        match is_typed {
+            true => t.says(
+                format!("While you write in {view}, this is {name}."),
+                format!("{view}에서 글을 쓰는 동안에는 {name} 키입니다."),
+            ),
+            false => t.says(
+                format!("In {view}, this is {name}."),
+                format!("{view}에서는 {name} 키입니다."),
+            ),
+        }
     }
+}
+
+fn is_writing(act: Act) -> bool {
+    match act {
+        Act::Bold | Act::Italic | Act::Code => true,
+        Act::Find => false,
+    }
+}
+
+fn is_one_press((does, key): (Does, &Keystroke), its: &Keystroke) -> bool {
+    let is_among = does.counts() & is_a_number(&its.key);
+    ((key.key == its.key) | is_among) & (key.modifiers == its.modifiers)
+}
+
+pub(crate) fn in_line(names: &[String], before_the_last: &str) -> String {
+    match names {
+        [first @ .., last] if !first.is_empty() => {
+            format!("{}{before_the_last}{last}", first.join(", "))
+        }
+        _ => names.concat(),
+    }
+}
+
+fn one_of_each_program<'a>(views: impl Iterator<Item = &'a Hears>) -> Vec<Hears> {
+    let mut each: Vec<Hears> = Vec::new();
+    for view in views {
+        let Some(at) = each.iter().position(|one| one.program == view.program) else {
+            each.push(view.clone());
+            continue;
+        };
+        let known = &mut each[at].shortcuts;
+        for shortcut in &view.shortcuts {
+            if known.iter().all(|one| one.which != shortcut.which) {
+                known.push(shortcut.clone());
+            }
+        }
+    }
+    each.sort_by_key(|view| view.name.to_lowercase());
+    each
 }
 
 /// Every shortcut that has a key, as Help lists them: the four sides of one act in one line.
@@ -817,10 +981,10 @@ pub(crate) fn keep(picks: Picks, prefs: &Entity<Slice<Prefs>>, cx: &mut App) {
     let on = Keyboard::here();
     let (launcher, own): (Picks, Picks) = picks
         .into_iter()
-        .partition(|(does, _)| *does == Does::Launcher);
-    let own = own.into_iter().map(|(does, keys)| {
-        let strokes = keys.map(|keys| keys.iter().map(|key| key.unparse(os())).collect());
-        (does.kept_as(on), strokes)
+        .partition(|(one, _)| *one == One::App(Does::Launcher));
+    let own = own.into_iter().map(|(one, keys)| {
+        let strokes = keys.map(|keys| keys.iter().map(|key| written(key, mac())).collect());
+        (one.kept_as(on), strokes)
     });
     let own = own.collect::<Vec<_>>();
     prefs.update(cx, |prefs, cx| {
@@ -832,13 +996,36 @@ pub(crate) fn keep(picks: Picks, prefs: &Entity<Slice<Prefs>>, cx: &mut App) {
     });
 }
 
+fn changed_here(prefs: &Prefs) -> impl Iterator<Item = &String> {
+    let here = format!("{}/", Keyboard::here().word());
+    let kept = prefs.shortcuts.keys();
+    kept.filter(move |name| name.starts_with(&here))
+}
+
+pub(crate) fn any_changed(held: &Held, prefs: &Prefs) -> bool {
+    held.is_chosen(Does::Launcher) | changed_here(prefs).next().is_some()
+}
+
+pub(crate) fn put_all_back(held: &Held, prefs: &Entity<Slice<Prefs>>, cx: &mut App) {
+    let changed = changed_here(prefs.read(cx).get()).cloned();
+    let as_they_came: Vec<_> = changed.map(|name| (name, None)).collect();
+    let is_the_launchers = held.is_chosen(Does::Launcher);
+    prefs.update(cx, |prefs, cx| {
+        if is_the_launchers {
+            prefs.set_launcher_shortcut(None, cx);
+        }
+        prefs.set_shortcuts(as_they_came, cx);
+    });
+}
+
 pub(crate) fn label(does: Does, cx: &App) -> Option<String> {
     cx.try_global::<Held>()?.label(does)
 }
 
-pub(crate) fn hears(does: Does, press: &Keystroke, cx: &App) -> bool {
+pub(crate) fn hears(does: Does, press: &gpui_kit::Keystroke, cx: &App) -> bool {
+    let press = ducktape_host::shortcuts::pressed(press);
     cx.try_global::<Held>()
-        .is_some_and(|held| held.hears(does, press))
+        .is_some_and(|held| held.hears(does, &press))
 }
 
 pub(crate) fn aloud(does: Does, cx: &App) -> Option<String> {
@@ -891,6 +1078,8 @@ const MOVES: [&str; 12] = [
     "menu",
 ];
 
+const ARROWS: [&str; 4] = ["left", "right", "up", "down"];
+
 const BROWSERS: [&str; 4] = ["n", "t", "w", "tab"];
 
 fn edits(key: &Keystroke, on: Keyboard) -> Option<Both<&'static str>> {
@@ -910,7 +1099,27 @@ fn edits(key: &Keystroke, on: Keyboard) -> Option<Both<&'static str>> {
     edit.map(|(_, name)| name)
 }
 
-pub(crate) fn unfit(does: Does, key: &Keystroke, on: Keyboard) -> Option<Unfit> {
+fn came_with_its_like(given: &[Keystroke], key: &Keystroke) -> bool {
+    let is_an_arrow = |key: &Keystroke| ARROWS.contains(&&*key.key);
+    given.iter().any(|own| {
+        let are_arrows = is_an_arrow(own) & is_an_arrow(key);
+        are_arrows | (own.key == key.key)
+    })
+}
+
+fn unfit_alone(one: &One, key: &Keystroke, given: &[Keystroke]) -> Option<Unfit> {
+    let is_at_rest = matches!(one, One::View(heard) if heard.says.typing == Some(false));
+    let is_a_letter = key.key.chars().count() == 1;
+    let moves = MOVES.contains(&&*key.key);
+    match is_at_rest {
+        true => (!is_a_letter & !came_with_its_like(given, key)).then_some(Unfit::Moves),
+        false if moves => Some(Unfit::Moves),
+        false => Some(Unfit::Types),
+    }
+}
+
+pub(crate) fn unfit(one: impl Into<One>, key: &Keystroke, held: &Held) -> Option<Unfit> {
+    let (one, on) = (one.into(), held.on);
     let Modifiers {
         control,
         alt,
@@ -918,11 +1127,9 @@ pub(crate) fn unfit(does: Does, key: &Keystroke, on: Keyboard) -> Option<Unfit> 
         ..
     } = key.modifiers;
     let is_held = control | alt | platform;
-    if !is_held & MOVES.contains(&&*key.key) {
-        return Some(Unfit::Moves);
-    }
     if !is_held & !is_a_function_key(&key.key) {
-        return Some(Unfit::Types);
+        let given = held.own.own(&one).map(|own| &*own.given);
+        return unfit_alone(&one, key, given.unwrap_or_default());
     }
     if let Some(edit) = edits(key, on) {
         return Some(Unfit::Edits(edit));
@@ -931,21 +1138,22 @@ pub(crate) fn unfit(does: Does, key: &Keystroke, on: Keyboard) -> Option<Unfit> 
     if on.is_a_pages() & control & !alt & is_a_browsers {
         return Some(Unfit::Browsers);
     }
-    if does.counts() & !is_a_number(&key.key) {
+    if one.counts() & !is_a_number(&key.key) {
         return Some(Unfit::NoNumber);
     }
     #[cfg(not(target_arch = "wasm32"))]
     let is_given = crate::tray::gives(&write_chord(key));
     #[cfg(target_arch = "wasm32")]
     let is_given = true;
-    ((does == Does::Launcher) & !is_given).then_some(Unfit::NotFromOutside)
+    let is_the_launcher = one == One::App(Does::Launcher);
+    (is_the_launcher & !is_given).then_some(Unfit::NotFromOutside)
 }
 
 /// The press as a shortcut keeps it: one that counts by the 1 of its numbers.
-pub(crate) fn as_kept(does: Does, press: &Keystroke) -> Keystroke {
+pub(crate) fn as_kept(one: impl Into<One>, press: &Keystroke) -> Keystroke {
     Keystroke {
         modifiers: press.modifiers,
-        key: match does.counts() & is_a_number(&press.key) {
+        key: match one.into().counts() & is_a_number(&press.key) {
             true => "1".to_owned(),
             false => press.key.clone(),
         },
@@ -1130,13 +1338,21 @@ mod tests {
     }
 
     fn key(stroke: &str) -> Keystroke {
-        Keystroke::parse_with_os(stroke, os()).unwrap()
+        read(stroke, mac()).unwrap()
+    }
+
+    fn whose(holders: Vec<Holder>) -> Vec<Does> {
+        let does = holders.into_iter().filter_map(|holder| match holder.one {
+            One::App(does) => Some(does),
+            One::View(_) => None,
+        });
+        does.collect()
     }
 
     /// `picks` as the prefs would keep them over `chosen`.
     fn after(chosen: &[(Does, &[&str])], picks: Picks) -> Held {
         let kept = |does: Does| {
-            let picked = picks.iter().find(|(own, _)| *own == does);
+            let picked = picks.iter().find(|(own, _)| *own == One::App(does));
             let stood = || {
                 let (_, strokes) = chosen.iter().find(|(own, _)| *own == does)?;
                 Some(strokes.iter().map(|stroke| key(stroke)).collect())
@@ -1180,21 +1396,22 @@ mod tests {
         let held = with(&[(Does::Search, &["ctrl-~"])]);
         assert_eq!(held.labels(Does::Search), ["Ctrl ~"]);
         assert_eq!(held.labels(Does::PreviousWindow), [""; 0]);
-        let lost = held.lost(Does::PreviousWindow);
-        assert_eq!(lost, Some((key("ctrl-~"), Does::Search)));
+        assert_eq!(whose(held.lost(Does::PreviousWindow)), [Does::Search]);
 
         let as_it_came = comes(Keyboard::Linux);
-        let left = as_it_came.left_to(Does::TextLarger, Does::Search, &key("ctrl-+"));
-        assert_eq!(left, ["Ctrl ="]);
+        let by = as_it_came.holders(Does::Search, &[key("ctrl-+")]);
+        assert_eq!(as_it_came.said(&by[0].one, &by[0].left), "Ctrl =");
+        assert_eq!(whose(by), [Does::TextLarger]);
         let held = with(&[(Does::Search, &["ctrl-+"])]);
-        assert_eq!(held.labels(Does::TextLarger), left);
-        let lost = held.lost(Does::TextLarger);
-        assert_eq!(lost, Some((key("ctrl-+"), Does::Search)));
+        assert_eq!(held.labels(Does::TextLarger), ["Ctrl ="]);
+        assert_eq!(whose(held.lost(Does::TextLarger)), [Does::Search]);
     }
 
     #[test]
     fn every_shortcut_has_a_name_of_its_own_to_be_kept_by() {
-        let mut words: Vec<String> = every().into_iter().map(Does::word).collect();
+        let acts = Act::ALL.map(|act| act.as_str().to_owned());
+        let own = every().into_iter().map(Does::word);
+        let mut words: Vec<String> = own.chain(acts).collect();
         let count = words.len();
         words.sort();
         words.dedup();
@@ -1284,23 +1501,33 @@ mod tests {
         let held = with(&[(Does::Help, &["ctrl-k"])]);
         assert_eq!(held.labels(Does::Help), ["Ctrl K"]);
         assert_eq!(held.labels(Does::Search), [""; 0]);
-        assert_eq!(
-            held.given_away(Does::Search),
-            Some((key("ctrl-k"), Does::Help))
-        );
+        let search = One::App(Does::Search);
+        let by = held.holders(&search, held.given(&search));
+        assert_eq!(whose(by), [Does::Help]);
         assert!(held.is_chosen(Does::Help) & !held.is_chosen(Does::Search));
-        assert_eq!(held.all_back(), [(Does::Help, None)]);
-        assert!(comes(Keyboard::Linux).all_back().is_empty());
     }
 
     #[test]
     fn a_number_is_any_of_them_where_a_shortcut_counts() {
         let held = comes(Keyboard::Linux);
-        let by = held.holder(Does::Search, &key("ctrl-4"));
-        assert_eq!(by, Some(Does::TabByNumber));
-        assert_eq!(held.holder(Does::TabByNumber, &key("ctrl-4")), None);
-        let held = with(&[(Does::Search, &["ctrl-4"])]);
-        assert_eq!(held.labels(Does::TabByNumber), [""; 0]);
+        let four = [key("ctrl-4")];
+        assert_eq!(
+            whose(held.holders(Does::Search, &four)),
+            [Does::TabByNumber]
+        );
+        assert_eq!(held.holders(Does::TabByNumber, &four), []);
+        let chosen: [(Does, &[&str]); 2] =
+            [(Does::Search, &["ctrl-4"]), (Does::Help, &["ctrl-5", "f9"])];
+        let held = with(&chosen);
+        let tabs = One::App(Does::TabByNumber);
+        assert_eq!(held.labels(&tabs), [""; 0]);
+        let by = held.holders(&tabs, held.given(&tabs));
+        let left = by.iter().map(|holder| held.said(&holder.one, &holder.left));
+        assert_eq!(left.collect::<Vec<_>>(), ["", "F9"]);
+        assert_eq!(whose(by), [Does::Search, Does::Help]);
+        let back = after(&chosen, held.pick(&tabs, None));
+        assert_eq!(back.labels(Does::Search), [""; 0]);
+        assert_eq!(back.labels(Does::Help), ["F9"]);
         assert_eq!(
             as_kept(Does::TabByNumber, &key("ctrl-alt-7")),
             key("ctrl-alt-1")
@@ -1313,7 +1540,9 @@ mod tests {
         let chosen: [(Does, &[&str]); 1] = [(Does::Help, &["f9", "ctrl-k"])];
         let held = with(&chosen);
         let picks = held.pick(Does::Ask, Some(vec![key("ctrl-k")]));
-        assert_eq!(held.left_to(Does::Help, Does::Ask, &key("ctrl-k")), ["F9"]);
+        let by = held.holders(Does::Ask, &[key("ctrl-k")]);
+        assert_eq!(held.said(&by[0].one, &by[0].left), "F9");
+        assert_eq!(whose(by), [Does::Help]);
         let moved = after(&chosen, picks);
         assert_eq!(moved.labels(Does::Ask), ["Ctrl K"]);
         assert_eq!(moved.labels(Does::Help), ["F9"]);
@@ -1327,8 +1556,6 @@ mod tests {
             [""; 0],
             "asked for by name, it was moved"
         );
-        let whole = after(&chosen, held.all_back());
-        assert_eq!(whole, comes(Keyboard::Linux));
     }
 
     /// Search was given Ctrl J on one computer and Help on another before the two met.
@@ -1338,8 +1565,8 @@ mod tests {
         let held = with(&chosen);
         assert_eq!(held.labels(Does::Search), ["Ctrl J"]);
         assert_eq!(held.labels(Does::Help), [""; 0]);
-        assert_eq!(held.lost(Does::Help), Some((key("ctrl-j"), Does::Search)));
-        assert_eq!(held.lost(Does::Search), None);
+        assert_eq!(whose(held.lost(Does::Help)), [Does::Search]);
+        assert_eq!(held.lost(Does::Search), []);
 
         let asked = after(&chosen, held.pick(Does::Quit, Some(vec![key("ctrl-j")])));
         assert_eq!(
@@ -1347,19 +1574,129 @@ mod tests {
             ["Ctrl J"],
             "the one asked for last"
         );
-        assert_eq!(asked.lost(Does::Help), None);
+        assert_eq!(asked.lost(Does::Help), []);
     }
 
     #[test]
     fn the_key_it_came_with_is_no_choice() {
         let held = with(&[(Does::Search, &["f9"])]);
         let picks = held.pick(Does::Search, Some(vec![key("ctrl-k")]));
-        assert_eq!(picks, [(Does::Search, None)]);
+        assert_eq!(picks, [(Does::Search.into(), None)]);
+    }
+
+    fn hears(program: &'static str, name: &str, line: &str) -> Hears {
+        let manifest = format!("{}{line}\n", "\n".repeat(22));
+        Hears {
+            program,
+            name: name.to_owned(),
+            shortcuts: view_wire::manifest::shortcuts(&manifest),
+        }
+    }
+
+    fn views() -> Vec<Hears> {
+        let writes = r#"[{"act":"bold"},{"act":"find"},{"id":"link","name":[["en","Link"],["ko","링크"]],"keys":["secondary-k"],"typing":true},{"id":"save","name":[["en","Save"]],"keys":["secondary-s"]}]"#;
+        let draws = r#"[{"act":"find"},{"id":"pen","name":[["en","Pen"]],"keys":["d"],"typing":false},{"id":"fire","name":[["en","Fire"]],"keys":["space"],"typing":false},{"id":"aim","name":[["en","Aim"]],"keys":["left"],"typing":false}]"#;
+        vec![
+            hears("us/notes", "Notes", writes),
+            hears("us/draws", "Draws", draws),
+        ]
+    }
+
+    fn listed(chosen: &[(&str, &[&str])]) -> Listed {
+        let keys = chosen.iter().map(|(word, strokes)| {
+            let strokes = strokes.iter().map(|stroke| (*stroke).to_owned());
+            ((*word).to_owned(), strokes.collect())
+        });
+        let chosen = Chosen {
+            keys: keys.collect(),
+            mac: false,
+        };
+        let views = views();
+        Listed {
+            held: comes(Keyboard::Linux).beside(&views, &chosen),
+            views,
+        }
+    }
+
+    fn of_a_view(word: &str) -> One {
+        let views = views();
+        let own = views.iter();
+        let own = own.flat_map(|view| Heard::own_of(view.program, &view.shortcuts));
+        let mut every = Heard::acts().chain(own);
+        One::View(every.find(|heard| heard.word() == word).unwrap())
+    }
+
+    #[test]
+    fn a_program_two_networks_run_is_listed_once_with_all_it_says_anywhere() {
+        let older = hears("us/notes", "Notes", r#"[{"act":"bold"}]"#);
+        let newer = views();
+        let each = one_of_each_program([&older].into_iter().chain(&newer));
+        let said = each.iter().map(|view| (&*view.name, view.shortcuts.len()));
+        assert_eq!(said.collect::<Vec<_>>(), [("Draws", 4), ("Notes", 4)]);
+    }
+
+    #[test]
+    fn a_views_key_is_never_the_apps_as_well_and_the_apps_row_says_what_it_is_there() {
+        let listed = listed(&[("us/draws/pen", &["ctrl-k"])]);
+        let search = Does::Search;
+        assert_eq!(listed.held.labels(search), ["Ctrl K"]);
+        assert_eq!(listed.held.labels(of_a_view("us/notes/link")), ["Ctrl K"]);
+        let taken = [key("ctrl-k")];
+        let by = |one: &str| listed.held.holders(of_a_view(one), &taken);
+        assert_eq!(by("us/draws/pen"), []);
+        let by: Vec<One> = by("find").into_iter().map(|holder| holder.one).collect();
+        assert_eq!(by, ["us/notes/link", "us/draws/pen"].map(of_a_view));
+        let instead: Vec<String> = listed.instead_of(search).map(Heard::word).collect();
+        assert_eq!(instead, ["us/notes/link", "us/draws/pen"]);
+        assert_eq!(listed.instead_of(Does::Help).count(), 0);
+    }
+
+    #[test]
+    fn an_act_no_view_has_is_not_listed() {
+        let listed = listed(&[]);
+        assert_eq!(listed.writes(), [of_a_view("bold")]);
+        assert_eq!(listed.finds(), [of_a_view("find")]);
+        assert_eq!(listed.that_have(Act::Find), ["Notes", "Draws"]);
+    }
+
+    #[test]
+    fn a_letter_alone_is_taken_only_by_what_is_heard_while_nobody_writes() {
+        let held = listed(&[]).held;
+        let unfit = |word: &str, stroke: &str| unfit(of_a_view(word), &key(stroke), &held);
+        for (word, stroke) in [
+            ("us/draws/pen", "x"),
+            ("us/draws/pen", "!"),
+            ("us/draws/pen", "shift-x"),
+            ("us/draws/pen", "f5"),
+            ("us/draws/pen", "ctrl-left"),
+            ("us/draws/fire", "space"),
+            ("us/draws/aim", "up"),
+            ("us/notes/link", "ctrl-j"),
+        ] {
+            assert_eq!(unfit(word, stroke), None, "{word} {stroke}");
+        }
+        for (word, stroke) in [
+            ("us/draws/pen", "space"),
+            ("us/draws/pen", "left"),
+            ("us/draws/pen", "enter"),
+            ("us/draws/pen", "backspace"),
+            ("us/draws/aim", "space"),
+        ] {
+            assert_eq!(unfit(word, stroke), Some(Unfit::Moves), "{word} {stroke}");
+        }
+        for word in ["us/notes/link", "us/notes/save", "bold"] {
+            assert_eq!(unfit(word, "x"), Some(Unfit::Types), "{word}");
+        }
+        assert!(matches!(
+            unfit("us/draws/pen", "ctrl-c"),
+            Some(Unfit::Edits(_))
+        ));
     }
 
     #[test]
     fn what_edits_moves_or_types_is_no_shortcut() {
-        let unfit = |stroke: &str| unfit(Does::Search, &key(stroke), Keyboard::Linux);
+        let held = comes(Keyboard::Linux);
+        let unfit = |stroke: &str| unfit(Does::Search, &key(stroke), &held);
         assert!(matches!(unfit("ctrl-c"), Some(Unfit::Edits(_))));
         assert!(matches!(unfit("ctrl-shift-z"), Some(Unfit::Edits(_))));
         for moves in ["left", "shift-down", "enter", "home"] {
@@ -1381,17 +1718,19 @@ mod tests {
             assert_eq!(unfit(fit), None, "{fit}");
         }
         for no_number in ["ctrl-j", "ctrl-!"] {
-            let by_number = super::unfit(Does::TabByNumber, &key(no_number), Keyboard::Linux);
+            let by_number = super::unfit(Does::TabByNumber, &key(no_number), &held);
             assert_eq!(by_number, Some(Unfit::NoNumber), "{no_number}");
         }
-        let in_a_page = super::unfit(Does::Search, &key("ctrl-n"), Keyboard::Page);
+        let page = comes(Keyboard::Page);
+        let in_a_page = super::unfit(Does::Search, &key("ctrl-n"), &page);
         assert_eq!(in_a_page, Some(Unfit::Browsers));
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn the_launchers_key_is_one_the_system_can_hold() {
-        let unfit = |stroke: &str| unfit(Does::Launcher, &key(stroke), Keyboard::here());
+        let held = comes(Keyboard::here());
+        let unfit = |stroke: &str| unfit(Does::Launcher, &key(stroke), &held);
         for given in [
             "ctrl-alt-k",
             "ctrl-shift-space",

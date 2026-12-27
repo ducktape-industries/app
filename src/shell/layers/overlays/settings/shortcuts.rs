@@ -1,43 +1,46 @@
-//! Settings › Shortcuts: every shortcut of the app by what it is about, with the keys it is heard
-//! by, and at the end the keys no shortcut can take. A press on one listens for its new keys, in
-//! this window alone, until they are pressed, Esc is, or the keys go elsewhere. Keys another
-//! shortcut has are said to be its, and move here only once the person says so. What is offered,
-//! refused and kept is the table's to say (`shortcuts`).
+//! Settings › Shortcuts: every shortcut of the app by what it is about, those of each view by whose
+//! they are, with the keys each is heard by, and at the end the keys no shortcut can take. A press
+//! on one listens for its new keys, in this window alone, until they are pressed, Esc is, or the
+//! keys go elsewhere. Keys other shortcuts have are said to be theirs, and move here only once the
+//! person says so. What is offered, refused and kept is the table's to say (`shortcuts`).
 use super::{OverlayLayer, heading, kept, labelled, parted, subheading};
 use crate::a11y::Control as _;
 use crate::backend::Layout;
+use crate::shell::entities::DialogShown;
 use crate::shell::ink::{self, Ink, mono, note, note_text, sans};
-use crate::shell::shortcuts::{self, Does, Group, Held, Keyboard, Unfit};
+use crate::shell::shortcuts::{self, Group, Held, Holder, Keyboard, Listed, One, Unfit, in_line};
 use crate::shell::spoken;
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::shortcuts::{Heard, pressed};
 use gpui_kit::*;
+use std::rc::Rc;
+use view_wire::gpui::Keystroke;
 
 const LISTENS: &str = "settings/shortcuts/listens";
 const TALL: f32 = 36.;
 
 /// Where a shortcut that listens stands: nothing pressed yet, or what was cannot be it, or is
-/// another's.
+/// others'.
 #[derive(Clone, Debug, PartialEq)]
 enum Stands {
     Listens,
     Unfit(Keystroke, Unfit),
     Taken {
-        key: Keystroke,
-        by: Does,
-        /// It is the key the shortcut came with, asked for as that.
+        keys: Vec<Keystroke>,
+        by: Vec<Holder>,
         goes_back: bool,
     },
 }
 
 pub(in crate::shell::layers::overlays) struct Listening {
-    does: Does,
+    one: One,
     stands: Stands,
     _hears: Subscription,
     _leaves: Subscription,
 }
 
-fn row_id(does: Does) -> SharedString {
-    format!("settings/shortcuts/{}", does.word()).into()
+fn row_id(one: &One) -> SharedString {
+    format!("settings/shortcuts/{}", one.word()).into()
 }
 
 fn quoted(name: Words, t: Tongue) -> Words {
@@ -46,8 +49,7 @@ fn quoted(name: Words, t: Tongue) -> Words {
 
 fn why(unfit: Unfit, press: &Keystroke, on: Keyboard, t: Tongue) -> Words {
     let key = on.says(press);
-    let is_a_macs = matches!(on, Keyboard::Mac | Keyboard::MacPage);
-    let held = match is_a_macs {
+    let held = match on.is_a_macs() {
         true => t.says("⌘, ⌥ or ⌃", "⌘, ⌥, ⌃ 중 하나와"),
         false => t.says("Ctrl or Alt", "Ctrl이나 Alt와"),
     };
@@ -87,49 +89,123 @@ fn why(unfit: Unfit, press: &Keystroke, on: Keyboard, t: Tongue) -> Words {
     }
 }
 
-/// Whose the key is, and what they are left with once it moves.
-fn taken(held: &Held, does: Does, key: &Keystroke, by: Does, t: Tongue) -> Words {
-    let said = held.on.says_for(does, key);
-    let whose = quoted(by.name().said(t), t);
-    let left = held.left_to(by, does, key).join(", ");
-    match left.is_empty() {
-        true => t.says(
-            format!("{said} is the key for {whose}. Moved here, that one is left with none."),
-            format!("{said}: 지금 {whose}에 쓰는 키입니다. 옮기면 그쪽에는 키가 없어집니다."),
+fn taken(listed: &Listed, one: &One, by: &[Holder], cx: &App) -> Words {
+    let (held, t) = (&listed.held, Tongue::of(cx));
+    let keeps_any = by.iter().any(|holder| !holder.left.is_empty());
+    let which = match keeps_any {
+        true => "a key",
+        false => "the key",
+    };
+    let has = uses(listed, one, by, cx).into_iter().map(|(key, names)| {
+        t.says(
+            format!("{key} is {which} for {}.", in_line(&names, " and ")),
+            format!("{key}: 지금 {}에 쓰는 키입니다.", in_line(&names, ", ")),
+        )
+    });
+    let left = match (by, keeps_any) {
+        ([_], false) => t.says(
+            "Moved here, that one is left with none.",
+            "옮기면 그쪽에는 키가 없어집니다.",
         ),
-        false => t.says(
-            format!("{said} is a key for {whose}. Moved here, that one keeps {left}."),
-            format!("{said}: 지금 {whose}에 쓰는 키입니다. 옮겨도 그쪽에는 {left}이(가) 남습니다."),
+        (_, false) => t.says(
+            "Moved here, they are left with none.",
+            "옮기면 모두 키가 없어집니다.",
         ),
+        ([only], true) => {
+            let left = held.said(&only.one, &only.left);
+            t.says(
+                format!("Moved here, that one keeps {left}."),
+                format!("옮겨도 그쪽에는 {left}이(가) 남습니다."),
+            )
+        }
+        (_, true) => {
+            let each = by.iter().map(|holder| {
+                let whose = whose(listed, one, &holder.one, cx);
+                let left = held.said(&holder.one, &holder.left);
+                let left = match left.is_empty() {
+                    true => t.says(
+                        format!("{whose} is left with none"),
+                        format!("{whose} 없음"),
+                    ),
+                    false => t.says(format!("{whose} keeps {left}"), format!("{whose} {left}")),
+                };
+                left.to_string()
+            });
+            let each: Vec<String> = each.collect();
+            t.says(
+                format!("Moved here, {}.", in_line(&each, " and ")),
+                format!("옮긴 뒤에 남는 키: {}.", in_line(&each, ", ")),
+            )
+        }
+    };
+    Words::joined(has.chain([left]), " ")
+}
+
+fn uses(listed: &Listed, one: &One, by: &[Holder], cx: &App) -> Vec<(String, Vec<String>)> {
+    let mut uses: Vec<(String, Vec<String>)> = Vec::new();
+    for holder in by {
+        let whose = whose(listed, one, &holder.one, cx).to_string();
+        for key in &holder.has {
+            let key = listed.held.on.says_for(&holder.one, key);
+            match uses.iter_mut().find(|(its, _)| *its == key) {
+                Some((_, names)) => names.push(whose.clone()),
+                None => uses.push((key, vec![whose.clone()])),
+            }
+        }
+    }
+    uses
+}
+
+fn whose(listed: &Listed, one: &One, by: &One, cx: &App) -> Words {
+    let t = Tongue::of(cx);
+    let program = |one: &One| match one {
+        One::App(_) => None,
+        One::View(heard) => heard.program.clone(),
+    };
+    let name = quoted(by.name(cx), t);
+    match program(by).filter(|its| program(one).as_ref() != Some(its)) {
+        Some(program) => {
+            let view = listed.name_of(&program);
+            t.says(format!("{name} in {view}"), format!("{view}의 {name}"))
+        }
+        None => name,
     }
 }
 
 impl OverlayLayer {
+    fn listed(&self, cx: &App) -> Option<Rc<Listed>> {
+        match self.states(cx)?.shown {
+            DialogShown::Shortcuts(listed) => listed,
+            _ => None,
+        }
+    }
+
     pub(super) fn shortcuts_page(&mut self, ink: &Ink, cx: &mut Context<Self>) -> Vec<Div> {
-        let Some(held) = cx.try_global::<Held>().cloned() else {
+        let Some(listed) = self.listed(cx) else {
             return Vec::new();
         };
+        let held = &listed.held;
         let t = Tongue::of(cx);
         let layout = self.prefs.read(cx).get().layout_or_default();
         let headless = layout == Layout::Headless;
-        let mut page = self.shortcuts_head(&held, ink, t, cx);
+        let mut page = self.shortcuts_head(held, ink, t, cx);
         for group in Group::EVERY {
             page.push(subheading(group.name().said(t), ink).pt(px(24.)));
             let own = group.holds().into_iter();
             let own = own.filter(|does| does.is_for(headless) & held.is_there(*does));
-            for does in own {
-                let listens = self.listening.as_ref().filter(|it| it.does == does);
-                let stands = listens.map(|it| it.stands.clone());
-                page.push(match stands {
-                    Some(stands) => self.listening_row(does, stands, &held, ink, t, cx),
-                    None => self.shortcut_row(does, &held, ink, t, cx),
-                });
+            let finds = match group {
+                Group::Search => listed.finds(),
+                _ => Vec::new(),
+            };
+            for one in own.map(One::App).chain(finds) {
+                page.push(self.row(&one, &listed, ink, cx));
             }
             #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
             if headless & (group == Group::Search) {
                 page.push(super::key_binder(ink, t));
             }
         }
+        page.extend(self.views_groups(&listed, ink, cx));
         page.push(subheading(t.says("Always these", "바꿀 수 없는 키"), ink).pt(px(24.)));
         page.push(note(
             "settings/shortcuts/always",
@@ -152,6 +228,45 @@ impl OverlayLayer {
                 )
         }));
         page
+    }
+
+    fn views_groups(&mut self, listed: &Rc<Listed>, ink: &Ink, cx: &mut Context<Self>) -> Vec<Div> {
+        let t = Tongue::of(cx);
+        let mut groups = Vec::new();
+        let writing = listed.writes();
+        if !writing.is_empty() {
+            groups.push(subheading(t.says("Writing", "글쓰기"), ink).pt(px(24.)));
+            groups.push(note(
+                "settings/shortcuts/writing",
+                t.says(
+                    "Heard while you write, in messages and pages.",
+                    "메시지나 페이지에 글을 쓰는 동안 씁니다.",
+                ),
+                ink.muted,
+            ));
+            groups.extend(writing.iter().map(|one| self.row(one, listed, ink, cx)));
+        }
+        for view in &listed.views {
+            let own = Heard::own_of(view.program, &view.shortcuts).map(One::View);
+            let own: Vec<One> = own.collect();
+            if own.is_empty() {
+                continue;
+            }
+            let name = Words::as_is(view.name.clone());
+            let of = SharedString::from(format!("settings/shortcuts/of/{}", view.program));
+            let named = div().id(of).child(subheading(name, ink).pt(px(24.)));
+            groups.push(div().child(named));
+            groups.extend(own.iter().map(|one| self.row(one, listed, ink, cx)));
+        }
+        groups
+    }
+
+    fn row(&mut self, one: &One, listed: &Listed, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let listens = self.listening.as_ref().filter(|it| it.one == *one);
+        match listens.map(|it| it.stands.clone()) {
+            Some(stands) => self.listening_row(one, stands, listed, ink, cx),
+            None => self.shortcut_row(one, listed, ink, cx),
+        }
     }
 
     fn shortcuts_head(
@@ -179,12 +294,11 @@ impl OverlayLayer {
                 "단축키를 누른 다음 원하는 키를 누르세요. 바꾼 키는 Mac을 뺀 내 모든 브라우저에 적용됩니다.",
             ),
         };
-        let back = held.all_back();
         let mut head = vec![
             heading(t.says("Shortcuts", "단축키"), ink),
             note("settings/shortcuts/about", what, ink.muted),
         ];
-        if back.is_empty() {
+        if !shortcuts::any_changed(held, self.prefs.read(cx).get()) {
             return head;
         }
         let layer = cx.entity().downgrade();
@@ -208,11 +322,11 @@ impl OverlayLayer {
                 ink,
             )),
             true => {
-                let layer = cx.entity().downgrade();
+                let (layer, held) = (cx.entity().downgrade(), held.clone());
                 let puts_back = move |cx: &mut App| {
                     let _ = layer.update(cx, |layer, cx| {
                         layer.asks_all_back = false;
-                        shortcuts::keep(back.clone(), &layer.prefs, cx);
+                        shortcuts::put_all_back(&held, &layer.prefs, cx);
                         let said = Tongue::of(cx)
                             .says("Every shortcut is reset", "모두 처음대로 돌렸습니다");
                         spoken::say(said, cx);
@@ -250,24 +364,25 @@ impl OverlayLayer {
 
     fn shortcut_row(
         &mut self,
-        does: Does,
-        held: &Held,
+        one: &One,
+        listed: &Listed,
         ink: &Ink,
-        t: Tongue,
         cx: &mut Context<Self>,
     ) -> Div {
-        let id = row_id(does);
+        let (held, t) = (&listed.held, Tongue::of(cx));
+        let id = row_id(one);
         let keys = self.stop(&id, cx);
-        let name = does.name().said(t);
-        let labels = held.labels(does);
-        let aloud = match held.aloud(does) {
+        let name = one.name(cx);
+        let labels = held.labels(one);
+        let aloud = match held.aloud(one) {
             aloud if aloud.is_empty() => t.says("no key", "키 없음"),
             aloud => Words::as_is(aloud.join(", ")),
         };
-        let about = does.about(held.on).map(|about| about.said(t));
+        let about = listed.about(one, cx);
         let change = t.says("Press to change it", "누르면 바꿉니다");
         let told = about.clone().into_iter().chain([change]);
         let hover = ink.surface;
+        let listens = one.clone();
         let press = div()
             .id(id.clone())
             .absolute()
@@ -278,28 +393,36 @@ impl OverlayLayer {
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.listen(does, Stands::Listens, window, cx)
+                this.listen(&listens, Stands::Listens, window, cx)
             }));
         let words = crate::a11y::said_otherwise(div())
             .flex()
             .flex_col()
             .child(sans(400, 14.).child(name.clone()))
             .children(about.map(|about| sans(400, 12.).text_color(ink.muted).child(about)));
-        let was = match (held.is_chosen(does), held.lost(does)) {
-            (true, None) => held
-                .given_label(does)
+        let lost = held.lost(one);
+        let was = match (held.is_chosen(one), lost.is_empty()) {
+            (true, true) => held
+                .given_label(one)
                 .map(|given| t.says(format!("{given} at first"), format!("처음에는 {given}"))),
-            (_, Some((key, by))) => {
-                let (key, by) = (held.on.says_for(does, &key), quoted(by.name().said(t), t));
-                Some(t.says(format!("{key} is now {by}"), format!("{key}: 지금은 {by}")))
+            (_, false) => {
+                let now = uses(listed, one, &lost, cx)
+                    .into_iter()
+                    .map(|(key, names)| {
+                        t.says(
+                            format!("{key} is now {}", in_line(&names, " and ")),
+                            format!("{key}: 지금은 {}", in_line(&names, ", ")),
+                        )
+                    });
+                Some(Words::joined(now, ", "))
             }
-            (false, None) => None,
+            (false, true) => None,
         };
-        let changed = held.is_chosen(does) | was.is_some();
+        let changed = held.is_chosen(one) | was.is_some();
         let back = changed.then(|| {
-            let layer = cx.entity().downgrade();
+            let (layer, one) = (cx.entity().downgrade(), one.clone());
             let goes_back = move |window: &mut Window, cx: &mut App| {
-                let _ = layer.update(cx, |layer, cx| layer.goes_back(does, window, cx));
+                let _ = layer.update(cx, |layer, cx| layer.goes_back(&one, window, cx));
             };
             ink::link_in_window(
                 SharedString::from(format!("{id}/back")),
@@ -310,7 +433,7 @@ impl OverlayLayer {
             )
         });
         let caps = labels.into_iter().map(|label| cap(label, ink));
-        let none = held.labels(does).is_empty().then(|| {
+        let none = held.labels(one).is_empty().then(|| {
             crate::a11y::said_otherwise(sans(400, 13.))
                 .text_color(ink.muted)
                 .child(t.says("None", "없음"))
@@ -339,17 +462,17 @@ impl OverlayLayer {
 
     fn listening_row(
         &mut self,
-        does: Does,
+        one: &One,
         stands: Stands,
-        held: &Held,
+        listed: &Listed,
         ink: &Ink,
-        t: Tongue,
         cx: &mut Context<Self>,
     ) -> Div {
-        let name = does.name().said(t);
+        let (held, t) = (&listed.held, Tongue::of(cx));
+        let name = one.name(cx);
         let (pressed, said, is_refused) = match &stands {
             Stands::Listens => {
-                let said = match does.counts() {
+                let said = match one.counts() {
                     true => t.says(
                         format!("Press keys like {}. Esc stops.", held.on.a_number()),
                         format!(
@@ -368,9 +491,9 @@ impl OverlayLayer {
                 let said = why(*unfit, key, held.on, t);
                 (Some(held.on.says(key)), said, true)
             }
-            Stands::Taken { key, by, .. } => {
-                let said = taken(held, does, key, *by, t);
-                (Some(held.on.says_for(does, key)), said, true)
+            Stands::Taken { keys, by, .. } => {
+                let said = taken(listed, one, by, cx);
+                (Some(held.said(one, keys)), said, true)
             }
         };
         let waits = pressed.is_none();
@@ -417,7 +540,7 @@ impl OverlayLayer {
                 let _ = layer.update(cx, |layer, cx| act(layer, window, cx));
             }
         };
-        let has_keys = !held.labels(does).is_empty();
+        let has_keys = !held.labels(one).is_empty();
         let does_first = match stands {
             Stands::Taken { .. } => Some(ink::button_in_window(
                 "settings/shortcuts/move",
@@ -480,7 +603,7 @@ impl OverlayLayer {
         div().border_b_1().border_color(ink.line).child(row)
     }
 
-    fn listen(&mut self, does: Does, stands: Stands, window: &mut Window, cx: &mut Context<Self>) {
+    fn listen(&mut self, one: &One, stands: Stands, window: &mut Window, cx: &mut Context<Self>) {
         let (layer, here) = (cx.entity().downgrade(), window.window_handle());
         let hears = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() == here {
@@ -492,7 +615,7 @@ impl OverlayLayer {
             cx.notify();
         });
         self.listening = Some(Listening {
-            does,
+            one: one.clone(),
             stands,
             _hears: hears,
             _leaves: leaves,
@@ -503,15 +626,21 @@ impl OverlayLayer {
 
     fn stops_listening(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(listened) = self.listening.take() {
-            self.stop(&row_id(listened.does), cx).focus(window, cx);
+            self.stop(&row_id(&listened.one), cx).focus(window, cx);
         }
         cx.notify();
     }
 
     /// Every press while a shortcut listens, before anything else hears it. Tab walks to what the
     /// row offers, whose own keys are its own.
-    fn pressed(&mut self, press: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+    fn pressed(
+        &mut self,
+        press: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at_the_keys = self.stop(LISTENS, cx).is_focused(window);
+        let listed = self.listed(cx);
         let Some(listening) = self.listening.as_mut() else {
             return;
         };
@@ -530,68 +659,76 @@ impl OverlayLayer {
         if press.is_modifier_key() {
             return;
         }
-        let does = listening.does;
-        let key = shortcuts::as_kept(does, press);
-        let held = cx.global::<Held>();
-        let unfit = shortcuts::unfit(does, &key, held.on);
-        let holder = held.holder(does, &key);
-        listening.stands = match (unfit, holder) {
-            (Some(unfit), _) => Stands::Unfit(key, unfit),
-            (None, Some(by)) => Stands::Taken {
-                key,
+        let Some(listed) = listed else {
+            return;
+        };
+        let one = &listening.one;
+        let key = shortcuts::as_kept(one, &pressed(press));
+        let unfit = shortcuts::unfit(one, &key, &listed.held);
+        let by = listed.held.holders(one, std::slice::from_ref(&key));
+        listening.stands = match unfit {
+            Some(unfit) => Stands::Unfit(key, unfit),
+            None if by.is_empty() => return self.picks(Some(vec![key]), window, cx),
+            None => Stands::Taken {
+                keys: vec![key],
                 by,
                 goes_back: false,
             },
-            (None, None) => return self.picks(Some(vec![key]), window, cx),
         };
         cx.notify();
     }
 
     fn takes_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stands = self.listening.as_ref().map(|it| it.stands.clone());
-        if let Some(Stands::Taken { key, goes_back, .. }) = stands {
-            self.picks((!goes_back).then(|| vec![key]), window, cx);
+        if let Some(Stands::Taken {
+            keys, goes_back, ..
+        }) = stands
+        {
+            self.picks((!goes_back).then_some(keys), window, cx);
         }
     }
 
     /// `keys` for the shortcut that listens, or those it came with.
     fn picks(&mut self, keys: Option<Vec<Keystroke>>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(does) = self.listening.as_ref().map(|it| it.does) {
-            self.keeps(does, keys, cx);
+        if let Some(one) = self.listening.as_ref().map(|it| it.one.clone()) {
+            self.keeps(&one, keys, cx);
         }
         self.stops_listening(window, cx);
     }
 
-    fn goes_back(&mut self, does: Does, window: &mut Window, cx: &mut Context<Self>) {
-        match cx.global::<Held>().given_away(does) {
-            Some((key, by)) => {
-                let stands = Stands::Taken {
-                    key,
-                    by,
-                    goes_back: true,
-                };
-                self.listen(does, stands, window, cx)
-            }
-            None => {
-                self.keeps(does, None, cx);
-                self.stop(&row_id(does), cx).focus(window, cx);
-            }
+    fn goes_back(&mut self, one: &One, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(listed) = self.listed(cx) else {
+            return;
+        };
+        let keys = listed.held.given(one).to_vec();
+        let by = listed.held.holders(one, &keys);
+        if by.is_empty() {
+            self.keeps(one, None, cx);
+            return self.stop(&row_id(one), cx).focus(window, cx);
         }
+        let stands = Stands::Taken {
+            keys,
+            by,
+            goes_back: true,
+        };
+        self.listen(one, stands, window, cx)
     }
 
-    fn keeps(&mut self, does: Does, keys: Option<Vec<Keystroke>>, cx: &mut Context<Self>) {
-        let held = cx.global::<Held>();
-        let t = Tongue::of(cx);
-        let name = does.name().said(t);
+    fn keeps(&mut self, one: &One, keys: Option<Vec<Keystroke>>, cx: &mut Context<Self>) {
+        let Some(listed) = self.listed(cx) else {
+            return;
+        };
+        let (held, t) = (&listed.held, Tongue::of(cx));
+        let name = one.name(cx);
         let now = match &keys {
-            Some(keys) => keys.first().map(|key| held.on.aloud(does, key)),
-            None => held.given_label(does),
+            Some(keys) => keys.first().map(|key| held.on.aloud(one, key)),
+            None => held.given_label(one),
         };
         let said = match now {
             Some(now) => Words::joined([name, Words::as_is(now)], ", "),
             None => t.says(format!("{name}, no key"), format!("{name}, 키 없음")),
         };
-        let picks = held.pick(does, keys);
+        let picks = held.pick(one, keys);
         shortcuts::keep(picks, &self.prefs, cx);
         spoken::say(said, cx);
         cx.notify();
@@ -624,9 +761,11 @@ mod tests {
     use crate::shell::entities::{Entities, Prefs, SettingsPage};
     use crate::shell::layers::tests::{drawn, frame, named, natives, press};
     use crate::shell::panes_tests;
-    use crate::shell::shortcuts::{Does, Held};
+    use crate::shell::shortcuts::{self, Does, Held};
     use ducktape_host::locale::Tongue;
+    use ducktape_host::shortcuts::Chosen;
     use gpui_kit::{TestAppContext, VisualTestContext};
+    use view_wire::shortcuts::{Act, Declared, Which};
 
     fn page(app: &Entities, native: &mut VisualTestContext) -> VisualTestContext {
         settings_window(app, SettingsPage::Shortcuts, native).1
@@ -654,7 +793,7 @@ mod tests {
     }
 
     /// The key as `secondary-n` is told here.
-    fn told(key: &str) -> String {
+    fn told_as(key: &str) -> String {
         match crate::shell::keys::mac() {
             true => format!("Command {key}"),
             false => format!("Ctrl {key}"),
@@ -670,7 +809,8 @@ mod tests {
         let before = count(&mut desk);
         let mut native = page(&app, &mut desk);
         let as_it_came = row(Does::NewWindow, &mut native);
-        assert_eq!(as_it_came, format!("New tab, {}, {}", told("T"), told("N")));
+        let both = [told_as("T"), told_as("N")].join(", ");
+        assert_eq!(as_it_came, format!("New tab, {both}"));
         press(&as_it_came, &mut native);
         assert!(named(&drawn(&mut native), "New keys for New tab"));
         presses("f9", &mut native);
@@ -708,7 +848,7 @@ mod tests {
         presses("secondary-w", &mut native);
         press("Move it here", &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, &format!("New tab, {}", told("W"))));
+        assert!(named(&shown, &format!("New tab, {}", told_as("W"))));
         assert!(named(&shown, "Close the tab, no key"));
 
         press("Reset Close the tab", &mut native);
@@ -734,12 +874,12 @@ mod tests {
         let mut native = page(&app, &mut desk);
         native.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(2400.)));
         let own = [Does::Search, Does::PreviousWindow].map(|does| row(does, &mut native));
-        assert_eq!(own[1], format!("Previous window, {}", told("~")));
+        assert_eq!(own[1], format!("Previous window, {}", told_as("~")));
         press(&own[0], &mut native);
         presses("secondary-~", &mut native);
         press("Move it here", &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, &format!("Search, {}", told("~"))));
+        assert!(named(&shown, &format!("Search, {}", told_as("~"))));
         assert!(named(&shown, "Previous window, no key"));
 
         press("Reset Previous window", &mut native);
@@ -747,6 +887,83 @@ mod tests {
         let shown = drawn(&mut native);
         assert!(named(&shown, &own[1]));
         assert!(named(&shown, "Search, no key"));
+    }
+
+    fn beside_two_views(app: &Entities, desk: &mut VisualTestContext) -> VisualTestContext {
+        const VIEWS: [(&str, &str); 2] = [
+            ("ducktape-industries/draws", "Draws"),
+            ("ducktape-industries/notes", "Notes"),
+        ];
+        let own = |id: &str, name: &str, key: &str, typing: bool| Declared {
+            which: Which::Own(id.to_owned()),
+            names: vec![("en".to_owned(), name.to_owned())],
+            part: None,
+            keys: vec![key.to_owned()],
+            mac: None,
+            typing: Some(typing),
+        };
+        for (program, name) in VIEWS {
+            let shortcuts = vec![
+                Declared::of_act(Act::Bold),
+                own("pen", "Pen", "d", false),
+                own("link", "Link", "secondary-k", true),
+            ];
+            crate::runtime::seat_hearing_for_test(&app.net.network, program, name, shortcuts);
+        }
+        let roster = crate::runtime::Roster::listing(&VIEWS.map(|(program, _)| program));
+        (app.rail).update(desk, |rail, cx| rail.read_off(roster, cx));
+        let native = page(app, desk);
+        native.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(4000.)));
+        native
+    }
+
+    #[gpui_kit::test]
+    fn a_views_shortcut_is_changed_as_the_apps_are_and_the_view_is_told(cx: &mut TestAppContext) {
+        let (app, _, _, mut desk) = panes_tests::console(cx);
+        let mut native = beside_two_views(&app, &mut desk);
+        let told = |native: &mut VisualTestContext| {
+            let keys = native.update(|_, cx| cx.global::<Chosen>().keys.clone());
+            keys.into_iter().collect::<Vec<_>>()
+        };
+        let bold = format!("Bold, {}", told_as("B"));
+        assert!(named(&drawn(&mut native), &bold));
+        press("Pen, D", &mut native);
+        presses("x", &mut native);
+        assert!(named(&drawn(&mut native), "Pen, X"));
+        let pen = "ducktape-industries/draws/pen".to_owned();
+        assert_eq!(told(&mut native), [(pen, vec!["x".to_owned()])]);
+
+        press(&bold, &mut native);
+        presses("x", &mut native);
+        assert!(named(&drawn(&mut native), "New keys for Bold"), "it types");
+        press("Cancel", &mut native);
+
+        press("Reset all", &mut native);
+        press("Reset all", &mut native);
+        assert!(named(&drawn(&mut native), "Pen, D"));
+        assert_eq!(told(&mut native), []);
+    }
+
+    #[gpui_kit::test]
+    fn a_key_two_views_have_names_them_both_before_it_moves(cx: &mut TestAppContext) {
+        let (app, _, _, mut desk) = panes_tests::console(cx);
+        let mut native = beside_two_views(&app, &mut desk);
+        let key = native.update(|_, cx| shortcuts::label(Does::Search, cx));
+        let key = key.expect("the key Search came with, as Link did");
+        press(&format!("Bold, {}", told_as("B")), &mut native);
+        presses("secondary-k", &mut native);
+        let whose = "“Link” in Draws and “Link” in Notes";
+        let said = format!("{key} is the key for {whose}. Moved here, they are left with none.");
+        let shown = drawn(&mut native);
+        assert!(named(&shown, &said), "no {said:?} in {shown:?}");
+
+        press("Move it here", &mut native);
+        let shown = drawn(&mut native);
+        assert!(named(&shown, &format!("Bold, {}", told_as("K"))));
+        let left = shown
+            .iter()
+            .filter(|(role, name, _)| (role == "Button") & (name == "Link, no key"));
+        assert_eq!(left.count(), 2);
     }
 
     /// In the narrowest place a window has, with the longest words a row can say.

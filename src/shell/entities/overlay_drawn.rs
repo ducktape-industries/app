@@ -10,6 +10,7 @@ use super::{
 use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use crate::shell::layouts::DrawnLayout;
+use crate::shell::shortcuts::Listed;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
@@ -44,6 +45,8 @@ pub(crate) enum DialogShown {
     Notifications(Vec<(RailRow, u32, Option<Permission>)>),
     /// The views Spotlight can be laid out by.
     SpotlightViews(Vec<Choice>),
+    /// Every shortcut, the app's and the views'.
+    Shortcuts(Option<Rc<Listed>>),
     Networks(Box<NetworksShown>),
     #[cfg(not(target_arch = "wasm32"))]
     Updates(Box<crate::update::Updates>),
@@ -195,6 +198,9 @@ impl OverlaySources {
             }
             Overlay::Settings(SettingsPage::Spotlight) => {
                 DialogShown::SpotlightViews(reads.read(&self.spotlight_view).choices(reads))
+            }
+            Overlay::Settings(SettingsPage::Shortcuts) => {
+                DialogShown::Shortcuts(Listed::read(&self.held_nets, reads).map(Rc::new))
             }
             Overlay::Settings(SettingsPage::Networks) => {
                 let session = reads.read(&self.session).get();

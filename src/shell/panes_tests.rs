@@ -669,7 +669,7 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
 fn comes_with(does: crate::shell::shortcuts::Does) -> String {
     let held = crate::shell::shortcuts::Held::of(&super::entities::Prefs::load(), false);
     let key = held.keys(does).first().expect("a key");
-    key.unparse(crate::shell::keys::os())
+    ducktape_host::shortcuts::written(key, crate::shell::keys::mac())
 }
 
 /// From the text field an empty window opens on, as on any other window.

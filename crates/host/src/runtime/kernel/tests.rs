@@ -1606,6 +1606,43 @@ fn the_readers_languages_cross_once_and_again_when_they_move() {
     );
 }
 
+#[test]
+fn a_view_hears_the_keys_of_what_it_says_once_and_again_as_the_person_changes_them() {
+    use crate::shortcuts::Chosen;
+    use view_wire::shortcuts::{Act, Declared, Keyed, Which};
+    let mut view = view();
+    view.listing.shortcuts = vec![Declared::of_act(Act::Bold)];
+    view.pending.clear();
+    view.keys_sent = None;
+    let command = crate::contract::os().facts().mac_modifiers;
+    let told = |keys: &[&str], mac: bool| wire::Event::Keys {
+        command,
+        shortcuts: vec![Keyed {
+            which: Which::Act(Act::Bold),
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        }],
+        mac,
+    };
+    let as_it_comes = match command {
+        true => "cmd-b",
+        false => "ctrl-b",
+    };
+    view.sync_keys();
+    view.sync_keys();
+    assert_eq!(view.pending, [told(&[as_it_comes], false)]);
+    let chosen = Chosen {
+        keys: [("bold".to_owned(), vec!["f9".to_owned()])].into(),
+        mac: true,
+    };
+    view.sync_shortcuts(&chosen);
+    view.sync_keys();
+    assert_eq!(view.pending, [told(&["f9"], true)]);
+    view.pending.clear();
+    view.sync_shortcuts(&chosen);
+    view.sync_keys();
+    assert_eq!(view.pending, []);
+}
+
 /// The kinds this host routes, read from its own `("<cap>", "<op>")` match
 /// arms under `src/runtime`, are exactly `methods::ALL`:
 /// `a_method_is_reached_only_through_its_declared_capability` is the one

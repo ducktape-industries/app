@@ -109,7 +109,8 @@ impl ViewTree {
     ) -> AnyElement {
         let hears = node.interactivity().and_then(|it| it.on_focus_within);
         let hears = hears.filter(|_| node.identity().is_some());
-        let way = hears.map(|handler| self.hearer(handler, window, cx));
+        let told = hears.map(|handler| self.hearer(handler, window, cx));
+        let way = self.takes_keys_on_the_way(node, told, cx);
         let is_passed = self.is_passed_by_tab(node);
         match (&way, is_passed) {
             (None, false) => element,
