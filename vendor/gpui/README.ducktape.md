@@ -2,7 +2,7 @@
 
 The GPUI core is outside the app's workspace: as a member, every optional feature it has would
 resolve, and its hot reload's and stacker's crates would enter `Cargo.lock`. It is a workspace of its
-own, with a lock of its own, and `.forge/workflows/vendored.toml` runs its own tests on each head of a
+own, with a lock of its own, and `.forge/workflows/lint.toml` runs its own tests on each head of a
 change that touches it. The tests named below are the host's and the shell's, but where a line says
 otherwise.
 

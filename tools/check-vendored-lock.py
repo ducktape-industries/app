@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Holds vendor/gpui/Cargo.lock to the versions the root Cargo.lock ships. gpui is a workspace of its own so that
-# its own tests run (.forge/workflows/vendored.toml), and a workspace has a lock of its own. The root lock owns
+# its own tests run (.forge/workflows/lint.toml), and a workspace has a lock of its own. The root lock owns
 # the versions: a crate cargo would build once for both (the same major version, or the same minor below 1.0) is
 # held at one version from one source, or gpui is tested on what we don't ship. A crate its tests alone use is in
 # its lock alone.

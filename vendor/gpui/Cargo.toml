@@ -743,7 +743,7 @@ priority = -1
 level = "allow"
 priority = 0
 
-# A workspace of its own, so that its tests run (.forge/workflows/vendored.toml) and the crates of the features the
+# A workspace of its own, so that its tests run (.forge/workflows/lint.toml) and the crates of the features the
 # app leaves off stay in this lock.
 [workspace]
 

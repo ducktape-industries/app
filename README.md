@@ -548,7 +548,7 @@ Two files of the folder are ours. `UPSTREAM.toml` pins what the copy was made fr
 
 Every change's lint runs it with `--stated`: only the copies the change touches are compared, and their README has to change with their code. The stable dispatch runs it whole beside the builds and saves `upstream.txt`; read that when cutting the release, since it doesn't hold the release back. To take a newer version, merge its archive with the pinned one and ours three ways, move the pin, and rewrite the entries of what upstream has now. That a change lies cleanly says nothing of whether it still compiles or is still right.
 
-`vendor/gpui` is a workspace of its own, so that its own tests run (`.forge/workflows/vendored.toml`), with a `Cargo.lock` of its own. The root lock owns the versions: every change's lint refuses a crate that the two hold at different ones (`tools/check-vendored-lock.py`, which says how to write gpui's again).
+`vendor/gpui` is a workspace of its own, so that its own tests run (`.forge/workflows/lint.toml`), with a `Cargo.lock` of its own. The root lock owns the versions: every change's lint refuses a crate that the two hold at different ones (`tools/check-vendored-lock.py`, which says how to write gpui's again).
 
 ## Building
 
@@ -583,7 +583,7 @@ the wasm crates), what the release-notes and upstream-check scripts say of thems
 every library, binary and `tests/` folder, `cargo test --locked --workspace --tests`, so a test file runs
 from the day it is written (a manifest's `test = false` leaves out one that needs what no job has, by hand
 then with `--test <name>`). A test of state the whole process shares starts itself again in a process of its own
-(`crate::alone`). `vendored.toml` runs gpui's own tests on the heads of a change that touches it.
+(`crate::alone`). `lint.toml`'s `gates` runs gpui's own tests for a change that touches it.
 A unit test the pods sandbox cannot run (it allows no UDP and no unix
 socket) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the

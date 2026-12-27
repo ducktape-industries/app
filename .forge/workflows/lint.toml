@@ -10,7 +10,9 @@ change = ["opened", "updated"]
 # (tools/check-vendored-lock.py), that each fork under vendor/ the change touches states what it changes
 # (tools/upstream-check --stated, README Keeping a fork) after its own test, the release jobs and the
 # signer's tools over stubs (ops/signer/signer-tools-test.py), a stable release's notes
-# (ops/release-notes-test.py), then format and lint. forge runs them on each change opened or given a new
+# (ops/release-notes-test.py), then format and lint, and last gpui's own tests where the change touches gpui or its
+# macros: gpui is a workspace of its own (vendor/gpui/Cargo.toml), so `cargo test --workspace` in gates.toml doesn't
+# reach them. They are one job, since each job waits for a place and most of these take seconds. forge runs them on each change opened or given a new
 # head, so its author sees a red before asking to merge, and again in main's merge line on the change's
 # squash, a required status. A newer head ends the older head's run. The job runs cargo as the rust
 # toolchain's `target-used cargo` and ends with `target-used sweep`, so its cache line keeps only the
@@ -38,6 +40,14 @@ if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node
     "python3 ops/release-notes-test.py",
     "cargo fmt --all --check",
     "target-used cargo clippy --locked --workspace --all-targets -- -D warnings",
+    """
+git config --global --add safe.directory '*'
+if git diff --quiet origin/main...HEAD -- vendor/gpui vendor/gpui-macros .forge/workflows/lint.toml; then
+    echo 'gpui is not touched'
+else
+    target-used cargo test --manifest-path vendor/gpui/Cargo.toml --locked --tests --features test-support --no-fail-fast
+fi
+""",
     "target-used sweep",
 ]
 

@@ -14,7 +14,7 @@ name = "gates"
 # A test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the
 # pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that reason, and
 # integration.toml runs those on dispatch. `--workspace` covers the forks under vendor/ as well: the root
-# Cargo.toml's members line names those left out and why, and vendored.toml runs gpui's own tests. ducktape-web's cef lib is linted under
+# Cargo.toml's members line names those left out and why, and lint.toml runs gpui's own tests. ducktape-web's cef lib is linted under
 # ducktape-host's web feature, which turns on the same features of it, and its unit tests run beside that.
 # ducktape-host's tests are linted with its default features too, without the AX door, as integration.toml builds
 # them: every other step that builds those tests turns the door on. Every
