@@ -155,8 +155,8 @@ impl Mounted {
 
     /// The network's programs could not be listed, so nothing says which code to load here.
     pub(super) fn list_unread(&mut self, failure: &Failure) {
-        let waits_for_the_list = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
-        if waits_for_the_list {
+        let shows_no_view = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
+        if shows_no_view {
             self.slot = Slot::Failed(failure.clone());
             self.wake.send_replace(());
         }
@@ -167,6 +167,15 @@ impl Mounted {
         if matches!(self.slot, Slot::Failed(..)) {
             self.slot = Slot::Loading;
         }
+    }
+
+    fn wait_for_the_list(&mut self) {
+        self.slot = Slot::Loading;
+        self.retry = Some(Retry { code: None });
+    }
+
+    pub(super) fn is_waiting_for_the_list(&self) -> bool {
+        self.slot.loading() && self.retry.is_some()
     }
 
     pub(super) fn load_failed(
@@ -1449,7 +1458,13 @@ fn install(
     let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(unloaded) => {
-            locked.load_failed(program, asked_for, unloaded);
+            let is_not_held = matches!(unloaded.failure, Failure::NotHeld);
+            let is_of_a_kept_list = asked_of.on.roster().is_coming();
+            let draws_a_view = matches!(locked.slot, Slot::Ready(_));
+            match is_not_held && is_of_a_kept_list && !draws_a_view {
+                true => locked.wait_for_the_list(),
+                false => locked.load_failed(program, asked_for, unloaded),
+            }
             return false;
         }
     };

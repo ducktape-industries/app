@@ -1137,8 +1137,11 @@ impl Roster {
         bound.listed = Listed::Failed(failure.clone());
         drop(bound);
         for ((program, _), seat) in registry.iter() {
-            if !self.lists(program) {
-                lock(seat).list_unread(&failure);
+            let is_listed = self.lists(program);
+            let mut seat = lock(seat);
+            let is_told = !is_listed || seat.is_waiting_for_the_list();
+            if is_told {
+                seat.list_unread(&failure);
             }
         }
         drop(registry);
@@ -1150,6 +1153,10 @@ impl Roster {
         if matches!(bound.listed, Listed::Failed(_)) {
             bound.listed = Listed::AskedAgain;
         }
+    }
+
+    pub(super) fn is_coming(&self) -> bool {
+        matches!(self.list(), ProgramList::Coming | ProgramList::AskedAgain)
     }
 
     fn was_read(&self) -> bool {

@@ -216,9 +216,10 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
         vec![listed_view, withheld],
         vec![view, viewless],
     );
-    let (roster, registry) = (Roster::default(), Registry::default());
-    handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
-    let seat = |program| lock(&registry)[&(program, 0)].clone();
+    let network = node.network.clone();
+    let read = read_roster(node.asked_of.clone(), &network.roster, &network.seats);
+    handle().block_on(read);
+    let seat = |program| lock(&network.seats)[&(program, 0)].clone();
     let (view, none, held) = (
         seat("ahead-view"),
         seat("ahead-none"),
@@ -241,7 +242,6 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     // the node lets the third go unanswered, under the rail's lock
     let answers = node.held.clone();
     let changed = node.changed.clone();
-    let network = node.network.clone();
     let rail = lock(&network.seats);
     drop(node);
     drop(

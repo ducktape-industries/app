@@ -47,6 +47,64 @@ fn a_view_no_node_could_give_is_asked_for_again_at_the_next_block() {
     )));
 }
 
+#[test]
+fn a_view_its_node_let_go_of_waits_for_the_nodes_own_list() {
+    let program = "roster-tests-let-go";
+    let code = [7; 32];
+    let never_opened_here = Slot::Faced;
+    for stands in [Slot::Loading, never_opened_here] {
+        let network = Network::new();
+        let kept = crate::backend::views::Program {
+            name: program.into(),
+            code: abi::BlobId::Sha256(code),
+            bare: true,
+        };
+        network.roster.lock().push(kept);
+        let seat = Mounted::seat();
+        lock(&seat).slot = stands;
+        lock(&network.seats).insert((program, 0), seat.clone());
+        let asks = || {
+            let mut locked = lock(&seat);
+            locked.listed();
+            let load = Load {
+                program,
+                seat: seat.clone(),
+                generation: locked.start(),
+                asked_of: lock(&network.connection).clone(),
+                code: Some((abi::BlobId::Sha256(code), true)),
+            };
+            drop(locked);
+            load.land(|_, _| {
+                Err(crate::runtime::seat::Unloaded {
+                    hash: None,
+                    failure: Failure::NotHeld,
+                })
+            });
+        };
+        asks();
+        assert!(
+            lock(&seat).slot.loading(),
+            "a kept list's code is no word of the node's"
+        );
+        assert!(
+            lock(&seat).reload_due(true, true, code),
+            "the node's list asks for it again, whichever code it names"
+        );
+        let unread = Failure::Unreachable(noded_client::words::own("no route"));
+        network.roster.read_failed(&network.seats, unread.clone());
+        assert!(
+            matches!(&lock(&seat).slot, Slot::Failed(why) if *why == unread),
+            "no list is coming, and nothing says so"
+        );
+        network.roster.bound().listed = Listed::Read;
+        asks();
+        assert!(
+            matches!(&lock(&seat).slot, Slot::Failed(Failure::NotHeld)),
+            "the node lists code it does not hold"
+        );
+    }
+}
+
 /// A deployment whose answer broke off on its way, as it does where a computer falls asleep under
 /// it: the notifier it could not give runs from the next block on.
 #[test]

@@ -938,6 +938,11 @@ The state names the event that leaves it, and no clock is one:
   again, which asks for it again (`Roster::asks_at_the_next_block`), and so
   does a program's notifier (`Notifiers`,
   `crates/host/src/runtime/notifier.rs`), which nobody would see missing.
+- **The node lists its programs.** The app starts by the list it kept from the
+  last visit, which may name code the node has let go of since. That is said to
+  nobody: the view's stand-in stays until the node's own list, which is on its
+  way, asks for the code it names, or says why it could not be read
+  (`Mounted::wait_for_the_list`, `crates/host/src/runtime/seat.rs`).
 - **The program writes.** `runtime::writes` follows one program, as the halo
   rows of Settings follow the rules they show.
 - **The person presses.** Try again, beside the one place that says why: it
