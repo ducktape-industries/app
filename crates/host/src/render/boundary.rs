@@ -68,6 +68,9 @@ pub(super) struct Owned {
     pub(super) pinched: Vec<gpui_kit::DrawnBounds>,
     pub(super) frames: Vec<Rc<super::embedded::Drawn>>,
     pub(super) placed_in_an_outer_layer: bool,
+    /// Whether it drew by the size of the body the view stands in: a sheet's docking, or what an
+    /// embedded view is lent.
+    pub(super) goes_by_the_body: bool,
     pub(super) slides: bool,
     pub(super) follows: Vec<Follows>,
     /// Each voice it follows, and whether that one spoke as it was drawn.
@@ -385,12 +388,14 @@ impl ViewTree {
         let Some(at) = self.tree.at(path) else {
             return false;
         };
-        let Some(node) = self.tree.node_at(&at) else {
-            return false;
-        };
+        let node = self.tree.node_at(&at);
+        node.is_some_and(|node| self.is_owner_at(path, &at, node))
+    }
+
+    fn is_owner_at(&self, path: &AuthoredPath, at: &[u32], node: &wire::Node) -> bool {
         let is_named = !path.is_empty() | node.identity().is_some();
         let is_below = self.is_boxed | !at.is_empty();
-        let owns = is_below && owns(node) && !super::index::is_over_the_rest(&self.tree, &at);
+        let owns = is_below && owns(node) && !super::index::is_over_the_rest(&self.tree, at);
         is_named && (owns || super::moving::goes_on(node))
     }
 
@@ -765,8 +770,11 @@ impl ViewTree {
 
     /// Whether `node`, being drawn, is the one the tree holds at its path, and an owner there.
     fn is_the_owner_here(&self, node: &wire::Node) -> bool {
-        let here = self.tree.find(&self.authored_path);
-        here.is_some_and(|here| std::ptr::eq(here, node)) && self.is_owner(&self.authored_path)
+        let path = &self.authored_path;
+        self.tree.at(path).is_some_and(|at| {
+            let here = self.tree.node_at(&at);
+            here.is_some_and(|here| std::ptr::eq(here, node)) && self.is_owner_at(path, &at, node)
+        })
     }
 
     /// Which of those that go on moving and have no id in the node being drawn `node` is.

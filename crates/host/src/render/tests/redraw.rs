@@ -235,6 +235,33 @@ fn a_motion_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
     assert_eq!(painted(BLUE, &mut native), 1, "it landed");
 }
 
+/// The body is told at every step of a drag of the pane's edge, after the pane was drawn at that
+/// width, and a sheet docks by it.
+#[gpui_kit::test]
+fn another_body_draws_what_holds_a_sheet_and_nothing_where_none_is_open(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    for has_a_sheet in [false, true] {
+        let opener = has_a_sheet.then(|| sheet(BLUE));
+        let page = pane([opener.into_iter().collect(), plain()].concat(), Vec::new());
+        let (tree, mut native) = seated(page, cx);
+        let drawn = |native: &VisualTestContext| {
+            let whole = tree.read_with(native, |tree, _| tree.renders);
+            whole + renders(&tree, native).into_values().sum::<u64>()
+        };
+        for (width, is_another) in [(300., true), (280., true), (280., false)] {
+            let before = drawn(&native);
+            tree.update(&mut native, |tree, cx| {
+                tree.set_body(Some((width, 400.)), cx)
+            });
+            native.run_until_parked();
+            let draws = drawn(&native) != before;
+            assert_eq!(draws, has_a_sheet & is_another, "{has_a_sheet}, {width}");
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn a_card_that_opens_or_closes_over_a_pane_leaves_what_is_beside_it_as_it_was_drawn(
     cx: &mut gpui_kit::TestAppContext,

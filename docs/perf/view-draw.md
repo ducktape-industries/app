@@ -137,15 +137,14 @@ line costs its row, and one that takes another line costs the list around it
   is for: one at the window's corner has the row that holds it reach there, cut
   by the scroller's edge wherever the row is, and drawn on each scroll, out of
   sight too. The mark before what a node with a tooltip holds was such a one.
-- What cuts the rows of a scroller has to stand still while it scrolls. Out of
-  sight means out of the same cut, so a cut that moves with the scroll draws
-  every row under it on every frame, seen or not. The rows under what a scroller
-  holds at its top are cut where that ends once held, also while it is on its
-  way there (`crates/host/src/render/stays.rs`,
+- What cuts the rows of a scroller has to stand still while it scrolls. A row
+  larger than its cut, or drawn far out of it, holds what the cut let through, so
+  a cut that moves otherwise than the row does has it drawn on every frame. The
+  rows under what a scroller holds at its top are cut where that ends once held,
+  also while it is on its way there (`crates/host/src/render/stays.rs`,
   `a_scroll_under_what_stays_draws_no_row_it_cuts_again_and_none_out_of_sight`). A
-  box that
-  clips (`overflow_hidden()`) around the rows, inside the scroller, is a cut that
-  moves while an end of it is in view.
+  box that clips (`overflow_hidden()`) around the rows, inside the scroller, is a
+  cut that moves while an end of it is in view.
 - What shows only under the pointer says its own size. A box that is `invisible()`
   until a `hover` or a `group_hover` makes it visible is drawn with every row that
   holds it. Where it is `absolute` and has a width and a height of its own, what

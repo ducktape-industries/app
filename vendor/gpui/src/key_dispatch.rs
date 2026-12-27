@@ -109,14 +109,6 @@ pub(crate) struct Clip {
     pub(crate) within: ContentMask<Pixels>,
 }
 
-impl Clip {
-    /// Whether a view drawn in this clip is drawn the same in `now`. What clips it past the view
-    /// around it clips its drawing wherever that is taken, so it tells only a view that `goes_by_it`.
-    pub(crate) fn draws_as(&self, now: &Self, goes_by_it: bool) -> bool {
-        self.own == now.own && (!goes_by_it || self.within == now.within)
-    }
-}
-
 pub(crate) struct ReusedSubtree {
     old_range: Range<usize>,
     new_range: Range<usize>,

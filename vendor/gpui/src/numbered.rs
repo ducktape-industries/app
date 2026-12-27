@@ -56,6 +56,10 @@ impl<K: Clone + Eq + Hash, V> Numbered<K, V> {
         number
     }
 
+    pub(crate) fn key(&self, number: Number) -> Option<&K> {
+        self.kept.get(number).map(|kept| &kept.key)
+    }
+
     pub(crate) fn get(&self, number: Number) -> Option<&V> {
         self.kept.get(number).map(|kept| &kept.value)
     }

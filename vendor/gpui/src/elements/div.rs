@@ -2639,7 +2639,13 @@ impl Interactivity {
                         style.overflow_mask(bounds, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                let id = match element_state.as_mut() {
+                                    Some(state) if self.group.is_some() => *state
+                                        .group_hitbox
+                                        .get_or_insert_with(|| window.new_hitbox_id()),
+                                    _ => window.new_hitbox_id(),
+                                };
+                                Some(window.insert_hitbox_as(id, bounds, self.hitbox_behavior))
                             } else {
                                 None
                             };
@@ -4168,6 +4174,9 @@ pub struct InteractiveElementState {
     /// blur). `None` means no activation key is pending.
     pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    /// The hitbox of a group, by which what lies in it is drawn: the same in every frame, so that a
+    /// view in the group can take its last drawing when the group itself is drawn again.
+    group_hitbox: Option<HitboxId>,
     scroll_target: Option<ScrollTargetId>,
     pan_target: Option<ScrollTargetId>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,

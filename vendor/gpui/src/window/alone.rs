@@ -568,7 +568,8 @@ impl Window {
 
     /// Where `view` stands in the last frame, if what took it from where it was drawn has all it is
     /// drawn by where it is now. The layout has nothing in a view that it took along where it was
-    /// drawn, so that view is drawn in its stead and knows its place again.
+    /// drawn, and what lies in one taken into another clip is cut by the one that was. That view is
+    /// drawn in its stead then, and knows its place again.
     fn place_of(&mut self, view: EntityId) -> Option<Place> {
         let id = self.rendered_frame.dispatch_tree.kept_as(view)?;
         let clipped_now = self.rendered_frame.dispatch_tree.clip(view);
@@ -585,7 +586,7 @@ impl Window {
             let id = self.rendered_frame.dispatch_tree.kept_as(outer)?;
             let state = self.kept_view(&id)?;
             let (prepainted, painted) = (state.prepainted.as_ref()?, state.painted.as_ref()?);
-            if prepainted.is_laid_elsewhere {
+            if prepainted.is_laid_elsewhere || prepainted.is_cut_elsewhere {
                 return None;
             }
             let taken = prepainted.scrolled;
@@ -617,13 +618,11 @@ impl Window {
             outer.nodes = began.0.a11y_nodes_index..end.a11y_nodes_index;
         }
         let (prepaint, paint) = began;
-        let clip = match taken.is_zero() {
-            true => painted.clip,
-            false => {
-                let laid_in = prepainted.inputs.clip;
-                let moves_with_its_clip = painted.clip == laid_in && painted.through.is_none();
-                clipped_now.filter(|_| moves_with_its_clip)?
-            }
+        let moves_with_its_clip =
+            painted.clip == prepainted.inputs.clip && painted.through.is_none();
+        let clip = match moves_with_its_clip {
+            true => clipped_now?,
+            false => Some(painted.clip).filter(|_| taken.is_zero())?,
         };
         Some(Place {
             view,
@@ -654,9 +653,7 @@ impl Window {
 
     /// Has the window stand where the part is prepainted, as if what is around it were drawn.
     fn step_into(&mut self, place: &Place) {
-        for id in place.id.iter() {
-            self.element_id_stack.push(id.clone());
-        }
+        self.element_id_stack.go_to(&place.id);
         for outer in place.around.iter().rev() {
             self.rendered_entity_stack.push(outer.view);
             self.step_where(&outer.id);
@@ -668,7 +665,7 @@ impl Window {
         self.step_where(&place.id);
 
         let view = place.view.entity_id();
-        self.reuse.part_is_whole = place.prepainted.is_whole;
+        self.reuse.part_is_whole = place.prepainted.is_drawn_whole();
         if let Some(clip) = self.rendered_frame.dispatch_tree.clip(view) {
             let by = clip.within;
             self.content_mask_stack.push(clip.own);

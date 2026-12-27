@@ -81,7 +81,7 @@ fn showed(showed: Showed) {
     spread(Key::Shell, stage, showed.took.as_micros() as u64);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod told;
 
 #[cfg(test)]

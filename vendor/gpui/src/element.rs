@@ -228,22 +228,24 @@ pub trait ParentElement {
     }
 }
 
-/// A globally unique identifier for an element, used to track state across frames.
+/// A globally unique identifier for an element, used to track state across frames: its own id and
+/// the identifier of the element it lies in, which all that lies there shares.
 ///
-/// The hash of the id path is computed once, when the id is built. Every
-/// element with an id is looked up in the element-state maps of two frames
-/// and recorded as accessed on every frame it is drawn, and each of those
-/// hashes the whole path — every ancestor's id, string names byte by byte —
-/// so on a deep tree the hashing alone was a visible share of a frame.
-#[derive(Clone, Debug)]
-pub struct GlobalElementId {
-    ids: Arc<[ElementId]>,
+/// An element with an id is looked up under this on every frame it is drawn, by its hash and then
+/// as an equal. Neither walks the path, however deep the element lies: the hash is folded from the
+/// one around it once, and what lies in one element compares its own id and finds the two paths to
+/// be one from there on ([`ElementIdStack::is_kept_as`] sees to that).
+#[derive(Clone, Default)]
+pub struct GlobalElementId(Option<Arc<NamedWithin>>);
+
+struct NamedWithin {
+    around: GlobalElementId,
+    id: ElementId,
     hash: PathHash,
 }
 
 /// The hash of an element id path. Every path hash is folded from [`PathHash::EMPTY`] with
-/// [`PathHash::extend`], one id at a time, so the window can keep the hash of each prefix
-/// of its id stack and never re-hash a path.
+/// [`PathHash::extend`], one id at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PathHash(u64);
 
@@ -261,42 +263,65 @@ impl PathHash {
 }
 
 impl GlobalElementId {
-    pub(crate) fn new(ids: &[ElementId]) -> Self {
-        let hash = ids.iter().fold(PathHash::EMPTY, PathHash::extend);
-        Self::with_hash(ids, hash)
+    /// Identifies the element with `id` that lies in this one.
+    pub(crate) fn of(&self, id: ElementId) -> Self {
+        let hash = self.path_hash().extend(&id);
+        let around = self.clone();
+        Self(Some(Arc::new(NamedWithin { around, id, hash })))
     }
 
-    /// `ids` with its hash already known, as the window's id stack keeps it.
-    pub(crate) fn with_hash(ids: &[ElementId], hash: PathHash) -> Self {
-        debug_assert_eq!(hash, ids.iter().fold(PathHash::EMPTY, PathHash::extend));
-        Self {
-            ids: Arc::from(ids),
-            hash,
+    /// The element's own id.
+    pub fn last(&self) -> Option<&ElementId> {
+        self.0.as_ref().map(|named| &named.id)
+    }
+
+    /// The ids of the element and of all it lies in, root first.
+    pub fn ids(&self) -> Vec<ElementId> {
+        let mut ids: Vec<_> = self.outwards().filter_map(Self::last).cloned().collect();
+        ids.reverse();
+        ids
+    }
+
+    /// The element and all it lies in, itself first.
+    pub(crate) fn outwards(&self) -> impl Iterator<Item = &Self> {
+        let itself = Some(self).filter(|itself| itself.0.is_some());
+        std::iter::successors(itself, |inner| {
+            let around = &inner.0.as_ref()?.around;
+            Some(around).filter(|around| around.0.is_some())
+        })
+    }
+
+    pub(crate) fn path_hash(&self) -> PathHash {
+        (self.0.as_ref()).map_or(PathHash::EMPTY, |named| named.hash)
+    }
+
+    /// Whether the two are one and the same, and not only equal.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (None, None) => true,
+            _ => false,
         }
     }
 
     pub(crate) fn accesskit_node_id(&self) -> accesskit::NodeId {
-        accesskit::NodeId(self.hash.0)
-    }
-}
-
-impl Default for GlobalElementId {
-    fn default() -> Self {
-        Self::new(&[])
-    }
-}
-
-impl std::ops::Deref for GlobalElementId {
-    type Target = [ElementId];
-
-    fn deref(&self) -> &Self::Target {
-        &self.ids
+        accesskit::NodeId(self.path_hash().0)
     }
 }
 
 impl PartialEq for GlobalElementId {
     fn eq(&self, other: &Self) -> bool {
-        self.hash == other.hash && (Arc::ptr_eq(&self.ids, &other.ids) || self.ids == other.ids)
+        let (mut one, mut other) = (self, other);
+        while !one.is(other) {
+            let (Some(this), Some(that)) = (&one.0, &other.0) else {
+                return false;
+            };
+            if this.hash != that.hash || this.id != that.id {
+                return false;
+            }
+            (one, other) = (&this.around, &that.around);
+        }
+        true
     }
 }
 
@@ -304,13 +329,30 @@ impl Eq for GlobalElementId {}
 
 impl std::hash::Hash for GlobalElementId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        state.write_u64(self.hash.0);
+        state.write_u64(self.path_hash().0);
+    }
+}
+
+impl Drop for NamedWithin {
+    /// Lets go of what is around it one after another: a drop in a drop would take the stack as deep
+    /// as the elements lie.
+    fn drop(&mut self) {
+        let mut around = self.around.0.take();
+        while let Some(mut last) = around.and_then(Arc::into_inner) {
+            around = last.around.0.take();
+        }
+    }
+}
+
+impl Debug for GlobalElementId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.ids()).finish()
     }
 }
 
 impl Display for GlobalElementId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, element_id) in self.ids.iter().enumerate() {
+        for (i, element_id) in self.ids().iter().enumerate() {
             if i > 0 {
                 write!(f, ".")?;
             }
@@ -443,9 +485,8 @@ impl<E: Element> Drawable<E> {
                 mut request_layout,
                 ..
             } => {
-                if let Some(element_id) = self.element.id() {
-                    window.element_id_stack.push(element_id);
-                    debug_assert_eq!(&**global_id.as_ref().unwrap(), &*window.element_id_stack);
+                if let Some(global_id) = &global_id {
+                    window.element_id_stack.enter(global_id);
                 }
 
                 let bounds = window.layout_bounds(layout_id);
@@ -559,9 +600,8 @@ impl<E: Element> Drawable<E> {
                 mut prepaint,
                 ..
             } => {
-                if let Some(element_id) = self.element.id() {
-                    window.element_id_stack.push(element_id);
-                    debug_assert_eq!(&**global_id.as_ref().unwrap(), &*window.element_id_stack);
+                if let Some(global_id) = &global_id {
+                    window.element_id_stack.enter(global_id);
                 }
 
                 window.next_frame.dispatch_tree.set_active_node(node_id);
@@ -910,6 +950,11 @@ mod global_element_id_tests {
         ids
     }
 
+    fn of_path(ids: &[ElementId]) -> GlobalElementId {
+        let ids = ids.iter().cloned();
+        ids.fold(GlobalElementId::default(), |around, id| around.of(id))
+    }
+
     fn fx_hash(value: &impl Hash) -> u64 {
         let mut hasher = FxHasher::default();
         value.hash(&mut hasher);
@@ -918,19 +963,19 @@ mod global_element_id_tests {
 
     #[test]
     fn equal_paths_are_equal_and_hash_alike() {
-        let a = GlobalElementId::new(&path(8, 1));
-        let b = GlobalElementId::new(&path(8, 1));
-        let c = GlobalElementId::new(&path(8, 2));
-        let shallower = GlobalElementId::new(&path(7, 1));
+        let a = of_path(&path(8, 1));
+        let b = of_path(&path(8, 1));
+        let c = of_path(&path(8, 2));
+        let shallower = of_path(&path(7, 1));
         assert_eq!(a, b);
         assert_eq!(fx_hash(&a), fx_hash(&b));
         assert_eq!(a.accesskit_node_id(), b.accesskit_node_id());
         assert_ne!(a, c);
         assert_ne!(a, shallower);
         assert_ne!(fx_hash(&a), fx_hash(&c));
-        assert_eq!(&*a, path(8, 1).as_slice());
+        assert_eq!(a.ids(), path(8, 1));
         assert_eq!(a.to_string(), b.to_string());
-        assert_eq!(GlobalElementId::default(), GlobalElementId::new(&[]));
+        assert_eq!(GlobalElementId::default(), of_path(&[]));
     }
 
     /// A window of `items` columns of `depth` nested stateful divs — the
@@ -1000,7 +1045,7 @@ mod global_element_id_tests {
     #[ignore = "prints timings; run by hand"]
     fn hash_cost() {
         let ids = path(11, 7);
-        let id = GlobalElementId::new(&ids);
+        let id = of_path(&ids);
         let n = 1_000_000u64;
         let mut acc = 0u64;
         let started = std::time::Instant::now();
@@ -1015,7 +1060,7 @@ mod global_element_id_tests {
         let cached = started.elapsed();
         let started = std::time::Instant::now();
         for _ in 0..n {
-            acc ^= GlobalElementId::new(std::hint::black_box(&ids)).hash.0;
+            acc ^= of_path(std::hint::black_box(&ids)).path_hash().0;
         }
         let build = started.elapsed();
         eprintln!(

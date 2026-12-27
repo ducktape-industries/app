@@ -444,6 +444,12 @@ impl TaffyLayoutEngine {
         self.adopt_for(LayoutOwner::FRAME, kept)
     }
 
+    /// Whether what asks for a layout now stands among elements that take over one whose places are
+    /// settled. A view there lies as it was laid out, and no other layout fits.
+    pub(crate) fn hands_a_layout_over(&self) -> bool {
+        self.kept.owner == LayoutOwner::FRAME && self.kept.adoption.is_some()
+    }
+
     fn adopt_for(&mut self, owner: LayoutOwner, kept: Rc<KeptLayout>) -> LayingOut {
         for node in kept.nodes.borrow().iter() {
             self.absolute_layout_bounds.remove(&LayoutId(*node));
@@ -524,7 +530,7 @@ impl TaffyLayoutEngine {
         nodes.extend(made);
         self.kept.unsettled |= adoption.answered_otherwise;
         for node in adoption.measured {
-            if !self.answers_as_before(node_key(node), window, cx) {
+            if self.was_asked_much(node) || !self.answers_as_before(node_key(node), window, cx) {
                 self.kept.unsettled = true;
                 self.ask_anew(node);
             }
@@ -660,8 +666,8 @@ impl TaffyLayoutEngine {
             && adoption.kept.root == root
             && (adoption.measured.iter())
                 .all(|node| self.answers_as_before(node_key(*node), window, cx));
-        if !stands {
-            for node in adoption.measured {
+        for node in adoption.measured {
+            if !stands || self.was_asked_much(node) {
                 self.ask_anew(node);
             }
         }
@@ -692,6 +698,15 @@ impl TaffyLayoutEngine {
                 }
             }
         }
+    }
+
+    /// Whether what the node was asked will soon be too much to keep, as when it is as wide as a pane
+    /// whose edge is dragged and is asked for another width at every step. Its element is drawn now, so
+    /// it can take the answers of being asked anew.
+    fn was_asked_much(&self, node: NodeId) -> bool {
+        let leaf = self.kept.leaves.get(node_key(node));
+        let probed = leaf.and_then(|leaf| leaf.probed.as_ref());
+        probed.is_some_and(|probed| probed.len() > MOST_ASKED / 2)
     }
 
     fn ask_anew(&mut self, node: NodeId) {

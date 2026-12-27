@@ -1,17 +1,23 @@
 //! What one part's change leaves alone, counted: a view waking, a badge, a notice, the updater's
-//! word and a block each draw the part that shows them, and no other (docs/perf/shell.md).
+//! word and a block each draw the part that shows them, and no other (docs/perf/shell.md), and
+//! an edge of the shell's own that is dragged draws nothing for the pointer's passing over it.
 use crate::runtime::slot;
 use crate::shell::entities::tests::status;
 use crate::shell::entities::{Entities, Overlay, Posted, Screen, SettingsPage};
 use crate::shell::layers::tests::{
-    Seed, frame, line, open_console, pane, polled, show, tree_renders,
+    DESK_AT, Seed, WINDOW, frame, line, open_console, pane, polled, show, tree_renders,
 };
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::window_count;
 use crate::shell::{PaneMessage, WindowKey, WindowRoot};
 use crate::ui::layout;
 use ducktape_host::locale::Phrase;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use ducktape_host::perf::draws::told::{drawn, listen};
+use gpui_kit::{
+    AppContext as _, Entity, MouseButton, Styled as _, TestAppContext, VisualTestContext, div,
+    point, px, rgb,
+};
+use view_wire as wire;
 
 const VIEW: &str = "still-view";
 const OTHER: &str = "still-other";
@@ -352,4 +358,71 @@ fn do_not_disturb_reads_off_in_a_menu_opened_after_it_ended(cx: &mut TestAppCont
     );
     opened(&mut native);
     assert!(off(&mut native), "it ended and the menu opened saying On");
+}
+
+const LIT: u32 = 0x12fe34;
+
+/// A view that lights up all over while the pointer is on it.
+fn lights_up() -> wire::Node {
+    let lit = div().bg(rgb(LIT)).style().clone();
+    wire::Node::Container(wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("lights-up".into())),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            hover: Some(crate::render::test_style(lit)),
+            on_hover: Some(1),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    })
+}
+
+/// The line between two panes and the sidebar's edge go only as far as leaves each pane its least
+/// width, so the pointer that drags one goes on into the pane beside it. That pane has the keys, as
+/// a desk with room for one alone shows the one that has them.
+#[gpui_kit::test]
+fn a_pane_that_an_edge_of_the_shell_is_dragged_over_stays_unlit_and_draws_once(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, view, mut native) = desk(DrawnLayout::Sidebar, cx);
+    crate::runtime::seat_drawing_for_test(&app.net.network, THIRD, 300, lights_up());
+    pane(&view, PaneMessage::Another(THIRD.into()), &mut native);
+    settle(&mut native);
+    native.update(|_, cx| listen(cx));
+    let at = |x: f32| point(px(x), px(WINDOW.1 / 2.));
+    let is_lit = |native: &mut VisualTestContext| {
+        let quads = native.update(|window, _| window.painted_quads());
+        let mut colours = quads.iter().map(|quad| quad.background.as_solid());
+        colours.any(|colour| colour == Some(rgb(LIT).into()))
+    };
+    let in_the_last_pane = WINDOW.0 - 40.;
+    native.simulate_mouse_move(at(in_the_last_pane), None, Default::default());
+    assert!(is_lit(&mut native), "under a pointer that holds nothing");
+    let line = native.update(|_, cx| view.read(cx).layout(cx).lines()[0].at.x);
+    let edges = [
+        ("the line", DESK_AT.0 + line),
+        ("the sidebar's edge", DESK_AT.0 - layout::GRAB / 2.),
+    ];
+    for (edge, taken_at) in edges {
+        native.simulate_click(at(in_the_last_pane), Default::default());
+        native.simulate_mouse_move(at(taken_at), None, Default::default());
+        native.simulate_mouse_down(at(taken_at), MouseButton::Left, Default::default());
+        for x in [in_the_last_pane - 20., in_the_last_pane] {
+            drawn();
+            native.simulate_mouse_move(at(x), Some(MouseButton::Left), Default::default());
+            assert!(!is_lit(&mut native), "{edge} at {x}");
+            let drawn = drawn();
+            let is_drawn_once = drawn.iter().all(|told| told.given_up.is_empty());
+            assert!(is_drawn_once, "{edge} at {x}: {drawn:?}");
+            settle(&mut native);
+            assert!(
+                !is_lit(&mut native),
+                "{edge} at {x}, the desk in its new size"
+            );
+        }
+        native.simulate_mouse_up(at(in_the_last_pane), MouseButton::Left, Default::default());
+        settle(&mut native);
+        native.simulate_mouse_move(at(in_the_last_pane + 1.), None, Default::default());
+        assert!(is_lit(&mut native), "{edge} let go of");
+    }
 }

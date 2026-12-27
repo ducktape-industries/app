@@ -1,10 +1,12 @@
 //! What the pointer does to the desk's places: a press in one gives it the
 //! keys, the line between two follows the pointer that took hold of it, and
 //! a double press on it makes its places even. Tab reaches a line too, and
-//! the arrows move it. The pointer is followed
-//! window-wide, so a fast hand cannot slip off what it holds (Settings'
-//! title strip and the sidebar's edge are followed the same way,
-//! `follow_pointer`). The hold is the `PaneLayer`'s, the shares the `Desk`'s.
+//! the arrows move it. The hold is the `PaneLayer`'s, the shares the `Desk`'s.
+//!
+//! `grip` is how the pointer drags anything of the shell's own: a line, the
+//! sidebar's edge, Settings by its title strip. It is followed window-wide, so
+//! a fast hand cannot slip off what it holds, and nothing else is hovered until
+//! it lets go, so nothing it passes over is drawn for it.
 use super::ink::Ink;
 use super::layers::PaneLayer;
 use super::*;
@@ -41,6 +43,13 @@ fn along(axis: Axis, at: (f32, f32)) -> f32 {
     match axis {
         Axis::Across => at.0,
         Axis::Down => at.1,
+    }
+}
+
+fn cursor(axis: Axis) -> gpui_kit::CursorStyle {
+    match axis {
+        Axis::Across => gpui_kit::CursorStyle::ResizeLeftRight,
+        Axis::Down => gpui_kit::CursorStyle::ResizeUpDown,
     }
 }
 
@@ -99,15 +108,14 @@ impl PaneLayer {
                         .update(cx, |desk, cx| desk.move_line(nth, stands + step, cx));
                 }
             }));
+        let hold = hold.cursor(cursor(line.axis));
         let hold = match line.axis {
             layout::Axis::Across => (hold.aria_orientation(accesskit::Orientation::Vertical))
-                .cursor(CursorStyle::ResizeLeftRight)
                 .left(px(-grab))
                 .top_0()
                 .w(px(at.w + 2. * grab))
                 .h(px(at.h)),
             layout::Axis::Down => (hold.aria_orientation(accesskit::Orientation::Horizontal))
-                .cursor(CursorStyle::ResizeUpDown)
                 .left_0()
                 .top(px(-grab))
                 .w(px(at.w))
@@ -126,6 +134,25 @@ impl PaneLayer {
             .bg(ink)
             .child(hold)
             .into_any_element()
+    }
+
+    /// Follows the pointer that has hold of a line.
+    pub(super) fn line_grip(&self, cx: &Context<Self>) -> impl gpui_kit::IntoElement + use<> {
+        let held_as = self.line.map(|held| cursor(held.axis));
+        grip(cx.entity(), held_as, |this, to, _, cx| {
+            let Some(held) = this.line else {
+                return;
+            };
+            match to {
+                Some(to) => {
+                    (this.desk).update(cx, |desk, cx| desk.move_line(held.line, held.to(to), cx))
+                }
+                None => {
+                    this.line = None;
+                    cx.notify();
+                }
+            }
+        })
     }
 }
 
@@ -157,24 +184,35 @@ pub(super) fn raise(
     });
 }
 
-pub(super) fn follow(this: gpui_kit::Entity<PaneLayer>, window: &mut Window) {
-    follow_pointer(this, window, |this, to, _, cx| {
-        let Some(held) = this.line else {
-            return;
-        };
-        match to {
-            Some(to) => {
-                (this.desk).update(cx, |desk, cx| desk.move_line(held.line, held.to(to), cx))
+/// Tells `this` where the pointer goes with the button down, and `None` once it is let go of. `held_as` is
+/// how the pointer looks while it has hold of something. `this` draws as it takes hold, and from then on the
+/// grip alone is hovered, whatever the pointer comes to.
+pub(super) fn grip<T: 'static>(
+    this: gpui_kit::Entity<T>,
+    held_as: Option<gpui_kit::CursorStyle>,
+    pulled: impl Fn(&mut T, Option<(f32, f32)>, &mut Window, &mut Context<T>) + 'static,
+) -> impl gpui_kit::IntoElement {
+    use gpui_kit::*;
+    canvas(
+        move |bounds, window, _| {
+            held_as.map(|cursor| {
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                window.capture_pointer(hitbox.id);
+                (hitbox, cursor)
+            })
+        },
+        move |_, holder, window, _| {
+            if let Some((hitbox, cursor)) = holder {
+                window.set_cursor_style(cursor, &hitbox);
             }
-            None => {
-                this.line = None;
-                cx.notify();
-            }
-        }
-    });
+            follow_pointer(this, window, pulled);
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
-pub(super) fn follow_pointer<T: 'static>(
+fn follow_pointer<T: 'static>(
     this: gpui_kit::Entity<T>,
     window: &mut Window,
     held: impl Fn(&mut T, Option<(f32, f32)>, &mut Window, &mut Context<T>) + 'static,

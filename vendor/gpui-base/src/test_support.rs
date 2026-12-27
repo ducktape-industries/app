@@ -298,7 +298,9 @@ pub(crate) fn record_text(
 ) {
     // The path of the enclosing identified elements, without a probe id.
     let path = window.with_global_id(ElementId::Name("text".into()), |id, _| {
-        id[..id.len() - 1].to_vec()
+        let mut path = id.ids();
+        path.pop();
+        path
     });
     let clipped = bounds
         .intersect(&window.clipped_by())
@@ -368,9 +370,8 @@ pub fn try_find_all(
             .values()
             .filter_map(Weak::upgrade)
             .filter(|entry| {
-                entry.global_id.len() > scope.len()
-                    && entry.global_id.starts_with(scope)
-                    && entry.global_id.last() == Some(id)
+                let path = entry.global_id.ids();
+                path.len() > scope.len() && path.starts_with(scope) && path.last() == Some(id)
             })
             .map(|entry| entry.snapshot(entries, window))
             .collect::<Result<Vec<_>, _>>()
@@ -537,7 +538,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         let toggled = node.toggled();
         let facts = ElementSnapshot {
             role,
-            path: global_id.to_vec(),
+            path: global_id.ids(),
             checked: toggled.map(|value| value == gpui::accesskit::Toggled::True),
             indeterminate: toggled.map(|value| value == gpui::accesskit::Toggled::Mixed),
             selected: node.is_selected(),
@@ -577,7 +578,8 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
                     .semantic_owner
                     .borrow()
                     .as_ref()
-                    .map(|owner| &owner[global_id.len()..])
+                    .map(|owner| owner.ids().split_off(global_id.ids().len()))
+                    .as_deref()
                     != self.semantic_owner.as_deref();
                 if owner_changed {
                     *registration.semantic_owner.borrow_mut() = self

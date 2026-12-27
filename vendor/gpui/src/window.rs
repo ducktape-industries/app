@@ -1161,48 +1161,61 @@ pub(crate) struct TooltipRequest {
     tooltip: AnyTooltip,
 }
 
-/// The ids of the elements being drawn, root first, with the hash of every
-/// prefix alongside: a [`GlobalElementId`] for the current element is then
-/// the ids cloned out and the hash on top of the stack, without walking the
-/// path — the ids of every ancestor, string names byte by byte — for each
-/// element on every frame.
+/// The elements with an id being drawn, root first, each identified within the one before it.
 #[derive(Clone, Default)]
-pub(crate) struct ElementIdStack {
-    ids: SmallVec<[ElementId; 32]>,
-    hashes: SmallVec<[PathHash; 32]>,
-}
+pub(crate) struct ElementIdStack(SmallVec<[GlobalElementId; 32]>);
 
 impl ElementIdStack {
     pub(crate) fn push(&mut self, id: ElementId) {
-        self.hashes.push(self.hash().extend(&id));
-        self.ids.push(id);
+        let id = self.global_id().of(id);
+        self.0.push(id);
     }
 
-    pub(crate) fn pop(&mut self) -> Option<ElementId> {
-        self.hashes.pop();
-        self.ids.pop()
+    /// Goes on into an element that was identified as it was laid out here.
+    pub(crate) fn enter(&mut self, element: &GlobalElementId) {
+        debug_assert_eq!(
+            element.outwards().nth(1).cloned().unwrap_or_default(),
+            self.global_id()
+        );
+        self.0.push(element.clone());
+    }
+
+    /// Goes to `element` from outside of every element.
+    pub(crate) fn go_to(&mut self, element: &GlobalElementId) {
+        self.0.clear();
+        self.0.extend(element.outwards().cloned());
+        self.0.reverse();
+    }
+
+    pub(crate) fn pop(&mut self) {
+        self.0.pop();
     }
 
     pub(crate) fn clear(&mut self) {
-        self.ids.clear();
-        self.hashes.clear();
+        self.0.clear();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 
     /// The hash of the whole path on the stack.
     fn hash(&self) -> PathHash {
-        self.hashes.last().copied().unwrap_or(PathHash::EMPTY)
+        self.0
+            .last()
+            .map_or(PathHash::EMPTY, GlobalElementId::path_hash)
     }
 
     pub(crate) fn global_id(&self) -> GlobalElementId {
-        GlobalElementId::with_hash(&self.ids, self.hash())
+        self.0.last().cloned().unwrap_or_default()
     }
-}
 
-impl std::ops::Deref for ElementIdStack {
-    type Target = [ElementId];
-
-    fn deref(&self) -> &Self::Target {
-        &self.ids
+    /// Has what is drawn in `element` lie in `kept`, its equal of an earlier frame. What was kept of
+    /// them lies there too, so to find it takes one step up from each.
+    fn is_kept_as(&mut self, element: &GlobalElementId, kept: &GlobalElementId) {
+        if let Some(last) = self.0.last_mut().filter(|last| last.is(element)) {
+            last.clone_from(kept);
+        }
     }
 }
 
@@ -6979,11 +6992,26 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
+        let id = self.new_hitbox_id();
+        self.insert_hitbox_as(id, bounds, behavior)
+    }
+
+    pub(crate) fn new_hitbox_id(&mut self) -> HitboxId {
+        let id = self.next_hitbox_id;
+        self.next_hitbox_id = id.next();
+        id
+    }
+
+    /// As [`Self::insert_hitbox`], under an id the element had in the frames before.
+    pub(crate) fn insert_hitbox_as(
+        &mut self,
+        id: HitboxId,
+        bounds: Bounds<Pixels>,
+        behavior: HitboxBehavior,
+    ) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
         self.reaches(bounds);
-        let id = self.next_hitbox_id;
-        self.next_hitbox_id = self.next_hitbox_id.next();
         let hitbox = Hitbox {
             id,
             bounds,
@@ -9283,8 +9311,13 @@ impl Window {
     /// The number an element's state is kept under, whether or not it has put any there yet.
     fn number_of_state(&mut self, global_id: &GlobalElementId, state_type: TypeId) -> Number {
         let key = (global_id.clone(), state_type);
-        let number = self.element_states.number(&key);
-        number.unwrap_or_else(|| self.element_states.add(key, None))
+        let Some(number) = self.element_states.number(&key) else {
+            return self.element_states.add(key, None);
+        };
+        if let Some((kept, _)) = self.element_states.key(number) {
+            self.element_id_stack.is_kept_as(global_id, kept);
+        }
+        number
     }
 
     #[inline(never)]

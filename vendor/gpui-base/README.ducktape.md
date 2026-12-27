@@ -260,6 +260,8 @@ Published sources and the Apache-2.0 license retained.
   drawn how much of it is in sight, would have rows of a test drawn on a scroll that no row of the product is.
   A hitbox holds the clip it has in its view beside all that clips it, so the tests make theirs with
   `Hitbox::placeholder`.
+  Where it lies is told as the ids of all around it (`GlobalElementId::ids`): gpui keeps those as a chain that
+  is shared, not as a list.
   Files: `src/text_selection.rs`, `src/a11y_disabled.rs`, `src/test_support.rs`.
   Tests: `crates/host/src/render/tests/out_of_sight.rs`:
   `a_held_finger_selects_the_word_a_scroll_has_there_and_the_rows_draw_while_it_is_selected`.

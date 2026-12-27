@@ -347,11 +347,12 @@ impl ViewTree {
         if interactivity.focusable {
             element = element.focusable();
         }
-        let segment = match &aria.author_id {
+        let is_read = window.is_a11y_active();
+        let segment = is_read.then(|| match &aria.author_id {
             Some(value) => Some(value.to_string()),
             None => crate::a11y::own_id(&mut element),
-        };
-        if let Some(segment) = segment {
+        });
+        if let Some(segment) = segment.flatten() {
             element = element.accessibility_id(self.in_its_view(segment));
         }
         let named_so = |role: &_| super::hush::is_named_by_its_words(*role, interactivity);
@@ -406,7 +407,7 @@ impl ViewTree {
         if let Some(value) = place.and_then(from_zero) {
             element = element.aria_position_in_set(value);
         }
-        let holds_a_heard_set = || window.is_a11y_active() && role.is_some_and(holds_a_set);
+        let holds_a_heard_set = || is_read && role.is_some_and(holds_a_set);
         let drawn = row.filter(|_| aria.position_in_set.is_none());
         let size = aria.size_of_set.or(drawn.map(|(_, of)| of));
         let size = size.or_else(|| holds_a_heard_set().then(|| size_inside(node)).flatten());

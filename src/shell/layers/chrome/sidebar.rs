@@ -248,36 +248,30 @@ impl Chrome {
     }
 
     fn sidebar_grip(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let this = cx.entity();
-        let follow = canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                crate::shell::pane_drag::follow_pointer(
-                    this,
-                    window,
-                    |this: &mut Chrome, to, window, cx| {
-                        let Some((from, start)) = this.sidebar_held else {
-                            return;
-                        };
-                        let prefs = this.prefs.clone();
-                        match to {
-                            Some((x, _)) => {
-                                let room = f32::from(window.viewport_size().width);
-                                let width = dragged(start, x - from, room);
-                                prefs.update(cx, |prefs, cx| prefs.drag_sidebar_width(width, cx));
-                            }
-                            None => {
-                                this.sidebar_held = None;
-                                let width = sidebar_width(prefs.read(cx).get(), window);
-                                prefs.update(cx, |prefs, cx| prefs.set_sidebar_width(width, cx));
-                            }
-                        }
-                    },
-                )
+        let cursor = CursorStyle::ResizeLeftRight;
+        let grip = crate::shell::pane_drag::grip(
+            cx.entity(),
+            self.sidebar_held.map(|_| cursor),
+            |this: &mut Chrome, to, window, cx| {
+                let Some((from, start)) = this.sidebar_held else {
+                    return;
+                };
+                let prefs = this.prefs.clone();
+                match to {
+                    Some((x, _)) => {
+                        let room = f32::from(window.viewport_size().width);
+                        let width = dragged(start, x - from, room);
+                        prefs.update(cx, |prefs, cx| prefs.drag_sidebar_width(width, cx));
+                    }
+                    None => {
+                        this.sidebar_held = None;
+                        cx.notify();
+                        let width = sidebar_width(prefs.read(cx).get(), window);
+                        prefs.update(cx, |prefs, cx| prefs.set_sidebar_width(width, cx));
+                    }
+                }
             },
-        )
-        .absolute()
-        .size_0();
+        );
         div()
             .id("sidebar-grip")
             .absolute()
@@ -285,16 +279,17 @@ impl Chrome {
             .bottom_0()
             .right_0()
             .w(px(layout::GRAB))
-            .cursor(CursorStyle::ResizeLeftRight)
+            .cursor(cursor)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     let start = sidebar_width(this.prefs.read(cx).get(), window);
                     this.sidebar_held = Some((event.position.x.into(), start));
+                    cx.notify();
                 }),
             )
-            .child(follow)
+            .child(grip)
     }
 }
 

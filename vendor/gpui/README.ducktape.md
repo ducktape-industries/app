@@ -272,7 +272,7 @@ Published sources and the Apache-2.0 license retained.
   reuses a cached view only while nothing around it draws: a view that draws again sets the window
   refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one
   rule holds for every cached view (`window/reuse.rs`): it draws again when it was marked, or a view in
-  it that is not drawn alone (A part of the window is drawn and shown with nothing around it), or when what it took from around it moved (its bounds, content mask, text style, rem size,
+  it that is not drawn alone (A part of the window is drawn and shown with nothing around it), or when what it took from around it moved (its bounds, a content mask that cut it, text style, rem size,
   opacity, transform, or the hitbox of a group it asked for, also where there was none) otherwise than
   by a move that nothing in it has to be drawn for, and is taken whole from the last frame if not,
   whatever its parent did.
@@ -299,16 +299,17 @@ Published sources and the Apache-2.0 license retained.
       between them. Every place its records tell is then one that nobody sees or points at, on the
       side it left by. A group's hitbox may be another, as nobody sees what that changes. A view that
       was not drawn whole holds only what its own clip let through, so it has to be out of that one,
-      not only out of sight: a scroller in a row that is cut now shows it once the row is moved, and
-      nobody asks it again.
+      as it was and as it is, not only out of sight: a scroller in a row that is cut now shows it once
+      the row is moved, and nobody asks it again.
     - Its drawing holds all of it (`LastDrawing::holds_all`), so what clips it from outside can clip
       it where it is now as it would one drawn there, wherever an edge cuts it. What it painted, with
       the clips in it, is held as it was painted and shown that far from there (`Placed`), its
-      hitboxes are moved by the distance (`Hitbox::moved`), and what clips the view from around it
-      stands. What clips the view around it in turn may have moved, as it does for a view in a row
-      that was taken along: the drawing is clipped by that where it is taken (`Clip::draws_as`).
-      Only a view that goes by what is in sight, or holds something that stays, needs that to have
-      stood too.
+      hitboxes are moved by the distance (`Hitbox::moved`), and it is clipped where it is taken by what
+      clips the view there. That may be another clip than the one it was drawn in (`DrawnIn::cuts_as`):
+      along each axis the old one took nothing from the drawing, or the new one lies as far from it as
+      the view does. So the rows of a scroller go along with the pane that both are in, whose width an
+      edge changes, and a row stands where the box that clips it grows. Only a view that goes by what is
+      in sight, or holds something that stays, needs all that clips it to have stood.
   - What clips a view from around it is kept apart from what clips things in it, and the two meet only
     where something is shown or met. A view that keeps its drawing starts a clip of its own: in the
     scene it is held beside what the view painted (`Placed`), on its node in the dispatch tree it is
@@ -330,9 +331,12 @@ Published sources and the Apache-2.0 license retained.
     has now, is drawn where it stands (`Window::draw_moved_at_pointer`), with those in it, if
     something in it listens for such an event (`Hears`). A scroll and a finger's own events are told
     from the others there, since they come once a frame while a list goes by, and few rows listen for
-    them. What hears every mouse event (`Window::on_any_mouse_event`) goes by hitboxes, which moved.
+    them. While a hitbox holds the pointer it alone hears of the others, so none is drawn for them but
+    the view with the holder, which does not move: the pointer is ahead of the line it drags, on what
+    the line moves. What hears every mouse event (`Window::on_any_mouse_event`) goes by hitboxes, which moved.
   - A view painted by whether the pointer is on a hitbox says which (`Answer::IsOver`, from
-    `Hitbox::is_hovered`), its own or that of a group around it. What is painted by where the pointer
+    `Hitbox::is_hovered`), its own or that of a group around it, which stays one and the same while a
+    group with an id stands (`InteractiveElementState::group_hitbox`). What is painted by where the pointer
     is asks that first, as a text with links does for its cursor. The published `Interactivity` asks it
     of every hitbox for a `hovered` that nobody reads, so it is gone. Where a scroll brings the pointer to
     that one or away, the view is drawn and no other: its row, the listeners in it and what lies beside
@@ -375,10 +379,16 @@ Published sources and the Apache-2.0 license retained.
     that has to draw anyway, as when it moved and holds what stays, renders into the nodes it kept, and a measured leaf
     whose key does not say it measures the same is asked again all that it was asked (`KeptLeaf`), as
     what is around it was made by each of those answers: words that are cut short fit any width they
-    are given, and say that they want more only where they are given none. A view
+    are given, and say that they want more only where they are given none. A leaf that every new width
+    asks more of, as a field in a pane whose edge is dragged, is asked anew before that is more than it
+    keeps (`was_asked_much`), while the element that answers is there. A view
     that comes out otherwise than it was kept, as an animation does when it moves between the frames
     it asked for, draws once more, and until then the engine asks each of those leaves again: a size
     it holds is the answer of the element that gave it, never of the one that took its node.
+    A view in it that has to draw too, as a part always has when what holds it renders, takes the
+    layout it has over in the same way, at its own prepaint (`TaffyLayoutEngine::hands_a_layout_over`).
+    Laid out anew it would be another node, which the one around it was not laid out by, and the window
+    would be drawn once more for it.
     `ViewElement::holding` lets a cached view's drawing hold a value for just as long as it is kept.
   - What cannot be known until a view is painted (a look its hover changed, an autoscroll that took
     its drawing back) puts it in the window's `again` set, and the window draws once more before it
@@ -487,6 +497,12 @@ Published sources and the Apache-2.0 license retained.
   `what_a_scroller_does_below_the_edge_that_cuts_it_shows_once_a_scroll_has_it_in_sight`,
   `what_a_scroll_moved_in_sight_is_as_it_is_drawn_there`,
   `what_the_layout_moved_is_as_it_is_drawn_there`,
+  `what_the_layout_moved_with_its_clip_is_as_it_is_drawn_there`,
+  `a_view_draws_as_what_clips_it_changes_only_where_that_cut_it`,
+  `a_part_of_a_view_is_cut_by_what_clips_that_view_now`,
+  `a_part_of_a_view_that_moved_is_drawn_into_the_layout_it_has`,
+  `a_view_as_wide_as_a_room_that_is_dragged_draws_once_at_each_width`,
+  `a_view_in_a_group_that_grows_moves_along_and_answers_its_hover`,
   `a_view_with_an_edge_between_pixels_draws_where_that_is_snapped_otherwise`,
   `what_goes_by_its_place_in_the_layout_draws_as_that_changes_and_by_no_scroll`,
   `what_changes_in_a_view_the_layout_took_along_has_that_one_drawn_once`,
@@ -495,7 +511,7 @@ Published sources and the Apache-2.0 license retained.
   `a_drag_is_told_where_a_scroll_has_each_view`,
   `a_view_in_sight_draws_on_each_scroll_while_a_place_in_it_is_gone_by`,
   `a_moved_view_that_changes_is_drawn_alone_where_it_stands`,
-  `a_view_out_of_sight_draws_when_less_shows_it_and_not_as_it_moved`,
+  `a_view_out_of_sight_draws_as_it_changes_and_not_as_it_moved_or_less_shows_it`,
   `a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight`,
   `a_view_out_of_sight_draws_while_letters_that_hang_out_of_it_are_in_sight`,
   `a_view_out_of_sight_draws_when_the_keys_come_to_it_or_leave`,
@@ -603,7 +619,9 @@ Published sources and the Apache-2.0 license retained.
     it since it was drawn (`Prepainted::scrolled`), so what takes them next takes both on together. Only one
     that a transformation paints, or something that clips it at its paint alone, is drawn with what is
     around it. What lies in a view that the layout took along was not told where it is laid now, so the
-    first change in it has that view drawn, once (`Prepainted::is_laid_elsewhere`).
+    first change in it has that view drawn, once (`Prepainted::is_laid_elsewhere`). So does the first one
+    in a view that was cut where it was drawn and that another clip has now, as the clips in it began from
+    the one that cut it (`Prepainted::is_cut_elsewhere`).
   - A view laid out again takes the place its root had, and that place is read before its elements are laid
     out (`Seat`): they may take that root along, into a box around it or out of the one it was, and then
     the tree says where it lies now and no longer where the view does. A view that draws nothing but
@@ -649,6 +667,10 @@ Published sources and the Apache-2.0 license retained.
     So what is taken as it was is named again by a count, with no look at its path or its text, and what no
     record names any more goes as the draw ends. The published crate has a map of each for either frame, and
     moves what is used from one to the other, which hashes the key of everything in sight on each draw.
+  - Nor does it go by how deep the elements lie. A `GlobalElementId` is an element's own id and the
+    identifier of the one it lies in, shared by all that lies there, where the published one is a copy of
+    the whole path. An identifier that state was kept under stands in for its equal of a later frame
+    (`ElementIdStack::is_kept_as`), so two paths are found to be one at the first step up.
   - For the same reason the scene is a tree. What a kept view painted, or an element that floats, is a
     `Painting` of its own, and the one around it holds it as one operation (`Placed`): which painting,
     how far it was taken from where it was painted, and what clips it there. A row that is taken

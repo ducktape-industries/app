@@ -466,11 +466,15 @@ fn a_change_out_of_sight_is_drawn_and_its_neighbours_are_not(cx: &mut gpui_kit::
     cx.update(gpui_kit::init);
     let (tree, mut native) = seated(pane(all_rows(), Vec::new()), cx);
     wheel(&mut native, over_the_rows(), -9.);
-    let next = pane(rows_with(120, row(&key(120), GREEN, 1)), Vec::new());
-    let before = renders(&tree, &native);
-    arrives_with_no_input(&tree, &next, &mut native);
     let changed = format!("{}-bar", key(120));
-    assert_eq!(owners_drawn_since(&before, &tree, &native), [changed]);
+    let green = pane(rows_with(120, row(&key(120), GREEN, 1)), Vec::new());
+    let as_it_was = pane(all_rows(), Vec::new());
+    let has_the_clip_it_has_now = vec![key(120), changed.clone()];
+    for (next, drawn) in [(green, has_the_clip_it_has_now), (as_it_was, vec![changed])] {
+        let before = renders(&tree, &native);
+        arrives_with_no_input(&tree, &next, &mut native);
+        assert_eq!(owners_drawn_since(&before, &tree, &native), drawn);
+    }
 }
 
 #[gpui_kit::test]

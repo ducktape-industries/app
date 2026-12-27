@@ -492,11 +492,11 @@ impl Render for PaneLayer {
                 let begins = bounds.origin + point(px(0.), tall);
                 page.set(begins);
                 pane_drag::raise(this.clone(), begins, window);
-                pane_drag::follow(this, window);
             },
         )
         .absolute()
         .size_full();
+        let line_grip = self.line_grip(cx);
         let page = || div().absolute().left_0().right_0().bottom_0().top(tall);
         let on_the_desk = match layout.desk {
             Some(_) => layout.shown(),
@@ -553,6 +553,7 @@ impl Render for PaneLayer {
             .relative()
             .size_full()
             .child(canvas)
+            .child(line_grip)
             .child(
                 page()
                     .id("panes")

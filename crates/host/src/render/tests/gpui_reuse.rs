@@ -1,15 +1,16 @@
 //! Which cached views gpui draws again, and that what it takes from the last frame is what a fresh
 //! drawing would have been: `vendor/gpui`'s own rules, which the owners of a view's tree stand on.
 use crate::perf::draws::told::{drawn, listen};
+use gpui_kit::base::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, Bounds, BoxShadow, Context, DragMoveEvent,
-    DrawnBounds, Entity, FocusHandle, GaveUp, Hsla, ListAlignment, ListState, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful, StyledText,
-    TestAppContext, TextLayout, TextRun, TransformationMatrix, VisualTestContext, Whole, Window,
-    black, blue, canvas, deferred, div, fill, green, point, px, red, size,
+    DrawnBounds, Entity, FocusHandle, GaveUp, HitboxBehavior, Hsla, ListAlignment, ListState,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
+    StyledText, TestAppContext, TextLayout, TextRun, TransformationMatrix, VisualTestContext,
+    Whole, Window, black, blue, canvas, deferred, div, fill, green, point, px, red, size,
 };
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1401,6 +1402,36 @@ fn a_view_in_a_group_that_was_drawn_again_still_answers_its_hover(cx: &mut TestA
     assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
 }
 
+/// A group is one in every frame, so what lies in it goes by the same hitbox after it was drawn again.
+#[gpui_kit::test]
+fn a_view_in_a_group_that_grows_moves_along_and_answers_its_hover(cx: &mut TestAppContext) {
+    let look = piece(cx, |_, _| {
+        let look = boxed(10., 10.).absolute().top_0().right_0().bg(blue());
+        look.group_hover("row", |style| style.bg(red()))
+    });
+    let (held, width) = (look.clone(), Rc::new(Cell::new(100.)));
+    let wide = width.clone();
+    let row = piece(cx, move |_, _| {
+        let row = boxed(wide.get(), 50.).id("row").group("row");
+        row.child(held.clone().retained())
+    });
+    let mut native = open(&row, cx);
+    native.update(|_, cx| listen(cx));
+    native.simulate_mouse_move(AWAY, None, Default::default());
+    for to in [100., 160., 120.] {
+        width.set(to);
+        let rendered = rendered_for(&row, [&look], &mut native);
+        assert_eq!(rendered, ([0], Vec::new()), "{to}");
+        for (at, lit) in [(ON_THE_ROW, 1), (AWAY, 0)] {
+            native.simulate_mouse_move(at, None, Default::default());
+            native.run_until_parked();
+            let red = tops_and_opacities_painted_in(red(), &mut native);
+            assert_eq!(red.len(), lit, "{to}");
+        }
+    }
+    is_drawn_as_a_whole_window_is(&mut native);
+}
+
 #[gpui_kit::test]
 fn a_view_answers_the_group_that_came_to_be_around_it(cx: &mut TestAppContext) {
     let view = piece(cx, |_, _| {
@@ -2034,6 +2065,168 @@ fn what_the_layout_moved_is_as_it_is_drawn_there(cx: &mut TestAppContext) {
     }
 }
 
+/// A view that has `held` in a box that clips it, in the middle of the room the first cell says and
+/// as high as the second does.
+fn clipped_in_the_middle(
+    held: &Entity<Piece>,
+    cx: &mut TestAppContext,
+) -> (Entity<Piece>, [Rc<Cell<f32>>; 2]) {
+    let sides = [300., 30.].map(|side| Rc::new(Cell::new(side)));
+    let (held, told) = (held.clone(), sides.clone());
+    let root = piece(cx, move |_, _| {
+        let [wide, high] = told.each_ref().map(|side| side.get());
+        let clips = boxed(100., high).overflow_hidden();
+        let room = boxed(wide, 50.).flex().justify_center();
+        room.child(clips.child(held.clone().retained()))
+    });
+    (root, sides)
+}
+
+#[gpui_kit::test]
+fn what_the_layout_moved_with_its_clip_is_as_it_is_drawn_there(cx: &mut TestAppContext) {
+    let fits = of_each_kind(cx);
+    let is_cut = piece(cx, |_, _| boxed(100., 500.).bg(red()));
+    for row in [fits, is_cut] {
+        let (root, [room, _]) = clipped_in_the_middle(&row, cx);
+        let mut native = open(&root, cx);
+        native.simulate_mouse_move(point(px(390.), px(390.)), None, Default::default());
+        for steps in [[320., 290.], [350., 340.]] {
+            let before = renders([&row], &native);
+            for to in steps {
+                room.set(to);
+                change(&root, &mut native);
+            }
+            assert_eq!(renders([&row], &native), before, "{steps:?}");
+            is_drawn_as_a_whole_window_is(&mut native);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_draws_as_what_clips_it_changes_only_where_that_cut_it(cx: &mut TestAppContext) {
+    for (high, drawn) in [(30., 0), (500., 1)] {
+        for (wide, to) in [(300., 20.), (320., 15.), (300., 45.)] {
+            let row = piece(cx, move |_, _| boxed(100., high).bg(red()));
+            let (root, [room, clips]) = clipped_in_the_middle(&row, cx);
+            let mut native = open(&root, cx);
+            let [before] = renders([&row], &native);
+            room.set(wide);
+            clips.set(to);
+            change(&root, &mut native);
+            assert_eq!(renders([&row], &native), [before + drawn], "{high} in {to}");
+            is_drawn_as_a_whole_window_is(&mut native);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_part_of_a_view_is_cut_by_what_clips_that_view_now(cx: &mut TestAppContext) {
+    for (high, drawn) in [(30., 0), (500., 1)] {
+        let [room, reach] = [100., 10.].map(|side| Rc::new(Cell::new(side)));
+        let told = reach.clone();
+        let part = piece(cx, move |_, _| {
+            let shows_what_clips_it = canvas(
+                |_, _, _| {},
+                |_, _, window, _| {
+                    let clip = window.content_mask().bounds;
+                    window.paint_quad(fill(clip, blue()));
+                },
+            );
+            let reaches = told.get() > 100.;
+            let row = boxed(100., 10.).child(boxed(told.get(), 10.).bg(red()));
+            row.when(reaches, |row| {
+                row.child(shows_what_clips_it.absolute().size_0())
+            })
+        });
+        let held = part.clone();
+        let view = piece(cx, move |_, _| {
+            boxed(100., high).child(held.clone().retained())
+        });
+        let (held, wide) = (view.clone(), room.clone());
+        let root = piece(cx, move |_, _| {
+            let clips = boxed(wide.get(), 50.).overflow_hidden();
+            clips.child(held.clone().retained())
+        });
+        let mut native = open(&root, cx);
+        native.update(|_, cx| listen(cx));
+        room.set(150.);
+        assert_eq!(rendered_for(&root, [&view], &mut native), ([0], Vec::new()));
+        for (to, drawn) in [(130., drawn), (140., 0)] {
+            reach.set(to);
+            let rendered = rendered_for(&part, [&view], &mut native);
+            assert_eq!(rendered, ([drawn], Vec::new()), "{high}, {to}");
+            is_drawn_as_a_whole_window_is(&mut native);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_part_of_a_view_that_moved_is_drawn_into_the_layout_it_has(cx: &mut TestAppContext) {
+    for is_drawn_alone in [false, true] {
+        let [room, high] = [300., 10.].map(|side| Rc::new(Cell::new(side)));
+        let tall = high.clone();
+        let row = piece(cx, move |_, _| {
+            let tall = tall.clone();
+            let part = gpui_kit::part(move |_, _| boxed(10., tall.get()).bg(red()));
+            let below = boxed(10., 10.).bg(blue());
+            column().child(part).child(below).child(stays())
+        });
+        let (held, wide) = (row.clone(), room.clone());
+        let page = piece(cx, move |_, _| {
+            let room = boxed(wide.get(), 50.).flex().justify_center();
+            boxed(400., 50.).child(room.child(held.clone().retained()))
+        });
+        let held = page.clone();
+        let around = piece(cx, move |_, _| div().child(held.clone().retained()));
+        let root = if is_drawn_alone { &around } else { &page };
+        let mut native = open(root, cx);
+        native.update(|_, cx| listen(cx));
+        for (to, tall) in [(310., 10.), (290., 10.), (330., 20.), (320., 20.)] {
+            let grows = high.replace(tall) != tall;
+            room.set(to);
+            let rendered = rendered_for(&page, [&row], &mut native);
+            if !grows {
+                assert_eq!(rendered, ([1], Vec::new()), "{is_drawn_alone}, {to}");
+            }
+            is_drawn_as_a_whole_window_is(&mut native);
+        }
+    }
+}
+
+/// A field that grows with its rows is asked how high it is at every width it comes to, in a column on
+/// trial too. One that got another size has its view drawn once more, here by itself between two
+/// widths, so each width finds the view with nothing of its own to draw.
+#[gpui_kit::test]
+fn a_view_as_wide_as_a_room_that_is_dragged_draws_once_at_each_width(cx: &mut TestAppContext) {
+    let field = OnceCell::new();
+    let row = piece(cx, move |window, cx| {
+        let state = field.get_or_init(|| {
+            cx.new(|cx| {
+                let words = "words that wrap in a narrow room and in a wide one stand in a line";
+                let state = TextareaState::new(window, cx).auto_grow(1, 8);
+                state.default_value(words)
+            })
+        });
+        column().w_full().child(Textarea::new(state))
+    });
+    let (held, room) = (row.clone(), Rc::new(Cell::new(200.)));
+    let wide = room.clone();
+    let root = piece(cx, move |_, _| {
+        boxed(wide.get(), 300.).child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    native.update(|_, cx| listen(cx));
+    let wider = (0..24).map(|step| 200. + 8. * step as f32);
+    let there_and_back = wider.clone().skip(1).chain(wider.rev().skip(1));
+    for to in there_and_back {
+        change(&row, &mut native);
+        room.set(to);
+        let rendered = rendered_for(&root, [&row], &mut native);
+        assert_eq!(rendered, ([1], Vec::new()), "{to}");
+    }
+    is_drawn_as_a_whole_window_is(&mut native);
+}
+
 #[gpui_kit::test]
 fn a_view_with_an_edge_between_pixels_draws_where_that_is_snapped_otherwise(
     cx: &mut TestAppContext,
@@ -2530,6 +2723,54 @@ fn a_moved_view_is_drawn_where_it_stands_before_the_pointer_meets_it(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_moved_view_is_not_drawn_for_a_pointer_that_something_else_holds(cx: &mut TestAppContext) {
+    let moves: Rc<Cell<usize>> = Rc::default();
+    let told = moves.clone();
+    let row = piece(cx, move |_, _| {
+        let told = told.clone();
+        let row = boxed(100., 20.).id("row");
+        row.on_mouse_move(move |_, _, _| told.set(told.get() + 1))
+    });
+    let is_held: Rc<Cell<bool>> = Rc::default();
+    let holds = is_held.clone();
+    let grip = piece(cx, move |_, _| {
+        let holds = holds.clone();
+        let grip = canvas(
+            move |bounds, window, _| {
+                let grip = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                if holds.get() {
+                    window.capture_pointer(grip.id);
+                }
+            },
+            |_, _, _, _| {},
+        );
+        boxed(20., 20.).child(grip.size_full())
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let (scrolled, held) = (scrolls.root.clone(), grip.clone());
+    let root = piece(cx, move |_, _| {
+        let corner = div().absolute().top_0().right_0();
+        let window = div().relative().size_full().child(scrolled.clone());
+        window.child(corner.child(held.clone().retained()))
+    });
+    let mut native = open(&root, cx);
+    let (on_the_grip, on_the_row) = (point(px(390.), px(10.)), point(px(10.), px(255.)));
+    native.simulate_mouse_move(on_the_grip, None, Default::default());
+    native.simulate_mouse_down(on_the_grip, MouseButton::Left, Default::default());
+    is_held.set(true);
+    change(&grip, &mut native);
+    scrolls.to(200., &mut native);
+    scrolls.to(250., &mut native);
+    let [before] = renders([&row], &native);
+    native.simulate_mouse_move(on_the_row, MouseButton::Left, Default::default());
+    assert_eq!((renders([&row], &native), moves.get()), ([before], 0));
+    is_held.set(false);
+    native.simulate_mouse_up(on_the_row, MouseButton::Left, Default::default());
+    native.simulate_mouse_move(on_the_row, None, Default::default());
+    assert_eq!((renders([&row], &native), moves.get()), ([before + 1], 1));
+}
+
+#[gpui_kit::test]
 fn a_drag_is_told_where_a_scroll_has_each_view(cx: &mut TestAppContext) {
     let told: Rc<Cell<Option<Bounds<Pixels>>>> = Default::default();
     let hears = told.clone();
@@ -2637,7 +2878,9 @@ fn a_moved_view_that_changes_is_drawn_alone_where_it_stands(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn a_view_out_of_sight_draws_when_less_shows_it_and_not_as_it_moved(cx: &mut TestAppContext) {
+fn a_view_out_of_sight_draws_as_it_changes_and_not_as_it_moved_or_less_shows_it(
+    cx: &mut TestAppContext,
+) {
     let row = piece(cx, |_, _| boxed(100., 20.).bg(red()));
     let scrolls = Scrolls::over(&row, cx);
     let mut native = open(&scrolls.root, cx);
@@ -2648,9 +2891,9 @@ fn a_view_out_of_sight_draws_when_less_shows_it_and_not_as_it_moved(cx: &mut Tes
     assert_eq!(renders([&row], &native), [1], "it is laid elsewhere");
     scrolls.height.set(380.);
     scrolls.to(30., &mut native);
-    assert_eq!(renders([&row], &native), [2], "less of the window shows it");
+    assert_eq!(renders([&row], &native), [1], "less of the window shows it");
     change(&row, &mut native);
-    assert_eq!(renders([&row], &native), [3], "it changed");
+    assert_eq!(renders([&row], &native), [2], "it changed");
 }
 
 #[gpui_kit::test]
@@ -2660,7 +2903,7 @@ fn a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight(cx: &mut TestAppCo
             |bounds, window, _| {
                 let over = point(px(0.), px(30.));
                 let reached = Bounds::new(bounds.origin - over, bounds.size);
-                window.insert_hitbox(reached, gpui_kit::HitboxBehavior::Normal)
+                window.insert_hitbox(reached, HitboxBehavior::Normal)
             },
             |_, _, _, _| {},
         );

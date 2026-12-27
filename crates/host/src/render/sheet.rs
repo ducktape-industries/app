@@ -682,6 +682,7 @@ impl ViewTree {
         };
         let style = self.style(*style);
         let path = self.authored_path.clone();
+        self.owned().goes_by_the_body = true;
         let body = match &self.lent {
             Some(lent) => lent.body,
             None => self.supplies.body,

@@ -633,7 +633,9 @@ fn request_layout_view(
     })
 }
 
-/// Places the layout an unchanged view has, or renders the view and keeps the layout it asks for.
+/// Places the layout an unchanged view has, or renders the view and keeps the layout it asks for. One
+/// that changed has its layout placed too where the elements around it take over theirs, as those of a
+/// view that only moved do: it is rendered into that at its prepaint, or comes apart there.
 fn request_kept_layout(
     entity_id: EntityId,
     global_id: &GlobalElementId,
@@ -648,8 +650,8 @@ fn request_kept_layout(
         cx.entities.extend_accessed(fresh.accessed.iter().copied());
         return (window.place_layout(&fresh.layout.kept), laid_out);
     }
-    let unchanged = !window.must_draw(entity_id);
-    if !unchanged && window.draws_alone() {
+    let lies_as_it_did = !window.must_draw(entity_id) || window.hands_a_layout_over();
+    if !lies_as_it_did && window.draws_alone() {
         let state = window.element_state_mut::<Box<ViewElementState>>(global_id);
         let kept = state
             .and_then(|state| state.layout.as_ref())
@@ -662,7 +664,7 @@ fn request_kept_layout(
     if let Some(state) = window.element_state_mut::<Box<ViewElementState>>(global_id) {
         let kept = state
             .layout
-            .take_if(|layout| !unchanged || layout.inputs != inputs);
+            .take_if(|layout| !lies_as_it_did || layout.inputs != inputs);
         drop(kept);
         if let Some(layout) = &state.layout {
             cx.entities.extend_accessed(state.accessed.iter().copied());

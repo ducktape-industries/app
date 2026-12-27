@@ -170,7 +170,6 @@ impl OverlayLayer {
             let scroll = page.scroll.clone();
             let (strip, strip_at) = (page.strip.clone(), page.strip_at.clone());
             let in_strip = narrow.then_some((at, wide));
-            let this = cx.entity();
             canvas(
                 move |_, window, cx| {
                     let now = handles
@@ -187,24 +186,7 @@ impl OverlayLayer {
                         strip.scroll_to_item(tab);
                     }
                 },
-                move |_, _, window, _| {
-                    crate::shell::pane_drag::follow_pointer(this, window, |this, to, window, cx| {
-                        let Some((from, start)) = this.settings_moved.held else {
-                            return;
-                        };
-                        let Some(to) = to else {
-                            this.settings_moved.held = None;
-                            cx.notify();
-                            return;
-                        };
-                        let by = (start.0 + to.0 - from.0, start.1 + to.1 - from.1);
-                        let (.., by) = placed(this.room(window), this.inset(window, cx), by);
-                        if by != this.settings_moved.by {
-                            this.settings_moved.by = by;
-                            cx.notify();
-                        }
-                    })
-                },
+                |_, _, _, _| {},
             )
             .absolute()
             .size_0()
@@ -293,7 +275,28 @@ impl OverlayLayer {
         let shut = self.overlays.clone();
         let surface = ink.surface;
         let (top, tall, by) = placed(room, inset, self.settings_moved.by);
+        let grip = crate::shell::pane_drag::grip(
+            cx.entity(),
+            self.settings_moved.held.map(|_| CursorStyle::ClosedHand),
+            |this, to, window, cx| {
+                let Some((from, start)) = this.settings_moved.held else {
+                    return;
+                };
+                let Some(to) = to else {
+                    this.settings_moved.held = None;
+                    cx.notify();
+                    return;
+                };
+                let by = (start.0 + to.0 - from.0, start.1 + to.1 - from.1);
+                let (.., by) = placed(this.room(window), this.inset(window, cx), by);
+                if by != this.settings_moved.by {
+                    this.settings_moved.by = by;
+                    cx.notify();
+                }
+            },
+        );
         let title = div()
+            .relative()
             .h(px(STRIP))
             .flex_shrink_0()
             .flex()
@@ -303,10 +306,7 @@ impl OverlayLayer {
             .pr(px(6.))
             .border_b_1()
             .border_color(ink.line)
-            .cursor(match self.settings_moved.held {
-                Some(_) => CursorStyle::ClosedHand,
-                None => CursorStyle::OpenHand,
-            })
+            .cursor(CursorStyle::OpenHand)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -324,6 +324,7 @@ impl OverlayLayer {
                     cx.notify();
                 }),
             )
+            .child(grip)
             .child(sans(500, 13.).child(t.says("Settings", "설정")))
             .child(crate::a11y::keyboard(
                 div()

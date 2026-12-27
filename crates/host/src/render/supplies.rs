@@ -42,7 +42,7 @@ impl ViewTree {
         if self.supplies.body != laid {
             self.supplies.body = laid;
             self.tell_beside(cx, |tree, cx| tree.set_body(body, cx));
-            cx.notify();
+            self.touch_owners(cx, |owned| owned.goes_by_the_body);
         }
     }
 

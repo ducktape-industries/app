@@ -365,7 +365,10 @@ impl ViewTree {
             }),
             _ => None,
         };
-        self.owned().placed_in_an_outer_layer |= lent.is_some();
+        let mut owned = self.owned();
+        owned.placed_in_an_outer_layer |= lent.is_some();
+        owned.goes_by_the_body |= lent.is_some();
+        drop(owned);
         let frame = div().id(native_id(id)).relative().refine_style(&style);
         let viewport = (!flows).then(|| {
             self.scrolls

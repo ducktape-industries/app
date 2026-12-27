@@ -122,7 +122,8 @@ fn record_as(
     }
     let shown = Shown::new(bounds, window);
     window.with_global_id(name.into(), |global, window| {
-        let path = &global[..global.len().saturating_sub(1)];
+        let mut path = global.ids();
+        path.pop();
         let id = match (&native.known_as, path.last()) {
             (Some(known_as), _) => known_as.to_string(),
             (None, own) => own.map(ToString::to_string).unwrap_or_default(),
