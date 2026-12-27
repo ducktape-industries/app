@@ -22,10 +22,7 @@ pub(in crate::shell) fn label(
         Content::Artifact => t.says("Artifact", "아티팩트"),
         Content::Settings => t.says("Settings", "설정"),
         Content::HaloLog => t.says("Halo log", "halo 로그"),
-        Content::View(program) => (rail.iter().find(|row| row.program == program)).map_or_else(
-            || Words::as_is(program.to_owned()),
-            |row| Words::as_is(row.label.clone()),
-        ),
+        Content::View(program) => Words::as_is(screens::program_name(rail, program)),
     }
 }
 

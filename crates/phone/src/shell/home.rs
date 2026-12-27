@@ -14,7 +14,7 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::render::Worn;
 use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
-use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships};
+use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships, name_as_read};
 use ducktape_host::session::{Cleared, Link, Notifications};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputMode, InputState};
@@ -70,22 +70,9 @@ impl Drawn {
     }
 }
 
-pub fn name_of(row: &RailRow) -> String {
-    match row.ships {
-        Ships::View => row.label.clone(),
-        Ships::Nothing | Ships::Unknown => {
-            let spaced = row.label.replace('-', " ");
-            let mut chars = spaced.chars();
-            chars.next().map_or(spaced.clone(), |first| {
-                first.to_uppercase().collect::<String>() + chars.as_str()
-            })
-        }
-    }
-}
-
 /// `program` by its `row`'s name, or by its own while the network lists none.
 pub fn name_in(row: Option<&RailRow>, program: &str) -> String {
-    row.map_or_else(|| program.to_owned(), name_of)
+    row.map_or_else(|| name_as_read(program), |row| row.label.clone())
 }
 
 /// Every program the network lists with a view, or still on its way, in
@@ -249,7 +236,7 @@ pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
         .justify_center()
         .bg(ground);
     if row.icon.is_empty() {
-        let initial = initial(&name_of(row));
+        let initial = initial(&row.label);
         let word = palette.in_a_mark();
         tile.child(a11y::said_otherwise(
             word.text(look::BODY, FontWeight::MEDIUM, ink)
@@ -266,7 +253,7 @@ pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
 }
 
 fn answers(row: &RailRow, query: &str) -> bool {
-    query.is_empty() || name_of(row).to_lowercase().contains(query) || row.program.contains(query)
+    query.is_empty() || row.label.to_lowercase().contains(query) || row.program.contains(query)
 }
 
 pub(super) const FILTER: Both<&'static str> = Both::new("Filter by name", "이름으로 찾기");
@@ -373,7 +360,7 @@ impl Run {
         let (total, place) = (views.len(), views.len() - left + 1);
         Some(match views.iter().find(|row| row.prep == Prep::Working) {
             Some(row) => {
-                let name = name_of(row);
+                let name = &row.label;
                 t.says(
                     format!("Preparing {place}/{total} · {name}"),
                     format!("준비하는 중 {place}/{total} · {name}"),
@@ -487,7 +474,7 @@ pub(super) fn tile(
     let program = row.program;
     let at = ducktape_host::runtime::slug(program);
     let (tile_id, note_id) = (format!("{section}/{at}"), format!("{section}/{at}/note"));
-    let name = name_of(row);
+    let name = row.label.clone();
     let prepared = row.prep == Prep::Settled;
     let mut face = glyph(row, 60., 30., palette);
     if !prepared {
@@ -1678,18 +1665,6 @@ mod tests {
             prep: Prep::Settled,
             door: Door::Rail,
         }
-    }
-
-    #[test]
-    fn a_tile_names_its_program_by_manifest_else_by_id() {
-        for note in [None, Some(Note::Loading), Some(Note::Failed)] {
-            assert_eq!(name_of(&row("npm mirror", note)), "npm mirror");
-        }
-        let unread = RailRow {
-            ships: Ships::Unknown,
-            ..row("forge-view", Some(Note::Loading))
-        };
-        assert_eq!(name_of(&unread), "Forge view");
     }
 
     #[test]

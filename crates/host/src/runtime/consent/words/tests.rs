@@ -356,7 +356,13 @@ fn a_description_reads_as_its_title_then_its_fields() {
         title: forged.into(),
         fields: vec![field(forged, Value::text(forged))],
     });
-    assert_eq!(said, ["abc", "abc: abc"]);
+    assert_eq!(said, ["a bc", "a bc: a bc"]);
+    let sentences = "Crosspond needs this to do its work.\n\nLet it run.";
+    let said = operation_of(Description {
+        title: sentences.into(),
+        fields: Vec::new(),
+    });
+    assert_eq!(said, ["Crosspond needs this to do its work. Let it run."]);
 }
 
 #[test]

@@ -679,8 +679,16 @@ pub fn outside_grant(
 
 const MAX_VALUE: usize = 160;
 
+const BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+/// On one line, a space where a line broke: two sentences on two lines never run into one word.
 fn clip(text: &str) -> String {
-    let text: String = (text.chars()).filter(super::super::kernel::plain).collect();
+    let lines: Vec<&str> = (text.split(BREAKS))
+        .filter(|line| !line.is_empty())
+        .collect();
+    let text: String = (lines.join(" ").chars())
+        .filter(super::super::kernel::plain)
+        .collect();
     match text.char_indices().nth(MAX_VALUE) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text,

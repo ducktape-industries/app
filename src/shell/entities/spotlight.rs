@@ -7,6 +7,7 @@ use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::acts::Offered;
 use crate::runtime::{RailRow, Ships};
+use crate::shell::screens;
 use crate::shell::shortcuts::{Does, Toward};
 use crate::ui::layout::{Layout, Side};
 use ::words::Fit;
@@ -249,9 +250,7 @@ fn owner_of(rail: &[RailRow], link: &str) -> String {
     let Ok(link) = ducklink::Link::parse(link) else {
         return String::new();
     };
-    (rail.iter())
-        .find(|listed| listed.program == link.program)
-        .map_or(link.program, |listed| listed.label.clone())
+    screens::program_name(rail, &link.program)
 }
 
 /// What Search offers to do with a desk that shows something: its window with the keys to a side, or shown
@@ -360,9 +359,7 @@ pub(crate) fn listed(
             )
         }));
         rows.extend(reached.acts.iter().cloned().map(|offered| {
-            let owner = (reached.rail.iter())
-                .find(|listed| listed.program == offered.program)
-                .map_or_else(|| offered.program.to_owned(), |listed| listed.label.clone());
+            let owner = screens::program_name(reached.rail, offered.program);
             let act = offered.offer;
             let title = format!("{} · {}", act.name, act.target);
             let inputs = (act.inputs.into_iter())
@@ -1072,7 +1069,7 @@ mod tests {
         let task = ducklink::mint(&chain, "ducktape-industries/task", &["1594"]).unwrap();
         let page = ducklink::mint(&chain, "ducktape-industries/pages", &["1797461594"]).unwrap();
         assert_eq!(owner_of(&rail, &task), "Tasks");
-        assert_eq!(owner_of(&rail, &page), "ducktape-industries/pages");
+        assert_eq!(owner_of(&rail, &page), "Pages");
         assert_eq!(owner_of(&rail, "not a link"), "");
     }
 

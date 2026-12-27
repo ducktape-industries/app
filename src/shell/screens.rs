@@ -1,14 +1,11 @@
-//! Names as the bar shows them: a raw program id read as a label, and an
-//! account name's initials. (screens_tests.rs pins `screens::initials`;
-//! the file keeps its name until that test moves.)
+//! Names as the shell shows them: a program's, by its row or, where the rail lists none, as
+//! [`name_as_read`] says it, and an account name's initials. (screens_tests.rs pins
+//! `screens::initials`; the file keeps its name until that test moves.)
+use crate::runtime::{RailRow, name_as_read};
 
-pub(super) fn prettify(id: &str) -> String {
-    let spaced = id.replace('-', " ");
-    let mut chars = spaced.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => spaced,
-    }
+pub(super) fn program_name(rail: &[RailRow], program: &str) -> String {
+    let row = rail.iter().find(|row| row.program == program);
+    row.map_or_else(|| name_as_read(program), |row| row.label.clone())
 }
 
 pub(super) fn initials(name: &str) -> String {

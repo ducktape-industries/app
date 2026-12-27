@@ -1,5 +1,6 @@
 //! One press moves the screen once: what the shell brings is moved by the shell alone.
 use super::*;
+use ducktape_host::runtime::name_as_read;
 
 #[gpui_kit::test]
 fn a_page_brought_from_a_sheet_stands_where_the_sheet_goes_down(cx: &mut TestAppContext) {
@@ -100,14 +101,16 @@ fn a_screen_sent_to_a_place_is_headed_by_its_program_only_once_that_is_a_wait(
     }
     under_a_sheet(&root, UNDER, cx);
     root.update(cx, |root, cx| root.open(HOME, cx));
-    assert!(is_headed(HOME, 0, cx), "at its home that is what it shows");
+    let home = name_as_read(HOME);
+    assert!(is_headed(&home, 0, cx), "at its home that is what it shows");
     under_a_sheet(&root, UNDER, cx);
     root.update(cx, |root, cx| root.open_at(SENT, "room/1", cx));
+    let sent = name_as_read(SENT);
     for after in [0, 150] {
-        assert!(!is_headed(SENT, after, cx), "its view names the place");
+        assert!(!is_headed(&sent, after, cx), "its view names the place");
     }
-    is_headed(SENT, 60, cx);
-    assert!(is_headed(SENT, 100, cx), "a wait says what it waits for");
+    is_headed(&sent, 60, cx);
+    assert!(is_headed(&sent, 100, cx), "a wait says what it waits for");
 }
 
 #[gpui_kit::test]
@@ -183,15 +186,16 @@ fn a_view_whose_first_frame_is_still_out_is_headed_as_one_that_loads(cx: &mut Te
         })
     };
     assert_eq!(draws(cx), (false, false), "its first frame is out");
+    let sent = name_as_read(SENT);
     for after in [0, 150] {
-        assert!(!is_headed(SENT, after, cx), "its view names the place");
+        assert!(!is_headed(&sent, after, cx), "its view names the place");
     }
-    is_headed(SENT, 60, cx);
-    assert!(is_headed(SENT, 100, cx), "a wait says what it waits for");
+    is_headed(&sent, 60, cx);
+    assert!(is_headed(&sent, 100, cx), "a wait says what it waits for");
     assert!(pump.release_next(), "its home, which is not drawn");
     cx.run_until_parked();
     assert!(draws(cx).0, "the load stands there now");
-    assert!(is_headed(SENT, 0, cx), "one wait, not a second one");
+    assert!(is_headed(&sent, 0, cx), "one wait, not a second one");
     pump.at_once();
     pump.release_all();
     run_out(cx);

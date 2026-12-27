@@ -3533,11 +3533,12 @@ impl Windows {
                 cx,
             );
         }
+        let name = crate::shell::screens::program_name(on.rail.read(cx).rows(), program);
         self.seat_opens(on, crate::runtime::intern(program), None, opens, cx);
         self.refused(
             phrase(
-                format!("That link is to {label}, not this network; opened {program}."),
-                format!("이 링크는 이 네트워크가 아니라 {label}의 것이라 {program}만 열었습니다."),
+                format!("That link is to {label}, not this network; opened {name}."),
+                format!("이 링크는 이 네트워크가 아니라 {label}의 것이라 {name}만 열었습니다."),
             ),
             cx,
         );

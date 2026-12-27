@@ -1559,10 +1559,7 @@ fn folded_icon(row: &crate::runtime::RailRow) -> Option<SharedString> {
 }
 
 pub(in crate::shell) fn tab_label(row: &crate::runtime::RailRow) -> Words {
-    Words::as_is(match row.ships {
-        crate::runtime::Ships::View => row.label.clone(),
-        _ => screens::prettify(&row.label),
-    })
+    Words::as_is(row.label.clone())
 }
 
 #[cfg(test)]

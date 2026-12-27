@@ -3109,7 +3109,7 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
             .expect("the window's box");
         assert_eq!(
             node["name"],
-            format!("{PROGRAM}, {title}"),
+            format!("Pane title view, {title}"),
             "window {index}"
         );
     }
@@ -3132,6 +3132,15 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
     turn(&mut native);
     assert_eq!(titles(&mut native)[1], (seats[1].0, None), "empty clears");
     assert_eq!(seen.get(), 1);
+}
+
+#[test]
+fn a_program_the_network_lists_no_more_goes_by_the_name_its_pane_says() {
+    use ducktape_host::locale::Tongue;
+    let content = layout::Content::View("owner/foo-bar");
+    let label = super::panes::label(&[], content, Tongue::English);
+    let says = crate::runtime::name_as_read("owner/foo-bar");
+    assert_eq!((label.as_str(), says.as_str()), ("Foo bar", "Foo bar"));
 }
 
 /// A window of its own carries its name on the system's title bar, where
@@ -3169,7 +3178,8 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
         }
         out.window_title()
     };
-    assert_eq!(shown(&mut out).as_deref(), Some(PROGRAM), "unnamed: the id");
+    let unnamed = "Popout title view";
+    assert_eq!(shown(&mut out).as_deref(), Some(unnamed), "its id, as read");
     name_for_test(&app.net.network, PROGRAM, "Chat");
     assert_eq!(shown(&mut out).as_deref(), Some("Chat"), "its view loaded");
     let seat = out.update(|_, cx| {

@@ -40,7 +40,7 @@ impl Asker {
         consent::moved();
         match told.answer().await {
             Some(true) => Ok(()),
-            _ => Err(refused("the person did not confirm")),
+            _ => Err(refused("you didn’t approve it")),
         }
     }
 }

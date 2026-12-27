@@ -3,9 +3,10 @@
 use super::*;
 use ducktape_host::locale::{choose, left_in_english};
 
-const AS_IS: [&str; 19] = [
+const AS_IS: [&str; 21] = [
     "Ducktape",
     "lab",
+    "Lab",
     "http",
     "https",
     "duckpond",
@@ -21,6 +22,7 @@ const AS_IS: [&str; 19] = [
     "stable",
     "dev",
     "phone",
+    "Phone",
     "root",
     "test",
 ];

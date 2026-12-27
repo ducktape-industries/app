@@ -1235,8 +1235,10 @@ pub fn named(program: &str) -> &str {
     program.rsplit_once('/').map_or(program, |(_, name)| name)
 }
 
+/// The name a program goes by wherever no view of its own names it.
 pub fn name_as_read(program: &str) -> String {
-    let mut letters = named(program).chars();
+    let spaced = named(program).replace('-', " ");
+    let mut letters = spaced.chars();
     let first = letters.next().map(|first| first.to_uppercase());
     first.into_iter().flatten().chain(letters).collect()
 }
@@ -1313,7 +1315,7 @@ impl Note {
 /// The programs the rail lists, in the rail's order (the views no group
 /// holds, by their manifest's `order` and then the roster's; then each
 /// group by name, its members the same way), with the name each one's
-/// view gives itself (its program name until the manifest is read) and
+/// view gives itself ([`name_as_read`] until the manifest is read) and
 /// whether it has a view at all.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RailRow {
@@ -1456,10 +1458,9 @@ impl Roster {
                 };
                 let listing = listing.as_deref();
                 let label = listing
-                    .map(|listing| listing.name.as_str())
+                    .map(|listing| listing.name.clone())
                     .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| named(program))
-                    .to_owned();
+                    .unwrap_or_else(|| name_as_read(program));
                 let (icon, tint, description) = listing.map_or_else(Default::default, |listing| {
                     let description = listing.description.clone();
                     (listing.icon.clone(), listing.tint, description)
@@ -2178,7 +2179,7 @@ mod rail_tests {
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
-        assert_eq!(row.label, program);
+        assert_eq!(row.label, "Rail tests unmounted");
         assert_eq!(row.note, Some(Note::Loading));
         assert_eq!(
             row.ships,
@@ -2263,7 +2264,7 @@ mod rail_tests {
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
-        assert_eq!(row.label, "owner-named");
+        assert_eq!(row.label, "Owner named");
         assert_eq!(row.note, Some(Note::Loading));
     }
 

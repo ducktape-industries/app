@@ -136,7 +136,8 @@ fn a_programs_page_keeps_its_way_back_while_the_network_lists_it_no_longer(
     run_out(cx);
     assert_eq!(shown(&root, cx), (Page::About(GONE), 1));
     let page = heard(cx);
-    assert!(page.iter().any(|said| said.ends_with(GONE)), "{page:?}");
+    let name = ducktape_host::runtime::name_as_read(GONE);
+    assert!(page.iter().any(|said| said.ends_with(&name)), "{page:?}");
     click("about/back", cx);
     assert_eq!(shown(&root, cx), (Page::Root(Tab::Home), 0));
 }

@@ -38,7 +38,7 @@ pub fn tile(
             .bg(ground),
         |face, row| face.child(home::glyph(row, MINI, MINI / 2., palette)),
     );
-    let names: Vec<String> = members.iter().map(|row| home::name_of(row)).collect();
+    let names: Vec<&str> = members.iter().map(|row| row.label.as_str()).collect();
     let holds = SharedString::from(names.join(", "));
     let tile = div()
         .id(SharedString::from(tile_id.clone()))

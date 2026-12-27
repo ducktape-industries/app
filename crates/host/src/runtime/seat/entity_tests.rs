@@ -1379,12 +1379,12 @@ fn a_pane_with_no_view_says_whether_its_program_runs_without_one(cx: &mut TestAp
         let words = standin.expect("the seat still shows its tree").words;
         words.of(Tongue::English).to_string()
     };
-    let gone = "This network no longer runs Retired-test.";
+    let gone = "This network no longer runs Retired test.";
     assert_eq!(words(&native), gone);
     network.faces.wear_for_test(PROGRAM, None);
     mounted_of(&seat, &native).lock().unwrap().retire();
     native.run_until_parked();
-    let unseen = "Retired-test works in the background and has no screen.";
+    let unseen = "Retired test works in the background and has no screen.";
     assert_eq!(words(&native), unseen);
 }
 
@@ -1755,7 +1755,7 @@ fn a_poisoned_seat_still_draws(cx: &mut TestAppContext) {
         s.standin()
             .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
     });
-    let gone = "This network no longer runs Poisoned-seat-test.";
+    let gone = "This network no longer runs Poisoned seat test.";
     assert_eq!(
         words.as_deref(),
         Some(gone),
