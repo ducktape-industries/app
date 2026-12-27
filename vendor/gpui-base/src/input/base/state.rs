@@ -3398,7 +3398,10 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         match window.scroll_take(self.scroll_target) {
-            Some(take) => self.on_scroll_wheel(&take.event(event), window, cx),
+            Some(take) => {
+                let event = take.event(event, window.line_height());
+                self.on_scroll_wheel(&event, window, cx)
+            }
             None => {
                 self.let_go_of_scroll(window, cx);
                 self.edit_menu_on_scroll(event.touch_phase, cx);
@@ -3571,7 +3574,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// The text as a scroller under the pointer, offered to the window, which
     /// picks the one scroller a scroll gesture moves.
-    pub(super) fn scroll_offer(&self) -> gpui::ScrollOffer {
+    pub(super) fn scroll_offer(&self, top: Pixels) -> gpui::ScrollOffer {
         let offset = self.scroll_handle.offset();
         let width = self.scroll_size.width;
         let shown = self.input_bounds.size.width;
@@ -3580,6 +3583,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let right = clamp_horizontal_scroll_offset(reach, width, shown, self.text_align);
         gpui::ScrollOffer {
             target: self.scroll_target,
+            top,
             scrolls_x: width > shown,
             scrolls_y: self.overflows_vertically(),
             offset: gpui::point(offset.x - right, offset.y),

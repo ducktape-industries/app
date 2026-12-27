@@ -4816,6 +4816,7 @@ impl Window {
             self.draw_whole(cx);
             self.reuse.read_unkept = cx.entities.take_accessed_unkept();
         }
+        self.scroll_gesture.is_shown();
         self.reuse.laid_aside = None;
         self.element_states.sweep(|_| false);
         #[cfg(any(test, feature = "test-support"))]
@@ -7040,6 +7041,11 @@ impl Window {
         hitboxes.position(|placed| placed.id == hitbox)
     }
 
+    /// Where a scroll has a hitbox now, in the frame on screen.
+    pub fn hitbox_bounds(&self, hitbox: HitboxId) -> Option<Bounds<Pixels>> {
+        Some(self.rendered_frame.hitboxes[self.hitbox_index(hitbox)?].bounds)
+    }
+
     /// What clips a hitbox in the frame on screen, where a scroll has it now.
     pub fn hitbox_clip(&self, hitbox: HitboxId) -> Option<Bounds<Pixels>> {
         let placed = &self.rendered_frame.hitboxes[self.hitbox_index(hitbox)?];
@@ -7198,6 +7204,21 @@ impl Window {
         self.scroll_gesture.offer(offer);
     }
 
+    /// Say that `hitbox` leads the scroller `target`, which stands in it: a wheel or a trackpad that
+    /// goes up over that scroller moves what is around it until the start of `hitbox` is in sight, as
+    /// far as the scroller stays under the pointer, and from there the scroller. Call it from a
+    /// capture-phase [`ScrollEvent`](crate::ScrollEvent) listener while `hitbox` should handle the
+    /// scroll.
+    pub fn lead_scroll(&mut self, hitbox: HitboxId, target: crate::ScrollTargetId) {
+        let (Some(at), Some(clip)) = (self.hitbox_bounds(hitbox), self.hitbox_clip(hitbox)) else {
+            return;
+        };
+        self.scroll_gesture.lead(crate::scroll_gesture::ScrollLead {
+            target,
+            hidden: clip.top() - at.top(),
+        });
+    }
+
     /// What `target` moves by for the scroll event being dispatched: `None` unless the
     /// gesture belongs to it. Call it from the scroller's bubble-phase listener.
     pub fn scroll_take(&self, target: crate::ScrollTargetId) -> Option<crate::ScrollTake> {
@@ -7210,7 +7231,7 @@ impl Window {
         target: crate::ScrollTargetId,
         event: &crate::ScrollEvent,
     ) -> Option<crate::ScrollEvent> {
-        self.scroll_gesture.pan(target, event)
+        self.scroll_gesture.pan(target, event, self.line_height())
     }
 
     /// Prepaints what stands inside the scroller `target`, whose box is `bounds`. The accessibility
@@ -7858,7 +7879,7 @@ impl Window {
         }
 
         if let Some((_, source, delta)) = scroll {
-            self.scroll_gesture.resolve(delta, source);
+            self.scroll_gesture.resolve(delta, pointer.y, source);
         }
 
         // Bubble phase, where most normal handlers do their work.

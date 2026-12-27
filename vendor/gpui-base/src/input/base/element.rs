@@ -1482,8 +1482,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     state.wheel_taken = None;
                     state.wheel_start = start;
                 });
-                if frame.should_handle_scroll(window) {
-                    window.offer_scroll(state.read(cx).scroll_offer());
+                let over = window.hitbox_bounds(frame);
+                if let Some(bounds) = over.filter(|_| frame.should_handle_scroll(window)) {
+                    window.offer_scroll(state.read(cx).scroll_offer(bounds.top()));
                 }
                 if !hitbox.should_handle_scroll(window) {
                     return;

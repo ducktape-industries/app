@@ -1,6 +1,7 @@
 //! Which scroller a scroll gesture moves, and along which axis: the window picks one when the
 //! gesture's first movement arrives, so nested scrollers never share a movement, and keeps it. A
-//! wheel's or a trackpad's gesture that runs it to its end goes on in the next one around it.
+//! wheel's or a trackpad's gesture that runs it to its end goes on in the next one around it, and one
+//! that goes up over a scroller something leads brings that into sight first.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,6 +33,8 @@ impl Default for ScrollTargetId {
 pub struct ScrollOffer {
     /// The scroller.
     pub target: ScrollTargetId,
+    /// Where its box begins in the window now ([`crate::Window::hitbox_bounds`]).
+    pub top: Pixels,
     /// Whether it scrolls sideways.
     pub scrolls_x: bool,
     /// Whether it scrolls up and down.
@@ -69,6 +72,15 @@ impl ScrollOffer {
     }
 }
 
+/// What a wheel or a trackpad that goes up over the scroller `target` brings into sight before it
+/// moves that scroller ([`crate::Window::lead_scroll`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollLead {
+    pub(crate) target: ScrollTargetId,
+    /// How much of it, from its start on, is above what shows it.
+    pub(crate) hidden: Pixels,
+}
+
 /// The way a drag moves an element that scrolls nothing
 /// ([`crate::StatefulInteractiveElement::on_pan`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +99,12 @@ pub enum PanWay {
 impl PanWay {
     /// The offer an element pulled this way makes for a gesture of `source`: a wheel or a trackpad
     /// pulls a row aside, and moves no sheet.
-    pub(crate) fn offer(self, target: ScrollTargetId, source: ScrollSource) -> Option<ScrollOffer> {
+    pub(crate) fn offer(
+        self,
+        target: ScrollTargetId,
+        top: Pixels,
+        source: ScrollSource,
+    ) -> Option<ScrollOffer> {
         let (offset, max) = match self {
             Self::Left => (point(px(0.), px(0.)), point(px(1.), px(0.))),
             Self::Right => (point(px(-1.), px(0.)), point(px(1.), px(0.))),
@@ -98,6 +115,7 @@ impl PanWay {
         let hears = !upright || source == ScrollSource::Touch;
         hears.then_some(ScrollOffer {
             target,
+            top,
             scrolls_x: !upright,
             scrolls_y: upright,
             offset,
@@ -121,6 +139,10 @@ pub enum ScrollTake {
     /// The delta along the other axis, moving this one: a wheel that only
     /// turns up and down over a scroller that only goes sideways.
     Across(Axis),
+    /// No more than this of a delta that goes up.
+    UpTo(Pixels),
+    /// What is left of a delta that goes up past this much of it.
+    Past(Pixels),
 }
 
 impl ScrollTake {
@@ -132,6 +154,8 @@ impl ScrollTake {
             Self::Both => delta,
             Self::Across(Axis::Horizontal) => point(delta.y, Pixels::ZERO),
             Self::Across(Axis::Vertical) => point(Pixels::ZERO, delta.x),
+            Self::UpTo(way) => point(Pixels::ZERO, delta.y.min(way)),
+            Self::Past(way) => point(Pixels::ZERO, (delta.y - way).max(Pixels::ZERO)),
         }
     }
 
@@ -140,14 +164,19 @@ impl ScrollTake {
         match self {
             Self::Along(axis) | Self::Across(axis) => (axis, self.apply(delta).along(axis)),
             Self::Both => mostly(delta),
+            Self::UpTo(_) | Self::Past(_) => (Axis::Vertical, self.apply(delta).y),
         }
     }
 
-    /// `event` as its scroller takes it: the delta cut to the part it moves by.
-    pub fn event(self, event: &ScrollEvent) -> ScrollEvent {
-        let delta = match event.delta {
-            ScrollDelta::Pixels(delta) => ScrollDelta::Pixels(self.apply(delta)),
-            ScrollDelta::Lines(lines) => {
+    /// `event` as its scroller takes it: the delta cut to the part it moves by. Where a line is
+    /// parted, that is told in pixels, by its height.
+    pub fn event(self, event: &ScrollEvent, line_height: Pixels) -> ScrollEvent {
+        let delta = match (event.delta, self) {
+            (delta, Self::UpTo(_) | Self::Past(_)) => {
+                ScrollDelta::Pixels(self.apply(delta.pixel_delta(line_height)))
+            }
+            (ScrollDelta::Pixels(delta), _) => ScrollDelta::Pixels(self.apply(delta)),
+            (ScrollDelta::Lines(lines), _) => {
                 let taken = self.apply(point(px(lines.x), px(lines.y)));
                 ScrollDelta::Lines(point(f32::from(taken.x), f32::from(taken.y)))
             }
@@ -164,6 +193,8 @@ struct Latch {
     target: ScrollTargetId,
     take: ScrollTake,
     pans: bool,
+    /// It has the gesture only until what leads the scroller under the pointer is in sight.
+    lent: bool,
 }
 
 impl Latch {
@@ -172,6 +203,7 @@ impl Latch {
             target: offer.target,
             take,
             pans: offer.pans,
+            lent: false,
         }
     }
 
@@ -203,6 +235,11 @@ pub(crate) struct ScrollGesture {
     /// The event being dispatched is where the finger's gesture became its scroller's.
     begins: bool,
     offers: Vec<ScrollOffer>,
+    leads: Vec<ScrollLead>,
+    /// The scroller that takes the event being dispatched before `current` does, up to this much.
+    first: Option<(ScrollTargetId, Pixels)>,
+    /// How far leads were brought since the frame on screen, which says where they were in it.
+    brought: Pixels,
     /// The offer of the scroller the event being dispatched moves, or, while no movement chose
     /// one, of the one in front that says where it rests.
     stands: Option<(ScrollOffer, Pixels)>,
@@ -239,8 +276,10 @@ impl ScrollGesture {
             self.latch = None;
         }
         self.current = None;
+        self.first = None;
         self.begins = false;
         self.offers.clear();
+        self.leads.clear();
     }
 
     /// The scroller the gesture is moving up or down.
@@ -261,9 +300,21 @@ impl ScrollGesture {
         self.offers.push(offer);
     }
 
-    pub(crate) fn resolve(&mut self, delta: Point<Pixels>, source: ScrollSource) {
+    pub(crate) fn lead(&mut self, lead: ScrollLead) {
+        self.leads.push(lead);
+    }
+
+    /// Picks what the event being dispatched moves, with the pointer `down` the window.
+    pub(crate) fn resolve(&mut self, delta: Point<Pixels>, down: Pixels, source: ScrollSource) {
         if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
             let goes_on = source == ScrollSource::Pointer && self.meant.is_none();
+            let brings = goes_on.then(|| self.brings(delta, down)).flatten();
+            if let Some((latch, first)) = brings {
+                (self.latch, self.first) = (Some(latch), first);
+                self.brought += first.map_or(delta.y, |(_, way)| way);
+            } else if delta.y > Pixels::ZERO {
+                self.latch.take_if(|held| held.lent);
+            }
             if let Some(held) = self.latch.filter(|_| goes_on) {
                 self.latch = around(&self.offers, held, delta).or(self.latch);
             }
@@ -299,6 +350,53 @@ impl ScrollGesture {
         self.offers.clear();
     }
 
+    /// Who has the gesture while it goes up over a scroller before what leads that one is in sight:
+    /// the scroller around it, for the way that is left, and by an event that goes further the one
+    /// inside for the rest. The way ends where the scroller would go from under the pointer, so of a
+    /// lead too tall to stand over it whole the part next to it is brought.
+    fn brings(
+        &self,
+        delta: Point<Pixels>,
+        down: Pixels,
+    ) -> Option<(Latch, Option<(ScrollTargetId, Pixels)>)> {
+        let axis = match self.latch {
+            Some(held) => held.take.moves(delta).0,
+            None => mostly(delta).0,
+        };
+        if axis != Axis::Vertical || delta.y <= Pixels::ZERO {
+            return None;
+        }
+        let moves = |offer: &&ScrollOffer| {
+            !offer.pans && scrolls(offer, axis) && has_room(offer, axis, delta.y)
+        };
+        self.leads.iter().find_map(|lead| {
+            let mut offers = self.offers.iter();
+            let at = offers.position(|offer| offer.target == lead.target)?;
+            let (around, led) = self.offers.split_at(at);
+            let is_among_them = |held: Latch| led.iter().any(|offer| offer.target == held.target);
+            let is_anothers = (self.latch).is_some_and(|held| !held.lent && !is_among_them(held));
+            let way = lead.hidden.min(down - led[0].top) - self.brought;
+            if is_anothers || way <= UNSEEN {
+                return None;
+            }
+            let outer = around.iter().rev().find(moves)?;
+            let inner = led.iter().rev().find(moves)?;
+            let lent = Latch {
+                lent: true,
+                ..Latch::along(outer, axis)
+            };
+            Some(match delta.y <= way {
+                true => (lent, None),
+                false => (Latch::along(inner, axis), Some((outer.target, way))),
+            })
+        })
+    }
+
+    /// The window was drawn, whole or in parts, so its frame shows every lead where it was brought.
+    pub(crate) fn is_shown(&mut self) {
+        self.brought = Pixels::ZERO;
+    }
+
     /// How much further than `glide`, what the finger left gliding, the scroll that ends with the
     /// event being dispatched comes to rest.
     pub(crate) fn settles_by(&self, glide: Point<Pixels>) -> Option<Pixels> {
@@ -312,16 +410,24 @@ impl ScrollGesture {
     }
 
     pub(crate) fn take(&self, target: ScrollTargetId) -> Option<ScrollTake> {
-        self.current
-            .filter(|latch| latch.target == target)
-            .map(|latch| latch.take)
+        let held = self.current.filter(|latch| latch.target == target);
+        match self.first {
+            Some((first, way)) if first == target => Some(ScrollTake::UpTo(way)),
+            Some((_, way)) => held.map(|_| ScrollTake::Past(way)),
+            None => held.map(|latch| latch.take),
+        }
     }
 
     /// `event` as the pan `target` hears it, when the gesture is its own: cut to its part of the
     /// delta, and `Started` where the finger's gesture became the pan's. The window's gesture can
     /// have started before, without moving: a finger that catches a glide starts one at rest.
-    pub(crate) fn pan(&self, target: ScrollTargetId, event: &ScrollEvent) -> Option<ScrollEvent> {
-        let event = self.take(target)?.event(event);
+    pub(crate) fn pan(
+        &self,
+        target: ScrollTargetId,
+        event: &ScrollEvent,
+        line_height: Pixels,
+    ) -> Option<ScrollEvent> {
+        let event = self.take(target)?.event(event, line_height);
         let touch_phase = match event.touch_phase {
             TouchPhase::Moved if self.begins => TouchPhase::Started,
             phase => phase,
@@ -334,6 +440,7 @@ impl ScrollGesture {
 
     pub(crate) fn end(&mut self, phase: TouchPhase, momentum_follows: bool) {
         self.current = None;
+        self.first = None;
         if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             self.glides = momentum_follows;
             self.open &= momentum_follows;
@@ -439,6 +546,7 @@ mod tests {
     fn offer(scrolled: f32, first_rest: f32) -> ScrollOffer {
         ScrollOffer {
             target: ScrollTargetId::new(),
+            top: px(0.),
             scrolls_x: false,
             scrolls_y: true,
             offset: point(px(0.), px(-scrolled)),
@@ -491,11 +599,11 @@ mod tests {
         let mut gesture = ScrollGesture::default();
         gesture.begin(TouchPhase::Started);
         gesture.offer(offer(20., 56.));
-        gesture.resolve(Point::default(), ScrollSource::Touch);
+        gesture.resolve(Point::default(), px(0.), ScrollSource::Touch);
         gesture.end(TouchPhase::Started, false);
         gesture.begin(TouchPhase::Ended);
         gesture.offer(offer(20., 56.));
-        gesture.resolve(Point::default(), ScrollSource::Touch);
+        gesture.resolve(Point::default(), px(0.), ScrollSource::Touch);
         assert_eq!(gesture.settles_by(Point::default()), Some(px(20.)));
     }
 
@@ -511,7 +619,7 @@ mod tests {
             ..offer(0., 0.)
         };
         gesture.offer(aside);
-        gesture.resolve(point(px(-10.), px(0.)), ScrollSource::Touch);
+        gesture.resolve(point(px(-10.), px(0.)), px(0.), ScrollSource::Touch);
         assert_eq!(gesture.settles_by(point(px(-40.), px(0.))), None);
     }
 }

@@ -3213,8 +3213,10 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    let offer = (way.offer(target, event.source))
-                        .filter(|_| hitbox.should_handle_scroll(window));
+                    let over = window.hitbox_bounds(hitbox.id);
+                    let offer = over
+                        .filter(|_| hitbox.should_handle_scroll(window))
+                        .and_then(|bounds| way.offer(target, bounds.top(), event.source));
                     if let Some(offer) = offer {
                         window.offer_scroll(offer);
                     }
@@ -3823,9 +3825,11 @@ impl Interactivity {
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    if hitbox.should_handle_scroll(window) {
+                    let over = window.hitbox_bounds(hitbox.id);
+                    if let Some(bounds) = over.filter(|_| hitbox.should_handle_scroll(window)) {
                         window.offer_scroll(ScrollOffer {
                             target,
+                            top: bounds.top(),
                             scrolls_x,
                             scrolls_y,
                             offset: *scroll_offset.borrow(),

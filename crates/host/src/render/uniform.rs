@@ -180,8 +180,8 @@ pub(super) fn beside_its_bar(
         false => gutter
             .relative()
             .flex_none()
-            .child(super::wheel::turns(move |_| {
-                Some(super::wheel::offer(target, &wheel))
+            .child(super::wheel::turns(move |top, _| {
+                Some(super::wheel::offer(target, top, &wheel))
             })),
     };
     let mut row = div();

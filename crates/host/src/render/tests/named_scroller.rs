@@ -1,5 +1,6 @@
 //! A box under the rows it names as its scroller: a wheel over it moves them, and what makes it
-//! taller moves them in the drawing that draws it so.
+//! taller moves them in the drawing that draws it so. And a box around the rows that says it leads
+//! them.
 use super::alone::{display_frames, painted, seated};
 use super::embedded::wheel;
 use super::field_height::areas;
@@ -43,6 +44,7 @@ fn list(alignment: wire::ListAlignment, path: &[&str], mut look: Div) -> wire::N
 }
 
 fn even_list(path: &[&str], mut look: Div) -> wire::Node {
+    look.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
     wire::Node::UniformList {
         id: named_id("rows"),
         path: path.iter().map(|name| named_id(name)).collect(),
@@ -71,6 +73,13 @@ fn moves(named: &str, mut foot: wire::Node) -> wire::Node {
         interactivity.get_or_insert_default().scrolls = Some(named_id(named));
     }
     foot
+}
+
+fn leads(named: &str, mut around: wire::Node) -> wire::Node {
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut around {
+        interactivity.get_or_insert_default().leads = Some(named_id(named));
+    }
+    around
 }
 
 fn block(key: &str, height: f32) -> wire::Node {
@@ -130,6 +139,36 @@ fn a_box_that_names_no_scroller_there_is_leaves_the_wheel_to_the_one_around_it(
     let (tree, mut native) = seated(in_a_page(rows, foot), cx);
     wheel(&mut native, point(px(150.), px(SEEN + 40.)), -30.);
     assert_eq!(stands(&tree, &native), [0., 30.]);
+}
+
+#[gpui_kit::test]
+fn a_wheel_up_over_rows_brings_the_start_of_the_box_that_leads_them_first(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let look = || div().w_full().flex_none().h(px(SEEN));
+    let path = ["page", "opened", "rows"];
+    let kinds = [
+        list(wire::ListAlignment::Top, &path, look()),
+        even_list(&path, look()),
+        scrolling_box(look()),
+    ];
+    for (kind, rows) in kinds.into_iter().enumerate() {
+        let column = div().w_full().flex_none().flex().flex_col().style().clone();
+        let opened = container_with_style("opened", column, [block("post", 60.), rows]);
+        let (tree, mut native) = seated(in_a_page(block("above", 100.), leads("rows", opened)), cx);
+        let mut turned = |down: f32, up: f32| {
+            wheel(&mut native, point(px(150.), px(down)), up);
+            stands(&tree, &native)
+        };
+        assert_eq!(turned(20., -120.), [0., 120.], "kind {kind}: over the page");
+        assert_eq!(
+            turned(100., -50.),
+            [50., 120.],
+            "kind {kind}: down the rows"
+        );
+        assert_eq!(turned(100., 30.), [40., 100.], "kind {kind}: up, both");
+        assert_eq!(turned(100., 30.), [10., 100.], "kind {kind}: up the rows");
+    }
 }
 
 #[gpui_kit::test]

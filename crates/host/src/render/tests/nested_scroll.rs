@@ -1,7 +1,9 @@
 //! A turn of the wheel or a swipe on a trackpad that runs a scroller to its end goes on in the
-//! scroller around it, with the pointer where it was.
+//! scroller around it, with the pointer where it was. One that goes up over a scroller led by the box
+//! it stands in brings that box into sight first.
 use super::axis_lock::finger;
 use super::*;
+use crate::perf::draws::told;
 use gpui_kit::TouchPhase::{self, Ended, Moved, Started};
 use gpui_kit::{FollowMode, ListAlignment, ListOffset, ListState, ScrollHandle, VisualTestContext};
 
@@ -236,6 +238,279 @@ fn a_finger_keeps_the_scroller_it_took_and_the_next_one_moves_the_one_around_it(
     crate::contract::testing::touch_first_for_test(false);
     assert_eq!([thread, page], [250., 0.]);
     assert!(room > 0.);
+}
+
+/// A room of three rows. The one between is a post over its thread, and leads the thread.
+struct Led {
+    room: ListState,
+    thread: ListState,
+    post: f32,
+}
+
+const ABOVE: f32 = 400.;
+
+impl Led {
+    fn scroll_to(&self, down: f32, cx: &mut Context<Self>) {
+        let rows = [ABOVE, self.post + THREAD, ABOVE];
+        self.room.scroll_to(at(down, &rows));
+        cx.notify();
+    }
+}
+
+impl Render for Led {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let block = |height: f32| div().flex_none().w_full().h(px(height));
+        let (thread, post) = (self.thread.clone(), self.post);
+        let room = gpui_kit::list(self.room.clone(), move |at, _, _| {
+            let led = thread.scroll_target();
+            let replies = gpui_kit::list(thread.clone(), move |_, _, _| {
+                block(REPLY).into_any_element()
+            });
+            let opened = (div().relative().w_full().flex().flex_col())
+                .child(block(post))
+                .child(replies.w_full().flex_none().h(px(THREAD)))
+                .child(crate::render::wheel::leads(move |_| Some(led)));
+            match at {
+                1 => opened.into_any_element(),
+                _ => block(ABOVE).into_any_element(),
+            }
+        });
+        div().size_full().child(room.size_full())
+    }
+}
+
+/// What the window holds the room by, which is drawn again alone when it moves, as a network's view
+/// is.
+struct Around(Entity<Led>);
+
+impl Render for Around {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone().retained())
+    }
+}
+
+/// The window draws once after each event, unless several come [at once](Self::moves_at_once).
+struct Leading {
+    led: Entity<Led>,
+    native: VisualTestContext,
+}
+
+impl Leading {
+    /// The thread stands at its end, and begins `at` in the window.
+    fn with(replies: usize, post: f32, at: f32, cx: &mut gpui_kit::TestAppContext) -> Self {
+        let rows = |count| ListState::new(count, ListAlignment::Top, px(0.)).measure_all();
+        let led = Led {
+            room: rows(3),
+            thread: rows(replies),
+            post,
+        };
+        let led = cx.update(|cx| cx.new(|_| led));
+        let held = led.clone();
+        let window = cx.open_window(size(px(WINDOW), px(WINDOW)), move |_, _| Around(held));
+        let native = VisualTestContext::from_window(window.into(), cx);
+        native.run_until_parked();
+        let mut leading = Self { led, native };
+        let end = (replies as f32 * REPLY - THREAD).max(0.);
+        leading.led.update(&mut leading.native, |led, cx| {
+            led.thread.scroll_to(self::at(end, &vec![REPLY; replies]));
+            led.scroll_to(ABOVE + post - at, cx);
+        });
+        leading.native.run_until_parked();
+        leading
+    }
+
+    /// How far the thread is scrolled, and where in the window its post begins.
+    fn stands(&self) -> [f32; 2] {
+        self.led.read_with(&self.native, |led, _| {
+            let scrolled = |list: &ListState| -list.scroll_px_offset_for_scrollbar().y;
+            let post = px(ABOVE) - scrolled(&led.room);
+            [scrolled(&led.thread), post].map(f32::from)
+        })
+    }
+
+    fn hears(&mut self, events: &[(TouchPhase, gpui_kit::ScrollDelta)]) {
+        self.native.update(|window, cx| {
+            for (touch_phase, delta) in events {
+                let event = gpui_kit::ScrollEvent {
+                    position: point(px(WINDOW / 2.), px(OVER_THE_THREAD)),
+                    delta: *delta,
+                    touch_phase: *touch_phase,
+                    ..Default::default()
+                };
+                let _ = window.dispatch_event(event.to_platform_input(), cx);
+            }
+        });
+        self.native.run_until_parked();
+    }
+
+    fn moves_at_once(&mut self, steps: &[f32]) {
+        let steps = steps.iter().map(|by| point(px(0.), px(*by)));
+        let steps = steps.map(|by| (Moved, gpui_kit::ScrollDelta::Pixels(by)));
+        self.hears(&steps.collect::<Vec<_>>());
+    }
+
+    fn turned(&mut self, lines: f32) -> [f32; 2] {
+        self.hears(&[(Moved, gpui_kit::ScrollDelta::Lines(point(0., lines)))]);
+        self.stands()
+    }
+
+    fn swiped(&mut self, steps: &[f32]) -> Vec<[f32; 2]> {
+        self.hears(&[(Started, Default::default())]);
+        let stood = steps.iter().map(|by| {
+            self.moves_at_once(&[*by]);
+            self.stands()
+        });
+        let stood = stood.collect();
+        self.hears(&[(Ended, Default::default())]);
+        stood
+    }
+}
+
+#[gpui_kit::test]
+fn a_swipe_up_over_a_thread_brings_its_post_into_sight_and_goes_on_in_the_thread(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., 20., cx);
+    assert_eq!(thread.stands(), [250., -40.]);
+    assert_eq!(
+        thread.swiped(&[30., 30., 100., 200., 70.]),
+        [[250., -10.], [230., 0.], [130., 0.], [0., 0.], [0., 70.]],
+        "the room, by the step that brings the post both, the thread, and the room again"
+    );
+    let mut thread = Leading::with(20, 60., 20., cx);
+    thread.swiped(&[100.]);
+    assert_eq!(
+        thread.swiped(&[-30., 10., -200.]),
+        [[220., 0.], [210., 0.], [250., 0.]],
+        "with the post in sight the thread has the swipe"
+    );
+}
+
+#[gpui_kit::test]
+fn a_swipe_down_over_a_thread_moves_the_thread_wherever_its_post_is(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., 20., cx);
+    thread.swiped(&[90.]);
+    assert_eq!(thread.stands(), [200., 0.]);
+    let led = thread.led.clone();
+    led.update(&mut thread.native, |led, cx| led.scroll_to(ABOVE + 40., cx));
+    thread.native.run_until_parked();
+    assert_eq!(
+        thread.swiped(&[-30., -30., -30.]),
+        [[230., -40.], [250., -40.], [250., -70.]]
+    );
+}
+
+#[gpui_kit::test]
+fn a_swipe_that_turns_back_before_the_post_is_in_sight_stays_with_the_room(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., 20., cx);
+    assert_eq!(
+        thread.swiped(&[30., -20., 50.]),
+        [[250., -10.], [250., -30.], [230., 0.]]
+    );
+}
+
+#[gpui_kit::test]
+fn steps_that_come_between_two_frames_bring_the_post_no_further_than_into_sight(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., 20., cx);
+    thread.hears(&[(Started, Default::default())]);
+    thread.moves_at_once(&[30., 30., 30.]);
+    assert_eq!(thread.stands(), [200., 0.]);
+}
+
+#[gpui_kit::test]
+fn a_swipe_shown_by_the_room_drawn_alone_brings_the_post_all_the_way(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., 20., cx);
+    thread.native.update(|_, cx| told::listen(cx));
+    told::drawn();
+    assert_eq!(
+        thread.swiped(&[10., 10., 10., 10., 10.]),
+        [
+            [250., -30.],
+            [250., -20.],
+            [250., -10.],
+            [250., 0.],
+            [240., 0.]
+        ]
+    );
+    let draws = told::drawn();
+    assert!(draws.len() >= 5, "{draws:?}");
+    assert!(
+        draws.iter().all(|draw| draw.whole.is_none()),
+        "the window was drawn whole: {draws:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_of_the_wheel_over_a_thread_brings_its_post_into_sight_first(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., 20., cx);
+    assert_eq!(thread.turned(1.), [250., -20.]);
+    assert_eq!(thread.turned(3.), [210., 0.], "the rest of a turn");
+    assert_eq!(thread.turned(1.), [190., 0.]);
+}
+
+#[gpui_kit::test]
+fn of_a_post_too_tall_to_stand_over_the_pointer_its_end_is_brought(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 400., 20., cx);
+    assert_eq!(thread.stands(), [250., -380.]);
+    let foot_at_the_pointer = OVER_THE_THREAD - 400.;
+    assert_eq!(
+        thread.swiped(&[60., 60., 100.]),
+        [
+            [250., -320.],
+            [230., foot_at_the_pointer],
+            [130., foot_at_the_pointer],
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_thread_that_shows_all_its_replies_leaves_every_swipe_to_the_room(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(3, 60., 20., cx);
+    assert_eq!(
+        thread.swiped(&[30., 30., 30.]),
+        [[0., -10.], [0., 20.], [0., 50.]]
+    );
+}
+
+#[gpui_kit::test]
+fn a_swipe_the_room_took_brings_no_post_and_goes_on_in_no_thread(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut thread = Leading::with(20, 60., -50., cx);
+    assert_eq!(
+        thread.swiped(&[30., 30., 100.]),
+        [[250., -80.], [250., -50.], [250., 50.]]
+    );
+}
+
+#[gpui_kit::test]
+fn a_finger_over_a_thread_moves_the_thread_wherever_its_post_is(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut thread = Leading::with(20, 60., 20., cx);
+    let at = |y: f32| point(px(WINDOW / 2.), px(y));
+    finger(&mut thread.native, Started, at(60.));
+    for y in [80., 100., 120., 140.] {
+        finger(&mut thread.native, Moved, at(y));
+    }
+    let [replies, post] = thread.stands();
+    finger(&mut thread.native, Ended, at(140.));
+    crate::contract::testing::touch_first_for_test(false);
+    assert!(replies < 250., "{replies}");
+    assert_eq!(post, -40.);
 }
 
 /// One scroller in another. Both scroll as `ways` says, and the inner one has 30 pixels to go.

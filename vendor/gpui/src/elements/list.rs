@@ -2128,9 +2128,11 @@ impl Element for List {
         let target = self.state.0.borrow().scroll_target;
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture {
-                if hitbox_id.should_handle_scroll(window) {
+                let over = window.hitbox_bounds(hitbox_id);
+                if let Some(bounds) = over.filter(|_| hitbox_id.should_handle_scroll(window)) {
                     window.offer_scroll(ScrollOffer {
                         target,
+                        top: bounds.top(),
                         scrolls_x: false,
                         scrolls_y: true,
                         offset: list_state.scroll_px_offset_for_scrollbar(),

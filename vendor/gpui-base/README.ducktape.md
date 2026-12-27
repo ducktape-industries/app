@@ -135,7 +135,9 @@ Published sources and the Apache-2.0 license retained.
 - **The window picks the scroller.** The published field takes every scroll over it, so a page and a field in
   it each took their own share of one gesture. The field offers itself to the window (`scroll_offer`,
   `vendor/gpui` README, The window owns each scroll gesture), over its padding as over its text, and moves
-  only by the part it is given. It may rest wherever it is left (`ScrollOffer::first_rest` is zero). Text
+  only by the part it is given, a part of one event at times, which it is told in pixels by the window's
+  line height. It says where its box begins in the window now (`ScrollOffer::top`), which a box that leads
+  the field asks. It may rest wherever it is left (`ScrollOffer::first_rest` is zero). Text
   that bounces is stretched by the movement that runs into its end. Where something around it has room,
   the rest of the gesture moves that and the text lets go of its end, which springs back under the
   fingers; where nothing has, the end stays stretched until they lift. The published test had the text

@@ -190,6 +190,10 @@ impl ViewTree {
             let turns = self.turns_named(named, cx);
             element = element.child(over_padding(&style.padding, turns));
         }
+        if let Some(named) = &interactivity.leads {
+            let leads = self.leads_named(named, cx);
+            element = element.child(over_padding(&style.padding, leads));
+        }
         let motion = interactivity.motion.as_deref();
         let press = motion.and_then(|motion| motion.press.as_ref());
         if let Some(ripple) = press.and_then(|press| press.ripple.as_ref()) {

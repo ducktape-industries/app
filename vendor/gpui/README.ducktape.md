@@ -63,7 +63,7 @@ Published sources and the Apache-2.0 license retained.
 - **The window owns each scroll gesture.** The published scrollers (`div`'s `overflow_scroll`,
   `list`) each take their own share of every `ScrollEvent` under the pointer, so one wheel turn or
   trackpad swipe moves a page and the table inside it at once. Here each scroller offers itself from
-  its capture-phase listener (`Window::offer_scroll`, a `ScrollOffer`: its `ScrollTargetId`, axes,
+  its capture-phase listener (`Window::offer_scroll`, a `ScrollOffer`: its `ScrollTargetId`, top, axes,
   offset, reach), the window picks one scroller and one axis when the gesture's first movement
   arrives (`scroll_gesture.rs`), and only that scroller moves, by `Window::scroll_take` in its
   bubble-phase listener. A gesture runs from `TouchPhase::Started` to
@@ -86,6 +86,18 @@ Published sources and the Apache-2.0 license retained.
   here). A region beside a scroller that scrolls it (a scroll bar's gutter) offers the scroller's own
   `ScrollTargetId` (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
   `ListState::scroll_target`), so the scroller itself moves and nothing else does.
+  A box can lead a scroller that stands in it, as a post leads the thread open under it
+  (`Window::lead_scroll`, from the box's own capture-phase listener). A wheel or a trackpad that goes up
+  over that scroller moves what is around it first, until the start of the box is in sight, and then the
+  scroller. The way there ends where the scroller would go from under the pointer, so of a box too tall to
+  stand over the pointer the part next to the scroller is brought, and the scroller can always be reached.
+  An event that goes past the way is parted between the two (`ScrollTake::UpTo`, `ScrollTake::Past`), so a
+  swipe and its fading momentum cross over with nothing lost and nothing taken twice. Nothing is ever set
+  to a place: the scrollers move by what the event gives and no more. Several events can come between two
+  frames, and where the box is is known of the frame on screen, so the gesture counts what it has brought
+  since that one, whether the window was drawn whole for it or in parts. A scroller with no room up leaves
+  the gesture to what is around it as any does, going down is as it was, and a finger's gesture stays with
+  the one scroller it took.
   An element that a sideways drag moves though it scrolls nothing (a row pulled aside) contends the
   same way with `on_pan` and its `PanWay`, so a pull is never split with the list around it or a
   block that scrolls inside it, and it hears only its own, `Started` first: the window's gesture can
@@ -119,6 +131,18 @@ Published sources and the Apache-2.0 license retained.
   `a_canvas_at_its_end_hands_what_is_around_it_one_axis`,
   `a_wheel_over_a_full_field_leaves_the_list_around_it_still`,
   `a_swipe_over_a_field_at_its_end_goes_on_in_the_list_around_it`,
+  `a_swipe_up_over_a_thread_brings_its_post_into_sight_and_goes_on_in_the_thread`,
+  `a_swipe_down_over_a_thread_moves_the_thread_wherever_its_post_is`,
+  `a_swipe_that_turns_back_before_the_post_is_in_sight_stays_with_the_room`,
+  `steps_that_come_between_two_frames_bring_the_post_no_further_than_into_sight`,
+  `a_swipe_shown_by_the_room_drawn_alone_brings_the_post_all_the_way`,
+  `a_turn_of_the_wheel_over_a_thread_brings_its_post_into_sight_first`,
+  `of_a_post_too_tall_to_stand_over_the_pointer_its_end_is_brought`,
+  `a_thread_that_shows_all_its_replies_leaves_every_swipe_to_the_room`,
+  `a_swipe_the_room_took_brings_no_post_and_goes_on_in_no_thread`,
+  `a_finger_over_a_thread_moves_the_thread_wherever_its_post_is`,
+  `crates/host/src/render/tests/named_scroller.rs`:
+  `a_wheel_up_over_rows_brings_the_start_of_the_box_that_leads_them_first`,
   `crates/host/src/render/tests/embedded.rs`:
   `one_swipe_over_a_framed_list_goes_on_in_the_page_around_it`,
   `crates/host/src/render/tests/uniform_list.rs`: `the_wheel_over_the_bars_gutter_scrolls_the_list`,
