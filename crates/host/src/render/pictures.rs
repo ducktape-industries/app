@@ -1,7 +1,7 @@
 //! Image, Svg and Canvas nodes. A picture's bytes cross the wire once; later frames name it by the
 //! view's content hash, drawn from the seat's [`PictureBytes`], and its raster from the app's
 //! [`Rasters`], decoded off the UI thread.
-use super::picture_resources::{RasterFit, decode_fitted, decode_image, halved, raster_fit};
+use super::picture_resources::{RasterFit, decode_image, halved, own_sides, raster_fit};
 use super::*;
 use crate::render::native_id;
 use crate::runtime::pictures::{Origin, PictureReader, Read};
@@ -10,8 +10,8 @@ pub use crate::runtime::pictures::PictureBytes;
 
 mod rasters;
 pub(crate) use rasters::Rasters;
-use rasters::Shown;
-pub(super) use rasters::{pin, unpin};
+pub(super) use rasters::{RasterKey, pin, unpin};
+use rasters::{Shown, Whole};
 
 /// The bytes a raster decodes from.
 enum Decode {
@@ -21,28 +21,28 @@ enum Decode {
     Read(Read),
 }
 
-async fn decoded(decode: Decode, fit: RasterFit) -> Result<RenderImage, String> {
-    let unfit =
-        || "the picture does not decode, or not within the memory a decode may take".to_owned();
-    let bytes = match decode {
-        Decode::Held(data) => return decode_image(&data, Some(fit)).ok_or_else(unfit),
-        Decode::Read(read) => (read.await).map_err(|why| why.of(Tongue::English).to_string())?,
+async fn decoded(decode: Decode, fit: RasterFit) -> Result<(RenderImage, Whole), String> {
+    let data = match decode {
+        Decode::Held(data) => data,
+        Decode::Read(read) => {
+            let bytes = (read.await).map_err(|why| why.of(Tongue::English).to_string())?;
+            Arc::new(wire::ImageData::Encoded(bytes))
+        }
     };
-    decode_fitted(&bytes, fit).ok_or_else(unfit)
+    let image = decode_image(&data, Some(fit))
+        .ok_or("the picture does not decode, or not within the memory a decode may take")?;
+    let whole = Whole::of(&image, own_sides(&data), fit);
+    Ok((image, whole))
 }
 
-fn blob_key(rasters: &Rasters, network: u64, ids: &[String], fit: RasterFit) -> u64 {
-    rasters.key(("blobs", network, ids, fit.drawn_box()))
-}
-
-fn start_decode(key: u64, decode: Decode, fit: RasterFit, cx: &mut App) {
+fn start_decode(key: RasterKey, decode: Decode, fit: RasterFit, cx: &mut App) {
     let background = cx.background_executor().clone();
     let landing = cx.spawn(async move |cx| {
         let landed = match background.spawn(decoded(decode, fit)).await {
-            Ok(whole) => {
-                let halvings = cx.update(|cx| rasters::halvings_of(key, whole.bytes(), cx));
+            Ok((image, whole)) => {
+                let halvings = cx.update(|cx| rasters::halvings_of(key, whole, cx));
                 Ok(background
-                    .spawn(async move { halved(whole, halvings) })
+                    .spawn(async move { halved(image, halvings) })
                     .await)
             }
             Err(reason) => Err(reason),
@@ -258,7 +258,7 @@ impl ViewTree {
                 None
             }
             _ => {
-                let fit = raster_fit(element.style(), image_style.object_fit, window);
+                let fit = raster_fit(self.extent, image_style.object_fit, window);
                 let (key, shown) = self.raster(*hash, data, fit, cx);
                 self.owned().pictures.entry(key).or_default();
                 element = element.child(self.tells_where_it_is(key));
@@ -296,11 +296,12 @@ impl ViewTree {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let extent = self.extent_of(node, window.rem_size());
+        let around = std::mem::replace(&mut self.extent, extent);
         if let wire::Node::Image {
             hash,
             data,
             image_style,
-            style,
             ..
         } = node
         {
@@ -311,13 +312,14 @@ impl ViewTree {
                 Some(wire::ImageData::Refusal(_) | wire::ImageData::Resource(_))
             );
             if is_readable {
-                let fit = raster_fit(&self.style(*style), image_style.object_fit, window);
+                let fit = raster_fit(self.extent, image_style.object_fit, window);
                 self.raster(*hash, data, fit, cx);
             }
         }
         for child in node.children() {
             self.reads_pictures(child, window, cx);
         }
+        self.extent = around;
     }
 
     fn raster(
@@ -326,22 +328,31 @@ impl ViewTree {
         data: Option<&wire::ImageData>,
         fit: RasterFit,
         cx: &mut Context<Self>,
-    ) -> (u64, Shown) {
+    ) -> (RasterKey, Shown) {
         let origin =
             (self.supplies.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
         let rasters = cx.default_global::<Rasters>();
-        let key = match data {
-            Some(wire::ImageData::Blobs(ids)) => blob_key(rasters, origin.network, ids, fit),
-            _ => rasters.key(("held", origin, hash, fit.drawn_box())),
+        let picture = match data {
+            Some(wire::ImageData::Blobs(ids)) => rasters.named(("blobs", origin.network, ids)),
+            _ => rasters.named(("held", origin, hash)),
         };
-        let shown = rasters.show(key);
-        let until_it_lands = match shown {
-            Shown::Undecoded => Shown::Pending,
-            Shown::AtAnotherShare(image) => Shown::Drawn(image),
-            Shown::Drawn(_) | Shown::Pending | Shown::Failed => return (key, shown),
+        let key = rasters.key(picture, fit);
+        let (is_to_decode, its_own) = match rasters.show(key) {
+            Shown::Undecoded => (true, Shown::Pending),
+            Shown::AtAnotherShare(image) => (true, Shown::Drawn(image)),
+            shown => (false, shown),
         };
+        let shown = match its_own {
+            Shown::Pending | Shown::Failed if fit.takes_another_size() => {
+                (rasters.at_another_size(key)).map_or(its_own, Shown::Drawn)
+            }
+            _ => its_own,
+        };
+        if !is_to_decode {
+            return (key, shown);
+        }
         let decode = match data {
-            None => return (key, until_it_lands),
+            None => return (key, shown),
             Some(wire::ImageData::Blobs(ids)) => {
                 let named: Option<Vec<abi::BlobId>> = (ids.iter())
                     .map(String::as_str)
@@ -351,8 +362,8 @@ impl ViewTree {
                     .zip(named)
                     .map(|(reader, named)| reader.read(named));
                 let Some(read) = read else {
-                    let Shown::Pending = until_it_lands else {
-                        return (key, until_it_lands);
+                    let Shown::Pending = shown else {
+                        return (key, shown);
                     };
                     cx.default_global::<Rasters>().failed(key);
                     return (key, Shown::Failed);
@@ -365,10 +376,10 @@ impl ViewTree {
             ),
         };
         start_decode(key, decode, fit, cx);
-        (key, until_it_lands)
+        (key, shown)
     }
 
-    fn tells_where_it_is(&self, key: u64) -> impl IntoElement + use<> {
+    fn tells_where_it_is(&self, key: RasterKey) -> impl IntoElement + use<> {
         let owner = self.standing();
         canvas(
             move |bounds, window, _| owner.draws_picture(key, window.drawn_bounds(bounds)),

@@ -3,6 +3,7 @@
 //! wherever it stands. What changes notifies the owner it stands in, and gpui draws that one alone.
 
 use super::moving::Recoloured;
+use super::pictures::RasterKey;
 use super::*;
 use gpui_kit::{EntityId, WeakEntity};
 use std::cell::{Cell, RefCell, RefMut};
@@ -34,6 +35,7 @@ pub(super) struct Inherited {
     recoloured: Recoloured,
     within: super::hush::Within,
     unseen: bool,
+    extent: super::extent::Extent,
     layer_from: usize,
 }
 
@@ -62,7 +64,7 @@ pub(super) struct Owned {
     pub(super) composites: Vec<Composite>,
     pub(super) row_holders: Vec<(AuthoredPath, bool)>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
-    pub(super) pictures: HashMap<u64, Vec<gpui_kit::DrawnBounds>>,
+    pub(super) pictures: HashMap<RasterKey, Vec<gpui_kit::DrawnBounds>>,
     pub(super) code: HashSet<super::code::Key>,
     pub(super) sideways: Vec<super::sideways::TakesDrags>,
     pub(super) pinched: Vec<gpui_kit::DrawnBounds>,
@@ -172,7 +174,7 @@ impl Standing {
         self.owned.borrow_mut().sideways.extend(takes);
     }
 
-    pub(super) fn draws_picture(&self, key: u64, at: gpui_kit::DrawnBounds) {
+    pub(super) fn draws_picture(&self, key: RasterKey, at: gpui_kit::DrawnBounds) {
         let mut owned = self.owned.borrow_mut();
         owned.pictures.entry(key).or_default().push(at);
     }
@@ -496,8 +498,8 @@ impl ViewTree {
         }
     }
 
-    pub(super) fn touch_picture(&mut self, hash: u64, cx: &mut Context<Self>) {
-        self.touch_owners(cx, |owned| owned.pictures.contains_key(&hash));
+    pub(super) fn touch_picture(&mut self, key: RasterKey, cx: &mut Context<Self>) {
+        self.touch_owners(cx, |owned| owned.pictures.contains_key(&key));
     }
 
     pub(super) fn touch_code(&mut self, key: super::code::Key, cx: &mut Context<Self>) {
@@ -644,7 +646,7 @@ impl ViewTree {
     }
 
     fn pin_pictures(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let mut in_sight: HashMap<u64, bool> = HashMap::new();
+        let mut in_sight: HashMap<RasterKey, bool> = HashMap::new();
         for owned in self.holds() {
             for (key, places) in &owned.borrow().pictures {
                 let is_seen = places.iter().any(|at| at.was_in_sight(window));
@@ -703,6 +705,7 @@ impl ViewTree {
             recoloured: self.recoloured.clone(),
             within: self.within.clone(),
             unseen: self.unseen,
+            extent: self.extent,
             layer_from: self.layer_from,
         };
         let (above, walked) = (self.level.clone(), self.walked);
@@ -870,6 +873,7 @@ impl ViewTree {
                     let walked = std::mem::take(&mut this.walked);
                     let within = std::mem::replace(&mut this.within, inherited.within.clone());
                     let unseen = std::mem::replace(&mut this.unseen, inherited.unseen);
+                    let extent = std::mem::replace(&mut this.extent, inherited.extent);
                     let layer_from = std::mem::replace(&mut this.layer_from, inherited.layer_from);
                     this.entering = true;
                     let element = this.node(node, window, cx);
@@ -880,6 +884,7 @@ impl ViewTree {
                     this.walked = walked;
                     this.within = within;
                     this.unseen = unseen;
+                    this.extent = extent;
                     this.layer_from = layer_from;
                     element
                 });
@@ -953,10 +958,12 @@ impl ViewTree {
         let level = std::mem::replace(&mut self.level, row);
         let walked = std::mem::take(&mut self.walked);
         let sizing = self.sizing.take();
+        let extent = std::mem::take(&mut self.extent);
         let lowered = lower(self);
         self.level = level;
         self.walked = walked;
         self.sizing = sizing;
+        self.extent = extent;
         lowered
     }
 

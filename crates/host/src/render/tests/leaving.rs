@@ -174,6 +174,45 @@ fn a_node_its_view_took_away_is_met_no_more(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_picture_that_goes_is_drawn_as_it_was_decoded(cx: &mut gpui_kit::TestAppContext) {
+    let picture = wire::Node::Image {
+        id: Some(named_id("picture")),
+        hash: 7,
+        data: Some(wire::ImageData::Rgba {
+            width: 256,
+            height: 256,
+            pixels: vec![255; 256 * 256 * 4],
+        }),
+        label: None,
+        image_style: wire::ImageStyle {
+            grayscale: false,
+            object_fit: wire::ImageObjectFit::Cover,
+        },
+        loading: false,
+        fallback: false,
+        state_children: Vec::new(),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Default::default(),
+    };
+    let mut face = goes("face");
+    let wire::Node::Container(holder) = &mut face else {
+        unreachable!("it is a container")
+    };
+    holder.style = crate::render::test_style(div().size(px(24.)).style().clone());
+    holder.children = vec![picture];
+    let mut reader = Reader::of(container("view", [face]), cx);
+    let drawn = |reader: &mut Reader| {
+        (reader.native).update(|window, cx| {
+            let decodes = cx.global::<Rasters>().decodes();
+            (window.painted_images().len(), decodes)
+        })
+    };
+    assert_eq!(drawn(&mut reader), (1, 1));
+    reader.turns(container("view", []));
+    assert_eq!(drawn(&mut reader), (1, 1), "from the raster it had");
+}
+
+#[gpui_kit::test]
 fn nothing_is_kept_of_a_node_that_is_gone(cx: &mut gpui_kit::TestAppContext) {
     let still = || labelled("kept", "kept", Default::default());
     let mut inside = div().w(px(200.)).h(px(20.));

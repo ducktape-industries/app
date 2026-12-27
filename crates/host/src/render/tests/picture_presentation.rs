@@ -343,6 +343,103 @@ fn blob_picture_sized(hash: u64, width: Pixels, height: Pixels) -> wire::Node {
     node
 }
 
+fn boxed(id: Option<&str>, mut style: gpui_kit::Div, child: wire::Node) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: id.map(named_id),
+        style: crate::render::test_style(style.style().clone()),
+        interactivity: Default::default(),
+        children: vec![child],
+    })
+}
+
+fn blob_picture_that_fills(hash: u64) -> wire::Node {
+    let mut node = blob_picture(hash);
+    if let wire::Node::Image { style, .. } = &mut node {
+        *style = crate::render::test_style(div().size_full().style().clone());
+    }
+    node
+}
+
+#[gpui_kit::test]
+fn a_picture_whose_box_grows_is_drawn_all_along_and_read_no_more_once_whole(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use futures::FutureExt as _;
+    const OWN_SIDE: u32 = 100;
+    cx.update(gpui_kit::init);
+    let (lets_land, waits) = futures::channel::oneshot::channel::<()>();
+    let (waits, asked) = (waits.shared(), Asked::default());
+    let heard = asked.clone();
+    let reader = crate::runtime::pictures::PictureReader::of(move |ids| {
+        let mut heard = heard.lock().unwrap();
+        heard.push(ids);
+        let (is_first, waits) = (heard.len() == 1, waits.clone());
+        Box::pin(async move {
+            if !is_first {
+                waits.await.expect("the view stands");
+            }
+            Ok(png(OWN_SIDE, OWN_SIDE))
+        })
+    });
+    let zoomed = |side: f32| {
+        boxed(
+            Some("zoomed"),
+            div().size(px(side)),
+            blob_picture_that_fills(7),
+        )
+    };
+    let (host, mut native) = drawn(ViewTree::new(zoomed(8.)).with_reader(reader), cx);
+    let tree = host.read_with(&native, |host, _| host.tree.clone());
+    let turns_to = |side: f32, native: &mut gpui_kit::VisualTestContext| {
+        super::redraw::arrives_with_no_input(&tree, &zoomed(side), native);
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+        native.update(crate::render::draw_frame);
+        assert!(!drew(native, "loading"), "nothing drawn at {side}");
+        asked.lock().unwrap().len()
+    };
+    assert!(!drew(&mut native, "loading"));
+    assert_eq!(turns_to(16., &mut native), 2, "read for the larger box");
+    lets_land.send(()).expect("it is waited for");
+    native.run_until_parked();
+    let reads = turns_to(OWN_SIDE as f32, &mut native);
+    let widest = (rasters(&mut native).iter())
+        .map(|image| image.size().width.0)
+        .max();
+    assert_eq!(widest, Some(OWN_SIDE as i32));
+    for side in [2., 4., 8.] {
+        assert_eq!(turns_to(OWN_SIDE as f32 * side, &mut native), reads);
+    }
+}
+
+#[gpui_kit::test]
+fn a_picture_that_fills_a_box_is_decoded_for_that_box(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (reader, asked) = reading(Ok(png(256, 256)));
+    let fills = || blob_picture_that_fills(7);
+    let face = boxed(None, div().size(px(20.)), fills());
+    let layer = div().absolute().top_0().left_0().size_full();
+    let layer = boxed(Some("layer"), layer, fills());
+    let layered = boxed(None, div().relative().size(px(20.)), layer);
+    let faces = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("faces")),
+        style: crate::render::test_style(div().flex().flex_row().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: vec![face, layered],
+    });
+    let tree = ViewTree::new(faces).with_reader(reader);
+    let (_, mut native) = drawn(tree, cx);
+    native.update(crate::render::draw_frame);
+    assert_eq!(asked.lock().unwrap().len(), 1, "one size, so one read");
+    let held = rasters(&mut native);
+    let [image] = held.as_slice() else {
+        panic!("one raster for the two of a size, held {}", held.len());
+    };
+    let scale = native.update(|window, _| window.scale_factor());
+    let side = ((20. * scale).ceil() as u32).next_power_of_two();
+    assert_eq!(image.size(), size(side.into(), side.into()));
+}
+
 #[gpui_kit::test]
 fn a_picture_named_by_its_blobs_is_decoded_at_each_size_it_is_drawn_at(
     cx: &mut gpui_kit::TestAppContext,

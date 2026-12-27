@@ -241,6 +241,7 @@ struct Placed {
     seen: Bounds<Pixels>,
     drawn: Bounds<Pixels>,
     laid: Point<Pixels>,
+    extent: super::extent::Extent,
     ground: Ground,
     within: Bounds<Pixels>,
     /// The priority in the layer over its tree, where it was drawn there.
@@ -314,6 +315,7 @@ struct Place {
     from: Option<Start>,
     goes: Option<wire::Timing>,
     slides: Option<wire::Timing>,
+    extent: super::extent::Extent,
     ground: Rc<Cell<Ground>>,
     layer: Option<super::deferred::Portal>,
     places: Places,
@@ -1592,6 +1594,7 @@ impl ViewTree {
             from: came.as_ref().and_then(|came| came.from),
             goes: goes(motion).filter(|_| !plays_on).cloned(),
             slides: slides_there(motion).filter(|_| !plays_on).cloned(),
+            extent: self.extent,
             ground: self.motions.ground.clone(),
             layer: self.over_the_tree(),
             places: self.motions.places.clone(),
@@ -1804,6 +1807,7 @@ impl ViewTree {
         let index = std::mem::take(&mut self.render_index);
         std::mem::swap(&mut self.styles, &mut ghost.styles);
         self.motions.inks = ghost.dust.is_some().then(Default::default);
+        let extent = std::mem::replace(&mut self.extent, ghost.placed.extent);
         let node = self.lowering(Lowering::Whole, |this| {
             this.drawing_a_copy(&ghost.copied, |this| {
                 this.sizing = Some((this.walked + 1, super::sensors::SizedAs::AsItWasLaid));
@@ -1812,6 +1816,7 @@ impl ViewTree {
                 node
             })
         });
+        self.extent = extent;
         let inks = self.motions.inks.take();
         std::mem::swap(&mut self.styles, &mut ghost.styles);
         self.render_index = index;
@@ -2194,6 +2199,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 seen: bounds,
                 drawn,
                 laid,
+                extent: place.extent,
                 ground,
                 within,
                 over: (place.layer.as_ref())

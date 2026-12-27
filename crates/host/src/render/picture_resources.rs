@@ -53,23 +53,46 @@ fn moving(gif: &[u8], fit: Option<RasterFit>) -> Option<RenderImage> {
     RenderImage::moving(frames, held_beside_frames)
 }
 
-fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<image::RgbaImage> {
+fn decode_bytes() -> u64 {
+    crate::backend::memory_bounds().picture_decode_bytes
+}
+
+/// An encoded raster with only its header read, and how it is turned upright.
+fn opened(bytes: &[u8]) -> Option<(impl ImageDecoder, Orientation)> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
-    if reader.format().is_none() {
-        return drawn_svg(bytes, fit, picture_bytes());
-    }
-    let budget = crate::backend::memory_bounds().picture_decode_bytes;
     let mut limits = image::Limits::no_limits();
-    limits.max_alloc = Some(budget);
+    limits.max_alloc = Some(decode_bytes());
     reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Some((decoder, turn))
+}
+
+/// The sides of a picture in its own pixels, upright. An SVG has none: it is as fine as its box asks.
+pub(super) fn own_sides(data: &wire::ImageData) -> Option<(u32, u32)> {
+    match data {
+        wire::ImageData::Resource(_) | wire::ImageData::Refusal(_) | wire::ImageData::Blobs(_) => {
+            None
+        }
+        wire::ImageData::Rgba { width, height, .. } => Some((*width, *height)),
+        wire::ImageData::Encoded(bytes) => {
+            let (decoder, turn) = opened(bytes)?;
+            Some(turned(decoder.dimensions(), turn))
+        }
+    }
+}
+
+fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<image::RgbaImage> {
+    if image::guess_format(bytes).is_err() {
+        return drawn_svg(bytes, fit, picture_bytes());
+    }
+    let (decoder, turn) = opened(bytes)?;
     let sides = decoder.dimensions();
-    if decoder.total_bytes() > budget {
+    if decoder.total_bytes() > decode_bytes() {
         return None;
     }
-    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let picture = image::DynamicImage::from_decoder(decoder).ok()?;
     let upright = turned(sides, turn);
     let (width, height) = turned(fit.map_or(upright, |fit| fit.decoded_sides(upright)), turn);
@@ -272,23 +295,17 @@ pub(super) struct Room {
 }
 
 pub(super) fn raster_fit(
-    style: &gpui_kit::StyleRefinement,
+    extent: super::extent::Extent,
     fit: wire::ImageObjectFit,
     window: &Window,
 ) -> RasterFit {
     let viewport = window.viewport_size();
     let scale = window.scale_factor();
-    let drawn = |length: Option<gpui_kit::Length>| match length {
-        Some(gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Absolute(absolute))) => {
-            Some(absolute.to_pixels(window.rem_size()))
-        }
-        _ => None,
-    };
     let device_bucket = |length: Pixels| {
         let device = (f32::from(length) * scale).ceil().max(1.) as u32;
         device.checked_next_power_of_two().unwrap_or(u32::MAX)
     };
-    let (width, height, laid_out) = match (drawn(style.size.width), drawn(style.size.height)) {
+    let (width, height, laid_out) = match (extent.width, extent.height) {
         (Some(width), Some(height)) => (width, height, true),
         (width, height) => (
             width.unwrap_or(viewport.width).min(viewport.width),
@@ -321,6 +338,12 @@ impl RasterFit {
         let scale = self.scale(f64::from(width), f64::from(height)).min(1.);
         let side = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
         (side(width), side(height))
+    }
+
+    /// Whether a raster decoded for another box can be drawn until this one's lands: not where the
+    /// picture is drawn at its own size, which is then how many pixels the raster has.
+    pub(super) fn takes_another_size(self) -> bool {
+        !matches!(self, Self::Window(_))
     }
 
     fn room(self) -> Room {
@@ -487,6 +510,8 @@ mod resource_limits {
         let photo = taken_upright(400, 300);
         let whole = encoded(&photo, None).unwrap();
         assert_eq!(whole.dimensions(), (300, 400));
+        let sides = own_sides(&wire::ImageData::Encoded(photo.clone()));
+        assert_eq!(sides, Some((300, 400)));
         let red = |pixel: &image::Rgba<u8>| pixel.0[0] > pixel.0[2];
         assert!(red(whole.get_pixel(150, 40)), "the photo's top is not up");
         assert!(!red(whole.get_pixel(150, 360)));
@@ -582,17 +607,16 @@ mod resource_limits {
         let window = cx.open_window(size(px(64.), px(64.)), |_, _| Sheet);
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         native.update(|window, _| {
-            let fit = |width, left| {
-                let mut image = div().absolute().left(px(left)).w(px(width)).h(px(64.));
-                raster_fit(image.style(), wire::ImageObjectFit::Contain, window)
+            let fit = |width| {
+                let sheet = size(Some(px(width)), Some(px(64.)));
+                raster_fit(sheet, wire::ImageObjectFit::Contain, window)
             };
-            let detail = fit(512., -448.);
-            assert_eq!(detail.drawn_box(), fit(512., 0.).drawn_box());
-            assert_ne!(detail.drawn_box(), fit(64., 0.).drawn_box());
+            let detail = fit(512.);
+            assert_ne!(detail.drawn_box(), fit(64.).drawn_box());
             let stripes = image::RgbaImage::from_fn(512, 64, |x, _| {
                 image::Rgba([if matches!(x, 508 | 510) { 255 } else { 0 }, 0, 0, 255])
             });
-            let thumbnail = fitted(stripes.clone(), Some(fit(64., 0.)));
+            let thumbnail = fitted(stripes.clone(), Some(fit(64.)));
             assert!(thumbnail.width() < stripes.width());
             let full = fitted(stripes, Some(detail));
             assert_eq!(full.dimensions(), (512, 64));

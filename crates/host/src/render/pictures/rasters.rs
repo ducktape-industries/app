@@ -1,16 +1,57 @@
 //! The app's one cache of decoded pictures, shared by every view and window. The pictures the trees
 //! draw share the device's picture memory setting (`backend::memory_bounds`), those in sight first: it
 //! says how fine each is held, never whether it is drawn. Rasters no tree draws stay in what is left.
+//! A picture is held at each size it is drawn at: in a box of another size it is drawn from what is
+//! held of it until its own raster lands, and one held raster is drawn in every box it is right for.
 use crate::render::ViewTree;
+use crate::render::picture_resources::RasterFit;
 use gpui_kit::{App, EntityId, Global, RenderImage, Task, WeakEntity};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::Arc;
+
+/// A raster by the picture it is of and the box it is decoded for; those of one picture stand together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in crate::render) struct RasterKey {
+    picture: u64,
+    drawn_for: u64,
+}
+
+/// A raster before its halvings.
+#[derive(Clone, Copy)]
+pub(super) struct Whole {
+    bytes: usize,
+    sides: Option<Sides>,
+}
+
+/// The sides a picture has of its own, and those it was decoded to.
+#[derive(Clone, Copy)]
+struct Sides {
+    own: (u32, u32),
+    decoded: (u32, u32),
+}
+
+impl Whole {
+    pub(super) fn of(image: &RenderImage, own_sides: Option<(u32, u32)>, fit: RasterFit) -> Self {
+        let sides = |own| Sides {
+            own,
+            decoded: fit.decoded_sides(own),
+        };
+        Self {
+            bytes: image.bytes(),
+            sides: own_sides.map(sides),
+        }
+    }
+
+    fn is_what_it_decodes_to(self, fit: RasterFit) -> bool {
+        (self.sides).is_some_and(|sides| fit.decoded_sides(sides.own) == sides.decoded)
+    }
+}
 
 /// A decoded picture: its raster, in half the bytes of the whole one for each of its halvings.
 struct Held {
     image: Arc<RenderImage>,
-    whole_bytes: usize,
+    whole: Whole,
     halvings: u32,
     halvings_its_share_asks: u32,
     used: u64,
@@ -21,7 +62,7 @@ enum Entry {
     /// Decoding off the UI thread, drawn meanwhile from what was held before.
     Pending {
         _decoding: Task<()>,
-        whole_bytes: Option<usize>,
+        whole: Option<Whole>,
         halvings: u32,
         before: Option<Held>,
     },
@@ -34,8 +75,8 @@ enum Entry {
 impl Entry {
     fn whole_bytes(&self) -> Option<usize> {
         match self {
-            Self::Pending { whole_bytes, .. } => *whole_bytes,
-            Self::Drawn(held) => Some(held.whole_bytes),
+            Self::Pending { whole, .. } => whole.map(|whole| whole.bytes),
+            Self::Drawn(held) => Some(held.whole.bytes),
             Self::Failed => None,
         }
     }
@@ -64,7 +105,7 @@ pub(in crate::render) enum Shown {
 }
 
 /// The trees that draw a picture, each with it, to draw it again.
-type Told = Vec<(WeakEntity<ViewTree>, u64)>;
+type Told = Vec<(WeakEntity<ViewTree>, RasterKey)>;
 
 /// What a landed decode leaves to do: the trees to tell, and the rasters let go for it.
 #[derive(Default)]
@@ -76,7 +117,7 @@ struct Landed {
 /// A tree and the pictures it draws, each with whether it is in sight.
 struct Drawing {
     tree: WeakEntity<ViewTree>,
-    in_sight: HashMap<u64, bool>,
+    in_sight: HashMap<RasterKey, bool>,
 }
 
 /// The most bytes any one of the drawn pictures is held in, in sight and out of it.
@@ -146,11 +187,11 @@ fn halvings_to_fit(whole_bytes: usize, share: usize) -> u32 {
 /// last, and how the budget is shared out among those.
 #[derive(Default)]
 pub(crate) struct Rasters {
-    entries: HashMap<u64, Entry>,
+    entries: BTreeMap<RasterKey, Entry>,
     bytes: usize,
     uses: u64,
     drawings: HashMap<EntityId, Drawing>,
-    in_sight: HashMap<u64, bool>,
+    in_sight: HashMap<RasterKey, bool>,
     shares: Shares,
     keys: RandomState,
     #[cfg(test)]
@@ -159,7 +200,7 @@ pub(crate) struct Rasters {
 
 impl Global for Rasters {}
 
-const ENTRY_BYTES: usize = std::mem::size_of::<(u64, Entry)>();
+const ENTRY_BYTES: usize = std::mem::size_of::<(RasterKey, Entry)>();
 
 fn cache_fits(count: usize, used: usize, additional: usize, budget: u64) -> bool {
     let charged = (count.saturating_add(1))
@@ -174,15 +215,50 @@ impl Rasters {
         budget.saturating_sub(ENTRY_BYTES as u64)
     }
 
-    pub(in crate::render) fn key(&self, named: impl Hash) -> u64 {
-        self.keys.hash_one(named)
+    pub(super) fn named(&self, picture: impl Hash) -> u64 {
+        self.keys.hash_one(picture)
+    }
+
+    /// The raster `picture` is drawn from where it is decoded for `fit`: that box's own, or the one
+    /// held for another box that it would only be decoded to again.
+    pub(super) fn key(&self, picture: u64, fit: RasterFit) -> RasterKey {
+        let its_own = RasterKey {
+            picture,
+            drawn_for: self.keys.hash_one(fit.drawn_box()),
+        };
+        if self.entries.contains_key(&its_own) {
+            return its_own;
+        }
+        let is_the_same = |held: &Held| held.whole.is_what_it_decodes_to(fit);
+        let mut sizes = self.sizes_of(picture);
+        let same = sizes.find(|(_, entry)| entry.held().is_some_and(is_the_same));
+        same.map_or(its_own, |(key, _)| *key)
+    }
+
+    fn sizes_of(&self, picture: u64) -> impl Iterator<Item = (&RasterKey, &Entry)> {
+        let at = |drawn_for| RasterKey { picture, drawn_for };
+        self.entries.range(at(u64::MIN)..=at(u64::MAX))
+    }
+
+    /// The finest raster held of the picture at any size, to draw while there is none under `key`.
+    pub(super) fn at_another_size(&self, key: RasterKey) -> Option<Arc<RenderImage>> {
+        let held = (self.sizes_of(key.picture)).filter_map(|(_, entry)| entry.held());
+        let finest = held.max_by_key(|held| held.image.bytes())?;
+        Some(finest.image.clone())
+    }
+
+    /// Whether a tree draws the raster, as its own or while there is none at the size it asks for.
+    fn is_drawn(&self, key: RasterKey) -> bool {
+        let mut sizes = self.sizes_of(key.picture);
+        self.in_sight.contains_key(&key)
+            || sizes.any(|(size, entry)| entry.held().is_none() && self.in_sight.contains_key(size))
     }
 
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
     }
 
-    pub(super) fn show(&mut self, key: u64) -> Shown {
+    pub(super) fn show(&mut self, key: RasterKey) -> Shown {
         let (held, is_decoding) = match self.entries.get_mut(&key) {
             None => return Shown::Undecoded,
             Some(Entry::Failed) => return Shown::Failed,
@@ -202,7 +278,7 @@ impl Rasters {
         }
     }
 
-    pub(super) fn decoding(&mut self, key: u64, decoding: Task<()>) {
+    pub(super) fn decoding(&mut self, key: RasterKey, decoding: Task<()>) {
         #[cfg(test)]
         {
             self.decodes += 1;
@@ -215,36 +291,41 @@ impl Rasters {
             key,
             Entry::Pending {
                 _decoding: decoding,
-                whole_bytes: before.as_ref().map(|held| held.whole_bytes),
+                whole: before.as_ref().map(|held| held.whole),
                 halvings: 0,
                 before,
             },
         );
     }
 
-    pub(in crate::render) fn failed(&mut self, key: u64) {
+    pub(super) fn failed(&mut self, key: RasterKey) {
         self.entries.insert(key, Entry::Failed);
     }
 
-    fn halvings_of(&mut self, key: u64, decoded_bytes: usize, budget: u64) -> (u32, Told) {
-        if let Some(Entry::Pending { whole_bytes, .. }) = self.entries.get_mut(&key) {
-            *whole_bytes = Some(decoded_bytes);
+    fn halvings_of(&mut self, key: RasterKey, decoded: Whole, budget: u64) -> (u32, Told) {
+        if let Some(Entry::Pending { whole, .. }) = self.entries.get_mut(&key) {
+            *whole = Some(decoded);
         }
         let told = self.share_out(budget);
-        let asked = self.halvings_asked(key, decoded_bytes);
+        let asked = self.halvings_asked(key, decoded.bytes);
         if let Some(Entry::Pending { halvings, .. }) = self.entries.get_mut(&key) {
             *halvings = asked;
         }
         (asked, told)
     }
 
-    fn halvings_asked(&self, key: u64, whole_bytes: usize) -> u32 {
+    fn halvings_asked(&self, key: RasterKey, whole_bytes: usize) -> u32 {
         (self.in_sight.get(&key)).map_or(0, |in_sight| self.shares.halvings(whole_bytes, *in_sight))
     }
 
-    fn landed(&mut self, key: u64, landed: Result<RenderImage, String>, budget: u64) -> Landed {
+    fn landed(
+        &mut self,
+        key: RasterKey,
+        landed: Result<RenderImage, String>,
+        budget: u64,
+    ) -> Landed {
         let Some(Entry::Pending {
-            whole_bytes,
+            whole,
             halvings,
             before,
             ..
@@ -273,18 +354,21 @@ impl Rasters {
                     self.bytes -= before.image.bytes();
                     let_go.push(before.image);
                 }
-                let is_drawn = self.in_sight.contains_key(&key);
-                let is_held = is_drawn || self.fits_beside_the_drawn(image.bytes(), budget);
+                let is_held =
+                    self.is_drawn(key) || self.fits_beside_the_drawn(image.bytes(), budget);
                 is_held.then(|| {
                     self.make_room(image.bytes(), budget, &mut let_go);
                     self.bytes += image.bytes();
                     self.uses += 1;
-                    let whole_bytes = whole_bytes.unwrap_or_else(|| image.bytes());
+                    let whole = whole.unwrap_or(Whole {
+                        bytes: image.bytes(),
+                        sides: None,
+                    });
                     Entry::Drawn(Held {
                         image: Arc::new(image),
-                        whole_bytes,
+                        whole,
                         halvings,
-                        halvings_its_share_asks: self.halvings_asked(key, whole_bytes),
+                        halvings_its_share_asks: self.halvings_asked(key, whole.bytes),
                         used: self.uses,
                     })
                 })
@@ -297,7 +381,7 @@ impl Rasters {
         }
     }
 
-    fn drawn_by(&mut self, tree: WeakEntity<ViewTree>, in_sight: HashMap<u64, bool>) -> bool {
+    fn drawn_by(&mut self, tree: WeakEntity<ViewTree>, in_sight: HashMap<RasterKey, bool>) -> bool {
         let drawing = Drawing { tree, in_sight };
         let id = drawing.tree.entity_id();
         let was = self.drawings.get(&id).map(|was| &was.in_sight);
@@ -329,7 +413,7 @@ impl Rasters {
             let Some(Entry::Drawn(held)) = self.entries.get_mut(key) else {
                 continue;
             };
-            let asks = self.shares.halvings(held.whole_bytes, *in_sight);
+            let asks = self.shares.halvings(held.whole.bytes, *in_sight);
             let asked = std::mem::replace(&mut held.halvings_its_share_asks, asks);
             let turns = asks != asked && asks != held.halvings;
             if turns {
@@ -339,7 +423,7 @@ impl Rasters {
         self.trees_that_draw(&at_another_share)
     }
 
-    fn trees_that_draw(&self, pictures: &HashSet<u64>) -> Told {
+    fn trees_that_draw(&self, pictures: &HashSet<RasterKey>) -> Told {
         (self.drawings.values())
             .flat_map(|drawing| {
                 (drawing.in_sight.keys())
@@ -349,13 +433,13 @@ impl Rasters {
             .collect()
     }
 
-    fn held(&self) -> impl Iterator<Item = (u64, &Held)> {
+    fn held(&self) -> impl Iterator<Item = (RasterKey, &Held)> {
         (self.entries.iter()).filter_map(|(key, entry)| Some((*key, entry.held()?)))
     }
 
     fn fits_beside_the_drawn(&self, bytes: usize, budget: u64) -> bool {
         let (count, drawn) = (self.held())
-            .filter(|(key, _)| self.in_sight.contains_key(key))
+            .filter(|(key, _)| self.is_drawn(*key))
             .fold((0, 0), |(count, drawn), (_, held)| {
                 (count + 1, drawn + held.image.bytes())
             });
@@ -365,7 +449,7 @@ impl Rasters {
     fn make_room(&mut self, additional: usize, budget: u64, let_go: &mut Vec<Arc<RenderImage>>) {
         while !cache_fits(self.held().count(), self.bytes, additional, budget) {
             let least_recently_drawn = (self.entries.iter())
-                .filter(|(key, _)| !self.in_sight.contains_key(key))
+                .filter(|(key, _)| !self.is_drawn(**key))
                 .filter_map(|(key, entry)| match entry {
                     Entry::Drawn(held) => Some((*key, held.used)),
                     Entry::Pending { .. } | Entry::Failed => None,
@@ -410,7 +494,7 @@ fn tell(told: Told, cx: &mut App) {
 
 pub(in crate::render) fn pin(
     tree: WeakEntity<ViewTree>,
-    in_sight: HashMap<u64, bool>,
+    in_sight: HashMap<RasterKey, bool>,
     cx: &mut App,
 ) {
     let rasters = cx.default_global::<Rasters>();
@@ -428,14 +512,14 @@ pub(in crate::render) fn unpin(tree: EntityId, cx: &mut App) {
     }
 }
 
-pub(super) fn halvings_of(key: u64, decoded_bytes: usize, cx: &mut App) -> u32 {
+pub(super) fn halvings_of(key: RasterKey, decoded: Whole, cx: &mut App) -> u32 {
     let rasters = cx.default_global::<Rasters>();
-    let (halvings, told) = rasters.halvings_of(key, decoded_bytes, budget());
+    let (halvings, told) = rasters.halvings_of(key, decoded, budget());
     tell(told, cx);
     halvings
 }
 
-pub(super) fn land(key: u64, landed: Result<RenderImage, String>, cx: &mut App) {
+pub(super) fn land(key: RasterKey, landed: Result<RenderImage, String>, cx: &mut App) {
     let rasters = cx.default_global::<Rasters>();
     let Landed { told, let_go } = rasters.landed(key, landed, budget());
     for image in let_go {
@@ -465,6 +549,18 @@ mod tests {
         RenderImage::new(vec![image::Frame::new(pixels)])
     }
 
+    /// A raster by a number: its picture is the last digit, the box it is for the digits before.
+    fn key(raster: u64) -> RasterKey {
+        RasterKey {
+            picture: raster % 10,
+            drawn_for: raster / 10,
+        }
+    }
+
+    fn of_bytes(bytes: usize) -> Whole {
+        Whole { bytes, sides: None }
+    }
+
     fn room_for(rasters: usize, bytes: usize) -> u64 {
         ((rasters + 1) * ENTRY_BYTES + bytes) as u64
     }
@@ -486,32 +582,38 @@ mod tests {
         }
 
         fn draws(&mut self, in_sight: &[u64], out_of_sight: &[u64]) -> Vec<u64> {
-            let seen = in_sight.iter().map(|key| (*key, true));
-            let unseen = out_of_sight.iter().map(|key| (*key, false));
+            let seen = in_sight.iter().map(|raster| (key(*raster), true));
+            let unseen = out_of_sight.iter().map(|raster| (key(*raster), false));
             (self.rasters).drawn_by(self.tree.downgrade(), seen.chain(unseen).collect());
             let told = self.rasters.share_out(self.budget);
-            let mut told: Vec<u64> = told.into_iter().map(|(_, key)| key).collect();
+            let raster = |key: RasterKey| key.drawn_for * 10 + key.picture;
+            let mut told: Vec<u64> = told.into_iter().map(|(_, key)| raster(key)).collect();
             told.sort_unstable();
             told
         }
 
-        fn decodes(&mut self, key: u64, picture: Result<RenderImage, String>) -> Landed {
+        fn decodes(&mut self, raster: u64, picture: Result<RenderImage, String>) -> Landed {
+            let key = key(raster);
             self.rasters.decoding(key, Task::ready(()));
             let landed = picture.map(|picture| {
-                let bytes = picture.bytes();
-                let (halvings, _) = self.rasters.halvings_of(key, bytes, self.budget);
+                let whole = of_bytes(picture.bytes());
+                let (halvings, _) = self.rasters.halvings_of(key, whole, self.budget);
                 halved(picture, halvings)
             });
             self.rasters.landed(key, landed, self.budget)
         }
 
-        fn held(&self, key: u64) -> Option<Arc<RenderImage>> {
-            let entry = self.rasters.entries.get(&key)?;
+        fn shows(&mut self, raster: u64) -> Shown {
+            self.rasters.show(key(raster))
+        }
+
+        fn held(&self, raster: u64) -> Option<Arc<RenderImage>> {
+            let entry = self.rasters.entries.get(&key(raster))?;
             Some(entry.held()?.image.clone())
         }
 
-        fn bytes_of(&self, key: u64) -> usize {
-            self.held(key).map_or(0, |image| image.bytes())
+        fn bytes_of(&self, raster: u64) -> usize {
+            self.held(raster).map_or(0, |image| image.bytes())
         }
     }
 
@@ -579,9 +681,9 @@ mod tests {
             cache.draws(&[1], &[2]);
             cache.decodes(first, Ok(a_picture(64)));
             cache.decodes(second, Ok(a_picture(64)));
-            for key in [1, 2] {
-                if let Shown::AtAnotherShare(_) = cache.rasters.show(key) {
-                    cache.decodes(key, Ok(a_picture(64)));
+            for raster in [1, 2] {
+                if let Shown::AtAnotherShare(_) = cache.shows(raster) {
+                    cache.decodes(raster, Ok(a_picture(64)));
                 }
             }
             assert_eq!(cache.bytes_of(1), ONE_FRAME, "whichever decoded first");
@@ -589,21 +691,22 @@ mod tests {
 
             assert_eq!(cache.draws(&[2], &[1]), [1, 2], "the two change places");
             assert!(cache.draws(&[2], &[1]).is_empty(), "each is told once");
-            assert!(matches!(cache.rasters.show(2), Shown::AtAnotherShare(_)));
-            cache.rasters.decoding(2, Task::ready(()));
-            let Shown::Drawn(meanwhile) = cache.rasters.show(2) else {
+            assert!(matches!(cache.shows(2), Shown::AtAnotherShare(_)));
+            cache.rasters.decoding(key(2), Task::ready(()));
+            let Shown::Drawn(meanwhile) = cache.shows(2) else {
                 panic!("what was held of it is drawn while it decodes");
             };
-            let (halvings, _) = cache.rasters.halvings_of(2, ONE_FRAME, cache.budget);
+            let (halvings, _) =
+                (cache.rasters).halvings_of(key(2), of_bytes(ONE_FRAME), cache.budget);
             let whole = halved(a_picture(64), halvings);
-            let landed = cache.rasters.landed(2, Ok(whole), cache.budget);
+            let landed = cache.rasters.landed(key(2), Ok(whole), cache.budget);
             assert_eq!(landed.let_go, [meanwhile]);
             assert_eq!(landed.told.len(), 1);
             cache.decodes(1, Ok(a_picture(64)));
             assert_eq!(cache.bytes_of(2), ONE_FRAME);
             assert!(cache.bytes_of(1) <= ONE_FRAME / 2);
             assert!(cache.rasters.bytes() <= ONE_FRAME + ONE_FRAME / 2);
-            assert!(matches!(cache.rasters.show(1), Shown::Drawn(_)));
+            assert!(matches!(cache.shows(1), Shown::Drawn(_)));
         }
     }
 
@@ -613,7 +716,7 @@ mod tests {
         cache.draws(&[1, 2], &[]);
         cache.decodes(1, Ok(a_picture(64)));
         cache.decodes(2, Ok(a_picture(64)));
-        assert!(matches!(cache.rasters.show(1), Shown::AtAnotherShare(_)));
+        assert!(matches!(cache.shows(1), Shown::AtAnotherShare(_)));
         cache.decodes(1, Ok(a_picture(64)));
         assert!(cache.bytes_of(1) <= ONE_FRAME / 2 && cache.bytes_of(2) <= ONE_FRAME / 2);
         assert_eq!(cache.draws(&[2], &[]), [2]);
@@ -640,15 +743,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn what_is_held_of_a_picture_stays_while_it_is_drawn_for_a_size_not_there(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut cache = Cache::of(room_for(2, ONE_FRAME), cx);
+        cache.draws(&[1], &[]);
+        cache.decodes(1, Ok(a_picture(32)));
+        let small = cache.held(1);
+        cache.draws(&[11, 2], &[]);
+        cache.rasters.decoding(key(11), Task::ready(()));
+        cache.decodes(2, Ok(a_picture(64)));
+        assert!(matches!(cache.shows(11), Shown::Pending));
+        assert_eq!(cache.rasters.at_another_size(key(11)), small);
+        cache.decodes(11, Err("the node went away".into()));
+        assert!(matches!(cache.shows(11), Shown::Failed));
+        assert_eq!(cache.rasters.at_another_size(key(11)), small);
+        assert!(small.is_some(), "it did not go for the other picture");
+
+        cache.draws(&[2, 3], &[]);
+        cache.decodes(3, Ok(a_picture(64)));
+        assert!(cache.held(1).is_none(), "no tree draws it now");
+    }
+
+    #[gpui_kit::test]
     fn a_failure_is_kept_while_a_tree_draws_it_and_forgotten_once_none_does(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let mut cache = Cache::of(u64::MAX, cx);
         cache.draws(&[5], &[]);
         cache.decodes(5, Err("no such blob".into()));
-        assert!(matches!(cache.rasters.show(5), Shown::Failed));
+        assert!(matches!(cache.shows(5), Shown::Failed));
         cache.draws(&[], &[]);
-        assert!(matches!(cache.rasters.show(5), Shown::Undecoded));
+        assert!(matches!(cache.shows(5), Shown::Undecoded));
     }
 
     #[gpui_kit::test]
@@ -661,7 +787,7 @@ mod tests {
         assert_eq!(cache.draws(&[2], &[]), [2]);
         cache.decodes(2, Err("the node went away".into()));
         assert_eq!(cache.held(2), held);
-        assert!(matches!(cache.rasters.show(2), Shown::Drawn(_)));
+        assert!(matches!(cache.shows(2), Shown::Drawn(_)));
     }
 
     #[gpui_kit::test]

@@ -131,6 +131,54 @@ fn a_round_picture_paints_round() {
     assert_near(corner, WHITE, "the page past the picture's round edge");
 }
 
+/// A face as the views draw one: a box of a length, a named layer in it, and a picture that fills
+/// both. The picture is printed in squares far finer than the box has pixels.
+#[test]
+fn a_finely_printed_picture_that_fills_a_small_box_is_drawn_in_its_tones() {
+    const SIDE: u32 = 1024;
+    const SQUARE: u32 = 24;
+    const GREY: [u8; 4] = [128, 128, 128, 255];
+    let print = image::RgbaImage::from_fn(SIDE, SIDE, |x, y| {
+        let is_dark = (x / SQUARE + y / SQUARE).is_multiple_of(2);
+        image::Rgba(if is_dark { [0, 0, 0, 255] } else { WHITE })
+    });
+    let filled = || crate::render::test_style(div().size_full().style().clone());
+    let picture = wire::Node::Image {
+        id: Some(named_id("print")),
+        hash: 9,
+        data: Some(wire::ImageData::Rgba {
+            width: SIDE,
+            height: SIDE,
+            pixels: print.into_raw(),
+        }),
+        label: None,
+        image_style: wire::ImageStyle {
+            grayscale: false,
+            object_fit: wire::ImageObjectFit::Cover,
+        },
+        loading: false,
+        fallback: false,
+        state_children: Vec::new(),
+        style: filled(),
+        interactivity: Default::default(),
+    };
+    let boxed = |id: Option<&str>, style, child| {
+        wire::Node::Container(view_wire::ContainerNode {
+            id: id.map(named_id),
+            style,
+            interactivity: Default::default(),
+            children: vec![child],
+        })
+    };
+    let layer = boxed(Some("layer"), filled(), picture);
+    let small = crate::render::test_style(div().size(px(4.)).style().clone());
+    let face = boxed(None, small, layer);
+    let at: [(u32, u32); 16] = std::array::from_fn(|n| (n as u32 % 4, n as u32 / 4));
+    for (at, painted) in at.iter().zip(painted_at(div(), face, at)) {
+        assert_near(painted, GREY, &format!("the print at {at:?}"));
+    }
+}
+
 #[test]
 fn a_view_svg_paints_in_its_own_colour() {
     let (glyph, outside) = painted(div(), glyph(div().text_color(rgb(0xff0000))));

@@ -54,6 +54,7 @@ mod drawn;
 mod dust;
 mod embedded;
 pub use embedded::FramePlaced;
+mod extent;
 mod folding;
 mod frame;
 mod gif_frames;
@@ -479,6 +480,8 @@ pub struct ViewTree {
     hearers: HashMap<AuthoredPath, keys::Hearer>,
     within: hush::Within,
     unseen: bool,
+    /// The box of the node being drawn, which what it holds is drawn in.
+    extent: extent::Extent,
     layer_from: usize,
     keys_shown: Option<AuthoredPath>,
     /// The keys a node heard go down and has not heard come up, each told
@@ -647,6 +650,7 @@ impl ViewTree {
             hearers: HashMap::new(),
             within: Default::default(),
             unseen: false,
+            extent: Default::default(),
             layer_from: 0,
             keys_shown: None,
             held_keys: Vec::new(),
@@ -819,6 +823,8 @@ impl ViewTree {
         }
         let outer_unseen = self.unseen;
         self.unseen |= self.styles.hides(node);
+        let extent = self.extent_of(node, window.rem_size());
+        let outer_extent = std::mem::replace(&mut self.extent, extent);
         let outer_pressed_at = self.pressed_at.take();
         let outer_tip_source = self.tip_source.take();
         let outer_lifts = self.lifts.take();
@@ -900,6 +906,7 @@ impl ViewTree {
         }
         self.unselected = outer_unselected;
         self.unseen = outer_unseen;
+        self.extent = outer_extent;
         // a row with no id of its own is drawn under the index it is filed
         // under, so gpui files its ids (and their accessibility nodes and
         // element state) under the row too
