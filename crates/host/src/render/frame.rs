@@ -109,9 +109,7 @@ impl ViewTree {
         let turned = self.turn_page(page, &was, &was_styled, &typed, cx);
         self.frames_go_with_the_page_beside(cx);
         let _asking = turned.is_some().then(|| gpui_kit::asking("open"));
-        if self.loses_a_handle(&was, &stood, &turn) {
-            self.names_heirs(&was, &was_styled, &turn.stood, cx);
-        }
+        self.names_heirs(&was, &was_styled, &stood, &turn, cx);
         self.sheets_leave(&was, &was_styled, &stood, &typed, cx);
         let copies = self.copies_over();
         stood.extend(self.kept_within(&copies));
@@ -243,30 +241,6 @@ impl ViewTree {
         }
     }
 
-    /// Whether what took the keys in `was` at one of `paths`, or by a view's handle that is gone,
-    /// has them no more.
-    fn loses_a_handle(
-        &self,
-        was: &wire::Held,
-        paths: &HashSet<AuthoredPath>,
-        turn: &index::Turn,
-    ) -> bool {
-        let has_links = |tree: &wire::Held, path: &AuthoredPath| {
-            let mut found = false;
-            tree.each_own(path, &mut |_, node| found |= heirs::has_links(node));
-            found
-        };
-        let loses_links = |path: &AuthoredPath| has_links(was, path) & !has_links(&self.tree, path);
-        let loses = |path: &AuthoredPath| {
-            let node = self.tree.find(path);
-            let target = self.focus_targets.get(path);
-            target.is_some_and(|(kind, _)| !takes_focus(node, *kind))
-                || (self.fields.contains_key(path) && !is_a_field(node))
-        };
-        paths.iter().any(|path| loses(path) || loses_links(path))
-            || (turn.focus_ids.iter()).any(|id| self.view_focus_targets.contains_key(id))
-    }
-
     /// Lets go of what is kept at `path` for a node that is not there, or is another kind of node
     /// now.
     fn lets_go(&mut self, path: &AuthoredPath) {
@@ -360,7 +334,10 @@ impl ViewTree {
     }
 }
 
-fn takes_focus(node: Option<&wire::Node>, kind: std::mem::Discriminant<wire::Node>) -> bool {
+pub(super) fn takes_focus(
+    node: Option<&wire::Node>,
+    kind: std::mem::Discriminant<wire::Node>,
+) -> bool {
     node.is_some_and(|node| std::mem::discriminant(node) == kind)
 }
 

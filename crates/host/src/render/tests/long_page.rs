@@ -1,10 +1,11 @@
 //! What a letter costs as it comes to a long page: the row it is typed in, however many stand beside
-//! it. What a page costs as it opens: going through it once. And what is kept of a page from frame
-//! to frame is what the page holds.
+//! it. What a menu costs as it opens or closes there: itself. What a page costs as it opens: going
+//! through it once. And what is kept of a page from frame to frame is what the page holds.
 use super::redraw::seated;
 use super::*;
 use crate::allocations::watching;
 
+const TENS: usize = 30;
 const HUNDREDS: usize = 300;
 const THOUSANDS: usize = 6_000;
 
@@ -118,6 +119,49 @@ fn a_letter_costs_its_line_however_many_stand_beside_it(cx: &mut gpui_kit::TestA
         assert!(
             many < few + THOUSANDS - HUNDREDS,
             "{few} blocks beside hundreds of lines and {many} beside thousands, table: {is_in_a_table}"
+        );
+    }
+}
+
+fn with_a_menu(lines: usize, is_open: bool) -> wire::Node {
+    let lines = (0..lines).map(|at| button(&format!("line-{at}"), "words"));
+    let beside = match is_open {
+        true => container("menu", [button("open", "Open"), button("remove", "Remove")]),
+        false => button("rail", "Contents"),
+    };
+    page(vec![container("lines", lines), beside])
+}
+
+fn blocks_asked_by_a_menu(lines: usize, opens: bool, cx: &mut gpui_kit::TestAppContext) -> usize {
+    let (was, now) = (with_a_menu(lines, !opens), with_a_menu(lines, opens));
+    let (tree, mut native) = seated(was, cx);
+    let line = |at: usize| {
+        ["page", "lines", &format!("line-{at}")]
+            .map(named_id)
+            .to_vec()
+    };
+    let before = native.update(|_, cx| {
+        tree.update(cx, |tree, cx| {
+            for at in 0..lines {
+                let kind = std::mem::discriminant(tree.tree.find(&line(at)).expect("a line"));
+                (tree.focus_targets.entry(line(at))).or_insert_with(|| (kind, cx.focus_handle()));
+            }
+            tree.tree.clone()
+        })
+    });
+    let now = Arc::new(wire::Held::new(now));
+    let moved = wire::Moved::between(&before, &now);
+    blocks_asked(&tree, now, &moved, &mut native)
+}
+
+#[gpui_kit::test]
+fn a_menu_costs_itself_however_many_lines_take_the_keys(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    for opens in [true, false] {
+        let [few, many] = [TENS, HUNDREDS].map(|lines| blocks_asked_by_a_menu(lines, opens, cx));
+        assert!(
+            many < few + HUNDREDS - TENS,
+            "{few} blocks beside tens of lines and {many} beside hundreds, opens: {opens}"
         );
     }
 }
