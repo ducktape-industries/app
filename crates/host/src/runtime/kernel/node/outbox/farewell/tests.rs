@@ -168,7 +168,7 @@ fn an_op_the_person_confirms_is_no_farewell_and_the_one_before_it_is_gone() {
         let mut stand = Stand::on(network.clone());
         stand.leaves(Some(op(&[1]))).unwrap();
         let refused = stand.leaves(Some(op_to(target, &[2]))).unwrap_err();
-        assert_eq!(refused.code, refusal::CONSENT_REFUSED, "{target}");
+        assert_eq!(refused.code, refusal::NOT_ASKED, "{target}");
         *network.outbox.0.lock().unwrap() = None;
         assert!(stand.sent_once_gone().is_empty(), "{target}");
     }

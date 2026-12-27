@@ -58,6 +58,7 @@ mod framing;
 mod handed;
 mod hosted;
 mod items;
+mod labels;
 mod lists;
 pub(super) mod reads;
 mod replies;
@@ -476,6 +477,7 @@ pub(super) fn answer(
         (Capability::Op, "bulk") => node::spawn_bulk(view, id, payload, seated_account(props)),
         (Capability::Op, "allow") => node::allow(view, id, payload),
         (Capability::Op, "held") => node::held(view, id, payload),
+        (Capability::Op, "out") => node::out(view, id, payload),
         (Capability::Op, "farewell") => {
             node::leave_farewell(view, id, payload, seated_account(props))
         }

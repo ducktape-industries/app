@@ -2745,3 +2745,81 @@ fn a_view_that_takes_nothing_while_two_blocks_come_gets_one_reread_and_the_newes
         "one re-read and the newest answer"
     );
 }
+
+#[derive(borsh::BorshSerialize, borsh::BorshSchema)]
+#[allow(dead_code)]
+enum Asks {
+    Kept(u64),
+    LinkPreviews(store::labels::LinkPreviews),
+}
+
+#[derive(borsh::BorshSerialize, borsh::BorshSchema)]
+#[allow(dead_code)]
+enum Tells {
+    LinkPreviews(store::labels::Labels),
+    Kept(u64),
+}
+
+/// The app holds none of that program's shapes: its own code says how it is asked and how it answers.
+#[tokio::test]
+async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
+    use super::super::super::consent;
+    use crate::runtime::kernel::describe::tests::{asking as asking_of, serving_section};
+    use ::describe::{Description, Value, field};
+    use std::collections::BTreeMap;
+    const KEEPER: &str = "keeps-policies";
+    let path = |id: &str| vec!["policy".to_owned(), id.to_owned()];
+    let interface = abi::section::schema::interface::<u8, Asks, Tells>(KEEPER, &[], &[]);
+    let labels = Tells::LinkPreviews(store::PageResponse {
+        height: 1,
+        items: vec![
+            (path("1"), Some("anyone may write".to_owned())),
+            (path("2"), None),
+        ],
+        next: None,
+    });
+    let answers = Mode::Answer(abi::encode(&abi::encode(&labels)));
+    let (served, code, cached) = serving_section(
+        abi::section::schema::SECTION,
+        &abi::encode(&interface),
+        vec![(noded::route::QUERY, answers)],
+    );
+    let network = crate::runtime::Network::new();
+    network
+        .roster
+        .list_for_test(crate::backend::views::Program {
+            name: KEEPER.into(),
+            code,
+            bare: false,
+        });
+    let policy = |program: &str, id: &str| Value::Item {
+        program: program.to_owned(),
+        path: path(id),
+        said: format!("#{id}"),
+    };
+    let policies = [
+        policy(KEEPER, "1"),
+        policy(KEEPER, "2"),
+        policy("gone", "1"),
+    ];
+    let read = consent::Read {
+        description: Some(Description {
+            title: "Change who may write".into(),
+            fields: vec![field("policy", Value::List(policies.into()))],
+        }),
+        filled: Vec::new(),
+        takes: consent::Takes::Nothing,
+        keys: Vec::new(),
+        signer: Vec::new(),
+    };
+    let node = asking_of(&served, &network);
+    node.client.heard(TIP);
+    let names = asking::names(&node, identity::PROGRAM, None, [&read]).await;
+    let _ = std::fs::remove_file(&cached);
+    let called = BTreeMap::from([(path("1"), "anyone may write".to_owned())]);
+    assert_eq!(names.items[KEEPER], called);
+    assert!(
+        names.items["gone"].is_empty(),
+        "no program of that name runs"
+    );
+}

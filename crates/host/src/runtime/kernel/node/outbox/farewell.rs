@@ -42,7 +42,7 @@ pub(in crate::runtime::kernel) fn leave(
     };
     let (signing, role) = asking::signing(view, &mut call, own);
     if role.is_some() {
-        return view.refuse(id, refusal::CONSENT_REFUSED, UNASKABLE);
+        return view.refuse(id, refusal::NOT_ASKED, UNASKABLE);
     }
     let Some(node) = connected(view, id) else {
         return;
@@ -61,7 +61,7 @@ pub(in crate::runtime::kernel) fn leave(
     rt::task::spawn(async move {
         let verdict = match describe::takes(&node, &signing).await {
             Ok(consent::Takes::Nothing) => Ok(()),
-            Ok(_) => Err(wire::Error::new(refusal::CONSENT_REFUSED, UNASKABLE)),
+            Ok(_) => Err(wire::Error::new(refusal::NOT_ASKED, UNASKABLE)),
             Err(refusal) => Err(refusal),
         };
         if let Some(written) = written.filter(|_| verdict.is_ok()) {

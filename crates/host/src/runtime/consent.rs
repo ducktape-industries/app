@@ -26,11 +26,11 @@
 //! shell ([`changes_channel`]). A shell of one screen shows the front of the queue; one of several
 //! windows shows each ask where its view stands ([`askers`]), a window's oldest first, in its
 //! dialog (`shell/layers/overlays/consent.rs`; under touch, a sheet), answering
-//! [`answer`] with the person's Approve or Cancel. Cancel, the dialog
-//! closed any other way, or a window to ask in missing, refuses the view
-//! `consent_refused`; nothing is signed. One op's ask waits per view at a time:
-//! a second while one waits is refused as it would be queued ([`queue_in`]). A device's ask waits
-//! its turn behind any other ([`queue_device_in`]), so a no is only ever the person's.
+//! [`answer`] with the person's Approve or Cancel. Cancel, or the dialog
+//! closed any other way, refuses the view `consent_refused`; nothing is signed. One op's ask waits
+//! per view at a time: a second while one waits is refused as it would be queued ([`queue_in`]). That
+//! one, and one with no window to ask in ([`let_go`]), is refused `not_asked`, so a view never takes
+//! it for the person's no. A device's ask waits its turn behind any other ([`queue_device_in`]).
 use crate::locale::Both;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -41,8 +41,8 @@ mod words;
 #[cfg(feature = "ui")]
 pub use card::{Hand, card, counts};
 pub use words::{
-    Card, Fact, Names, Read, RoleAsk, Signing, Step, Takes, allowing, bulk, devices, filled_field,
-    names_of, outside_grant,
+    Card, Fact, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
+    filled_field, names_of, outside_grant,
 };
 
 /// The request's end of its ask: what its task waits on for the person's
@@ -209,11 +209,9 @@ pub fn answer(id: u64, yes: bool) -> bool {
     !waiting.is_empty()
 }
 
-/// Every ask refused: the person had nowhere to answer (no console).
-pub fn refuse_all() {
-    for ask in lock().drain(..) {
-        let _ = ask.tell.send(false);
-    }
+/// Every ask let go with no answer: there is nowhere to put it to the person (no console).
+pub fn let_go() {
+    lock().clear();
 }
 
 pub(super) fn bound(program: &str, roles: Option<&abi::Roles>) -> bool {

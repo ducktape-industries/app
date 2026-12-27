@@ -100,7 +100,9 @@ programs and then moves the pin here.
   and returns each step's bytes. `program.describe` makes an op readable by running the program's own
   describe module, sandboxed, and, for an op it carries for another program, that program's.
   What an op takes away is its program's to say as well (its warning module): the app words no op
-  of a program, and asks the person where that module says to.
+  of a program, and asks the person where that module says to. Something a program keeps, which an op
+  names, is called on that card as its program calls it, asked by the `link_previews` every program
+  answers and read by the interface its code carries.
 - **No program state.** The app's entities hold the node, the key, the
   account, which screen shows and where panes sit. What a person does inside
   a program lives in that program's view.

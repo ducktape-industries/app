@@ -2,9 +2,8 @@
 //! a role's program is known to ask when the request arrives; an op its own program marks as taking
 //! something away is known once that program has been asked, so the task holds the press that came
 //! with the request and spends it only if a card goes up.
-use std::collections::BTreeSet;
-
 use super::super::super::consent;
+use super::super::labels::labels;
 use super::*;
 use crate::runtime::view::Press;
 
@@ -24,23 +23,24 @@ impl Asker {
         }
     }
 
-    /// `consent_refused` for anything but the person's yes, and while another ask of this view
-    /// waits. The ask goes with its task: aborted with its view, it is withdrawn.
+    /// `consent_refused` for the person's no, and `not_asked` where they were not asked: another ask
+    /// of this view waits, or there is nowhere to ask. The ask goes with its task: aborted with its
+    /// view, it is withdrawn.
     pub(super) async fn show(
         self,
         words: crate::locale::Both<consent::Card>,
     ) -> Result<(), wire::Error> {
-        let refused = |message: &str| wire::Error::new(refusal::CONSENT_REFUSED, message);
+        let refused = |code, message: &str| Err(wire::Error::new(code, message));
         let queued = consent::queue_in(self.waiting, self.program, self.instance, words);
         let Some(mut told) = queued else {
-            return Err(refused(
-                "another confirmation for this view is still waiting",
-            ));
+            let waits = "another confirmation for this view is still waiting";
+            return refused(refusal::NOT_ASKED, waits);
         };
         consent::moved();
         match told.answer().await {
             Some(true) => Ok(()),
-            _ => Err(refused("you didn’t approve it")),
+            Some(false) => refused(refusal::CONSENT_REFUSED, "you didn’t approve it"),
+            None => refused(refusal::NOT_ASKED, "there is nowhere to ask you about it"),
         }
     }
 }
@@ -159,9 +159,10 @@ pub(in crate::runtime::kernel) fn spawn_submit(
         signing,
         role,
     };
-    let write = submit(view.program);
+    let (out, told) = tokio::sync::watch::channel(false);
+    let write = submit(view.program, out);
     let stage = "host_call.op.submit";
-    let follows = Some(Follow::Write);
+    let follows = Some(Follow::Write(told));
     spawn_method(view, id, &payload, write, stage, Some(asking), follows);
 }
 
@@ -252,20 +253,33 @@ pub(super) async fn read(
     }
 }
 
-/// The names of the accounts a card speaks of, the person's own with them. One the network's identity program names
-/// none for, or that could not be read, is shown by its number.
+/// What the network's programs call what a card speaks of, the person's own account with it. What its program names
+/// nothing for, or could not be asked of, is shown by its number or by the op's own word for it.
 pub(super) async fn names<'a>(
     node: &Node,
     identity: &str,
     own: Option<u64>,
     reads: impl IntoIterator<Item = &'a consent::Read>,
 ) -> consent::Names {
-    let accounts: BTreeSet<u64> = (reads.into_iter())
-        .flat_map(consent::Read::accounts)
-        .chain(own)
-        .collect();
+    let consent::Spoken {
+        mut accounts,
+        items,
+    } = consent::Spoken::of(reads);
+    accounts.extend(own);
     let ask = |ask| async move { asked(node, identity, &ask).await };
-    consent::Names(backend::identity::names(&accounts, ask).await)
+    let kept = items.into_iter().map(|(program, paths)| async move {
+        let called = labels(node, &program, paths).await;
+        (program, called)
+    });
+    let (accounts, items) = futures::future::join(
+        backend::identity::names(&accounts, ask),
+        futures::future::join_all(kept),
+    )
+    .await;
+    consent::Names {
+        accounts,
+        items: items.into_iter().collect(),
+    }
 }
 
 async fn held_keys(node: &Node, target: &str, account: u64) -> Vec<identity::Key> {

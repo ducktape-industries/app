@@ -1817,7 +1817,8 @@ fn sent(view: &mut View, id: u64, target: &str, body: Vec<u8>) {
 
 /// An `op.submit` its own program says takes something away waits for the person, whoever asks:
 /// nothing is signed or sent until they approve, Cancel refuses it `consent_refused`, a second ask
-/// while one waits is refused, and with no press or no key it is refused before anyone is asked.
+/// while one waits or one with nowhere to ask is refused `not_asked`, and with no press or no key it is
+/// refused before anyone is asked.
 #[test]
 fn an_op_its_program_marks_waits_for_the_person_and_cancel_refuses_it() {
     use super::super::consent;
@@ -1851,10 +1852,7 @@ fn an_op_its_program_marks_waits_for_the_person_and_cancel_refuses_it() {
     assert!(words.danger);
     press(&mut view);
     submitted(&mut view, 4, "marks-hi");
-    assert_eq!(
-        outcome(&mut view),
-        (4, Some(refusal::CONSENT_REFUSED.into()))
-    );
+    assert_eq!(outcome(&mut view), (4, Some(refusal::NOT_ASKED.into())));
     assert!(!consent::answer(first, false), "nothing waits behind it");
     assert_eq!(
         outcome(&mut view),
@@ -1864,6 +1862,11 @@ fn an_op_its_program_marks_waits_for_the_person_and_cancel_refuses_it() {
     submitted(&mut view, 5, "marks-hi");
     assert_eq!(outcome(&mut view), (5, Some(refusal::NEEDS_GESTURE.into())));
     assert!(consent::front().is_none(), "nothing asked");
+    press(&mut view);
+    submitted(&mut view, 50, "marks-hi");
+    asked();
+    consent::let_go();
+    assert_eq!(outcome(&mut view), (50, Some(refusal::NOT_ASKED.into())));
     press(&mut view);
     submitted(&mut view, 6, "marks-hi");
     let (second, _) = asked();
@@ -2015,6 +2018,94 @@ fn one_press_opens_one_card_and_a_harmless_op_leaves_it() {
         outcome(&mut view),
         (2, Some(refusal::CONSENT_REFUSED.into()))
     );
+}
+
+/// The view's next `count` answers, by the request each is to.
+fn answers(view: &mut View, count: usize) -> std::collections::BTreeMap<u64, Answer> {
+    let mut changes = view.replies.changes();
+    let mut answers = std::collections::BTreeMap::new();
+    loop {
+        let mut events = Vec::new();
+        view.replies.drain_into(&mut events);
+        for event in events {
+            match event {
+                wire::Event::Response { id, result, .. } => answers.insert(id, result),
+                other => panic!("{other:?}"),
+            };
+        }
+        if answers.len() >= count {
+            return answers;
+        }
+        waited(changes.changed()).unwrap();
+    }
+}
+
+fn asks_if_out(view: &mut View, id: u64, write: u64) {
+    let request = wire::Request {
+        id,
+        kind: methods::OpOut::KIND.into(),
+        payload: methods::OpOut::encode_request(&write),
+    };
+    view.answer(request, &None);
+}
+
+/// A view hears that a write is out as the person approves its card, or at once where nobody is asked, and that one
+/// they declined never was.
+#[test]
+fn a_write_is_out_once_nothing_is_left_to_ask_the_person() {
+    use super::super::consent;
+    use super::describe::tests::{HI, NOTHING, list_marking};
+    type Way = fn(&mut View, u64);
+    let network = own_network();
+    let _serial = roles_serial();
+    list_marking(&network, "marks-hi", 0xa3, false, None, Some(HI));
+    list_marking(&network, "marks-nothing", 0xa4, false, None, Some(NOTHING));
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, _heads, _node) = seated_view(&network, &seat);
+    let is_out = |answers: &std::collections::BTreeMap<u64, Answer>, id: u64| {
+        methods::OpOut::decode_reply(answers[&id].as_ref().unwrap()).unwrap()
+    };
+    submitted(&mut view, 1, "marks-nothing");
+    asks_if_out(&mut view, 2, 1);
+    assert!(is_out(&answers(&mut view, 1), 2), "nobody is asked");
+    let alone = |view: &mut View, id: u64| submitted(view, id, "marks-hi");
+    let together = |view: &mut View, id: u64| {
+        let step = methods::BulkStep {
+            target: "marks-hi".into(),
+            body: vec![1, 2, 3],
+            fills: vec![],
+        };
+        let request = wire::Request {
+            id,
+            kind: "op.bulk".into(),
+            payload: wire::encode(&vec![step]),
+        };
+        view.answer(request, &None);
+    };
+    let ways: [(u64, Way); 2] = [(10, alone), (20, together)];
+    for (declined, send) in ways {
+        press(&mut view);
+        send(&mut view, declined);
+        asks_if_out(&mut view, declined + 1, declined);
+        let (ask, _) = asked();
+        assert!(!consent::answer(ask, false));
+        let said = answers(&mut view, 2);
+        let refused = said[&declined].as_ref().unwrap_err();
+        assert_eq!(refused.code, refusal::CONSENT_REFUSED);
+        assert!(!is_out(&said, declined + 1), "the person never agreed");
+        let approved = declined + 5;
+        press(&mut view);
+        send(&mut view, approved);
+        asks_if_out(&mut view, approved + 1, approved);
+        let (ask, _) = asked();
+        let connection = view.connection.clone();
+        reconnected(&mut view, &connection);
+        assert!(!consent::answer(ask, true));
+        assert!(is_out(&answers(&mut view, 1), approved + 1));
+    }
+    asks_if_out(&mut view, 30, 29);
+    assert!(!answered::<bool>(&mut view), "the view sent no such write");
 }
 
 /// A bulk with a marked step asks once for all of them, and one whose marked step an earlier step

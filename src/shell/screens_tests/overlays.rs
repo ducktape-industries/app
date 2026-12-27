@@ -1160,7 +1160,10 @@ fn stops() -> Both<consent::Card> {
         keys: Vec::new(),
         signer: Vec::new(),
     };
-    let names = consent::Names([(7, "ada".into()), (12, "scout".into())].into());
+    let names = consent::Names {
+        accounts: [(7, "ada".into()), (12, "scout".into())].into(),
+        items: Default::default(),
+    };
     signing.words(None, &read, &names)
 }
 

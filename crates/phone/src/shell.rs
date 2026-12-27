@@ -188,7 +188,7 @@ pub fn started(
             cx.update(|cx| match root(cx) {
                 Some(root) => root.update(cx, |root, cx| root.consent_moved(cx)),
                 // nowhere to ask: nothing is signed
-                None => consent::refuse_all(),
+                None => consent::let_go(),
             });
         }
     })

@@ -229,6 +229,7 @@ async fn module(
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::tests::{FakeNode, Mode, fake_node};
     use super::*;
     use crate::runtime::roster::{Network, On};
 
@@ -453,22 +454,23 @@ pub(super) mod tests {
         }
     }
 
-    /// A node holding a program whose describe section is `wat`, the program's code, and the file its fetch is cached in.
-    fn serving(
-        wat: &str,
-    ) -> (
-        super::super::tests::FakeNode,
-        abi::BlobId,
-        std::path::PathBuf,
-    ) {
-        use super::super::tests::{Mode, fake_node};
-        let section = wat::parse_str(wat).unwrap();
+    /// A node holding a program whose describe section is `wat`.
+    fn serving(wat: &str) -> Served {
+        serving_section(::describe::SECTION, &wat::parse_str(wat).unwrap(), vec![])
+    }
+
+    /// A node holding a program, the program's code, and the file its fetch is cached in.
+    type Served = (FakeNode, abi::BlobId, std::path::PathBuf);
+
+    /// A node holding a program that carries `section` under `name`, answering `beside` as well.
+    pub(in crate::runtime::kernel) fn serving_section(
+        name: &str,
+        section: &[u8],
+        beside: Vec<(&'static str, Mode)>,
+    ) -> Served {
         let escaped: String = section.iter().map(|byte| format!("\\{byte:02x}")).collect();
-        let program = wat::parse_str(format!(
-            r#"(module (@custom "{}" "{escaped}"))"#,
-            ::describe::SECTION
-        ))
-        .unwrap();
+        let program =
+            wat::parse_str(format!(r#"(module (@custom "{name}" "{escaped}"))"#)).unwrap();
         let mut framed = format!("blob {}\0", program.len()).into_bytes();
         framed.extend_from_slice(&program);
         let code = abi::BlobId::Sha256(sha2::Sha256::digest(&framed).into());
@@ -477,15 +479,16 @@ pub(super) mod tests {
             .join("programs")
             .join(abi::hex(code.digest()));
         let _ = std::fs::remove_file(&cached);
-        let node = fake_node(vec![(
+        let mut routes = beside;
+        routes.push((
             noded_client::wire::route::BLOBS,
             Mode::Answer(abi::encode(&vec![Some(framed)])),
-        )]);
-        (node, code, cached)
+        ));
+        (fake_node(routes), code, cached)
     }
 
     /// The node as a view of `network` asks it, whose modules come from it.
-    fn asking(served: &super::super::tests::FakeNode, network: &Arc<Network>) -> Node {
+    pub(in crate::runtime::kernel) fn asking(served: &FakeNode, network: &Arc<Network>) -> Node {
         network.connection.lock().unwrap().components =
             Some(Arc::new(crate::backend::views::Components::new(
                 served.node.client.clone(),

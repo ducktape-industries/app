@@ -96,43 +96,68 @@ pub struct Read {
     pub signer: Vec<u8>,
 }
 
-impl Read {
-    /// The accounts its card speaks of.
-    pub fn accounts(&self) -> BTreeSet<u64> {
-        let taken = match &self.takes {
-            Takes::Away(away) => away.fields.as_slice(),
-            Takes::Nothing | Takes::Unread => &[],
-        };
-        let described = self.description.iter().flat_map(|said| &said.fields);
-        let mut accounts = BTreeSet::new();
-        for field in described.chain(taken) {
-            accounts_in(&field.value, &mut accounts);
+/// What a card speaks of that the network's programs have names for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spoken {
+    pub accounts: BTreeSet<u64>,
+    /// The paths of the items each program keeps.
+    pub items: BTreeMap<String, BTreeSet<Vec<String>>>,
+}
+
+impl Spoken {
+    pub fn of<'a>(reads: impl IntoIterator<Item = &'a Read>) -> Self {
+        let mut spoken = Self::default();
+        for read in reads {
+            let taken = match &read.takes {
+                Takes::Away(away) => away.fields.as_slice(),
+                Takes::Nothing | Takes::Unread => &[],
+            };
+            let described = read.description.iter().flat_map(|said| &said.fields);
+            for field in described.chain(taken) {
+                spoken.add(&field.value);
+            }
         }
-        accounts
+        spoken
+    }
+
+    fn add(&mut self, value: &describe::Value) {
+        use describe::Value;
+        match value {
+            Value::Account(number) => {
+                self.accounts.insert(*number);
+            }
+            Value::Item { program, path, .. } => {
+                let kept = self.items.entry(program.clone()).or_default();
+                kept.insert(path.clone());
+            }
+            Value::List(values) => values.iter().for_each(|value| self.add(value)),
+            _ => {}
+        }
     }
 }
 
-fn accounts_in(value: &describe::Value, into: &mut BTreeSet<u64>) {
-    match value {
-        describe::Value::Account(number) => {
-            into.insert(*number);
-        }
-        describe::Value::List(items) => items.iter().for_each(|item| accounts_in(item, into)),
-        _ => {}
-    }
-}
-
-/// The names the network's identity program has for accounts a card speaks of.
+/// What the network's programs call what a card speaks of: identity its accounts, and the program that keeps an item
+/// that item.
 #[derive(Clone, Debug, Default)]
-pub struct Names(pub BTreeMap<u64, String>);
+pub struct Names {
+    pub accounts: BTreeMap<u64, String>,
+    pub items: BTreeMap<String, BTreeMap<Vec<String>, String>>,
+}
 
 impl Names {
     fn of(&self, account: u64) -> String {
-        let named = self.0.get(&account).map(|name| clip(name));
-        named
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| format!("#{account}"))
+        named(self.accounts.get(&account)).unwrap_or_else(|| format!("#{account}"))
     }
+
+    fn of_item(&self, program: &str, path: &[String]) -> Option<String> {
+        named(self.items.get(program).and_then(|items| items.get(path)))
+    }
+}
+
+/// A name as a card shows it, and none where nobody could read it.
+fn named(name: Option<&String>) -> Option<String> {
+    name.map(|name| clip(name))
+        .filter(|name| !name.trim().is_empty())
 }
 
 /// The program that fills a network's identity role.
@@ -728,7 +753,11 @@ fn value(shown: &describe::Value, t: Tongue, names: &Names) -> String {
             .collect::<Vec<_>>()
             .join(", "),
         Value::Op { op, .. } => value(&Value::bytes(op), t, names),
-        Value::Item { said, .. } => said.clone(),
+        Value::Item {
+            program,
+            path,
+            said,
+        } => names.of_item(program, path).unwrap_or_else(|| said.clone()),
     }
 }
 

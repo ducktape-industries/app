@@ -143,7 +143,8 @@ chat.workspace = true
 conversations.workspace = true
 quickchat.workspace = true
 pages.workspace = true
-store.workspace = true
+# `json`: the link_previews question of a program whose shapes the app does not hold (`runtime/kernel/labels.rs`)
+store = { workspace = true, features = ["json"] }
 words.workspace = true
 attribution.workspace = true
 crosspond-contract.workspace = true

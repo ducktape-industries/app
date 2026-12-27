@@ -47,9 +47,11 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
         admitted,
     };
     let program = view.program;
+    let (out, told) = tokio::sync::watch::channel(false);
     let send = move |node: Node, _: Vec<u8>, _: Claim| -> Answered {
         Box::pin(async move {
             asked.yes(&node, &steps).await?;
+            out.send_replace(true);
             let bulk = abi::bulk::Bulk {
                 steps: steps.into_iter().map(|it| step_of(it.step)).collect(),
             };
@@ -61,7 +63,8 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
         })
     };
     let stage = "host_call.op.bulk";
-    spawn_method(view, id, payload, send, stage, None, Some(Follow::Write));
+    let follows = Some(Follow::Write(told));
+    spawn_method(view, id, payload, send, stage, None, follows);
 }
 
 fn well_formed(steps: &[methods::BulkStep]) -> Result<(), String> {

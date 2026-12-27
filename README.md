@@ -318,6 +318,9 @@ newest Linux archive of each channel.
   code that replaces the view's takes it over; one the person would confirm is refused. It goes
   only under the key it was left under, and stands on the device until it went: where the app crashed,
   was killed or quit before it did, the next run says it as it reaches the network with that key; `crates/host/src/runtime/kernel/node/outbox/farewell.rs`),
+  `op.out` (whether nothing is left to ask the person about a write this view sent, answered once that is
+  so, or `false` once the write ended before it, as one they declined does: a view says that it is doing
+  something only from there on),
   `op.submit` itself asking
   the person first in two cases (`runtime/consent.rs`), on a card in the window the asking view
   stands in, whichever is in front (`Windows::sync_consent`):
@@ -325,7 +328,12 @@ newest Linux archive of each channel.
   something away (its `ducktape.warning` section, whose words the card shows; an identity that
   ships none is asked about before each of its ops), or a view whose
   program is bound to no role writes to a role's (but not for identity's ops on that view's own device
-  entry, nor for its `Block` that blocks someone; the one that hears them again is asked), `program.describe`,
+  entry, nor for its `Block` that blocks someone; the one that hears them again is asked). A card calls an
+  account, and what a program keeps (a room, a policy), as the program that keeps it calls it now, asked by its
+  `link_previews` (`crates/host/src/runtime/kernel/labels.rs`), or as the op alone says where it answers nothing.
+  Only the person's own no is refused `consent_refused`; an op they could not be asked about, since another
+  card of that view waits or there is no window to ask in, is refused `not_asked`.
+  Then `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
   secret for one more device, as a link that opens this app: `duck://#` and the access info's letters,

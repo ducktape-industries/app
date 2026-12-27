@@ -130,6 +130,26 @@ pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
     });
 }
 
+/// `op.out`: whether nothing is left to ask the person about a write of the view's own, answered once that is so, or
+/// `false` once the write ended before it. The app's own word, so a reconnect leaves it waiting.
+pub(super) fn out(view: &mut View, id: u64, payload: &[u8]) {
+    let write = match wire::decode_asked::<u64>(payload) {
+        Ok(write) => write,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let told = (view.tasks.iter()).find_map(|(asked, task)| match &task.follows {
+        Some(Follow::Write(told)) if *asked == write => Some(told.clone()),
+        _ => None,
+    });
+    let Some(mut told) = told else {
+        return view.reply(id, Ok(wire::encode(&false)));
+    };
+    spawn_host_subscription(view, id, move |items| async move {
+        let is_out = told.wait_for(|is_out| *is_out).await.is_ok();
+        items.end(Ok(wire::encode(&is_out)));
+    });
+}
+
 /// `stage` names the call in the perf registry (`host_call.<kind>`): its
 /// latency from here to the reply. `asking`, when given, is the person's yes the task asks for before it asks the
 /// node at all ([`Asking::yes`]).
@@ -298,7 +318,7 @@ pub(in crate::runtime) fn asked_at_length_for_test(
 pub(in crate::runtime) fn writes_for_test(view: &mut View, id: u64) {
     hold_for_test(view, id, std::future::pending());
     let task = view.tasks.last_mut().expect("held above");
-    task.1.follows = Some(Follow::Write);
+    task.1.follows = Some(Follow::Write(tokio::sync::watch::channel(true).1));
 }
 
 /// A follow of a program's changes, each item as the test says it.
@@ -400,7 +420,7 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
     for (id, mut task) in std::mem::take(&mut view.tasks) {
         let goes_on = matches!(
             task.follows,
-            Some(Follow::Host | Follow::Write | Follow::Turn)
+            Some(Follow::Host | Follow::Write(_) | Follow::Turn)
         );
         if goes_on {
             view.tasks.push((id, task));
@@ -982,14 +1002,14 @@ pub(in crate::runtime) fn awaited(tasks: &[(u64, NodeTask)]) -> impl Iterator<It
 pub(in crate::runtime) fn awaited_beside_writes(
     tasks: &[(u64, NodeTask)],
 ) -> impl Iterator<Item = u64> {
-    let is_write = |task: &NodeTask| matches!(task.follows, Some(Follow::Write));
+    let is_write = |task: &NodeTask| matches!(task.follows, Some(Follow::Write(_)));
     (waited_for(tasks).filter(move |(_, task)| !is_write(task))).map(|(id, _)| *id)
 }
 
 fn waited_for(tasks: &[(u64, NodeTask)]) -> impl Iterator<Item = &(u64, NodeTask)> {
     let waits_for_it = |task: &NodeTask| {
         let is_awaited = match task.follows {
-            None | Some(Follow::Write) => !task.claim.is_answered(),
+            None | Some(Follow::Write(_)) => !task.claim.is_answered(),
             Some(Follow::Watch(_) | Follow::Turn) => !task.claim.has_said(),
             Some(Follow::Changes(_) | Follow::Heads | Follow::Live(_)) => false,
             Some(Follow::Session(_) | Follow::Host) => false,
@@ -1012,8 +1032,9 @@ pub(super) enum Follow {
     Session(super::session::Followed),
     /// The app's own feed: it goes on as it is.
     Host,
-    /// A write its network's outbox holds: it goes on, through the new node.
-    Write,
+    /// A write its network's outbox holds: it goes on, through the new node. Told once nothing is left to ask the
+    /// person about it, and never where it ends before that ([`out`]).
+    Write(tokio::sync::watch::Receiver<bool>),
     /// A turn at what one view has at a time, had by no other as it was asked for: its first item says that it came.
     Turn,
 }
@@ -1147,11 +1168,14 @@ async fn invited(node: &Node, call: methods::Call) -> (methods::Call, bool) {
     (call, spends)
 }
 
+/// The write itself, which `out` tells of as it goes: whatever the person was asked, they said yes to.
 fn submit(
     program: &'static str,
+    out: tokio::sync::watch::Sender<bool>,
 ) -> impl FnOnce(Node, Vec<u8>, Claim) -> Answered + rt::MaybeSend + 'static {
     move |node: Node, ask: Vec<u8>, _: Claim| -> Answered {
         Box::pin(async move {
+            out.send_replace(true);
             let call = call_of(&ask)?;
             let (call, spends) = match node.guest() {
                 Some(_) => (call, false),

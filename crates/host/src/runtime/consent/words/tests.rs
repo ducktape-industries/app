@@ -60,7 +60,15 @@ fn gone() -> Takes {
 }
 
 fn names() -> Names {
-    Names(BTreeMap::from([(7, "ada".into()), (12, "scout".into())]))
+    let policy = |id: &str| vec!["policy".to_owned(), id.to_owned()];
+    let policies = BTreeMap::from([
+        (policy("1"), "anyone may write\n· Open (#1)".to_owned()),
+        (policy("3"), "\u{202e} ".to_owned()),
+    ]);
+    Names {
+        accounts: BTreeMap::from([(7, "ada".into()), (12, "scout".into())]),
+        items: BTreeMap::from([("ownership".into(), policies)]),
+    }
 }
 
 fn facts(words: &Card) -> Vec<(&str, &str)> {
@@ -128,9 +136,13 @@ fn an_account_without_a_name_is_shown_by_its_number() {
             .clone()
     };
     assert_eq!(words(&Names::default()).head, "#12 stops for good");
-    let blank = Names(BTreeMap::from([(12, "\u{202e} ".into())]));
+    let blank = Names {
+        accounts: BTreeMap::from([(12, "\u{202e} ".into())]),
+        ..Names::default()
+    };
     assert_eq!(words(&blank).head, "#12 stops for good");
-    assert_eq!(read(stops(12)).accounts(), BTreeSet::from([12]));
+    let spoken = Spoken::of([&read(stops(12))]);
+    assert_eq!(spoken.accounts, BTreeSet::from([12]));
 }
 
 #[test]
@@ -343,12 +355,6 @@ fn a_description_reads_as_its_title_then_its_fields() {
     assert_eq!(shown(Value::bytes(&[])), "0 bytes");
     let both = Value::List(vec![Value::Account(7), Value::Account(9)]);
     assert_eq!(shown(both), "ada, #9");
-    let room = Value::Item {
-        program: "chat".into(),
-        path: vec!["9f2c".into()],
-        said: "#9f2c".into(),
-    };
-    assert_eq!(shown(room), "#9f2c");
     let long = shown(Value::text("x".repeat(400)));
     assert_eq!(long, format!("{}…", "x".repeat(MAX_VALUE)));
     let forged = "a\nb\u{202e}c\u{2029}";
@@ -363,6 +369,37 @@ fn a_description_reads_as_its_title_then_its_fields() {
         fields: Vec::new(),
     });
     assert_eq!(said, ["Crosspond needs this to do its work. Let it run."]);
+}
+
+#[test]
+fn an_item_reads_as_the_program_that_keeps_it_calls_it() {
+    let policy = |id: &str| Value::Item {
+        program: "ownership".into(),
+        path: vec!["policy".into(), id.into()],
+        said: format!("#{id}"),
+    };
+    let relink = |ids: &[&str]| Read {
+        description: Some(Description {
+            title: "Change who may write".into(),
+            fields: vec![field(
+                "policy",
+                Value::List(ids.iter().map(|id| policy(id)).collect()),
+            )],
+        }),
+        ..read(Takes::Nothing)
+    };
+    let shown = |ids: &[&str]| operation(English, &relink(ids), 0, &names())[1].to_string();
+    assert_eq!(shown(&["1"]), "policy: anyone may write · Open (#1)");
+    assert_eq!(
+        shown(&["1", "2", "3"]),
+        "policy: anyone may write · Open (#1), #2, #3",
+        "one its program names nothing for goes by the op's own word"
+    );
+    let path = |id: &str| vec!["policy".to_owned(), id.to_owned()];
+    let spoken = Spoken::of([&relink(&["2", "1"]), &relink(&["1"])]);
+    let policies = BTreeSet::from([path("1"), path("2")]);
+    let items = BTreeMap::from([("ownership".to_owned(), policies)]);
+    assert_eq!(spoken.items, items, "each is asked for once");
 }
 
 #[test]
