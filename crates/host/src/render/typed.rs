@@ -1,7 +1,8 @@
 //! A field's pixels, as an element of its tree. The row they ask to have in sight, as the keys come,
 //! typing moves the caret or a keyboard covers more, is brought there by the scroller around the field
 //! in the tree. In a drawing that asks for none, a container that scrolls goes along with what comes
-//! or goes above a field with the keys, and the field stays where it is on the screen (AX-132). A list
+//! or goes above a field with the keys, and the field stays where it is on the screen (AX-132): but
+//! where the person opened something there since, that has the container go along (AX-140). A list
 //! keeps its rows in place by itself.
 //!
 //! A frame may be drawn more than once before it is shown, and a drawing that is given up may have the
@@ -152,7 +153,8 @@ impl ViewTree {
         let was_in_sight = stood.top < handle.bounds().size.height && stood.top + height > px(0.);
         let goes_with_its_end = (self.follows.get(scroller)).is_some_and(|it| it.following);
         let turns_back = self.went_down.is_some_and(|down| down != (by > px(0.)));
-        if !was_in_sight || goes_with_its_end || turns_back {
+        let goes_with_the_opened = self.goes_along_with_what_opened(scroller);
+        if !was_in_sight || goes_with_its_end || goes_with_the_opened || turns_back {
             return None;
         }
         let scrolled = (stands.scrolled - by).clamp(-handle.max_offset().y, px(0.));

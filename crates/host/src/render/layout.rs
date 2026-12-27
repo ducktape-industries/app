@@ -168,7 +168,8 @@ impl ViewTree {
                         false => element.child(reveals),
                     };
                 } else {
-                    self.revealed.insert(list, path);
+                    let layer = self.layer_from;
+                    self.revealed.insert(list, Revealed { path, layer });
                 }
             }
         }
@@ -334,14 +335,18 @@ impl ViewTree {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
+        let row = Revealed {
+            path: path.clone(),
+            layer: self.layer_from,
+        };
         canvas(
             move |bounds, window, cx| {
                 let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
                 let _ = weak.update(cx, |this, cx| {
-                    let before = this.revealed.insert(list, path.clone());
+                    let before = this.revealed.insert(list, row);
                     let pointer = pointer.filter(|_| before.is_some());
                     let is_left = pointer.is_some() && !claim.is_picked;
-                    if is_left || before.as_ref() == Some(&path) {
+                    if is_left || before.is_some_and(|before| before.path == path) {
                         return;
                     }
                     let strip = this.reveal_along(&path, bounds);
@@ -350,6 +355,7 @@ impl ViewTree {
                         false => None,
                     };
                     for moved in [strip, scroller].into_iter().flatten() {
+                        this.lets_go_of(&moved);
                         this.touch_next(moved, cx);
                     }
                 });
@@ -422,7 +428,7 @@ impl ViewTree {
             .then(|| key.to_vec())
     }
 
-    fn show_row(
+    pub(super) fn show_row(
         &self,
         key: &[wire::ElementIdWire],
         scroller: &dyn gpui_base::ScrollbarHandle,
@@ -440,7 +446,7 @@ impl ViewTree {
     }
 
     /// What the scroller at `key` shows of what it holds.
-    fn in_view(
+    pub(super) fn in_view(
         &self,
         key: &[wire::ElementIdWire],
         scroller: &dyn gpui_base::ScrollbarHandle,
@@ -448,6 +454,17 @@ impl ViewTree {
         let mut view = scroller.viewport_bounds();
         view.size.height -= self.goes_under(key);
         view
+    }
+
+    /// Whether `node` scrolls what it holds down, or lets none of it out to a scroller above.
+    pub(super) fn scrolls_down(&self, node: &wire::Node) -> bool {
+        match node {
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(_), style, ..
+            }) => bar_axis(&self.styles[*style]).is_some_and(goes_down),
+            wire::Node::Sheet { .. } => true,
+            _ => false,
+        }
     }
 
     pub(super) fn nearest_above<'a>(
@@ -461,7 +478,7 @@ impl ViewTree {
         })
     }
 
-    fn vertical_scroll(
+    pub(super) fn vertical_scroll(
         &self,
         path: &[wire::ElementIdWire],
     ) -> Option<&dyn gpui_base::ScrollbarHandle> {
@@ -535,6 +552,25 @@ impl ViewTree {
             self.touch(path, cx);
             return;
         }
+        match wanted {
+            Reveal::Opens { y, top, is_over } => {
+                let press = unfolds::Press {
+                    path: path.to_vec(),
+                    layer,
+                    y: y.map(px),
+                    top: top.map(px),
+                };
+                return self.opens_in_a_frame(press, is_over, cx);
+            }
+            Reveal::Opened {
+                top,
+                bottom,
+                drawn_top,
+            } => {
+                return self.follows_the_opened(path, (px(top), px(bottom)), px(drawn_top), cx);
+            }
+            Reveal::Row { .. } | Reveal::Field { .. } | Reveal::End => {}
+        }
         let scroller = self.nearest_above(path, layer);
         let from = (scroller.as_ref()).map_or(0, |(key, _)| key.len());
         let wanted = wanted.raised(f32::from(self.off_its_place(path, from).y));
@@ -559,8 +595,10 @@ impl ViewTree {
                 }
             }
             Reveal::End => self.follow_end(key),
+            Reveal::Opens { .. } | Reveal::Opened { .. } => false,
         };
         if moved {
+            self.lets_go_of(key);
             self.touch(key, cx);
         }
     }
@@ -576,6 +614,8 @@ impl ViewTree {
         let follow = Follow {
             following: true,
             end,
+            drawn: offset.y,
+            no_further: None,
         };
         self.follows.insert(scroller.to_vec(), follow);
         true
@@ -597,14 +637,15 @@ impl ViewTree {
         let offset = handle.offset();
         let at_the_end = -offset.y == end;
         let at_an_end = at_the_end || -offset.y == follow.end;
-        let moves = follow.following && at_an_end && !at_the_end;
+        let goes_to = follow.no_further.map_or(end, |limit| limit.min(end));
+        let moves = follow.following && at_an_end && -offset.y != goes_to;
         follow.following = match follow.following {
             true => at_an_end,
             false => at_the_end,
         };
-        follow.end = end;
+        (follow.end, follow.drawn) = (end, offset.y);
         if moves {
-            handle.set_offset(point(offset.x, -end));
+            handle.set_offset(point(offset.x, -goes_to));
         }
         moves
     }
@@ -647,15 +688,24 @@ pub(super) struct Scroller {
 
 impl Scroller {
     fn scrolls_down(&self) -> bool {
-        use gpui_base::ScrollbarAxis::{Both, Vertical};
-        matches!(self.axis, Vertical | Both)
+        goes_down(self.axis)
     }
 }
 
-/// A scroller that follows its end: whether it follows now, and the end it stood at when drawn.
+/// The row a list was last scrolled to or left alone at, and where the layer it is in begins.
+#[derive(Clone)]
+pub(super) struct Revealed {
+    pub(super) path: AuthoredPath,
+    pub(super) layer: usize,
+}
+
+/// A scroller that follows its end: whether it follows now, the end it had and where it stood when
+/// drawn, and how far down it goes at most (`unfolds`).
 pub(super) struct Follow {
     pub(super) following: bool,
     end: Pixels,
+    pub(super) drawn: Pixels,
+    pub(super) no_further: Option<Pixels>,
 }
 
 /// An absolute overlay on a scroller (its bar, its `reveals`): gpui sizes a
@@ -688,6 +738,11 @@ pub(super) fn over_padding(
         frame
     };
     frame(1.).child(frame(-1.).child(overlay))
+}
+
+fn goes_down(axis: gpui_base::ScrollbarAxis) -> bool {
+    use gpui_base::ScrollbarAxis::{Both, Vertical};
+    matches!(axis, Vertical | Both)
 }
 
 pub(super) fn bar_axis(style: &gpui_kit::StyleRefinement) -> Option<gpui_base::ScrollbarAxis> {

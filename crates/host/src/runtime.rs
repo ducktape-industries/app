@@ -251,6 +251,20 @@ pub enum Reveal {
     },
     /// The scroller's end, which it then follows.
     End,
+    /// The person opened something in place, after its control or over it, by a press at `y` in the
+    /// frame's coordinates, as the control's top was at `top`.
+    Opens {
+        y: Option<f32>,
+        top: Option<f32>,
+        is_over: bool,
+    },
+    /// From the control of what they opened last to the foot of that, where each rests, as each frame
+    /// of it is drawn, and where the control's top is on its way there.
+    Opened {
+        top: f32,
+        bottom: f32,
+        drawn_top: f32,
+    },
 }
 
 impl Reveal {
@@ -272,7 +286,16 @@ impl Reveal {
                 line_top: line_top - by,
                 line_bottom: line_bottom - by,
             },
-            Self::End => Self::End,
+            Self::Opened {
+                top,
+                bottom,
+                drawn_top,
+            } => Self::Opened {
+                top: top - by,
+                bottom: bottom - by,
+                drawn_top,
+            },
+            Self::End | Self::Opens { .. } => self,
         }
     }
 }

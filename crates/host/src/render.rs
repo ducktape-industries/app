@@ -110,6 +110,7 @@ mod tips;
 mod title_row;
 mod typed;
 pub use title_row::{RowEnd, RowEnds};
+mod unfolds;
 mod uniform;
 mod variable_list;
 mod video;
@@ -459,8 +460,9 @@ pub struct ViewTree {
     stands_again: HashMap<AuthoredPath, stood::Again>,
     settled: std::collections::HashSet<AuthoredPath>,
     acted: bool,
+    unfolds: unfolds::Unfolds,
     /// The row each list was last scrolled to or left alone at, as it came to claim.
-    revealed: HashMap<AuthoredPath, AuthoredPath>,
+    revealed: HashMap<AuthoredPath, layout::Revealed>,
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
     variable_lists: HashMap<AuthoredPath, VariableList>,
@@ -622,6 +624,7 @@ impl ViewTree {
             stands_again: HashMap::new(),
             settled: Default::default(),
             acted: false,
+            unfolds: Default::default(),
 
             revealed: Default::default(),
 
@@ -881,6 +884,7 @@ impl ViewTree {
         };
         let element = self.marked(node, entered_scope, place, element, cx);
         let element = self.met_by_the_keys(node, element, window, cx);
+        let element = self.unfolding(node, entered_scope, element, cx);
         let capture = self.send_trace && entered_scope;
         let element = match self.supplies.perf_key.filter(|_| capture) {
             Some(key) => send_trace::recorded(
@@ -1076,10 +1080,10 @@ impl Render for ViewTree {
                 .min_h_0()
         };
         let pane = whole()
-            .on_scroll(cx.listener(|tree, _, _, _| tree.acted = true))
-            .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acted = true))
+            .on_scroll(cx.listener(|tree, _, _, _| tree.acts(false)))
+            .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acts(false)))
             .capture_any_mouse_up(cx.listener(|tree, _, _, _| tree.acted = true))
-            .capture_key_down(cx.listener(|tree, _, _, _| tree.acted = true))
+            .capture_key_down(cx.listener(|tree, _, _, _| tree.acts(true)))
             .child(self.motions.pane_mark(cx.entity().downgrade()))
             .children(mask)
             .child(pointer::pane(

@@ -42,6 +42,7 @@ impl ViewTree {
     pub(super) fn told_where(&mut self, path: &[wire::ElementIdWire]) {
         self.stands_again.remove(path);
         self.settled.insert(path.to_vec());
+        self.lets_go_of(path);
     }
 
     pub(super) fn settles_no_scroller_let_go(&mut self) {

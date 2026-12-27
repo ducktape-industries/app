@@ -11,7 +11,7 @@ fn green() -> gpui_kit::Hsla {
     gpui_kit::rgb(0x00ff00).into()
 }
 
-fn timing() -> wire::Timing {
+pub(super) fn timing() -> wire::Timing {
     wire::Timing {
         duration_ms: 200,
         ..Default::default()
@@ -471,7 +471,7 @@ fn a_frame_later(native: &gpui_kit::VisualTestContext) {
     native.executor().advance_clock(a_frame);
 }
 
-fn frames_it_asks_for(native: &mut gpui_kit::VisualTestContext, count: usize) {
+pub(super) fn frames_it_asks_for(native: &mut gpui_kit::VisualTestContext, count: usize) {
     for _ in 0..count {
         a_frame_later(native);
         native.update(|window, cx| {

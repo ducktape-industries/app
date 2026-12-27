@@ -249,6 +249,25 @@ Published sources and the Apache-2.0 license retained.
   `a_short_list_paused_at_its_end_keeps_it_as_its_view_gets_shorter`,
   `a_list_paused_at_its_end_goes_on_to_a_row_that_comes`,
   `a_list_paused_with_what_makes_its_view_shorter_stays_on_what_was_read`.
+- **A list shows what an item opened, from its head.** The published `prepaint_items` answers an
+  `request_autoscroll` by the edges of the list and not of its padding, shows the foot of what is taller
+  than the view, and leaves a list that follows its last item at its end, where the head of an item that
+  grows goes out at the top. Here what is asked for is shown all of it or its start, inside the padding
+  (`to_be_shown`), and a list that follows its last item goes there too and follows on where that is its
+  end (`FollowState::goes_where_it_is_asked`). `ListState::scroll_to_reveal_items` shows several items so,
+  from some way into the first, by the least the list can go down, measuring those on the way as
+  `scroll_to_reveal_item` does. `ListState::room_for_items` and `item_begins` say where items stand
+  inside the padding, which `bounds_for_item` leaves out, and `goes_to_its_end` whether the next layout
+  takes the list there.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/unfolds.rs`:
+  `a_list_at_its_end_never_takes_the_head_of_what_opens_out_of_sight`,
+  `a_list_at_its_end_keeps_it_as_its_last_entry_opens`,
+  `an_entry_low_in_a_list_opens_into_sight`,
+  `a_folder_low_in_a_list_opens_its_rows_into_sight`,
+  `a_folder_opened_in_a_list_at_its_end_keeps_its_head_in_sight`,
+  `what_opens_over_its_control_in_a_list_at_its_end_begins_where_that_stood`,
+  `a_control_in_a_list_stays_under_the_press_as_what_was_open_above_it_closes`.
 - **A wheel moves a list from where the list stands.** The published list goes from the top it drew by all
   the wheel turned since, so items spliced in above between that drawing and a turn made the kept index
   name another item, and a list sent elsewhere came back. A reader who scrolls up to where older items are

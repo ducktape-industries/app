@@ -158,6 +158,8 @@ pub(super) struct Moving {
     ghosts: Vec<Ghost>,
     pane: Pane,
     ground: Rc<Cell<Ground>>,
+    /// How far the scroller now drawn went along with what came or went in it, in this drawing.
+    pub(super) taken: Rc<Cell<Pixels>>,
     mask: Mask,
     drawn: bool,
     drawn_before: bool,
@@ -317,6 +319,7 @@ struct Place {
     slides: Option<wire::Timing>,
     extent: super::extent::Extent,
     ground: Rc<Cell<Ground>>,
+    taken: Rc<Cell<Pixels>>,
     layer: Option<super::deferred::Portal>,
     places: Places,
     folds: super::folding::Folds,
@@ -1596,6 +1599,7 @@ impl ViewTree {
             slides: slides_there(motion).filter(|_| !plays_on).cloned(),
             extent: self.extent,
             ground: self.motions.ground.clone(),
+            taken: self.motions.taken.clone(),
             layer: self.over_the_tree(),
             places: self.motions.places.clone(),
             folds: self.motions.folds.clone(),
@@ -2168,11 +2172,12 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
             None => {
                 let was = was.filter(|_| place.slides.is_some() && !place.folds.step_in(window));
                 let was = was.filter(|was| plays && was.ground.laid == ground.laid);
-                let was = was.filter(|was| was.laid != laid);
-                was.map(|was| {
+                let gone = |was: Placed| was.laid - laid - point(px(0.), place.taken.get());
+                let gone = was.map(gone).filter(|gone| *gone != Point::default());
+                gone.map(|gone| {
                     let on_its_way = Away::from(on_its_way, bounds);
                     Away {
-                        by: was.laid - laid + on_its_way.by,
+                        by: gone + on_its_way.by,
                         ..on_its_way
                     }
                 })

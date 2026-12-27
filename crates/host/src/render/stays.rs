@@ -76,8 +76,7 @@ impl Stays {
         top: Pixels,
         bottom: Pixels,
     ) -> Pixels {
-        let held = (self.last.as_ref()).map_or(px(0.), |held| held.get());
-        let clear = view.top() + held;
+        let clear = view.top() + self.held();
         let by = match top < clear || bottom - top > view.bottom() - clear {
             true => clear - top,
             false => (view.bottom() - bottom).min(px(0.)),
@@ -85,7 +84,16 @@ impl Stays {
         if by == px(0.) {
             return at;
         }
-        let to = at + by;
+        self.rests(at + by)
+    }
+
+    /// How much of the scroller's top what stays is over.
+    pub(super) fn held(&self) -> Pixels {
+        (self.last.as_ref()).map_or(px(0.), |held| held.get())
+    }
+
+    /// `to`, or the place next to it the scroller may rest at.
+    pub(super) fn rests(&self, to: Pixels) -> Pixels {
         match to < px(0.) && -to < self.first_rest {
             true => -self.first_rest,
             false => to,

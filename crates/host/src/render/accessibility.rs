@@ -513,22 +513,28 @@ impl ViewTree {
             let style = super::interactivity::drawn(&self.styles, style, self.text_scale);
             element = element.active(move |_| style);
         }
+        let at = PressedAt::default();
+        if interactivity.on_click.is_some() {
+            self.pressed_at = Some(at.clone());
+        }
         if let Some(handler) = interactivity.on_click
             && !aria
                 .actions
                 .iter()
                 .any(|(action, _)| *action == gpui_kit::AccessibleAction::Click)
         {
-            let at = PressedAt::default();
-            self.pressed_at = Some(at.clone());
-            let tree = cx.entity().downgrade();
+            let (at, tree) = (at.clone(), cx.entity().downgrade());
+            let (path, layer) = (self.authored_path.clone(), self.layer_from);
             element =
                 element.on_a11y_action(gpui_kit::AccessibleAction::Click, move |_, window, cx| {
+                    let stands = at.get().map(|at| at.now(window));
                     let click = gpui_kit::ClickEvent::Keyboard(gpui_kit::KeyboardClickEvent {
                         button: gpui_kit::KeyboardButton::Enter,
-                        bounds: at.get().map_or_else(Bounds::default, |at| at.now(window)),
+                        bounds: stands.unwrap_or_default(),
                     });
+                    let top = stands.map(|it| it.top());
                     let _ = tree.update(cx, |this, cx| {
+                        this.pressed(&path, layer, top, top);
                         this.activate();
                         this.keep_keys_waiting(window, cx);
                         cx.emit(wire::Event::Click {
@@ -541,6 +547,7 @@ impl ViewTree {
         if let Some(handler) = interactivity.on_click {
             let consumes = interactivity.consumes_click;
             element = self.takes_its_presses(element, ripples, cx);
+            let (path, layer) = (self.authored_path.clone(), self.layer_from);
             element = element.on_click(cx.listener(
                 move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     if let gpui_kit::ClickEvent::Mouse(click) = event
@@ -553,6 +560,8 @@ impl ViewTree {
                     {
                         return;
                     }
+                    let top = at.get().map(|at| at.now(window).top());
+                    this.pressed(&path, layer, Some(height_of(event)), top);
                     this.activate_holding_at(window.modifiers(), place_of(event));
                     this.keep_keys_waiting(window, cx);
                     cx.emit(wire::Event::Click {
@@ -567,6 +576,13 @@ impl ViewTree {
             ));
         }
         element
+    }
+}
+
+fn height_of(event: &gpui_kit::ClickEvent) -> gpui_kit::Pixels {
+    match event {
+        gpui_kit::ClickEvent::Keyboard(key) => key.bounds.top(),
+        pressed => pressed.position().y,
     }
 }
 

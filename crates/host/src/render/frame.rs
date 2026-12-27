@@ -141,6 +141,7 @@ impl ViewTree {
         self.videos.retain(&self.placed);
         self.sounds.retain(&self.placed);
         self.calls.retain(&self.placed);
+        self.unfolds_arrive(&was, cx);
         self.lists_arrive(
             &was,
             moved,

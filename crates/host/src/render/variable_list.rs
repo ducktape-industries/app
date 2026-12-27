@@ -29,6 +29,11 @@ pub(super) struct VariableList {
     /// The rows among them whose pictures were read, each as it is now.
     pictured: HashSet<usize>,
     alignment: ListAlignment,
+    /// How much of its height its padding takes over its rows and under them, without what goes on
+    /// under the home bar.
+    pub(super) padded: (gpui_kit::Pixels, gpui_kit::Pixels),
+    /// It is as tall as its rows, however many: it never scrolls them itself.
+    pub(super) grows_with_its_rows: bool,
     reported: Option<wire::ListScroll>,
     settle_scheduled: bool,
     inferred: Option<Inferred>,
@@ -77,6 +82,8 @@ fn rests(state: &ListState, alignment: ListAlignment) -> bool {
 #[derive(Default)]
 struct Shifts {
     is_anew: bool,
+    /// It follows a row that came after its last.
+    follows_a_new_row: bool,
     splices: Vec<(std::ops::Range<usize>, usize)>,
 }
 
@@ -145,6 +152,10 @@ fn changed_rows(
     changed.map(|(index, _)| index).collect()
 }
 
+fn follows_its_end(command: &wire::ListCommand) -> bool {
+    matches!(command, wire::ListCommand::SetFollowMode { tail: true })
+}
+
 fn says_where(command: &wire::ListCommand) -> bool {
     matches!(
         command,
@@ -190,6 +201,9 @@ impl ViewTree {
         }
         list.stands();
         let state = list.state.clone();
+        if let Some((rows, into)) = self.rows_opened(&key, &state) {
+            state.scroll_to_reveal_items(rows, into);
+        }
         let level = self.rows_level();
         let listed = self.listed();
         let weak = cx.entity().downgrade();
@@ -236,6 +250,7 @@ impl ViewTree {
             )
         };
         let infers = *sizing == wire::ListSizingBehavior::Infer;
+        let grows_with_its_rows = infers && cap(&room, window.rem_size()).is_none();
         let is_unplaced = state.viewport_bounds().size.width == px(0.);
         let mut stood = None;
         if infers {
@@ -264,6 +279,8 @@ impl ViewTree {
             .variable_lists
             .get_mut(&key)
             .expect("the list just drawn");
+        list.padded = (scroll_inset.0, scroll_inset.1 - under);
+        list.grows_with_its_rows = grows_with_its_rows;
         let moved = list.moved.clone();
         if let Some(handler) = *scroll_handler
             && !list.settle_scheduled
@@ -714,6 +731,8 @@ impl ViewTree {
                 asked_near: 0..0,
                 pictured: HashSet::new(),
                 alignment: native_alignment,
+                padded: (px(0.), px(0.)),
+                grows_with_its_rows: false,
                 reported: None,
                 settle_scheduled: false,
                 inferred: None,
@@ -756,6 +775,15 @@ impl ViewTree {
         let is_told_where = (created || unapplied) && commands.iter().any(says_where);
         if is_told_where {
             self.told_where(path);
+        }
+        if unapplied && commands.iter().any(follows_its_end) {
+            self.lets_go_of(path);
+        }
+        if shifts.is_anew {
+            self.is_set_anew(path);
+        }
+        if shifts.follows_a_new_row {
+            self.follows_a_new_row(path);
         }
         self.stand_list_again(path);
         shifts
@@ -960,6 +988,8 @@ fn apply_commands(
                 let start = start.min(current);
                 let end = end.clamp(start, current);
                 list.state.splice(start..end, count);
+                let is_after_the_last = end == current && count > end - start;
+                shifts.follows_a_new_row |= is_after_the_last && list.state.goes_to_its_end();
                 shifts.splices.push((start..end, count));
                 list.item_count = list.state.item_count();
             }

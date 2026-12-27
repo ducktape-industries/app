@@ -17,10 +17,14 @@ use refineable::Refineable as _;
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
-    ops::Range,
+    ops::{Range, RangeInclusive},
     rc::Rc,
 };
 use sum_tree::{Bias, SumTree};
+
+/// How far beside its place what an item asked to be shown may stand and not move the list: less than
+/// a pixel of any screen.
+const SHOWN_WITHIN: Pixels = px(0.1);
 
 type RenderItemFn = dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static;
 type ItemsNearFn = dyn FnMut(Range<usize>, &mut Window, &mut App) + 'static;
@@ -119,8 +123,11 @@ struct ScrollAnchor {
 enum Left {
     /// To go this far from where the list stands.
     By(Pixels),
-    /// To go down until this item is shown to its foot.
-    ToShow(usize),
+    /// To go down until `last` is shown to its foot, and no further than to `first`.
+    ToShow {
+        last: usize,
+        first: Option<ListOffset>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -205,6 +212,12 @@ impl FollowState {
     fn item_came_after_the_last(&mut self) {
         if self.follows_new_items() {
             self.start_following();
+        }
+    }
+
+    fn goes_where_it_is_asked(&mut self) {
+        if self.is_following() {
+            *self = FollowState::HeldAtTheEnd { is_laid_out: true };
         }
     }
 
@@ -665,7 +678,10 @@ impl ListState {
             let is_replaced = moved(anchor.position.item_ix).is_none();
             anchor.left = anchor.left.and_then(|left| match left {
                 Left::By(_) => (!is_replaced).then_some(left),
-                Left::ToShow(item_ix) => moved(item_ix).map(Left::ToShow),
+                Left::ToShow { last, first } => moved(last).map(|last| Left::ToShow {
+                    last,
+                    first: first.map(stands),
+                }),
             });
             anchor.position = stands(anchor.position);
             if is_replaced {
@@ -786,6 +802,12 @@ impl ListState {
         self.0.borrow().follow_state.follows_new_items()
     }
 
+    /// Whether the next layout takes the list to its end, wherever it stands: it follows that, and
+    /// was not paused there.
+    pub fn goes_to_its_end(&self) -> bool {
+        self.0.borrow().follow_state.is_following()
+    }
+
     /// Scroll the list to the given offset
     pub fn scroll_to(&self, mut scroll_top: ListOffset) {
         let state = &mut *self.0.borrow_mut();
@@ -818,8 +840,53 @@ impl ListState {
         };
         state.set_scroll_anchor(Some(shown.unwrap_or(top)));
         if let Some(anchor) = state.scroll_anchor.as_mut() {
-            anchor.left = shown.is_none().then_some(Left::ToShow(ix));
+            let to_show = Left::ToShow {
+                last: ix,
+                first: None,
+            };
+            anchor.left = shown.is_none().then_some(to_show);
         }
+    }
+
+    /// Scroll down by the least that shows `items` from `into` the first to the foot of the last, or,
+    /// where that is taller than the view, to where it begins. The next layout measures those on the
+    /// way. A list that follows its last item goes there too, and follows on where that is its end.
+    pub fn scroll_to_reveal_items(&self, items: RangeInclusive<usize>, into: Pixels) {
+        let state = &mut *self.0.borrow_mut();
+        let top = state.first_in_sight();
+        state.follow_state.goes_where_it_is_asked();
+        state.set_scroll_anchor(Some(top));
+        if let Some(anchor) = state.scroll_anchor.as_mut() {
+            anchor.left = Some(Left::ToShow {
+                last: *items.end(),
+                first: Some(ListOffset {
+                    item_ix: *items.start(),
+                    offset_in_item: into,
+                }),
+            });
+        }
+    }
+
+    /// Where the room the list has for items begins and ends in the window, inside its padding, as
+    /// last laid out.
+    pub fn room_for_items(&self) -> Range<Pixels> {
+        let state = &*self.0.borrow();
+        let bounds = state.last_layout_bounds.unwrap_or_default();
+        let padding = state.last_padding.unwrap_or_default();
+        bounds.top() + padding.top..bounds.bottom() - padding.bottom
+    }
+
+    /// Where the item at `ix`, which is in sight, begins as the list stands. `None` for a list sent to
+    /// its end that no layout has taken there yet.
+    pub fn item_begins(&self, ix: usize) -> Option<Pixels> {
+        let state = &*self.0.borrow();
+        let top = state.known_first_in_sight()?;
+        let item = ListOffset {
+            item_ix: ix,
+            offset_in_item: px(0.),
+        };
+        let below = state.height_above(&item) - state.height_above(&top);
+        Some(self.room_for_items().start + below)
     }
 
     /// Get the bounds for the given item in window coordinates, if it's
@@ -1027,6 +1094,20 @@ fn shown_to_its_foot(
     })
 }
 
+/// How far down a list goes to show `asked`, all of it or its start, by the least that does. `begins`
+/// is where its view does, with `room` for items. None where it stands so already.
+fn to_be_shown(asked: Bounds<Pixels>, begins: Pixels, room: Pixels) -> Option<Pixels> {
+    let above = asked.top() - begins;
+    let below = asked.bottom() - begins - room;
+    let is_past_the_foot = below > SHOWN_WITHIN;
+    let is_taller = asked.size.height > room;
+    let distance = match above < -SHOWN_WITHIN || (is_past_the_foot && is_taller) {
+        true => above,
+        false => below.max(px(0.)),
+    };
+    (distance.abs() > SHOWN_WITHIN).then_some(distance)
+}
+
 fn replace_item_range(
     items: &SumTree<ListItem>,
     range: Range<usize>,
@@ -1086,7 +1167,7 @@ impl StateInner {
     fn left_to_go(&self) -> Pixels {
         match self.scroll_anchor.and_then(|anchor| anchor.left) {
             Some(Left::By(distance)) => distance,
-            Some(Left::ToShow(_)) | None => px(0.),
+            Some(Left::ToShow { .. }) | None => px(0.),
         }
     }
 
@@ -1334,9 +1415,12 @@ impl StateInner {
                 let height_of = |ix| Some(self.height_of(ix, items, window, cx));
                 walked(count, top, distance, height_of).0
             }
-            Some(Left::ToShow(item_ix)) => {
+            Some(Left::ToShow { last, first }) => {
                 let height_of = |ix| Some(self.height_of(ix, items, window, cx));
-                shown_to_its_foot(count, top, item_ix, room, height_of).unwrap_or(top)
+                let shown = shown_to_its_foot(count, top, last, room, height_of).unwrap_or(top);
+                let place = |at: &ListOffset| (at.item_ix, at.offset_in_item);
+                let is_past_it = |first: &ListOffset| shown != top && place(&shown) > place(first);
+                first.filter(is_past_it).unwrap_or(shown)
             }
         };
         if has_left {
@@ -1703,12 +1787,11 @@ impl StateInner {
                             item_ix: item.index,
                             offset_in_item: px(0.),
                         };
-                        if autoscroll_bounds.top() < bounds.top() {
-                            return Err((head, autoscroll_bounds.top() - item_origin.y));
-                        } else if autoscroll_bounds.bottom() > bounds.bottom() {
-                            let room = bounds.size.height - padding.top - padding.bottom;
-                            let foot = autoscroll_bounds.bottom() - item_origin.y;
-                            return Err((head, foot - room));
+                        let room = bounds.size.height - padding.top - padding.bottom;
+                        let begins = bounds.top() + padding.top;
+                        let distance = to_be_shown(autoscroll_bounds, begins, room);
+                        if let Some(distance) = distance {
+                            return Err((head, begins - item_origin.y + distance));
                         }
                     }
 
@@ -1969,6 +2052,7 @@ impl Element for List {
             ) {
                 Ok(layout) => break layout,
                 Err((from, distance)) => {
+                    state.follow_state.goes_where_it_is_asked();
                     state.scroll_from(from, distance);
                     autoscroll = false;
                 }

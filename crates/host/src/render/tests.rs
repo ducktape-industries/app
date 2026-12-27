@@ -391,6 +391,7 @@ mod told_walk;
 mod tooltip_containment;
 mod touch_editing;
 mod typed;
+mod unfolds;
 mod uniform_list;
 mod variable_list;
 

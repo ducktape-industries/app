@@ -36,6 +36,68 @@ impl Render for Phone {
     }
 }
 
+/// A page that scrolls, with `talk` in a flowing frame 300 down it.
+pub(super) struct Talking {
+    pub(super) window: gpui_kit::AnyWindowHandle,
+    pub(super) native: VisualTestContext,
+    pub(super) page: ScrollHandle,
+    pub(super) talk: Entity<ViewTree>,
+}
+
+impl Talking {
+    pub(super) fn of(talk: wire::Node, cx: &mut TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let network = Network::new();
+        let frame = wire::Node::Embed {
+            shares_layer: false,
+            id: named_id("frame"),
+            link: "test:talk".into(),
+            style: crate::render::test_style(div().w_full().style().clone()),
+            given: Vec::new(),
+            on_ask: None,
+            on_stopped: None,
+            flows: true,
+            body: false,
+            retired_lend: false,
+            fits: false,
+        };
+        seat_drawing_for_test(&network, "reveal-talk", 0, talk);
+        seat_drawing_for_test(&network, "reveal-page", 0, page(frame));
+        let window = cx.open_window(size(px(400.), px(500.)), |window, cx| {
+            let page = cx.new(|cx| ProgramSeat::on(network, "reveal-page", 1 << 46, cx));
+            page.update(cx, |page, cx| {
+                page.set_opener(Rc::new(|_, _| Some(("reveal-talk", None))));
+                page.place(window.window_handle(), Some((400., 500.)), true, cx);
+            });
+            Phone {
+                _watch: cx.observe(&page, |_, _, cx| cx.notify()),
+                page,
+            }
+        });
+        let seat = window.read_with(cx, |phone, _| phone.page.clone()).unwrap();
+        let mut native = VisualTestContext::from_window(window.into(), cx);
+        draw(&mut native);
+        draw(&mut native);
+        let (page, talk) = native.update(|_, cx| {
+            let seat = seat.read(cx);
+            let page = seat.tree().unwrap().read(cx).scrolls[&vec![named_id("body")]]
+                .handle
+                .clone();
+            let frames = seat.frames_shown();
+            let Framed::Seated(talk) = &frames[&vec![named_id("body"), named_id("frame")]] else {
+                panic!("the page holds its conversation");
+            };
+            (page, talk.read(cx).tree().unwrap())
+        });
+        Self {
+            window: window.into(),
+            native,
+            page,
+            talk,
+        }
+    }
+}
+
 fn draw(native: &mut VisualTestContext) {
     native.run_until_parked();
     native.update(crate::render::draw_frame);
@@ -46,54 +108,19 @@ fn draw(native: &mut VisualTestContext) {
 fn the_page_reveals_the_focused_composer_in_a_flowing_frame_as_the_keyboard_rises(
     cx: &mut TestAppContext,
 ) {
-    cx.update(gpui_kit::init);
-    let network = Network::new();
     let composer = area(
         "composer",
         None,
         "first\nsecond",
         div().w_full().h(px(80.)).style().clone(),
     );
-    let frame = wire::Node::Embed {
-        shares_layer: false,
-        id: named_id("frame"),
-        link: "test:talk".into(),
-        style: crate::render::test_style(div().w_full().style().clone()),
-        given: Vec::new(),
-        on_ask: None,
-        on_stopped: None,
-        flows: true,
-        body: false,
-        retired_lend: false,
-        fits: false,
-    };
-    seat_drawing_for_test(&network, "reveal-talk", 0, composer);
-    seat_drawing_for_test(&network, "reveal-page", 0, page(frame));
-    let window = cx.open_window(size(px(400.), px(500.)), |window, cx| {
-        let page = cx.new(|cx| ProgramSeat::on(network, "reveal-page", 1 << 46, cx));
-        page.update(cx, |page, cx| {
-            page.set_opener(Rc::new(|_, _| Some(("reveal-talk", None))));
-            page.place(window.window_handle(), Some((400., 500.)), true, cx);
-        });
-        Phone {
-            _watch: cx.observe(&page, |_, _, cx| cx.notify()),
-            page,
-        }
-    });
-    let page = window.read_with(cx, |phone, _| phone.page.clone()).unwrap();
-    let mut native = VisualTestContext::from_window(window.into(), cx);
-    draw(&mut native);
-    draw(&mut native);
-    let (scroll, state, requests, _observe) = native.update(|window, cx| {
-        let page = page.read(cx);
-        let scroll = page.tree().unwrap().read(cx).scrolls[&vec![named_id("body")]]
-            .handle
-            .clone();
-        let frames = page.frames_shown();
-        let Framed::Seated(child) = &frames[&vec![named_id("body"), named_id("frame")]] else {
-            panic!("the page holds its conversation");
-        };
-        let child = child.read(cx).tree().unwrap();
+    let Talking {
+        window,
+        mut native,
+        page: scroll,
+        talk: child,
+    } = Talking::of(composer, cx);
+    let (state, requests, _observe) = native.update(|window, cx| {
         let field = &child.read(cx).fields[&vec![named_id("composer")]];
         let crate::render::inputs::Engine::Area(state) = field.engine.clone() else {
             panic!("a multiline composer");
@@ -104,14 +131,14 @@ fn the_page_reveals_the_focused_composer_in_a_flowing_frame_as_the_keyboard_rise
         let watch = cx.subscribe(&child, move |_, request: &Reveal, _| {
             seen.borrow_mut().push(*request);
         });
-        (scroll, state, requests, watch)
+        (state, requests, watch)
     });
     draw(&mut native);
     assert_eq!(scroll.offset().y, px(0.));
     let keyboard = |native: &mut VisualTestContext, height| {
         let visible = Bounds::new(Point::default(), size(px(400.), px(height)));
         requests.borrow_mut().clear();
-        native.simulate_window_visual_viewport_change(window.into(), visible);
+        native.simulate_window_visual_viewport_change(window, visible);
         draw(native);
         draw(native);
         let input = state.read_with(native, |state, _| state.input_bounds());
