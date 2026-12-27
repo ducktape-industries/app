@@ -324,23 +324,29 @@ fn a_row_pressed_far_from_the_marked_one_stays_under_the_pointer(
     assert_eq!(shown.scrolled(&page), Some(-40.), "the arrow's row, 40..80");
 }
 
-fn page_over_a_line() -> wire::Node {
-    let places = (0..3).map(|n| {
+fn a_line_of(
+    places: std::ops::Range<u32>,
+    picked: u32,
+    size: gpui_kit::Size<Pixels>,
+    style: gpui_kit::StyleRefinement,
+) -> wire::Node {
+    let places = places.map(|n| {
         let mut place = container_with_style(
             &format!("place-{n}"),
-            div().size(px(40.)).flex_shrink_0().style().clone(),
+            (div().w(size.width).h(size.height).flex_shrink_0())
+                .style()
+                .clone(),
             [],
         );
         if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut place {
             let interactivity = interactivity.get_or_insert_default();
             interactivity.role = Some(gpui_kit::Role::ListBoxOption);
             interactivity.aria.label = Some(format!("Place {n}").into());
-            interactivity.aria.selected = Some(n == 2);
-            interactivity.aria.active_descendant = n == 2;
+            interactivity.aria.selected = Some(n == picked);
+            interactivity.aria.active_descendant = n == picked;
         }
         place
     });
-    let style = div().flex().flex_shrink_0().style().clone();
     let mut line = container_with_style("line", style, places);
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut line {
         let interactivity = interactivity.get_or_insert_default();
@@ -350,6 +356,38 @@ fn page_over_a_line() -> wire::Node {
         interactivity.focusable = true;
         interactivity.tab_stop = Some(true);
     }
+    line
+}
+
+fn a_strip_with(picked: u32) -> wire::Node {
+    let mut style = div().flex().w(px(200.)).h(px(40.)).style().clone();
+    style.overflow.x = Some(gpui_kit::Overflow::Scroll);
+    a_line_of(0..5, picked, size(px(80.), px(40.)), style)
+}
+
+#[gpui_kit::test]
+fn a_strip_has_the_picked_one_whole_in_sight_the_pointer_on_it_or_not(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut shown = Shown::new(a_strip_with(4), cx);
+    let along = |shown: &Shown| {
+        shown.tree.read_with(&shown.native, |tree, _| {
+            f32::from(tree.scrolls[&vec![named_id("line")]].handle.offset().x)
+        })
+    };
+    assert_eq!(along(&shown), -200., "it opens at 320..400");
+    shown.a_pointer();
+    shown.shows(a_strip_with(0));
+    assert_eq!(along(&shown), 0.);
+    shown.shows(a_strip_with(2));
+    assert_eq!(along(&shown), -40., "the least that shows 160..240");
+    shown.shows(a_strip_with(0));
+    assert_eq!(along(&shown), 0., "it was cut under the pointer");
+}
+
+fn page_over_a_line() -> wire::Node {
+    let style = div().flex().flex_shrink_0().style().clone();
+    let line = a_line_of(0..3, 2, size(px(40.), px(40.)), style);
     let above = div().h(px(300.)).flex_shrink_0().style().clone();
     let mut style = div()
         .flex()

@@ -155,9 +155,14 @@ impl ViewTree {
             if is_claimed {
                 self.owned().claims.insert(path.clone());
                 let list = self.list_of_the_claim();
-                if self.claim_is_shown(&interactivity.aria, window, cx) {
-                    let is_picked = accessibility::is_picked(&interactivity.aria);
-                    let reveals = self.reveals(list, path, is_picked, cx);
+                let claim = Claimed {
+                    is_picked: accessibility::is_picked(&interactivity.aria),
+                    is_shown: self.claim_is_shown(&interactivity.aria, window, cx),
+                };
+                let is_picked_in_a_strip = claim.is_picked && self.strip_around(&path).is_some();
+                let is_gone_to = claim.is_shown || is_picked_in_a_strip;
+                if is_gone_to {
+                    let reveals = self.reveals(list, path, claim, cx);
                     element = match style.overflow.y == Some(Overflow::Scroll) {
                         true => element.child(over_padding(&style.padding, reveals)),
                         false => element.child(reveals),
@@ -321,19 +326,11 @@ impl ViewTree {
         scroller
     }
 
-    /// A zero-paint absolute canvas over the node at `path`, which claims
-    /// in `list`: on the first frame of the claim it scrolls to where the
-    /// node rests ([`Self::reveal`]) and asks for the frame that draws it
-    /// there. In a list that is open already the pointer brings a claim to
-    /// a row by going over it, by pressing it or by taking away the one that
-    /// had it, and none of these scrolls: only a picked row that the pointer
-    /// is not on does. Only a node that owns `path` may be revealed there
-    /// (see `container`).
     fn reveals(
         &self,
         list: AuthoredPath,
         path: AuthoredPath,
-        is_picked: bool,
+        claim: Claimed,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
@@ -343,12 +340,17 @@ impl ViewTree {
                 let _ = weak.update(cx, |this, cx| {
                     let before = this.revealed.insert(list, path.clone());
                     let pointer = pointer.filter(|_| before.is_some());
-                    let is_left = pointer.is_some() && !is_picked;
+                    let is_left = pointer.is_some() && !claim.is_picked;
                     if is_left || before.as_ref() == Some(&path) {
                         return;
                     }
-                    if let Some(scroller) = this.reveal(&path, bounds, pointer) {
-                        this.touch_next(scroller, cx);
+                    let strip = this.reveal_along(&path, bounds);
+                    let scroller = match claim.is_shown {
+                        true => this.reveal(&path, bounds, pointer),
+                        false => None,
+                    };
+                    for moved in [strip, scroller].into_iter().flatten() {
+                        this.touch_next(moved, cx);
                     }
                 });
             },
@@ -359,7 +361,50 @@ impl ViewTree {
     }
 }
 
+/// The row a list marks: whether it is the picked one, and whether what scrolls down goes to it.
+#[derive(Clone, Copy)]
+struct Claimed {
+    is_picked: bool,
+    is_shown: bool,
+}
+
 impl ViewTree {
+    fn strip_around<'a>(
+        &self,
+        path: &'a [wire::ElementIdWire],
+    ) -> Option<(&'a [wire::ElementIdWire], &ScrollHandle)> {
+        let holds_a_scroller = |key: &&[wire::ElementIdWire]| {
+            self.scrolls.contains_key(*key)
+                || self.variable_lists.contains_key(*key)
+                || self.uniform_lists.contains_key(*key)
+        };
+        let mut around = (self.layer_from..path.len()).rev().map(|end| &path[..end]);
+        let key = around.find(holds_a_scroller)?;
+        let scroller = self.scrolls.get(key)?;
+        let is_a_strip = matches!(scroller.axis, gpui_base::ScrollbarAxis::Horizontal);
+        is_a_strip.then_some((key, &scroller.handle))
+    }
+
+    fn reveal_along(
+        &self,
+        path: &[wire::ElementIdWire],
+        item: Bounds<Pixels>,
+    ) -> Option<AuthoredPath> {
+        let (key, handle) = self.strip_around(path)?;
+        let item = item - self.off_its_place(path, key.len());
+        let view = handle.bounds();
+        let fits = item.size.width <= view.size.width;
+        let past_the_start = (view.left() - item.left()).max(px(0.));
+        let past_the_end = (view.right() - item.right()).min(px(0.));
+        let by = past_the_start + past_the_end;
+        let moves = fits && by != px(0.);
+        moves.then(|| {
+            let offset = handle.offset();
+            handle.set_offset(point(offset.x + by, offset.y));
+            key.to_vec()
+        })
+    }
+
     fn reveal(
         &self,
         path: &[wire::ElementIdWire],

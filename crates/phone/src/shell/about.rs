@@ -1,12 +1,11 @@
 //! A program's page (the shell boards' 21, wasm-mobile SPEC §7.2): what it
 //! does and what it may do, before or while it runs. Its glyph, name and
 //! the description its manifest gives, Open, then each capability its
-//! manifest declares, in the contract's words for it (`Capability::allows`),
-//! and the narrowest pointer window it takes. A program without a view has no
-//! manifest: its page says so, and has no Open, nor has that of a view that
-//! only lays Spotlight out. A page pushed over the stack:
-//! the header's back arrow (or Back) leaves it, its link icon copies the
-//! program's link, and both stand whatever the network lists.
+//! manifest declares, in the contract's words for it (`Capability::allows`).
+//! A program without a view has no manifest: its page says so, and has no
+//! Open, nor has that of a view that only lays Spotlight out. A page pushed
+//! over the stack: the header's back arrow (or Back) leaves it, its link icon
+//! copies the program's link, and both stand whatever the network lists.
 
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::{Root, home, join};
@@ -122,20 +121,6 @@ pub fn page(
                     palette,
                 )
             }));
-        body = body
-            .child(section(
-                "about/facts",
-                t.says("About", "정보"),
-                None,
-                palette,
-            ))
-            .child(fact(
-                "about/min-width".to_owned(),
-                t.says("Min width", "최소 너비"),
-                Words::as_is(format!("{} px", listing.min_width)),
-                false,
-                palette,
-            ));
     }
     div()
         .flex_1()

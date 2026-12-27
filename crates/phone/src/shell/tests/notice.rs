@@ -162,10 +162,10 @@ fn a_notice_takes_room_on_every_page_and_gives_it_back(cx: &mut TestAppContext) 
     assert!(connect.top() <= bounds("join/connect", cx).top());
 }
 
-/// What was done lies within the screen under the page's header, clear of a composer over the
-/// keyboard, and nothing moves for it.
 #[gpui_kit::test]
-fn what_was_done_moves_nothing(cx: &mut TestAppContext) {
+fn what_was_done_lies_over_the_foot_clear_of_a_bar_there_and_moves_nothing(
+    cx: &mut TestAppContext,
+) {
     let (root, _, cx) = phone(cx);
     let shared = root.read_with(cx, |root, _| root.shared.clone());
     ducktape_host::runtime::seat_drawing_for_test(&shared.net.network, PROGRAM, 320, thread());
@@ -175,15 +175,16 @@ fn what_was_done_moves_nothing(cx: &mut TestAppContext) {
     say_done(&shared, cx);
     let passing = bounds("notice/passing", cx);
     let header = STATUS_BAR + px(look::HEADER);
+    let bar = TALL - KEYBOARD - px(look::TAB_BAR);
     assert!(
         passing.top() >= header && passing.left() >= px(0.) && passing.right() <= NARROWEST,
         "{passing:?}"
     );
-    assert_eq!(composer(cx), before);
     assert!(
-        passing.bottom() <= before.top(),
-        "{passing:?} is over {before:?}"
+        passing.bottom() < bar && passing.bottom() > header + (bar - header) / 2.,
+        "{passing:?} is not at the foot, above {bar:?}"
     );
+    assert_eq!(composer(cx), before);
     assert!(cx.debug_bounds("notice").is_none());
 }
 
@@ -197,6 +198,9 @@ fn what_was_done_takes_no_press(cx: &mut TestAppContext) {
         rail.read_off(ducktape_host::runtime::Roster::listing(&[PROGRAM]), cx)
     });
     narrow(px(0.), cx);
+    let foot = bounds(TILE, cx).bottom();
+    cx.simulate_resize(size(NARROWEST, foot + px(look::TAB_BAR) + HOME_INDICATOR));
+    run_out(cx);
     say_done(&shared, cx);
     let (passing, tile) = (bounds("notice/passing", cx), bounds(TILE, cx));
     let over = passing.intersect(&tile);

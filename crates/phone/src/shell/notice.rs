@@ -1,6 +1,6 @@
-//! The notices. What failed stands across the screen under the status bar, as tall as its words
-//! need, and the page begins under it, so it is never over a field, a button or the keyboard; its
-//! cross takes it down. What was done passes over the page, moving nothing and taking no press.
+//! The notices. What failed stands across the screen under the status bar, the page begins under it,
+//! and its cross takes it down. What was done passes over the page's foot, above the tabs or a
+//! composer, so it covers no heading; it moves nothing and takes no press.
 
 use super::Root;
 use super::look::{self, Palette};
@@ -146,7 +146,6 @@ impl Root {
         })
     }
 
-    /// What was done, or on its way in or out, under the header of the page `edges` is around.
     pub(super) fn passing_notice(
         &mut self,
         edges: &Edges<Pixels>,
@@ -181,7 +180,7 @@ impl Root {
             .absolute()
             .left_0()
             .right_0()
-            .top(edges.top + px(look::HEADER + look::gap::SM))
+            .bottom(edges.bottom + px(look::TAB_BAR + look::gap::SM))
             .pl(edges.left + px(look::GUTTER))
             .pr(edges.right + px(look::GUTTER))
             .flex()
