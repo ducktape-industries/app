@@ -312,7 +312,7 @@ class Rig:
         for platform in DUCKTAPE_PLATFORMS:
             folder = self.inputs / platform
             folder.mkdir(parents=True)
-            for kind in ("ducktape", "halo", "ducktape-found"):
+            for kind in ("ducktape", "halo", "ducktape-found", "git-remote-duck"):
                 name = f"{kind}-{platform}"
                 binary = f"{platform} {kind}".encode()
                 (folder / name).write_bytes(binary)
@@ -676,7 +676,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.uploads()
         names = [Path(entry["argv"][2]).name for entry in uploads]
-        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo", "ducktape-found")
+        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo", "ducktape-found", "git-remote-duck")
                     for name in (f"{kind}-{platform}", f"{kind}-{platform}.sha256")]
         self.assertEqual(names, [*packs, *binaries, "index.html", "release.signed.json", "release.json"])
         for entry in uploads:
@@ -690,11 +690,11 @@ class DucktapeMirror(unittest.TestCase):
                                             "AWS_SECRET_ACCESS_KEY": SECRETS["r2-secret-access-key"]})
         release = json.loads(Path(uploads[-1]["argv"][2]).read_text())
         for platform in DUCKTAPE_PLATFORMS:
-            for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found")):
+            for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found"), ("git-remote-duck", "git")):
                 body = (self.rig.inputs / platform / f"{kind}-{platform}").read_bytes()
                 named = {"url": f"https://downloads.test/ducktape/{kind}-{platform}",
                          "sha256": hashlib.sha256(body).hexdigest(), "size": len(body)}
-                if kind != "ducktape-found":
+                if kind in ("ducktape", "halo"):
                     named["blob"] = hashlib.sha256(f"core {len(body)}".encode() + b"\0" + body).hexdigest()
                 self.assertEqual(release[key][platform], named)
         signed = json.loads(uploads[-2]["sent"])
@@ -819,7 +819,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         names = [Path(entry["argv"][2]).name for entry in self.uploads()]
         self.assertEqual(names, [pack, web] + [f"{kind}-{platform}{suffix}" for platform in DUCKTAPE_PLATFORMS
-                                              for kind in ("ducktape", "halo", "ducktape-found")
+                                              for kind in ("ducktape", "halo", "ducktape-found", "git-remote-duck")
                                               for suffix in ("", ".sha256")] + ["index.html", "release.signed.json", "release.json"])
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual((release["commit"], release["time"], release["pack"]), (COMMIT, 1792500000, pack))
@@ -866,7 +866,7 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.uploads()), 23)
+        self.assertEqual(len(self.uploads()), 29)
 
     def test_a_pack_recommending_other_networks_replaces_the_one_made_from_the_same_programs(self):
         pack, web = self.rig.ducktape_release()
@@ -908,7 +908,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         names = [Path(entry["argv"][2]).name for entry in self.uploads()]
         self.assertEqual(names[:2], packs)
-        self.assertEqual(len(names), 23)
+        self.assertEqual(len(names), 29)
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual((release["pack"], release["commit"], release["app"]), (packs[0], COMMIT, "ac" * 20))
         self.assertNotIn("page", release)

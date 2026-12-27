@@ -624,6 +624,11 @@ mod tests {
     }
 
     #[test]
+    fn git_finds_this_halo_at_the_address_its_node_toml_keeps() {
+        assert_eq!(flags().http, None);
+    }
+
+    #[test]
     fn a_line_halo_node_writes_is_kept_once_in_its_parts() {
         use tracing_subscriber::layer::SubscriberExt as _;
         let dir = tempfile::tempdir().unwrap();
