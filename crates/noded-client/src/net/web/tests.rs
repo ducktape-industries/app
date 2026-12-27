@@ -1,6 +1,7 @@
 //! The browser half against a fake node (`tests/web_node.py`, at `NODED_FAKE` when built), in Chrome
 //! through wasm-bindgen-test-runner: `ops/web/test.sh net::web` starts both.
 
+use crate::capabilities::{self, Capabilities};
 use crate::wire::{PartPut, Submitted};
 use crate::{Client, Error, hex::hex_encode, net::Net, session::Session};
 use abi::BlobId;
@@ -71,19 +72,23 @@ async fn a_blobs_answer_reads_each_blob_in_order() {
 #[wasm_bindgen_test]
 async fn raw_ranges_stream_without_blob_frames() {
     let answer = [3u32.to_le_bytes().to_vec(), vec![1, b'a', b'b', 0, 1]].concat();
-    let mut ranges = answering(&answer)
-        .blob_ranges_stream(&[(ID, 7, 2), (ID, 0, 9), (ID, 11, 0)])
-        .await
-        .unwrap();
-    let mut read = Vec::new();
-    while let Some(held) = ranges.next_blob().await.unwrap() {
-        let mut bytes = Vec::new();
-        while let Some(piece) = ranges.piece().await.unwrap() {
-            bytes.extend_from_slice(&piece);
+    let packed = zstd::encode_all(&answer[..], 3).unwrap();
+    let packs = vec![capabilities::BLOBS_RANGES_ZSTD.to_owned()];
+    for (serves, answer) in [(Vec::new(), answer), (packs, packed)] {
+        let node = answering(&answer);
+        node.heard_capabilities(Capabilities::named(serves));
+        let asked = [(ID, 7, 2), (ID, 0, 9), (ID, 11, 0)];
+        let mut ranges = node.blob_ranges_stream(&asked).await.unwrap();
+        let mut read = Vec::new();
+        while let Some(held) = ranges.next_blob().await.unwrap() {
+            let mut bytes = Vec::new();
+            while let Some(piece) = ranges.piece().await.unwrap() {
+                bytes.extend_from_slice(&piece);
+            }
+            read.push(held.then_some(bytes));
         }
-        read.push(held.then_some(bytes));
+        assert_eq!(read, [Some(b"ab".to_vec()), None, Some(Vec::new())]);
     }
-    assert_eq!(read, [Some(b"ab".to_vec()), None, Some(Vec::new())]);
 }
 
 #[wasm_bindgen_test]

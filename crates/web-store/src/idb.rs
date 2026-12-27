@@ -1,6 +1,7 @@
-//! This browser's IndexedDB databases: the page's (kept files, device keys) and the secrets' (sealed secrets, the key
-//! sealing them), each at its own schema. A write has landed when its transaction completes; a database the browser closed is
-//! opened again, and one a newer Ducktape upgrades from another tab is let go of.
+//! This browser's IndexedDB databases, each at its own schema: the page's (kept files, device keys), the secrets' (sealed
+//! secrets, the key sealing them), and the code's (what the page fetched to run). A write has landed when its transaction
+//! completes; a database the browser closed is opened again, and one a newer Ducktape upgrades from another tab is let go
+//! of. The three share the room the browser gives, and the code goes first: a node gives it again, and never a key.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -8,13 +9,21 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    DomException, IdbDatabase, IdbFactory, IdbObjectStore, IdbRequest, IdbTransactionMode,
+    DomException, IdbDatabase, IdbFactory, IdbKeyRange, IdbObjectStore, IdbRequest,
+    IdbTransactionMode,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Database {
     name: &'static str,
     schema: u32,
+}
+
+impl Database {
+    /// What it holds is the person's, so a page without it stops: the code's comes again from any node.
+    fn holds_the_persons(self) -> bool {
+        self != FETCHED
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +38,10 @@ const PAGE: Database = Database {
 };
 const SECRETS: Database = Database {
     name: "ducktape-secrets",
+    schema: 1,
+};
+const FETCHED: Database = Database {
+    name: "ducktape-code",
     schema: 1,
 };
 pub const DISK: Store = Store {
@@ -47,7 +60,11 @@ pub const SEALING: Store = Store {
     database: SECRETS,
     name: "sealing",
 };
-const STORES: [Store; 4] = [DISK, KEYS, SEALED, SEALING];
+pub const CODE: Store = Store {
+    database: FETCHED,
+    name: "code",
+};
+const STORES: [Store; 5] = [DISK, KEYS, SEALED, SEALING, CODE];
 
 /// What a browser calls the refusal of a tab or worker older than what opened these databases last.
 pub const OUTDATED: &str = "VersionError";
@@ -78,6 +95,7 @@ fn tell(update: Update) {
     }
 }
 
+/// Opens what the person keeps. The code's opens as it is first read, for a page runs without it.
 pub async fn open() -> Result<(), JsValue> {
     for database in [PAGE, SECRETS] {
         opened(database).await?;
@@ -104,7 +122,11 @@ async fn opened(database: Database) -> Result<IdbDatabase, JsValue> {
         }
     });
     opening.set_onupgradeneeded(Some(upgrade.unchecked_ref()));
-    let blocked = Closure::once_into_js(|| tell(Update::Waits));
+    let blocked = Closure::once_into_js(move || {
+        if database.holds_the_persons() {
+            tell(Update::Waits);
+        }
+    });
     opening.set_onblocked(Some(blocked.unchecked_ref()));
     let opened: IdbDatabase = answered(opening.into()).await?.unchecked_into();
     if let Some(opened_meanwhile) = held() {
@@ -131,8 +153,10 @@ fn follow(database: Database, opened: &IdbDatabase) {
     let upgraded = Closure::<dyn Fn()>::new(move || {
         closing.close();
         OPENED.with_borrow_mut(|all| all.remove(database.name));
-        LET_GO.set(true);
-        tell(Update::Taken(database.name));
+        if database.holds_the_persons() {
+            LET_GO.set(true);
+            tell(Update::Taken(database.name));
+        }
     });
     let closed = Closure::<dyn Fn()>::new(move || {
         OPENED.with_borrow_mut(|all| all.remove(database.name));
@@ -162,6 +186,10 @@ pub fn name_of(error: &JsValue) -> String {
         .dyn_ref::<DomException>()
         .map(DomException::name)
         .unwrap_or_default()
+}
+
+pub fn is_full(error: &JsValue) -> bool {
+    name_of(error) == "QuotaExceededError"
 }
 
 pub fn answered(request: IdbRequest) -> impl Future<Output = Result<JsValue, JsValue>> {
@@ -200,8 +228,35 @@ pub fn landed(store: &IdbObjectStore) -> impl Future<Output = Result<(), JsValue
     }
 }
 
+/// `write`, made once more with the code let go of where the browser had no room for it.
+pub async fn with_room<T, E>(
+    is_full: impl Fn(&E) -> bool,
+    write: impl AsyncFn() -> Result<T, E>,
+) -> Result<T, E> {
+    let written = write().await;
+    if !written.as_ref().is_err_and(is_full) {
+        return written;
+    }
+    if let Err(error) = cleared(CODE).await {
+        web_sys::console::error_2(&"the kept code was not let go of".into(), &error);
+    }
+    write().await
+}
+
+async fn cleared(at: Store) -> Result<(), JsValue> {
+    let store = store(at, IdbTransactionMode::Readwrite).await?;
+    let landed = landed(&store);
+    store.clear()?;
+    landed.await
+}
+
 /// `value` kept under `name`, or what is there removed with none, once it has landed.
 pub async fn put(at: Store, name: &str, value: Option<&JsValue>) -> Result<(), JsValue> {
+    with_room(is_full, async || put_once(at, name, value).await).await
+}
+
+/// `put`, given up where the browser has no room.
+pub async fn put_once(at: Store, name: &str, value: Option<&JsValue>) -> Result<(), JsValue> {
     let store = store(at, IdbTransactionMode::Readwrite).await?;
     let landed = landed(&store);
     let name = JsValue::from_str(name);
@@ -221,16 +276,43 @@ pub async fn get(at: Store, name: &str) -> Result<Option<JsValue>, JsValue> {
 /// `value` kept under `name` unless something is there already, and what is there then.
 pub async fn first(at: Store, name: &str, value: &JsValue) -> Result<Option<JsValue>, JsValue> {
     if get(at, name).await?.is_none() {
-        let store = store(at, IdbTransactionMode::Readwrite).await?;
-        let landed = landed(&store);
-        store.add_with_key(value, &JsValue::from_str(name))?;
-        if let Err(refused) = landed.await
-            && name_of(&refused) != "ConstraintError"
-        {
-            return Err(refused);
-        }
+        with_room(is_full, async || added(at, name, value).await).await?;
     }
     get(at, name).await
+}
+
+async fn added(at: Store, name: &str, value: &JsValue) -> Result<(), JsValue> {
+    let store = store(at, IdbTransactionMode::Readwrite).await?;
+    let landed = landed(&store);
+    store.add_with_key(value, &JsValue::from_str(name))?;
+    match landed.await {
+        Err(refused) if name_of(&refused) != "ConstraintError" => Err(refused),
+        _ => Ok(()),
+    }
+}
+
+/// The names kept under the folder `name` is.
+pub async fn names_within(at: Store, name: &str) -> Result<Vec<String>, JsValue> {
+    let store = store(at, IdbTransactionMode::Readonly).await?;
+    let names = answered(store.get_all_keys_with_key(&within(name)?)?).await?;
+    let names: js_sys::Array = names.unchecked_into();
+    Ok(names.iter().filter_map(|name| name.as_string()).collect())
+}
+
+/// `name` removed, and where it is a folder all that is under it.
+pub async fn remove_whole(at: Store, name: &str) -> Result<(), JsValue> {
+    let store = store(at, IdbTransactionMode::Readwrite).await?;
+    let landed = landed(&store);
+    store.delete(&JsValue::from_str(name))?;
+    store.delete(&within(name)?)?;
+    landed.await
+}
+
+fn within(folder: &str) -> Result<JsValue, JsValue> {
+    const AFTER_A_SLASH: char = (b'/' + 1) as char;
+    let from = JsValue::from_str(&format!("{folder}/"));
+    let to = JsValue::from_str(&format!("{folder}{AFTER_A_SLASH}"));
+    IdbKeyRange::bound_with_lower_open_and_upper_open(&from, &to, false, true).map(JsValue::from)
 }
 
 #[cfg(test)]
@@ -261,5 +343,40 @@ mod tests {
         let deleted = factory.delete_database(PAGE.name).unwrap();
         answered(deleted.into()).await.expect("deleted");
         open().await.expect("this build's files open again");
+    }
+
+    #[wasm_bindgen_test]
+    async fn what_the_person_keeps_takes_the_room_the_code_had() {
+        let code = JsValue::from_str("code");
+        put_once(CODE, "/cache/blobs/a", Some(&code)).await.unwrap();
+        let tries = Cell::new(0);
+        let write = async || {
+            tries.set(tries.get() + 1);
+            match get(CODE, "/cache/blobs/a").await? {
+                Some(_) => Err(named("commit", "QuotaExceededError")),
+                None => Ok(()),
+            }
+        };
+        with_room(is_full, write).await.expect("made with room");
+        assert_eq!(tries.replace(0), 2);
+        let refuses = async || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(named("commit", "UnknownError"))
+        };
+        assert!(with_room(is_full, refuses).await.is_err());
+        assert_eq!(tries.get(), 1, "only a full store is written to again");
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_folder_is_named_and_removed_with_all_under_it_and_nothing_beside_it() {
+        let value = JsValue::from_str("code");
+        for name in ["/of/a/1", "/of/a/b/2", "/of/a", "/of/ab/3", "/of/a0"] {
+            put_once(CODE, name, Some(&value)).await.unwrap();
+        }
+        let named = names_within(CODE, "/of/a").await.unwrap();
+        assert_eq!(named, ["/of/a/1", "/of/a/b/2"]);
+        remove_whole(CODE, "/of/a").await.unwrap();
+        let left = names_within(CODE, "/of").await.unwrap();
+        assert_eq!(left, ["/of/a0", "/of/ab/3"]);
     }
 }

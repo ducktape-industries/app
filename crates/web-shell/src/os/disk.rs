@@ -281,7 +281,7 @@ fn name_of(path: &Path) -> Result<&str> {
 }
 
 fn refused(error: JsValue) -> Error {
-    let kind = match super::is_full(&error) {
+    let kind = match idb::is_full(&error) {
         true => ErrorKind::QuotaExceeded,
         false => ErrorKind::Other,
     };
@@ -301,8 +301,13 @@ fn bytes_of(found: Option<JsValue>) -> Result<Bytes> {
     }
 }
 
-/// `step` made in one transaction: the rows it moved, once they have landed.
 async fn land(step: &Step) -> Result<Rows> {
+    let is_full = |error: &Error| error.kind() == ErrorKind::QuotaExceeded;
+    idb::with_room(is_full, async || land_once(step).await).await
+}
+
+/// `step` made in one transaction: the rows it moved, once they have landed.
+async fn land_once(step: &Step) -> Result<Rows> {
     let store = idb::store(idb::DISK, IdbTransactionMode::Readwrite);
     let store = store.await.map_err(refused)?;
     let landed = idb::landed(&store);

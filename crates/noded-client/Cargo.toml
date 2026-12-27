@@ -41,6 +41,8 @@ url = "2"
 serde_json.workspace = true
 rand.workspace = true
 tracing.workspace = true
+# an answer the node packs as one zstd stream (`unpacked`)
+zstd = { version = "0.13", default-features = false }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # an answer's content coding is undone here, whether it came by its address or a way: reqwest undoes only its own

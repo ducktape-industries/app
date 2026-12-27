@@ -523,6 +523,7 @@ struct Held {
     blob_requests: usize,
     ranges_asked: Vec<(abi::BlobId, u64, u64)>,
     ranges_cut_off: bool,
+    sizes_asked: Vec<abi::BlobId>,
     blobs_asked: Vec<Vec<abi::BlobId>>,
     released: bool,
     roles_asked: usize,
@@ -628,6 +629,10 @@ impl FakeNode {
             .filter(|(asked, ..)| asked == code)
             .map(|(_, _, len)| *len)
             .collect()
+    }
+
+    pub(in crate::runtime) fn sizes_asked(&self) -> Vec<abi::BlobId> {
+        self.held.lock().unwrap().sizes_asked.clone()
     }
 
     /// Whether the connection an answer to ranges comes over breaks before any of them came.
@@ -776,6 +781,23 @@ fn answer(
             other => panic!("unexpected programs query: {other:?}"),
         };
         return respond(&mut stream, "200 OK", &abi::encode(&abi::encode(&reply)));
+    }
+    if line.starts_with("GET /v1/capabilities ") {
+        let served = vec![noded_client::capabilities::BLOBS_SIZES.to_owned()];
+        return respond(&mut stream, "200 OK", &abi::encode(&served));
+    }
+    if line.starts_with("POST /v1/blobs/sizes ") {
+        use noded_client::wire::Served;
+        let asked: Vec<abi::BlobId> = abi::decode(&body).unwrap();
+        held.lock().unwrap().sizes_asked.extend_from_slice(&asked);
+        let size = |id: &abi::BlobId| {
+            let (_, framed) = answers.blobs.iter().find(|(blob, _)| blob == id)?;
+            let start = framed.iter().position(|byte| *byte == 0).unwrap() + 1;
+            Some(Served::Held(abi::encode(&((framed.len() - start) as u64))))
+        };
+        let sizes = asked.iter().map(|id| size(id).unwrap_or(Served::Absent));
+        let sizes: Vec<Served> = sizes.collect();
+        return respond(&mut stream, "200 OK", &abi::encode(&sizes));
     }
     if line.starts_with("POST /v1/blobs/ranges ") {
         let ranges: Vec<(abi::BlobId, u64, u64)> = abi::decode(&body).unwrap();

@@ -37,6 +37,7 @@ gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre
 gpui-kit-assets = "=1.1.0"
 rt = { package = "ducktape-rt", path = "../rt" }
 abi.workspace = true
+bytes = "1"
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
 commonware-utils = "2026.11.0"

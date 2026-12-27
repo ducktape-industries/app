@@ -1,9 +1,7 @@
-//! The host's one store of blob bytes, by blob id: a blob read once from the node is kept on disk
-//! under its id and mapped from there after. A blob's bytes never change, so none is read from the
-//! node twice. A program's code goes once no network known here lists it (`views/unused.rs`), unless
-//! a read has it in hand; no other blob does. Which blobs are programs' code is written down as each
-//! lands (an empty file of its name under `program`), so nobody looks through the store for them; what
-//! an app older than that kept is looked through once.
+//! The host's one reader of blobs, by blob id: a blob read once from the node is kept on this device under its id
+//! (`blobs/store.rs`) and read there after. A blob's bytes never change, so none is read from the node twice. A
+//! program's code goes once no network known here lists it (`views/unused.rs`), unless a read has it in hand; no other
+//! blob does.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -12,6 +10,11 @@ use abi::BlobId;
 use futures::FutureExt as _;
 use futures::future::{Shared, WeakShared};
 
+pub(crate) mod store;
+
+pub(crate) use store::landing;
+pub(in crate::backend) use store::{Incoming, store};
+
 use super::RpcClient;
 use crate::contract::Code;
 use ducktape_locale::{Phrase, Tongue, phrase};
@@ -19,8 +22,6 @@ use noded_client::wire::unframe;
 use noded_client::words;
 
 const PROGRAM: &[u8] = b"program";
-const PROGRAMS: &str = "program";
-const EVERY_PROGRAM_IS_LISTED: &str = "program.listed";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetch {
@@ -96,27 +97,24 @@ pub async fn kept_bytes_each(
             told = Some(tell);
             Box::pin(async move {
                 heard.await.unwrap_or_else(|_| {
-                    Ok(Err(Fetch::Unreachable(phrase(
+                    Err(Fetch::Unreachable(phrase(
                         "the read bringing the blob stopped before it came",
                         "데이터를 가져오던 요청이 도착하기 전에 멈췄습니다",
-                    ))))
+                    )))
                 })
             }) as Pending
         });
         match told {
             Some(tell) => streamed.push((code, tell, fetch)),
-            None => sharing.push(async move {
-                let _joined = fetch;
-                (code, kept_bytes(client, &code).await)
-            }),
+            None => sharing.push(async move { (code, fetch.await) }),
         }
     }
     let ((), shared) = futures::join!(
         stream_into(client, streamed, &mut each),
         futures::future::join_all(sharing),
     );
-    for (code, bytes) in shared {
-        each(code, bytes);
+    for (code, body) in shared {
+        each(code, body.map(|body| (body, "node")));
     }
 }
 
@@ -135,85 +133,76 @@ async fn stream_into(
     let codes: Vec<BlobId> = streamed.iter().map(|(code, ..)| *code).collect();
     let mut blobs = client.blobs_stream(&codes).await.map_err(fetch_error);
     for (code, tell, _joined) in streamed {
-        let landed = match &mut blobs {
+        let arrived = match &mut blobs {
             Ok(stream) => arrived(stream, &code).await,
             Err(cut) => Err(cut.clone()),
         };
-        let (outcome, bytes) = match landed {
-            Ok(Arrived::Kept(path)) => (Ok(Ok(Ready::Kept)), mapped_kept(path).await),
-            Ok(Arrived::Unkept(whole, error)) => {
-                let body = Blob::from(whole).part(unframe).ok_or_else(headless);
-                (
-                    Err(std::sync::Arc::new(error)),
-                    body.map(|body| (body, "node")),
-                )
-            }
-            Ok(Arrived::Failed(failure)) => (Ok(Err(failure.clone())), Err(failure)),
-            Err(cut) => {
-                blobs = Err(cut.clone());
-                (Ok(Err(cut.clone())), Err(cut))
-            }
-        };
-        let _ = tell.send(outcome);
-        each(code, bytes);
+        let body = arrived.unwrap_or_else(|cut| {
+            blobs = Err(cut.clone());
+            Err(cut)
+        });
+        let _ = tell.send(body.clone());
+        each(code, body.map(|body| (body, "node")));
     }
 }
 
-enum Arrived {
-    Kept(PathBuf),
-    Unkept(Vec<u8>, std::io::Error),
-    Failed(Fetch),
-}
-
-async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result<Arrived, Fetch> {
+/// The next blob of `blobs`, or why it is none; an error where the answer was cut, and nothing after it comes.
+async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result<Outcome, Fetch> {
     match blobs.next_blob().await.map_err(fetch_error)? {
         Some(true) => {}
-        Some(false) => return Ok(Arrived::Failed(Fetch::NotHeld)),
+        Some(false) => return Ok(Err(Fetch::NotHeld)),
         None => {
             return Err(Fetch::Unreadable(
                 "the node's answer ended before every blob it was asked for".into(),
             ));
         }
     }
-    let path = kept_path(code);
-    let mut landing = opened(&path).await;
-    let mut whole = landing.is_err().then(Vec::new);
-    if let Err(error) = &landing {
-        tracing::warn!(
-            target: "ducktape::app",
-            reason = "blob_unkept",
-            %error,
-            "the store could not keep a blob; it is read whole from the node"
-        );
-    }
-    let mut hasher = blob::Hasher::new(code.kind());
+    let mut coming = Coming::begun(code).await;
     while let Some(piece) = blobs.piece().await.map_err(fetch_error)? {
-        hasher.update(&piece);
-        if let Some(whole) = &mut whole {
-            whole.extend_from_slice(&piece);
+        coming = coming.took(piece).await;
+    }
+    Ok(coming.landed().await)
+}
+
+/// A blob on its way from the node to the store, hashed as it goes.
+struct Coming {
+    code: BlobId,
+    hasher: blob::Hasher,
+    landing: std::io::Result<Box<dyn Incoming>>,
+}
+
+impl Coming {
+    async fn begun(code: &BlobId) -> Self {
+        Self {
+            code: *code,
+            hasher: blob::Hasher::new(code.kind()),
+            landing: Ok(store().begin(&kept_path(code)).await),
         }
-        landing = match landing {
-            Ok(so_far) => written(so_far, piece).await,
-            unkept => unkept,
+    }
+
+    async fn took(mut self, piece: bytes::Bytes) -> Self {
+        self.hasher.update(&piece);
+        self.landing = match self.landing {
+            Ok(landing) => landing.write(piece).await,
+            lost => lost,
         };
+        self
     }
-    match hasher.finish() {
-        Ok(landed) if landed == *code => {}
-        Ok(_) => return Ok(Arrived::Failed(Fetch::Corrupt)),
-        Err(_) => return Ok(Arrived::Failed(Fetch::Collision(*code))),
-    }
-    let kept = match landing {
-        Ok(landing) => landed(landing, &path).await,
-        Err(error) => Err(error),
-    };
-    Ok(match (kept, whole) {
-        (Ok(()), _) => Arrived::Kept(path),
-        (Err(error), Some(whole)) => Arrived::Unkept(whole, error),
-        (Err(error), None) => {
-            let why = format!("the blob was not kept: {error}");
-            Arrived::Failed(Fetch::Unreadable(why))
+
+    async fn landed(self) -> Outcome {
+        match self.hasher.finish() {
+            Ok(landed) if landed == self.code => {}
+            Ok(_) => return Err(Fetch::Corrupt),
+            Err(_) => return Err(Fetch::Collision(self.code)),
         }
-    })
+        let framed = match self.landing {
+            Ok(landing) => landing.land().await,
+            Err(lost) => Err(lost),
+        };
+        let framed = framed
+            .map_err(|error| Fetch::Unreadable(format!("what the node gave was lost: {error}")))?;
+        framed.part(unframe).ok_or_else(headless)
+    }
 }
 
 /// A blob, or a part of it, as this process holds it: the
@@ -238,11 +227,14 @@ enum Held {
 impl Blob {
     pub(in crate::backend) fn mapped(path: &Path) -> std::io::Result<Self> {
         let file = std::fs::File::open(path)?;
+        if file.metadata()?.len() == 0 {
+            return Ok(Vec::new().into());
+        }
         // SAFETY: a map's bytes change under it only when its file is
-        // written in place, and the cache's files never are: `fetched`
-        // writes each one whole under a name of its own and renames it
-        // into place, and nothing writes it after. A rename over it or a
-        // removal leaves the map whole.
+        // written in place, and the cache's files never are: the store
+        // (`blobs/store.rs`) writes each one whole under a name of its own
+        // and renames it into place, and nothing writes it after. A rename
+        // over it or a removal leaves the map whole.
         let map = unsafe { memmap2::Mmap::map(&file) }?;
         Ok(Self {
             range: 0..map.len(),
@@ -311,9 +303,7 @@ impl std::ops::Deref for Blob {
     }
 }
 
-/// A blob, its body what derefs: the store's copy, else the node's,
-/// streamed into the store ([`fetched`]) and mapped there, or read whole
-/// off the node when the store cannot keep it (a full disk).
+/// A blob, its body what derefs: the store's copy, else the node's, streamed into the store.
 pub async fn kept_bytes(client: &RpcClient, code: &BlobId) -> Result<(Blob, &'static str), Fetch> {
     read_kept(client, code, || {}).await
 }
@@ -323,48 +313,13 @@ pub(crate) async fn read_kept(
     code: &BlobId,
     asking: impl FnOnce(),
 ) -> Result<(Blob, &'static str), Fetch> {
-    match kept_on_disk(client, code, asking).await {
-        Ok(cached) => cached,
-        Err(error) => {
-            tracing::warn!(
-                target: "ducktape::app",
-                reason = "blob_unkept",
-                %error,
-                "the store could not keep a blob; it is read whole from the node"
-            );
-            let framed = client
-                .blob(*code)
-                .await
-                .map_err(fetch_error)?
-                .ok_or(Fetch::NotHeld)?;
-            if !framed_blob_hash_matches(&framed, code)? {
-                return Err(Fetch::Corrupt);
-            }
-            let body = Blob::from(framed).part(unframe).ok_or_else(headless)?;
-            Ok((body, "node"))
-        }
-    }
+    let (client, asked) = (client.clone(), *code);
+    let fetch = move || async move { fetched(&client, &asked).await };
+    cached_at(code, kept_path(code), asking, fetch).await
 }
 
-async fn kept_on_disk(
-    client: &RpcClient,
-    code: &BlobId,
-    asking: impl FnOnce(),
-) -> std::io::Result<Result<(Blob, &'static str), Fetch>> {
-    let (client, code) = (client.clone(), *code);
-    cached_at(&code, kept_path(&code), asking, move |path| async move {
-        fetched(&client, &code, &path).await
-    })
-    .await
-}
-
-#[derive(Clone)]
-pub(in crate::backend) enum Ready {
-    Kept,
-    Bytes(Blob),
-}
-
-pub(in crate::backend) type Outcome = Result<Result<Ready, Fetch>, std::sync::Arc<std::io::Error>>;
+/// What a fetch brought: a blob's body, or a section.
+pub(in crate::backend) type Outcome = Result<Blob, Fetch>;
 pub(in crate::backend) type Pending = rt::Fut<'static, Outcome>;
 
 rt::process_wide!(
@@ -387,47 +342,25 @@ pub(in crate::backend) fn joined(path: &Path, start: impl FnOnce() -> Pending) -
     })
 }
 
-async fn cached_at<
-    F: Future<Output = std::io::Result<Result<(), Fetch>>> + rt::MaybeSend + 'static,
->(
+async fn cached_at<F: Future<Output = Outcome> + rt::MaybeSend + 'static>(
     code: &BlobId,
     path: PathBuf,
     asking: impl FnOnce(),
-    fetch: impl FnOnce(PathBuf) -> F + rt::MaybeSend + 'static,
-) -> std::io::Result<Result<(Blob, &'static str), Fetch>> {
+    fetch: impl FnOnce() -> F + rt::MaybeSend + 'static,
+) -> Result<(Blob, &'static str), Fetch> {
     // Join before the disk lookup: a miss that finishes after another
     // caller's fetch must still share that fetch, including its error.
     // Weak entries keep neither completed reads nor failures cached.
-    let fetch = joined(&path, || {
-        let landing = path.clone();
-        Box::pin(async move {
-            fetch(landing)
-                .await
-                .map(|read| read.map(|()| Ready::Kept))
-                .map_err(std::sync::Arc::new)
-        }) as Pending
-    });
-    match kept(path.clone(), code).await {
-        Ok(Some(body)) => return Ok(Ok((body, "disk"))),
-        Ok(None) => asking(),
-        Err(error) => return Ok(Err(error)),
+    let fetch = joined(&path, || Box::pin(async move { fetch().await }) as Pending);
+    if let Some(body) = kept(path, code).await? {
+        return Ok((body, "disk"));
     }
-    match (fetch.clone().await).map_err(|error| std::io::Error::new(error.kind(), error))? {
-        Ok(Ready::Kept) => Ok(mapped_kept(path).await),
-        Ok(Ready::Bytes(body)) => Ok(Ok((body, "node"))),
-        Err(error) => Ok(Err(error)),
-    }
+    asking();
+    fetch.await.map(|body| (body, "node"))
 }
 
-async fn mapped_kept(path: PathBuf) -> Result<(Blob, &'static str), Fetch> {
-    let landed = blocking(move || {
-        Blob::mapped(&path)
-            .map_err(|error| Fetch::Unreadable(format!("the blob was not kept: {error}")))
-    })
-    .await;
-    landed
-        .and_then(|blob| blob.part(unframe).ok_or_else(headless))
-        .map(|body| (body, "node"))
+pub(crate) async fn is_kept(code: &BlobId) -> bool {
+    store().read(&kept_path(code)).await.is_some()
 }
 
 pub(crate) async fn already_kept(code: &BlobId) -> Result<Blob, Fetch> {
@@ -435,12 +368,12 @@ pub(crate) async fn already_kept(code: &BlobId) -> Result<Blob, Fetch> {
 }
 
 async fn kept(path: PathBuf, code: &BlobId) -> Result<Option<Blob>, Fetch> {
+    let Some(blob) = store().read(&path).await else {
+        return Ok(None);
+    };
     let code = *code;
-    let blob = blocking(move || match Blob::mapped(&path) {
-        Ok(blob) => Ok(framed_blob_hash_matches(&blob, &code)?.then_some(blob)),
-        Err(_) => Ok(None),
-    })
-    .await?;
+    let blob = blocking(move || Ok(framed_blob_hash_matches(&blob, &code)?.then_some(blob)));
+    let blob = blob.await?;
     blob.map(|blob| blob.part(unframe).ok_or_else(headless))
         .transpose()
 }
@@ -457,135 +390,18 @@ fn headless() -> Fetch {
     Fetch::Unreadable("the blob carries no git header".into())
 }
 
-async fn fetched(
-    client: &RpcClient,
-    code: &BlobId,
-    path: &Path,
-) -> std::io::Result<Result<(), Fetch>> {
-    match streamed(client, code, opened(path).await?).await? {
-        Ok(landing) => landed(landing, path).await.map(Ok),
-        Err(error) => Ok(Err(error)),
+async fn fetched(client: &RpcClient, code: &BlobId) -> Outcome {
+    let mut coming = Coming::begun(code).await;
+    let answer = client.blob_stream(*code).await.map_err(fetch_error)?;
+    let mut blob = answer.ok_or(Fetch::NotHeld)?;
+    while let Some(piece) = blob.next().await.map_err(fetch_error)? {
+        coming = coming.took(piece).await;
     }
+    coming.landed().await
 }
 
-/// A file to write beside `path` and move there once it is whole: it goes with whoever writes it, so a fetch given up
-/// half way leaves nothing.
-pub(crate) fn landing(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
-    let folder = path.parent().unwrap_or(path);
-    std::fs::create_dir_all(folder)?;
-    tempfile::Builder::new()
-        .prefix(path.file_name().unwrap_or_default())
-        .suffix(".partial")
-        .tempfile_in(folder)
-}
-
-async fn opened(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
-    let path = path.to_path_buf();
-    rt::task::blocking(move || landing(&path))
-        .await
-        .map_err(std::io::Error::other)?
-}
-
-async fn written(
-    mut landing: tempfile::NamedTempFile,
-    piece: impl AsRef<[u8]> + rt::MaybeSend + 'static,
-) -> std::io::Result<tempfile::NamedTempFile> {
-    use std::io::Write as _;
-    rt::task::blocking(move || landing.write_all(piece.as_ref()).map(|()| landing))
-        .await
-        .map_err(std::io::Error::other)?
-}
-
-pub(in crate::backend) async fn rename_landing(landing: &Path, path: &Path) -> std::io::Result<()> {
-    let (landing, path) = (landing.to_path_buf(), path.to_path_buf());
-    rt::task::blocking(move || std::fs::rename(landing, path))
-        .await
-        .map_err(std::io::Error::other)?
-}
-
-async fn landed(landing: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
-    let place = path.to_path_buf();
-    let moved = rt::task::blocking(move || {
-        if is_a_program(landing.path()) {
-            list_as_a_program(&place)?;
-        }
-        landing.persist(&place).map(drop).map_err(|held| held.error)
-    });
-    moved.await.map_err(std::io::Error::other)?
-}
-
-fn is_a_program(blob: &Path) -> bool {
-    Blob::mapped(blob).is_ok_and(|blob| blob.kind() == PROGRAM)
-}
-
-fn list_as_a_program(place: &Path) -> std::io::Result<()> {
-    let listed = listed_as_a_program(place);
-    std::fs::create_dir_all(listed.parent().unwrap_or(&listed))?;
-    std::fs::File::create(listed).map(drop)
-}
-
-fn listed_as_a_program(place: &Path) -> PathBuf {
-    let name = place.file_name().unwrap_or_default();
-    place.with_file_name(PROGRAMS).join(name)
-}
-
-async fn streamed(
-    client: &RpcClient,
-    code: &BlobId,
-    mut landing: tempfile::NamedTempFile,
-) -> std::io::Result<Result<tempfile::NamedTempFile, Fetch>> {
-    let mut blob = match client.blob_stream(*code).await {
-        Ok(Some(blob)) => blob,
-        Ok(None) => return Ok(Err(Fetch::NotHeld)),
-        Err(error) => return Ok(Err(fetch_error(error))),
-    };
-    let mut hasher = blob::Hasher::new(code.kind());
-    loop {
-        let piece = match blob.next().await {
-            Ok(Some(piece)) => piece,
-            Ok(None) => break,
-            Err(error) => return Ok(Err(fetch_error(error))),
-        };
-        hasher.update(&piece);
-        landing = written(landing, piece).await?;
-    }
-    Ok(match hasher.finish() {
-        Ok(landed) if landed == *code => Ok(landing),
-        Ok(_) => Err(Fetch::Corrupt),
-        Err(_) => Err(Fetch::Collision(*code)),
-    })
-}
-
-pub(in crate::backend) fn programs_kept() -> Vec<PathBuf> {
-    let store = kept_folder();
-    list_the_programs_an_older_app_kept(&store);
-    (names_in(&store.join(PROGRAMS)))
-        .map(|name| store.join(name))
-        .collect()
-}
-
-fn names_in(folder: &Path) -> impl Iterator<Item = std::ffi::OsString> + use<> {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.map(|entry| entry.file_name())
-}
-
-fn list_the_programs_an_older_app_kept(store: &Path) {
-    static LISTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _listing = LISTING.lock().unwrap_or_else(|p| p.into_inner());
-    let every_program_is_listed = store.join(EVERY_PROGRAM_IS_LISTED);
-    if every_program_is_listed.exists() {
-        return;
-    }
-    let mut programs = names_in(store)
-        .map(|name| store.join(name))
-        .filter(|path| path.extension().is_none() && path.is_file() && is_a_program(path));
-    let listed = programs
-        .try_for_each(|program| list_as_a_program(&program))
-        .and_then(|()| std::fs::create_dir_all(store))
-        .and_then(|()| std::fs::File::create(every_program_is_listed));
-    if let Err(error) = listed {
-        tracing::warn!(target: "ducktape::app", reason = "programs_not_listed", %error);
-    }
+pub(in crate::backend) async fn programs_kept() -> Vec<PathBuf> {
+    store().programs(&kept_folder()).await
 }
 
 pub(in crate::backend) fn let_go_of_programs(
@@ -598,11 +414,7 @@ pub(in crate::backend) fn let_go_of_programs(
         .filter(|path| {
             fetches(|fetches| {
                 let in_hand = (fetches.get(path)).is_some_and(|fetch| fetch.upgrade().is_some());
-                let gone = !in_hand && std::fs::remove_file(path).is_ok();
-                if !in_hand && !path.exists() {
-                    let _ = std::fs::remove_file(listed_as_a_program(path));
-                }
-                gone
+                !in_hand && store().remove(path)
             })
         })
         .count()
@@ -610,7 +422,7 @@ pub(in crate::backend) fn let_go_of_programs(
 
 pub(in crate::backend) fn let_go(names: impl Iterator<Item = String>) {
     for name in names {
-        let _ = std::fs::remove_file(kept_folder().join(name));
+        store().remove(&kept_folder().join(name));
     }
 }
 
@@ -676,21 +488,15 @@ pub(in crate::backend) mod tests {
             })
         }
 
-        async fn fetch(&self, code: BlobId, path: PathBuf) -> std::io::Result<Result<(), Fetch>> {
+        async fn fetch(&self, code: BlobId, path: PathBuf) -> Outcome {
             self.requests.fetch_add(1, Ordering::SeqCst);
             self.started.notify_one();
             self.release.acquire().await.unwrap().forget();
-            let framed = match &self.answer {
-                Ok(framed) => framed,
-                Err(error) => return Ok(Err(error.clone())),
-            };
-            if !framed_blob_hash_matches(framed, &code).unwrap() {
-                return Ok(Err(Fetch::Corrupt));
-            }
-            let mut landing = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-            std::io::Write::write_all(&mut landing, framed)?;
-            landing.persist(path).map_err(|error| error.error)?;
-            Ok(Ok(()))
+            let framed = self.answer.clone()?;
+            assert!(framed_blob_hash_matches(&framed, &code).unwrap());
+            let landing = store().begin(&path).await;
+            let landing = landing.write(framed.into()).await.unwrap();
+            Ok(landing.land().await.unwrap().part(unframe).unwrap())
         }
     }
 
@@ -698,21 +504,17 @@ pub(in crate::backend) mod tests {
         node: Arc<BlobNode>,
         code: BlobId,
         path: PathBuf,
-    ) -> std::io::Result<Result<(Blob, &'static str), Fetch>> {
-        cached_at(
-            &code,
-            path,
-            || {},
-            move |path| async move { node.fetch(code, path).await },
-        )
-        .await
+    ) -> Result<(Blob, &'static str), Fetch> {
+        let to = path.clone();
+        let fetch = move || async move { node.fetch(code, to).await };
+        cached_at(&code, path, || {}, fetch).await
     }
 
     async fn read_together(
         node: &Arc<BlobNode>,
         code: BlobId,
         path: &Path,
-    ) -> [std::io::Result<Result<(Blob, &'static str), Fetch>>; 2] {
+    ) -> [Result<(Blob, &'static str), Fetch>; 2] {
         let mut first = Box::pin(read_from(node.clone(), code, path.to_owned()));
         let mut second = Box::pin(read_from(node.clone(), code, path.to_owned()));
         assert!(futures::poll!(&mut first).is_pending());
@@ -735,12 +537,12 @@ pub(in crate::backend) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("blob");
         for read in read_together(&node, code, &path).await {
-            let (bytes, _) = read.unwrap().unwrap();
+            let (bytes, _) = read.unwrap();
             assert_eq!(&*bytes, b"hello\n");
             assert!(bytes.code().file.is_some());
         }
         assert_eq!(node.requests.load(Ordering::SeqCst), 1);
-        let (bytes, source) = read_from(node.clone(), code, path).await.unwrap().unwrap();
+        let (bytes, source) = read_from(node.clone(), code, path).await.unwrap();
         assert_eq!(&*bytes, b"hello\n");
         assert_eq!(source, "disk");
         assert_eq!(node.requests.load(Ordering::SeqCst), 1);
@@ -758,27 +560,27 @@ pub(in crate::backend) mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("blob");
             for read in read_together(&node, code, &path).await {
-                assert_eq!(read.unwrap().err().unwrap(), error);
+                assert_eq!(read.err().unwrap(), error);
             }
             assert_eq!(node.requests.load(Ordering::SeqCst), 1);
             let read = read_from(node.clone(), code, path).await;
-            assert_eq!(read.unwrap().err().unwrap(), error);
+            assert_eq!(read.err().unwrap(), error);
             assert_eq!(node.requests.load(Ordering::SeqCst), 2);
         }
     }
 
     #[tokio::test]
-    async fn concurrent_cache_reads_share_cache_io_errors() {
+    async fn a_blob_the_store_cannot_keep_is_fetched_once_for_every_reader() {
         let framed = b"blob 6\0hello\n";
         let code = blob::id_of(abi::HashKind::Sha256, framed).unwrap();
         let node = BlobNode::new(Ok(framed.to_vec()));
         let dir = tempfile::tempdir().unwrap();
         // A directory cannot be the published blob file.
-        let [first, second] = read_together(&node, code, dir.path()).await;
-        let first = first.err().unwrap();
-        let second = second.err().unwrap();
-        assert_eq!(first.kind(), second.kind());
-        assert_eq!(first.to_string(), second.to_string());
+        for read in read_together(&node, code, dir.path()).await {
+            let (bytes, _) = read.unwrap();
+            assert_eq!(&*bytes, b"hello\n");
+            assert!(bytes.code().file.is_none());
+        }
         assert_eq!(node.requests.load(Ordering::SeqCst), 1);
     }
 
@@ -798,7 +600,7 @@ pub(in crate::backend) mod tests {
         assert!(futures::poll!(&mut second).is_pending());
         drop(first);
         node.release.add_permits(1);
-        let (bytes, _) = second.await.unwrap().unwrap();
+        let (bytes, _) = second.await.unwrap();
         assert_eq!(&*bytes, b"hello\n");
         assert_eq!(node.requests.load(Ordering::SeqCst), 1);
     }
@@ -832,6 +634,7 @@ pub(in crate::backend) mod tests {
             });
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
+            client.heard_capabilities(noded_client::capabilities::Capabilities::default());
             let answering = served.clone();
             tokio::spawn(async move {
                 while let Ok((stream, _)) = listener.accept().await {
@@ -975,14 +778,14 @@ pub(in crate::backend) mod tests {
             let ids = bodies.iter().map(|body| of("program", body).0);
             ids.map(|id| kept_path(&id)).collect()
         };
-        let listed = || programs_kept().into_iter().collect::<BTreeSet<_>>();
+        let listed = async || programs_kept().await.into_iter().collect::<BTreeSet<_>>();
         let write = |(id, framed): (BlobId, Vec<u8>)| std::fs::write(kept_path(&id), framed);
         std::fs::create_dir_all(kept_folder()).unwrap();
         write(of("program", "an older app's")).unwrap();
         write(of("picture", "an older app's")).unwrap();
-        assert_eq!(listed(), programs(&["an older app's"]));
+        assert_eq!(listed().await, programs(&["an older app's"]));
         write(of("program", "written past the store")).unwrap();
-        assert_eq!(listed(), programs(&["an older app's"]));
+        assert_eq!(listed().await, programs(&["an older app's"]));
 
         let landing = [
             of("program", "streamed"),
@@ -993,11 +796,11 @@ pub(in crate::backend) mod tests {
         read_stream(&client, &[landing[0].0, landing[1].0]).await;
         assert!(kept_bytes(&client, &landing[2].0).await.is_ok());
         let every = programs(&["an older app's", "streamed", "asked alone"]);
-        assert_eq!(listed(), every);
+        assert_eq!(listed().await, every);
 
         let used = BTreeSet::from([named(&of("program", "an older app's").0)]);
-        assert_eq!(let_go_of_programs(programs_kept(), &used), 2);
-        assert_eq!(listed(), programs(&["an older app's"]));
+        assert_eq!(let_go_of_programs(programs_kept().await, &used), 2);
+        assert_eq!(listed().await, programs(&["an older app's"]));
         assert!(kept_path(&landing[1].0).exists());
         assert!(!kept_path(&landing[0].0).exists() && !kept_path(&landing[2].0).exists());
     }
@@ -1009,7 +812,8 @@ pub(in crate::backend) mod tests {
         let served = std::slice::from_ref(&code);
         let (node, client) = Served::serving(served, (route::BLOB_GET, code.0), false).await;
         let written = || {
-            let names = names_in(&kept_folder()).filter_map(|name| name.into_string().ok());
+            let entries = std::fs::read_dir(kept_folder()).unwrap().flatten();
+            let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
             names
                 .filter(|name| name.starts_with(&named(&code.0)))
                 .count()

@@ -29,6 +29,9 @@
 #![deny(missing_docs)]
 
 use crate::backend::RpcClient;
+pub use crate::backend::blobs::Blob;
+use crate::backend::blobs::store::CacheFolder;
+pub use crate::backend::blobs::store::{CodeStore, Incoming};
 #[cfg(feature = "ui")]
 use crate::history::Steps;
 use crate::motion;
@@ -53,6 +56,11 @@ pub trait OsServices: Send + Sync + 'static {
     /// a window's thread too, which only asks: what lands is made elsewhere,
     /// and a read answers at once with what was asked so far.
     fn disk(&self) -> &dyn noded_client::fs::Disk;
+    /// Where the code read from nodes is kept, apart from the person's own files: files in the cache folder, unless the
+    /// OS half has another place.
+    fn code(&self) -> &dyn CodeStore {
+        &CacheFolder
+    }
     /// Every key this device keeps for `keyring`, read in one open. A store
     /// that asks the person before a key is read (Touch ID on a Mac) asks
     /// once for the app's run, never once per network: the first read asks,

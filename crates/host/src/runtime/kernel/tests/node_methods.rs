@@ -782,6 +782,60 @@ async fn blob_section_answers_the_named_section_of_a_blob() {
 }
 
 #[tokio::test]
+async fn a_program_the_index_places_is_read_in_parts_and_its_code_is_not_fetched() {
+    use crate::runtime::seat::tests::{FakeNode, packed};
+    use view_wire::manifest::read_manifest;
+    let schema = b"the schema".as_slice();
+    let program = packed("read-in-parts", "Parts", &[("ducktape.schema", schema)]);
+    let code = program.entry.code;
+    let body = program.code.clone();
+    let fake = FakeNode::new(vec![program.entry], Vec::new(), vec![program.code]).by_section();
+    let node = node::Node {
+        client: fake.asked_of.client.clone().unwrap(),
+        network: "fake-network".into(),
+        seat: Some(crate::backend::test_seat("fake-network")),
+        on: crate::runtime::roster::On::of(&fake.network),
+    };
+    let id = format!("sha256:{}", abi::hex(code.digest()));
+    let view = crate::backend::views::section(&body, crate::backend::views::VIEW_SECTION).unwrap();
+    let manifest = read_manifest(view);
+    assert!(manifest.is_some());
+    let said = Some(methods::Manifested {
+        size: body.len() as u64,
+        view: Some(methods::CarriedView {
+            size: program.view,
+            manifest,
+        }),
+    });
+    for asked in ["of the node", "of this device"] {
+        let answer = blob_manifest(node.clone(), wire::encode(&id))
+            .await
+            .unwrap();
+        let answer: Option<methods::Manifested> = wire::decode(&answer).unwrap();
+        assert_eq!(answer, said, "{asked}");
+    }
+    assert_eq!(fake.sizes_asked(), [code]);
+    for (name, section) in [
+        ("ducktape.schema", Some(schema.to_vec())),
+        ("ducktape.absent", None),
+    ] {
+        let ask = methods::SectionAsk {
+            id: id.clone(),
+            name: name.into(),
+        };
+        let answer = blob_section(node.clone(), wire::encode(&ask))
+            .await
+            .unwrap();
+        let answer: Option<methods::Sectioned> = wire::decode(&answer).unwrap();
+        assert_eq!(answer, Some(methods::Sectioned { section }));
+    }
+    let read = [program.face, schema.len() as u64];
+    assert_eq!(fake.lengths_read_of(&code), read);
+    let whole = crate::backend::blobs::kept_path(&code);
+    assert!(!whole.exists(), "the code was fetched whole");
+}
+
+#[tokio::test]
 async fn blob_manifest_reads_any_blob_once_and_answers_it_from_disk_after() {
     use sha2::Digest as _;
     use std::sync::atomic::Ordering::SeqCst;

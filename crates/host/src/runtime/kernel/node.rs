@@ -5,6 +5,8 @@
 //! subscription is one long task writing items.
 use super::super::picker;
 use super::*;
+use crate::backend::blobs::Fetch;
+use crate::backend::views::{Components, Outline};
 use ducktape_locale::Phrase;
 use noded_client::wire as noded;
 use view_wire::methods::Method as _;
@@ -2013,32 +2015,24 @@ fn blob_named(id: &str) -> Result<abi::BlobId, wire::Error> {
     })
 }
 
-/// `blob.manifest`: any blob, as `blob.get` reads any blob, through the
-/// blob store (`blobs::kept_bytes`, kept under its id). The
-/// view in its `ducktape.view` section or the blob itself for a view-only
-/// entry, and
-/// that view's manifest as `manifest_of` would read it. A blob is a view by
-/// its manifest section, read or not: one this host cannot read is a view
-/// with no manifest, never a program that draws nothing. The bytes stay on
-/// the host. `None` is the node's word that it holds no such blob.
+/// `blob.manifest`: any blob, as `blob.get` reads any blob, by its size and the view it carries: the one in its
+/// `ducktape.view` section, or the blob itself for a view-only entry. A blob is a view by its manifest section, read or
+/// not: one this host cannot read is a view with no manifest, never a program that draws nothing. A program's code is
+/// not fetched to say it ([`outlined`]), and the bytes stay on the host. `None` is the node's word that it holds no such
+/// blob.
 pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        use backend::views::{VIEW_SECTION, section};
-        use view_wire::manifest::{MANIFEST_SECTION, read_manifest};
         let id = blob_id(&ask)?;
-        let Some(bytes) = kept_blob(&node, &id).await? else {
-            return Ok(wire::encode(&None::<methods::Manifested>));
-        };
-        let view = section(&bytes, VIEW_SECTION)
-            // no section: the blob is a view itself, or carries none
-            .or_else(|| section(&bytes, MANIFEST_SECTION).map(|_| &bytes[..]))
-            .map(|view| methods::CarriedView {
-                size: view.len() as u64,
-                manifest: read_manifest(view),
+        let outline = held_or_refused(outlined(&node, &id).await)?;
+        Ok(wire::encode(&outline.map(|outline| {
+            let view = outline.view.map(|view| methods::CarriedView {
+                size: view.size,
+                manifest: view.manifest,
             });
-        Ok(wire::encode(&Some(methods::Manifested {
-            size: bytes.len() as u64,
-            view,
+            methods::Manifested {
+                size: outline.size,
+                view,
+            }
         })))
     })
 }
@@ -2047,28 +2041,52 @@ pub(super) fn blob_section(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let asked: methods::SectionAsk = wire::decode_asked(&ask).map_err(malformed)?;
         let id = blob_named(&asked.id)?;
-        let Some(bytes) = kept_blob(&node, &id).await? else {
-            return Ok(wire::encode(&None::<methods::Sectioned>));
-        };
-        let section = backend::views::section(&bytes, &asked.name).map(<[u8]>::to_vec);
-        Ok(wire::encode(&Some(methods::Sectioned { section })))
+        let section = held_or_refused(section_of(&node, &id, &asked.name).await)?;
+        Ok(wire::encode(
+            &section.map(|section| methods::Sectioned { section }),
+        ))
     })
 }
 
-async fn kept_blob(
-    node: &Node,
-    id: &abi::BlobId,
-) -> Result<Option<backend::blobs::Blob>, wire::Error> {
-    let read = backend::blobs::kept_bytes(&node.client, id).await;
-    held_or_refused(read.map(|(bytes, _)| bytes))
+async fn outlined(node: &Node, code: &abi::BlobId) -> Result<Outline, Fetch> {
+    let apart = match in_parts(node, code).await {
+        Some(components) => components.outline(code).await?,
+        None => None,
+    };
+    if let Some(outline) = apart {
+        return Ok(outline);
+    }
+    let (code, _) = backend::blobs::kept_bytes(&node.client, code).await?;
+    Ok(Outline::of(&code))
 }
 
-fn held_or_refused(
-    read: Result<backend::blobs::Blob, backend::blobs::Fetch>,
-) -> Result<Option<backend::blobs::Blob>, wire::Error> {
-    use backend::blobs::Fetch;
+async fn section_of(node: &Node, code: &abi::BlobId, name: &str) -> Result<Option<Vec<u8>>, Fetch> {
+    let apart = match in_parts(node, code).await {
+        Some(components) => components.section(code, name).await?,
+        None => None,
+    };
+    if let Some(section) = apart {
+        return Ok(section.map(|section| section.to_vec()));
+    }
+    let (code, _) = backend::blobs::kept_bytes(&node.client, code).await?;
+    Ok(backend::views::section(&code, name).map(<[u8]>::to_vec))
+}
+
+/// What reads `code` a part at a time, so a few bytes of a program do not bring its megabytes; none where this device
+/// holds it whole already, or the section index cannot be read.
+async fn in_parts(node: &Node, code: &abi::BlobId) -> Option<std::sync::Arc<Components>> {
+    let components = node.on.get()?.components()?;
+    if backend::blobs::is_kept(code).await {
+        return None;
+    }
+    let signer = node.signer();
+    let indexed = components.indexed(code, &node.network, &*signer);
+    indexed.await.ok().map(|()| components.clone())
+}
+
+fn held_or_refused<T>(read: Result<T, Fetch>) -> Result<Option<T>, wire::Error> {
     match read {
-        Ok(bytes) => Ok(Some(bytes)),
+        Ok(read) => Ok(Some(read)),
         Err(Fetch::NotHeld) => Ok(None),
         Err(unreached @ Fetch::Unreachable(_)) => {
             Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()))

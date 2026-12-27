@@ -104,10 +104,12 @@ async fn an_answer_reads_as_its_own_bytes_over_a_way() {
 
 #[tokio::test]
 async fn a_range_cut_midway_goes_on_from_the_bytes_that_were_read() {
+    use crate::capabilities::Capabilities;
     const BLOB: &[u8] = b"what the node holds, cut in two on its way here";
     const CUT: usize = 20;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
+    client.heard_capabilities(Capabilities::default());
     let (read, cut) = futures::channel::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();

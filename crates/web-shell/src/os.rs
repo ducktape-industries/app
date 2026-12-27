@@ -3,6 +3,7 @@
 
 mod artifacts;
 mod banners;
+mod code;
 pub mod disk;
 mod files;
 mod grammars;
@@ -14,9 +15,9 @@ pub mod secrets;
 use crate::shell::Shell;
 pub use banners::{ask, ask_on_first_gesture, bannered, hear, permission};
 use ducktape_host::contract::{
-    ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyRefusal, KeyStorage,
-    Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys,
-    Preload, Secrets, TabHistory, Videos,
+    ArtifactFrames, Artifacts, Banners, CodeStore, Dirs, Files, KeyKind, KeyLevel, KeyRefusal,
+    KeyStorage, Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices,
+    Passkeys, Preload, Secrets, TabHistory, Videos,
 };
 use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 use ducktape_host::memory::{Figure, OsMemory};
@@ -71,11 +72,6 @@ fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
         .expect("32 random bytes decode")
 }
 
-/// Whether the browser says it has no storage left.
-pub(crate) fn is_full(error: &JsValue) -> bool {
-    idb::name_of(error) == "QuotaExceededError"
-}
-
 /// One of the document's sentences, as the shell says it once it runs.
 pub(crate) fn both(sentence: fn(&crate::document::Words) -> &'static str) -> Phrase {
     phrase(
@@ -87,7 +83,7 @@ pub(crate) fn both(sentence: fn(&crate::document::Words) -> &'static str) -> Phr
 /// Why the browser refused: in the shell's words where it has them, else in the browser's own.
 pub(crate) fn said(error: &JsValue) -> Phrase {
     match idb::name_of(error).as_str() {
-        _ if is_full(error) => both(|words| words.full),
+        _ if idb::is_full(error) => both(|words| words.full),
         idb::OUTDATED => both(|words| words.outdated),
         UNGRANTED => phrase(
             "the browser ended a lock it did not grant",
@@ -174,6 +170,10 @@ impl OsServices for WebOs {
 
     fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(push::lend(&push::Secrets, lent))
+    }
+
+    fn code(&self) -> &dyn CodeStore {
+        &code::WebCode
     }
 
     fn tab_history(&self) -> Option<&dyn TabHistory> {

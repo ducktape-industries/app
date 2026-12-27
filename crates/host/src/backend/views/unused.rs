@@ -15,6 +15,37 @@ const PREPARED: &str = "prepared";
 const SECTIONS: &str = "sections";
 const MODULES: &str = "modules";
 
+/// What this device keeps of the networks' code: each network's folder with its programs' folders in it, and the whole
+/// programs beside them.
+pub struct Stored {
+    networks: BTreeMap<PathBuf, Vec<PathBuf>>,
+    programs: Vec<PathBuf>,
+}
+
+impl Stored {
+    pub async fn now() -> Self {
+        let store = blobs::store();
+        let mut networks = BTreeMap::new();
+        for root in store.folders(&kept(SECTIONS)).await {
+            let programs = store.folders(&root).await;
+            networks.insert(root, programs);
+        }
+        let programs = blobs::programs_kept().await;
+        Self { networks, programs }
+    }
+
+    fn listed_last(&self, root: &Path) -> BTreeSet<String> {
+        match super::kept::listed_in(root) {
+            Some(listed) => (listed.programs.iter())
+                .map(|program| blobs::named(&program.code))
+                .collect(),
+            None => (self.networks.get(root).into_iter().flatten())
+                .map(|folder| name_of(folder))
+                .collect(),
+        }
+    }
+}
+
 /// What each network held open lists, and the sha256 of each module and view this device hands over itself.
 pub struct InUse {
     pub open: Vec<(Arc<Components>, Vec<BlobId>)>,
@@ -69,12 +100,11 @@ fn name_of(folder: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-fn let_go(folders: &[PathBuf], used: &BTreeSet<String>) -> usize {
-    let unused = folders
-        .iter()
-        .filter(|folder| !used.contains(&name_of(folder)));
+fn let_go<'a>(folders: impl IntoIterator<Item = &'a PathBuf>, used: &BTreeSet<String>) -> usize {
+    let folders = folders.into_iter();
+    let unused = folders.filter(|folder| !used.contains(&name_of(folder)));
     unused
-        .filter(|folder| std::fs::remove_dir_all(folder).is_ok())
+        .filter(|folder| blobs::store().remove(folder))
         .count()
 }
 
@@ -84,15 +114,6 @@ fn let_go_of_grammars_a_network_gave() {
     let _ = std::fs::remove_dir_all(modules);
 }
 
-fn listed_last(root: &Path) -> BTreeSet<String> {
-    match super::kept::listed_in(root) {
-        Some(listed) => (listed.programs.iter())
-            .map(|program| blobs::named(&program.code))
-            .collect(),
-        None => folders(root).iter().map(|folder| name_of(folder)).collect(),
-    }
-}
-
 impl Components {
     pub fn prepares(&self, code: &BlobId, hash: &[u8; 32]) {
         name(&folder_in(self.root(), code), hash);
@@ -100,21 +121,18 @@ impl Components {
 
     pub fn let_go_of_unused(
         &self,
+        stored: Stored,
         listed: BTreeSet<BlobId>,
         in_use: impl FnOnce() -> InUse,
         runner: &dyn ViewRunner,
     ) {
-        let networks = folders(&kept(SECTIONS));
-        let programs: BTreeMap<_, _> = (networks.iter())
-            .map(|root| (root.as_path(), folders(root)))
-            .collect();
-        let (whole, prepared) = (blobs::programs_kept(), runner.kept());
+        let prepared = runner.kept();
         let InUse { open, app } = in_use();
         let mut used: BTreeSet<String> = listed.iter().map(blobs::named).collect();
         let here = open.iter().filter(|(open, _)| open.root() == self.root());
         used.extend(here.flat_map(|(_, codes)| codes).map(blobs::named));
         let replaced_in = |root: &Path, used: &BTreeSet<String>| {
-            (programs.get(root)).map_or(0, |programs| let_go(programs, used))
+            (stored.networks.get(root)).map_or(0, |programs| let_go(programs, used))
         };
         let mut replaced = replaced_in(self.root(), &used);
         let known = known_roots().filter(|known| known.contains(self.root()));
@@ -125,18 +143,19 @@ impl Components {
             .chain([self.root()])
             .collect();
         for closed in (roots.iter()).filter(|root| !open_now.contains(root.as_path())) {
-            let last = listed_last(closed);
+            let last = stored.listed_last(closed);
             replaced += replaced_in(closed, &last);
             used.extend(last);
         }
         for (open, codes) in &open {
             used.extend(codes.iter().map(blobs::named));
-            used.extend(listed_last(open.root()));
+            used.extend(stored.listed_last(open.root()));
         }
         roots.extend(open_now.into_iter().map(Path::to_owned));
-        let left = let_go(&networks, &roots.iter().map(|root| name_of(root)).collect());
+        let known = roots.iter().map(|root| name_of(root)).collect();
+        let left = let_go(stored.networks.keys(), &known);
         let_go_of_grammars_a_network_gave();
-        let blobs = blobs::let_go_of_programs(whole, &used);
+        let blobs = blobs::let_go_of_programs(stored.programs, &used);
         let named: BTreeSet<_> = (roots.iter())
             .flat_map(|root| folders(root))
             .flat_map(|folder| named_in(&folder))

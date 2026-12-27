@@ -3,6 +3,7 @@
 
 use ducktape_host::contract::{KeyRefusal, Secrets};
 use ducktape_host::disk::Why;
+use ducktape_web_store::idb;
 use ducktape_web_store::secrets::{self, Unread};
 use std::path::Path;
 use wasm_bindgen::JsValue;
@@ -29,7 +30,7 @@ impl Secrets for WebSecrets {
 }
 
 fn why(error: &JsValue) -> Why {
-    match super::is_full(error) {
+    match idb::is_full(error) {
         true => Why::Full,
         false => Why::Said(super::said(error)),
     }

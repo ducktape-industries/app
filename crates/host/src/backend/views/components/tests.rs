@@ -157,6 +157,29 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
 }
 
 #[tokio::test]
+async fn a_code_is_outlined_whole_where_the_index_or_the_node_does_not_say_enough() {
+    let (code, bytes, offset) = program();
+    let (node, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
+    let reader = Components::new(client, "outlined-whole-test", false);
+    assert_eq!(reader.outline(&code).await, Ok(None), "not in the index");
+    let section = reader.section(&code, VIEW_SECTION).await;
+    assert!(matches!(section, Ok(None)), "not in the index");
+    index(&reader, code, offset, 4);
+    assert_eq!(reader.outline(&code).await, Ok(None), "no lifted manifest");
+    let lifted = |name: &str| CodeSection {
+        name: name.into(),
+        offset,
+        len: 4,
+    };
+    let both = [VIEW_SECTION, MANIFEST_SECTION].map(lifted);
+    let layout = SectionLayout::Module(both.to_vec());
+    reader.take_layouts([(code, layout)]);
+    assert_eq!(reader.outline(&code).await, Ok(None), "no sizes said");
+    assert!(node.asked.lock().unwrap().is_empty());
+    assert!(node.ranges.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_failed_bulk_read_is_shared_by_every_consumer_until_the_next_bulk_attempt() {
     let (code, _, offset) = program();
     let (node, client) = Served::serving(&[], ("unused", code), false).await;

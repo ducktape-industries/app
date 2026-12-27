@@ -6,7 +6,9 @@
 use crate::wire::{Follow, Layer, Writes, route};
 use crate::{Client, Error, Result, answered};
 
-pub use crate::wire::capabilities::{FLUSHED, READ_PROTOCOL, SESSION_FOLLOWS, TX_FIND};
+pub use crate::wire::capabilities::{
+    BLOBS_RANGES_ZSTD, BLOBS_SIZES, FLUSHED, READ_PROTOCOL, SESSION_FOLLOWS, TX_FIND,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities(Vec<String>);

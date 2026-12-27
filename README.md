@@ -253,7 +253,10 @@ newest Linux archive of each channel.
 - **Roster → views.** The programs role supplies the roster and `Sections`
   metadata. By default the app trusts the selected node and requests only
   `ducktape.view` body ranges (which carry a program's notifier beside its view) in
-  one streaming request, resuming a cut at its received offset. The raw section cache is
+  one streaming request, resuming a cut at its received offset: one zstd stream from a node
+  that serves it, since views repeat one another, else plain bytes a proxy may code. What a view asks of a
+  program by `blob.manifest` and `blob.section` is read in those parts too where the section index places
+  it, so its icon is drawn without its code. The raw section cache is
   isolated by chain and node. Successful section bytes remain usable and
   shared in memory when that cache cannot keep them. Compiled views are
   keyed by actual view bytes.
@@ -282,7 +285,8 @@ newest Linux archive of each channel.
   and order from the first frame, before any of its code is read. A program's face stays
   over a reconnect, another node and an update until the code it runs now has been read,
   and goes with the program; only a program this device never read waits for its name and icon.
-  The code this device keeps, a program's sections, its whole blob and what a runner
+  The code this device keeps (`backend/blobs/store.rs`: files in the cache folder, in a browser a
+  database of its own), a program's sections, its whole blob and what a runner
   compiled out of it, stays while a network known here lists the program at that code,
   whatever its size, and goes by itself once none does (`backend/views/unused.rs`): each
   time a node's list is read anew, what that list replaced, what a network this device
@@ -512,7 +516,9 @@ earlier one, and when each can go.
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes sharing the desk, popped out into their own windows and back; Settings has windows of its own alone |
 
 The shared client exposes `blob_ranges_stream(&[(BlobId, offset, length)])` for
-`POST /v1/blobs/ranges`. It streams raw blob-body slices in request order,
+`POST /v1/blobs/ranges/zstd` where the node's `/v1/capabilities` names `blobs_ranges_zstd`
+(unpacked as it comes, `crates/noded-client/src/unpacked.rs`), and `POST /v1/blobs/ranges`
+where it does not. It streams raw blob-body slices in request order,
 including missing and empty records. Lengths come from the request rather
 than frame headers; these slices are not hash-verified full blobs. Completed
 records and received pieces remain available when a later read cuts. Callers

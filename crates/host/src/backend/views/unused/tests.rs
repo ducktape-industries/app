@@ -38,7 +38,7 @@ impl Device {
             app: Vec::new(),
         };
         let listed = listed.iter().copied().map(program).collect();
-        network.let_go_of_unused(listed, in_use, &self.runner);
+        network.let_go_of_unused(block_on(Stored::now()), listed, in_use, &self.runner);
     }
 
     fn compiled_again(&self, seed: u8) -> bool {
@@ -222,7 +222,8 @@ fn a_module_the_app_carries_stays_prepared_and_one_it_carried_before_goes() {
         open: Vec::new(),
         app: vec![hash(1)],
     };
-    here.let_go_of_unused(BTreeSet::new(), in_use, &device.runner);
+    let stored = block_on(Stored::now());
+    here.let_go_of_unused(stored, BTreeSet::new(), in_use, &device.runner);
     assert!(!device.compiled_again(1));
     assert!(device.compiled_again(2));
 }

@@ -27,6 +27,7 @@ mod listing;
 mod net;
 pub mod programs;
 mod session;
+mod unpacked;
 #[cfg(not(target_family = "wasm"))]
 pub mod ways;
 pub mod wire;
@@ -512,9 +513,38 @@ impl Client {
     }
 
     pub async fn blob_ranges_stream(&self, ranges: &[(BlobId, u64, u64)]) -> Result<BlobsStream> {
-        let answer = self.read_stream(route::BLOBS_RANGES, abi::encode(&ranges.to_vec()));
+        let body = abi::encode(&ranges.to_vec());
+        let pieces =
+            match (self.known_capabilities().await?).serves(capabilities::BLOBS_RANGES_ZSTD) {
+                true => {
+                    let answer = self.read_stream(route::BLOBS_RANGES_ZSTD, body).await?;
+                    unpacked::unpacked(answer.pieces())?
+                }
+                false => {
+                    let answer = self.read_stream(route::BLOBS_RANGES, body).await?;
+                    answer.pieces()
+                }
+            };
         let lengths = ranges.iter().map(|(_, _, length)| *length).collect();
-        BlobsStream::with_lengths(answer.await?.pieces(), Some(lengths)).await
+        BlobsStream::with_lengths(pieces, Some(lengths)).await
+    }
+
+    /// How many bytes the body of each blob is, none for one the node does not hold. A node that does not say it
+    /// (`capabilities::BLOBS_SIZES`) answers no sizes at all.
+    pub async fn blob_sizes(&self, ids: &[BlobId]) -> Result<Option<Vec<Option<u64>>>> {
+        if !(self.known_capabilities().await?).serves(capabilities::BLOBS_SIZES) {
+            return Ok(None);
+        }
+        let served: Vec<wire::Served> = self.read_post(route::BLOBS_SIZES, &ids.to_vec()).await?;
+        if served.len() != ids.len() {
+            return Err(undecoded("size answer count differs from the request"));
+        }
+        let size = |served: wire::Served| match served.held().map_err(Error::Refused)? {
+            Some(size) => abi::decode(&size).map(Some).map_err(Error::Decode),
+            None => Ok(None),
+        };
+        let sizes: Result<Vec<Option<u64>>> = served.into_iter().map(size).collect();
+        sizes.map(Some)
     }
 
     pub async fn put_part(

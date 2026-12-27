@@ -1722,8 +1722,13 @@ fn let_go_of_unused(
             .chain(networks().iter().flat_map(|network| network.given_hashes()))
             .collect(),
     };
-    drop(rt::task::blocking(move || {
-        components.let_go_of_unused(listed, in_use, &**crate::contract::runner())
+    drop(rt::task::spawn(async move {
+        let stored = crate::backend::views::Stored::now().await;
+        let letting_go = rt::task::blocking(move || {
+            let runner = &**crate::contract::runner();
+            components.let_go_of_unused(stored, listed, in_use, runner)
+        });
+        let _ = letting_go.await;
     }));
 }
 

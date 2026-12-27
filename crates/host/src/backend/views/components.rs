@@ -1,11 +1,11 @@
 //! Connection-owned program-section sources and their separately namespaced raw section cache.
 use super::{RpcClient, VIEW_SECTION};
-use crate::backend::blobs::{self, Blob, Fetch};
+use crate::backend::blobs::{self, Blob, Fetch, Incoming};
 use abi::BlobId;
 use ducktape_locale::phrase;
-use programs::{PageRequest, Query, Reply, SectionLayout};
+use programs::{CodeSection, PageRequest, Query, Reply, SectionLayout};
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
-use view_wire::manifest::{MANIFEST_SECTION, NOTIFIER_MANIFEST_SECTION};
+use view_wire::manifest::{MANIFEST_SECTION, Manifest, NOTIFIER_MANIFEST_SECTION, read_manifest};
 
 pub struct Components {
     client: RpcClient,
@@ -33,9 +33,17 @@ impl Components {
         signer: &dyn noded_client::Signer,
     ) -> Result<(), Fetch> {
         self.reads.lock().unwrap_or_else(|p| p.into_inner()).clear();
-        if self.verified {
-            return Ok(());
+        match self.verified {
+            true => Ok(()),
+            false => self.read_index(network, signer).await,
         }
+    }
+
+    async fn read_index(
+        &self,
+        network: &str,
+        signer: &dyn noded_client::Signer,
+    ) -> Result<(), Fetch> {
         let query = Query::Sections {
             page: PageRequest::every(),
         };
@@ -64,8 +72,8 @@ impl Components {
         *self.layouts.lock().unwrap_or_else(|p| p.into_inner()) = layouts.into_iter().collect();
     }
 
-    /// The section index holds `code`, read now where it does not: a connection just made has none
-    /// until its roster is read.
+    /// The section index holds `code`, read now where it does not: a connection just made has none until its roster is
+    /// read, and a view can hear of a program's new code before the roster does.
     pub async fn indexed(
         &self,
         code: &BlobId,
@@ -77,10 +85,16 @@ impl Components {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains_key(code);
-        match self.verified || held {
-            true => Ok(()),
-            false => self.refresh(network, signer).await,
+        if self.verified || held {
+            return Ok(());
         }
+        self.forget_failed_reads();
+        self.read_index(network, signer).await
+    }
+
+    fn forget_failed_reads(&self) {
+        let mut reads = self.reads.lock().unwrap_or_else(|p| p.into_inner());
+        reads.retain(|_, read| read.is_ok());
     }
 }
 
@@ -120,7 +134,142 @@ impl Component {
 
 pub type Read = Result<Option<(Blob, &'static str)>, Fetch>;
 
+/// How large a code is, and the view it carries: the one in its view section, or itself where it is a view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outline {
+    pub size: u64,
+    pub view: Option<OutlinedView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlinedView {
+    pub size: u64,
+    /// None where this host cannot read it.
+    pub manifest: Option<Manifest>,
+}
+
+impl Outline {
+    pub fn of(code: &[u8]) -> Self {
+        let itself = || super::section(code, MANIFEST_SECTION).map(|_| code);
+        let view = super::section(code, VIEW_SECTION).or_else(itself);
+        Self {
+            size: code.len() as u64,
+            view: view.map(|view| OutlinedView {
+                size: view.len() as u64,
+                manifest: read_manifest(view),
+            }),
+        }
+    }
+}
+
 impl Components {
+    /// `code`'s outline read without the code, none where only the code says it: the index does not place its sections,
+    /// its view's manifest was not lifted beside the view, or the node says no sizes.
+    pub async fn outline(&self, code: &BlobId) -> Result<Option<Outline>, Fetch> {
+        let Some(sections) = self.sections(code) else {
+            return Ok(None);
+        };
+        let named = |name| sections.iter().find(|section| section.name == name);
+        let view = named(VIEW_SECTION);
+        let manifest = match (view, named(MANIFEST_SECTION)) {
+            (Some(_), None) => return Ok(None),
+            (_, manifest) => manifest,
+        };
+        let Some(size) = self.size(code).await? else {
+            return Ok(None);
+        };
+        let Some(manifest) = manifest else {
+            return Ok(Some(Outline { size, view: None }));
+        };
+        let manifest = self.placed(*code, manifest).await?;
+        let view = OutlinedView {
+            size: view.map_or(size, |view| view.len),
+            manifest: (std::str::from_utf8(&manifest).ok()).and_then(Manifest::parse),
+        };
+        Ok(Some(Outline {
+            size,
+            view: Some(view),
+        }))
+    }
+
+    /// `code`'s section of this name read without the rest of it, or that it has none; no answer where only the code
+    /// says it, since the index does not place its sections.
+    pub async fn section(&self, code: &BlobId, name: &str) -> Result<Option<Option<Blob>>, Fetch> {
+        let Some(sections) = self.sections(code) else {
+            return Ok(None);
+        };
+        match sections.iter().find(|section| section.name == name) {
+            Some(section) => self
+                .placed(*code, section)
+                .await
+                .map(|read| Some(Some(read))),
+            None => Ok(Some(None)),
+        }
+    }
+
+    fn sections(&self, code: &BlobId) -> Option<Vec<CodeSection>> {
+        if self.verified {
+            return None;
+        }
+        let layouts = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
+        match layouts.get(code)? {
+            SectionLayout::Module(sections) => Some(sections.clone()),
+            SectionLayout::NoModule | SectionLayout::Unread(_) => None,
+        }
+    }
+
+    async fn placed(&self, code: BlobId, section: &CodeSection) -> Result<Blob, Fetch> {
+        let mut read = Err(Fetch::NotHeld);
+        let range = self.range(code, section);
+        read_ranges(&self.client, vec![range], &mut |_| {}, &mut |_, came| {
+            read = came
+        })
+        .await;
+        let (section, _) = read?.ok_or(Fetch::NotHeld)?;
+        Ok(section)
+    }
+
+    /// How many bytes `code` is, asked of the node once and kept beside its sections; none from a node that says no
+    /// sizes.
+    async fn size(&self, code: &BlobId) -> Result<Option<u64>, Fetch> {
+        let path = self.folder(code).join("size");
+        let kept = blobs::store().read(&path).await;
+        let kept = kept.and_then(|kept| <[u8; 8]>::try_from(&kept[..]).ok());
+        if let Some(kept) = kept {
+            return Ok(Some(u64::from_le_bytes(kept)));
+        }
+        let sizes = self.client.blob_sizes(&[*code]).await;
+        let Some(sizes) = sizes.map_err(blobs::fetch_error)? else {
+            return Ok(None);
+        };
+        let size = sizes[0].ok_or(Fetch::NotHeld)?;
+        let bytes = size.to_le_bytes();
+        let (so_far, landing) = blobs::store().resume(&path, bytes.len() as u64).await;
+        let rest = bytes::Bytes::copy_from_slice(&bytes[so_far as usize..]);
+        let landing = landing.write(rest).await.map_err(unread)?;
+        landing.land().await.map_err(unread)?;
+        Ok(Some(size))
+    }
+
+    fn folder(&self, code: &BlobId) -> PathBuf {
+        self.root.join(abi::hex(code.digest()))
+    }
+
+    fn range(&self, code: BlobId, section: &CodeSection) -> Range {
+        let CodeSection { name, offset, len } = section;
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        let name = match name.chars().all(plain) {
+            true => name.clone(),
+            false => abi::hex(name.as_bytes()),
+        };
+        Range {
+            code,
+            offset: *offset,
+            len: *len,
+            path: self.folder(&code).join(format!("{name}-{offset}-{len}")),
+        }
+    }
+
     pub fn lifted(&self, code: &BlobId) -> Option<Lifted> {
         let layouts = self
             .layouts
@@ -219,17 +368,7 @@ impl Components {
             match layout {
                 Some(SectionLayout::Module(sections)) => {
                     match sections.into_iter().find(|s| s.name == kind.name()) {
-                        Some(section) => ranges.push(Range {
-                            code,
-                            offset: section.offset,
-                            len: section.len,
-                            path: self.root.join(abi::hex(code.digest())).join(format!(
-                                "{}-{}-{}",
-                                kind.name(),
-                                section.offset,
-                                section.len
-                            )),
-                        }),
+                        Some(section) => ranges.push(self.range(code, &section)),
                         None => done((code, bare), Ok(None)),
                     }
                 }
@@ -276,35 +415,13 @@ struct Range {
     path: PathBuf,
 }
 
-impl Range {
-    fn partial(&self) -> PathBuf {
-        let mut path = self.path.as_os_str().to_os_string();
-        path.push(".partial");
-        path.into()
-    }
-}
-
 fn unread(error: std::io::Error) -> Fetch {
-    Fetch::Unreadable(format!("the component bytes could not be kept: {error}"))
+    Fetch::Unreadable(format!("the component bytes were lost: {error}"))
 }
 
-async fn cached(range: &Range) -> Result<Option<Blob>, Fetch> {
-    let (path, len) = (range.path.clone(), range.len);
-    blobs::blocking(move || {
-        let metadata = match std::fs::metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(unread(error)),
-        };
-        if metadata.len() != len {
-            return Ok(None);
-        }
-        if len == 0 {
-            return Ok(Some(Vec::new().into()));
-        }
-        Blob::mapped(&path).map(Some).map_err(unread)
-    })
-    .await
+async fn cached(range: &Range) -> Option<Blob> {
+    let blob = blobs::store().read(&range.path).await?;
+    (blob.len() as u64 == range.len).then_some(blob)
 }
 
 async fn read_ranges(
@@ -322,16 +439,16 @@ async fn read_ranges(
             told = Some(tell);
             Box::pin(async move {
                 heard.await.unwrap_or_else(|_| {
-                    Ok(Err(Fetch::Unreachable(phrase(
+                    Err(Fetch::Unreachable(phrase(
                         "the component stream stopped",
                         "구성 요소를 받던 연결이 멈췄습니다",
-                    ))))
+                    )))
                 })
             }) as blobs::Pending
         });
-        if let Ok(Some(blob)) = cached(&range).await {
+        if let Some(blob) = cached(&range).await {
             if let Some(tell) = told.take() {
-                let _ = tell.send(Ok(Ok(blobs::Ready::Bytes(blob.clone()))));
+                let _ = tell.send(Ok(blob.clone()));
             }
             each(range.code, Ok(Some((blob, "disk"))));
             continue;
@@ -346,80 +463,47 @@ async fn read_ranges(
     for (range, tell, fetch) in streamed {
         if range.offset.checked_add(range.len).is_none() {
             let error = Fetch::Unreadable("the section range overflows its body offset".into());
-            let _ = tell.send(Ok(Err(error.clone())));
+            let _ = tell.send(Err(error.clone()));
             each(range.code, Err(error));
             continue;
         }
-        let (partial, len) = (range.partial(), range.len);
-        let prefix = blobs::blocking(move || {
-            let readable = std::fs::metadata(&partial)
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= len);
-            let bytes = if readable {
-                std::fs::read(partial).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            Ok(if bytes.len() as u64 <= len {
-                bytes
-            } else {
-                Vec::new()
-            })
-        })
-        .await
-        .unwrap_or_default();
-        planned.push((range, prefix, tell, fetch));
+        let (so_far, landing) = blobs::store().resume(&range.path, range.len).await;
+        planned.push((range, so_far, landing, tell, fetch));
     }
     if !planned.is_empty() {
         let requests = planned
             .iter()
-            .map(|(r, prefix, ..)| {
-                (
-                    r.code,
-                    r.offset + prefix.len() as u64,
-                    r.len - prefix.len() as u64,
-                )
-            })
+            .map(|(range, so_far, ..)| (range.code, range.offset + so_far, range.len - so_far))
             .collect::<Vec<_>>();
         let mut answer = client
             .blob_ranges_stream(&requests)
             .await
             .map_err(blobs::fetch_error);
-        for (range, prefix, tell, _fetch) in planned {
+        for (range, so_far, landing, tell, _fetch) in planned {
             let read = match &mut answer {
-                Ok(stream) => arrived(stream, &range, prefix).await,
+                Ok(stream) => arrived(stream, &range, so_far, landing).await,
                 Err(error) => Err(error.clone()),
             };
             match &read {
                 Err(error) if *error != Fetch::NotHeld => answer = Err(error.clone()),
                 _ => {}
             }
-            let outcome = read
-                .as_ref()
-                .map(|blob| blobs::Ready::Bytes(blob.clone()))
-                .map_err(Clone::clone);
-            let _ = tell.send(Ok(outcome));
+            let _ = tell.send(read.clone());
             each(range.code, read.map(|blob| Some((blob, "node"))));
         }
     }
     for (range, fetch) in sharing {
-        let read = match fetch.await {
-            Ok(Ok(blobs::Ready::Bytes(blob))) => Ok(Some((blob, "node"))),
-            Ok(Err(error)) => Err(error),
-            Err(error) => Err(Fetch::Unreadable(error.to_string())),
-            Ok(Ok(blobs::Ready::Kept)) => Err(Fetch::Unreadable(
-                "the component stream supplied no bytes".into(),
-            )),
-        };
-        each(range.code, read);
+        let read = fetch.await;
+        each(range.code, read.map(|blob| Some((blob, "node"))));
     }
 }
 
 async fn arrived(
     stream: &mut noded_client::BlobsStream,
     range: &Range,
-    prefix: Vec<u8>,
+    so_far: u64,
+    mut landing: Box<dyn Incoming>,
 ) -> Result<Blob, Fetch> {
-    use std::io::Write as _;
     match stream.next_blob().await.map_err(blobs::fetch_error)? {
         Some(true) => {}
         Some(false) => return Err(Fetch::NotHeld),
@@ -429,56 +513,17 @@ async fn arrived(
             ));
         }
     }
-    let offset = prefix.len() as u64;
-    let partial = range.partial();
-    let path = partial.clone();
-    let mut file = blobs::blocking(move || {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(unread)?;
-        }
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(offset == 0)
-            .append(offset != 0)
-            .open(path)
-            .map_err(unread)?;
-        if file.metadata().map_err(unread)?.len() != offset {
-            return Err(Fetch::Unreadable(
-                "the partial component changed before resumption".into(),
-            ));
-        }
-        Ok(std::sync::Arc::new(file))
-    })
-    .await
-    .ok();
-    let mut whole = prefix;
+    let mut received = so_far;
     while let Some(piece) = stream.piece().await.map_err(blobs::fetch_error)? {
-        whole.extend_from_slice(&piece);
-        if let Some(writer) = file.clone() {
-            let written =
-                blobs::blocking(move || (&*writer).write_all(&piece).map_err(unread)).await;
-            if written.is_err() {
-                file = None;
-            }
-        }
+        received += piece.len() as u64;
+        landing = landing.write(piece).await.map_err(unread)?;
     }
-    if whole.len() as u64 != range.len {
+    if received != range.len {
         return Err(Fetch::Unreadable(
             "the component length differs from its section index".into(),
         ));
     }
-    let kept = match file {
-        Some(file) => {
-            drop(file);
-            match blobs::rename_landing(&partial, &range.path).await {
-                Ok(()) => cached(range).await.ok().flatten(),
-                Err(_) => None,
-            }
-        }
-        None => None,
-    };
-    Ok(kept.unwrap_or_else(|| whole.into()))
+    landing.land().await.map_err(unread)
 }
 
 #[cfg(test)]
