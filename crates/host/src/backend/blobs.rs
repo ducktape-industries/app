@@ -1,7 +1,7 @@
-//! The host's one reader of blobs, by blob id: a blob read once from the node is kept on this device under its id
-//! (`blobs/store.rs`) and read there after. A blob's bytes never change, so none is read from the node twice. A
-//! program's code goes once no network known here lists it (`views/unused.rs`), unless a read has it in hand; no other
-//! blob does.
+//! The host's one reader of blobs, by blob id: a blob read once from the node, or put to a network from here
+//! ([`keep_put`]), is kept on this device under its id (`blobs/store.rs`) and read there after. A blob's bytes never
+//! change, so none is read from the node twice, and one put from here not at all. A program's code goes once no network
+//! known here lists it (`views/unused.rs`), unless a read has it in hand; no other blob does.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -164,7 +164,7 @@ async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result
     Ok(coming.landed().await)
 }
 
-/// A blob on its way from the node to the store, hashed as it goes.
+/// A blob on its way to the store, from the node or from where this device put it, hashed as it goes.
 struct Coming {
     code: BlobId,
     hasher: blob::Hasher,
@@ -187,6 +187,10 @@ impl Coming {
             lost => lost,
         };
         self
+    }
+
+    fn is_kept(&self) -> bool {
+        (self.landing.as_ref()).is_ok_and(|landing| landing.is_kept())
     }
 
     async fn landed(self) -> Outcome {
@@ -357,6 +361,24 @@ async fn cached_at<F: Future<Output = Outcome> + rt::MaybeSend + 'static>(
     }
     asking();
     fetch.await.map(|body| (body, "node"))
+}
+
+/// Keeps a blob this device put, once the network holds it: `framed` is its bytes, read again from where they are. Bytes
+/// that are not `code`'s any more are not kept, and a store that does not keep the blob has no more of it read.
+pub(crate) async fn keep_put(
+    code: &BlobId,
+    framed: impl futures::Stream<Item = Result<Vec<u8>, Fetch>>,
+) -> Result<(), Fetch> {
+    use futures::StreamExt as _;
+    let mut framed = std::pin::pin!(framed);
+    let mut coming = Coming::begun(code).await;
+    while let Some(piece) = framed.next().await {
+        coming = coming.took(piece?.into()).await;
+        if !coming.is_kept() {
+            return Ok(());
+        }
+    }
+    coming.landed().await.map(drop)
 }
 
 pub(crate) async fn is_kept(code: &BlobId) -> bool {
@@ -582,6 +604,27 @@ pub(in crate::backend) mod tests {
             assert!(bytes.code().file.is_none());
         }
         assert_eq!(node.requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_put_blob_that_changed_or_finds_no_room_is_not_kept() {
+        let (code, whole) = framed("a photograph\n");
+        let keep = async |bytes: &[u8]| {
+            let mut read = 0;
+            let pieces = bytes.chunks(4).map(|piece| {
+                read += 1;
+                Ok(piece.to_vec())
+            });
+            let kept = keep_put(&code, futures::stream::iter(pieces)).await;
+            (kept, read)
+        };
+        let (_, changed) = framed("another photograph\n");
+        assert_eq!(keep(&changed).await.0, Err(Fetch::Corrupt));
+        assert_eq!(already_kept(&code).await.err(), Some(Fetch::NotHeld));
+
+        std::fs::remove_dir_all(kept_folder()).unwrap();
+        std::fs::write(kept_folder(), b"no folder").unwrap();
+        assert_eq!(keep(&whole).await, (Ok(()), 1));
     }
 
     #[tokio::test]

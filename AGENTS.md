@@ -26,7 +26,9 @@ blob is successfully held. no local."
 
 - Nothing in the host or a view draws a file from a local path or local bytes:
   no chip, post, preview or thumbnail. A picked, pasted or dropped file's
-  bytes are read only to put its blobs.
+  bytes are read only to put its blobs. Once the network holds those, the blob
+  store keeps them by their ids, as it keeps any blob it reads
+  (`crates/host/src/backend/blobs.rs`).
 - An uploaded file shows only once the network holds it, and is drawn from
   there: by the files address its post records, the same read for the
   sender's own post as for anyone else's. Until then its chip shows progress

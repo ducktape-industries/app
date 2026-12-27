@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::spawn_local;
 
-const PROGRAM: &[u8] = b"program";
+/// What the frame of a program's code begins with.
+const PROGRAM_FRAME: &[u8] = b"program ";
 
 pub struct WebCode;
 
@@ -85,14 +86,18 @@ impl Incoming for Coming {
         Box::pin(ready(Ok(self as Box<dyn Incoming>)))
     }
 
-    fn land(self: Box<Self>) -> rt::Fut<'static, Result<Blob>> {
-        let Coming { name, what, bytes } = *self;
-        let blob = Blob::from(bytes);
-        let is_code = match what {
+    fn is_kept(&self) -> bool {
+        match self.what {
             What::Section => true,
-            What::Blob => blob.kind() == PROGRAM,
-        };
-        if is_code {
+            What::Blob => self.bytes.starts_with(PROGRAM_FRAME),
+        }
+    }
+
+    fn land(self: Box<Self>) -> rt::Fut<'static, Result<Blob>> {
+        let is_kept = self.is_kept();
+        let Coming { name, bytes, .. } = *self;
+        let blob = Blob::from(bytes);
+        if is_kept {
             let row = Uint8Array::from(&*blob);
             spawn_local(async move {
                 said("kept", idb::put_once(idb::CODE, &name, Some(&row)).await);

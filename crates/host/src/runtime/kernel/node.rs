@@ -1692,8 +1692,10 @@ pub(in crate::runtime) fn spawn_event(
 /// of the blobs' bodies the upload has taken so far, each time it takes
 /// one, the last once the upload is done. The answer, `Held` with each
 /// blob's sha256 digest in order, waits for the network to hold the
-/// bundle. Its network's outbox hears the digests first, to end the
-/// bundle's custody of each once a write naming it applies ([`outbox`]).
+/// bundle. By then each is in this device's store, where that keeps such a
+/// blob, so a view reads what it put with no word to the node. Its network's
+/// outbox hears the digests first, to end the bundle's custody of each once a
+/// write naming it applies ([`outbox`]).
 pub(super) async fn put(
     node: Node,
     blobs: Vec<Blob>,
@@ -1760,10 +1762,28 @@ pub(super) async fn put(
     .await?;
     drop(blocks);
     bundle_held(&mut bundles, bundle).await?;
+    keep(&blobs, &ids).await;
     if let Some(network) = node.on.get() {
         network.outbox.uploaded(ids.clone());
     }
     Ok(wire::encode(&methods::Putting::Held(ids)))
+}
+
+async fn keep(blobs: &[Blob], ids: &[[u8; 32]]) {
+    use futures::StreamExt as _;
+    for (blob, digest) in blobs.iter().zip(ids) {
+        let framed = blob.framed_from(0);
+        let framed = framed.map(|part| part.map_err(|refusal| Fetch::Unreadable(refusal.message)));
+        let kept = backend::blobs::keep_put(&abi::BlobId::Sha256(*digest), framed).await;
+        if let Err(error) = kept {
+            tracing::warn!(
+                target: "ducktape::app",
+                reason = "blob_unkept",
+                %error,
+                "a blob put from here was not kept; it is read back from the node"
+            );
+        }
+    }
 }
 
 type SentBytes = std::sync::Arc<dyn Fn(u64) + Send + Sync>;

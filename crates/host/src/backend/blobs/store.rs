@@ -30,6 +30,8 @@ pub trait CodeStore: Send + Sync {
 /// Bytes on their way into the store, handed over in the order they come. It fails only where bytes it took are lost.
 pub trait Incoming: rt::MaybeSend {
     fn write(self: Box<Self>, piece: Bytes) -> rt::Fut<'static, Result<Box<dyn Incoming>>>;
+    /// Whether the store keeps what came so far, rather than only holds it in memory for whoever reads it.
+    fn is_kept(&self) -> bool;
     fn land(self: Box<Self>) -> rt::Fut<'static, Result<Blob>>;
 }
 
@@ -115,6 +117,10 @@ impl Incoming for FileLanding {
             let landing = written.await.map_err(Error::other)??;
             Ok(Box::new(landing) as Box<dyn Incoming>)
         })
+    }
+
+    fn is_kept(&self) -> bool {
+        !matches!(self.coming, Coming::Held(_))
     }
 
     fn land(self: Box<Self>) -> rt::Fut<'static, Result<Blob>> {
@@ -247,7 +253,7 @@ fn not_kept(error: &Error) {
         target: "ducktape::app",
         reason = "blob_unkept",
         %error,
-        "the store could not keep what a node gave; it is held in memory"
+        "the store could not keep a blob; what a node gave of it is held in memory"
     );
 }
 

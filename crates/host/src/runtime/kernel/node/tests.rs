@@ -1393,6 +1393,40 @@ async fn a_put_the_program_rejects_answers_its_refusal() {
     );
 }
 
+#[tokio::test]
+async fn a_blob_put_from_here_is_read_with_no_node_once_the_network_holds_it() {
+    use crate::backend::blobs::already_kept;
+    use commonware_cryptography::Signer as _;
+    let body = b"a photograph taken here";
+    let framed = blob::frame("chunk", body).unwrap();
+    let id = blob::contract::Entry::of(&framed).unwrap().id;
+    let unkept = async || matches!(already_kept(&id).await, Err(Fetch::NotHeld));
+    crate::backend::test_seat("test-network")
+        .seat_key(std::sync::Arc::new(
+            commonware_cryptography::ed25519::PrivateKey::from_seed(49),
+        ))
+        .await;
+
+    let rejected = abi::Refusal::new(abi::reason::UNAUTHORIZED, "no account puts here");
+    let refusing = put_node(Some(abi::Outcome::Rejected(rejected)));
+    let blobs = put_of(&view(), vec![bytes("chunk", body)]);
+    put(refusing.node.clone(), blobs, |_| {}).await.unwrap_err();
+    assert!(unkept().await, "a put the network refused leaves nothing");
+
+    let fake = put_node(bundle_five());
+    let blobs = put_of(&view(), vec![bytes("chunk", body)]);
+    let mut answer = std::pin::pin!(put(fake.node.clone(), blobs, |_| {}));
+    tokio::select! {
+        biased;
+        answered = &mut answer => panic!("answered before the bundle was held: {answered:?}"),
+        () = fake.receipted.notified() => {}
+    }
+    assert!(unkept().await, "the network does not hold it yet");
+    fake.hold.notify_one();
+    answer.await.unwrap();
+    assert_eq!(&already_kept(&id).await.unwrap()[..], body);
+}
+
 /// No block carries the put by its frame's `until`: refused `anchor`,
 /// saying so, not waited on forever.
 #[tokio::test]
