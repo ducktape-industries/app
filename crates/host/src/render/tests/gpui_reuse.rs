@@ -18,7 +18,7 @@ use std::time::Duration;
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A view that draws what it is told to and counts how often.
-struct Piece {
+pub(super) struct Piece {
     renders: usize,
     draw: Draw,
 }
@@ -30,7 +30,7 @@ impl Render for Piece {
     }
 }
 
-fn piece<E: IntoElement>(
+pub(super) fn piece<E: IntoElement>(
     cx: &mut TestAppContext,
     draw: impl Fn(&mut Window, &mut App) -> E + 'static,
 ) -> Entity<Piece> {
@@ -38,7 +38,7 @@ fn piece<E: IntoElement>(
     cx.update(|cx| cx.new(|_| Piece { renders: 0, draw }))
 }
 
-fn open(root: &Entity<Piece>, cx: &mut TestAppContext) -> VisualTestContext {
+pub(super) fn open(root: &Entity<Piece>, cx: &mut TestAppContext) -> VisualTestContext {
     let root = root.clone();
     let window = cx.open_window(size(px(400.), px(400.)), move |_, _| Piece {
         renders: 0,
@@ -77,15 +77,15 @@ fn tops_and_opacities_painted_in(color: Hsla, native: &mut VisualTestContext) ->
     })
 }
 
-fn sized(width: f32, height: f32) -> gpui_kit::StyleRefinement {
+pub(super) fn sized(width: f32, height: f32) -> gpui_kit::StyleRefinement {
     div().w(px(width)).h(px(height)).style().clone()
 }
 
-fn boxed(width: f32, height: f32) -> gpui_kit::Div {
+pub(super) fn boxed(width: f32, height: f32) -> gpui_kit::Div {
     div().w(px(width)).h(px(height)).flex_shrink_0()
 }
 
-fn column() -> gpui_kit::Div {
+pub(super) fn column() -> gpui_kit::Div {
     div().flex().flex_col()
 }
 
@@ -512,7 +512,7 @@ fn in_boxes(
     })
 }
 
-fn change_at_once(pieces: &[&Entity<Piece>], native: &mut VisualTestContext) {
+pub(super) fn change_at_once(pieces: &[&Entity<Piece>], native: &mut VisualTestContext) {
     native.update(|_, cx| {
         for piece in pieces {
             piece.update(cx, |_, cx| cx.notify());

@@ -929,6 +929,13 @@ Published sources and the Apache-2.0 license retained.
   could not see an app end with its last window; `TestAppContext::quit_asked` says it was.
   Files: `src/platform/test/platform.rs`, `src/app/test_context.rs`.
   Tests: `src/shell/entities/windows_tests.rs`: `the_app_outlives_its_last_window_until_quit`.
+- **The test window takes an accessibility tree as an OS does.** Every adapter keeps what it is told in
+  `accesskit_consumer`, which stops the app at an update that is no tree: a node under two parents, one
+  told of and not held. The published test window only kept the update, so a drawing that told such a tree
+  passed its test and closed the app of whoever had a reader on. `TestWindow` hands each update to that
+  same crate, so a test that turned the tree on (`Window::simulate_a11y`) fails where the app would stop.
+  Files: `Cargo.toml`, `src/platform/test/window.rs`.
+  Tests: `crates/host/src/render/tests/told_walk.rs`: `what_is_told_of_parts_drawn_alone_is_a_tree`.
 - **An element says more of itself than one caller knows.** The published `a11y_synthetic_children` keeps
   the last closure it was given, so a text field that says it is required lost its text runs, or the other
   way round. Every closure runs, in the order given.

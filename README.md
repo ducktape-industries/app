@@ -628,14 +628,19 @@ compute run on the Mac release slot (`mac-release`, a reserved slot forge alone
 calls, confined by Seatbelt; the development channel's Mac builds want
 `mac-development` instead, so no stable waits behind one;
 `ops/release-macos.sh`, keyless, which also keeps the app
-binary's dSYM as the check's `ducktape-app.dSYM.tar.gz`: put it beside the app
-and `sample`, `heap` and `malloc_history` name the frames), then the signer's
+binary's dSYM, its symbols), then the signer's
 `developer-id`, `release-manifest` and `r2-mirror` tools (`ops/signer/`, its
 README) sign the Mac app, sign the channel file, publish the release record as
 the forge tag `release/<channel>/<sequence>`, with a stable's archives under
 `/shared/releases/app/stable/` in files, each in the place of the last one (R2 keeps
 every release of both channels), and only then mirror to R2. Nothing
 is signed there until the signer serves the `sign:dev.ducktape.app` label.
+A Mac crash report names no function of the app, only offsets, and the build they are in by its UUID
+(`ducktape-app` under `Binary Images`). `r2-mirror` keeps the symbols of every Mac release at
+`app/symbols/<UUID>.dSYM.tar.gz` under `publisher.env`'s `DOWNLOADS`, since a run's own outputs go with the next release, which is
+when people still send reports of the one before it. Unpacked, they name an offset with
+`llvm-symbolizer --obj=ducktape-app.dSYM/Contents/Resources/DWARF/<file> $((0x100000000 + <offset>))`, or on a Mac with `atos`;
+put beside the app, `sample`, `heap` and `malloc_history` name the frames by themselves.
 Every release build (`ops/release-linux.sh`, `ops/release-macos.sh` and the
 TestFlight `ops/testflight-archive.sh`) sources `ops/neutral-paths.sh`, so the
 compilers write the cargo home, the checkout, the target dir and `$HOME` as

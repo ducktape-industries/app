@@ -16,6 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DUCKTAPE_PLATFORMS = ["linux-x86_64", "linux-aarch64", "macos-aarch64"]
 IDENTITY = "0A1B2C3D4E5F60718293A4B5C6D7E8F901234567"
+MAC_BUILD = "85fc0ef8-483a-31e9-a229-e654e80147c7"
 COMMIT = "c0ffee" * 6 + "c0ff"
 NOTARY_KEY = "-----BEGIN PRIVATE KEY-----\nnotary-secret\n-----END PRIVATE KEY-----\n"
 SECRETS = {
@@ -285,6 +286,9 @@ class Rig:
         signed.mkdir(parents=True)
         (signed / "ducktape-app-aarch64-apple-darwin.app.tar.gz").write_bytes(b"macos archive")
         (signed / "ducktape-app-aarch64-apple-darwin.dmg").write_bytes(b"macos disk image")
+        built = self.inputs / "macos"
+        built.mkdir(parents=True)
+        (built / f"{MAC_BUILD}.dSYM.tar.gz").write_bytes(b"macos symbols")
 
     def ducktape_release(self, time=1792500000):
         programs = self.inputs / "programs"
@@ -356,6 +360,12 @@ class ReleaseWorkflows(unittest.TestCase):
                 elsewhere = [url for url in asked if not url.startswith("https://downloads.test/")]
                 self.assertEqual(elsewhere, [], f"{workflow}'s {job['id']}: a release serves every network, so only the mirror it publishes to is asked")
                 self.assertLessEqual(set(job.get("needs", [])), ids, f"{workflow}'s {job['id']} needs a job that is not there")
+
+    def test_a_mirrored_release_is_handed_its_mac_builds_symbols(self):
+        mirrors = {workflow: job for workflow, parsed in self.workflows.items() for job in parsed["jobs"] if job["steps"] == ["r2-mirror"]}
+        self.assertEqual(sorted(mirrors), ["release-development.toml", "release-stable.toml"])
+        for workflow, job in mirrors.items():
+            self.assertIn("macos", job["needs"], f"{workflow}: the build's own outputs go with the next release")
 
     def test_the_phone_waits_on_no_build_of_the_desktops(self):
         phone, desktop = self.workflows["release-phone.toml"], self.workflows["release-stable.toml"]
@@ -495,7 +505,10 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="development")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
-        self.assertEqual(len(uploads), 5, "the release and the page")
+        self.assertEqual(len(uploads), 6, "the symbols, the release and the page")
+        symbols, *uploads = uploads
+        self.assertEqual(symbols["argv"][3], f"s3://ducktape-bucket/app/symbols/{MAC_BUILD}.dSYM.tar.gz", "found by the UUID a crash report gives")
+        self.assertEqual(Path(symbols["argv"][2]).read_bytes(), b"macos symbols")
         release = [uploads[0], uploads[1], uploads[2], uploads[4]]
         names = [Path(entry["argv"][2]).name for entry in release]
         self.assertEqual(names, order, "the names and order publish-release printed, the channel file last of all")
@@ -542,15 +555,15 @@ class Mirror(unittest.TestCase):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.rig.entries("aws")), 5)
+        self.assertEqual(len(self.rig.entries("aws")), 6)
 
     def test_stable_lists_both_channels_by_their_signed_urls(self):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
-        self.assertEqual(uploads[4]["argv"][3], "s3://ducktape-bucket/app/stable.json", "the channel file last of all")
-        text = Path(uploads[3]["argv"][2]).read_text()
+        self.assertEqual(uploads[-1]["argv"][3], "s3://ducktape-bucket/app/stable.json", "the channel file last of all")
+        text = Path(uploads[-2]["argv"][2]).read_text()
         manifest = json.loads(json.loads((self.rig.inputs / "publish" / "stable.json").read_text())["manifest"])
         for platform in ("macos-aarch64", "linux-x86_64"):
             self.assertIn(f'href="{manifest["artifacts"][platform]["url"]}"', text)
@@ -563,7 +576,7 @@ class Mirror(unittest.TestCase):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NO_ARCHIVES="1")
         self.assertEqual(ran.returncode, 0, said(ran))
-        text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
+        text = Path(self.rig.entries("aws")[-2]["argv"][2]).read_text()
         self.assertIn('id="app-stable"', text)
         self.assertNotIn('id="app-development"', text, "no button that would answer 404")
 
@@ -573,7 +586,7 @@ class Mirror(unittest.TestCase):
         node = {"commit": "dde292a4" * 5, "time": 1792400000, "binaries": {"linux-x86_64": {"url": url, "sha256": "cd" * 32, "size": 9}}}
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NODE_RELEASE=json.dumps(node))
         self.assertEqual(ran.returncode, 0, said(ran))
-        text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
+        text = Path(self.rig.entries("aws")[-2]["argv"][2]).read_text()
         self.assertIn('<section id="node-release"><h3>Release <span class="version">dde292a</span>', text)
         self.assertIn("19 Oct 2026, 08:53 UTC", text, "release.json's time, as a reader reads it")
         self.assertIn(f'href="{url}"', text)
@@ -584,9 +597,17 @@ class Mirror(unittest.TestCase):
         node = {"commit": "dde292a4" * 5, "time": 1792400000}
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NODE_RELEASE=json.dumps(node))
         self.assertEqual(ran.returncode, 0, said(ran))
-        text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
+        text = Path(self.rig.entries("aws")[-2]["argv"][2]).read_text()
         for platform in DUCKTAPE_PLATFORMS:
             self.assertIn(f'href="https://downloads.test/ducktape/ducktape-{platform}"', text)
+
+    def test_a_release_whose_build_kept_no_symbols_mirrors_nothing(self):
+        self.rig.published("stable")
+        (self.rig.inputs / "macos" / f"{MAC_BUILD}.dSYM.tar.gz").unlink()
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("kept no symbols", ran.stderr)
+        self.assertEqual(self.rig.entries(), [], "refused before any key is read")
 
     def test_a_failed_upload_leaves_the_channel_file_unsent_so_a_rerun_mirrors_it_all(self):
         self.rig.published("stable")

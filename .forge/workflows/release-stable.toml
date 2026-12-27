@@ -54,7 +54,7 @@ CHANNEL = "stable"
 id = "mirror"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["linux", "macos-sign", "publish", "notes"]
+needs = ["linux", "macos", "macos-sign", "publish", "notes"]
 steps = ["r2-mirror"]
 
 [jobs.env]

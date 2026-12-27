@@ -5663,6 +5663,7 @@ name = "gpui"
 version = "0.3.0"
 dependencies = [
  "accesskit 0.24.1",
+ "accesskit_consumer 0.38.0",
  "anyhow",
  "async-channel",
  "async-task",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the archives and installers, then the download page (download-page.py) and last the channel file installed apps read.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the Mac build's symbols, which a run keeps only until the next release, the archives and installers, then the download page (download-page.py) and last the channel file installed apps read.
 # It mirrors only over an older sequence, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -10,6 +10,7 @@ source "$(dirname "$0")/r2.sh"
 mirror=$DOWNLOADS/app
 channel_file=$inputs/publish/$channel.json
 [[ -f "$channel_file" ]] || { echo "r2-mirror: the publish job wrote no $channel.json: not mirrored" >&2; exit 1; }
+symbols=$(compgen -G "$inputs/macos/*.dSYM.tar.gz") || { echo "r2-mirror: the macos job kept no symbols: not mirrored" >&2; exit 1; }
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
 sequence=$(python3 - "$channel_file" "$(dirname "$channel_file")/upload-order" "$staged" \
@@ -60,9 +61,11 @@ if [[ "$mirrored" -ge "$sequence" ]]; then
 fi
 python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel.json=$staged/$channel.json"
 r2_open
+immutable="public, max-age=31536000, immutable"
+r2 s3 cp "$symbols" "s3://$bucket/app/symbols/$(basename "$symbols")" --cache-control "$immutable"
 while read -r name; do
   case "$name" in
-    *.gz|*.dmg) cache="public, max-age=31536000, immutable" ;;
+    *.gz|*.dmg) cache=$immutable ;;
     *) cache="public, max-age=60" ;;
   esac
   r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"

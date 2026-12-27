@@ -21,6 +21,7 @@ use std::{
 pub(crate) struct TestWindowState {
     a11y_callbacks: Option<crate::A11yCallbacks>,
     a11y_tree: Option<accesskit::TreeUpdate>,
+    a11y_adapter: Option<accesskit_consumer::Tree>,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
@@ -104,6 +105,21 @@ fn merged_a11y_tree(
     }
 }
 
+/// The OS, which hears nothing of what the adapter of a test makes out.
+struct Unheard;
+
+impl accesskit_consumer::TreeChangeHandler for Unheard {
+    fn node_added(&mut self, _: &accesskit_consumer::Node) {}
+    fn node_updated(&mut self, _: &accesskit_consumer::Node, _: &accesskit_consumer::Node) {}
+    fn focus_moved(
+        &mut self,
+        _: Option<&accesskit_consumer::Node>,
+        _: Option<&accesskit_consumer::Node>,
+    ) {
+    }
+    fn node_removed(&mut self, _: &accesskit_consumer::Node) {}
+}
+
 #[derive(Clone)]
 pub struct TestWindow(pub(crate) Rc<Mutex<TestWindowState>>);
 
@@ -157,6 +173,7 @@ impl TestWindow {
         Self(Rc::new(Mutex::new(TestWindowState {
             a11y_callbacks: None,
             a11y_tree: None,
+            a11y_adapter: None,
             bounds: params.bounds,
             display,
             platform,
@@ -469,6 +486,14 @@ impl PlatformWindow for TestWindow {
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
         let mut state = self.0.lock();
+        match &mut state.a11y_adapter {
+            Some(adapter) => adapter.update_and_process_changes(tree_update.clone(), &mut Unheard),
+            None if tree_update.tree.is_some() => {
+                let tree = accesskit_consumer::Tree::new(tree_update.clone(), true);
+                state.a11y_adapter = Some(tree);
+            }
+            None => {}
+        }
         let held = state.a11y_tree.take();
         state.a11y_tree = Some(merged_a11y_tree(held, tree_update));
     }

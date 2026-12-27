@@ -45,6 +45,7 @@ ignored = [
 bench = ["bench-support"]
 bench-support = [
     "profiler",
+    "dep:accesskit_consumer",
     "dep:criterion",
     "dep:bench_metrics",
 ]
@@ -71,6 +72,7 @@ screen-capture = [
 ]
 stacker = ["dep:stacksafe"]
 test-support = [
+    "dep:accesskit_consumer",
     "bench_metrics?/test-support",
     "http_client/test-support",
     "wayland",
@@ -283,6 +285,10 @@ path = "tests/eq_hash.rs"
 [dependencies.accesskit]
 version = "0.24.0"
 features = ["enumn"]
+
+[dependencies.accesskit_consumer]
+version = "0.38.0"
+optional = true
 
 [dependencies.anyhow]
 version = "1.0.86"
@@ -563,6 +569,9 @@ version = "1.2.0"
 [dependencies.web-time]
 version = "1.1.0"
 optional = true
+
+[dev-dependencies.accesskit_consumer]
+version = "0.38.0"
 
 [dev-dependencies.backtrace]
 version = "0.3"

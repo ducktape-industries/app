@@ -387,6 +387,7 @@ mod stays;
 mod stood;
 mod title_row;
 mod told_by_focus;
+mod told_walk;
 mod tooltip_containment;
 mod touch_editing;
 mod typed;
