@@ -27,7 +27,7 @@
 1 crates/host/src/session/node.rs Connection: whether the node was silent for a minute before it was heard again, which has the views start over (orthory, #engineering 20948).
 1 crates/host/src/session/toast.rs Screen: a notice of something done comes down after its time; what failed has none.
 2 crates/noded-client/src/lib.rs Connection: a node that did not answer is asked again after its own block time; and how long the live session's websocket may stay silent while it opens.
-3 crates/noded-client/src/net/native.rs Connection: how long a request may take to connect and may stay silent.
+5 crates/noded-client/src/net/native.rs Connection: how long a request may take to connect and may stay silent; that a connection at rest is kept however long; and how long one that is pinged may stay silent, a live connection's own bound.
 2 crates/noded-client/src/net/web.rs Connection: how long a request may take to connect and may stay silent.
 5 crates/rt/src/time.rs The clocks themselves, native and in a browser; each use stands under its own file.
 2 crates/voice-call/src/native.rs Connection: WebRTC's own timers, and the consent it takes a silent peer to have withdrawn after (RFC 7675).

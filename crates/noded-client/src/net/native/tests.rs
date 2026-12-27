@@ -6,14 +6,13 @@ use futures::SinkExt as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 mod coded;
+mod kept;
 
 const IDLE: Duration = Duration::from_secs(2);
 
 fn reading_within(base: &str, connect: Duration, idle: Duration) -> crate::Client {
-    crate::Client {
-        reads: Net::new(Some((connect, idle))),
-        ..crate::Client::new(base)
-    }
+    let nets = |_| Net::new(Some((connect, idle)));
+    crate::Client::on(base.to_owned(), crate::session::Session::over(nets))
 }
 
 async fn listening() -> (tokio::net::TcpListener, String) {

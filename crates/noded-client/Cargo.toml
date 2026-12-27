@@ -46,8 +46,9 @@ tracing.workspace = true
 # an answer's content coding is undone here, whether it came by its address or a way: reqwest undoes only its own
 async-compression = { version = "0.4", features = ["brotli", "tokio"] }
 tokio-util = { version = "0.7", features = ["io"] }
-# `stream`: a blob upload streams its bytes, never held whole
-reqwest = { workspace = true, features = ["stream"] }
+# `stream`: a blob upload streams its bytes, never held whole; `http2`: requests made at one moment share a
+# connection in every app this crate is built into, and not only where another crate turns it on
+reqwest = { workspace = true, features = ["http2", "stream"] }
 tokio-tungstenite.workspace = true
 # a socket's TCP connection is opened here, so its keepalive can be set before the handshake; a way's
 # stream keeps the reads' deadlines (`time`), and every client of a node hears its way is gone (`sync`)

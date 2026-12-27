@@ -136,6 +136,13 @@ impl Nets {
         }
     }
 
+    /// This computer slept: what was kept to any node may have ended unheard.
+    pub(crate) fn woke(&self, cx: &App) {
+        for net in self.held() {
+            net.session.read(cx).connects_anew();
+        }
+    }
+
     pub(crate) fn slice(&self) -> Entity<Slice<Vec<Net>>> {
         self.slice.clone()
     }

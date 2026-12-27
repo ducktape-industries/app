@@ -1,10 +1,12 @@
-//! The one session (`/v1/session`) this process keeps to a node, whichever clients ask: every follow and
-//! every reader of the heads is on it, it is opened once for all that wait, and it is open while any of them
-//! reads. A node that serves no follows on a session says so once to all that wait, each then on its own socket.
+//! What this process keeps to a node, whichever clients ask: the connections its requests go over, and the one
+//! session (`/v1/session`). Every follow and every reader of the heads is on the session, it is opened once for
+//! all that wait, and it is open while any of them reads. A node that serves no follows on a session says so once
+//! to all that wait, each then on its own socket.
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use ducktape_locale::{Both, Phrase, Tongue};
 use futures::channel::oneshot;
@@ -12,16 +14,17 @@ use futures::future::{Either, FutureExt as _, Shared, WeakShared, select};
 use futures::{Stream, StreamExt as _};
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
-use crate::net::{Duplex, Lost};
+use crate::net::{self, Duplex, Lost, Net};
 use crate::wire::follows::{Ended, Following, Follows, Heads};
 use crate::wire::{Head, Pushed, route};
 use crate::words::own;
-use crate::{Client, Error, Result, refusal, ws};
+use crate::{Client, Error, READ_CONNECT, READ_IDLE, Result, refusal, ws};
 
-#[derive(Default)]
 pub(crate) struct Session {
     stands: Mutex<Stands>,
-    pub(crate) lost: Arc<Lost>,
+    lost: Arc<Lost>,
+    pub(crate) http: Net,
+    pub(crate) reads: Net,
 }
 
 #[derive(Default)]
@@ -65,12 +68,32 @@ pub(crate) fn of(base: &str) -> Arc<Session> {
         return session;
     }
     sessions.retain(|_, session| session.strong_count() > 0);
-    let session = Arc::new(Session::default());
+    let session = Session::over(|deadlines| net::of(deadlines, base));
     sessions.insert(base.to_owned(), Arc::downgrade(&session));
     session
 }
 
 impl Session {
+    pub(crate) fn over(net: impl Fn(Option<(Duration, Duration)>) -> Net) -> Arc<Session> {
+        let lost = Arc::<Lost>::default();
+        Arc::new(Session {
+            stands: Mutex::default(),
+            http: net(None).told_by(&lost),
+            reads: net(Some((READ_CONNECT, READ_IDLE))).told_by(&lost),
+            lost,
+        })
+    }
+
+    pub(crate) fn connects_anew(&self) {
+        self.http.connects_anew();
+        self.reads.connects_anew();
+    }
+
+    pub(crate) fn way_lost(&self) {
+        self.connects_anew();
+        self.lost.tell();
+    }
+
     /// What `ask` holds on the session: the one that stands, with nothing asked of its node, else the one
     /// everyone who finds none waits for together, opened once the node has said what it serves, which
     /// `client` then knows too. A node that does not say is that error to all of them, never a node that
@@ -156,12 +179,13 @@ async fn opened(client: &Client) -> Result<Opened> {
         loss: loss.clone(),
         capabilities,
     };
-    drop(rt::task::spawn(driven(node, follows, loss)));
+    let session = Arc::downgrade(&client.session);
+    drop(rt::task::spawn(driven(session, node, follows, loss)));
     client.session.stands().open = Some(open);
     Ok(Opened::Stands)
 }
 
-async fn driven((node, mut told): Duplex, follows: Follows, loss: Loss) {
+async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follows, loss: Loss) {
     let asking = async {
         while let Some(ask) = poll_fn(|cx| follows.poll_ask(cx)).await {
             if node.unbounded_send(ask).is_err() {
@@ -173,7 +197,12 @@ async fn driven((node, mut told): Duplex, follows: Follows, loss: Loss) {
         loop {
             match told.next().await {
                 Some(Ok(told)) => follows.heard(&told),
-                Some(Err(error)) => return loss.told(&follows, why(error)),
+                Some(Err(error)) => {
+                    if let Some(session) = session.upgrade() {
+                        session.connects_anew();
+                    }
+                    return loss.told(&follows, why(error));
+                }
                 None => return loss.told(&follows, CLOSED.into()),
             }
         }

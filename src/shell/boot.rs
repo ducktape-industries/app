@@ -31,6 +31,13 @@ pub(crate) fn hear(
 ) {
     entities::tell_the_tab(&entities.windows, cx);
     let nets = entities.nets.downgrade();
+    let woken = nets.clone();
+    cx.on_system_wake(move |cx| {
+        if let Some(nets) = woken.upgrade() {
+            nets.read(cx).woke(cx);
+        }
+    })
+    .detach();
     let walked = entities.windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok(signal) = signals.recv().await {

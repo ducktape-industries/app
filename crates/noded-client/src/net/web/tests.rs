@@ -2,7 +2,7 @@
 //! through wasm-bindgen-test-runner: `ops/web/test.sh net::web` starts both.
 
 use crate::wire::{PartPut, Submitted};
-use crate::{Client, Error, hex::hex_encode, net::Net};
+use crate::{Client, Error, hex::hex_encode, net::Net, session::Session};
 use abi::BlobId;
 use futures::StreamExt as _;
 use std::time::Duration;
@@ -88,17 +88,22 @@ async fn raw_ranges_stream_without_blob_frames() {
 
 #[wasm_bindgen_test]
 async fn a_read_gives_up_on_a_node_that_says_nothing() {
-    let deadlines = |connect, idle| Net::new(Some((connect, idle)));
-    let silent = Client {
-        reads: deadlines(Duration::from_secs(5), Duration::from_millis(200)),
-        ..Client::new(format!("{NODE}/silent"))
+    let within = |connect, idle, base| {
+        let nets = |_| Net::new(Some((connect, idle)));
+        Client::on(base, Session::over(nets))
     };
+    let silent = within(
+        Duration::from_secs(5),
+        Duration::from_millis(200),
+        format!("{NODE}/silent"),
+    );
     let read = silent.blob(ID).await;
     assert!(matches!(read, Err(Error::Transport(_))), "{read:?}");
-    let mute = Client {
-        reads: deadlines(Duration::from_millis(100), Duration::from_millis(100)),
-        ..Client::new(format!("{NODE}/mute"))
-    };
+    let mute = within(
+        Duration::from_millis(100),
+        Duration::from_millis(100),
+        format!("{NODE}/mute"),
+    );
     let read = mute.blob(ID).await;
     assert!(matches!(read, Err(Error::Transport(_))), "{read:?}");
 }

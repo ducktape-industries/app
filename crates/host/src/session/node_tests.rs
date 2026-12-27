@@ -979,6 +979,33 @@ fn the_heads_stop_in_the_background_and_the_status_is_asked_in_front(cx: &mut Te
     assert_eq!(height(&session, cx), 9);
 }
 
+#[gpui_kit::test]
+async fn an_app_behind_another_keeps_no_connection_to_its_node(cx: &mut TestAppContext) {
+    use super::slice::on_runtime;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    cx.executor().allow_parking();
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let client = crate::backend::rpc_client(format!("http://{}", node.local_addr().unwrap()));
+    let answers = async {
+        let (mut kept, _) = node.accept().await.unwrap();
+        let _ = kept.read(&mut [0; 4096]).await.unwrap();
+        let none = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        kept.write_all(none).await.unwrap();
+        kept
+    };
+    let asked = futures::future::join(client.capabilities(), answers);
+    let (answer, mut kept) = on_runtime(asked).await;
+    assert!(answer.is_ok(), "{answer:?}");
+    let (session, _, _heads) = following(|_| Ok(testnet(7)), cx);
+    session.update(cx, |session, cx| {
+        session.watching_with(client, watched);
+        session.lifecycle(gpui_kit::AppLifecyclePhase::Background, cx);
+    });
+    let ended = on_runtime(kept.read(&mut [0; 1])).await;
+    assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
+}
+
 fn on_its_runtime_last_heard(
     seconds_ago: i64,
     cx: &mut TestAppContext,

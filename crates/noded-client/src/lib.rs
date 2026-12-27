@@ -227,8 +227,6 @@ impl Pass {
 
 #[derive(Clone)]
 pub struct Client {
-    http: net::Net,
-    reads: net::Net,
     base: String,
     newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
     block_time: std::sync::Arc<std::sync::Mutex<Option<u64>>>,
@@ -243,28 +241,17 @@ pub struct Client {
 impl Client {
     pub fn new(base: impl Into<String>) -> Client {
         let base = base.into().trim_end_matches('/').to_owned();
-        let http = net::of(None, &base);
-        let reads = net::of(Some((READ_CONNECT, READ_IDLE)), &base);
         let session = session::of(&base);
-        Client::over(base, http, reads, session)
+        Client::on(base, session)
     }
 
     pub fn at(address: impl Into<String>) -> Client {
         let base = address.into().trim_end_matches('/').to_owned();
-        let http = net::Net::new(None);
-        let reads = net::Net::new(Some((READ_CONNECT, READ_IDLE)));
-        Client::over(base, http, reads, Default::default())
+        Client::on(base, session::Session::over(net::Net::new))
     }
 
-    fn over(
-        base: String,
-        http: net::Net,
-        reads: net::Net,
-        session: std::sync::Arc<session::Session>,
-    ) -> Client {
+    fn on(base: String, session: std::sync::Arc<session::Session>) -> Client {
         Client {
-            http: http.told_by(&session.lost),
-            reads: reads.told_by(&session.lost),
             session,
             base,
             newest: Default::default(),
@@ -287,15 +274,25 @@ impl Client {
     }
 
     pub(crate) fn http(&self) -> &net::Net {
-        &self.http
+        &self.session.http
+    }
+
+    fn reads(&self) -> &net::Net {
+        &self.session.reads
     }
 
     pub fn way_lost(&self) {
-        self.session.lost.tell();
+        self.session.way_lost();
+    }
+
+    /// Lets go of the connections this process keeps to the node for its requests, which may have ended
+    /// unheard: the next one opens its own. What is followed stays as it stands.
+    pub fn connects_anew(&self) {
+        self.session.connects_anew();
     }
 
     pub async fn status(&self) -> Result<Status> {
-        let status: Status = answered(self.reads.get(&self.url(route::STATUS))).await?;
+        let status: Status = answered(self.reads().get(&self.url(route::STATUS))).await?;
         self.heard(status.anchor());
         self.heard_roles(&status.roles);
         *self
@@ -314,7 +311,7 @@ impl Client {
             Some(after) => format!("{}?after={after}", self.url(route::ACCESS)),
             None => self.url(route::ACCESS),
         };
-        let answer = self.http.get(&url).await?;
+        let answer = self.http().get(&url).await?;
         let status = answer.status();
         let body = answer.bytes().await?;
         let text = String::from_utf8_lossy(&body).into_owned();
@@ -328,7 +325,7 @@ impl Client {
     }
 
     pub async fn artifact(&self) -> Result<Option<wire::Artifact>> {
-        answered(self.reads.get(&self.url(route::ARTIFACT))).await
+        answered(self.reads().get(&self.url(route::ARTIFACT))).await
     }
 
     pub fn heard(&self, tip: Tip) {
@@ -412,7 +409,7 @@ impl Client {
     }
 
     pub async fn live_port(&self) -> Result<Option<u16>> {
-        answered(self.reads.get(&self.url(live_wire::PORT_ROUTE))).await
+        answered(self.reads().get(&self.url(live_wire::PORT_ROUTE))).await
     }
 
     pub async fn preconfirm(&self, frame: Vec<u8>) -> Result<Receipt> {
@@ -533,7 +530,8 @@ impl Client {
         ]
         .concat();
         let body = futures::stream::once(async { Ok(opening) }).chain(blobs);
-        answered(self.http.post_stream(&self.url(route::BLOB_PUT_PART), body)).await
+        let url = self.url(route::BLOB_PUT_PART);
+        answered(self.http().post_stream(&url, body)).await
     }
 
     pub async fn prove<B: BorshSerialize, T: BorshDeserialize>(&self, asked: &B) -> Result<T> {
@@ -634,7 +632,7 @@ impl Client {
         let (sending, socket) = self
             .read(&path, |url, pass| async move {
                 let pass = self.socket_pass(pass).await?;
-                self.http.duplex(&ws(&url), pass.as_deref()).await
+                self.http().duplex(&ws(&url), pass.as_deref()).await
             })
             .await?;
         let pushed = socket
@@ -673,7 +671,7 @@ impl Client {
     #[cfg(not(target_family = "wasm"))]
     pub async fn live_line(&self, unsent: usize) -> Result<(net::Socket, net::Settled)> {
         let url = self.live_url();
-        let opening = self.http.socket(&url, None, None, Some(unsent));
+        let opening = self.http().socket(&url, None, None, Some(unsent));
         let silent = |_| Error::Transport(phrase("it stayed silent", "응답이 없습니다"));
         (tokio::time::timeout(live_wire::IDLE, opening).await).map_err(silent)?
     }
@@ -686,7 +684,7 @@ impl Client {
         futures::channel::mpsc::UnboundedSender<Vec<u8>>,
         rt::BoxStream<'static, Result<Vec<u8>>>,
     )> {
-        self.http.duplex(&self.live_url(), None).await
+        self.http().duplex(&self.live_url(), None).await
     }
 
     pub async fn heads_kept(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
@@ -708,7 +706,7 @@ impl Client {
             return Ok(Box::pin(session::heads(self.session.clone(), heads, loss)));
         }
         let socket = self
-            .http
+            .http()
             .socket_kept(&ws(&self.url(route::HEADS)), None)
             .await?;
         Ok(Box::pin(socket.map(|message| {
@@ -769,7 +767,7 @@ impl Client {
         let socket = self
             .read(&path, |url, pass| async move {
                 let pass = self.socket_pass(pass).await?;
-                self.http.socket_kept(&ws(&url), pass.as_deref()).await
+                self.http().socket_kept(&ws(&url), pass.as_deref()).await
             })
             .await?;
         let told = socket
@@ -778,7 +776,8 @@ impl Client {
     }
 
     pub async fn setup(&self, closed: Vec<u8>) -> Result<SetUp> {
-        let answer = self.http.post(&self.url(route::SETUP_ASK), closed).await?;
+        let url = self.url(route::SETUP_ASK);
+        let answer = self.http().post(&url, closed).await?;
         let status = answer.status();
         set_up(status, answer.bytes().await?.to_vec())
     }
@@ -793,7 +792,7 @@ impl Client {
             .read(route::CORE, |url, pass| {
                 let body = body.clone();
                 async move {
-                    let answer = self.http.post_with(&url, &carrying(pass), body).await?;
+                    let answer = self.http().post_with(&url, &carrying(pass), body).await?;
                     accepted(answer).await?.bytes().await
                 }
             })
@@ -806,7 +805,7 @@ impl Client {
 
     pub async fn core_source(&self) -> Result<wire::CoreSource> {
         self.read(route::CORE_SOURCE, |url, pass| async move {
-            answered(self.http.get_with(&url, &carrying(pass))).await
+            answered(self.http().get_with(&url, &carrying(pass))).await
         })
         .await
     }
@@ -838,7 +837,7 @@ impl Client {
     }
 
     async fn fetch<T: BorshDeserialize>(&self, route: &str) -> Result<T> {
-        answered(self.http.get(&self.url(route))).await
+        answered(self.http().get(&self.url(route))).await
     }
 
     async fn post<B: BorshSerialize, T: BorshDeserialize>(
@@ -850,7 +849,7 @@ impl Client {
     }
 
     async fn post_raw<T: BorshDeserialize>(&self, route: &str, body: Vec<u8>) -> Result<T> {
-        answered(self.http.post(&self.url(route), body)).await
+        answered(self.http().post(&self.url(route), body)).await
     }
 
     async fn read_post<B: BorshSerialize, T: BorshDeserialize>(
@@ -861,7 +860,7 @@ impl Client {
         let body = abi::encode(body);
         self.read(route, |url, pass| {
             let body = body.clone();
-            async move { answered(self.http.post_with(&url, &carrying(pass), body)).await }
+            async move { answered(self.http().post_with(&url, &carrying(pass), body)).await }
         })
         .await
     }
@@ -869,7 +868,7 @@ impl Client {
     async fn read_stream(&self, route: &str, body: Vec<u8>) -> Result<net::Answer> {
         self.read(route, |url, pass| {
             let body = body.clone();
-            async move { accepted(self.reads.post_with(&url, &carrying(pass), body).await?).await }
+            async move { accepted(self.reads().post_with(&url, &carrying(pass), body).await?).await }
         })
         .await
     }
@@ -1544,7 +1543,7 @@ mod tests {
     /// Stops the clock until what it returns is dropped: `advance` alone
     /// moves it. A paused clock moves itself whenever the runtime waits,
     /// except while a blocking task runs.
-    fn stopped_clock() -> std::sync::mpsc::Sender<()> {
+    pub(crate) fn stopped_clock() -> std::sync::mpsc::Sender<()> {
         tokio::time::pause();
         let (stopped, dropped) = std::sync::mpsc::channel();
         tokio::task::spawn_blocking(move || dropped.recv());

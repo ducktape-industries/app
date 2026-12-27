@@ -2022,7 +2022,9 @@ impl Session {
 
     /// The app's phase moved (`Signal::Lifecycle`): in the background the
     /// status poll stops (the node is not asked while nothing is shown);
-    /// coming to the front asks at once and polls on.
+    /// coming to the front asks at once and polls on. The connections kept to
+    /// ask over are let go both times: none is pinged from behind, and one
+    /// made there may have ended while the OS held the app still.
     pub fn lifecycle(&mut self, phase: gpui_kit::AppLifecyclePhase, cx: &mut Context<Self>) {
         use gpui_kit::AppLifecyclePhase::{Background, Foreground};
         let resumes = self.state.connected && self.follow.is_none();
@@ -2030,10 +2032,13 @@ impl Session {
             Background => {
                 self.falls_silent(cx);
                 self.follow = None;
+                self.access = None;
                 self.asking = None;
                 self.heard = None;
+                self.connects_anew();
             }
             Foreground if resumes => {
+                self.connects_anew();
                 #[cfg(feature = "reach")]
                 backend::reach::again();
                 self.start_follow(true, cx);
@@ -2047,6 +2052,13 @@ impl Session {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Lets go of the connections kept to ask the node over (`Client::connects_anew`).
+    pub fn connects_anew(&self) {
+        if let Some(client) = &self.client {
+            client.connects_anew();
         }
     }
 

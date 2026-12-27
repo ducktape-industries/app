@@ -49,7 +49,7 @@ fn page(health: Health, ask: &SlowBlocksAsk) -> SlowBlocksPage {
 impl crate::Client {
     pub async fn slow_blocks(&self, ask: &SlowBlocksAsk) -> crate::Result<SlowBlocksPage> {
         let url = self.url(&format!("{}?since={}", route::HEALTH, ask.since));
-        let answer = self.http.get(&url).await?;
+        let answer = self.http().get(&url).await?;
         let status = answer.status();
         let body = answer.bytes().await?;
         if status != 200 {

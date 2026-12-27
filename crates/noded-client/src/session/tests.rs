@@ -335,6 +335,17 @@ async fn a_way_told_gone_ends_the_opening_over_it_and_the_next_follow_is_not_hel
 }
 
 #[tokio::test]
+async fn connections_let_go_leave_what_is_followed_as_it_stands() {
+    let (base, node) = serving().await;
+    let client = Client::new(&base);
+    let (_watching, mut pushed) = client.watch("blobs", Writes::Every).await.unwrap();
+    client.connects_anew();
+    assert!(matches!(pushed.next().await, Some(Ok(_))));
+    assert!(client.watch("chat", Writes::Every).await.is_ok());
+    assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn a_node_that_does_not_say_what_it_serves_leaves_no_follow_on_a_socket_of_its_own() {
     let (base, node) = serving().await;
     let client = Client::new(&base);
@@ -351,7 +362,7 @@ async fn a_lost_session_says_why_in_both_languages_and_a_nodes_own_words_stay_as
     async fn read(ends: impl FnOnce(&Follows, &Loss)) -> Phrase {
         let (follows, loss) = (Follows::default(), Loss::default());
         let reading = follows.heads().unwrap();
-        let mut reading = Box::pin(heads(Arc::default(), reading, loss.clone()));
+        let mut reading = Box::pin(heads(Session::over(Net::new), reading, loss.clone()));
         ends(&follows, &loss);
         match reading.next().await {
             Some(Err(Error::Transport(why))) => why,

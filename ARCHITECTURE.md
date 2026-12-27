@@ -250,11 +250,24 @@ programs and then moves the pin here.
   known only where something was being sent, since a connection nothing answers
   on says nothing: a call learns it first, and tells it for the whole process
   (`Client::way_lost`), so every client of that node asks over new connections
-  and what it followed is opened again. Its `NODE_CONTRACT` names the contract
-  this build was made against and gates nothing: the messages every client
-  reads keep their layout, and a new shape is a new route or a capability
-  the node advertises. So one release serves every network, and no release
-  job asks a node before it publishes (`ops/signer/signer-tools-test.py`).
+  and what it followed is opened again. The connections its requests go over
+  are this process's to that node too (`Session`, in the same file), kept
+  however long they rest, so a press after a pause opens none. Over HTTP/2,
+  spoken wherever a node offers it, requests made at one moment share one, and
+  it is pinged as a live connection is (`live_wire::KEEP_ALIVE`), since what
+  stands before a node (Cloudflare, after 400 seconds) ends one it hears
+  nothing on; one whose ping is not answered is given up. No ping goes out
+  while a computer sleeps or the OS holds an app still, so whatever tells of
+  either lets them go (`Client::connects_anew`): this computer waking
+  (`Nets::woke`, `src/shell/entities/nets.rs`), and a phone's app going behind
+  and coming back (`Session::lifecycle`, `crates/host/src/session/node.rs`).
+  So does the session whose connection fails, as it does at once where the
+  network under it is gone. What is followed stays as it stands. Its
+  `NODE_CONTRACT` names the contract this build was made against and gates
+  nothing: the messages every client reads keep their layout, and a new shape
+  is a new route or a capability the node advertises. So one release serves
+  every network, and no release job asks a node before it publishes
+  (`ops/signer/signer-tools-test.py`).
 - **This computer and the network it leaves.** `crates/teardown` is the one
   way a node, its workspace or its keys go, whether a person ends a network
   or gives up a founding. A network counts this computer's node in its

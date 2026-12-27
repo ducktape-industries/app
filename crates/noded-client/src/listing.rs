@@ -12,7 +12,7 @@ pub enum Listing {
 
 impl Client {
     pub async fn listed(&self) -> Result<Listing> {
-        let answer = self.http.get(&self.url(route::LISTED)).await?;
+        let answer = self.http().get(&self.url(route::LISTED)).await?;
         let status = answer.status();
         let runs_none = answer.header(HALO_HEADER).as_deref() == Some(NO_HALO);
         let body = answer.bytes().await?;

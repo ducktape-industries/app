@@ -38,7 +38,7 @@ impl Capabilities {
 
 impl Client {
     pub async fn capabilities(&self) -> Result<Capabilities> {
-        let asked = answered::<Vec<String>>(self.reads.get(&self.url(route::CAPABILITIES))).await;
+        let asked = answered::<Vec<String>>(self.reads().get(&self.url(route::CAPABILITIES))).await;
         let capabilities = match asked {
             Ok(names) => Capabilities(names),
             Err(Error::Refused(_) | Error::Failed { status: 404, .. }) => Capabilities::default(),

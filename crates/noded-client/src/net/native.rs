@@ -16,6 +16,7 @@ use futures::{Stream, StreamExt as _, TryStreamExt as _};
 use hyper_util::client::legacy::Client as WayClient;
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use live_wire::{IDLE, KEEP_ALIVE};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
 use std::io;
 use std::pin::Pin;
@@ -37,18 +38,14 @@ const HTTP2_DEFAULT_FRAME: usize = 1 << 14;
 
 pub(crate) const SOCKET_TAKES_HEADERS: bool = true;
 
-/// The way to a node, told gone: how many times it was. A connection nothing answers on does not say
-/// so by itself, so whoever learned it from its own tells it for all of them.
+/// The way to a node, told gone. A connection nothing answers on does not say so by itself, so whoever
+/// learned it from its own tells it for all of them.
 #[derive(Default)]
-pub(crate) struct Lost(watch::Sender<u64>);
+pub(crate) struct Lost(watch::Sender<()>);
 
 impl Lost {
     pub(crate) fn tell(&self) {
-        self.0.send_modify(|times| *times += 1);
-    }
-
-    fn times(&self) -> u64 {
-        *self.0.borrow()
+        self.0.send_replace(());
     }
 
     pub(crate) fn next(&self) -> impl Future<Output = ()> + Send + use<> {
@@ -63,15 +60,9 @@ impl Lost {
 
 #[derive(Clone)]
 pub(crate) struct Net {
-    address: Arc<Mutex<Pool>>,
+    address: Arc<Mutex<reqwest::Client>>,
     lost: Arc<Lost>,
     routed: Arc<Routed>,
-}
-
-/// The connections kept to an address since its way was last told gone.
-struct Pool {
-    client: reqwest::Client,
-    lost: u64,
 }
 
 struct Routed {
@@ -89,10 +80,7 @@ struct Way {
 impl Net {
     pub(crate) fn new(deadlines: Option<(Duration, Duration)>) -> Self {
         Self {
-            address: Arc::new(Mutex::new(Pool {
-                client: client(reqwest::Client::builder(), deadlines),
-                lost: 0,
-            })),
+            address: Arc::new(Mutex::new(client(reqwest::Client::builder(), deadlines))),
             lost: Arc::default(),
             routed: Arc::new(Routed {
                 deadlines,
@@ -103,9 +91,6 @@ impl Net {
     }
 
     pub(crate) fn told_by(self, lost: &Arc<Lost>) -> Self {
-        let mut pool = self.address.lock().expect("a pool lock is never poisoned");
-        pool.lost = lost.times();
-        drop(pool);
         Self {
             lost: lost.clone(),
             ..self
@@ -124,14 +109,15 @@ impl Net {
     }
 
     fn address(&self) -> reqwest::Client {
-        let lost = self.lost.times();
-        let mut pool = self.address.lock().expect("a pool lock is never poisoned");
-        let kept_over_a_way_that_is_gone = pool.lost != lost;
-        if kept_over_a_way_that_is_gone {
-            let client = client(reqwest::Client::builder(), self.routed.deadlines);
-            *pool = Pool { client, lost };
-        }
-        pool.client.clone()
+        let kept = self.address.lock();
+        kept.expect("a client lock is never poisoned").clone()
+    }
+
+    /// Lets go of the connections kept to the address: what is under way ends on its own, and what is
+    /// asked from here on goes over one opened since.
+    pub(crate) fn connects_anew(&self) {
+        let anew = client(reqwest::Client::builder(), self.routed.deadlines);
+        *(self.address.lock()).expect("a client lock is never poisoned") = anew;
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
@@ -328,11 +314,22 @@ impl Drop for Settled {
     }
 }
 
+/// As many as a browser keeps to one host; one that speaks HTTP/2 is asked everything over one.
+const KEPT_AT_REST_OVER_HTTP1: usize = 6;
+
+/// Keeps its connections however long they rest. One that speaks HTTP/2 is pinged, as a live connection is,
+/// so no proxy on the way takes it for idle, and is given up once nothing comes back on it.
 fn client(
     builder: reqwest::ClientBuilder,
     deadlines: Option<(Duration, Duration)>,
 ) -> reqwest::Client {
-    let builder = builder.redirect(reqwest::redirect::Policy::none());
+    let builder = builder
+        .redirect(reqwest::redirect::Policy::none())
+        .pool_idle_timeout(None::<Duration>)
+        .pool_max_idle_per_host(KEPT_AT_REST_OVER_HTTP1)
+        .http2_keep_alive_interval(KEEP_ALIVE)
+        .http2_keep_alive_timeout(IDLE - KEEP_ALIVE)
+        .http2_keep_alive_while_idle(true);
     let builder = match deadlines {
         Some((connect, idle)) => builder.connect_timeout(connect).read_timeout(idle),
         None => builder,

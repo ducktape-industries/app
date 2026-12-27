@@ -61,6 +61,8 @@ impl Net {
         self
     }
 
+    pub(crate) fn connects_anew(&self) {}
+
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
         self.get_with(url, &[]).await
     }
