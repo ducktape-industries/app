@@ -152,11 +152,12 @@ struct Adoption {
     answered_otherwise: bool,
 }
 
-/// Where a frame laid the root of a kept layout, kept past what the root lay in.
+/// Where a frame laid a node. That of the root of a kept layout is kept past what the root lay in.
 #[derive(Clone, Copy)]
 pub(crate) struct LaidAt {
-    bounds: Bounds<Pixels>,
-    outer_origin: Point<f32>,
+    pub(super) bounds: Bounds<Pixels>,
+    /// The corner of its border box in device pixels, not rounded.
+    pub(super) outer_origin: Point<f32>,
 }
 
 impl LaidAt {
@@ -218,6 +219,8 @@ pub(super) struct KeptLayouts {
     /// The layouts kept before the frame of whose measured elements one holds an answer it gave in it,
     /// to a part that was given up too: what is drawn in its stead holds them.
     asked: FxHashSet<LayoutOwner>,
+    /// Those elements.
+    asked_nodes: FxHashSet<DefaultKey>,
     /// Whether a view laid out again in its place may have come to another size there.
     unsettled: bool,
     /// Where each root lay whose place another node took since the tree was last settled, by the
@@ -261,6 +264,7 @@ impl KeptLayouts {
 
     pub(super) fn forget_asked(&mut self) {
         self.asked.clear();
+        self.asked_nodes.clear();
     }
 
     /// `is_held` is whether the element of the node holds this answer now, and not the one before it.
@@ -271,7 +275,9 @@ impl KeptLayouts {
         final_layout: bool,
         is_held: bool,
     ) {
-        if is_held && let Some(settling) = &mut self.settling {
+        if (is_held || final_layout)
+            && let Some(settling) = &mut self.settling
+        {
             settling.insert(node, final_layout);
         }
         let Some(leaf) = self.leaves.get_mut(node) else {
@@ -279,6 +285,7 @@ impl KeptLayouts {
         };
         if is_held && leaf.laid_by <= self.kept_before {
             self.asked.insert(leaf.laid_by);
+            self.asked_nodes.insert(node);
         }
         leaf.answered(asked, final_layout);
     }
@@ -401,8 +408,7 @@ impl TaffyLayoutEngine {
         self.kept.within.push(kept.clone());
         let root = kept.root;
         self.unstretch(root.into());
-        self.absolute_layout_bounds.remove(&root);
-        self.absolute_outer_origins.remove(&root);
+        self.places.remove(node_key(root.into()));
         root
     }
 
@@ -418,25 +424,29 @@ impl TaffyLayoutEngine {
     /// frame, and so no longer what it was drawn from.
     pub(crate) fn asked_again(&self, kept: &KeptLayout) -> bool {
         !self.kept.asked.is_empty()
-            && (self.kept.asked.contains(&kept.owner)
+            && (self.asked_itself(kept)
                 || kept.within.iter().any(|within| self.asked_again(within)))
+    }
+
+    /// The same, of the elements that the view of `kept` has beside those of the views in it.
+    pub(crate) fn asked_itself(&self, kept: &KeptLayout) -> bool {
+        self.kept.asked.contains(&kept.owner)
+    }
+
+    /// Whether the measured element of `node` is not drawn as it was before this frame any more, by the
+    /// answer it gave in it.
+    pub(crate) fn answered_anew(&self, node: LayoutId) -> bool {
+        self.kept.asked_nodes.contains(&node_key(node.into()))
     }
 
     /// Where the root of `kept` lies, once it was asked for.
     pub(crate) fn laid_at(&self, kept: &KeptLayout) -> Option<LaidAt> {
-        let bounds = *self.absolute_layout_bounds.get(&kept.root)?;
-        let outer_origin = *self.absolute_outer_origins.get(&kept.root)?;
-        Some(LaidAt {
-            bounds,
-            outer_origin,
-        })
+        self.place_of(kept.root)
     }
 
     /// Has the root of `kept` lie where a frame laid it.
     pub(crate) fn lay_at(&mut self, kept: &KeptLayout, at: LaidAt) {
-        self.absolute_layout_bounds.insert(kept.root, at.bounds);
-        self.absolute_outer_origins
-            .insert(kept.root, at.outer_origin);
+        self.put(kept.root, at);
     }
 
     /// Begins to hand the nodes of `kept`, whose places are settled, to new elements of its view.
@@ -452,8 +462,7 @@ impl TaffyLayoutEngine {
 
     fn adopt_for(&mut self, owner: LayoutOwner, kept: Rc<KeptLayout>) -> LayingOut {
         for node in kept.nodes.borrow().iter() {
-            self.absolute_layout_bounds.remove(&LayoutId(*node));
-            self.absolute_outer_origins.remove(&LayoutId(*node));
+            self.places.remove(node_key(*node));
         }
         let adoption = Adoption {
             kept,
@@ -732,7 +741,7 @@ impl TaffyLayoutEngine {
         let mut asked = probed.chain(leaf.settled.iter().map(|settled| (settled, true)));
         asked.all(|(asked, final_layout)| {
             let answered = context.measure(asked.known, asked.available, final_layout, window, cx);
-            answered == asked.answered
+            answered.size == asked.answered
         })
     }
 

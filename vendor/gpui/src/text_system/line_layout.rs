@@ -443,6 +443,9 @@ impl LineLayout {
         scratch: &mut WrapScratch,
     ) -> SmallVec<[WrapBoundary; 1]> {
         let mut boundaries = SmallVec::new();
+        if self.width <= wrap_width {
+            return boundaries;
+        }
         let mut current_segment: Option<Range<usize>> = None;
         let mut last_candidate_ix = None;
         let mut last_candidate_x = px(0.);
@@ -975,6 +978,26 @@ impl LineLayoutCache {
 
             layout
         }
+    }
+
+    /// The same line of `text` as `layout` has, wrapped at another width.
+    pub(crate) fn wrap_again(
+        &self,
+        layout: &WrappedLineLayout,
+        text: &str,
+        wrap_width: Option<Pixels>,
+        max_lines: Option<usize>,
+    ) -> Arc<WrappedLineLayout> {
+        let line = &layout.unwrapped_layout;
+        let scratch = &mut self.wrap_scratch.borrow_mut();
+        let wrap_boundaries = wrap_width
+            .map(|width| line.compute_wrap_boundaries(text, width, max_lines, scratch))
+            .unwrap_or_default();
+        Arc::new(WrappedLineLayout {
+            unwrapped_layout: line.clone(),
+            wrap_boundaries,
+            wrap_width,
+        })
     }
 
     /// As [`Self::layout_wrapped_line`], with each of `rooms` held open in the line. The words' own

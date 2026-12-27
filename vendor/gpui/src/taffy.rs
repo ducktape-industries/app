@@ -29,20 +29,24 @@ pub(crate) use kept::{KeptLayout, LaidAt, LaidWithin, LayingAgain, LayingOut};
 
 type NodeContext = StackSafe<Box<dyn Measure>>;
 
-/// Which of the answers it gave a measured element holds, and is drawn by.
+/// What a measured element answered.
+#[derive(Clone, Copy)]
+pub(crate) struct Measured {
+    pub(crate) size: Size<Pixels>,
+    pub(crate) holds: Holds,
+}
+
+/// By which answer a measured element is drawn once it gave one.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Holds {
-    /// The last one, whatever it was asked.
-    Last,
-    /// The one it is laid out by. A probe of its size leaves what it holds as it is, but for a first
-    /// one, which gives what never held any its answer.
-    Settled,
+    /// By this one, whatever it was asked.
+    This,
+    /// By the one before it, which this one leaves as it is or draws the same.
+    TheOneBefore,
 }
 
 /// Lets a node hold any [`KeyedMeasure`] in a single allocation.
 trait Measure: Any {
-    fn holds(&self) -> Holds;
-
     /// `final_layout` is false when Taffy is only probing the node's size.
     fn measure(
         &mut self,
@@ -51,7 +55,7 @@ trait Measure: Any {
         final_layout: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Size<Pixels>;
+    ) -> Measured;
 }
 
 /// Replaces `previous` in place when it already holds a `KeyedMeasure<K, F>`, returning
@@ -76,7 +80,7 @@ where
             bool,
             &mut Window,
             &mut App,
-        ) -> Size<Pixels>
+        ) -> Measured
         + 'static,
 {
     let previous: &mut Box<dyn Measure> = previous;
@@ -90,7 +94,7 @@ where
     Ok(reused)
 }
 
-fn box_measure<K, F>(key: K, holds: Holds, measure: F) -> NodeContext
+fn box_measure<K, F>(key: K, measure: F) -> NodeContext
 where
     K: 'static,
     F: FnMut(
@@ -100,14 +104,10 @@ where
             bool,
             &mut Window,
             &mut App,
-        ) -> Size<Pixels>
+        ) -> Measured
         + 'static,
 {
-    let measure: Box<dyn Measure> = Box::new(KeyedMeasure {
-        key,
-        holds,
-        measure,
-    });
+    let measure: Box<dyn Measure> = Box::new(KeyedMeasure { key, measure });
     #[cfg(feature = "stacker")]
     let measure = StackSafe::new(measure);
     measure
@@ -116,7 +116,6 @@ where
 /// A measure function and the key describing what its measured size depends on.
 struct KeyedMeasure<K, F> {
     key: K,
-    holds: Holds,
     measure: F,
 }
 
@@ -130,13 +129,9 @@ where
             bool,
             &mut Window,
             &mut App,
-        ) -> Size<Pixels>
+        ) -> Measured
         + 'static,
 {
-    fn holds(&self) -> Holds {
-        self.holds
-    }
-
     fn measure(
         &mut self,
         known_dimensions: Size<Option<Pixels>>,
@@ -144,7 +139,7 @@ where
         final_layout: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Size<Pixels> {
+    ) -> Measured {
         (self.measure)(
             &self.key,
             known_dimensions,
@@ -167,9 +162,9 @@ pub struct TaffyLayoutEngine {
     kept: kept::KeptLayouts,
     /// What each node laid out as a root was last laid out in, until it is another's child.
     roots: SecondaryMap<DefaultKey, Size<AvailableSpace>>,
-    absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
-    /// Unrounded absolute border-box top-left per-node coordinate in device pixels.
-    absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
+    /// Where each node lies that was asked, with the frame it was asked in: another frame may lay
+    /// it elsewhere.
+    places: SecondaryMap<DefaultKey, (u64, kept::LaidAt)>,
     computed_layouts: FxHashSet<LayoutId>,
     layout_bounds_scratch_space: Vec<LayoutId>,
 }
@@ -227,8 +222,7 @@ impl TaffyLayoutEngine {
             cache: LayoutCache::default(),
             kept: kept::KeptLayouts::default(),
             roots: SecondaryMap::new(),
-            absolute_layout_bounds: FxHashMap::default(),
-            absolute_outer_origins: FxHashMap::default(),
+            places: SecondaryMap::new(),
             computed_layouts: FxHashSet::default(),
             layout_bounds_scratch_space: Vec::new(),
         }
@@ -242,8 +236,7 @@ impl TaffyLayoutEngine {
         self.cache = LayoutCache::default();
         self.kept.start_over();
         self.roots.clear();
-        self.absolute_layout_bounds.clear();
-        self.absolute_outer_origins.clear();
+        self.places.clear();
         self.computed_layouts.clear();
     }
 
@@ -302,7 +295,6 @@ impl TaffyLayoutEngine {
         scale_factor: f32,
         key: K,
         reuse: fn(&mut K, &mut K) -> bool,
-        holds: Holds,
         measure: F,
     ) -> LayoutId
     where
@@ -314,7 +306,7 @@ impl TaffyLayoutEngine {
                 bool,
                 &mut Window,
                 &mut App,
-            ) -> Size<Pixels>
+            ) -> Measured
             + 'static,
     {
         let adopted = self.adopt(style, rem_size, scale_factor, &[], true);
@@ -328,12 +320,12 @@ impl TaffyLayoutEngine {
             match replace_measure_in_place(previous, key, reuse, measure) {
                 Ok(reused) => reused,
                 Err((key, measure)) => {
-                    *previous = box_measure(key, holds, measure);
+                    *previous = box_measure(key, measure);
                     false
                 }
             }
         } else {
-            (self.contexts).insert(key_id, box_measure(key, holds, measure));
+            (self.contexts).insert(key_id, box_measure(key, measure));
             self.kept.hold_leaf(key_id);
             false
         };
@@ -367,8 +359,6 @@ impl TaffyLayoutEngine {
 
     fn end_places(&mut self) {
         self.cache.frame += 1;
-        self.absolute_layout_bounds.clear();
-        self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
     }
 
@@ -564,8 +554,7 @@ impl TaffyLayoutEngine {
             let stack = &mut self.layout_bounds_scratch_space;
             stack.push(id);
             while let Some(id) = stack.pop() {
-                self.absolute_layout_bounds.remove(&id);
-                self.absolute_outer_origins.remove(&id);
+                self.places.remove(node_key(id.into()));
                 stack.extend(
                     self.taffy
                         .children(id.into())
@@ -626,7 +615,7 @@ impl TaffyLayoutEngine {
                             );
 
                             let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
-                            let measured_size = node_context.measure(
+                            let measured = node_context.measure(
                                 known_dimensions,
                                 available_space,
                                 final_layout,
@@ -636,11 +625,11 @@ impl TaffyLayoutEngine {
                             let asked = kept::Asked {
                                 known: known_dimensions,
                                 available: available_space,
-                                answered: measured_size,
+                                answered: measured.size,
                             };
-                            let is_held = final_layout || node_context.holds() == Holds::Last;
+                            let is_held = measured.holds == Holds::This;
                             kept.answered(node_key(id), asked, final_layout, is_held);
-                            snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
+                            snap_measured_size_to_device_pixels(measured.size, scale_factor).into()
                         },
                     )
                 },
@@ -724,8 +713,22 @@ impl TaffyLayoutEngine {
     // 1dp residual into descendants.
 
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
-        if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
-            return layout;
+        self.lies(id, scale_factor).bounds
+    }
+
+    fn place_of(&self, id: LayoutId) -> Option<kept::LaidAt> {
+        let (frame, laid) = self.places.get(node_key(id.into()))?;
+        (*frame == self.cache.frame).then_some(*laid)
+    }
+
+    fn put(&mut self, id: LayoutId, laid: kept::LaidAt) {
+        let frame = self.cache.frame;
+        self.places.insert(node_key(id.into()), (frame, laid));
+    }
+
+    fn lies(&mut self, id: LayoutId, scale_factor: f32) -> kept::LaidAt {
+        if let Some(laid) = self.place_of(id) {
+            return laid;
         }
 
         let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
@@ -733,36 +736,42 @@ impl TaffyLayoutEngine {
         let layout_size = layout.size;
         let parent = self.taffy.parent(id.0);
 
-        let absolute_outer_origin = match parent {
-            Some(parent_id) => {
-                let parent_id = LayoutId::from(parent_id);
-                self.layout_bounds(parent_id, scale_factor);
-                let parent_origin = *self
-                    .absolute_outer_origins
-                    .get(&parent_id)
-                    .expect("parent absolute outer origin should be cached");
-                parent_origin + Point::from(layout_location)
+        let outer_origin = match parent {
+            Some(parent) => {
+                let around = self.lies(LayoutId::from(parent), scale_factor);
+                around.outer_origin + Point::from(layout_location)
             }
             None => Point::from(layout_location),
         };
-        self.absolute_outer_origins
-            .insert(id, absolute_outer_origin);
 
-        let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
+        let absolute_far = outer_origin + Point::from(Size::from(layout_size));
         let snapped_bounds = Bounds::from_corners(
-            absolute_outer_origin.map(round_half_toward_zero),
+            outer_origin.map(round_half_toward_zero),
             absolute_far.map(round_half_toward_zero),
         );
 
         let bounds = (snapped_bounds / scale_factor).map(Pixels);
-        self.absolute_layout_bounds.insert(id, bounds);
-        bounds
+        let laid = kept::LaidAt {
+            bounds,
+            outer_origin,
+        };
+        self.put(id, laid);
+        laid
+    }
+
+    /// Where the node is laid out now, if it still is of a layout.
+    pub(crate) fn lies_at(&mut self, id: LayoutId, scale_factor: f32) -> Option<Bounds<Pixels>> {
+        let is_there = self.cache.nodes.contains_key(node_key(id.into()));
+        is_there.then(|| self.layout_bounds(id, scale_factor))
     }
 
     /// Whether an edge of a node that was asked where it lies is other than whole device pixels from
     /// what lies `into_pixel` of one, along each axis.
     pub(crate) fn is_between_pixels(&self, id: LayoutId, into_pixel: Point<f32>) -> Point<bool> {
-        let at = self.absolute_outer_origins[&id] - into_pixel;
+        let laid = self
+            .place_of(id)
+            .expect("only a node that was asked where it lies");
+        let at = laid.outer_origin - into_pixel;
         let size = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE).size;
         let is_between = |edges: [f32; 2]| edges.iter().any(|edge| edge.fract() != 0.);
         point(
@@ -1597,14 +1606,15 @@ mod tests {
         let short = "Some text";
         let same_length = "Same text";
         let long = "Some longer text that wraps in narrow parents";
-        // Opening the window draws the first frame, so drawing it again measures nothing.
+        // Opening the window draws the first frame, so drawing it again measures nothing. For another
+        // width a text wraps the lines it holds again, which lays none out.
         let frames = [
             (text(200., short, 14.), false),
             (text(200., short, 14.), false),
             (text(200., same_length, 14.), true),
             (text(200., long, 14.), true),
             (text(200., long, 14.), false),
-            (text(60., long, 14.), true),
+            (text(60., long, 14.), false),
             (text(60., long, 18.), true),
             (text(60., long, 18.), false),
             (text(200., long, 14.), true),

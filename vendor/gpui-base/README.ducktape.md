@@ -58,6 +58,14 @@ Published sources and the Apache-2.0 license retained.
   touch device, where a placeholder is the design's faint text.
   Files: `src/input/base/state.rs`, `src/input/base/element.rs`.
   Tests: `a_placeholder_color_outlives_the_editor_style`.
+- **A field is painted with the style it was rendered with.** The published `set_editor_style` also puts the
+  style, with its unset colours unset, where the paint reads the resolved one, and counts on the field to
+  render after it. A view around a field that takes it as it was laid out says the style after the field
+  rendered, and the caret was painted in no colour. Now it only says what the next render resolves.
+  Files: `src/input/base/state.rs`.
+  Tests: `a_style_said_again_leaves_a_rendered_field_its_colours`, and in
+  `crates/host/src/render/tests/alone.rs`:
+  `a_field_that_has_the_keys_grows_and_is_moved_with_no_drawing_of_the_window`.
 - **A decorated range has a fill and a face.** `TextDecoration::with_fill` lays a rounded fill under a range,
   row by row, and `with_font_family` draws it in a family of its own, where the published decoration changes a
   range's colour, weight and style. A `FontSpan` carries the family, so a row is wrapped at the width the
@@ -246,8 +254,9 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/positioner.rs`, `src/lib.rs`.
   Tests: `a_room_keeps_a_side_popup_inside_it_and_flips_where_only_the_window_has_space`.
 - **A text says where a range of it is drawn.** `TextRangeGeometry` gives the boxes of a range row by row from
-  a `TextLayout`, as the published selectable text works out its own selection; the host paints the ground
-  under inline code and a picked range with it.
+  a `TextLayout`, as the published selectable text works out its own selection; the host paints a picked
+  range with it, and the ground under inline code with the boxes of its words, which leave out the spaces a
+  row ends with.
   Files: `src/text/inline.rs`, `src/text/mod.rs`.
   Tests: `crates/host/src/render/tests/primitives.rs`:
   `the_ground_under_code_covers_each_row_it_is_drawn_on`.
@@ -261,7 +270,8 @@ Published sources and the Apache-2.0 license retained.
   element stands now and whether any of it is in sight there: a wrapper that stayed, or that asked as it was
   drawn how much of it is in sight, would have rows of a test drawn on a scroll that no row of the product is.
   A hitbox holds the clip it has in its view beside all that clips it, so the tests make theirs with
-  `Hitbox::placeholder`.
+  `Hitbox::placeholder`. How much of its box each of these shows is what the element it wraps answers
+  (`Element::shows`), so a row that holds one keeps its drawing at another width as it would without.
   Where it lies is told as the ids of all around it (`GlobalElementId::ids`): gpui keeps those as a chain that
   is shared, not as a list.
   Files: `src/text_selection.rs`, `src/a11y_disabled.rs`, `src/test_support.rs`.
@@ -286,6 +296,15 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/out_of_sight.rs`: `whatever_a_row_holds_goes_with_a_scroll`,
   `a_press_in_a_field_a_scroll_took_along_lands_on_the_letter_that_shows_there`,
   `the_row_that_is_typed_into_goes_with_each_scroll`.
+- **A field tells nobody that it was laid out.** The published field notifies itself from its own prepaint each
+  time its box, the size of its text or its caret came out otherwise, for a view that reads the caret as it
+  renders. A notify raised in a draw asks for no frame, so such a view read it a frame late; and it marks the
+  field and every view around it, so each move of a pane's edge drew every view the composer is in. No view of
+  the app reads a field's caret, one that stands by it finds it in its own prepaint
+  (`prepaint_caret_geometry`), and a field that grows takes its rows in as it is laid out. So the notify is
+  gone, and with it `cursor_layout`, which such a view read.
+  Files: `src/input/base/element.rs`, `src/input/base/state.rs`.
+  Tests: `crates/host/src/render/tests/gpui_reuse/around.rs`: `a_view_is_kept_around_a_field_given_another_width`.
 - **Its tests build without a second gpui or an AV1 encoder.** The published dev-dependencies name `gpui-fast`
   and its platform, and every format of `image`, which the tests only fill with a colour. Every lint and test
   of the workspace would compile them, and the encoder's fuzzing crate has a license `deny.toml` does not

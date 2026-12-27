@@ -1,7 +1,7 @@
 use refineable::Refineable as _;
 
 use crate::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Pixels, Style,
+    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, Pixels, Shows, Style,
     StyleRefinement, Styled, Window,
 };
 
@@ -16,6 +16,7 @@ pub fn canvas<T>(
         paint: Some(Box::new(paint)),
         style: StyleRefinement::default(),
         moves_along: false,
+        shows: Shows::Box,
     }
 }
 
@@ -26,6 +27,7 @@ pub struct Canvas<T> {
     paint: Option<Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>>,
     style: StyleRefinement,
     moves_along: bool,
+    shows: Shows,
 }
 
 impl<T> Canvas<T> {
@@ -33,6 +35,13 @@ impl<T> Canvas<T> {
     /// was given to be, or tells it to anyone.
     pub fn moving_along(mut self) -> Self {
         self.moves_along = true;
+        self
+    }
+
+    /// Says what the callbacks show of the box they are given, as [`Element::shows`] asks: all of it for
+    /// a canvas that does not say.
+    pub fn showing(mut self, shows: Shows) -> Self {
+        self.shows = shows;
         self
     }
 }
@@ -51,6 +60,10 @@ impl<T: 'static> Element for Canvas<T> {
 
     fn moves_along(&self) -> bool {
         self.moves_along
+    }
+
+    fn shows(&self) -> Shows {
+        self.shows
     }
 
     fn request_layout(

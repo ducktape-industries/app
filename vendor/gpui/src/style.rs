@@ -8,8 +8,8 @@ use crate::{
     AbsoluteLength, App, Background, BackgroundTag, BorderStyle, Bounds, ContentMask, Corners,
     CornersRefinement, CursorStyle, DefiniteLength, DevicePixels, Edges, EdgesRefinement, Font,
     FontFallbacks, FontFeatures, FontStyle, FontWeight, GridLocation, Hsla, Length, Pixels, Point,
-    PointRefinement, Rgba, SharedString, Size, SizeRefinement, Styled, TextRun, Window, black, phi,
-    point, px, quad, rems, size,
+    PointRefinement, Rgba, SharedString, Shows, Size, SizeRefinement, Styled, TextRun, Window,
+    black, phi, point, px, quad, rems, size,
 };
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
@@ -506,29 +506,6 @@ impl Default for TextStyle {
     }
 }
 
-impl From<TextStyle> for TextStyleRefinement {
-    /// Refines the default style to all of `style`.
-    fn from(style: TextStyle) -> Self {
-        Self {
-            color: Some(style.color),
-            font_family: Some(style.font_family),
-            font_features: Some(style.font_features),
-            font_fallbacks: style.font_fallbacks,
-            font_size: Some(style.font_size),
-            line_height: Some(style.line_height),
-            font_weight: Some(style.font_weight),
-            font_style: Some(style.font_style),
-            background_color: style.background_color,
-            underline: style.underline,
-            strikethrough: style.strikethrough,
-            white_space: Some(style.white_space),
-            text_overflow: style.text_overflow,
-            text_align: Some(style.text_align),
-            line_clamp: style.line_clamp,
-        }
-    }
-}
-
 impl TextStyle {
     /// Create a new text style with the given highlighting applied.
     pub fn highlight(mut self, style: impl Into<HighlightStyle>) -> Self {
@@ -657,6 +634,11 @@ impl Style {
         }
     }
 
+    /// Whether what an element of this style holds is cut by its box.
+    pub(crate) fn clips(&self) -> bool {
+        self.overflow.x != Overflow::Visible || self.overflow.y != Overflow::Visible
+    }
+
     /// Get the content mask for this element style, based on the given bounds.
     /// If the element does not hide its overflow, this will return `None`.
     pub fn overflow_mask(
@@ -723,19 +705,23 @@ impl Style {
 
         #[cfg(debug_assertions)]
         if self.debug || cx.has_global::<DebugBelow>() {
+            window.shows(Shows::Box);
             window.paint_quad(crate::outline(bounds, crate::red(), BorderStyle::default()));
         }
 
         let rem_size = window.rem_size();
-        let corner_radii = self
-            .corner_radii
-            .to_pixels(rem_size)
-            .clamp_radii_for_quad_size(bounds.size);
+        let radii = self.corner_radii.to_pixels(rem_size);
+        let corner_radii = radii.clamp_radii_for_quad_size(bounds.size);
+        if !self.box_shadow.is_empty() {
+            window.shows(Shows::Box);
+        }
+        let has_ground = self.is_background_visible() || self.is_border_visible();
+        let of = has_ground.then(|| window.takes_ground(bounds)).flatten();
 
         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
 
         let background_color = self.background.as_ref().and_then(Fill::color);
-        if background_color.is_some_and(|color| !color.is_transparent()) {
+        if self.is_background_visible() {
             let mut border_color = match background_color {
                 Some(color) => match color.tag {
                     BackgroundTag::Solid
@@ -751,14 +737,15 @@ impl Style {
                 None => Hsla::default(),
             };
             border_color.a = 0.;
-            window.paint_quad(quad(
+            let background = quad(
                 bounds,
-                corner_radii,
+                radii,
                 background_color.unwrap_or_default(),
                 Edges::default(),
                 border_color,
                 self.border_style,
-            ));
+            );
+            window.paint_ground(of, background);
         }
 
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
@@ -769,20 +756,26 @@ impl Style {
             let border_widths = self.border_widths.to_pixels(rem_size);
             let mut background = self.border_color.unwrap_or_default();
             background.a = 0.;
-            window.paint_quad(quad(
+            let border = quad(
                 bounds,
-                corner_radii,
+                radii,
                 background,
                 border_widths,
                 self.border_color.unwrap_or_default(),
                 self.border_style,
-            ));
+            );
+            window.paint_ground(of, border);
         }
 
         #[cfg(debug_assertions)]
         if self.debug_below {
             cx.remove_global::<DebugBelow>();
         }
+    }
+
+    fn is_background_visible(&self) -> bool {
+        let background = self.background.as_ref().and_then(Fill::color);
+        background.is_some_and(|color| !color.is_transparent())
     }
 
     fn is_border_visible(&self) -> bool {

@@ -855,14 +855,6 @@ impl<M: InputModeKind> EventEmitter<InputEvent> for InputBaseState<M> {}
 impl<M: InputModeKind> EventEmitter<InputEditsEvent> for InputBaseState<M> {}
 
 impl<M: InputModeKind> InputBaseState<M> {
-    #[doc(hidden)]
-    pub fn cursor_layout(&self) -> Option<(Bounds<Pixels>, Pixels)> {
-        let layout = self.last_layout.as_ref()?;
-        let mut bounds = layout.cursor_bounds?;
-        bounds.origin.y -= self.scroll_handle.offset().y;
-        Some((bounds, layout.line_height))
-    }
-
     /// Caret geometry from the latest prepaint, for caret-anchored popups.
     ///
     /// Popups positioned in their deferred prepaint read this to anchor to
@@ -1339,8 +1331,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.mode.ensure_highlighter_factory(factory);
     }
 
+    /// What the state paints with from its next render on. A view around it says this each time it
+    /// renders, which may be after the state itself did: it is then painted as it was rendered.
     pub fn set_editor_style(&mut self, style: InputEditorStyle) {
-        self.editor_style = style.clone();
         self.projected_editor_style = style;
     }
 
@@ -5414,7 +5407,6 @@ impl<M: InputModeKind> InputBaseState<M> {
                 if self.is_multi_line() {
                     self.mode.update_auto_grow(&self.display_map);
                 }
-                cx.notify();
             }
         }
     }
@@ -9075,70 +9067,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_cursor_layout_consumer_updates_after_selection(cx: &mut TestAppContext) {
-        use std::{cell::Cell, rc::Rc};
-        struct Panel {
-            input: Entity<crate::input::EditorState>,
-            observed: Rc<Cell<Option<(Bounds<Pixels>, Pixels)>>>,
-        }
-        impl Render for Panel {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                self.observed.set(self.input.read(cx).cursor_layout());
-                div().size_full().child(self.input.clone())
-            }
-        }
-        struct Root(Entity<Panel>);
-        impl Render for Root {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().size_full().child(
-                    self.0
-                        .clone()
-                        .cached(gpui::StyleRefinement::default().size_full()),
-                )
-            }
-        }
-        cx.update(crate::init);
-        let observed = Rc::new(Cell::new(None));
-        let mut input = None;
-        let window = cx.open_window(size(px(400.), px(100.)), |window, cx| {
-            let state = cx.new(|cx| {
-                let mut state = crate::input::EditorState::new(window, cx);
-                state.set_value("abcdefgh", window, cx);
-                state
-            });
-            input = Some(state.clone());
-            Root(cx.new(|_| Panel {
-                input: state,
-                observed: observed.clone(),
-            }))
-        });
-        cx.run_until_parked();
-        let input = input.unwrap();
-        let before = input.read_with(cx, |state, _| state.cursor_layout());
-        // The caret geometry only exists once the input has painted, and a
-        // notify sent from inside a draw marks the view dirty without asking
-        // for another frame, so the consumer reads the geometry on the next
-        // invalidation rather than during the paint that produced it.
-        input.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        assert_eq!(observed.get(), before);
-        window
-            .update(cx, |_, _, cx| {
-                input.update(cx, |state, cx| state.select_to_with_affinity(3, false, cx));
-            })
-            .unwrap();
-        cx.run_until_parked();
-        window.update(cx, |_, _, cx| cx.notify()).unwrap();
-        let after = input.read_with(cx, |state, _| state.cursor_layout());
-        assert_ne!(after, before, "the caret must actually move");
-        assert_eq!(
-            observed.get(),
-            after,
-            "render consumers must receive the newly painted caret geometry"
-        );
-    }
-
-    #[gpui::test]
     fn test_input_scroll_offset_notifies_only_on_change(cx: &mut TestAppContext) {
         use std::{cell::Cell, rc::Rc};
 
@@ -9622,10 +9550,11 @@ mod tests {
         cx.update(|_, cx| {
             input.read_with(cx, |state, _| {
                 assert!(state.value().ends_with("line 100X"));
-                let (caret, _) = state.cursor_layout().expect("caret painted");
+                let layout = state.last_layout.as_ref().expect("a laid-out field");
+                let caret = layout.cursor_bounds.expect("caret painted");
                 let viewport = state.input_bounds();
                 let scroll_y = state.scroll_handle.offset().y;
-                let top = caret.origin.y + scroll_y - viewport.origin.y;
+                let top = caret.origin.y - viewport.origin.y;
                 assert!(
                     top >= px(0.) && top + caret.size.height <= viewport.size.height,
                     "caret top {top:?} outside viewport height {:?} (scroll {scroll_y:?})",
@@ -17114,32 +17043,40 @@ mod tests {
     /// `Input`); with none, the placeholder is the style's muted text.
     #[gpui::test]
     fn a_placeholder_color_outlives_the_editor_style(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let mut input = None;
-        let window = cx.open_window(size(px(200.), px(40.)), |window, cx| {
-            input = Some(cx.new(|cx| crate::input::InputState::new(window, cx)));
-            gpui::EmptyView
-        });
-        let input = input.unwrap();
+        let view = InputView::build(cx, |state| state);
+        let mut native = VisualTestContext::from_window(view.window_handle.into(), cx);
         let muted = gpui::hsla(0., 0., 0.42, 1.);
         let faint = gpui::hsla(0., 0., 0.64, 1.);
-        let themed = || InputEditorStyle {
-            muted_foreground: muted,
-            ..Default::default()
-        };
-        window
-            .update(cx, |_, _, cx| {
-                input.update(cx, |state, cx| {
-                    state.set_editor_style(themed());
-                    assert_eq!(state.placeholder_color(), muted);
-                    state.set_placeholder_color(Some(faint), cx);
-                    state.set_editor_style(themed());
-                    assert_eq!(state.placeholder_color(), faint);
-                    state.set_placeholder_color(None, cx);
-                    assert_eq!(state.placeholder_color(), muted);
-                })
-            })
-            .unwrap();
+        for (set, painted) in [(None, muted), (Some(faint), faint), (None, muted)] {
+            view.input.update(&mut native, |state, cx| {
+                state.set_placeholder_color(set, cx);
+                state.set_editor_style(InputEditorStyle {
+                    muted_foreground: muted,
+                    ..Default::default()
+                });
+                cx.notify();
+            });
+            native.update(|window, cx| window.draw(cx).clear(cx));
+            let color = view
+                .input
+                .read_with(&native, |state, _| state.placeholder_color());
+            assert_eq!(color, painted);
+        }
+    }
+
+    /// The view around a field says its style as it renders, and may take the field as it was
+    /// rendered before that.
+    #[gpui::test]
+    fn a_style_said_again_leaves_a_rendered_field_its_colours(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state);
+        let mut native = VisualTestContext::from_window(view.window_handle.into(), cx);
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        view.input.update(&mut native, |state, _| {
+            let caret = state.editor_style.caret;
+            assert_ne!(caret.a, 0., "a colour left unset is the theme's");
+            state.set_editor_style(InputEditorStyle::default());
+            assert_eq!(state.editor_style.caret, caret);
+        });
     }
 
     #[gpui::test]

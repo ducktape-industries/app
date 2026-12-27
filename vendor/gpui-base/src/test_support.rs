@@ -512,6 +512,9 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
     fn moves_along(&self) -> bool {
         self.inner.moves_along()
     }
+    fn shows(&self) -> gpui::Shows {
+        self.inner.shows()
+    }
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -709,6 +712,9 @@ impl<E: Element> Element for ObservedText<E> {
     }
     fn moves_along(&self) -> bool {
         self.inner.moves_along()
+    }
+    fn shows(&self) -> gpui::Shows {
+        self.inner.shows()
     }
     fn request_layout(
         &mut self,

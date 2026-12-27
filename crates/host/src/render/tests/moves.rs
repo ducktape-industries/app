@@ -44,11 +44,11 @@ fn card() -> wire::Node {
     still("card", div().w(px(40.)).h(px(40.)).bg(red()))
 }
 
-fn over_a_card(held: Option<f32>, enter: bool) -> wire::Node {
+pub(super) fn over_a_card(held: Option<f32>, enter: bool) -> wire::Node {
     over_a_card_in(held, enter, timing())
 }
 
-fn over_a_card_in(held: Option<f32>, enter: bool, height: wire::Timing) -> wire::Node {
+pub(super) fn over_a_card_in(held: Option<f32>, enter: bool, height: wire::Timing) -> wire::Node {
     let motion = wire::Motion {
         height: Some(height),
         enter: enter.then(wire::Enter::default),

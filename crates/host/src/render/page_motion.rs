@@ -385,25 +385,21 @@ impl ViewTree {
         Some((finger.uncovered.clone(), finger.progress))
     }
 
-    /// The page on top, `page` as drawn, moving over or under the page it
-    /// replaced while that lasts, or off the page kept under it while a
-    /// finger holds it; as drawn otherwise.
-    pub(super) fn moving_page(
+    /// Where the screens are while the page being drawn is on its way, the
+    /// other page, and whether that is the one on top.
+    fn page_on_its_way(
         &mut self,
-        page: AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<(motion::Placed, Entity<ViewTree>, bool)> {
         let on_top = self
             .page
             .as_ref()
             .is_some_and(|(path, _)| *path == self.authored_path);
         if !on_top {
-            return page;
+            return None;
         }
-        // where the screens are, the other page, and whether it is the one
-        // on top
-        let (placed, other, over) = if let Some(moving) = self.page_motion.as_mut() {
+        if let Some(moving) = self.page_motion.as_mut() {
             let tween = *moving.tween.get_or_insert_with(|| {
                 Tween::thrown(moving.from, 1., moving.velocity, moving.motion, cx)
                     .as_asked(window, cx)
@@ -415,18 +411,31 @@ impl ViewTree {
                 draws::since(at, "page.moves");
             }
             if tween.done(now) {
-                return page;
+                return None;
             }
             // it is still moving at `now`: one clock read for the frame
             // asked for and the place drawn
             window.request_animation_frame();
             let placed = moving.slide.at(progress, tween.time(now), moving.pop);
-            (placed, moving.leaving.clone(), moving.pop)
-        } else if let Some(finger) = &self.finger {
-            let (_, slide) = motion::stack(true, cx);
-            let placed = slide.at(finger.progress, finger.progress, true);
-            (placed, finger.uncovered.clone(), false)
-        } else {
+            return Some((placed, moving.leaving.clone(), moving.pop));
+        }
+        let finger = self.finger.as_ref()?;
+        let (_, slide) = motion::stack(true, cx);
+        let placed = slide.at(finger.progress, finger.progress, true);
+        Some((placed, finger.uncovered.clone(), false))
+    }
+
+    /// The page on top, `page` as drawn, moving over or under the page it
+    /// replaced while that lasts, or off the page kept under it while a
+    /// finger holds it; as drawn otherwise.
+    pub(super) fn moving_page(
+        &mut self,
+        page: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((placed, other, over)) = self.page_on_its_way(window, cx) else {
+            self.motions.stands_in_place(&self.authored_path);
             return page;
         };
         let below = self.below_the_page(&self.authored_path);
@@ -438,13 +447,14 @@ impl ViewTree {
             .occlude()
             .child(other)
             .into_any_element();
+        let stands_on = self.motions.ground_mark(&self.authored_path, false);
+        let (other, page) = ((None, other), (Some(stands_on), page));
         let (top, under) = match over {
             true => (other, page),
             false => (page, other),
         };
         let ground = crate::theme::hsla(crate::theme::palette(cx).background);
-        let screen = |left: f32, content: AnyElement| {
-            let [on_it, off_it] = self.motions.ground_marks(false);
+        let screen = |left: f32, (stands_on, content): (Option<AnyElement>, AnyElement)| {
             div()
                 .absolute()
                 .top_0()
@@ -453,9 +463,8 @@ impl ViewTree {
                 .w_full()
                 .pb(below)
                 .bg(ground)
-                .child(on_it)
+                .children(stands_on)
                 .child(content)
-                .child(off_it)
         };
         let both = div()
             .relative()

@@ -948,6 +948,10 @@ impl Element for Scope {
         true
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1048,6 +1052,7 @@ impl Render for ViewTree {
         let (lent_tip, layer) = match &self.lent {
             Some(lent) => {
                 let tip = tip.map(|tip| pointer::lifted(cx.entity_id(), tip));
+                self.owned().placed_in_an_outer_layer |= tip.is_some();
                 (
                     tip.map(|tip| deferred::over_layer(tip, deferred::TIP, &lent.portal)),
                     None,
@@ -1084,7 +1089,7 @@ impl Render for ViewTree {
             .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acts(false)))
             .capture_any_mouse_up(cx.listener(|tree, _, _, _| tree.acted = true))
             .capture_key_down(cx.listener(|tree, _, _, _| tree.acts(true)))
-            .child(self.motions.pane_mark(cx.entity().downgrade()))
+            .child(self.motions.pane_mark())
             .children(mask)
             .child(pointer::pane(
                 cx.entity_id(),

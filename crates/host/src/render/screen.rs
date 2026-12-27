@@ -8,7 +8,7 @@ use gpui_kit::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Screen {
     pub(super) portal: deferred::Portal,
     past: Edges<Pixels>,

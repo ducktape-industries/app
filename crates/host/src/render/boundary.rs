@@ -59,7 +59,8 @@ pub(super) struct Composite {
 pub(super) struct Owned {
     view: Option<EntityId>,
     pub(super) played: super::moving::Played,
-    pub(super) links: HashSet<AuthoredPath>,
+    /// Keeps what is known of each group of links in it ([`super::text::links::Links`]).
+    pub(super) links: Vec<Rc<()>>,
     pub(super) claims: HashSet<AuthoredPath>,
     pub(super) composites: Vec<Composite>,
     pub(super) row_holders: Vec<(AuthoredPath, bool)>,
@@ -70,9 +71,10 @@ pub(super) struct Owned {
     pub(super) pinched: Vec<gpui_kit::DrawnBounds>,
     pub(super) frames: Vec<Rc<super::embedded::Drawn>>,
     pub(super) placed_in_an_outer_layer: bool,
-    /// Whether it drew by the size of the body the view stands in: a sheet's docking, or what an
-    /// embedded view is lent.
+    /// Whether it drew by the size of the body the view stands in, as a sheet docks.
     pub(super) goes_by_the_body: bool,
+    /// Whether a node in it slides to its place. It is drawn wherever the layout takes that, but not as
+    /// its scroller goes along with what a person opened.
     pub(super) slides: bool,
     pub(super) follows: Vec<Follows>,
     /// Each voice it follows, and whether that one spoke as it was drawn.
@@ -534,15 +536,6 @@ impl ViewTree {
         }
     }
 
-    pub(super) fn touch_what_slides(&self, cx: &mut Context<Self>) {
-        for owned in self.holds() {
-            let owned = owned.borrow();
-            if let Some(view) = owned.view.filter(|_| owned.slides) {
-                App::notify(cx, view);
-            }
-        }
-    }
-
     pub(super) fn touch_down_to(&self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
         let owner = |len: usize| self.places.named.get(&path[..len])?.drawn();
         for owner in (1..=path.len()).filter_map(owner) {
@@ -630,18 +623,15 @@ impl ViewTree {
         for view in self.left_behind(now, cx.entity_id()) {
             App::notify(cx, view);
         }
-        let mut links = HashSet::new();
-        let mut lists = HashSet::new();
-        let mut coloured = HashSet::new();
-        for owned in self.holds() {
-            let owned = owned.borrow();
-            links.extend(owned.links.iter().cloned());
-            lists.extend(owned.composites.iter().map(|list| list.at.clone()));
-            lists.extend(owned.claims.iter().cloned());
-            coloured.extend(owned.code.iter().copied());
-        }
-        self.links.retain(|key, _| links.contains(key));
-        self.revealed.retain(|list, _| lists.contains(list));
+        self.links.retain(|_, links| links.are_drawn());
+        let holds = self.holds();
+        let owners = || holds.iter().map(|owned| owned.borrow());
+        self.revealed.retain(|list, _| {
+            owners().any(|owned| {
+                owned.claims.contains(list) || owned.composites.iter().any(|held| held.at == *list)
+            })
+        });
+        let coloured = owners().flat_map(|owned| owned.code.clone()).collect();
         self.code.keep(&coloured);
     }
 
@@ -666,6 +656,7 @@ impl ViewTree {
         self.touch_owners(cx, |owned| {
             owned.view.is_some() && owned.placed_in_an_outer_layer
         });
+        self.frames_place_again(cx);
         self.recoloured = Default::default();
         self.walked = 0;
         self.entering = false;
@@ -773,6 +764,9 @@ impl ViewTree {
 
     /// Whether `node`, being drawn, is the one the tree holds at its path, and an owner there.
     fn is_the_owner_here(&self, node: &wire::Node) -> bool {
+        if !owns(node) && !super::moving::goes_on(node) {
+            return false;
+        }
         let path = &self.authored_path;
         self.tree.at(path).is_some_and(|at| {
             let here = self.tree.node_at(&at);

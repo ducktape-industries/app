@@ -167,6 +167,10 @@ impl gpui_kit::Element for Words {
         gpui_kit::Element::moves_along(&self.text)
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Element::shows(&self.text)
+    }
+
     fn a11y_role(&self) -> Option<Role> {
         gpui_kit::Element::a11y_role(&self.text)
     }

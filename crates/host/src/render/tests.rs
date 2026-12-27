@@ -394,6 +394,7 @@ mod typed;
 mod unfolds;
 mod uniform_list;
 mod variable_list;
+mod widths;
 
 #[test]
 fn zoom_scales_typography_spacing_and_control_dimensions_together() {

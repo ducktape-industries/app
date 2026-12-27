@@ -119,6 +119,9 @@ fn slices(
 impl Lit {
     fn over(&self, window: &Window) -> Option<Bounds<Pixels>> {
         let align = window.text_style().text_align;
+        if align != gpui_kit::TextAlign::Left {
+            window.shows(gpui_kit::Shows::Box);
+        }
         let geometry = gpui_base::text::TextRangeGeometry::new(&self.layout, align);
         let lines = geometry.bounds(0..usize::MAX);
         lines.reduce(|over, line| over.union(&line))
@@ -139,6 +142,10 @@ impl Element for Lit {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Place
     }
 
     fn request_layout(

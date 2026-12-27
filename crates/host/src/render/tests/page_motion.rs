@@ -285,6 +285,39 @@ fn what_two_pages_hold_by_one_name_goes_from_the_one_to_the_other_and_back(
 }
 
 #[gpui_kit::test]
+fn a_name_goes_from_row_to_row_of_a_page_that_no_row_was_drawn_on_since_it_came_to_rest(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let room = |held: usize| {
+        let row = |at: usize| {
+            let motion = wire::Motion {
+                moves: Some(super::motion::goes(Some("face"))),
+                ..Default::default()
+            };
+            let look = div().w(px(40.)).h(px(40.));
+            let face = super::moves::moving("face", look, motion, Vec::new());
+            let look = div().w_full().h(px(60.)).flex_none().style().clone();
+            container_with_style(&format!("row-{at}"), look, (at == held).then_some(face))
+        };
+        page_of("room", 1, (0..2).map(row).collect())
+    };
+    let top = |native: &mut gpui_kit::VisualTestContext| f32::from(bounds(native, "face").top());
+    let (tree, mut native) = open(cx, page("rooms", 0));
+    show(&tree, &mut native, room(0));
+    assert!(left(&mut native, "room") > 0., "the page does not slide");
+    later(&tree, &mut native, Duration::from_secs(1));
+    plays(&tree, &mut native, 5);
+    assert!(!moving(&tree, &native));
+    let began = top(&mut native);
+    show(&tree, &mut native, room(1));
+    near(top(&mut native), began, "it starts from the row it was in");
+    plays(&tree, &mut native, 100);
+    near(top(&mut native), began + 60., "and ends in the other");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn a_page_and_the_name_it_takes_along_are_on_their_way_in_its_first_drawing(
     cx: &mut gpui_kit::TestAppContext,
 ) {

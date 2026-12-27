@@ -131,6 +131,7 @@ impl Window {
             let bounds = hitbox.bounds;
             let met = bounds.intersect(&hitbox.content_mask.bounds);
             let met = Some(met).filter(|met| !met.is_empty());
+            let bounds = Some(bounds).filter(|bounds| !bounds.is_empty());
             format!("{bounds:?}, met in {met:?}, {:?}", hitbox.behavior)
         });
         AsDrawn {

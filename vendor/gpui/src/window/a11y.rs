@@ -466,13 +466,15 @@ impl A11y {
     }
 
     /// Takes the nodes at `range` of the last frame's tree, which hold every node under them, as
-    /// children of the current one, each told where a scroll has it now. Those of `hitboxes`, which
-    /// come with them, that stand in none of them stand in the current one now.
+    /// children of the current one, each told where a scroll has it now, or the box `refitted` has for
+    /// it. Those of `hitboxes`, which come with them, that stand in none of them stand in the current
+    /// one now.
     pub(crate) fn replay(
         &mut self,
         range: Range<usize>,
         hitboxes: &[Hitbox],
         scrolled: Point<Pixels>,
+        refitted: &FxHashMap<NodeId, Bounds<Pixels>>,
         scale_factor: f32,
     ) {
         if !self.is_active() {
@@ -496,11 +498,15 @@ impl A11y {
             }
             self.focus_ids
                 .extend(last.focus_ids.remove(&id).map(|focus| (id, focus)));
-            self.node_bounds.extend(
-                last.node_bounds
-                    .remove(&id)
-                    .map(|placed| (id, placed.moved(scrolled))),
-            );
+            let mut placed = last.node_bounds.remove(&id);
+            if let Some(placed) = &mut placed {
+                *placed = placed.moved(scrolled);
+                if let Some(bounds) = refitted.get(&id) {
+                    placed.bounds = *bounds;
+                    node.set_bounds(placed.rect(scale_factor));
+                }
+            }
+            self.node_bounds.extend(placed.map(|placed| (id, placed)));
             let listeners = last.action_listeners.remove(&id);
             self.action_listeners
                 .extend(listeners.map(|listeners| (id, listeners)));

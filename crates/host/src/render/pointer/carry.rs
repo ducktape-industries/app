@@ -430,6 +430,10 @@ impl Element for Lifts {
         true
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,

@@ -6,6 +6,7 @@
 
 use super::{
     DrawPhase, GaveUp, HitTest, PaintIndex, PrepaintStateIndex, Whole, Window,
+    reads::Reads,
     reuse::{Answer, Around, ClippedView, LaidAside, Painted, Prepainted, Reach},
 };
 use crate::{
@@ -118,8 +119,8 @@ struct Place {
     painted: Painted,
     /// What clips what it paints.
     clip: Clip,
-    /// What it read as it was drawn last, which the views around it read too.
-    accessed: FxHashSet<EntityId>,
+    /// What it read as it was drawn last.
+    reads: Option<Reads>,
     /// How far what is around it was taken, and it along, since it was drawn.
     taken: Point<Pixels>,
 }
@@ -259,7 +260,7 @@ impl Window {
             let tree = &self.rendered_frame.dispatch_tree;
             match tree.kept_around(view) {
                 Some(part) => self.add_part(&mut parts, part),
-                None if tree.draws(view) || self.reuse.read_unkept.contains(&view) => {
+                None if tree.draws(view) || self.is_read_unkept(view) => {
                     return Err(Whole::Unkept);
                 }
                 None => {}
@@ -487,7 +488,8 @@ impl Window {
         }
         self.reuse.alone = None;
         self.next_frame.tell_hovers();
-        self.graft(place, around.start, paint_start, around.reach, cx);
+        let reach = around.reach();
+        self.graft(place, around.start, paint_start, reach, cx);
         DrawnAlone::Drawn { pointed }
     }
 
@@ -577,7 +579,7 @@ impl Window {
         let view = state.view()?;
         let prepainted = state.prepainted.clone()?;
         let painted = state.painted.clone()?;
-        let accessed = state.accessed.clone();
+        let reads = state.reads.clone();
 
         let mut within = prepainted.within;
         let mut around = Vec::new();
@@ -636,12 +638,16 @@ impl Window {
             prepainted,
             painted,
             clip,
-            accessed,
+            reads,
             taken,
         })
     }
 
-    fn kept_view_at(&mut self, number: Number) -> Option<&mut ViewElementState> {
+    fn is_read_unkept(&self, entity: EntityId) -> bool {
+        (self.reuse.read_unkept.as_ref()).is_some_and(|reads| reads.holds(entity))
+    }
+
+    pub(super) fn kept_view_at(&mut self, number: Number) -> Option<&mut ViewElementState> {
         self.element_state_at::<Box<ViewElementState>>(number)
             .map(|state| &mut **state)
     }
@@ -672,21 +678,27 @@ impl Window {
             self.reuse.clips.push(ClippedView { view, by });
         }
         let inputs = &place.prepainted.inputs.around;
-        self.text_style_stack.push(inputs.text_style.clone().into());
+        self.text_style_stack.push(inputs.text_style.clone());
         self.rem_size_override_stack.push(inputs.rem_size);
         self.element_opacity = inputs.pose.opacity;
         let stands = self
             .kept_view(&place.id)
             .and_then(|state| state.stands.as_ref());
         let (offset, through) = stands
-            .map(|stands| (stands.offset + place.bounds().origin, stands.through))
+            .map(|stands| {
+                let offset = stands.offset + place.bounds().origin;
+                ((offset, offset - stands.offset_within), stands.through)
+            })
             .unzip();
-        self.element_offset_stack.extend(offset);
+        if let Some(((offset, around), drawing)) = offset.zip(self.reuse.prepainting.last_mut()) {
+            drawing.offset = around;
+            self.element_offset_stack.push(offset);
+        }
         self.element_transform_stack.extend(through.flatten());
     }
 
     /// Takes on what lies between a view and the one around it that keeps its drawing.
-    fn step_where(&mut self, id: &GlobalElementId) {
+    pub(super) fn step_where(&mut self, id: &GlobalElementId) {
         let stands = self.kept_view(id).and_then(|state| state.stands.as_ref());
         let Some(stands) = stands else {
             return;
@@ -780,7 +792,7 @@ impl Window {
         if let Some(state) = self.kept_view(&place.id) {
             state.prepainted = Some(place.prepainted);
             state.painted = Some(place.painted);
-            state.accessed = place.accessed;
+            state.reads = place.reads;
         }
         match why {
             GaveUp::Stale => DrawnAlone::Again,
@@ -1065,13 +1077,11 @@ impl Window {
         prepainted.map_or_else(Vec::new, |prepainted| prepainted.holds.clone())
     }
 
-    /// Has the views around the part take in what it reaches, reads and is painted by.
+    /// Has the views around the part take in what it reaches and is painted by.
     fn tell_around(&mut self, place: &Place, reach: Reach) {
         let Some(state) = self.kept_view(&place.id) else {
             return;
         };
-        let read_anew = state.accessed.difference(&place.accessed);
-        let read_anew = read_anew.copied().collect::<Vec<_>>();
         let mut inside = state.stands.as_ref().map(|stands| stands.groups.clone());
         let Some(part) = state.painted.clone() else {
             return;
@@ -1080,14 +1090,11 @@ impl Window {
             let Some(state) = self.kept_view(id) else {
                 return;
             };
-            state.accessed.extend(read_anew.iter().copied());
             if let Some(prepainted) = &mut state.prepainted {
                 prepainted.reach.takes_in(reach.before(*taken));
             }
             if let Some(painted) = &mut state.painted {
-                painted.reach = painted.reach.join(&(part.reach - *taken));
-                painted.asks_sight |= part.asks_sight;
-                painted.hears = painted.hears.and(part.hears);
+                painted.reach.takes_in(part.reach.taken(-*taken));
                 for (name, hitbox) in &part.groups {
                     let is_inside = (inside.iter().flatten())
                         .any(|(inner, id)| inner == name && Some(*id) == *hitbox);

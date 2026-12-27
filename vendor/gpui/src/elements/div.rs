@@ -23,8 +23,8 @@ use crate::{
     KeyboardButton, KeyboardClickEvent, Keystroke, LayoutId, Length, LongPressEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent,
     MouseMoveEvent, MousePressureEvent, MouseUpEvent, Overflow, PanWay, ParentElement, PinchEvent,
-    Pixels, Point, Position, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size,
-    Style, StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window,
+    Pixels, Point, Position, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Shows,
+    Size, Style, StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window,
     WindowControlArea, point, px, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
@@ -2097,6 +2097,11 @@ impl Element for Div {
         self.prepaint_listener.is_none() && scrolls.is_none() && anchors.is_none()
     }
 
+    /// What it paints of its box, or cuts by it, it says as it does.
+    fn shows(&self) -> Shows {
+        Shows::Nothing
+    }
+
     fn a11y_role(&self) -> Option<accesskit::Role> {
         // Nodes with `GenericContainer` should never be reported to accesskit.
         // Equivalent to an HTML div with no role.
@@ -2634,6 +2639,9 @@ impl Interactivity {
                     }
                 }
 
+                if style.clips() {
+                    window.shows(Shows::Box);
+                }
                 window.with_text_style(style.text_style().cloned(), |window| {
                     window.with_content_mask(
                         style.overflow_mask(bounds, window.rem_size()),
@@ -2876,6 +2884,9 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
+                if style.clips() {
+                    window.shows(Shows::Box);
+                }
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
@@ -3001,6 +3012,7 @@ impl Interactivity {
         if marks.iter().all(|mark| mark.is_empty()) {
             return;
         }
+        window.shows(Shows::Box);
         let corner_radii = style.corner_radii.to_pixels(window.rem_size());
         let corner_radii = corner_radii.clamp_radii_for_quad_size(bounds.size);
         for mark in marks {
@@ -4804,6 +4816,10 @@ where
 
     fn moves_along(&self) -> bool {
         self.element.moves_along()
+    }
+
+    fn shows(&self) -> Shows {
+        self.element.shows()
     }
 
     fn a11y_role(&self) -> Option<accesskit::Role> {

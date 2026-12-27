@@ -637,6 +637,10 @@ impl Element for Measured {
         true
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,

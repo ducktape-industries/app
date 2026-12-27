@@ -5,8 +5,8 @@ use super::boundary::Lowering;
 use super::moving::{along_after, easing};
 use super::*;
 use gpui_kit::{
-    AnyElement, Bounds, Display, LayoutId, Length, Pixels, Refineable as _, Style, StyleRefinement,
-    Window, px,
+    AnyElement, Bounds, Display, DrawnBounds, LayoutId, Length, Pixels, Refineable as _, Style,
+    StyleRefinement, Window, px,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -30,7 +30,8 @@ pub(super) struct Folds {
 
 #[derive(Clone, Copy)]
 pub(super) struct Height {
-    width: Pixels,
+    /// The frame it was drawn in, which tells how wide the last one had it.
+    frame: DrawnBounds,
     from: Pixels,
     rests: Pixels,
     since: Duration,
@@ -111,9 +112,9 @@ impl Former {
 }
 
 impl Height {
-    fn rested(width: Pixels, rests: Pixels, now: Duration) -> Self {
+    fn rested(frame: DrawnBounds, rests: Pixels, now: Duration) -> Self {
         Self {
-            width,
+            frame,
             from: rests,
             rests,
             since: now,
@@ -170,6 +171,11 @@ impl Fold {
         self.frame.refine(&frame);
     }
 
+    /// Whether its height eases to the one that what it holds has.
+    pub(super) fn takes_time(&self) -> bool {
+        self.timing.duration_ms > 0
+    }
+
     fn goes_on(&self, height: &Height, now: Duration) {
         let waits = Duration::from_millis(self.timing.delay_ms.into());
         let sets_out = height.since + waits;
@@ -183,7 +189,7 @@ impl Fold {
         let height = self.folds.heights.borrow().get(&self.at).copied();
         let height = height.filter(|_| !self.is_first_drawn);
         let was_carried = height.is_some_and(|height| height.carried);
-        let goes_along = self.carried || was_carried || self.timing.duration_ms == 0;
+        let goes_along = self.carried || was_carried || !self.takes_time();
         let is_what_it_draws = goes_along && !self.empty;
         self.asked = match height {
             Some(_) if is_what_it_draws => None,
@@ -221,13 +227,14 @@ impl Fold {
             false => own,
         };
         let now = window.draw_clock();
-        let width = bounds.size.width;
+        let (frame, width) = (window.drawn_bounds(bounds), bounds.size.width);
         let rested = Height {
             carried: self.carried,
-            ..Height::rested(width, rests, now)
+            ..Height::rested(frame, rests, now)
         };
         let was_shut = |was: &Height| was.rests == px(0.);
-        let is_laid_anew = |was: &Height| was.width != width && !self.empty && !was_shut(was);
+        let had_another_width = |was: &Height| was.frame.was(window).size.width != width;
+        let is_laid_anew = |was: &Height| had_another_width(was) && !self.empty && !was_shut(was);
         let next = |was: Option<Height>| match was {
             None if self.opens => Height {
                 from: px(0.),
@@ -235,7 +242,7 @@ impl Fold {
             },
             None => rested,
             Some(_) if self.asked.is_none() => rested,
-            Some(was) if !apart(was.rests, rests) => Height { width, ..was },
+            Some(was) if !apart(was.rests, rests) => Height { frame, ..was },
             Some(was) if is_laid_anew(&was) => rested,
             Some(was) => Height {
                 from: was.at(now, &self.timing),

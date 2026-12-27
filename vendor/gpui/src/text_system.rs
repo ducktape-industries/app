@@ -976,6 +976,28 @@ impl WindowTextSystem {
         Ok(lines)
     }
 
+    /// The lines of a text as they are wrapped at another width.
+    pub(crate) fn wrap_again(
+        &self,
+        lines: &[WrappedLine],
+        wrap_width: Option<Pixels>,
+        line_clamp: Option<usize>,
+    ) -> SmallVec<[WrappedLine; 1]> {
+        let mut wrapped_lines = 0;
+        let wrap = |line: &WrappedLine| {
+            let max_lines = line_clamp.map(|max| max.saturating_sub(wrapped_lines));
+            let cache = &self.line_layout_cache;
+            let layout = cache.wrap_again(&line.layout, &line.text, wrap_width, max_lines);
+            wrapped_lines += layout.wrap_boundaries.len();
+            WrappedLine {
+                layout,
+                text: line.text.clone(),
+                decoration_runs: line.decoration_runs.clone(),
+            }
+        };
+        lines.iter().map(wrap).collect()
+    }
+
     pub(crate) fn finish_frame(&self) {
         self.line_layout_cache.finish_frame()
     }

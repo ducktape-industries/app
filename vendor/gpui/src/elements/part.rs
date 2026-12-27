@@ -4,7 +4,7 @@
 use crate::{
     AnyElement, AnyView, App, AppContext as _, Bounds, Context, Element, ElementId, Entity,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point, Render,
-    ScaledPixels, TransformationMatrix, Window,
+    ScaledPixels, Shows, TransformationMatrix, Window,
 };
 use std::panic::Location;
 
@@ -68,6 +68,10 @@ impl Element for Part {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> Shows {
+        Shows::Nothing
     }
 
     fn request_layout(

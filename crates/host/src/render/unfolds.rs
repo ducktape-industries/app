@@ -547,7 +547,7 @@ impl ViewTree {
         let laid = scroller.as_ref().and_then(|key| self.was_laid(&press, key));
         if let Some(key) = scroller.as_ref().filter(|_| is_held && laid.is_some()) {
             self.touch_from(key, &press.path, cx);
-            self.touch_what_slides(cx);
+            self.touch_owners(cx, |owned| owned.slides);
         }
         let body = match opened {
             Opened::InAFrame { .. } => Body::AsToldBy,

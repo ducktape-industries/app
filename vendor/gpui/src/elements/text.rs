@@ -1,11 +1,11 @@
-use crate::taffy::Holds;
+use crate::taffy::{Holds, Measured};
 use crate::{
     ActiveTooltip, AnyElement, AnyView, App, AvailableSpace, Bounds, DispatchPhase, Element,
     ElementId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    SharedString, Size, TextAlign, TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom,
-    WhiteSpace, Window, WrappedLine, WrappedLineLayout, point, px, register_tooltip_mouse_handlers,
-    set_tooltip_on_window, size, text_system::InlineRoom,
+    SharedString, Shows, Size, TextAlign, TextOverflow, TextRun, TextStyle, TooltipId,
+    TruncateFrom, WhiteSpace, Window, WrappedLine, WrappedLineLayout, point, px,
+    register_tooltip_mouse_handlers, set_tooltip_on_window, size, text_system::InlineRoom,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -184,6 +184,10 @@ impl Element for Text {
         true
     }
 
+    fn shows(&self) -> Shows {
+        Shows::Place
+    }
+
     fn a11y_role(&self) -> Option<accesskit::Role> {
         if self.id.is_some() {
             Some(accesskit::Role::Label)
@@ -265,6 +269,10 @@ impl Element for &'static str {
         true
     }
 
+    fn shows(&self) -> Shows {
+        Shows::Place
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -334,6 +342,10 @@ impl Element for SharedString {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> Shows {
+        Shows::Place
     }
 
     fn request_layout(
@@ -612,6 +624,10 @@ impl Element for StyledText {
         true
     }
 
+    fn shows(&self) -> Shows {
+        Shows::Place
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -752,7 +768,9 @@ impl TextMeasure {
     /// The final measurement's lines (`final_layout`, made after any sizing probes) are
     /// kept for painting, since Taffy may serve that measurement from its cache instead
     /// of measuring again, and a probe's lines would be painted in bounds that weren't
-    /// computed from them.
+    /// computed from them. A first probe's are, as there is nothing else to paint.
+    ///
+    /// The text is shaped once: for another width its lines are wrapped again.
     fn measure(
         &self,
         known_dimensions: Size<Option<Pixels>>,
@@ -760,7 +778,7 @@ impl TextMeasure {
         final_layout: bool,
         window: &mut Window,
         cx: &mut App,
-    ) -> Size<Pixels> {
+    ) -> Measured {
         let Self {
             text,
             runs,
@@ -806,7 +824,30 @@ impl TextMeasure {
             && wrap_width == text_layout.wrap_width
             && truncate_width == text_layout.truncate_width
         {
-            return size;
+            return Measured {
+                size,
+                holds: Holds::TheOneBefore,
+            };
+        }
+
+        let mut rooms = rooms.clone();
+        if let Some(wrap_width) = wrap_width {
+            for room in &mut rooms {
+                room.width = room.width.min(wrap_width);
+            }
+        }
+        let wrapped = element_state.0.borrow().as_ref().and_then(|held| {
+            let is_all_of_it = truncate_width.or(held.truncate_width).is_none();
+            let has_its_fonts = self.font_generation == window.text_system().font_generation();
+            let has_lines = !held.lines.is_empty() && held.rooms == rooms;
+            (is_all_of_it && has_its_fonts && has_lines).then(|| {
+                let text_system = window.text_system();
+                let lines = text_system.wrap_again(&held.lines, wrap_width, text_style.line_clamp);
+                (lines, held.len)
+            })
+        });
+        if let Some((lines, len)) = wrapped {
+            return self.answer(lines, len, rooms, wrap_width, truncate_width, final_layout);
         }
 
         let (text, runs) = if let Some(truncate_width) = truncate_width {
@@ -852,12 +893,6 @@ impl TextMeasure {
             (text.clone(), Cow::Borrowed(runs.as_slice()))
         };
         let len = text.len();
-        let mut rooms = rooms.clone();
-        if let Some(wrap_width) = wrap_width {
-            for room in &mut rooms {
-                room.width = room.width.min(wrap_width);
-            }
-        }
 
         // Text that fails to shape is measured as empty.
         let (lines, len) = window
@@ -873,30 +908,67 @@ impl TextMeasure {
             .log_err()
             .map(|lines| (lines, len))
             .unwrap_or_default();
+        self.answer(lines, len, rooms, wrap_width, truncate_width, final_layout)
+    }
 
+    fn answer(
+        &self,
+        lines: SmallVec<[WrappedLine; 1]>,
+        len: usize,
+        rooms: Vec<InlineRoom>,
+        wrap_width: Option<Pixels>,
+        truncate_width: Option<Pixels>,
+        final_layout: bool,
+    ) -> Measured {
+        let line_height = self.line_height;
         let mut size: Size<Pixels> = Size::default();
         for line in &lines {
             let line_size = line.size(line_height);
             size.height += line_size.height;
             size.width = size.width.max(line_size.width).ceil();
         }
-        if final_layout || element_state.0.borrow().is_none() {
-            element_state.0.borrow_mut().replace(TextLayoutInner {
-                lines,
-                rooms,
-                len,
-                line_height,
-                wrap_width,
-                truncate_width,
-                size: Some(size),
-                bounds: None,
-            });
+        let mut held = self.element_state.0.borrow_mut();
+        if !final_layout && held.is_some() {
+            return Measured {
+                size,
+                holds: Holds::TheOneBefore,
+            };
         }
-        size
+        let before = held.take();
+        let alike = before.filter(|before| before.rooms == rooms && before.is_drawn_as(&lines));
+        let is_alike = alike.is_some();
+        *held = Some(TextLayoutInner {
+            lines,
+            rooms,
+            len,
+            line_height,
+            wrap_width,
+            truncate_width,
+            size: Some(size),
+            bounds: alike.and_then(|before| before.bounds),
+        });
+        Measured {
+            size,
+            holds: match is_alike {
+                true => Holds::TheOneBefore,
+                false => Holds::This,
+            },
+        }
     }
 }
 
 impl TextLayoutInner {
+    /// Whether `lines` are painted as the ones it holds, by an alignment to where they begin.
+    fn is_drawn_as(&self, lines: &[WrappedLine]) -> bool {
+        let is_alike = |(one, other): (&WrappedLine, &WrappedLine)| {
+            Arc::ptr_eq(&one.layout.unwrapped_layout, &other.layout.unwrapped_layout)
+                && one.layout.wrap_boundaries == other.layout.wrap_boundaries
+                && one.text == other.text
+                && one.decoration_runs == other.decoration_runs
+        };
+        self.lines.len() == lines.len() && self.lines.iter().zip(lines).all(is_alike)
+    }
+
     /// Where the glyph at the byte `index` is painted with `align`.
     fn painted_position(&self, index: usize, align: TextAlign) -> Option<Point<Pixels>> {
         let bounds = self.bounds?;
@@ -953,7 +1025,6 @@ impl TextLayout {
                 ..self.measurement(text, runs, window)
             },
             TextMeasure::reuse_measurement,
-            Holds::Settled,
             TextMeasure::measure,
         )
     }
@@ -1037,6 +1108,9 @@ impl TextLayout {
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;
         let text_style = window.text_style();
+        if text_style.text_align != TextAlign::Left {
+            window.shows(Shows::Box);
+        }
         for line in &element_state.lines {
             if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
                 line.paint_background(
@@ -1343,6 +1417,10 @@ impl Element for InteractiveText {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> Shows {
+        Shows::Place
     }
 
     fn a11y_role(&self) -> Option<accesskit::Role> {
@@ -1689,22 +1767,28 @@ mod tests {
                     TextLayout::default()
                         .measurement(text.clone(), None, window)
                         .measure(Size::default(), space, false, window, cx)
+                        .size
                 };
 
             let layout = TextLayout::default();
             let mut measure = layout.measurement(text.clone(), None, window);
-            let narrow_size = measure.measure(Size::default(), narrow, true, window, cx);
+            let narrow_size = measure
+                .measure(Size::default(), narrow, true, window, cx)
+                .size;
             // An unconstrained probe measures the unwrapped text, rather than answering
             // with the size of whatever was measured before it.
-            let unconstrained_size =
-                measure.measure(Size::default(), unconstrained, false, window, cx);
+            let unconstrained_size = measure
+                .measure(Size::default(), unconstrained, false, window, cx)
+                .size;
             assert_eq!(unconstrained_size, fresh_size(unconstrained, window, cx));
             assert!(unconstrained_size.width > narrow_size.width);
             assert!(unconstrained_size.height < narrow_size.height);
 
             // Probes don't replace the lines kept for painting; the final measurement does.
             assert_eq!(painted_height(&layout), Some(narrow_size.height));
-            let wide_size = measure.measure(Size::default(), wide, false, window, cx);
+            let wide_size = measure
+                .measure(Size::default(), wide, false, window, cx)
+                .size;
             assert!(wide_size.height < narrow_size.height);
             assert_eq!(painted_height(&layout), Some(narrow_size.height));
             measure.measure(Size::default(), wide, true, window, cx);
@@ -1718,7 +1802,7 @@ mod tests {
             assert_eq!(painted_height(&next_layout), Some(wide_size.height));
             for space in [narrow, wide, unconstrained] {
                 assert_eq!(
-                    next.measure(Size::default(), space, false, window, cx),
+                    next.measure(Size::default(), space, false, window, cx).size,
                     fresh_size(space, window, cx)
                 );
             }

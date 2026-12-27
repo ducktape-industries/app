@@ -6,14 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DevicePixels, Edges,
-    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size,
-    bounds_tree::BoundsTree, point, radians, size,
+    HitboxId, Hsla, LayoutId, NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels,
+    Size, bounds_tree::BoundsTree, point, radians, size,
 };
-use smallvec::SmallVec;
-use std::{
-    cell::RefCell, collections::VecDeque, fmt::Debug, iter::Peekable, mem, ops::Range, rc::Rc,
-    slice,
-};
+use gpui_util::collections::FxHashMap;
+use smallvec::{SmallVec, smallvec};
+use std::{cell::RefCell, fmt::Debug, iter::Peekable, mem, ops::Range, rc::Rc, slice};
 
 #[expect(missing_docs)]
 pub type DrawOrder = u32;
@@ -39,15 +37,13 @@ impl PaddedBool32 {
     }
 }
 
+/// What was painted with one place in the drawing order, by kind and texture.
 struct Layer {
-    /// Which of what was painted in layers is this one's.
-    primitives: SmallVec<[Range<usize>; 1]>,
+    primitives: Vec<Primitive>,
+    /// The box around all that shows of it, but for what clips it from around it.
     bounds: Bounds<ScaledPixels>,
     max_kind: PrimitiveKind,
     max_shared_kind: PrimitiveKind,
-    /// Whether a native view was painted in the layer, which then can't be
-    /// drawn as one: what was painted after the view has to cover it.
-    has_native_view: bool,
 }
 
 /// What a frame shows. It is painted as a tree: each view that keeps its drawing, and each element
@@ -65,11 +61,6 @@ pub struct Scene {
     /// Whether the lists below show what is painted.
     is_sorted: bool,
     primitive_bounds: BoundsTree,
-    layer_stack: Vec<usize>,
-    layers: VecDeque<Layer>,
-    layered: Vec<Option<Primitive>>,
-    /// Each native view with its hitbox where it was painted first.
-    first_painted: Vec<(NativeViewId, HitboxId)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<PaintedPath>,
@@ -85,11 +76,27 @@ pub struct Scene {
 #[derive(Default)]
 struct Painting {
     operations: Vec<PaintOperation>,
+    grounds: Vec<Ground>,
+    /// Which of the operations are the paintings it holds.
+    holds: Vec<usize>,
+    /// The layers begun since the outermost one that is open, and which of them are open.
+    layers: Vec<Layer>,
+    open: Vec<usize>,
     /// The box around all that shows of it, but for what clips it from around it.
     bounds: Bounds<ScaledPixels>,
     has_native_view: bool,
     /// How far scrolls had what it stands in, and it along, as it was painted alone.
     taken: Point<ScaledPixels>,
+}
+
+/// A quad over all of an element's box, which follows that where the view it is in keeps its drawing at
+/// another size.
+struct Ground {
+    of: LayoutId,
+    /// The corners', before the box held them in.
+    radii: Corners<Pixels>,
+    /// Which of the operations it is.
+    at: usize,
 }
 
 /// A view's painting where the one around it holds it. Whoever paints that one anew without the
@@ -103,6 +110,18 @@ pub(crate) struct Placed {
     clip: Option<ContentMask<ScaledPixels>>,
 }
 
+/// Where the boxes of some elements are now that did not go along with the drawing they are in.
+pub(crate) struct Refit {
+    pub(crate) now: FxHashMap<LayoutId, NowAt>,
+    pub(crate) scale_factor: f32,
+}
+
+/// The box of an element, and what a quad over all of it is painted over.
+pub(crate) struct NowAt {
+    pub(crate) size: Size<Pixels>,
+    pub(crate) painted: Bounds<ScaledPixels>,
+}
+
 /// Where what is in a painting stands, and what clips it.
 #[derive(Clone, Copy, Default)]
 struct Standing {
@@ -110,12 +129,10 @@ struct Standing {
     clip: Option<ContentMask<ScaledPixels>>,
 }
 
-/// One step of what a painting shows, each primitive where it stands and clipped by all that is
-/// around it, with the box that leaves of it.
-enum Shown {
-    StartLayer,
-    Primitive(Primitive, Bounds<ScaledPixels>),
-    EndLayer,
+/// One step of what a painting shows.
+enum Shown<'a> {
+    Primitive(&'a Primitive),
+    Layer(&'a Layer),
 }
 
 /// What a scene shows in some boxes, laid one under another as a scene of its own: rendered in one
@@ -153,10 +170,6 @@ impl Scene {
     fn unsort(&mut self) {
         self.is_sorted = false;
         self.primitive_bounds.clear();
-        self.layer_stack.clear();
-        self.layers.clear();
-        self.layered.clear();
-        self.first_painted.clear();
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -174,11 +187,16 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self) {
-        self.painted.operations.push(PaintOperation::StartLayer);
+        self.painted.open.push(self.painted.layers.len());
+        self.painted.layers.push(Layer::new());
     }
 
     pub fn pop_layer(&mut self) {
-        self.painted.operations.push(PaintOperation::EndLayer);
+        self.painted.open.pop();
+        if self.painted.open.is_empty() {
+            self.painted.put_layers_down();
+            self.painted.layers.clear();
+        }
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
@@ -191,9 +209,25 @@ impl Scene {
         }
         let is_native_view = primitive.kind() == PrimitiveKind::NativeView;
         self.painted.takes_in(bounds, is_native_view);
-        self.painted
-            .operations
-            .push(PaintOperation::Primitive(primitive));
+        match self.painted.open.last() {
+            Some(layer) => self.painted.layers[*layer].takes_in(primitive, bounds),
+            None => (self.painted.operations).push(PaintOperation::Primitive(primitive)),
+        }
+    }
+
+    /// Paints the ground of the element `of`. It is held where nothing of it shows too, as its box may
+    /// come to be larger.
+    pub(crate) fn insert_ground(&mut self, of: LayoutId, quad: Quad, radii: Corners<Pixels>) {
+        let painted = quad.transformation.transform_bounds(quad.bounds);
+        self.reach = self.reach.join(&painted);
+        let shown = painted.intersect(&quad.content_mask.bounds);
+        if !shown.is_empty() {
+            self.painted.takes_in(shown, false);
+        }
+        self.painted.put_layers_down();
+        let at = self.painted.operations.len();
+        self.painted.grounds.push(Ground { of, radii, at });
+        self.painted.operations.push(PaintOperation::Ground(quad));
     }
 
     /// Begins what a view paints, up to [`Self::end_painting`]. What clips it is kept apart from the
@@ -205,6 +239,7 @@ impl Scene {
     pub(crate) fn end_painting(&mut self) -> Placed {
         let (clip, around) = self.around.pop().unwrap_or_default();
         let painting = mem::replace(&mut self.painted, around);
+        debug_assert!(painting.open.is_empty(), "unbalanced scene layers");
         let placed = Placed {
             painting: Rc::new(RefCell::new(painting)),
             scrolled: Point::default(),
@@ -214,6 +249,12 @@ impl Scene {
         placed
     }
 
+    /// Ends what was begun to be painted, and shows none of it.
+    pub(crate) fn give_up_painting(&mut self) {
+        let (_, around) = self.around.pop().unwrap_or_default();
+        self.painted = around;
+    }
+
     /// Holds what a view painted before in what is painted now.
     pub(crate) fn place(&mut self, placed: Placed) {
         let standing = Standing::default().of(&placed);
@@ -221,150 +262,68 @@ impl Scene {
         let bounds = standing.shows(painting.bounds);
         self.painted.takes_in(bounds, painting.has_native_view);
         drop(painting);
+        self.painted.put_layers_down();
+        let at = self.painted.operations.len();
+        self.painted.holds.push(at);
         self.painted
             .operations
             .push(PaintOperation::Painting(placed));
     }
 
-    fn start_layer(&mut self) {
-        self.layer_stack.push(self.layers.len());
-        self.layers.push_back(Layer {
-            primitives: SmallVec::new(),
-            bounds: Bounds::default(),
-            max_kind: PrimitiveKind::Shadow,
-            max_shared_kind: PrimitiveKind::NativeView,
-            has_native_view: false,
+    /// Lays what shows of a painting that stands as `standing`, in its place in the drawing order.
+    fn show(&mut self, painting: &Painting, standing: Standing) {
+        painting.show(standing, &mut |shown, standing, bounds| match shown {
+            Shown::Primitive(primitive) => {
+                let kind = primitive.kind();
+                let order = self
+                    .primitive_bounds
+                    .insert(bounds, kind, kind.max_shared_kind());
+                self.lay(primitive, standing, order);
+            }
+            Shown::Layer(layer) => {
+                let order =
+                    self.primitive_bounds
+                        .insert(bounds, layer.max_kind, layer.max_shared_kind);
+                for primitive in &layer.primitives {
+                    self.lay(primitive, standing, order);
+                }
+            }
         });
     }
 
-    fn end_layer(&mut self) {
-        self.layer_stack.pop();
-        if self.layer_stack.is_empty() {
-            while let Some(layer) = self.layers.pop_front() {
-                self.insert_layer(layer);
-            }
-            self.layered.clear();
-        }
-    }
-
-    fn insert_layer(&mut self, layer: Layer) {
-        if layer.primitives.is_empty() {
+    fn lay(&mut self, primitive: &Primitive, standing: Standing, order: DrawOrder) {
+        let clip = standing.clips(*primitive.content_mask());
+        let painted = primitive.painted_bounds() + standing.by;
+        if painted.intersect(&clip.bounds).is_empty() {
             return;
         }
-        if layer.has_native_view {
-            self.insert_layer_around_native_views(layer);
-            return;
-        }
-        let order =
-            self.primitive_bounds
-                .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
-        for index in layer.primitives.into_iter().flatten() {
-            if let Some(primitive) = self.layered[index].take() {
-                self.push_primitive(primitive, order);
-            }
-        }
-    }
-
-    /// Inserts a layer that a native view was painted in.
-    ///
-    /// A layer's primitives share one place in the drawing order, where they
-    /// are drawn by kind and not in the order they were painted. A native
-    /// view erases what is drawn before it, so the layer is inserted in parts:
-    /// what was painted before each view, the view, and what was painted after.
-    fn insert_layer_around_native_views(&mut self, layer: Layer) {
-        let mut part = Vec::new();
-        for index in layer.primitives.into_iter().flatten() {
-            let Some(primitive) = self.layered[index].take() else {
-                continue;
-            };
-            if primitive.kind() == PrimitiveKind::NativeView {
-                self.insert_layer_part(std::mem::take(&mut part));
-                self.insert_layer_part(vec![primitive]);
-            } else {
-                part.push(primitive);
-            }
-        }
-        self.insert_layer_part(part);
-    }
-
-    fn insert_layer_part(&mut self, primitives: Vec<Primitive>) {
-        let Some(first) = primitives.first() else {
-            return;
+        let at = Laid {
+            by: standing.by,
+            clip,
+            order,
         };
-        let mut bounds = first.clipped_bounds();
-        let mut max_kind = PrimitiveKind::Shadow;
-        let mut max_shared_kind = PrimitiveKind::NativeView;
-        for primitive in &primitives {
-            let kind = primitive.kind();
-            bounds = bounds.join(&primitive.clipped_bounds());
-            max_kind = max_kind.max(kind);
-            max_shared_kind = max_shared_kind.min(kind.max_shared_kind());
-        }
-        let order = self
-            .primitive_bounds
-            .insert(bounds, max_kind, max_shared_kind);
-        for primitive in primitives {
-            self.push_primitive(primitive, order);
-        }
-    }
-
-    /// Finds the place of a primitive in the drawing order, `bounds` of which show.
-    fn sort_in(&mut self, primitive: Primitive, bounds: Bounds<ScaledPixels>) {
-        let kind = primitive.kind();
-        if let Primitive::NativeView(native_view) = &primitive
-            && !(self.first_painted.iter()).any(|(id, _)| *id == native_view.id)
-        {
-            self.first_painted
-                .push((native_view.id, native_view.hitbox_id));
-        }
-        if let Some(&layer) = self.layer_stack.last()
-            && let Some(layer) = self.layers.get_mut(layer)
-        {
-            layer.bounds = layer.bounds.join(&bounds);
-            layer.max_kind = layer.max_kind.max(kind);
-            layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
-            layer.has_native_view |= kind == PrimitiveKind::NativeView;
-            let index = self.layered.len();
-            match layer.primitives.last_mut() {
-                Some(range) if range.end == index => range.end += 1,
-                _ => layer.primitives.push(index..index + 1),
-            }
-            self.layered.push(Some(primitive));
-        } else {
-            let order = self
-                .primitive_bounds
-                .insert(bounds, kind, kind.max_shared_kind());
-            self.push_primitive(primitive, order);
-        }
-    }
-
-    fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
         match primitive {
-            Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
-            Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
-            Primitive::Path(mut path) => {
-                path.order = order;
-                self.paths.push(path);
-            }
-            Primitive::Underline(underline) => {
-                self.underlines.push(Underline { order, ..underline })
-            }
-            Primitive::MonochromeSprite(sprite) => self
-                .monochrome_sprites
-                .push(MonochromeSprite { order, ..sprite }),
-            Primitive::SubpixelSprite(sprite) => self
-                .subpixel_sprites
-                .push(SubpixelSprite { order, ..sprite }),
-            Primitive::PolychromeSprite(sprite) => self
-                .polychrome_sprites
-                .push(PolychromeSprite { order, ..sprite }),
-            Primitive::Surface(mut surface) => {
-                surface.order = order;
-                self.surfaces.push(surface);
-            }
+            Primitive::Shadow(shadow) => self.shadows.push(Shadow {
+                shape_bounds: shadow.shape_bounds + at.by,
+                ..shadow.laid(at)
+            }),
+            Primitive::Quad(quad) => self.quads.push(quad.laid(at)),
+            Primitive::Path(path) => self.paths.push(path.laid(at)),
+            Primitive::Underline(underline) => self.underlines.push(underline.laid(at)),
+            Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(sprite.laid(at)),
+            Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(sprite.laid(at)),
+            Primitive::PolychromeSprite(sprite) => self.polychrome_sprites.push(sprite.laid(at)),
+            Primitive::Surface(surface) => self.surfaces.push(PaintSurface {
+                order,
+                bounds: surface.bounds + at.by,
+                content_mask: clip,
+                ..surface.clone()
+            }),
             Primitive::NativeView(native_view) => self.native_views.push(PaintNativeView {
                 order,
-                ..native_view
+                bounds: native_view.bounds + at.by,
+                content_mask: clip,
+                ..*native_view
             }),
         }
     }
@@ -425,31 +384,17 @@ impl Scene {
             taken.height += region.size.height;
         }
         let mut scene = Scene::default();
-        let mut unopened = 0;
-        let is_in_one = |bounds: &Bounds<ScaledPixels>| {
-            (regions.iter()).any(|region| bounds.intersects(region))
-        };
-        self.painted
-            .show(Standing::default(), &is_in_one, &mut |shown| match shown {
-                Shown::StartLayer => unopened += 1,
-                Shown::EndLayer if unopened > 0 => unopened -= 1,
-                Shown::EndLayer => scene.end_layer(),
-                Shown::Primitive(primitive, bounds) => {
-                    for (region, at) in &laid {
-                        if bounds.intersects(region) {
-                            for _ in 0..mem::take(&mut unopened) {
-                                scene.start_layer();
-                            }
-                            let laid = primitive.laid(region, *at);
-                            let bounds = laid.clipped_bounds();
-                            if !bounds.is_empty() {
-                                scene.sort_in(laid, bounds);
-                            }
-                        }
-                    }
-                }
-            });
-        scene.sort();
+        for (region, at) in &laid {
+            let clip = ContentMask {
+                bounds: Bounds::new(*at, region.size),
+            };
+            let standing = Standing {
+                by: *at - region.origin,
+                clip: Some(clip),
+            };
+            scene.show(&self.painted, standing);
+        }
+        scene.sort(&self.painted);
         SceneParts {
             scene,
             laid,
@@ -459,50 +404,44 @@ impl Scene {
 
     pub fn finish(&mut self) {
         debug_assert!(self.around.is_empty(), "a view's painting never ended");
+        debug_assert!(self.painted.open.is_empty(), "unbalanced scene layers");
         self.unsort();
         let painted = mem::take(&mut self.painted);
-        painted.show(Standing::default(), &|_| true, &mut |shown| match shown {
-            Shown::StartLayer => self.start_layer(),
-            Shown::EndLayer => self.end_layer(),
-            Shown::Primitive(primitive, bounds) => self.sort_in(primitive, bounds),
-        });
+        self.show(&painted, Standing::default());
+        self.sort(&painted);
         self.painted = painted;
-        self.sort();
     }
 
-    fn sort(&mut self) {
-        debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+    /// Drops what shows of a native view elsewhere than where `painted` first has it, because a platform
+    /// view can only be in one place. Each box the scene shows `painted` in keeps what it has of that.
+    fn keep_native_views_painted_first(&mut self, painted: &Painting) {
+        if self.native_views.is_empty() {
+            return;
+        }
+        let first = painted.native_views_painted_first();
+        (self.native_views)
+            .retain(|native_view| first.contains(&(native_view.id, native_view.hitbox_id)));
+    }
+
+    /// Sorts the lists, which show `painted`.
+    fn sort(&mut self, painted: &Painting) {
         self.is_sorted = true;
-        let keys = &mut Vec::new();
-        sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
-        sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
-        self.paths.sort_by_key(|path| path.order);
-        sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
-        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
+        self.keep_native_views_painted_first(painted);
+        sort_by_key(&mut self.shadows, |shadow| (shadow.order, 0));
+        sort_by_key(&mut self.quads, |quad| (quad.order, 0));
+        sort_by_key(&mut self.paths, |path| (path.order, 0));
+        sort_by_key(&mut self.underlines, |underline| (underline.order, 0));
+        sort_by_key(&mut self.monochrome_sprites, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
-        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
+        sort_by_key(&mut self.subpixel_sprites, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
-        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
+        sort_by_key(&mut self.polychrome_sprites, |sprite| {
             (sprite.order, sprite.tile.texture_id.index)
         });
-        self.surfaces.sort_by_key(|surface| surface.order);
-        self.native_views
-            .sort_by_key(|native_view| native_view.order);
-        self.keep_first_painted_native_views();
-    }
-
-    /// Drops every occurrence of a native view but the one painted first,
-    /// because a platform view can only be in one place.
-    ///
-    /// That is the occurrence whose hitbox takes the view's mouse input. It
-    /// isn't always the first in the drawing order, which depends on what each
-    /// occurrence overlaps.
-    fn keep_first_painted_native_views(&mut self) {
-        let first_painted = &self.first_painted;
-        self.native_views
-            .retain(|native_view| first_painted.contains(&(native_view.id, native_view.hitbox_id)));
+        sort_by_key(&mut self.surfaces, |surface| (surface.order, 0));
+        sort_by_key(&mut self.native_views, |native_view| (native_view.order, 0));
     }
 
     #[cfg_attr(
@@ -536,44 +475,15 @@ impl Scene {
     }
 }
 
-/// Sorts small `(key, index)` pairs instead of the primitives themselves, then moves each
-/// primitive into place once. Primitives are large, so a comparison sort that shuffles them
-/// directly spends most of its time copying. Ties keep insertion order, as `sort_by_key`
-/// does, because the index is part of what is sorted.
-fn sort_in_place<T: Copy>(
-    primitives: &mut [T],
-    keys: &mut Vec<(u64, u32)>,
-    key: impl Fn(&T) -> (u32, u32),
-) {
+/// Sorts the runs of one key each and copies those, since layers lay many primitives in one: they are
+/// large and mostly stand in order. Ties keep the order they were painted in.
+fn sort_by_key<T: Clone>(primitives: &mut Vec<T>, key: impl Fn(&T) -> (u32, u32)) {
     if primitives.is_sorted_by_key(&key) {
         return;
     }
-    keys.clear();
-    keys.extend(primitives.iter().enumerate().map(|(index, primitive)| {
-        let (major, minor) = key(primitive);
-        ((major as u64) << 32 | minor as u64, index as u32)
-    }));
-    keys.sort_unstable();
-
-    // `keys[target].1` is the source index for `target`. Follow each cycle of that
-    // permutation, marking visited slots by pointing them at themselves.
-    for start in 0..primitives.len() {
-        if keys[start].1 as usize == start {
-            continue;
-        }
-        let displaced = primitives[start];
-        let mut target = start;
-        loop {
-            let source = keys[target].1 as usize;
-            keys[target].1 = target as u32;
-            if source == start {
-                primitives[target] = displaced;
-                break;
-            }
-            primitives[target] = primitives[source];
-            target = source;
-        }
-    }
+    let mut runs: Vec<_> = primitives.chunk_by(|a, b| key(a) == key(b)).collect();
+    runs.sort_by_key(|run| key(&run[0]));
+    *primitives = runs.concat();
 }
 
 /// The depth step between consecutive quads in a frame with `quad_count` quads.
@@ -627,10 +537,54 @@ impl PrimitiveKind {
 
 enum PaintOperation {
     Primitive(Primitive),
-    StartLayer,
-    EndLayer,
+    Ground(Quad),
+    Layer(Layer),
     /// What a view in it painted.
     Painting(Placed),
+}
+
+impl Layer {
+    fn new() -> Self {
+        Self {
+            primitives: Vec::new(),
+            bounds: Bounds::default(),
+            max_kind: PrimitiveKind::Shadow,
+            max_shared_kind: PrimitiveKind::NativeView,
+        }
+    }
+
+    fn takes_in(&mut self, primitive: Primitive, bounds: Bounds<ScaledPixels>) {
+        let kind = primitive.kind();
+        self.bounds = self.bounds.join(&bounds);
+        self.max_kind = self.max_kind.max(kind);
+        self.max_shared_kind = self.max_shared_kind.min(kind.max_shared_kind());
+        self.primitives.push(primitive);
+    }
+
+    /// The layers it is drawn as. Its primitives are drawn by kind and not in the order they were
+    /// painted, and a native view erases what is drawn before it, so it is one for what was painted
+    /// before each view, one for the view, and one for what was painted after.
+    fn around_native_views(self) -> SmallVec<[Self; 1]> {
+        let has_native_view = self.max_kind == PrimitiveKind::NativeView;
+        if !has_native_view {
+            return smallvec![self];
+        }
+        let mut parts: SmallVec<[Self; 1]> = smallvec![Self::new()];
+        for primitive in self.primitives {
+            let bounds = primitive.clipped_bounds();
+            let is_native_view = primitive.kind() == PrimitiveKind::NativeView;
+            if is_native_view {
+                parts.push(Self::new());
+            }
+            if let Some(part) = parts.last_mut() {
+                part.takes_in(primitive, bounds);
+            }
+            if is_native_view {
+                parts.push(Self::new());
+            }
+        }
+        parts
+    }
 }
 
 impl Painting {
@@ -639,37 +593,105 @@ impl Painting {
         self.has_native_view |= has_native_view;
     }
 
-    /// Goes through what shows of the painting that stands as `standing` where `is_seen` holds.
-    fn show(
-        &self,
-        standing: Standing,
-        is_seen: &dyn Fn(&Bounds<ScaledPixels>) -> bool,
-        see: &mut dyn FnMut(Shown),
-    ) {
+    /// Puts down what the open layers have so far, and the layers in them, under what is painted next.
+    fn put_layers_down(&mut self) {
+        for layer in &mut self.layers {
+            for mut layer in mem::replace(layer, Layer::new()).around_native_views() {
+                if !layer.primitives.is_empty() {
+                    let by_texture =
+                        |primitive: &Primitive| (primitive.kind(), primitive.texture());
+                    layer.primitives.sort_by_key(by_texture);
+                    self.operations.push(PaintOperation::Layer(layer));
+                }
+            }
+        }
+    }
+
+    /// Has each ground in the painting, which stands as `standing`, lie where `boxes` has its box now,
+    /// if it is among them. Answers the box around what shows of them.
+    fn refit_grounds(&mut self, standing: Standing, boxes: &Refit) -> Bounds<ScaledPixels> {
+        let mut shown = Bounds::default();
+        for Ground { of, radii, at } in &self.grounds {
+            let now = boxes.now.get(of).zip(self.operations.get_mut(*at));
+            let Some((now, PaintOperation::Ground(quad))) = now else {
+                continue;
+            };
+            quad.bounds = now.painted - standing.by;
+            let radii = radii.clamp_radii_for_quad_size(now.size);
+            quad.corner_radii = radii.scale(boxes.scale_factor);
+            let painted = quad.transformation.transform_bounds(quad.bounds);
+            shown = shown.join(&painted.intersect(&quad.content_mask.bounds));
+        }
+        self.takes_in(shown, false);
+        shown
+    }
+
+    /// The same, with each ground in the paintings it holds.
+    fn refit(&mut self, standing: Standing, boxes: &Refit) {
+        self.refit_grounds(standing, boxes);
+        let mut shown = Bounds::default();
+        for at in &self.holds {
+            let Some(PaintOperation::Painting(placed)) = self.operations.get(*at) else {
+                continue;
+            };
+            let (within, own) = (standing.of(placed), Standing::default().of(placed));
+            let mut painting = placed.painting.borrow_mut();
+            painting.refit(within, boxes);
+            shown = shown.join(&own.shows(painting.bounds));
+        }
+        self.takes_in(shown, false);
+    }
+
+    /// Goes through what shows of the painting, which stands as `standing`, with where each step stands
+    /// and the box that shows of it.
+    fn show(&self, standing: Standing, see: &mut dyn FnMut(Shown, Standing, Bounds<ScaledPixels>)) {
         for operation in &self.operations {
+            let mut step = |shown: Shown, bounds: Bounds<ScaledPixels>| {
+                let bounds = standing.shows(bounds);
+                if !bounds.is_empty() {
+                    see(shown, standing, bounds);
+                }
+            };
             match operation {
-                PaintOperation::StartLayer => see(Shown::StartLayer),
-                PaintOperation::EndLayer => see(Shown::EndLayer),
                 PaintOperation::Primitive(primitive) => {
-                    let clip = standing.clips(*primitive.content_mask());
-                    let painted = primitive.painted_bounds() + standing.by;
-                    let bounds = painted.intersect(&clip.bounds);
-                    if !bounds.is_empty() && is_seen(&bounds) {
-                        let mut primitive = primitive.clone().moved(standing.by);
-                        *primitive.content_mask_mut() = clip;
-                        see(Shown::Primitive(primitive, bounds));
+                    step(Shown::Primitive(primitive), primitive.clipped_bounds());
+                }
+                PaintOperation::Ground(quad) => {
+                    for strip in quad.strips().into_iter().map(Primitive::Quad) {
+                        step(Shown::Primitive(&strip), strip.clipped_bounds());
                     }
                 }
+                PaintOperation::Layer(layer) => step(Shown::Layer(layer), layer.bounds),
                 PaintOperation::Painting(placed) => {
                     let painting = placed.painting.borrow();
                     let standing = standing.of(placed);
-                    let bounds = standing.shows(painting.bounds);
-                    if !bounds.is_empty() && is_seen(&bounds) {
-                        painting.show(standing, is_seen, see);
+                    if !standing.shows(painting.bounds).is_empty() {
+                        painting.show(standing, see);
                     }
                 }
             }
         }
+    }
+
+    /// Each native view that shows, with its hitbox where it was painted first. That one takes the
+    /// view's mouse input. It isn't always the first in the drawing order, which depends on what each
+    /// occurrence overlaps.
+    fn native_views_painted_first(&self) -> Vec<(NativeViewId, HitboxId)> {
+        let mut first: Vec<(NativeViewId, HitboxId)> = Vec::new();
+        self.show(Standing::default(), &mut |shown, _, _| {
+            let primitives = match shown {
+                Shown::Primitive(primitive) => slice::from_ref(primitive),
+                Shown::Layer(layer) => layer.primitives.as_slice(),
+            };
+            for primitive in primitives {
+                if let Primitive::NativeView(native_view) = primitive
+                    && !first.iter().any(|(id, _)| *id == native_view.id)
+                {
+                    first.push((native_view.id, native_view.hitbox_id));
+                }
+            }
+        });
+        first
     }
 }
 
@@ -686,6 +708,58 @@ impl Placed {
             scrolled: scrolled + self.painting.borrow().taken,
             clip,
         }
+    }
+
+    /// Has each ground in it, and in what it holds, follow its box to where that is now.
+    pub(crate) fn refit(&self, boxes: &Refit) {
+        let standing = Standing::default().of(self);
+        self.painting.borrow_mut().refit(standing, boxes);
+    }
+
+    /// Has each ground in it, but for what it holds, follow its box to where that is now. Answers the
+    /// box around what shows of them, where it was drawn.
+    pub(crate) fn refit_its_own(&self, boxes: &Refit) -> Bounds<ScaledPixels> {
+        let standing = Standing::default().of(self);
+        let mut painting = self.painting.borrow_mut();
+        painting.refit_grounds(standing, boxes) - painting.taken
+    }
+
+    /// Which of its operations is what a view in it painted, which it holds as `placed`.
+    pub(crate) fn holds_at(&self, placed: &Self) -> Option<usize> {
+        let painting = self.painting.borrow();
+        let holds = |at: &usize| match painting.operations.get(*at) {
+            Some(PaintOperation::Painting(held)) => Rc::ptr_eq(&held.painting, &placed.painting),
+            _ => false,
+        };
+        painting.holds.iter().copied().find(holds)
+    }
+
+    /// Holds what a view in it paints now, which stands in the window as `placed`, in the place of its
+    /// operation `at`. Answers how that stands in it.
+    pub(crate) fn hold(&self, at: usize, placed: &Self) -> Self {
+        let by = Standing::default().of(self).by;
+        let held = Self {
+            painting: placed.painting.clone(),
+            scrolled: placed.scrolled - by,
+            clip: placed.clip.map(|clip| ContentMask {
+                bounds: clip.bounds - by,
+            }),
+        };
+        let mut painting = self.painting.borrow_mut();
+        let inner = held.painting.borrow();
+        let shown = Standing::default().of(&held).shows(inner.bounds);
+        painting.takes_in(shown, inner.has_native_view);
+        drop(inner);
+        if let Some(operation) = painting.operations.get_mut(at) {
+            *operation = PaintOperation::Painting(held.clone());
+        }
+        held
+    }
+
+    /// The box around what shows of it, where it was drawn.
+    pub(crate) fn drawn_box(&self) -> Bounds<ScaledPixels> {
+        let painting = self.painting.borrow();
+        painting.bounds - painting.taken
     }
 }
 
@@ -782,107 +856,13 @@ impl Primitive {
         self.painted_bounds().intersect(&self.content_mask().bounds)
     }
 
-    /// The primitive as it is painted `by` from where it was, with its clip and what it is painted
-    /// through.
-    fn moved(mut self, by: Point<ScaledPixels>) -> Self {
-        if by == Point::default() {
-            return self;
+    fn texture(&self) -> u32 {
+        match self {
+            Primitive::MonochromeSprite(sprite) => sprite.tile.texture_id.index,
+            Primitive::SubpixelSprite(sprite) => sprite.tile.texture_id.index,
+            Primitive::PolychromeSprite(sprite) => sprite.tile.texture_id.index,
+            _ => 0,
         }
-        self.content_mask_mut().bounds.origin += by;
-        let (bounds, transformation) = match &mut self {
-            Primitive::Shadow(shadow) => {
-                shadow.shape_bounds.origin += by;
-                (&mut shadow.bounds, Some(&mut shadow.transformation))
-            }
-            Primitive::Quad(quad) => (&mut quad.bounds, Some(&mut quad.transformation)),
-            Primitive::Underline(underline) => {
-                (&mut underline.bounds, Some(&mut underline.transformation))
-            }
-            Primitive::MonochromeSprite(sprite) => {
-                (&mut sprite.bounds, Some(&mut sprite.transformation))
-            }
-            Primitive::SubpixelSprite(sprite) => {
-                (&mut sprite.bounds, Some(&mut sprite.transformation))
-            }
-            Primitive::PolychromeSprite(sprite) => {
-                (&mut sprite.bounds, Some(&mut sprite.transformation))
-            }
-            Primitive::Surface(surface) => (&mut surface.bounds, None),
-            Primitive::NativeView(native_view) => (&mut native_view.bounds, None),
-            Primitive::Path(path) => {
-                path.move_by(by);
-                return self;
-            }
-        };
-        bounds.origin += by;
-        if let Some(transformation) = transformation {
-            *transformation = transformation.moved(by);
-        }
-        self
-    }
-
-    /// What `region` shows of the primitive, with the region's corner at `at`.
-    fn laid(&self, region: &Bounds<ScaledPixels>, at: Point<ScaledPixels>) -> Self {
-        let by = at - region.origin;
-        let place = Bounds::new(at, region.size);
-        let mut laid = self.clone();
-        let content_mask = match &mut laid {
-            Primitive::Shadow(Shadow {
-                transformation,
-                content_mask,
-                ..
-            })
-            | Primitive::Quad(Quad {
-                transformation,
-                content_mask,
-                ..
-            })
-            | Primitive::Underline(Underline {
-                transformation,
-                content_mask,
-                ..
-            })
-            | Primitive::MonochromeSprite(MonochromeSprite {
-                transformation,
-                content_mask,
-                ..
-            })
-            | Primitive::SubpixelSprite(SubpixelSprite {
-                transformation,
-                content_mask,
-                ..
-            })
-            | Primitive::PolychromeSprite(PolychromeSprite {
-                transformation,
-                content_mask,
-                ..
-            }) => {
-                *transformation = TransformationMatrix::unit()
-                    .translate(by)
-                    .compose(*transformation);
-                content_mask
-            }
-            Primitive::Path(path) => {
-                path.move_by(by);
-                &mut path.paint.content_mask
-            }
-            Primitive::Surface(PaintSurface {
-                bounds,
-                content_mask,
-                ..
-            })
-            | Primitive::NativeView(PaintNativeView {
-                bounds,
-                content_mask,
-                ..
-            }) => {
-                bounds.origin += by;
-                content_mask
-            }
-        };
-        content_mask.bounds.origin += by;
-        content_mask.bounds = content_mask.bounds.intersect(&place);
-        laid
     }
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
@@ -899,6 +879,7 @@ impl Primitive {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn content_mask_mut(&mut self) -> &mut ContentMask<ScaledPixels> {
         match self {
             Primitive::Shadow(shadow) => &mut shadow.content_mask,
@@ -913,6 +894,39 @@ impl Primitive {
         }
     }
 }
+
+/// Where a primitive is laid: `by` from where it was painted, in what clips it there.
+#[derive(Clone, Copy)]
+struct Laid {
+    by: Point<ScaledPixels>,
+    clip: ContentMask<ScaledPixels>,
+    order: DrawOrder,
+}
+
+macro_rules! laid_with_what_turns_it {
+    ($($kind:ident),*) => {$(
+        impl $kind {
+            fn laid(&self, at: Laid) -> Self {
+                Self {
+                    order: at.order,
+                    bounds: self.bounds + at.by,
+                    content_mask: at.clip,
+                    transformation: self.transformation.moved(at.by),
+                    ..*self
+                }
+            }
+        }
+    )*};
+}
+
+laid_with_what_turns_it!(
+    Shadow,
+    Quad,
+    Underline,
+    MonochromeSprite,
+    SubpixelSprite,
+    PolychromeSprite
+);
 
 #[cfg_attr(
     all(
@@ -1227,6 +1241,138 @@ pub struct Quad {
     pub border_widths: Edges<ScaledPixels>,
     pub transformation: TransformationMatrix,
     pub pad: [u32; 2], // align to 16 bytes
+}
+
+impl Quad {
+    /// What it is drawn by: itself, or the parts of it that anything shows in.
+    pub(crate) fn strips(self) -> SmallVec<[Quad; 5]> {
+        let has_background = !self.background.is_transparent();
+        let has_border =
+            self.border_widths != Edges::default() && !self.border_color.is_transparent();
+        if !has_background && !has_border {
+            return SmallVec::new();
+        }
+
+        // Strips split a quad along the axes, so one that is turned, or may be, stays whole.
+        let is_turned = self.transformation != TransformationMatrix::unit();
+        let is_rectangle =
+            self.border_widths == Edges::default() && self.corner_radii == Corners::default();
+        if is_turned || (has_background && is_rectangle) {
+            return smallvec![self];
+        }
+
+        let plain_border = self.corner_radii == Corners::default()
+            && self.border_style == BorderStyle::Solid
+            && (!has_background || self.border_color.is_opaque());
+
+        // Splitting off the interior leaves only the strips around it for the
+        // border and corner shading.
+        let outer_bounds = self.bounds;
+        let inner_bounds = if plain_border {
+            self.bounds.extend(self.border_widths.map(|width| -*width))
+        } else {
+            self.interior()
+        };
+
+        // A plain border's strips can be plain rectangles of the border color.
+        // Otherwise, each strip is the whole quad masked to the strip, so the
+        // border, corners and gradients are still shaded relative to the full quad.
+        let strip_quad = if plain_border {
+            Quad {
+                background: self.border_color.into(),
+                border_widths: Edges::default(),
+                ..self
+            }
+        } else {
+            self
+        };
+
+        if inner_bounds.is_empty() {
+            return smallvec![strip_quad];
+        }
+
+        let background = has_background.then(|| Quad {
+            content_mask: ContentMask {
+                bounds: self.content_mask.bounds.intersect(&inner_bounds),
+            },
+            border_widths: Edges::default(),
+            corner_radii: Corners::default(),
+            ..self
+        });
+
+        let strips = [
+            // Top
+            Bounds::from_corners(
+                outer_bounds.origin,
+                point(outer_bounds.right(), inner_bounds.top()),
+            ),
+            // Bottom
+            Bounds::from_corners(
+                point(outer_bounds.left(), inner_bounds.bottom()),
+                outer_bounds.bottom_right(),
+            ),
+            // Left
+            Bounds::from_corners(
+                point(outer_bounds.left(), inner_bounds.top()),
+                inner_bounds.bottom_left(),
+            ),
+            // Right
+            Bounds::from_corners(
+                inner_bounds.top_right(),
+                point(outer_bounds.right(), inner_bounds.bottom()),
+            ),
+        ];
+        let strips = strips.into_iter().map(|strip| Quad {
+            content_mask: ContentMask {
+                bounds: self.content_mask.bounds.intersect(&strip),
+            },
+            ..strip_quad
+        });
+        background.into_iter().chain(strips).collect()
+    }
+
+    /// About the largest box in it that neither its border nor its corners reach.
+    fn interior(&self) -> Bounds<ScaledPixels> {
+        let size = self.bounds.size;
+        let diagonal = (size.width.0 * size.width.0 + size.height.0 * size.height.0).sqrt();
+        if diagonal == 0. {
+            return Bounds::default();
+        }
+        // The interior's corners sit on the corner arcs. Taking the angle along
+        // the arc whose tangent is the quad's aspect ratio stays within 1% of
+        // the largest interior.
+        let cos = size.height.0 / diagonal;
+        let sin = size.width.0 / diagonal;
+
+        // A corner's inner border edge is a quarter ellipse around the
+        // corner's center, with the border widths taken off its radius.
+        let corner_inset = |radius: ScaledPixels, width_x: ScaledPixels, width_y: ScaledPixels| {
+            point(
+                width_x.max(radius - (radius - width_x) * cos),
+                width_y.max(radius - (radius - width_y) * sin),
+            )
+        };
+
+        let radii = &self.corner_radii;
+        let widths = &self.border_widths;
+        let top_left = corner_inset(radii.top_left, widths.left, widths.top);
+        let top_right = corner_inset(radii.top_right, widths.right, widths.top);
+        let bottom_right = corner_inset(radii.bottom_right, widths.right, widths.bottom);
+        let bottom_left = corner_inset(radii.bottom_left, widths.left, widths.bottom);
+
+        let antialias_inset = point(ScaledPixels(1.0), ScaledPixels(1.0));
+        Bounds::from_corners(
+            self.bounds.origin
+                + point(top_left.x.max(bottom_left.x), top_left.y.max(top_right.y))
+                + antialias_inset,
+            self.bounds.bottom_right()
+                - point(
+                    top_right.x.max(bottom_right.x),
+                    bottom_left.y.max(bottom_right.y),
+                )
+                - antialias_inset,
+        )
+    }
 }
 
 impl From<Quad> for Primitive {
@@ -1657,10 +1803,18 @@ impl PaintedPath {
         }
     }
 
-    fn move_by(&mut self, by: Point<ScaledPixels>) {
-        self.moved += point(by.x.0, by.y.0);
-        self.bounds.origin += by;
-        self.paint.bounds.origin += by;
+    fn laid(&self, at: Laid) -> Self {
+        Self {
+            order: at.order,
+            bounds: self.bounds + at.by,
+            tiles: self.tiles.clone(),
+            moved: self.moved + point(at.by.x.0, at.by.y.0),
+            paint: PathPaint {
+                bounds: self.paint.bounds + at.by,
+                content_mask: at.clip,
+                ..self.paint
+            },
+        }
     }
 
     pub fn tile_count(&self) -> usize {
@@ -1880,16 +2034,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_native_view_painted_twice_is_kept_where_it_was_painted_first() {
-        let native_view = |hitbox_id: HitboxId, x: f32| PaintNativeView {
+    fn native_view(hitbox_id: HitboxId, x: f32) -> PaintNativeView {
+        PaintNativeView {
             order: 0,
             id: NativeViewId::for_test(1),
             hitbox_id,
             bounds: square(x),
             content_mask: ContentMask { bounds: square(x) },
             background: Hsla::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_native_view_painted_twice_is_kept_where_it_was_painted_first() {
         let first_hitbox = HitboxId::placeholder();
         let second_hitbox = first_hitbox.next();
         let mut scene = Scene::default();
@@ -1908,6 +2065,32 @@ mod tests {
             .map(|native_view| native_view.bounds)
             .collect::<Vec<_>>();
         assert_eq!(shown, [square(0.)]);
+    }
+
+    #[test]
+    fn each_part_shows_what_lies_in_it_of_a_native_view_where_that_was_painted_first() {
+        let first_hitbox = HitboxId::placeholder();
+        let second_hitbox = first_hitbox.next();
+        let mut scene = Scene::default();
+        scene.insert_primitive(native_view(first_hitbox, 0.));
+        scene.insert_primitive(native_view(second_hitbox, 20.));
+        let half = |x: f32| Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(0.)),
+            size: size(ScaledPixels(5.), ScaledPixels(10.)),
+        };
+        let shows = |regions: &[Bounds<ScaledPixels>]| {
+            let parts = scene.parts(regions);
+            let native_views = parts.scene.native_views.iter();
+            native_views
+                .map(|native_view| (native_view.hitbox_id, native_view.content_mask.bounds))
+                .collect::<Vec<_>>()
+        };
+        let laid = |x: f32, y: f32| half(x) + point(ScaledPixels(0.), ScaledPixels(y));
+        assert_eq!(
+            shows(&[square(20.), half(0.), half(5.)]),
+            [(first_hitbox, laid(0., 10.)), (first_hitbox, laid(0., 20.)),]
+        );
+        assert!(shows(&[square(20.)]).is_empty());
     }
 
     #[test]
@@ -1934,6 +2117,39 @@ mod tests {
         scene.insert_primitive(quad(5.));
         scene.pop_layer();
         assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
+    }
+
+    #[test]
+    fn what_a_layer_paints_after_a_view_in_it_covers_the_view() {
+        let mut scene = Scene::default();
+        scene.push_layer();
+        scene.insert_primitive(underline(0.));
+        view(&mut scene, |scene| scene.insert_primitive(quad(0.)));
+        scene.insert_primitive(underline(5.));
+        scene.pop_layer();
+        assert_eq!(
+            batch_labels(&mut scene),
+            ["underlines (1)", "quads (1)", "underlines (1)"]
+        );
+    }
+
+    #[test]
+    fn a_layer_shows_what_the_box_around_its_view_leaves_of_it() {
+        let row = view(&mut Scene::default(), |scene| {
+            scene.push_layer();
+            scene.insert_primitive(unclipped(50.));
+            scene.insert_primitive(unclipped(70.));
+            scene.pop_layer();
+        });
+        let mut scene = Scene::default();
+        scene.place(scrolled(&row, -65.));
+        assert_eq!(shows(&mut scene), [[5., 15.]]);
+        let parts = scene.parts(&[square(10.)]);
+        let shown = parts.scene.quads.iter().map(|quad| {
+            let bounds = quad.bounds.intersect(&quad.content_mask.bounds);
+            [bounds.left().0, bounds.right().0]
+        });
+        assert_eq!(shown.collect::<Vec<_>>(), [[0., 5.]]);
     }
 
     #[test]

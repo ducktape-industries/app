@@ -93,6 +93,10 @@ impl<E: Element> Element for A11yDisabled<E> {
         self.inner.moves_along()
     }
 
+    fn shows(&self) -> gpui::Shows {
+        self.inner.shows()
+    }
+
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,

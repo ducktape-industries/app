@@ -39,10 +39,14 @@ line costs its row, and one that takes another line costs the list around it
   selected, that something around it is faded, its place among its rows where a
   reader is told of one, and the size a held resize gives it. When one of them
   moved, its parent notifies it as it places it.
+- The size of the body a view stands in is no part of that. A sheet alone goes by
+  it and asks for it as it is drawn (`supplies::Body`), in the tree or in a frame
+  that shares its layer, so another size marks what holds a sheet and nothing else
+  (`ViewTree::set_body`). With none open nothing is drawn for it. With one open the
+  tree whose layer it lies in is drawn with it.
 - What a node draws by something elsewhere in the tree is told to its owner by
   whatever moves that: the shell's controls going to another title row
-  (`find_title_row`), the pane's box changing under a node whose place eases
-  (`touch_what_slides`), a name taking another node's motion to a path
+  (`find_title_row`), a name taking another node's motion to a path
   (`owners_below`). A scroller moves by more hands than one (a wheel, a finger,
   its bar, a row it is asked to show), and each of them draws some of the tree.
   What the tree does once in a frame that draws any of it is `ViewTree::passes`,
@@ -94,13 +98,40 @@ line costs its row, and one that takes another line costs the list around it
 - A framed view is kept the same way: a change beside its frame leaves its
   drawing. What it puts in a layer of the tree around it (a frame that shares
   the pane's layer) is placed again in each drawing of that tree, which empties
-  the layer.
+  the layer, and with nothing there the frame is not drawn for it
+  (`ViewTree::frames_place_again`).
 - An owner that is laid elsewhere at the size it had is not drawn again: its last
   drawing goes there, as it goes along with a scroll. So a row that grows draws
   none of those under it, and a column of one width is not drawn as the edge of
   its pane is dragged. One in which something slides to its new place is drawn,
   and one that comes to lie at another part of a device pixel, if an edge in it
   is snapped otherwise there (`LastDrawing::is_laid_alike`).
+- An owner that is given another width is drawn only if something it shows goes by
+  that. So of the rows of a pane whose edge is dragged, those are drawn whose words
+  wrap otherwise, or that have a shadow, something at their right end or something
+  cut. A background and a border are not among it: gpui has them follow the box
+  they are of. What a row shows only under the pointer costs nothing while the
+  pointer is elsewhere. An element of the host's own says how much of its
+  box it shows (`Element::shows`, `Canvas::showing`): one that says nothing has the
+  row that holds it drawn at every width
+  (`crates/host/src/render/tests/gpui_reuse/fit.rs`).
+- An owner that shows nothing of the width itself is not drawn for one in it that
+  does. gpui takes what is the owner's own from the last frame and draws the one
+  in it in its place there, so a list that is given another width costs neither
+  the pane, the page nor the rows it lies in
+  (`crates/host/src/render/tests/gpui_reuse/around.rs`). An owner that puts
+  something in a layer of the tree is drawn with what it holds.
+- A node with a motion that is at rest costs its row nothing there. Where it was
+  drawn is kept for the next drawing to set out from, and that one asks where the
+  last frame had it (`Stood::was`), so the row need not be drawn to tell. Only a
+  node that slides to its new place asks where the layout has it, and is drawn as
+  that changes. Where a scroller goes along with what a person opened in it, the
+  layout says nothing of that for what stands above, so all that slides is drawn
+  (`Owned::slides`). None slides in the draw that gives its ground another box, which is
+  the tree's or that of the page or the sheet around it (`Ground::is_still`),
+  whatever box it was drawn on last (`crates/host/src/render/tests/widths.rs`). A
+  page is a ground only on its way: once it has come to rest, what it holds stands
+  on what is around it, drawn again since or not (`Ground::stood`).
 - A scroll draws the rows it brings in sight that were drawn far from there, once
   each, and no other, in a plain box as in a list. The last drawing of every
   other row stands and goes with the scroll, in sight, cut by an edge and out of
@@ -310,6 +341,7 @@ told where the scroll has them now, though the row is not drawn
 (`a_reader_is_told_where_each_row_is_after_a_scroll`).
 A window with a11y on (`a11y_on` in `/perf`) still builds its accessibility
 tree on every draw of the whole window; a part drawn alone tells its own nodes
-and no other. It is on while something reads the tree, a call of the door for
+and no other. In such a draw an owner is drawn with any in it that has to be, where
+it would keep its own drawing with a11y off. It is on while something reads the tree, a call of the door for
 as long as the call goes on, so a measurement that must not carry the door's
 draws uses the press that reads nothing ([README.md](README.md#the-door)).

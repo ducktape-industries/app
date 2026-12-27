@@ -1283,6 +1283,10 @@ impl Element for Marked {
         self.mark != Mark::Scope
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1359,6 +1363,10 @@ impl Element for Tipped {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
     }
 
     fn request_layout(
@@ -1440,6 +1448,10 @@ impl Element for TipSurface {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
     }
 
     fn request_layout(

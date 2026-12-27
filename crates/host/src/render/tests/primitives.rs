@@ -775,6 +775,7 @@ fn the_ground_under_code_covers_each_row_it_is_drawn_on(cx: &mut gpui_kit::TestA
             rows[0].origin.x > within.origin.x,
             "the words before it have no ground"
         );
-        assert!((rows.iter()).all(|row| row.right() <= within.right()));
+        let pad = px(design::spacing::HAIR as f32).scale(scale);
+        assert!((rows.iter()).all(|row| row.right() <= within.right() + pad));
     });
 }

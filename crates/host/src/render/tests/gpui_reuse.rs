@@ -15,6 +15,9 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod around;
+mod fit;
+
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A view that draws what it is told to and counts how often.
@@ -423,8 +426,8 @@ fn a_view_that_moves_as_it_grows_is_laid_out_anew_in_the_one_that_has_room(
     let ([root, page], mut native) = moved_as_a_line_comes(Some(200.), cx);
     assert_eq!(
         renders([&root, &page], &native),
-        [2, 3],
-        "the page once as it moved and once as what is in it grew"
+        [2, 2],
+        "the page is taken as it moves and drawn as what is in it grew"
     );
     is_where_a_whole_drawing_has_it(&mut native);
 }

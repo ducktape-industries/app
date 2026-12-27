@@ -283,6 +283,38 @@ impl ViewTree {
             .collect()
     }
 
+    /// What a frame that shares the layer this tree now draws in is lent. None where it has no layer.
+    fn lends(&self) -> Option<super::deferred::Lent> {
+        let body = (self.lent.as_ref()).map_or(&self.supplies.body, |lent| &lent.body);
+        Some(super::deferred::Lent {
+            portal: self.portal.clone()?,
+            mask: self.mask(),
+            body: body.clone(),
+            screen: self.screen.clone(),
+            under_the_bar: self.under_the_bar(),
+            home_bar: self.home_bar(),
+        })
+    }
+
+    /// Has the frames that share this tree's layer, which its drawing empties, place there again what
+    /// they placed. One that is lent something else by now is drawn whole.
+    pub(super) fn frames_place_again(&self, cx: &mut Context<Self>) {
+        let lends = self.lends();
+        for frame in self.drawn_frame_trees(cx) {
+            frame.update(cx, |frame, cx| {
+                if frame.lent.is_none() {
+                    return;
+                }
+                if frame.lent != lends {
+                    cx.notify();
+                    return;
+                }
+                frame.touch_owners(cx, |owned| owned.placed_in_an_outer_layer);
+                frame.frames_place_again(cx);
+            });
+        }
+    }
+
     fn frame_drawn(&mut self, path: &AuthoredPath) {
         let drawn = Rc::new(Drawn);
         self.frames
@@ -355,24 +387,7 @@ impl ViewTree {
         let pressed = focus.clone();
         let left = focus.clone();
         let frame_tree = tree.as_ref().map(|tree| tree.entity_id());
-        let lent = match (*shares_layer, self.portal.clone()) {
-            (true, Some(portal)) => Some(super::deferred::Lent {
-                portal,
-                mask: self.mask(),
-                body: self
-                    .lent
-                    .as_ref()
-                    .map_or(self.supplies.body, |lent| lent.body),
-                screen: self.screen.clone(),
-                under_the_bar: self.under_the_bar(),
-                home_bar: self.home_bar(),
-            }),
-            _ => None,
-        };
-        let mut owned = self.owned();
-        owned.placed_in_an_outer_layer |= lent.is_some();
-        owned.goes_by_the_body |= lent.is_some();
-        drop(owned);
+        let lent = shares_layer.then(|| self.lends()).flatten();
         let frame = div().id(native_id(id)).relative().refine_style(&style);
         let viewport = (!flows).then(|| {
             self.scrolls

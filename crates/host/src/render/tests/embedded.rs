@@ -1107,6 +1107,16 @@ fn takes_every_drag() -> wire::Node {
     })
 }
 
+/// The page as a seat of the app has it: its root keeps a drawing of its own.
+fn in_a_box(page: wire::Node) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: None,
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: None,
+        children: vec![page],
+    })
+}
+
 fn with_its_frame_put_out_of_sight(page: wire::Node) -> wire::Node {
     let hides = |node| match node {
         frame @ wire::Node::Embed { .. } => wire::Node::Container(view_wire::ContainerNode {
@@ -1182,6 +1192,50 @@ fn what_flies_in_a_frame_goes_over_its_page_only_where_the_page_shares_its_layer
     }
 }
 
+/// How often `tree` was drawn, and what owns a part of it.
+fn drawings(tree: &Entity<ViewTree>, native: &VisualTestContext) -> u64 {
+    let of_its_owners = super::redraw::renders(tree, native).into_values();
+    tree.read_with(native, |tree, _| tree.renders) + of_its_owners.sum::<u64>()
+}
+
+/// The body is told at every step of a drag of the pane's edge.
+#[gpui_kit::test]
+fn a_frame_that_shares_its_layer_is_drawn_for_another_body_only_where_a_sheet_in_it_docks_by_that(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let row = div().w_full().h(px(40.)).style().clone();
+    let row = container_with_style("row", row, []);
+    let sheet = super::redraw::sheet(0x0000ff);
+    let blue = gpui_kit::Hsla::from(gpui_kit::rgb(0x0000ff));
+    for (name, drawing, has_a_sheet) in [
+        ("frames-without-a-sheet", row, false),
+        ("frames-docks", sheet, true),
+    ] {
+        let network = crate::runtime::Network::new();
+        let page = sharing_its_layer(page_with_frame(100., 0.));
+        let (tree, inner, mut native) = framed_in(&network, cx, name, drawing, page);
+        let drawn = |native: &_| [&tree, &inner].map(|tree| drawings(tree, native));
+        let mut stands_in = |width: f32| {
+            let before = drawn(&native);
+            tree.update(&mut native, |tree, cx| {
+                tree.set_body(Some((width, 500.)), cx)
+            });
+            native.run_until_parked();
+            let draws = drawn(&native) != before;
+            assert_eq!(draws, has_a_sheet, "{name} at {width}");
+            let painted = native.update(|window, _| window.painted_quads());
+            let row = (painted.iter()).find(|quad| quad.background.as_solid() == Some(blue));
+            row.map(|row| row.bounds)
+        };
+        let centred = stands_in(1200.);
+        assert_eq!(centred.is_some(), has_a_sheet);
+        let docked = stands_in(300.);
+        assert_eq!(docked != centred, has_a_sheet);
+        assert_eq!(stands_in(280.), docked);
+        assert_eq!(stands_in(1200.), centred);
+    }
+}
+
 const VEIL: u32 = 0x112233;
 
 /// Rows with a dialog over them: a veil over all there is but a hole of 40 by 20 px, as the wide
@@ -1251,6 +1305,26 @@ fn what_a_frame_drew_over_its_page_leaves_from_over_all_of_it(cx: &mut gpui_kit:
         .advance_clock(std::time::Duration::from_millis(100));
     native.update(crate::render::refresh_and_draw);
     assert_eq!(veil_in(&mut native), stood, "on its way");
+}
+
+/// A page is drawn at each step of a drag of its pane's edge, and each drawing empties its layer.
+#[gpui_kit::test]
+fn a_page_that_is_drawn_draws_a_frame_that_shares_its_layer_only_for_what_that_placed_there(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (name, is_open) in [("frames-placed", true), ("frames-placed-nothing", false)] {
+        let network = crate::runtime::Network::new();
+        let page = in_a_box(sharing_its_layer(page_with_frame(100., 0.)));
+        let (tree, inner, mut native) = framed_in(&network, cx, name, veiled(is_open), page);
+        let (before, stood) = (drawings(&inner, &native), veil_in(&mut native));
+        assert_eq!(!stood.is_empty(), is_open, "{name}");
+        for _ in 0..2 {
+            tree.update(&mut native, |_, cx| cx.notify());
+            native.run_until_parked();
+            assert_eq!(veil_in(&mut native), stood, "{name}");
+        }
+        assert_eq!(drawings(&inner, &native) != before, is_open, "{name}");
+    }
 }
 
 #[gpui_kit::test]

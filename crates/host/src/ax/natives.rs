@@ -86,6 +86,7 @@ pub fn mark(native: Native) -> impl IntoElement {
         |_, _, _, _| {},
     )
     .moving_along()
+    .showing(gpui_kit::Shows::Nothing)
     .absolute()
     .inset_0()
 }
@@ -102,6 +103,7 @@ pub fn mask() -> impl IntoElement {
         |_, _, _, _| {},
     )
     .moving_along()
+    .showing(gpui_kit::Shows::Nothing)
     .absolute()
     .inset_0()
 }

@@ -4,10 +4,13 @@ use crate::{
     RenderOnce, Size, Style, StyleRefinement, WeakEntity,
 };
 use crate::{
-    Empty, Window,
+    Empty, Shows, Window,
     numbered::Number,
     taffy::{KeptLayout, LaidWithin},
-    window::reuse::{LastPaint, LayoutInputs, Painted, PrepaintInputs, Prepainted, Stands},
+    window::{
+        reads::Reads,
+        reuse::{LastPaint, LayoutInputs, Painted, PrepaintInputs, Prepainted, Stands},
+    },
 };
 use anyhow::Result;
 use gpui_util::collections::FxHashSet;
@@ -377,7 +380,8 @@ pub(crate) struct ViewElementState {
     layout: Option<ViewLayout>,
     pub(crate) prepainted: Option<Prepainted>,
     pub(crate) painted: Option<Painted>,
-    pub(crate) accessed: FxHashSet<EntityId>,
+    /// What it was drawn from, but for what the views in it that keep their own drawings were.
+    pub(crate) reads: Option<Reads>,
     pub(crate) stands: Option<Box<Stands>>,
     laid_within: Option<Box<LaidWithin>>,
     kept: KeptWith,
@@ -404,12 +408,13 @@ impl ViewElementState {
         element_states: Vec<Number>,
     ) -> Option<LaidOutView> {
         let layout = self.layout.as_ref()?;
+        let accessed = self.reads.as_ref().map(Reads::entities);
         let fresh = FreshLayout {
             layout: ViewLayout {
                 kept: layout.kept.clone(),
                 inputs: layout.inputs.clone(),
             },
-            accessed: self.accessed.clone(),
+            accessed: accessed.unwrap_or_default(),
             element_states,
         };
         Some(LaidOutView {
@@ -491,6 +496,14 @@ impl<V: View> Element for ViewElement<V> {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    /// One laid out at the size its composer gives lays its contents out in that size.
+    fn shows(&self) -> Shows {
+        match self.caching {
+            Caching::Sized(_) => Shows::Box,
+            Caching::Off | Caching::Retained => Shows::Nothing,
+        }
     }
 
     fn request_layout(
@@ -647,7 +660,6 @@ fn request_kept_layout(
     if let Some(laid_out) = window.laid_aside(entity_id, global_id, &inputs)
         && let Some(fresh) = &laid_out.fresh
     {
-        cx.entities.extend_accessed(fresh.accessed.iter().copied());
         return (window.place_layout(&fresh.layout.kept), laid_out);
     }
     let lies_as_it_did = !window.must_draw(entity_id) || window.hands_a_layout_over();
@@ -667,7 +679,6 @@ fn request_kept_layout(
             .take_if(|layout| !lies_as_it_did || layout.inputs != inputs);
         drop(kept);
         if let Some(layout) = &state.layout {
-            cx.entities.extend_accessed(state.accessed.iter().copied());
             let kept = layout.kept.clone();
             return (window.place_layout(&kept), LaidOutView::default());
         }
@@ -821,8 +832,9 @@ fn prepaint_view(
                     let (_, accessed) =
                         cx.detect_accessed_entities(true, |cx| element.prepaint(window, cx));
                     state.layout = Some(fresh.layout);
-                    state.accessed = fresh.accessed;
-                    state.accessed.extend(accessed);
+                    let mut reads = window.reads(fresh.accessed);
+                    reads.take_in(accessed);
+                    state.reads = Some(reads);
                     element
                 }
                 None => {
@@ -836,7 +848,7 @@ fn prepaint_view(
                     if let Some((layout, kept)) = state.layout.as_mut().zip(kept) {
                         layout.kept = kept;
                     }
-                    state.accessed = accessed;
+                    state.reads = Some(window.reads(accessed));
                     element
                 }
             };
@@ -859,14 +871,13 @@ fn replay_or_begin(
 ) -> Result<Box<LastPaint>, Box<PrepaintInputs>> {
     let (prepainted, painted) = (state.prepainted.take(), state.painted.take());
     let mut last = window.last_drawing(entity_id, prepainted, painted);
+    let layout = state.layout.as_ref().map(|layout| &*layout.kept);
     let stands = !fresh
         && !window.must_draw(entity_id)
-        && !(state.layout.as_ref()).is_some_and(|layout| window.asked_again(&layout.kept))
-        && (last.as_ref()).is_some_and(|last| window.can_replay(last, &inputs));
+        && (last.as_mut()).is_some_and(|last| window.can_replay(entity_id, last, &inputs, layout));
 
     if stands && let Some(last) = last.take() {
-        cx.entities.extend_accessed(state.accessed.iter().copied());
-        let (prepainted, paint) = window.replay_prepaint(entity_id, last, &inputs);
+        let (prepainted, paint) = window.replay_prepaint(entity_id, last, &inputs, cx);
         state.prepainted = Some(prepainted);
         return Ok(Box::new(paint));
     }
@@ -954,7 +965,9 @@ pub(crate) fn paint_view(
                         let began = window.begin_painting(entity_id, is_whole, cx);
                         let ((), accessed) =
                             cx.detect_accessed_entities(true, |cx| element.paint(window, cx));
-                        state.accessed.extend(accessed);
+                        if let Some(reads) = &mut state.reads {
+                            reads.take_in(accessed);
+                        }
                         Some(window.end_painting(entity_id, began, cx))
                     }
                     PrepaintedView::Replayed(last) => {

@@ -64,6 +64,7 @@ fn over(hears: impl Fn(&Hitbox, &mut Window, &mut App) + 'static) -> impl IntoEl
         },
     )
     .moving_along()
+    .showing(gpui_kit::Shows::Nothing)
     .absolute()
     .inset_0()
 }

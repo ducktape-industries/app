@@ -35,7 +35,7 @@
 use crate::InspectorElementPath;
 use crate::{
     A11ySubtreeBuilder, App, ArenaBox, AvailableSpace, Bounds, Context, DispatchNodeId, ElementId,
-    FocusHandle, InspectorElementId, LayoutId, Pixels, Point, Size, Style, Window,
+    FocusHandle, InspectorElementId, LayoutId, Pixels, Point, Shows, Size, Style, Window,
     util::FluentBuilder, window::with_element_arena,
 };
 use gpui_util::collections::FxHasher;
@@ -113,6 +113,17 @@ pub trait Element: 'static + Sized {
     /// [`Element::prepaint`], and what the element holds answers for itself.
     fn moves_along(&self) -> bool {
         false
+    }
+
+    /// How much of its box this element shows, for all that it draws and hears itself. A view that is
+    /// given another size keeps its drawing as long as nothing that is shown in it tells that, so an
+    /// element that draws, or lays anything out by itself, answers for whether that goes by where its box
+    /// begins alone or by where it ends too. What only its drawing tells it says there, by
+    /// [`Window::shows`]. All of its box unless it says otherwise. Asked after [`Element::paint`], so one
+    /// that is laid out and not painted shows nothing.
+    /// A view with one in it that does not go along ([`Element::moves_along`]) draws at another size.
+    fn shows(&self) -> Shows {
+        Shows::Box
     }
 
     /// Returns the accessible role for this element, if any.
@@ -471,6 +482,7 @@ impl<E: Element> Drawable<E> {
     }
 
     pub(crate) fn prepaint(&mut self, window: &mut Window, cx: &mut App) {
+        let is_apart = matches!(self.phase, ElementDrawPhase::LayoutComputed { .. });
         match mem::take(&mut self.phase) {
             ElementDrawPhase::RequestLayout {
                 layout_id,
@@ -525,6 +537,9 @@ impl<E: Element> Drawable<E> {
                 }
 
                 let node_id = window.next_frame.dispatch_tree.push_node();
+                let told_as = (global_id.as_ref().filter(|_| pushed_a11y_node))
+                    .map(GlobalElementId::accesskit_node_id);
+                let shown_around = window.begin_box(layout_id, bounds, is_apart, told_as);
                 let mut prepaint = self.element.prepaint(
                     global_id.as_ref(),
                     inspector_id.as_ref(),
@@ -534,6 +549,7 @@ impl<E: Element> Drawable<E> {
                     cx,
                 );
                 window.next_frame.dispatch_tree.pop_node();
+                window.end_box(node_id, shown_around);
                 if !self.element.moves_along() {
                     window.stays();
                 }
@@ -605,6 +621,7 @@ impl<E: Element> Drawable<E> {
                 }
 
                 window.next_frame.dispatch_tree.set_active_node(node_id);
+                let shown_around = window.begin_shows();
                 self.element.paint(
                     global_id.as_ref(),
                     inspector_id.as_ref(),
@@ -614,6 +631,8 @@ impl<E: Element> Drawable<E> {
                     window,
                     cx,
                 );
+                window.shows(self.element.shows());
+                window.end_box(node_id, shown_around);
 
                 if global_id.is_some() {
                     window.element_id_stack.pop();
@@ -814,6 +833,10 @@ impl Element for AnyElement {
         true
     }
 
+    fn shows(&self) -> Shows {
+        Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -872,6 +895,10 @@ impl Element for Empty {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> Shows {
+        Shows::Nothing
     }
 
     fn request_layout(

@@ -684,10 +684,10 @@ impl ViewTree {
         let path = self.authored_path.clone();
         self.owned().goes_by_the_body = true;
         let body = match &self.lent {
-            Some(lent) => lent.body,
-            None => self.supplies.body,
+            Some(lent) => &lent.body,
+            None => &self.supplies.body,
         };
-        let mut body = body.unwrap_or_else(|| window.viewport_size());
+        let mut body = body.get().unwrap_or_else(|| window.viewport_size());
         body.height = (body.height - self.under_the_bar()).max(px(0.));
         let (body_width_in_view_pixels, _) = super::zoom::viewport_in_view_pixels(
             f32::from(body.width),
@@ -811,11 +811,9 @@ impl ViewTree {
                     panel.child(div().flex_none().h(px(HANDLE_BAND)))
                 });
         }
-        let [on_it, off_it] = self.motions.ground_marks(fitted);
         let panel = panel
-            .child(on_it)
+            .child(self.motions.ground_mark(&path, fitted))
             .child(content)
-            .child(off_it)
             .when(goes, |panel| {
                 panel.child(div().absolute().inset_0().occlude())
             });

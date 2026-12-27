@@ -6,7 +6,6 @@ use std::{
     collections::VecDeque,
     ffi::OsString,
     marker::PhantomData,
-    mem,
     ops::{Deref, DerefMut},
     panic::Location,
     path::{Path, PathBuf},
@@ -66,6 +65,7 @@ use crate::{
     WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
+    window::reads::Shown,
 };
 
 mod async_context;
@@ -1046,9 +1046,8 @@ pub struct App {
     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
     pub(crate) propagate_event: bool,
     pub(crate) prompt_builder: Option<PromptBuilder>,
-    pub(crate) window_invalidators_by_entity:
-        FxHashMap<EntityId, FxHashMap<WindowId, WindowInvalidator>>,
-    pub(crate) tracked_entities: FxHashMap<WindowId, FxHashSet<EntityId>>,
+    /// What each window shows was drawn from, and what tells the window that some of it changed.
+    pub(crate) shown_in: FxHashMap<WindowId, (Shown, WindowInvalidator)>,
     pub(crate) current_window_by_entity: FxHashMap<EntityId, WindowId>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_renderer: Option<crate::InspectorRenderer>,
@@ -1148,8 +1147,7 @@ impl App {
                 pending_notifications: FxHashSet::default(),
                 pending_global_notifications: Default::default(),
                 observers: SubscriberSet::new(),
-                tracked_entities: FxHashMap::default(),
-                window_invalidators_by_entity: FxHashMap::default(),
+                shown_in: FxHashMap::default(),
                 current_window_by_entity: FxHashMap::default(),
                 event_listeners: SubscriberSet::new(),
                 release_listeners: SubscriberSet::new(),
@@ -1582,9 +1580,9 @@ impl App {
     /// node per entity, so notifying doesn't redraw other cached views that read the entity
     /// or draw it a second time.
     pub fn is_read_without_view(&self, entity_id: EntityId) -> bool {
-        self.tracked_entities
+        self.shown_in
             .iter()
-            .filter(|(_, entities)| entities.contains(&entity_id))
+            .filter(|(_, (shown, _))| shown.holds(entity_id))
             .any(|(window_id, _)| {
                 let Some(Some(window)) = self.windows.get(*window_id) else {
                     return true;
@@ -1629,55 +1627,22 @@ impl App {
         })
     }
 
-    /// What `callback` accesses, which runs in a view that keeps its drawing or not.
+    /// What `callback` accesses itself, which runs in a view that keeps its drawing or not: what is
+    /// accessed in a call of this inside it is that one's.
     pub(crate) fn detect_accessed_entities<R>(
         &mut self,
         is_kept: bool,
         callback: impl FnOnce(&mut App) -> R,
     ) -> (R, FxHashSet<EntityId>) {
-        self.entities.push_access_scope(is_kept);
+        self.entities.push_access_scope();
         let result = callback(self);
-        (result, self.entities.pop_access_scope())
+        (result, self.entities.pop_access_scope(is_kept))
     }
 
-    pub(crate) fn record_entities_accessed(
-        &mut self,
-        window_handle: AnyWindowHandle,
-        invalidator: WindowInvalidator,
-        entities: &FxHashSet<EntityId>,
-    ) {
-        let mut tracked_entities =
-            std::mem::take(self.tracked_entities.entry(window_handle.id).or_default());
-        for entity in tracked_entities.iter() {
-            self.window_invalidators_by_entity
-                .entry(*entity)
-                .and_modify(|windows| {
-                    windows.remove(&window_handle.id);
-                });
-        }
-        tracked_entities.clear();
-        self.tracked_entities
-            .insert(window_handle.id, tracked_entities);
-        self.add_entities_accessed(window_handle, invalidator, entities);
-    }
-
-    /// Has the window hear of `entities` beside those it was drawn from before.
-    pub(crate) fn add_entities_accessed(
-        &mut self,
-        window_handle: AnyWindowHandle,
-        invalidator: WindowInvalidator,
-        entities: &FxHashSet<EntityId>,
-    ) {
-        let tracked_entities = self.tracked_entities.entry(window_handle.id).or_default();
-        for entity in entities.iter() {
-            self.window_invalidators_by_entity
-                .entry(*entity)
-                .or_default()
-                .insert(window_handle.id, invalidator.clone());
-            self.current_window_by_entity
-                .insert(*entity, window_handle.id);
-            tracked_entities.insert(*entity);
-        }
+    /// Has `window` be the current one of all that the draw which ends now read.
+    pub(crate) fn enter_window(&mut self, window: WindowId) {
+        let read = self.entities.take_accessed().into_iter();
+        (self.current_window_by_entity).extend(read.map(|entity| (entity, window)));
     }
 
     pub(crate) fn new_observer(&mut self, key: EntityId, value: Handler) -> Subscription {
@@ -2551,7 +2516,9 @@ impl App {
             for (entity_id, mut entity) in dropped {
                 self.observers.remove(&entity_id);
                 self.event_listeners.remove(&entity_id);
-                self.window_invalidators_by_entity.remove(&entity_id);
+                for (shown, _) in self.shown_in.values() {
+                    shown.forget(entity_id);
+                }
                 self.current_window_by_entity.remove(&entity_id);
                 for release_callback in self.release_listeners.remove(&entity_id) {
                     release_callback(entity.as_mut(), self);
@@ -2661,9 +2628,9 @@ impl App {
         });
     }
 
-    /// Run `f` against the entity's *current* window — the most recently
-    /// rendered window that referenced the entity, or its creation window if
-    /// it has yet to be rendered. Returns `None` if the entity has no
+    /// Run `f` against the entity's *current* window — the one that drew from the
+    /// entity last, or any other that shows it where that one no longer does, or its
+    /// creation window if it has yet to be rendered. Returns `None` if the entity has no
     /// current window, or if that window has been closed, or if it is
     /// already on the update stack.
     #[inline(always)]
@@ -2672,9 +2639,19 @@ impl App {
         entity_id: EntityId,
         f: impl FnOnce(&mut Window, &mut App) -> R,
     ) -> Option<R> {
-        let window_id = *self.current_window_by_entity.get(&entity_id)?;
+        let window_id = self.window_of(entity_id)?;
         self.update_window_id(window_id, |_, window, cx| f(window, cx))
             .ok()
+    }
+
+    fn window_of(&self, entity_id: EntityId) -> Option<WindowId> {
+        let last = self.current_window_by_entity.get(&entity_id).copied();
+        let shows = |window: &WindowId| {
+            (self.shown_in.get(window)).is_some_and(|(shown, _)| shown.holds(entity_id))
+        };
+        (last.filter(shows))
+            .or_else(|| self.shown_in.keys().copied().find(shows))
+            .or(last)
     }
 
     fn ensure_window(&mut self, entity_id: EntityId, window: WindowId) {
@@ -3516,23 +3493,8 @@ impl App {
     /// Tell GPUI that an entity has changed and observers of it should be notified.
     #[track_caller]
     pub fn notify(&mut self, entity_id: EntityId) {
-        let window_invalidators = mem::take(
-            self.window_invalidators_by_entity
-                .entry(entity_id)
-                .or_default(),
-        );
-
-        // `window_invalidators_by_entity` is monotonic, so an entry alone
-        // doesn't mean the window is currently rendering the entity. Filter
-        // through `tracked_entities` to keep invalidation tight to windows
-        // that actually display this entity right now.
-        let live_invalidators: SmallVec<[WindowInvalidator; 2]> = window_invalidators
-            .iter()
-            .filter(|(window_id, _)| {
-                self.tracked_entities
-                    .get(window_id)
-                    .is_some_and(|set| set.contains(&entity_id))
-            })
+        let live_invalidators: SmallVec<[WindowInvalidator; 2]> = (self.shown_in.values())
+            .filter(|(shown, _)| shown.holds(entity_id))
             .map(|(_, invalidator)| invalidator.clone())
             .collect();
 
@@ -3546,9 +3508,6 @@ impl App {
                 invalidator.invalidate_view(entity_id, self);
             }
         }
-
-        self.window_invalidators_by_entity
-            .insert(entity_id, window_invalidators);
     }
 
     /// Returns the name for this [`App`].
@@ -3637,13 +3596,8 @@ impl App {
                     cx.end_platform_drag(window_id);
                     cx.window_handles.remove(&window_id);
                     cx.windows.remove(window_id);
-                    if let Some(tracked) = cx.tracked_entities.remove(&window_id) {
-                        for entity_id in tracked {
-                            if let Some(windows) =
-                                cx.window_invalidators_by_entity.get_mut(&entity_id)
-                            {
-                                windows.remove(&window_id);
-                            }
+                    if let Some((shown, _)) = cx.shown_in.remove(&window_id) {
+                        for entity_id in shown.entities() {
                             if cx.current_window_by_entity.get(&entity_id) == Some(&window_id) {
                                 cx.current_window_by_entity.remove(&entity_id);
                             }
@@ -4059,10 +4013,54 @@ mod test {
     use std::os::unix::ffi::OsStringExt;
 
     use crate::{
-        AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
-        SystemWindowTab, SystemWindowTabController, TestAppContext, Window, WindowId,
-        WindowOptions,
+        AppContext, Context, Empty, Entity, FallbackFontClass, IntoElement, MissingGlyph,
+        ParentElement, Render, SystemWindowTab, SystemWindowTabController, TestAppContext, Window,
+        WindowId, WindowOptions, div,
     };
+
+    /// A window keeps its drawing while another opens, and is not drawn as that one closes.
+    #[gpui::test]
+    fn an_entity_two_windows_show_is_in_the_one_left_once_the_other_shows_it_no_more(
+        cx: &mut TestAppContext,
+    ) {
+        struct Shows(Option<Entity<u32>>);
+
+        impl Render for Shows {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().children(self.0.as_ref().map(|shown| shown.read(cx).to_string()))
+            }
+        }
+
+        let shared = cx.new(|_| 7);
+        let is_in = |cx: &mut TestAppContext| {
+            let id = shared.entity_id();
+            cx.update(|cx| cx.with_window(id, |window, _| window.window_handle().window_id()))
+        };
+        for closes in [true, false] {
+            let [first, second] = [(); 2].map(|()| {
+                let shown = Some(shared.clone());
+                cx.add_window(|_, _| Shows(shown))
+            });
+            cx.run_until_parked();
+            assert_eq!(is_in(cx), Some(second.window_id()), "drew from it last");
+
+            let turned = second.update(cx, |shows, window, cx| {
+                match closes {
+                    true => window.remove_window(),
+                    false => shows.0 = None,
+                }
+                cx.notify();
+            });
+            assert!(turned.is_ok());
+            cx.run_until_parked();
+            assert_eq!(is_in(cx), Some(first.window_id()), "closes: {closes}");
+            assert!(
+                first
+                    .update(cx, |_, window, _| window.remove_window())
+                    .is_ok()
+            );
+        }
+    }
 
     #[gpui::test]
     fn test_sync_tab_group_follows_platform_grouping(cx: &mut TestAppContext) {

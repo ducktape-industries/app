@@ -320,8 +320,10 @@ Published sources and the Apache-2.0 license retained.
   rule holds for every cached view (`window/reuse.rs`): it draws again when it was marked, or a view in
   it that is not drawn alone (A part of the window is drawn and shown with nothing around it), or when what it took from around it moved (its bounds, a content mask that cut it, text style, rem size,
   opacity, transform, or the hitbox of a group it asked for, also where there was none) otherwise than
-  by a move that nothing in it has to be drawn for, and is taken whole from the last frame if not,
-  whatever its parent did.
+  by a move that nothing in it has to be drawn for, and is taken from the last frame if not, whatever its
+  parent did: whole, or around the views in it where one of those moved so and it did not. Each view
+  compares the text style around it in every frame, so the window's stack holds the whole style at each
+  place (`Window::shared_text_style`) and not what refines the one before it.
   - Its records are kept as ranges from the start of the cached view around it (`Around::Window`,
     `View`, `Deferred`), so a view replayed whole carries those in it with nothing to move. One found
     under another view than last frame draws. A deferred element has no identity of its own from frame
@@ -331,16 +333,17 @@ Published sources and the Apache-2.0 license retained.
   - A view that only moved (`LastDrawing::moves_to`), by a scroll or as the layout has it elsewhere, is
     taken whole where it is now, as long as nobody could tell it from one drawn there. So a column of
     one width in the middle of a pane is not drawn as an edge of that pane is dragged. That it only
-    moved needs that its size and all else it takes from around it stood, and that nothing transforms
-    it. Two more things tell where the layout has it (`LastDrawing::is_laid_alike`). What asks
-    `Window::laid_at`, as a declared motion does to know a new place from a scroll, has the view it is
-    in drawn once the layout moves that. And each edge is snapped to a device pixel by where the layout
-    has it, so a view that comes to lie another part of a pixel off is drawn if an edge in it lies at
-    other than whole pixels from its own that way (`Window::takes_in_edges`): down for one that moved
-    down, across for one that moved across. Then there are two cases, and a view that is in neither draws. Both go by the box the view reaches: its own bounds and those of every
-    element and hitbox in it, also of one with no area, which may ask as it draws whether it is in
-    sight, and all it painted, what was clipped away too, and each letter a line did not paint as it
-    stood outside the content mask (`Window::reaches_unpainted`).
+    moved needs that all it takes from around it stood, its size too unless nothing shows that, and
+    that nothing transforms it. Two more things tell where the layout has it
+    (`LastDrawing::is_laid_alike`). What asks `Window::laid_at`, as a declared motion does to know a new
+    place from a scroll, has the view it is in drawn once the layout moves that. And each edge is snapped
+    to a device pixel by where the layout has it, so a view that comes to lie another part of a pixel off
+    is drawn if an edge in it lies at other than whole pixels from its own that way
+    (`Window::takes_in_edges`): down for one that moved down, across for one that moved across. Then
+    there are two cases, and a view that is in neither draws. Both go by the box the view reaches: its
+    own bounds and those of every element and hitbox in it, also of one with no area, which may ask as it
+    draws whether it is in sight, and all it painted, what was clipped away too, and each letter a line
+    did not paint as it stood outside the content mask (`Window::reaches_unpainted`).
     - Nothing of it is in sight (`is_unseen`): not where it was drawn, not where it is now, nor
       between them. Every place its records tell is then one that nobody sees or points at, on the
       side it left by. A group's hitbox may be another, as nobody sees what that changes. A view that
@@ -356,6 +359,49 @@ Published sources and the Apache-2.0 license retained.
       the view does. So the rows of a scroller go along with the pane that both are in, whose width an
       edge changes, and a row stands where the box that clips it grows. Only a view that goes by what is
       in sight, or holds something that stays, needs all that clips it to have stood.
+  - A view that is given another size keeps its drawing if nothing it shows tells that size from the one
+    it was drawn at (`Window::fit`). Every row of a pane is as wide as the pane, so without this each
+    move of the pane's edge draws them all, though a row whose words wrap as they did comes out as it
+    was. Each element says how much of its box it shows (`Element::shows`, or `Window::shows` for what
+    only its drawing tells): nothing of it, where it begins, or all of it. All of it is what an element
+    that says nothing is taken to answer, since a wrong yes shows a wrong picture and a wrong no costs a
+    drawing. A plain box shows nothing until it paints a shadow or cuts what it holds; words show where
+    they begin, and all of their box where they are not aligned to the left. An element tells it as it is
+    painted, so one that is laid out and hidden, as what a row shows only under the pointer, shows nothing.
+    - The dispatch tree has the box of each element beside its node (`LaidBox`), so it goes along
+      wherever a drawing is taken. Each frame takes the node of every element, so what few elements have
+      (a view, key listeners, a key context) stands apart in the tree and a node is plain data. The layout says where each of them lies now. Every box that is shown
+      has to have gone equally far, in whole device pixels, and one that is shown to its end has to be as
+      long as it was. So a column in the middle of a row goes along by half of what the row grows. A
+      measured element must also be drawn by the answer it held (`Holds`): a text says so when it wraps
+      where it did.
+    - A box that is not shown may lie anywhere and be of any size. What is over all of it is put where it
+      is now (`Refitted`): its hitbox, so a row is hovered and pressed as far as it reaches, its node in
+      the accessibility tree, and the background and the border of its style. The scene holds each of
+      those two as one quad beside the element it is of (`Window::paint_ground`), and cuts it into strips
+      as it is shown (`Quad::strips`), so another size changes that quad where it is
+      (`Painting::refit`) and nothing is painted again. A hitbox or a ground that is not over all of its
+      element counts as all of the box.
+    - What an element laid out by itself has its place from that element, so it goes along if that one
+      shows where it begins, and has the view drawn if not (`Apart`). A view with something in it that
+      stays, or that asked where the layout has it, is drawn at each size.
+    - The drawing then stands for one made at the size the view has now, and goes on as any other. Until
+      it is drawn it counts as moved: it is drawn where it stands before it hears a pointer, and with a
+      view in it that is drawn, as nobody told that one where it is laid now.
+  - A view is taken around the views in it (`window/around.rs`) where all that is its own would do and one of
+    those has to be drawn. A list, a field and a row that is cut each draw at every size, and without this so
+    does each view they lie in, up to the window. What a view reaches, asks and holds is therefore kept
+    apart for itself and with the views in it (`own` in `Prepainted` and `Painted`), and whether it would do is
+    asked again of its own. It is then taken in runs between the views in it, and each of those is prepainted
+    and painted in its turn as if the one around it were drawn: it may be taken whole or around in the same
+    way, and in the scene it is held where the last one of it was (`Placed::hold`).
+    - Each view it is taken around is told where it is laid now, so one that changes later is drawn alone, as a
+      caret that blinks while the edge of its pane is dragged.
+    - A view that was marked is drawn, and so is one whose own measured element was asked for another answer
+      (`TaffyLayoutEngine::asked_itself`). One that was only asked again further in is not.
+    - What lies between a view and one in it is not walked, so a view is drawn where that clips or turns the
+      one in it, or where it defers something, or draws what another view hands it (`Window::drawn_in`). While
+      a reader is told of the window it is drawn too, for the node of an element comes after those in it.
   - What clips a view from around it is kept apart from what clips things in it, and the two meet only
     where something is shown or met. A view that keeps its drawing starts a clip of its own: in the
     scene it is held beside what the view painted (`Placed`), on its node in the dispatch tree it is
@@ -406,12 +452,14 @@ Published sources and the Apache-2.0 license retained.
     `Window::draw_in_place_while` was told of, as gpui-base's text selection does. It is asked once a
     draw, before any view is drawn, so no view comes to read what it asks.
   - What keeps where an element was drawn and reads it after that frame asks where it stands now:
-    `Window::drawn_bounds` as it draws, `DrawnBounds::now` when it is read, and `Window::was_scrolled`
-    for where the last frame had a view as the next one draws. Each view's node in the
-    dispatch tree says how far scrolls have taken the view since its drawing, and is told on when the
-    view is taken with one around it. The accessibility nodes are moved by the same distance. In gpui
-    itself a click by a key, and the start of a drag, whose press may have been scrolled away since,
-    ask so. A listener called for a pointer over its element need not, as the pointer meets a view only
+    `Window::drawn_bounds` as it draws and `DrawnBounds::now` when it is read. As the next frame draws,
+    `DrawnBounds::was` tells where the last one had it and `DrawnBounds::was_laid_at` where the layout
+    had it then, so what is kept only for a later drawing to set out from needs no `Window::laid_at`,
+    which has the view drawn whenever the layout moves it. `DrawnBounds::was_dropped` tells whether its
+    view was drawn again without it by then. Each view's node in the dispatch tree says how far scrolls
+    have taken the view since its drawing, and is told on when the view is taken with one around it. The
+    accessibility nodes are moved by the same distance. In gpui itself a click by a key,
+    and the start of a drag, whose press may have been scrolled away since, ask so. A listener called for a pointer over its element need not, as the pointer meets a view only
     where it was drawn, nor `on_drag_move`, as a drag moves none. gpui-base's reveal on Tab
     (`reveal_tab_focus.rs`) asks so of the control. No list of the host's hears it, and the test of a
     Tab below fails if one comes to and goes to the wrong place.
@@ -445,7 +493,13 @@ Published sources and the Apache-2.0 license retained.
   - A mark is never lost. A view that only reads an entity is redrawn by a notify on itself or on
     a view in it, never by that entity's. So a notify of an entity draws the window only when something
     in no view that keeps its drawing read it (`read_unkept`), and one of a view that is drawn no more
-    draws nothing. The published crate draws the window for both. A mark made during a draw counts
+    draws nothing. What a view itself read stands with its drawing and nowhere else, for as long as that
+    is kept (`Reads`), and the window counts what its drawings hold (`Shown`), so neither a view taken
+    from the last frame nor the end of a draw costs anything for what was kept. What is counted as shown
+    is told once a frame is whole, so a notify during a draw goes by the frame a person still sees. A
+    window doesn't say again what it kept, so an entity that several windows show is in the one that drew
+    from it last, and in any other that shows it once that one does so no more (`App::with_window`). The
+    published crate draws the window for both. A mark made during a draw counts
     for every view the draw has not reached; one made for a view already drawn, by itself or by one
     it holds, waits for the next frame and asks for none. The focus listeners run once the frame is
     painted, so a mark one of them makes is as any made between frames: it asks for the next, and
@@ -486,12 +540,13 @@ Published sources and the Apache-2.0 license retained.
     find the pointer elsewhere (`Window::on_any_mouse_event`).
   - `Window::refresh` still draws everything.
 
-  Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/alone.rs`,
+  Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/fit.rs`, `src/window/around.rs`,
+  `src/window/alone.rs`, `src/window/reads.rs`,
   `src/app.rs`, `src/app/entity_map.rs`, `src/window/a11y.rs`,
   `src/window/a11y/debug.rs`, `src/scene.rs`, `src/element.rs`, `src/taffy.rs`, `src/taffy/kept.rs`,
   `src/elements/div.rs`, `src/elements/text.rs`, `src/elements/canvas.rs`, `src/elements/svg.rs`,
   `src/elements/img.rs`, `src/elements/image_cache.rs`, `src/elements/animation.rs`,
-  `src/elements/part.rs`, `src/key_dispatch.rs`, `src/text_system/line.rs`,
+  `src/elements/part.rs`, `src/key_dispatch.rs`, `src/style.rs`, `src/text_system/line.rs`,
   `src/text_system/line_layout.rs`.
   Tests: `what_is_painted_turned_is_turned_the_same_where_a_scroll_takes_it`,
   `what_a_view_laid_out_for_its_size_was_answered_goes_with_it`,
@@ -502,6 +557,25 @@ Published sources and the Apache-2.0 license retained.
   `the_row_that_is_typed_into_goes_with_each_scroll`,
   `a_press_that_no_pointer_made_tells_where_the_button_is_now`;
   `crates/host/src/render/tests/told_by_focus.rs`: `what_a_field_says_as_the_keys_move_is_drawn_and_told`;
+  `crates/host/src/render/tests/gpui_reuse/fit.rs`:
+  `a_row_is_kept_at_every_width_that_nothing_in_it_shows`,
+  `a_row_is_drawn_at_each_width_that_something_in_it_shows`,
+  `words_are_drawn_at_the_widths_that_wrap_them_otherwise`,
+  `a_view_is_kept_in_one_that_is_drawn_and_draws_in_one_that_is_kept`,
+  `what_changes_in_a_view_kept_at_another_width_is_drawn_as_wide_as_that_is`,
+  `a_ground_with_no_room_shows_once_its_row_has_some`,
+  `a_row_kept_at_another_width_goes_where_the_ones_over_it_push_it`,
+  `a_row_kept_at_another_width_hears_the_pointer_as_far_as_it_reaches`,
+  `a_place_kept_from_a_drawing_tells_how_wide_its_row_is_now`;
+  `crates/host/src/render/tests/gpui_reuse/around.rs`:
+  `a_view_is_kept_around_one_that_is_drawn`,
+  `a_view_is_kept_around_a_field_given_another_width`,
+  `views_are_kept_around_views_that_are_kept_around_one_that_is_drawn`,
+  `a_view_is_drawn_with_the_one_it_draws_some_of`,
+  `a_view_moves_along_around_one_that_stays`,
+  `a_scroll_takes_along_a_view_kept_around_one_that_was_drawn`,
+  `what_is_drawn_in_a_view_kept_around_it_hears_the_pointer_and_shows_a_change`,
+  `what_changes_in_a_view_kept_around_it_is_drawn_alone`;
   `crates/host/src/render/tests/gpui_reuse.rs`:
   `a_cached_view_that_draws_keeps_the_unchanged_ones_in_it`,
   `a_scroll_that_takes_the_pointer_from_row_to_row_draws_those_two`,
@@ -713,9 +787,11 @@ Published sources and the Apache-2.0 license retained.
     change in it is still taken from the last frame. One found not to fit only later renders again there,
     with all that was prepainted in it. The layouts whose measured elements hold an answer they gave as it
     was laid out stay marked until the draw ends (`asked_again`), as that is no longer what the last frame
-    shows of them. A text holds the lines it is laid out in, whatever else it is asked (`Holds::Settled`):
-    a column of limited width in a pane that gets another one asks each of its texts how it would fill the
-    pane, and none of them draws for that.
+    shows of them. A measured element says of each answer whether it is drawn by that one or by the one
+    before (`Holds`). A text is drawn by the lines it is laid out in, whatever else it is asked: a column of
+    limited width in a pane that gets another one asks each of its texts how it would fill the pane, and
+    none of them draws for that. Nor does one that wraps where it did. It is shaped once: for another width
+    it wraps the lines it holds again (`TextMeasure::measure`).
   - What a part costs goes by what it draws, not by what the window keeps. Each element's state and each
     line of text that was laid out is under a number (`numbered.rs`), and a frame's records name it by that.
     So what is taken as it was is named again by a count, with no look at its path or its text, and what no
@@ -731,8 +807,10 @@ Published sources and the Apache-2.0 license retained.
     along costs that one operation, whatever it shows, and a part drawn alone puts its painting where the
     last one was. Only then are primitives moved and clipped, as what shows in the boxes that changed is
     gathered for the renderer (`Scene::parts`), and the lists of primitives are sorted for whoever draws
-    the scene whole (`Scene::finish`). The published scene is one list, of which each frame copies all
-    that is in sight.
+    the scene whole (`Scene::finish`). What is painted in a layer, as each line of words is, has one place
+    in the drawing order, so it is put in order among itself as it is painted (`Layer`), and a frame finds
+    the place of the layer alone. The published scene is one list, of which each frame copies and sorts
+    all that is in sight.
   - A kept view knows the kept views that lie right in it (`Prepainted::holds`), and so do the window and
     an element that floats. When a part has more or fewer records than it had, those after it are moved in
     what lies around the part and nowhere else (`Window::make_room`).
@@ -788,7 +866,9 @@ Published sources and the Apache-2.0 license retained.
   `src/app.rs`, `src/app/context.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
   `src/app/test_context.rs`, `src/elements/svg.rs`, `src/profiler.rs`, `src/profiler/journal.rs`,
   `Cargo.toml`, `examples/svg_animation.rs`.
-  Tests: `crates/host/src/render/tests/alone.rs`:
+  Tests: `what_a_layer_paints_after_a_view_in_it_covers_the_view`,
+  `a_layer_shows_what_the_box_around_its_view_leaves_of_it`;
+  `crates/host/src/render/tests/alone.rs`:
   `a_mark_that_moves_shows_its_own_place_and_no_more`,
   `a_row_that_comes_or_changes_shows_its_own_place_on_its_way`,
   `a_letter_typed_shows_its_field_and_no_more`,

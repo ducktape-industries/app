@@ -134,6 +134,7 @@ impl ViewTree {
             |_, _, _, _| {},
         )
         .moving_along()
+        .showing(gpui_kit::Shows::Nothing)
         .absolute()
         .inset_0();
         element.child(super::layout::over_padding(&style.padding, mark))

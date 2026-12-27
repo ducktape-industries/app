@@ -5,7 +5,7 @@ use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
-use crate::taffy::{Holds, LaidWithin, TaffyLayoutEngine};
+use crate::taffy::{Holds, LaidWithin, Measured, TaffyLayoutEngine};
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
@@ -31,6 +31,7 @@ use crate::{
 use crate::assets::frame_size;
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
+use crate::key_dispatch::TakingNodes;
 use crate::numbered::{Number, Numbered};
 use crate::reel;
 use crate::scene::Placed;
@@ -78,18 +79,22 @@ use uuid::Uuid;
 pub(crate) mod a11y;
 mod a11y_scroll;
 mod alone;
+mod around;
 mod asks;
 mod bound_buttons;
+pub(crate) mod fit;
 pub(crate) mod keyboard_hold;
 mod moves;
 mod native_view;
 mod prompts;
+pub(crate) mod reads;
 pub(crate) mod reuse;
 #[cfg(any(test, feature = "test-support"))]
 mod unlike;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use asks::{Asking, DrawTeller, Drew, GaveUp, GivenUp, Showed, Whole, asking};
+pub use fit::Shows;
 pub use keyboard_hold::{InputDispatch, KeptKey, KeyboardHold};
 pub use moves::Moves;
 use native_view::NativeViewState;
@@ -100,8 +105,10 @@ use self::{
     a11y::{A11y, ROOT_NODE_ID},
     alone::{Changed, DrawnBy},
     asks::{AskedBy, Timed, Tries},
+    fit::{Refitted, Taking},
     keyboard_hold::Keyboard,
     moves::NextMoves,
+    reads::Reads,
     reuse::{Answer, Answers, ClippedView, DeferredId, Hears, Moved, UNCLIPPED, ViewReuse},
 };
 use crate::util::{
@@ -1019,13 +1026,19 @@ impl Hitbox {
         }
     }
 
-    /// The hitbox `by` from where it was. What clips it in its view goes along, and what clips that
-    /// view is as `views` has it now.
-    fn moved(&self, by: Point<Pixels>, views: &DispatchTree) -> Self {
+    /// The hitbox `by` from where it was, or over the box that `refitted` has for it. What clips it in
+    /// its view goes along, and what clips that view is as `views` has it now.
+    fn taken(
+        &self,
+        by: Point<Pixels>,
+        refitted: &FxHashMap<HitboxId, Bounds<Pixels>>,
+        views: &DispatchTree,
+    ) -> Self {
         let clip = self.clip.moved(by);
         let around = self.view.and_then(|view| views.clip(view));
+        let refitted = refitted.get(&self.id).copied();
         Self {
-            bounds: self.bounds + by,
+            bounds: refitted.unwrap_or(self.bounds + by),
             content_mask: around.map_or(clip, |around| clip.intersect(&around.within)),
             clip,
             ..self.clone()
@@ -1187,8 +1200,22 @@ impl ElementIdStack {
         self.0.reverse();
     }
 
+    /// Goes on from the innermost element to `element`, which lies in it. Answers how many there were.
+    fn go_on_to(&mut self, element: &GlobalElementId) -> usize {
+        let around = self.global_id();
+        let from = self.0.len();
+        let between = element.outwards().take_while(|id| !id.is(&around));
+        self.0.extend(between.cloned());
+        self.0[from..].reverse();
+        from
+    }
+
     pub(crate) fn pop(&mut self) {
         self.0.pop();
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.0.truncate(len);
     }
 
     pub(crate) fn clear(&mut self) {
@@ -1225,7 +1252,7 @@ pub(crate) struct DeferredDraw {
     priority: usize,
     parent_node: DispatchNodeId,
     element_id_stack: ElementIdStack,
-    text_style_stack: Vec<TextStyleRefinement>,
+    text_style_stack: Vec<Rc<TextStyle>>,
     content_mask: Option<ContentMask<Pixels>>,
     rem_size: Pixels,
     element: Option<AnyElement>,
@@ -1235,9 +1262,8 @@ pub(crate) struct DeferredDraw {
     placed: Placed,
     /// The states of the views that lie right in it.
     holds: Vec<Number>,
-    /// The entities the deferred element accessed while it was last drawn, in
-    /// any phase, restored when its prepaint is reused.
-    accessed_entities: FxHashSet<EntityId>,
+    /// What the deferred element read itself while it was last drawn, in any phase.
+    reads: Option<Reads>,
     laid_within: Option<Box<LaidWithin>>,
 }
 
@@ -1837,7 +1863,8 @@ pub struct Window {
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
-    pub(crate) text_style_stack: Vec<TextStyleRefinement>,
+    /// Each is the whole style at its place, with all around it refined in.
+    pub(crate) text_style_stack: Vec<Rc<TextStyle>>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_transform_stack: Vec<(TransformationMatrix, ContentMask<ScaledPixels>)>,
@@ -3091,6 +3118,10 @@ impl Window {
 
         platform_window.map_window().unwrap();
 
+        let reuse = ViewReuse::default();
+        let showing = (reuse.shown.clone(), invalidator.clone());
+        cx.shown_in.insert(handle.window_id(), showing);
+
         Ok(Window {
             handle,
             invalidator,
@@ -3134,7 +3165,7 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
-            reuse: ViewReuse::default(),
+            reuse,
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -3567,11 +3598,13 @@ impl Window {
 
     /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
     pub fn text_style(&self) -> TextStyle {
-        let mut style = TextStyle::default();
-        for refinement in &self.text_style_stack {
-            style.refine(refinement);
-        }
-        style
+        let style = self.text_style_stack.last();
+        style.map_or_else(TextStyle::default, |style| TextStyle::clone(style))
+    }
+
+    /// The same, held by whoever is drawn in it.
+    pub(crate) fn shared_text_style(&self) -> Rc<TextStyle> {
+        self.text_style_stack.last().cloned().unwrap_or_default()
     }
 
     /// Check if the platform window is maximized.
@@ -4814,7 +4847,7 @@ impl Window {
         if whole.is_some() {
             self.tries.begin(self.views_drawn);
             self.draw_whole(cx);
-            self.reuse.read_unkept = cx.entities.take_accessed_unkept();
+            self.reuse.read_unkept = Some(self.reads(cx.entities.accessed_unkept()));
         }
         self.scroll_gesture.is_shown();
         self.reuse.laid_aside = None;
@@ -4893,7 +4926,8 @@ impl Window {
         }
 
         debug_assert!(self.rendered_entity_stack.is_empty());
-        self.record_entities_accessed(whole.is_none(), cx);
+        self.settle_reads();
+        cx.enter_window(self.handle.id);
         self.reset_cursor_style(cx);
         self.refreshing = None;
         self.invalidator.set_phase(DrawPhase::None);
@@ -4958,19 +4992,6 @@ impl Window {
         );
         self.drawn_by = Some(drawn_by).filter(|_| draws);
         self.changed = Changed::Whole;
-    }
-
-    fn record_entities_accessed(&mut self, is_in_parts: bool, cx: &mut App) {
-        let entities = cx.entities.take_accessed();
-        let handle = self.handle;
-        // Try moving window invalidator into the Window
-        let invalidator = self.invalidator.clone();
-        if is_in_parts {
-            cx.add_entities_accessed(handle, invalidator, &entities);
-        } else {
-            cx.record_entities_accessed(handle, invalidator, &entities);
-        }
-        cx.entities.restore_accessed(entities);
     }
 
     fn invalidate_entities(&mut self) {
@@ -5342,17 +5363,11 @@ impl Window {
                     let holds = self.end_deferred();
                     self.next_frame.deferred_draws[deferred_draw_ix].holds = holds;
                     self.next_frame.deferred_draws[deferred_draw_ix].laid_within = laid_within;
-                    self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
-                        accessed_entities;
+                    self.next_frame.deferred_draws[deferred_draw_ix].reads =
+                        Some(self.reads(accessed_entities));
                     self.next_frame.deferred_draws[deferred_draw_ix].element = Some(element);
                 } else {
-                    cx.entities.extend_accessed(
-                        self.next_frame.deferred_draws[deferred_draw_ix]
-                            .accessed_entities
-                            .iter()
-                            .copied(),
-                    );
-                    self.reuse_prepaint(prepaint_range, Point::default(), UNCLIPPED);
+                    self.reuse_prepaint(prepaint_range, &Taking::default(), UNCLIPPED);
                 }
                 let prepaint_end = self.prepaint_index();
                 if reused {
@@ -5413,7 +5428,9 @@ impl Window {
                 });
                 deferred_draw.placed = self.next_frame.scene.end_painting();
                 self.end_deferred_paint();
-                deferred_draw.accessed_entities.extend(accessed_entities);
+                if let Some(reads) = &mut deferred_draw.reads {
+                    reads.take_in(accessed_entities);
+                }
             } else {
                 self.reuse_paint(deferred_draw.paint_range.clone(), Point::default());
                 let placed = deferred_draw.placed.clone();
@@ -5448,10 +5465,28 @@ impl Window {
     pub(crate) fn reuse_prepaint(
         &mut self,
         range: Range<PrepaintStateIndex>,
-        scrolled: Point<Pixels>,
+        taking: &Taking,
         within: ContentMask<Pixels>,
+    ) -> Refitted {
+        self.keep_answers(range.start.dispatch_tree_index..range.end.dispatch_tree_index);
+        let mut nodes = TakingNodes::default();
+        let mut refitted = Refitted::default();
+        self.reuse_prepaint_run(range, &mut nodes, taking, within, &mut refitted);
+        self.next_frame.dispatch_tree.end_nodes(nodes);
+        refitted
+    }
+
+    /// Takes a run of what was prepainted in a view, after the runs that `nodes` and `refitted` tell of.
+    pub(crate) fn reuse_prepaint_run(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+        nodes: &mut TakingNodes,
+        taking: &Taking,
+        within: ContentMask<Pixels>,
+        refitted: &mut Refitted,
     ) {
         let first_hitbox = self.next_frame.hitboxes.len();
+        let first_node = self.next_frame.dispatch_tree.len();
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -5466,20 +5501,21 @@ impl Window {
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
 
-        let nodes = range.start.dispatch_tree_index..range.end.dispatch_tree_index;
-        self.keep_answers(nodes.clone());
-        let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
+        let first_taken = nodes.taken;
+        let reused_subtree = self.next_frame.dispatch_tree.reuse_nodes(
             nodes,
+            range.start.dispatch_tree_index..range.end.dispatch_tree_index,
             &mut self.rendered_frame.dispatch_tree,
             self.focus,
-            scrolled,
+            taking,
             within,
         );
         let views = &self.next_frame.dispatch_tree;
+        refitted.takes_in(views.boxes_since(first_node), taking, first_taken);
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
-                .map(|hitbox| hitbox.moved(scrolled, views)),
+                .map(|hitbox| hitbox.taken(taking.by, &refitted.hitboxes, views)),
         );
 
         if reused_subtree.contains_focus() {
@@ -5488,7 +5524,8 @@ impl Window {
         self.a11y.replay(
             range.start.a11y_nodes_index..range.end.a11y_nodes_index,
             &self.next_frame.hitboxes[first_hitbox..],
-            scrolled,
+            taking.by,
+            &refitted.told,
             self.scale_factor,
         );
 
@@ -5511,7 +5548,7 @@ impl Window {
                     paint_range: deferred_draw.paint_range.clone(),
                     placed: deferred_draw.placed.clone(),
                     holds: mem::take(&mut deferred_draw.holds),
-                    accessed_entities: deferred_draw.accessed_entities.clone(),
+                    reads: deferred_draw.reads.clone(),
                     laid_within: deferred_draw.laid_within.take(),
                 }),
         );
@@ -5593,8 +5630,10 @@ impl Window {
         F: FnOnce(&mut Self) -> R,
     {
         self.invalidator.debug_assert_paint_or_prepaint();
-        if let Some(style) = style {
-            self.text_style_stack.push(style);
+        if let Some(refinement) = style {
+            let mut style = self.text_style();
+            style.refine(&refinement);
+            self.text_style_stack.push(Rc::new(style));
             let result = f(self);
             self.text_style_stack.pop();
             result
@@ -6096,7 +6135,7 @@ impl Window {
             paint_range: PaintIndex::default()..PaintIndex::default(),
             placed: Placed::default(),
             holds: Vec::new(),
-            accessed_entities: FxHashSet::default(),
+            reads: None,
             laid_within: None,
         });
     }
@@ -6207,48 +6246,6 @@ impl Window {
         }
     }
 
-    fn largest_border_interior(quad: &Quad) -> Bounds<ScaledPixels> {
-        let size = quad.bounds.size;
-        let diagonal = (size.width.0 * size.width.0 + size.height.0 * size.height.0).sqrt();
-        if diagonal == 0. {
-            return Bounds::default();
-        }
-        // The interior's corners sit on the corner arcs. Taking the angle along
-        // the arc whose tangent is the quad's aspect ratio stays within 1% of
-        // the largest interior.
-        let cos = size.height.0 / diagonal;
-        let sin = size.width.0 / diagonal;
-
-        // A corner's inner border edge is a quarter ellipse around the
-        // corner's center, with the border widths taken off its radius.
-        let corner_inset = |radius: ScaledPixels, width_x: ScaledPixels, width_y: ScaledPixels| {
-            point(
-                width_x.max(radius - (radius - width_x) * cos),
-                width_y.max(radius - (radius - width_y) * sin),
-            )
-        };
-
-        let radii = &quad.corner_radii;
-        let widths = &quad.border_widths;
-        let top_left = corner_inset(radii.top_left, widths.left, widths.top);
-        let top_right = corner_inset(radii.top_right, widths.right, widths.top);
-        let bottom_right = corner_inset(radii.bottom_right, widths.right, widths.bottom);
-        let bottom_left = corner_inset(radii.bottom_left, widths.left, widths.bottom);
-
-        let antialias_inset = point(ScaledPixels(1.0), ScaledPixels(1.0));
-        Bounds::from_corners(
-            quad.bounds.origin
-                + point(top_left.x.max(bottom_left.x), top_left.y.max(top_right.y))
-                + antialias_inset,
-            quad.bounds.bottom_right()
-                - point(
-                    top_right.x.max(bottom_right.x),
-                    bottom_left.y.max(bottom_right.y),
-                )
-                - antialias_inset,
-        )
-    }
-
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
@@ -6261,10 +6258,33 @@ impl Window {
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
 
+        for strip in self.quad_as_painted(quad).strips() {
+            self.next_frame.scene.insert_primitive(strip);
+        }
+    }
+
+    /// Paints `quad`, whose corners its box does not hold in yet, over all of the box of the element
+    /// `of`: the quad follows that box where the view keeps its drawing at another size. Of no element,
+    /// it stays as it is painted.
+    pub(crate) fn paint_ground(&mut self, of: Option<LayoutId>, quad: PaintQuad) {
+        let radii = quad.corner_radii;
+        let quad = PaintQuad {
+            corner_radii: radii.clamp_radii_for_quad_size(quad.bounds.size),
+            ..quad
+        };
+        let Some(of) = of else {
+            return self.paint_quad(quad);
+        };
+        self.invalidator.debug_assert_paint();
+        let quad = self.quad_as_painted(quad);
+        self.next_frame.scene.insert_ground(of, quad, radii);
+    }
+
+    fn quad_as_painted(&self, quad: PaintQuad) -> Quad {
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
-        let quad = Quad {
+        Quad {
             order: 0,
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
@@ -6275,99 +6295,6 @@ impl Window {
             border_style: quad.border_style,
             transformation: self.element_transformation(),
             pad: [0; 2],
-        };
-        self.insert_quad(quad);
-    }
-
-    fn insert_quad(&mut self, quad: Quad) {
-        let has_background = !quad.background.is_transparent();
-        let has_border =
-            quad.border_widths != Edges::default() && !quad.border_color.is_transparent();
-        if !has_background && !has_border {
-            return;
-        }
-
-        // Strips split a quad along the axes, so one that is turned, or may be, stays whole.
-        let is_turned = quad.transformation != TransformationMatrix::unit();
-        let is_rectangle =
-            quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
-        if is_turned || (has_background && is_rectangle) {
-            self.next_frame.scene.insert_primitive(quad);
-            return;
-        }
-
-        let plain_border = quad.corner_radii == Corners::default()
-            && quad.border_style == BorderStyle::Solid
-            && (!has_background || quad.border_color.is_opaque());
-
-        // Splitting off the interior leaves only the strips around it for the
-        // border and corner shading.
-        let outer_bounds = quad.bounds;
-        let inner_bounds = if plain_border {
-            quad.bounds.extend(quad.border_widths.map(|width| -*width))
-        } else {
-            Self::largest_border_interior(&quad)
-        };
-
-        // A plain border's strips can be plain rectangles of the border color.
-        // Otherwise, each strip is the whole quad masked to the strip, so the
-        // border, corners and gradients are still shaded relative to the full quad.
-        let strip_quad = if plain_border {
-            Quad {
-                background: quad.border_color.into(),
-                border_widths: Edges::default(),
-                ..quad
-            }
-        } else {
-            quad
-        };
-
-        if inner_bounds.is_empty() {
-            self.next_frame.scene.insert_primitive(strip_quad);
-            return;
-        }
-
-        if has_background {
-            self.next_frame.scene.insert_primitive(Quad {
-                content_mask: ContentMask {
-                    bounds: quad.content_mask.bounds.intersect(&inner_bounds),
-                },
-                border_widths: Edges::default(),
-                corner_radii: Corners::default(),
-                ..quad
-            });
-        }
-
-        let strips = [
-            // Top
-            Bounds::from_corners(
-                outer_bounds.origin,
-                point(outer_bounds.right(), inner_bounds.top()),
-            ),
-            // Bottom
-            Bounds::from_corners(
-                point(outer_bounds.left(), inner_bounds.bottom()),
-                outer_bounds.bottom_right(),
-            ),
-            // Left
-            Bounds::from_corners(
-                point(outer_bounds.left(), inner_bounds.top()),
-                inner_bounds.bottom_left(),
-            ),
-            // Right
-            Bounds::from_corners(
-                inner_bounds.top_right(),
-                point(outer_bounds.right(), inner_bounds.bottom()),
-            ),
-        ];
-
-        for strip in strips {
-            self.next_frame.scene.insert_primitive(Quad {
-                content_mask: ContentMask {
-                    bounds: quad.content_mask.bounds.intersect(&strip),
-                },
-                ..strip_quad
-            });
         }
     }
 
@@ -6867,9 +6794,9 @@ impl Window {
             &style,
             (),
             |_, _| false,
-            Holds::Last,
-            move |_, known_dimensions, available_space, _, window, cx| {
-                measure(known_dimensions, available_space, window, cx)
+            move |_, known_dimensions, available_space, _, window, cx| Measured {
+                size: measure(known_dimensions, available_space, window, cx),
+                holds: Holds::This,
             },
         )
     }
@@ -6898,22 +6825,21 @@ impl Window {
             &style,
             key,
             |key, previous| key == previous,
-            Holds::Last,
-            move |_, known_dimensions, available_space, _, window, cx| {
-                measure(known_dimensions, available_space, window, cx)
+            move |_, known_dimensions, available_space, _, window, cx| Measured {
+                size: measure(known_dimensions, available_space, window, cx),
+                holds: Holds::This,
             },
         )
     }
 
     /// Like [`Self::request_keyed_measured_layout`], but `reuse` decides whether a key measures
     /// the same as the previous one, and `measure` is given the key and whether this is
-    /// the node's final measurement rather than a sizing probe. `holds` is which of them it keeps.
+    /// the node's final measurement rather than a sizing probe.
     pub(crate) fn request_keyed_measure<K, F>(
         &mut self,
         style: &Style,
         key: K,
         reuse: fn(&mut K, &mut K) -> bool,
-        holds: Holds,
         measure: F,
     ) -> LayoutId
     where
@@ -6925,7 +6851,7 @@ impl Window {
                 bool,
                 &mut Window,
                 &mut App,
-            ) -> Size<Pixels>
+            ) -> Measured
             + 'static,
     {
         self.invalidator.debug_assert_prepaint();
@@ -6940,7 +6866,6 @@ impl Window {
             scale_factor,
             key,
             reuse,
-            holds,
             measure,
         )
     }
@@ -7030,6 +6955,7 @@ impl Window {
             view: self.reuse.clips.last().map(|around| around.view),
         };
         self.a11y.take_hitbox(&hitbox);
+        self.takes_hitbox(id, bounds);
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
     }
@@ -8228,9 +8154,9 @@ impl Window {
     ) {
         // Capture phase
         for node_id in dispatch_path {
-            let node = self.rendered_frame.dispatch_tree.node(*node_id);
+            let tree = &self.rendered_frame.dispatch_tree;
 
-            for key_listener in node.key_listeners.clone() {
+            for key_listener in tree.key_listeners(*node_id).to_vec() {
                 key_listener(event, DispatchPhase::Capture, self, cx);
                 if !cx.propagate_event {
                     return;
@@ -8241,8 +8167,8 @@ impl Window {
         // Bubble phase
         for node_id in dispatch_path.iter().rev() {
             // Handle low level key events
-            let node = self.rendered_frame.dispatch_tree.node(*node_id);
-            for key_listener in node.key_listeners.clone() {
+            let tree = &self.rendered_frame.dispatch_tree;
+            for key_listener in tree.key_listeners(*node_id).to_vec() {
                 key_listener(event, DispatchPhase::Bubble, self, cx);
                 if !cx.propagate_event {
                     return;
@@ -8261,8 +8187,8 @@ impl Window {
             return;
         };
         for node_id in dispatch_path.iter().rev() {
-            let node = self.rendered_frame.dispatch_tree.node(*node_id);
-            for listener in node.modifiers_changed_listeners.clone() {
+            let tree = &self.rendered_frame.dispatch_tree;
+            for listener in tree.modifiers_changed_listeners(*node_id).to_vec() {
                 listener(event, self, cx);
                 if !cx.propagate_event {
                     return;
@@ -8490,11 +8416,11 @@ impl Window {
 
         // Capture phase for window actions.
         for node_id in &dispatch_path {
-            let node = self.rendered_frame.dispatch_tree.node(*node_id);
+            let tree = &self.rendered_frame.dispatch_tree;
             for DispatchActionListener {
                 action_type,
                 listener,
-            } in node.action_listeners.clone()
+            } in tree.action_listeners(*node_id).to_vec()
             {
                 let any_action = action.as_any();
                 if action_type == any_action.type_id() {
@@ -8513,11 +8439,11 @@ impl Window {
 
         // Bubble phase for window actions.
         for node_id in dispatch_path.iter().rev() {
-            let node = self.rendered_frame.dispatch_tree.node(*node_id);
+            let tree = &self.rendered_frame.dispatch_tree;
             for DispatchActionListener {
                 action_type,
                 listener,
-            } in node.action_listeners.clone()
+            } in tree.action_listeners(*node_id).to_vec()
             {
                 let any_action = action.as_any();
                 if action_type == any_action.type_id() {
@@ -8696,7 +8622,7 @@ impl Window {
         dispatch_tree
             .dispatch_path(node_id)
             .iter()
-            .filter_map(move |&node_id| dispatch_tree.node(node_id).context.clone())
+            .filter_map(move |&node_id| dispatch_tree.context(node_id).cloned())
             .collect()
     }
 
@@ -8799,7 +8725,7 @@ impl Window {
         let context_stack: Vec<_> = dispatch_tree
             .dispatch_path(node_id)
             .into_iter()
-            .filter_map(|node_id| dispatch_tree.node(node_id).context.clone())
+            .filter_map(|node_id| dispatch_tree.context(node_id).cloned())
             .collect();
         Some(context_stack)
     }

@@ -1,7 +1,8 @@
 use crate::{
     AnyElement, AnyEntity, App, AppContext, Asset, AssetLogger, Bounds, Element, ElementId, Entity,
     GlobalElementId, ImageAssetLoader, ImageCacheError, InspectorElementId, LayoutId,
-    ParentElement, Pixels, RenderImage, Resource, Style, StyleRefinement, Styled, Window, hash,
+    ParentElement, Pixels, RenderImage, Resource, Shows, Style, StyleRefinement, Styled, Window,
+    hash,
 };
 
 use crate::asset_cache::CachedLoad;
@@ -101,6 +102,10 @@ impl Element for ImageCacheElement {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> Shows {
+        Shows::Nothing
     }
 
     fn request_layout(

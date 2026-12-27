@@ -5373,42 +5373,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             )
         };
         self.state.update(cx, |state, cx| {
-            // What the input draws depends on where it is only through what
-            // reads its caret, as an open menu does, and only a focused input
-            // has one of those. Otherwise a list scrolling inputs would render
-            // each of them again on every frame.
-            let origin = state.last_bounds.map(|last| last.origin);
-            let moved = origin != Some(bounds.origin);
-            // Places inside the bounds, from window coordinates that carry
-            // float error once the input has moved.
-            let same_place = |a: Point<Pixels>, b: Point<Pixels>| {
-                (a.x - b.x).abs() < px(0.01) && (a.y - b.y).abs() < px(0.01)
-            };
-            let geometry_changed = (focused && moved)
-                || state.last_bounds.map(|last| last.size) != Some(bounds.size)
-                || state.input_bounds.size != input_bounds.size
-                || origin.is_none_or(|origin| {
-                    !same_place(
-                        state.input_bounds.origin - origin,
-                        input_bounds.origin - bounds.origin,
-                    )
-                })
-                || state.scroll_size != scroll_size
-                || state.last_layout.as_ref().is_none_or(|layout| {
-                    let caret_moved = origin.is_none_or(|origin| {
-                        match (layout.cursor_bounds, last_layout.cursor_bounds) {
-                            (Some(last), Some(caret)) => {
-                                last.size != caret.size
-                                    || !same_place(
-                                        last.origin - origin,
-                                        caret.origin - bounds.origin,
-                                    )
-                            }
-                            (last, caret) => last.is_some() != caret.is_some(),
-                        }
-                    });
-                    caret_moved || layout.line_height != last_layout.line_height
-                });
             state.last_gutter_bounds = (last_layout.line_number_width > px(0.)).then(|| {
                 editor_gutter_bounds(
                     input_bounds,
@@ -5431,12 +5395,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.update_scroll_offset_parts(cursor_scroll_offset.x, final_scroll_y_f64, cx);
             state.deferred_scroll_offset = None;
             state.deferred_scroll_y_f64 = None;
-
-            // Layout consumers need changed geometry, not another notification
-            // for every paint of an unchanged input.
-            if geometry_changed {
-                cx.notify();
-            }
         });
 
         PrepaintState {

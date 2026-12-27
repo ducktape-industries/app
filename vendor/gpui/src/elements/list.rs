@@ -1094,6 +1094,10 @@ fn shown_to_its_foot(
     })
 }
 
+fn sizes(items: &VecDeque<ItemLayout>) -> impl ExactSizeIterator<Item = Size<Pixels>> {
+    items.iter().map(|item| item.size)
+}
+
 /// How far down a list goes to show `asked`, all of it or its start, by the least that does. `begins`
 /// is where its view does, with `room` for items. None where it stands so already.
 fn to_be_shown(asked: Bounds<Pixels>, begins: Pixels, room: Pixels) -> Option<Pixels> {
@@ -1352,18 +1356,31 @@ impl StateInner {
         item
     }
 
-    /// Records how large item `index` was laid out, and tells whether it stays that large.
-    fn measured(&mut self, index: usize, size: Size<Pixels>, cx: &App) -> bool {
-        let ready = self.is_item_ready(index, cx);
-        let Some(item) = self.item(index) else {
-            return ready;
-        };
-        let is_known = ready && item.size() == Some(size);
-        if !is_known {
-            let item = item.with_measurement(size, ready);
-            self.items = replace_item_range(&self.items, index..index + 1, [item]);
+    /// Records how large items that follow each other were laid out, the first of them at `from`.
+    fn measured(
+        &mut self,
+        from: usize,
+        sizes: impl ExactSizeIterator<Item = Size<Pixels>>,
+        cx: &App,
+    ) {
+        let range = from..from + sizes.len();
+        let mut there = self.items.cursor::<Count>(());
+        there.seek(&Count(from), Bias::Right);
+        let mut is_known = true;
+        let mut items = Vec::with_capacity(sizes.len());
+        for (index, size) in range.clone().zip(sizes) {
+            let Some(item) = there.item() else {
+                return;
+            };
+            let is_ready = self.is_item_ready(index, cx);
+            is_known &= is_ready && item.size() == Some(size);
+            items.push(item.with_measurement(size, is_ready));
+            there.next();
         }
-        ready
+        drop(there);
+        if !is_known {
+            self.items = replace_item_range(&self.items, range, items);
+        }
     }
 
     /// How tall item `index` is, measured now where nobody did before.
@@ -1380,7 +1397,7 @@ impl StateInner {
         let item = items.build(index, window, cx);
         let size = item.size;
         items.built.insert(index, item);
-        self.measured(index, size, cx);
+        self.measured(index, [size].into_iter(), cx);
         size.height
     }
 
@@ -1613,13 +1630,14 @@ impl StateInner {
                 break;
             }
             let item = items.build(index, window, cx);
-            provisional |= !self.measured(index, item.size, cx);
+            provisional |= !self.is_item_ready(index, cx);
             rendered_focused_item |= self.holds_focus(index, window, cx);
             rendered_height += item.size.height;
             max_item_width = max_item_width.max(item.size.width);
             item_layouts.push_back(item);
         }
         rendered_height += padding.bottom;
+        self.measured(scroll_top.item_ix, sizes(&item_layouts), cx);
 
         // If the rendered items do not fill the visible region, then adjust
         // the scroll top upward.
@@ -1630,7 +1648,7 @@ impl StateInner {
             while rendered_height < available_height && first > 0 {
                 first -= 1;
                 let item = items.build(first, window, cx);
-                provisional |= !self.measured(first, item.size, cx);
+                provisional |= !self.is_item_ready(first, cx);
                 rendered_focused_item |= self.holds_focus(first, window, cx);
                 rendered_height += item.size.height;
                 item_layouts.push_front(item);
@@ -1638,6 +1656,7 @@ impl StateInner {
                     break;
                 }
             }
+            self.measured(first, sizes(&item_layouts), cx);
 
             if preserve_anchor && provisional {
                 item_layouts.drain(..item_layouts.len() - forward_layout_count);
@@ -1673,7 +1692,7 @@ impl StateInner {
             && let Some(index) = scroll_top.item_ix.checked_sub(1)
         {
             let item = items.build(index, window, cx);
-            self.measured(index, item.size, cx);
+            self.measured(index, [item.size].into_iter(), cx);
             rendered_focused_item |= self.holds_focus(index, window, cx);
             above = item.size.height;
             item_layouts.push_front(item);

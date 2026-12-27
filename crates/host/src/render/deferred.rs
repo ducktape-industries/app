@@ -78,11 +78,12 @@ impl Portal {
 #[derive(Clone, Default)]
 struct Draining(Vec<(Portal, usize)>);
 
-#[derive(Clone)]
+/// What a tree lends each frame in it that shares its layer.
+#[derive(Clone, PartialEq)]
 pub(super) struct Lent {
     pub(super) portal: Portal,
     pub(super) mask: Mask,
-    pub(super) body: Option<gpui_kit::Size<Pixels>>,
+    pub(super) body: super::supplies::Body,
     pub(super) screen: Option<super::screen::Screen>,
     pub(super) under_the_bar: Pixels,
     pub(super) home_bar: Pixels,
@@ -207,7 +208,6 @@ impl ViewTree {
         let Some(portal) = self.portal.clone() else {
             return self.over(|this| this.node(content, window, cx));
         };
-        self.owned().placed_in_an_outer_layer = true;
         let content = self.over(|this| this.node(content, window, cx));
         self.put_in(&portal, content, (*priority).min(VIEW_CEILING), cx)
     }
@@ -220,6 +220,7 @@ impl ViewTree {
         priority: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
+        self.owned().placed_in_an_outer_layer = true;
         let is_lent = (self.lent.as_ref()).is_some_and(|lent| lent.portal == *portal);
         let content = match is_lent {
             true => super::pointer::lifted(cx.entity_id(), content),
@@ -501,6 +502,10 @@ impl Element for Lending {
         true
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -648,6 +653,10 @@ impl Element for Layer {
         true
     }
 
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -727,6 +736,10 @@ impl Element for Inside {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
     }
 
     fn request_layout(
@@ -1094,7 +1107,7 @@ mod tests {
         let lent = lends.then(|| Lent {
             portal: layer.clone(),
             mask: Mask::default(),
-            body: None,
+            body: Default::default(),
             screen: None,
             under_the_bar: px(0.),
             home_bar: px(0.),

@@ -2110,10 +2110,37 @@ impl TextRangeGeometry {
     }
 
     pub fn bounds(&self, range: Range<usize>) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.boxes(&self.glyphs, range)
+    }
+
+    /// The same for the words of a range in `text`, which was laid out: without the spaces a row ends
+    /// with, which may lie past the end of the text's box.
+    pub fn bounds_of_words(
+        &self,
+        text: &str,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        let mut said_in = None;
+        let glyphs = self.glyphs.iter().rev().filter(|glyph| {
+            if !text[glyph.text.clone()].trim().is_empty() {
+                said_in = Some(glyph.row);
+            }
+            said_in == Some(glyph.row)
+        });
+        let mut glyphs = glyphs.cloned().collect::<Vec<_>>();
+        glyphs.reverse();
+        self.boxes(&glyphs, range)
+    }
+
+    fn boxes(
+        &self,
+        glyphs: &[GlyphBox],
+        range: Range<usize>,
+    ) -> impl Iterator<Item = Bounds<Pixels>> + use<'_> {
         let boxes = if range.is_empty() {
             Vec::new()
         } else {
-            range_boxes(&self.glyphs, range)
+            range_boxes(glyphs, range)
         };
         boxes.into_iter().map(|(row, left, right)| {
             Bounds::from_corners(

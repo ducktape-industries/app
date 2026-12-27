@@ -859,6 +859,7 @@ pub(super) fn long_press(
         },
     )
     .moving_along()
+    .showing(gpui_kit::Shows::Nothing)
     .absolute()
     .inset_0()
 }

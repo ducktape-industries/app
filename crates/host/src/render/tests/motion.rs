@@ -36,7 +36,7 @@ fn moves() -> wire::Motion {
     }
 }
 
-fn goes(name: Option<&str>) -> wire::Moves {
+pub(super) fn goes(name: Option<&str>) -> wire::Moves {
     wire::Moves {
         timing: moves().change.unwrap(),
         name: name.map(str::to_owned),
@@ -44,7 +44,7 @@ fn goes(name: Option<&str>) -> wire::Moves {
     }
 }
 
-fn slides(name: Option<&str>) -> Option<wire::Moves> {
+pub(super) fn slides(name: Option<&str>) -> Option<wire::Moves> {
     Some(wire::Moves {
         slides: true,
         ..goes(name)
@@ -755,10 +755,11 @@ pub(super) fn frames(native: &mut gpui_kit::VisualTestContext, count: usize) {
     }
 }
 
-struct Held {
-    tree: gpui_kit::Entity<ViewTree>,
-    left: f32,
-    right: f32,
+/// A tree in a pane that stands this far from the edges of its window.
+pub(super) struct Held {
+    pub(super) tree: gpui_kit::Entity<ViewTree>,
+    pub(super) left: f32,
+    pub(super) right: f32,
 }
 
 impl gpui_kit::Render for Held {
@@ -771,6 +772,7 @@ impl gpui_kit::Render for Held {
             .size_full()
             .pl(px(self.left))
             .pr(px(self.right))
+            .child(crate::render::pointer::Layer)
             .child(self.tree.clone())
     }
 }

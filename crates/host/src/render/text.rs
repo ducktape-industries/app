@@ -89,6 +89,15 @@ impl Element for RichParagraph {
         true
     }
 
+    /// What the pointer's router selects in it goes by its hitbox and its lines, and by its box what
+    /// a selection of its own does.
+    fn shows(&self) -> gpui_kit::Shows {
+        match self.participant {
+            Some(_) => gpui_kit::Shows::Nothing,
+            None => gpui_kit::Shows::Box,
+        }
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -237,16 +246,23 @@ fn text_backdrop(
                 return;
             }
             let align = window.text_style().text_align;
+            window.shows(match align {
+                gpui_kit::TextAlign::Left => gpui_kit::Shows::Place,
+                _ => gpui_kit::Shows::Box,
+            });
             let geometry = gpui_base::text::TextRangeGeometry::new(&layout, align);
             if !code.is_empty() {
                 let color = crate::theme::hsla(crate::theme::palette(cx).code);
                 let corners = px(design::spacing::XXS as f32);
-                let pad = point(px(design::spacing::HAIR as f32), px(0.));
-                for bounds in code.iter().flat_map(|range| geometry.bounds(range.clone())) {
-                    let padded =
-                        Bounds::from_corners(bounds.origin - pad, bounds.bottom_right() + pad);
+                let pad = px(design::spacing::HAIR as f32);
+                let said = layout.text();
+                let words =
+                    |range: &std::ops::Range<usize>| geometry.bounds_of_words(&said, range.clone());
+                for bounds in code.iter().flat_map(words) {
+                    let from = (bounds.left() - pad).max(layout.bounds().left());
+                    let to = point(bounds.right() + pad, bounds.bottom());
                     window.paint_quad(gpui_kit::quad(
-                        padded.intersect(&layout.bounds()),
+                        Bounds::from_corners(point(from, bounds.top()), to),
                         corners,
                         color,
                         px(0.),
@@ -276,7 +292,8 @@ fn text_backdrop(
             }
         },
     );
-    paint.moving_along().absolute().size_full()
+    let paint = paint.moving_along().showing(gpui_kit::Shows::Nothing);
+    paint.absolute().size_full()
 }
 
 impl ViewTree {

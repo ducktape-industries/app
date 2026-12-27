@@ -373,7 +373,7 @@ fn menu(colour: u32) -> wire::Node {
     container("opener", [layer])
 }
 
-fn sheet(colour: u32) -> wire::Node {
+pub(super) fn sheet(colour: u32) -> wire::Node {
     let sheet = wire::Node::Sheet {
         id: named_id("actions"),
         label: None,

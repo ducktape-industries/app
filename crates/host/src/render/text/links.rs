@@ -12,7 +12,7 @@ use gpui_base::text::TextRangeGeometry;
 use gpui_kit::accesskit::{Action, Node, NodeId, Role};
 use gpui_kit::{A11ySubtreeBuilder, CursorStyle, DispatchPhase, Hitbox, WeakEntity};
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// What the host keeps for a text with links between frames: the box's
 /// focus handle, and which link the arrows picked.
@@ -20,6 +20,14 @@ pub struct Links {
     pub focus: FocusHandle,
     pub picked: Rc<Cell<usize>>,
     pub down: Down,
+    /// Held by each owner that is drawn with them ([`super::boundary::Owned::links`]).
+    drawn: Weak<()>,
+}
+
+impl Links {
+    pub fn are_drawn(&self) -> bool {
+        self.drawn.strong_count() > 0
+    }
 }
 
 pub(super) type Press = Rc<dyn Fn(usize, gpui_kit::Modifiers, Option<Point<Pixels>>, &mut App)>;
@@ -72,13 +80,15 @@ impl ViewTree {
         };
         let stand_at: Rc<RefCell<Vec<Bounds<Pixels>>>> = Rc::default();
         let ids: Rc<RefCell<Vec<(u32, NodeId)>>> = Rc::default();
-        self.owned().links.insert(key.clone());
         let picked_at = key.clone();
         let links = self.links.entry(key).or_insert_with(|| Links {
             focus: cx.focus_handle().tab_stop(true),
             picked: Rc::default(),
             down: Rc::default(),
+            drawn: Weak::new(),
         });
+        let drawn = links.drawn.upgrade().unwrap_or_default();
+        links.drawn = Rc::downgrade(&drawn);
         let down = links.down.clone();
         let last = words.len() - 1;
         let focused = links.focus.is_focused(window);
@@ -88,6 +98,7 @@ impl ViewTree {
         });
         let picked = links.picked.get();
         let (pick, focus) = (links.picked.clone(), links.focus.clone());
+        self.owned().links.push(drawn);
         let shows = (self.keys_came(&picked_at, focused, window))
             .then(|| self.comes_into_sight(picked_at.clone(), cx));
         let mut element = crate::a11y::keyboard(
@@ -280,6 +291,10 @@ impl Element for Linked {
 
     fn moves_along(&self) -> bool {
         self.text.moves_along()
+    }
+
+    fn shows(&self) -> gpui_kit::Shows {
+        self.text.shows()
     }
 
     fn a11y_role(&self) -> Option<Role> {

@@ -50,10 +50,13 @@
 //!  KeyBinding::new("cmd-k left", pane::SplitLeft, Some("Pane"))
 
 use crate::{
-    Action, ActionRegistry, App, ContentMask, DispatchPhase, EntityId, FocusId, GlobalElementId,
-    KeyBinding, KeyContext, Keymap, Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
+    Action, ActionRegistry, App, Bounds, ContentMask, DispatchPhase, EntityId, FocusId,
+    GlobalElementId, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId, ModifiersChangedEvent,
+    Pixels, Point, Window,
+    window::fit::{Apart, LaidBox, Shows, Taking},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
+use slotmap::SlotMap;
 use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},
@@ -75,6 +78,7 @@ pub(crate) struct DispatchTree {
     pub(crate) context_stack: Vec<KeyContext>,
     view_stack: Vec<EntityId>,
     nodes: Vec<DispatchNode>,
+    more: SlotMap<MoreId, More>,
     focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
     view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
     /// The views drawn in more than one place.
@@ -83,21 +87,74 @@ pub(crate) struct DispatchTree {
     action_registry: Rc<ActionRegistry>,
 }
 
+slotmap::new_key_type! {
+    struct MoreId;
+}
+
+/// Every element of a frame has one, and it is taken from each frame to the next: what few elements
+/// have stands apart, so nothing goes over the nodes of a frame that is over.
+#[derive(Clone, Copy, Default)]
+struct DispatchNode {
+    parent: Option<DispatchNodeId>,
+    /// The box of the node's element.
+    laid: Option<LaidBox>,
+    focus_id: Option<FocusId>,
+    more: Option<MoreId>,
+}
+
+/// What few elements have.
 #[derive(Default)]
-pub(crate) struct DispatchNode {
-    pub key_listeners: Vec<KeyListener>,
-    pub action_listeners: Vec<DispatchActionListener>,
-    pub modifiers_changed_listeners: Vec<ModifiersChangedListener>,
-    pub context: Option<KeyContext>,
-    pub focus_id: Option<FocusId>,
-    view_id: Option<EntityId>,
+struct More {
+    context: Option<Rc<KeyContext>>,
+    listeners: Listeners,
+    /// Set where a view is drawn.
+    view: Option<ViewNode>,
+}
+
+/// What an element listens to at the keyboard.
+#[derive(Default)]
+struct Listeners {
+    key: Vec<KeyListener>,
+    action: Vec<DispatchActionListener>,
+    modifiers_changed: Vec<ModifiersChangedListener>,
+}
+
+/// What a tree has of a view, at the node of its element.
+#[derive(Default)]
+struct ViewNode {
+    /// None where the same view is around it.
+    id: Option<EntityId>,
     /// Set for a view that keeps its drawing, by which its state is found.
     kept_as: Option<GlobalElementId>,
     /// How far the view was taken from where it was drawn.
     scrolled: Point<Pixels>,
     /// Set for a view that keeps its drawing.
     clip: Option<Clip>,
-    parent: Option<DispatchNodeId>,
+    /// Whether the view was given another size since it was drawn.
+    is_fitted: bool,
+}
+
+impl More {
+    /// The same in the next frame, where `within` clips what is in the element around it. A view's id is
+    /// said there anew, and what is asked of the frame before stays.
+    fn taken(&mut self, taking: &Taking, within: ContentMask<Pixels>) -> Self {
+        let view = self.view.as_mut().map(|view| ViewNode {
+            id: None,
+            kept_as: view.kept_as.take(),
+            scrolled: view.scrolled + taking.by,
+            clip: view.clip.map(|clip| {
+                let own = clip.own.moved(taking.by);
+                let within = own.intersect(&within);
+                Clip { own, within }
+            }),
+            is_fitted: view.is_fitted || !taking.boxes.is_empty(),
+        });
+        Self {
+            context: self.context.clone(),
+            listeners: mem::take(&mut self.listeners),
+            view,
+        }
+    }
 }
 
 /// What clips a view from around it.
@@ -107,6 +164,17 @@ pub(crate) struct Clip {
     pub(crate) own: ContentMask<Pixels>,
     /// The same as everything around that view clips it in turn.
     pub(crate) within: ContentMask<Pixels>,
+}
+
+/// Goes through the nodes of a view as this tree takes them from the last one, a run at a time: what
+/// lies between two runs is drawn in the element that the first of them ends at.
+#[derive(Default)]
+pub(crate) struct TakingNodes {
+    /// The nodes that the one taken next may lie in, by where they were, and what clips all that lies
+    /// in each.
+    within: Vec<(DispatchNodeId, ContentMask<Pixels>)>,
+    apart: Apart,
+    pub(crate) taken: usize,
 }
 
 pub(crate) struct ReusedSubtree {
@@ -189,6 +257,7 @@ impl DispatchTree {
             context_stack: Vec::new(),
             view_stack: Vec::new(),
             nodes: Vec::new(),
+            more: SlotMap::with_key(),
             focusable_node_ids: FxHashMap::default(),
             view_node_ids: FxHashMap::default(),
             drawn_twice: FxHashSet::default(),
@@ -202,6 +271,7 @@ impl DispatchTree {
         self.context_stack.clear();
         self.view_stack.clear();
         self.nodes.clear();
+        self.more.clear();
         self.focusable_node_ids.clear();
         self.view_node_ids.clear();
         self.drawn_twice.clear();
@@ -212,12 +282,18 @@ impl DispatchTree {
     }
 
     pub fn push_node(&mut self) -> DispatchNodeId {
+        self.push(None, None)
+    }
+
+    fn push(&mut self, laid: Option<LaidBox>, more: Option<More>) -> DispatchNodeId {
         let parent = self.node_stack.last().copied();
         let node_id = DispatchNodeId(self.nodes.len());
 
         self.nodes.push(DispatchNode {
             parent,
-            ..Default::default()
+            laid,
+            focus_id: None,
+            more: more.map(|more| self.more.insert(more)),
         });
         self.node_stack.push(node_id);
         node_id
@@ -231,11 +307,10 @@ impl DispatchTree {
 
         if self.node_stack.last().copied() == next_node_parent {
             self.node_stack.push(node_id);
-            let active_node = &self.nodes[node_id.0];
-            if let Some(view_id) = active_node.view_id {
+            if let Some(view_id) = self.view_id(node_id) {
                 self.view_stack.push(view_id)
             }
-            if let Some(context) = active_node.context.clone() {
+            if let Some(context) = self.context(node_id).cloned() {
                 self.context_stack.push(context);
             }
         } else {
@@ -243,15 +318,14 @@ impl DispatchTree {
 
             let mut current_node_id = Some(node_id);
             while let Some(node_id) = current_node_id {
-                let node = &self.nodes[node_id.0];
-                if let Some(context) = node.context.clone() {
+                if let Some(context) = self.context(node_id).cloned() {
                     self.context_stack.push(context);
                 }
-                if let Some(view_id) = node.view_id {
+                if let Some(view_id) = self.view_id(node_id) {
                     self.view_stack.push(view_id);
                 }
                 self.node_stack.push(node_id);
-                current_node_id = node.parent;
+                current_node_id = self.nodes[node_id.0].parent;
             }
 
             self.context_stack.reverse();
@@ -261,7 +335,7 @@ impl DispatchTree {
     }
 
     pub fn set_key_context(&mut self, context: KeyContext) {
-        self.active_node().context = Some(context.clone());
+        self.active_more().context = Some(Rc::new(context.clone()));
         self.context_stack.push(context);
     }
 
@@ -274,7 +348,7 @@ impl DispatchTree {
     pub fn set_view_id(&mut self, view_id: EntityId) {
         if self.view_stack.last().copied() != Some(view_id) {
             let node_id = *self.node_stack.last().unwrap();
-            self.nodes[node_id.0].view_id = Some(view_id);
+            self.active_view().id = Some(view_id);
             if self.view_node_ids.insert(view_id, node_id).is_some() {
                 self.drawn_twice.insert(view_id);
             }
@@ -284,15 +358,14 @@ impl DispatchTree {
 
     /// Says of the view at the active node that it keeps its drawing in the element state at `id`.
     pub fn set_kept(&mut self, id: GlobalElementId) {
-        self.active_node().kept_as = Some(id);
+        self.active_view().kept_as = Some(id);
     }
 
     /// The view nearest `view`, itself first, that keeps its drawing. None where there is none, or
     /// where what `view` draws stands in more than one place.
     pub fn kept_around(&self, view: EntityId) -> Option<EntityId> {
-        let kept = |node: &DispatchNodeId| self.nodes[node.0].kept_as.is_some();
-        let node = self.path_up(view)?.find(kept)?;
-        let view = self.nodes[node.0].view_id?;
+        let node = self.path_up(view)?.find(|node| self.is_kept(*node))?;
+        let view = self.view_id(node)?;
         (!self.drawn_twice.contains(&view)).then_some(view)
     }
 
@@ -310,27 +383,27 @@ impl DispatchTree {
     /// Whether a view that keeps its drawing is around `node`, or at it.
     pub fn is_in_a_kept_view(&self, node: DispatchNodeId) -> bool {
         let mut path = successors(Some(node), |node| self.nodes[node.0].parent);
-        path.any(|node| self.nodes[node.0].kept_as.is_some())
+        path.any(|node| self.is_kept(node))
     }
 
     /// The nearest view around `view` that keeps its drawing.
     pub fn kept_outside(&self, view: EntityId) -> Option<EntityId> {
         let around = self.nodes[self.view_node_ids.get(&view)?.0].parent?;
         let mut path = successors(Some(around), |node| self.nodes[node.0].parent);
-        let node = path.find(|node| self.nodes[node.0].kept_as.is_some())?;
-        self.nodes[node.0].view_id
+        let node = path.find(|node| self.is_kept(*node))?;
+        self.view_id(node)
     }
 
     /// Whether `inner` is drawn in `outer`.
     pub fn is_within(&self, inner: EntityId, outer: EntityId) -> bool {
         inner != outer
             && (self.path_up(inner).into_iter().flatten())
-                .any(|node| self.nodes[node.0].view_id == Some(outer))
+                .any(|node| self.view_id(node) == Some(outer))
     }
 
     /// What a view that keeps its drawing keeps it as.
     pub fn kept_as(&self, view: EntityId) -> Option<GlobalElementId> {
-        self.nodes[self.view_node_ids.get(&view)?.0].kept_as.clone()
+        self.view(view)?.kept_as.clone()
     }
 
     /// Whether the element that `focus` is of is among `nodes`.
@@ -342,7 +415,7 @@ impl DispatchTree {
     pub fn has_focus_in(&self, focus: FocusId, view: EntityId) -> bool {
         let node = self.focusable_node_ids.get(&focus).copied();
         let mut path = successors(node, |node| self.nodes[node.0].parent);
-        path.any(|node| self.nodes[node.0].view_id == Some(view))
+        path.any(|node| self.view_id(node) == Some(view))
     }
 
     fn path_up(&self, view: EntityId) -> Option<impl Iterator<Item = DispatchNodeId>> {
@@ -358,22 +431,25 @@ impl DispatchTree {
     /// so nothing has taken it from there.
     pub fn graft(&mut self, range: Range<usize>, part: &mut Self) -> GraftedNodes {
         for node in range.clone().map(DispatchNodeId) {
-            let DispatchNode {
-                focus_id, view_id, ..
-            } = &self.nodes[node.0];
-            if let Some(focus_id) = focus_id {
+            let gone = self.nodes[node.0];
+            if let Some(focus_id) = &gone.focus_id {
                 forget_at(&mut self.focusable_node_ids, focus_id, node);
             }
-            if let Some(view_id) = view_id {
-                forget_at(&mut self.view_node_ids, view_id, node);
+            if let Some(view_id) = self.view_id(node) {
+                forget_at(&mut self.view_node_ids, &view_id, node);
             }
+            self.let_go(gone);
         }
         let grafted = GraftedNodes {
             under: range.start - 1,
             was: range.clone(),
             count: part.nodes.len() - 1,
         };
-        self.nodes[grafted.under].scrolled = part.nodes[0].scrolled;
+        let (scrolled, is_fitted) = (part.view_at(DispatchNodeId(0)))
+            .map_or_else(Default::default, |view| (view.scrolled, view.is_fitted));
+        let view = (self.more_of(grafted.under).view).get_or_insert_default();
+        view.scrolled = scrolled;
+        view.is_fitted = is_fitted;
         if grafted.count != range.len() {
             let after =
                 (self.nodes[range.end..].iter_mut()).filter_map(|node| node.parent.as_mut());
@@ -383,9 +459,13 @@ impl DispatchTree {
                 *node = grafted.moved(*node);
             }
         }
-        let nodes = part.nodes.drain(1..).map(|node| DispatchNode {
-            parent: node.parent.map(|parent| grafted.within(parent)),
-            ..node
+        let nodes = part.nodes.drain(1..).map(|node| {
+            let more = node.more.and_then(|more| part.more.remove(more));
+            DispatchNode {
+                parent: node.parent.map(|parent| grafted.within(parent)),
+                more: more.map(|more| self.more.insert(more)),
+                ..node
+            }
         });
         self.nodes.splice(range, nodes);
         (self.focusable_node_ids)
@@ -401,85 +481,158 @@ impl DispatchTree {
     }
 
     pub fn pop_node(&mut self) {
-        let node = &self.nodes[self.active_node_id().unwrap().0];
-        if node.context.is_some() {
+        let node = self.node_stack.pop().unwrap();
+        if self.context(node).is_some() {
             self.context_stack.pop();
         }
-        if node.view_id.is_some() {
+        if self.view_id(node).is_some() {
             self.view_stack.pop();
         }
-        self.node_stack.pop();
     }
 
     /// Says of the view at the active node how far it was taken from where it was drawn.
     pub fn set_scrolled(&mut self, scrolled: Point<Pixels>) {
-        self.active_node().scrolled = scrolled;
+        self.active_view().scrolled = scrolled;
+    }
+
+    /// Says of the view at the active node whether it was given another size since it was drawn.
+    pub fn set_fitted(&mut self, is_fitted: bool) {
+        self.active_view().is_fitted = is_fitted;
+    }
+
+    pub fn set_laid(&mut self, laid: LaidBox) {
+        self.active_node().laid = Some(laid);
+    }
+
+    /// The box of the element that is drawn now.
+    pub fn laid_now(&self) -> Option<&LaidBox> {
+        self.laid(self.active_node_id()?.0)
+    }
+
+    /// The same, for a hitbox that is over it.
+    pub fn active_laid(&mut self) -> Option<&mut LaidBox> {
+        let node = self.active_node_id()?;
+        self.nodes[node.0].laid.as_mut()
+    }
+
+    /// Says that the element at `node` showed this much of its box as it was drawn.
+    pub fn shown(&mut self, node: DispatchNodeId, shows: Shows) {
+        if let Some(laid) = &mut self.nodes[node.0].laid {
+            laid.shows_more(shows);
+        }
+    }
+
+    pub fn laid(&self, node: usize) -> Option<&LaidBox> {
+        self.nodes.get(node)?.laid.as_ref()
+    }
+
+    pub fn parent(&self, node: usize) -> Option<usize> {
+        Some(self.nodes.get(node)?.parent?.0)
+    }
+
+    /// The boxes of the nodes from `first` on.
+    pub fn boxes_since(&self, first: usize) -> impl Iterator<Item = Option<LaidBox>> {
+        self.nodes[first..].iter().map(|node| node.laid)
+    }
+
+    /// The box of `element` in `view`.
+    pub fn box_of(&self, view: EntityId, element: LayoutId) -> Option<LaidBox> {
+        let node = self.view_node_ids.get(&view)?.0;
+        let mut boxes = self.boxes_since(node).flatten();
+        boxes.find(|laid| laid.id == element)
+    }
+
+    /// Where the box of `element` in `view` is, if the view was given another size since they were drawn.
+    pub fn refitted(&self, view: EntityId, element: LayoutId) -> Option<Bounds<Pixels>> {
+        if !self.view(view)?.is_fitted {
+            return None;
+        }
+        self.box_of(view, element).map(|laid| laid.bounds)
     }
 
     /// Says what clips the view at the active node.
     pub fn set_clip(&mut self, clip: Clip) {
-        self.active_node().clip = Some(clip);
+        self.active_view().clip = Some(clip);
     }
 
     pub fn clip(&self, view_id: EntityId) -> Option<Clip> {
-        let node_id = self.view_node_ids.get(&view_id)?;
-        self.nodes[node_id.0].clip
+        self.view(view_id)?.clip
     }
 
     pub fn scrolled(&self, view_id: EntityId) -> Option<Point<Pixels>> {
-        let node_id = self.view_node_ids.get(&view_id)?;
-        Some(self.nodes[node_id.0].scrolled)
+        Some(self.view(view_id)?.scrolled)
     }
 
-    fn move_node(&mut self, source: &mut DispatchNode, scrolled: Point<Pixels>) {
-        self.push_node();
-        if let Some(context) = source.context.clone() {
-            self.set_key_context(context);
-        }
-        if let Some(focus_id) = source.focus_id {
-            self.set_focus_id(focus_id);
-        }
-        if let Some(view_id) = source.view_id {
-            self.set_view_id(view_id);
-        }
-        if let Some(id) = source.kept_as.take() {
-            self.set_kept(id);
-        }
+    fn view(&self, view_id: EntityId) -> Option<&ViewNode> {
+        self.view_at(*self.view_node_ids.get(&view_id)?)
+    }
 
-        let target = self.active_node();
-        target.scrolled = source.scrolled + scrolled;
-        target.key_listeners = mem::take(&mut source.key_listeners);
-        target.action_listeners = mem::take(&mut source.action_listeners);
-        target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
+    fn more(&self, node: DispatchNodeId) -> Option<&More> {
+        self.more.get(self.nodes[node.0].more?)
+    }
+
+    fn view_at(&self, node: DispatchNodeId) -> Option<&ViewNode> {
+        self.more(node)?.view.as_ref()
+    }
+
+    fn view_id(&self, node: DispatchNodeId) -> Option<EntityId> {
+        self.view_at(node)?.id
+    }
+
+    fn is_kept(&self, node: DispatchNodeId) -> bool {
+        (self.view_at(node)).is_some_and(|view| view.kept_as.is_some())
+    }
+
+    pub fn context(&self, node: DispatchNodeId) -> Option<&KeyContext> {
+        self.more(node)?.context.as_deref()
+    }
+
+    pub fn key_listeners(&self, node: DispatchNodeId) -> &[KeyListener] {
+        (self.more(node)).map_or(&[], |more| more.listeners.key.as_slice())
+    }
+
+    pub fn action_listeners(&self, node: DispatchNodeId) -> &[DispatchActionListener] {
+        (self.more(node)).map_or(&[], |more| more.listeners.action.as_slice())
+    }
+
+    pub fn modifiers_changed_listeners(&self, node: DispatchNodeId) -> &[ModifiersChangedListener] {
+        (self.more(node)).map_or(&[], |more| more.listeners.modifiers_changed.as_slice())
     }
 
     /// The views whose nodes are among `nodes`.
     pub fn views_in(&self, nodes: Range<usize>) -> impl Iterator<Item = EntityId> {
-        self.nodes[nodes].iter().filter_map(|node| node.view_id)
+        nodes.filter_map(|node| self.view_id(DispatchNodeId(node)))
     }
 
-    pub fn reuse_subtree(
+    /// Lets go of what `node`, which leaves the tree, has.
+    fn let_go(&mut self, node: DispatchNode) {
+        if let Some(more) = node.more {
+            self.more.remove(more);
+        }
+    }
+
+    /// Takes a run of the nodes of a view, and leaves the last of them the active one.
+    pub fn reuse_nodes(
         &mut self,
+        nodes: &mut TakingNodes,
         old_range: Range<usize>,
         source: &mut Self,
         focus: Option<FocusId>,
-        scrolled: Point<Pixels>,
+        taking: &Taking,
         within: ContentMask<Pixels>,
     ) -> ReusedSubtree {
         let new_range = self.nodes.len()..self.nodes.len() + old_range.len();
+        let TakingNodes {
+            within: source_stack,
+            apart,
+            taken,
+        } = nodes;
 
         let mut contains_focus = false;
-        let mut source_stack = vec![];
-        for (source_node_id, source_node) in source
-            .nodes
-            .iter_mut()
-            .enumerate()
-            .skip(old_range.start)
-            .take(old_range.len())
-        {
-            let source_node_id = DispatchNodeId(source_node_id);
+        for at in old_range.clone() {
+            let node = source.nodes[at];
             while let Some((source_ancestor, _)) = source_stack.last() {
-                if source_node.parent == Some(*source_ancestor) {
+                if node.parent == Some(*source_ancestor) {
                     break;
                 } else {
                     source_stack.pop();
@@ -488,22 +641,25 @@ impl DispatchTree {
             }
 
             let within = source_stack.last().map_or(within, |(_, within)| *within);
-            let clip = source_node.clip.map(|clip| {
-                let own = clip.own.moved(scrolled);
-                let within = own.intersect(&within);
-                Clip { own, within }
-            });
-            source_stack.push((source_node_id, clip.map_or(within, |clip| clip.within)));
-            if source_node.focus_id.is_some() && source_node.focus_id == focus {
-                contains_focus = true;
-            }
-            self.move_node(source_node, scrolled);
-            self.active_node().clip = clip;
-        }
+            let more = node.more.and_then(|more| source.more.get_mut(more));
+            let more = more.map(|more| more.taken(taking, within));
+            let clip = (more.as_ref()).and_then(|more| more.view.as_ref()?.clip);
+            source_stack.push((DispatchNodeId(at), clip.map_or(within, |clip| clip.within)));
+            let parent = node.parent.map(|parent| parent.0);
+            let is_apart = apart.holds(at, parent, node.laid.as_ref());
+            let laid = (node.laid).map(|laid| laid.taken(taking, *taken, is_apart));
+            *taken += 1;
 
-        while !source_stack.is_empty() {
-            source_stack.pop();
-            self.pop_node();
+            let context = more.as_ref().and_then(|more| more.context.clone());
+            self.push(laid, more);
+            (self.context_stack).extend(context.as_deref().cloned());
+            if let Some(focus_id) = node.focus_id {
+                contains_focus |= focus == Some(focus_id);
+                self.set_focus_id(focus_id);
+            }
+            if let Some(view_id) = source.view_id(DispatchNodeId(at)) {
+                self.set_view_id(view_id);
+            }
         }
 
         ReusedSubtree {
@@ -513,27 +669,43 @@ impl DispatchTree {
         }
     }
 
+    /// Leaves the nodes that a view's last run ended in.
+    pub fn end_nodes(&mut self, nodes: TakingNodes) {
+        for _ in nodes.within {
+            self.pop_node();
+        }
+    }
+
+    /// Has the active node, which was taken with the view around it, be that of a view drawn now.
+    pub fn begin_view_anew(&mut self) {
+        let view = self.active_view();
+        *view = ViewNode {
+            id: view.id,
+            ..Default::default()
+        };
+    }
+
     pub fn truncate(&mut self, index: usize) {
-        for node in &self.nodes[index..] {
-            if let Some(focus_id) = node.focus_id {
+        for node in (index..self.nodes.len()).map(DispatchNodeId) {
+            let gone = self.nodes[node.0];
+            if let Some(focus_id) = gone.focus_id {
                 self.focusable_node_ids.remove(&focus_id);
             }
 
-            if let Some(view_id) = node.view_id {
+            if let Some(view_id) = self.view_id(node) {
                 self.view_node_ids.remove(&view_id);
             }
+            self.let_go(gone);
         }
         self.nodes.truncate(index);
     }
 
     pub fn on_key_event(&mut self, listener: KeyListener) {
-        self.active_node().key_listeners.push(listener);
+        self.active_listeners().key.push(listener);
     }
 
     pub fn on_modifiers_changed(&mut self, listener: ModifiersChangedListener) {
-        self.active_node()
-            .modifiers_changed_listeners
-            .push(listener);
+        self.active_listeners().modifiers_changed.push(listener);
     }
 
     pub fn on_action(
@@ -541,12 +713,10 @@ impl DispatchTree {
         action_type: TypeId,
         listener: Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App)>,
     ) {
-        self.active_node()
-            .action_listeners
-            .push(DispatchActionListener {
-                action_type,
-                listener,
-            });
+        self.active_listeners().action.push(DispatchActionListener {
+            action_type,
+            listener,
+        });
     }
 
     pub fn focus_contains(&self, parent: FocusId, child: FocusId) -> bool {
@@ -569,8 +739,7 @@ impl DispatchTree {
     pub fn available_actions(&self, target: DispatchNodeId) -> Vec<Box<dyn Action>> {
         let mut actions = Vec::<Box<dyn Action>>::new();
         for node_id in self.dispatch_path(target) {
-            let node = &self.nodes[node_id.0];
-            for DispatchActionListener { action_type, .. } in &node.action_listeners {
+            for DispatchActionListener { action_type, .. } in self.action_listeners(node_id) {
                 if let Err(ix) = actions.binary_search_by_key(action_type, |a| a.as_any().type_id())
                 {
                     // Intentionally silence these errors without logging.
@@ -587,9 +756,8 @@ impl DispatchTree {
 
     pub fn is_action_available(&self, action: &dyn Action, target: DispatchNodeId) -> bool {
         for node_id in self.dispatch_path(target) {
-            let node = &self.nodes[node_id.0];
-            if node
-                .action_listeners
+            if self
+                .action_listeners(node_id)
                 .iter()
                 .any(|listener| listener.action_type == action.as_any().type_id())
             {
@@ -658,7 +826,7 @@ impl DispatchTree {
     ) -> (SmallVec<[KeyBinding; 1]>, bool, Vec<KeyContext>) {
         let context_stack: Vec<KeyContext> = dispatch_path
             .iter()
-            .filter_map(|node_id| self.node(*node_id).context.clone())
+            .filter_map(|node_id| self.context(*node_id).cloned())
             .collect();
 
         let (bindings, partial) = self
@@ -781,7 +949,7 @@ impl DispatchTree {
         let mut focus_path: SmallVec<[FocusId; 8]> = SmallVec::new();
         let mut current_node_id = self.focusable_node_ids.get(&focus_id).copied();
         while let Some(node_id) = current_node_id {
-            let node = self.node(node_id);
+            let node = &self.nodes[node_id.0];
             if let Some(focus_id) = node.focus_id {
                 focus_path.push(focus_id);
             }
@@ -794,20 +962,30 @@ impl DispatchTree {
     pub fn view_path_reversed(&self, view_id: EntityId) -> impl Iterator<Item = EntityId> {
         let current_node_id = self.view_node_ids.get(&view_id).copied();
 
-        std::iter::successors(
-            current_node_id.map(|node_id| self.node(node_id)),
-            |node_id| Some(self.node(node_id.parent?)),
-        )
-        .filter_map(|node| node.view_id)
-    }
-
-    pub fn node(&self, node_id: DispatchNodeId) -> &DispatchNode {
-        &self.nodes[node_id.0]
+        successors(current_node_id, |node_id| self.nodes[node_id.0].parent)
+            .filter_map(|node_id| self.view_id(node_id))
     }
 
     fn active_node(&mut self) -> &mut DispatchNode {
         let active_node_id = self.active_node_id().unwrap();
         &mut self.nodes[active_node_id.0]
+    }
+
+    fn active_view(&mut self) -> &mut ViewNode {
+        self.active_more().view.get_or_insert_default()
+    }
+
+    fn active_more(&mut self) -> &mut More {
+        self.more_of(self.active_node_id().unwrap().0)
+    }
+
+    fn more_of(&mut self, node: usize) -> &mut More {
+        let more = (self.nodes[node].more).get_or_insert_with(|| self.more.insert(More::default()));
+        &mut self.more[*more]
+    }
+
+    fn active_listeners(&mut self) -> &mut Listeners {
+        &mut self.active_more().listeners
     }
 
     pub fn focusable_node_id(&self, target: FocusId) -> Option<DispatchNodeId> {

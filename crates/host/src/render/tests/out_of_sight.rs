@@ -318,8 +318,8 @@ fn whatever_a_row_holds_goes_with_a_scroll(cx: &mut gpui_kit::TestAppContext) {
     }
 }
 
-/// A column of one width in the middle of a pane, as a page's words are. What slides to its new place
-/// is drawn on its way there, so no column here holds one.
+/// A column of one width in the middle of a row as wide as the pane, as a page's words are. What slides
+/// to its new place is drawn on its way there, so no column here holds one.
 #[gpui_kit::test]
 fn whatever_a_column_holds_goes_as_the_edge_of_its_pane_is_dragged(
     cx: &mut gpui_kit::TestAppContext,
@@ -349,12 +349,13 @@ fn whatever_a_column_holds_goes_as_the_edge_of_its_pane_is_dragged(
         let before = renders(&tree, &native);
         arrives_with_no_input(&tree, &split(side), &mut native);
         let drawn = owners_drawn_since(&before, &tree, &native);
-        assert!(drawn.contains(&key(0)), "{side}: the pane did not move");
+        let clips = "rows".to_owned();
+        assert!(drawn.contains(&clips), "{side}: the pane did not move");
         let now = renders(&tree, &native).into_iter();
-        let in_a_column: Vec<_> = now
-            .filter(|(path, count)| path.contains("column-") && before.get(path) != Some(count))
+        let in_a_row: Vec<_> = now
+            .filter(|(path, count)| path.contains("row-") && before.get(path) != Some(count))
             .collect();
-        assert!(in_a_column.is_empty(), "{side}: {in_a_column:?}");
+        assert!(in_a_row.is_empty(), "{side}: {in_a_row:?}");
         let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
         assert_eq!(unlike, Vec::<String>::new(), "{side}");
     }

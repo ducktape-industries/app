@@ -3,8 +3,8 @@ use std::{cell::Cell, num::NonZeroUsize, rc::Rc, time::Duration};
 
 use crate::{
     AnyElement, App, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    ParentElement, SpringAnimation, SpringConfig, SpringPlayback, SpringState, SpringTarget, Task,
-    Window,
+    ParentElement, Shows, SpringAnimation, SpringConfig, SpringPlayback, SpringState, SpringTarget,
+    Task, Window,
 };
 
 pub use easing::*;
@@ -329,6 +329,10 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
         true
     }
 
+    fn shows(&self) -> Shows {
+        Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         global_id: Option<&GlobalElementId>,
@@ -462,6 +466,10 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
 
     fn moves_along(&self) -> bool {
         true
+    }
+
+    fn shows(&self) -> Shows {
+        Shows::Nothing
     }
 
     fn request_layout(

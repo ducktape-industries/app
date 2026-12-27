@@ -395,6 +395,7 @@ impl ViewTree {
         .absolute()
         .inset_0()
         .moving_along()
+        .showing(gpui_kit::Shows::Nothing)
     }
 
     #[cfg(any(test, feature = "test-support"))]
