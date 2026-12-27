@@ -1296,36 +1296,6 @@ fn notice_face(
         .children((!entry.read).then(|| dot(palette)))
 }
 
-/// A program on its way (SPEC §7.3 "loading"): its glyph, its name and the
-/// stage its rail row is at.
-pub fn opening(row: &RailRow, palette: Palette, t: Tongue) -> Div {
-    let stage = row.note.map(|stage| stage.said(t));
-    let name = Words::as_is(name_of(row));
-    let said = Words::joined([name.clone()].into_iter().chain(stage.clone()), ". ");
-    let muted = || palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted());
-    let words = div().id("opening");
-    let words = a11y::live(words, Role::Status, accesskit::Live::Polite, said)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(look::gap::XXS))
-        .child(
-            palette
-                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                .child(name),
-        )
-        .children(stage.map(|stage| muted().child(stage)));
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(look::gap::LG))
-        .child(glyph(row, 64., 32., palette))
-        .child(words)
-}
-
 /// The tab bar (Expo `TabBar`): 56 over the bottom inset, icon 22 over an 11
 /// label; the chosen tab in the foreground with a 2 rule over it. Each item
 /// picks its tab's root. Notifications carries a dot while a notice is

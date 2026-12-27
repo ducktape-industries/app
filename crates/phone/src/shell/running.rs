@@ -7,11 +7,11 @@
 //! `min_width` (the narrowest pointer window): never widened, scrolled or
 //! zoomed for it (the seat sends it the body as it is under touch).
 
+use super::Root;
 use super::look::{self, Palette, Spoken as _};
-use super::{Root, home};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::{Risen, RowEnd, RowEnds};
-use ducktape_host::runtime::{Network, RailRow, Seat};
+use ducktape_host::runtime::{Network, Seat, Standin};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement as _,
     IntoElement, KeyContext, ParentElement as _, Styled as _, WeakEntity, Window, div, px,
@@ -19,16 +19,10 @@ use gpui_kit::{
 use std::rc::Rc;
 
 /// What the seat shows: its standin (a load, a failure, a stopped view)
-/// over any tree it keeps, else its tree, else the program's opening state,
-/// unseen as a load is until it is a wait.
-pub fn body(
-    seat: Option<&Entity<Seat>>,
-    row: Option<&RailRow>,
-    palette: Palette,
-    cx: &App,
-) -> AnyElement {
+/// over any tree it keeps, else its tree, else the shapes a load stands as.
+pub fn body(seat: Option<&Entity<Seat>>, cx: &App) -> AnyElement {
     let Some(entity) = seat else {
-        return opening(None, row, palette, cx);
+        return Standin::before_it_draws(None, cx);
     };
     let seat = entity.read(cx);
     match (seat.standin(), seat.tree()) {
@@ -54,7 +48,7 @@ pub fn body(
                 .children(seat.notice().element(entity.clone(), cx))
                 .into_any_element()
         }
-        (None, None) => opening(Some(seat), row, palette, cx),
+        (None, None) => Standin::before_it_draws(Some(seat), cx),
     }
 }
 
@@ -71,15 +65,6 @@ pub fn goes_by(seat: Option<&Entity<Seat>>, shell: gpui_kit::EntityId, cx: &App)
     if let Some(tree) = seat.and_then(|seat| seat.read(cx).tree()) {
         tree.read(cx).tell_of_title_row(shell, cx);
     }
-}
-
-fn opening(seat: Option<&Seat>, row: Option<&RailRow>, palette: Palette, cx: &App) -> AnyElement {
-    let opens = row.map(|row| home::opening(row, palette, Tongue::of(cx)));
-    div()
-        .id("on-its-way")
-        .size_full()
-        .children(opens.map(|opens| Seat::once_it_is_a_wait(seat, opens)))
-        .into_any_element()
 }
 
 /// Whether the view on screen has a title row of its own, with the shell's controls in it.

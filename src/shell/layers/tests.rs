@@ -90,6 +90,9 @@ pub(in crate::shell) fn draw_as(app: &Entities, layout: DrawnLayout, cx: &mut Te
 
 pub(in crate::shell) const WINDOW: (f32, f32) = (1280., 800.);
 
+/// The view in the pane `console` opens with.
+pub(in crate::shell) const CONSOLES_VIEW: &str = "pane-ax-test";
+
 /// Where a console's desk starts: beside the networks and the column, at the window's top.
 pub(in crate::shell) const DESK_AT: (f32, f32) = (NETWORK_RAIL + SIDEBAR, 0.);
 
@@ -515,8 +518,10 @@ pub(in crate::shell) fn frame(native: &mut VisualTestContext) {
     native.run_until_parked();
 }
 
-/// Draws until the view of `console`'s pane, which never comes, stands there as a wait.
-pub(in crate::shell) fn waits_on(native: &mut VisualTestContext) {
+/// Has the view of `console`'s pane come and draw a line that holds still: one still on its way moves for as
+/// long as it is.
+pub(in crate::shell) fn its_view_comes(app: &Entities, native: &mut VisualTestContext) {
+    crate::runtime::seat_drawing_for_test(&app.net.network, CONSOLES_VIEW, 400, line("a line"));
     ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
 }
 

@@ -3,8 +3,9 @@
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
-    DESK_AT, draw_as, frame, line, open_help, open_now, pane, polled, pop_out, popped,
-    reconnecting, run_spot, select_view, set_motion, show, toast, tree_renders, waits_on,
+    CONSOLES_VIEW, DESK_AT, draw_as, frame, its_view_comes, line, open_help, open_now, pane,
+    polled, pop_out, popped, reconnecting, run_spot, select_view, set_motion, show, toast,
+    tree_renders,
 };
 use super::layouts::DrawnLayout;
 use super::screens_tests::told::{told, word};
@@ -47,7 +48,7 @@ pub(super) fn console(
     seed.roster = Default::default();
     seed.center = Default::default();
     seed.screen = super::entities::Screen::Desk;
-    seed.active = Some("pane-ax-test");
+    seed.active = Some(CONSOLES_VIEW);
     super::layers::tests::open_console(seed, cx)
 }
 
@@ -2239,7 +2240,7 @@ fn bell_open_on_read_rows(
     let (app, _, view, mut native) = console(cx);
     native.update(|_, cx| cx.set_reduce_motion(false));
     set_motion(&app, true, &mut native);
-    waits_on(&mut native);
+    its_view_comes(&app, &mut native);
     post_bell_rows(&app, rows, &mut native);
     app.notifications.update(&mut native, |notifications, cx| {
         notifications.mark_all_read(cx)

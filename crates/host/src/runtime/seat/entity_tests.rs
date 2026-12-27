@@ -717,6 +717,8 @@ fn a_load_that_lands_wakes_the_seat() {
 fn a_load_is_seen_once_it_is_a_wait_and_no_stage_starts_it_again(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     let (seat, _, mut native) = open(&network, cx, "load-seen-test", false);
+    let tall_enough_for_every_row = size(px(400.), px(800.));
+    native.simulate_resize(tall_enough_for_every_row);
     let passes = |millis: u64, native: &mut VisualTestContext| {
         let time = std::time::Duration::from_millis(millis);
         native.executor().advance_clock(time);
@@ -737,11 +739,18 @@ fn a_load_is_seen_once_it_is_a_wait_and_no_stage_starts_it_again(cx: &mut TestAp
     mounted.lock().unwrap().show(0, stage);
     native.run_until_parked();
     passes(60, &mut native);
-    assert_eq!(passes(100, &mut native), 7, "the heading and six rows");
+    let bars = 1 + 2 * standin::ROWS;
+    let rules = 1 + standin::ROWS;
+    let seen = passes(100, &mut native);
+    assert_eq!(
+        seen,
+        bars + rules,
+        "a title, then the rows' names and captions, each over its rule"
+    );
 }
 
 /// A stage the loader shows and a Retry each turn the seat once: the
-/// stage words move the standin, the retry re-asks and turns.
+/// stage moves the standin, the retry re-asks and turns.
 #[gpui_kit::test]
 fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
@@ -768,10 +777,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 1);
     assert_eq!(notifies.get(), 1);
-    assert_eq!(
-        words(&native).as_deref(),
-        Some("Fetching the screen · 12 KB")
-    );
+    assert_eq!(words(&native).as_deref(), Some("Fetching the screen…"));
 
     mounted.lock().unwrap().show(0, Slot::Listed);
     native.run_until_parked();

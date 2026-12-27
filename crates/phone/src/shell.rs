@@ -3198,7 +3198,7 @@ impl Root {
                 let seat = self.shared.seats.read(cx).seat(instance);
                 running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let row = home::row_of(self.drawn.rows(cx), program);
-                let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
+                let body = running::body(seat.as_ref(), cx);
                 let drawn = (seat.as_ref()).filter(|seat| seat.read(cx).standin().is_none());
                 let held = drawn.is_some_and(|seat| running::holds_the_controls(seat, cx));
                 let title = (!held).then(|| {
@@ -3286,7 +3286,7 @@ impl Root {
                 let risen = seat.as_ref().and_then(|seat| running::risen(seat, cx));
                 running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let header = networks::header(&shown, me, false, risen, palette, window, cx);
-                let body = running::body(seat.as_ref(), None, palette, cx);
+                let body = running::body(seat.as_ref(), cx);
                 let body = div().flex_1().min_h_0().child(body);
                 let tab = div().flex_1().min_h_0().flex().flex_col();
                 let refusal = (shown.heading.refused())

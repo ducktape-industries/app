@@ -408,7 +408,7 @@ fn why_a_view_is_not_there_is_said_in_both_languages() {
     }
 }
 
-/// Its bytes are drawn as they come and heard once: a reader is told the stage, not each count.
+/// Its bytes come in their hundreds and move nothing: a reader is told the stage once.
 #[test]
 fn a_screen_on_its_way_is_told_by_its_stage_alone() {
     let on_its_way = |received| {
@@ -416,9 +416,8 @@ fn a_screen_on_its_way_is_told_by_its_stage_alone() {
         standin::Standin::from(&Slot::Fetching { received, total })
     };
     let [early, late] = [12_000, 3_000_000].map(on_its_way);
-    assert_ne!(early.words, late.words);
-    assert_eq!(early.told, late.told);
-    assert_eq!(early.told.of(Tongue::English), "Fetching the screen…");
+    assert_eq!(early, late);
+    assert_eq!(early.words.of(Tongue::English), "Fetching the screen…");
 }
 
 /// A view that fails to load is held off under the blob the roster names,

@@ -2,8 +2,8 @@
 //! nothing else (P1, P6 in the app), and the root lays them out as the
 //! window's kind and screen say (docs/perf/shell.md).
 use super::tests::{
-    DESK_AT, Seed, draw_as, edges, frame, line, open_console, pane, polled, pop_out, popped,
-    reconnecting, run_spot, set_motion, set_screen, toast, tree_renders, waits_on,
+    DESK_AT, Seed, draw_as, edges, frame, its_view_comes, line, open_console, pane, polled,
+    pop_out, popped, reconnecting, run_spot, set_motion, set_screen, toast, tree_renders,
 };
 use super::{BAR, NETWORK_RAIL as RAIL, TITLE};
 use crate::runtime::WindowKey;
@@ -27,7 +27,7 @@ fn a_breathing_dot_renders_nothing(cx: &mut TestAppContext) {
     for _ in 0..4 {
         frame(&mut native);
     }
-    waits_on(&mut native);
+    its_view_comes(&app, &mut native);
     native.run_until_parked();
     assert!(window_count(key, "renders.dot") > 0, "the dot drew");
     let drawn = render_counts(key);
@@ -1689,7 +1689,7 @@ fn an_idle_window_takes_no_frames(cx: &mut TestAppContext) {
     for _ in 0..4 {
         frame(&mut native);
     }
-    waits_on(&mut native);
+    its_view_comes(&app, &mut native);
     let drawn = window_count(key, "renders");
     assert_eq!(
         ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1)),
@@ -1710,7 +1710,7 @@ fn a_window_in_front_takes_no_frames_while_its_node_answers(cx: &mut TestAppCont
     for _ in 0..4 {
         frame(&mut native);
     }
-    waits_on(&mut native);
+    its_view_comes(&app, &mut native);
     let drawn = window_count(key, "renders");
     assert_eq!(
         ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1)),

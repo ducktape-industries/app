@@ -38,7 +38,7 @@ use super::carried::Page;
 use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
-use crate::runtime::Seat;
+use crate::runtime::{Seat, Standin};
 use crate::ui::layout::Content;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -608,7 +608,7 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
                 .child(drawn)
                 .into_any_element()
         }
-        (None, None) => div().size_full().into_any_element(),
+        (None, None) => Standin::before_it_draws(Some(seat), cx),
     }
 }
 

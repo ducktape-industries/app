@@ -139,7 +139,8 @@ value it moves, and a layer draws only for the entities it observes:
 A mark that repeats for as long as it stands (the loading circle,
 `motion::loading_circle`; the status dot's breath while the node is reached for,
 `status_bar::pulse`; a network's mark in its place while the network is asked
-for, `render::breathing`; the phone's ring round a program being prepared)
+for, `render::breathing`; the shapes of a view on its way, `motion::pulses`; the
+phone's ring round a program being prepared)
 is drawn in a part of its own (`part`, `Window::moves`,
 `vendor/gpui/README.ducktape.md`): when it looks different next, that part
 renders and nothing else does, and only its place on the screen is rendered

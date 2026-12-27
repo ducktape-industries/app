@@ -1,22 +1,65 @@
-//! What a seat draws where its view is not: the load's stage over a
-//! skeleton, once it takes long enough to be a wait (`LOADING_DELAY`), or why there
-//! is none, with Try again where nothing else brings it.
+//! What a seat draws where its view is not: the shapes of a view on its way, once that takes long
+//! enough to be a wait (`LOADING_DELAY`), or why there is none, with Try again where nothing else
+//! brings it. The views draw what they read as shapes too, so one shape stands from the press on
+//! until the words that were asked for: none of the wait's own are drawn.
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
-use gpui_kit::{AnyElement, IntoElement as _, Styled as _};
+use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px};
 
 pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
 const TRYING_AGAIN: Both<&str> = Both::new("Trying again…", "다시 시도하는 중…");
 
-/// What a pane draws where its view is not: the load's stage over a skeleton
-/// of a view, or why there is none — named, with Try again where nothing else brings it.
+const OPENING: Both<&str> = Both::new("Opening the screen…", "화면을 여는 중…");
+
+/// How many rows stand for a view on its way: more than a phone shows.
+pub(super) const ROWS: usize = 14;
+const TITLE: f32 = 192.;
+const CAPTION: f32 = 256.;
+/// How much of its width each row's words take, since no two are as long.
+const SHARES: [f32; 5] = [0.9, 0.62, 0.78, 0.5, 0.7];
+
+fn bar(width: f32, height: f32, cx: &App) -> Div {
+    use gpui_kit::component::ActiveTheme as _;
+    let bar = div().flex_none().max_w_full().bg(cx.theme().skeleton);
+    bar.w(px(width)).h(px(height))
+}
+
+/// A view on its way, whatever it is, laid out as the views lay themselves out: its title, where the
+/// shell draws none over it, then a list's rows, fainter towards the last, since nobody knows how
+/// many come.
+fn a_view_to_come(cx: &App) -> Div {
+    use gpui_kit::ParentElement as _;
+    use gpui_kit::component::ActiveTheme as _;
+    let ruled = |height: f32| {
+        let row = div().h(px(height)).flex_none().px_4().flex().flex_col();
+        let row = row.justify_center().gap(px(6.));
+        row.border_b_1().border_color(cx.theme().border)
+    };
+    let is_touched = crate::contract::os().facts().touch_first;
+    let (tall, title, caption) = match is_touched {
+        true => (56., 15., 12.),
+        false => (40., 13., 11.),
+    };
+    let row = |at: usize| {
+        let share = |at: usize| SHARES[at % SHARES.len()];
+        ruled(tall)
+            .opacity(1. - at as f32 / ROWS as f32)
+            .child(bar(TITLE * share(at), title, cx))
+            .child(bar(CAPTION * share(at + 2), caption, cx))
+    };
+    let heading = (!is_touched).then(|| ruled(48.).child(bar(TITLE, 16., cx)));
+    let shapes = div().size_full().overflow_hidden().flex().flex_col();
+    shapes.children(heading).children((0..ROWS).map(row))
+}
+
+/// What a pane draws where its view is not: the shapes of a view on its way, or why there is none —
+/// named, with Try again where nothing else brings it.
 /// Compared: the seat notifies only when the words move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standin {
     pub title: Option<Both<&'static str>>,
+    /// Why there is no view; of a load its stage, which a screen reader is told and nobody sees.
     pub words: Phrase,
-    /// What a screen reader is told of it: a load's stage, which goes on, without how far it has come.
-    pub told: Phrase,
     pub loading: bool,
     pub retry: bool,
     pub report: Option<String>,
@@ -40,7 +83,6 @@ impl From<Phrase> for Standin {
     fn from(words: Phrase) -> Self {
         Standin {
             title: None,
-            told: words.clone(),
             words,
             loading: false,
             retry: false,
@@ -65,93 +107,75 @@ impl From<&Failure> for Standin {
 
 impl From<&Slot> for Standin {
     fn from(stage: &Slot) -> Self {
-        let words = stage_words(stage);
-        let told = match stage {
+        Standin::on_its_way(match stage {
             Slot::Fetching { .. } => phrase("Fetching the screen…", "화면을 받는 중…"),
-            _ => words.clone(),
-        };
-        Standin {
-            told,
-            loading: true,
-            ..Standin::from(words)
-        }
-    }
-}
-
-fn stage_words(slot: &Slot) -> Phrase {
-    let size = |bytes: u64| match bytes < 1_000_000 {
-        true => format!("{} KB", bytes.div_ceil(1000)),
-        false => format!("{:.1} MB", bytes as f64 / 1e6),
-    };
-    match slot {
-        Slot::Fetching {
-            received,
-            total: Some(total),
-        } => {
-            let (received, total) = (size(*received), size(*total));
-            phrase(
-                format!("Fetching the screen · {received} of {total}"),
-                format!("화면을 받는 중 · {total} 중 {received}"),
-            )
-        }
-        Slot::Fetching { received, .. } => phrase(
-            format!("Fetching the screen · {}", size(*received)),
-            format!("화면을 받는 중 · {}", size(*received)),
-        ),
-        Slot::Listed => phrase("Opening the screen…", "화면을 여는 중…"),
-        Slot::Compiling => phrase("Getting the screen ready…", "화면을 준비하는 중…"),
-        _ => phrase("Loading the screen…", "화면을 불러오는 중…"),
+            Slot::Compiling => phrase("Getting the screen ready…", "화면을 준비하는 중…"),
+            Slot::Listed => OPENING.into(),
+            _ => phrase("Loading the screen…", "화면을 불러오는 중…"),
+        })
     }
 }
 
 impl Standin {
-    /// How far the load has come, which a screen reader is told as it moves on.
-    fn stage(&self, program: &str, t: Tongue) -> AnyElement {
+    fn on_its_way(stage: Phrase) -> Self {
+        Standin {
+            loading: true,
+            ..Standin::from(stage)
+        }
+    }
+
+    /// `shapes`, which stand for a view on its way: unseen until that is a wait, and the load's stage
+    /// said in their place to a screen reader. No `seat` is there before the first draw of its page.
+    fn told_by(
+        &self,
+        shapes: impl Fn(&App) -> Div + 'static,
+        seat: Option<&Seat>,
+        cx: &App,
+    ) -> AnyElement {
         use gpui_kit::StatefulInteractiveElement as _;
         use gpui_kit::accesskit::Live;
-        use gpui_kit::{InteractiveElement as _, ParentElement as _, Role, div};
+        use gpui_kit::prelude::FluentBuilder as _;
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Role};
         const STAGE: &str = "view-loading-stage";
-        let is_said_as_drawn = self.words.of(t) == self.told.of(t);
-        let drawn = match is_said_as_drawn {
-            true => div(),
-            false => crate::a11y::said_otherwise(div()),
-        };
-        let stage = crate::a11y::live(
-            div().id(STAGE),
-            Role::Status,
-            Live::Polite,
-            self.told.of(t).clone(),
-        )
-        .accessibility_id(crate::render::in_view(program, STAGE.to_owned()))
-        .child(drawn.child(self.words.of(t).clone()));
+        let said = self.words.of(Tongue::of(cx)).clone();
+        let stage = crate::a11y::live(div().id(STAGE), Role::Status, Live::Polite, said)
+            .when_some(seat, |stage, seat| {
+                let program = seat.program();
+                stage.accessibility_id(crate::render::in_view(program, STAGE.to_owned()))
+            })
+            .size_full()
+            .child(crate::motion::pulses(shapes));
         #[cfg(test)]
         let stage = {
             use gpui_kit::test::TestSupportExt as _;
             stage.test_support()
         };
-        stage.into_any_element()
+        Seat::once_it_is_a_wait(seat, div().size_full().child(stage))
     }
 
-    /// What a frame draws where `seat`'s view is on its way: the load's stage alone, for a frame
-    /// may be no taller than a line, and unseen until it is a wait as a pane's is.
-    pub(crate) fn in_its_frame(&self, seat: &Seat, cx: &gpui_kit::App) -> AnyElement {
-        use gpui_kit::component::ActiveTheme as _;
-        use gpui_kit::{ParentElement as _, div, px};
-        let line = div()
-            .p_2()
-            .text_size(px(12.))
-            .text_color(cx.theme().muted_foreground)
-            .child(self.stage(seat.program(), Tongue::of(cx)));
-        crate::motion::once_it_is_a_wait(line)
-            .on_clock(seat.waits())
-            .into_any_element()
+    fn in_its_pane(&self, seat: Option<&Seat>, cx: &App) -> AnyElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _};
+        let pane = seat.map_or_else(|| "on-its-way".into(), Seat::ax_mark);
+        let shapes = self.told_by(a_view_to_come, seat, cx);
+        div().id(pane).size_full().child(shapes).into_any_element()
+    }
+
+    /// What a pane draws of a view that runs and has drawn nothing yet, or whose `seat` is to come.
+    pub fn before_it_draws(seat: Option<&Seat>, cx: &App) -> AnyElement {
+        Standin::on_its_way(OPENING.into()).in_its_pane(seat, cx)
+    }
+
+    /// What a frame draws where `seat`'s view is on its way: one line, for a frame may be no taller.
+    pub(crate) fn in_its_frame(&self, seat: &Seat, cx: &App) -> AnyElement {
+        use gpui_kit::ParentElement as _;
+        let line = |cx: &App| div().p_2().child(bar(TITLE, 12., cx));
+        self.told_by(line, Some(seat), cx)
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so
-    /// it draws before any wasm exists: a loading view says its stage over
-    /// a skeleton laid out as a view lays itself out — a heading, then
-    /// rows, from the top of the full pane the view will take, so nothing
-    /// moves when it seats, and unseen until it is a wait — and a failed one
+    /// it draws before any wasm exists: a view on its way stands as its
+    /// shapes, from the top of the full pane it will take, so nothing
+    /// moves when it seats, and a failed one
     /// says what failed and why in the pane's middle, as the design crate's
     /// empty state does. Try again asks
     /// the seat's view for again (`retry`) and so turns the seat; a failure
@@ -168,21 +192,23 @@ impl Standin {
         use gpui_kit::component::button::Button;
         use gpui_kit::prelude::FluentBuilder as _;
         use gpui_kit::{
-            FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-            StatefulInteractiveElement as _, Styled as _, div, px, relative,
+            FontWeight, InteractiveElement as _, ParentElement as _, Role,
+            StatefulInteractiveElement as _,
         };
+        let seat = entity.read(cx);
+        if self.loading {
+            return self.in_its_pane(Some(seat), cx);
+        }
         let Standin {
             title,
             words,
-            told: _,
-            loading,
+            loading: _,
             retry: offers_retry,
             report: _,
         } = self.clone();
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
         let words = words.of(t).clone();
-        let seat = entity.read(cx);
         let asks_again = seat.asks_again();
         let says_retry = match asks_again {
             true => TRYING_AGAIN.said(t),
@@ -191,8 +217,7 @@ impl Standin {
         let network = seat.network();
         let program = seat.program();
         let instance = seat.instance();
-        let mark = seat.ax_mark();
-        let ticket = seat.ticket().filter(|_| !loading).map(|ticket| {
+        let ticket = seat.ticket().map(|ticket| {
             (
                 ticket.progress.clone(),
                 ticket.header().to_owned(),
@@ -211,50 +236,41 @@ impl Standin {
             .max_h_full()
             .flex()
             .flex_col()
-            .gap_2();
-        let reason = match loading {
-            true => reason,
-            false => reason.items_center().gap_3(),
-        };
-        let said = match loading {
-            true => self.stage(program, t),
-            false => {
-                let why = crate::a11y::live(
-                    div().id(UNAVAILABLE),
-                    Role::Alert,
-                    Live::Assertive,
-                    alert_label,
-                )
-                .accessibility_id(crate::render::in_view(program, UNAVAILABLE.to_owned()))
-                .max_w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.))
-                .text_center()
-                .children(title.map(|title| {
-                    div()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title)
-                }))
-                .child(
-                    div()
-                        .max_w(px(280.))
-                        .text_size(px(12.))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(words),
-                );
-                #[cfg(test)]
-                let why = {
-                    use gpui_kit::test::TestSupportExt as _;
-                    why.test_support()
-                };
-                why.into_any_element()
-            }
+            .items_center()
+            .gap_3();
+        let why = crate::a11y::live(
+            div().id(UNAVAILABLE),
+            Role::Alert,
+            Live::Assertive,
+            alert_label,
+        )
+        .accessibility_id(crate::render::in_view(program, UNAVAILABLE.to_owned()))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.))
+        .text_center()
+        .children(title.map(|title| {
+            div()
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title)
+        }))
+        .child(
+            div()
+                .max_w(px(280.))
+                .text_size(px(12.))
+                .text_color(cx.theme().muted_foreground)
+                .child(words),
+        );
+        #[cfg(test)]
+        let why = {
+            use gpui_kit::test::TestSupportExt as _;
+            why.test_support()
         };
         let reason = reason
-            .child(said)
+            .child(why)
             .children(offers_retry.then(|| {
                 let button = Button::new(RETRY)
                     .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
@@ -357,25 +373,15 @@ impl Standin {
             use gpui_kit::test::TestSupportExt as _;
             reason.test_support()
         };
-        let pane = div().id(mark).size_full().flex().flex_col().p_4();
-        if !loading {
-            return pane
-                .items_center()
-                .justify_center()
-                .child(reason)
-                .into_any_element();
-        }
-        let faint = gpui_kit::hsla(0., 0., 0.5, 0.14);
-        let bar = |width: f32, height: f32| div().w(relative(width)).h(px(height)).bg(faint);
-        let skeleton = div()
+        div()
+            .id(seat.ax_mark())
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(bar(0.3, 22.))
-            .child(div().text_size(px(12.)).opacity(0.7).child(reason))
-            .children([0.9, 0.7, 0.8, 0.55, 0.85, 0.65].map(|width| bar(width, 14.)));
-        pane.child(crate::motion::once_it_is_a_wait(skeleton).on_clock(seat.waits()))
+            .p_4()
+            .items_center()
+            .justify_center()
+            .child(reason)
             .into_any_element()
     }
 }

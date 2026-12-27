@@ -36,7 +36,7 @@
 use gpui_kit::{
     Animation, AnimationElement, AnimationExt as _, App, Bounds, Div, Hsla,
     InteractiveElement as _, IntoElement, LOADING_DELAY, PaintPose, ParentElement as _, Pixels,
-    PosedExt as _, Styled as _, Window, div, ease_in_out, part, svg,
+    PosedExt as _, Styled as _, Window, bounce, div, ease_in_out, part, svg,
 };
 use rt::time::Instant;
 use std::time::Duration;
@@ -169,6 +169,24 @@ pub fn once_it_is_a_wait(drawn: Div) -> AnimationElement<Div> {
     let shown = |leg: usize, at: f32| if leg == 0 { 0. } else { at };
     drawn.with_animations("wait", vec![unseen, comes], move |drawn, leg, at| {
         drawn.opacity(shown(leg, at))
+    })
+}
+
+/// How long `pulses` takes to go down and come back, as gpui-kit's own skeleton does.
+#[cfg(feature = "ui")]
+const PULSE: Duration = ms(2000);
+
+/// `shapes`, which stand for what is still to come, going down to half and back for as long as they stand.
+#[cfg(feature = "ui")]
+pub(crate) fn pulses(shapes: impl Fn(&App) -> Div + 'static) -> impl IntoElement {
+    part(move |_, cx| {
+        shapes(cx).posed(|bounds, window, cx| {
+            let gone = bounce(ease_in_out)(goes_round(bounds, PULSE, window, cx)) / 2.;
+            PaintPose {
+                opacity: 1. - gone,
+                ..PaintPose::RESTING
+            }
+        })
     })
 }
 
