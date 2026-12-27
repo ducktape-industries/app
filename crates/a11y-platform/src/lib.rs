@@ -176,6 +176,10 @@ impl WindowA11y {
     fn request_ends(&self) {
         self.frame_wanted
             .set(self.frame_wanted.get() && self.woken_in_this_request.get());
+        let is_a_frame_to_come = self.frame_wanted.get() || self.drawn_not_shown.get();
+        if !is_a_frame_to_come {
+            tell(&self.waiting_for_a_frame);
+        }
     }
 
     fn presented(&self) {
@@ -1033,6 +1037,38 @@ mod frame_tests {
         a11y.request_begins();
         a11y.presented();
         assert_eq!(moved.try_recv(), Ok(None));
+    }
+
+    #[test]
+    fn a_frame_asked_for_that_finds_nothing_to_draw_is_waited_for_no_longer() {
+        let a11y = WindowA11y::default();
+        a11y.visibility_changed(WindowVisibility::Visible);
+        a11y.woken();
+        assert!(a11y.wants_frame());
+        let mut told = a11y.next_frame();
+        a11y.request_begins();
+        a11y.woken();
+        a11y.request_ends();
+        assert_eq!(told.try_recv(), Ok(None), "it asked for another");
+        a11y.request_begins();
+        a11y.request_ends();
+        assert!(!a11y.wants_frame());
+        assert_eq!(told.try_recv(), Ok(Some(())));
+    }
+
+    #[test]
+    fn a_frame_drawn_in_a_request_and_shown_in_the_next_is_told_as_it_is_shown() {
+        let a11y = WindowA11y::default();
+        a11y.visibility_changed(WindowVisibility::Visible);
+        a11y.woken();
+        let mut told = a11y.next_frame();
+        a11y.request_begins();
+        a11y.drawing();
+        a11y.request_ends();
+        assert_eq!(told.try_recv(), Ok(None));
+        a11y.request_begins();
+        a11y.presented();
+        assert_eq!(told.try_recv(), Ok(Some(())));
     }
 
     #[test]
