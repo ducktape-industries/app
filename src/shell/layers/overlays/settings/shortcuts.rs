@@ -397,6 +397,7 @@ impl OverlayLayer {
                 true => ink.danger,
                 false => ink.ink,
             })
+            .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| this.stops_listening(window, cx)))
             .child(
                 crate::a11y::said_otherwise(mono(400, 13.))
