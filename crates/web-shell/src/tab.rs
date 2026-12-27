@@ -1,13 +1,13 @@
-//! The tab's icon: the page's own (`www/index.html`), under a disc with how many notices are unread on every network
-//! the page is on, as the notification centre counts them. The count is drawn into the icon as SVG, so nothing is
-//! painted on a canvas and the browser draws it at whatever size its tab has.
+//! The tab's icon: the page's own (`www/index.html`), under a disc at its foot with how many notices are unread on
+//! every network the page is on, as the notification centre counts them. The count is drawn into the icon as SVG, so
+//! nothing is painted on a canvas and the browser draws it at whatever size its tab has.
 
 use ducktape_host::runtime::notify;
 use gpui_kit::App;
 use wasm_bindgen::JsCast as _;
 use web_sys::HtmlLinkElement;
 
-const ICON: &str = include_str!("../../../assets/icon.svg");
+const ICON: &str = include_str!("../../../assets/tab.svg");
 
 const SIDE: f64 = 256.;
 const RADIUS: f64 = 76.;
@@ -62,17 +62,18 @@ fn counted(unread: usize) -> String {
     };
     let tall = 2. * RADIUS;
     let left = SIDE - wide;
-    let disc = format!(r#"x="{left}" width="{wide}" height="{tall}" rx="{RADIUS}""#);
+    let top = SIDE - tall;
+    let disc = format!(r#"x="{left}" y="{top}" width="{wide}" height="{tall}" rx="{RADIUS}""#);
     let around = format!(
         r#"x="{}" y="{}" width="{}" height="{}" rx="{}""#,
         left - RING,
-        -RING,
+        top - RING,
         wide + 2. * RING,
         tall + 2. * RING,
         RADIUS + RING,
     );
     let middle = left + wide / 2.;
-    let line = RADIUS + size * 0.355;
+    let line = top + RADIUS + size * 0.355;
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIDE} {SIDE}"><mask id="around"><path fill="#fff" d="M0 0H{SIDE}V{SIDE}H0Z"/><rect {around}/></mask><g mask="url(#around)">{ICON}</g><rect {disc} fill="#e5484d"/><text x="{middle}" y="{line}" fill="#fff" font-family="system-ui, sans-serif" font-size="{size}" font-weight="700" text-anchor="middle">{said}</text></svg>"##
     )
@@ -120,8 +121,8 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn with_nothing_unread_the_icon_is_the_pages_own() {
-        assert_eq!(href("/app/icon.svg", 0), "/app/icon.svg");
-        assert!(href("/app/icon.svg", 3).starts_with("data:image/svg+xml,"));
+        assert_eq!(href("/app/tab.svg", 0), "/app/tab.svg");
+        assert!(href("/app/tab.svg", 3).starts_with("data:image/svg+xml,"));
     }
 
     #[wasm_bindgen_test]

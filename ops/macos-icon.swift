@@ -1,13 +1,18 @@
-// AppKit rasterizes the existing SVG and writes it as one .icns file the way iconutil does:
+// macos-icon.swift <icon.svg> <icon-small.svg> <out.icns>: AppKit rasterizes the icon, its small drawing under
+// 48 pixels, and writes it as one .icns file the way iconutil does:
 // 16 and 32 pixel 1x sizes as run-length ARGB (ic04, ic05), every other size as PNG.
 import AppKit
 import Foundation
 
-let source = URL(fileURLWithPath: CommandLine.arguments[1])
-let destination = URL(fileURLWithPath: CommandLine.arguments[2])
-guard let image = NSImage(contentsOf: source) else {
-    fatalError("Cannot decode bundle icon: \(source.path)")
+func drawing(_ path: String) -> NSImage {
+    guard let image = NSImage(contentsOf: URL(fileURLWithPath: path)) else {
+        fatalError("Cannot decode bundle icon: \(path)")
+    }
+    return image
 }
+let large = drawing(CommandLine.arguments[1])
+let small = drawing(CommandLine.arguments[2])
+let destination = URL(fileURLWithPath: CommandLine.arguments[3])
 enum Encoding { case argb, png }
 let kinds: [(String, Int, Encoding)] = [("ic04", 16, .argb), ("ic05", 32, .argb),
     ("ic11", 32, .png), ("ic12", 64, .png), ("ic07", 128, .png), ("ic13", 256, .png),
@@ -24,7 +29,7 @@ func render(_ pixels: Int) -> NSBitmapImageRep {
     }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
-    image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
+    (pixels < 48 ? small : large).draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
         from: .zero, operation: .copy, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
     return bitmap

@@ -1,5 +1,5 @@
-//! The mark over a window as the app opens, the logo of the network it opens on or the app's own mark, whose free end is
-//! drawn out: in the middle until what this device kept of the first screen is read, then on its way to where the mark
+//! The mark over a window as the app opens, the logo of the network it opens on or the app's own mark, whose strip of tape
+//! is drawn out: in the middle until what this device kept of the first screen is read, then on its way to where the mark
 //! stands in that screen, uncovered from the top down, and again from the middle there to its place; one mark all the way.
 use super::Worn;
 use super::app_mark::ABOVE_THE_MIDDLE;
@@ -404,7 +404,7 @@ mod tests {
     fn the_mark_rests_over_the_window_and_covers_no_press_on_its_way(cx: &mut TestAppContext) {
         let (screen, cx) = opened(true, cx);
         for _ in 0..5 {
-            assert!(asks_for_a_frame(cx, 100), "its free end is drawn out");
+            assert!(asks_for_a_frame(cx, 100), "its strip of tape is drawn out");
         }
         let asks_at_rest = asks_for_a_frame(cx, 5000);
         assert!(!asks_at_rest, "a standing mark asked for a frame");

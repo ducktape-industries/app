@@ -3,7 +3,7 @@
 # shell and, built apart so it stays small, what the push worker reads a push with (crates/wake-web), each with the `web`
 # profile for wasm32, wasm-bindgen's glue (the lock's version, installed when missing), wasm-opt -Oz, the page (its index
 # printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service workers, manifest and
-# icon, the artifact origin's loader, worker and policy (artifact/, the last two printed the same way; the node sends the
+# icons, the artifact origin's loader, worker and policy (artifact/, the last two printed the same way; the node sends the
 # policy with every answer of that origin), and a brotli and a gzip copy beside each file. grammars/ holds the packed
 # grammars the page fetches one by one (assets/grammars), with no smaller copy to make. commit.txt names the commit it
 # was built from. It compiles on a build node; `ops/web/pack.sh` packs it for a network to serve.
@@ -53,7 +53,7 @@ packed ducktape-wake-web ducktape_wake_web no-modules
 sed "s#ducktape_wake_web\.js#$script#; s#ducktape_wake_web_bg\.wasm#$wasm#" crates/web-shell/www/push.js > "$out/push.js"
 grep -q "\"$script\"" "$out/push.js"
 grep -q "\"$wasm\"" "$out/push.js"
-cp crates/web-shell/www/sw.js crates/web-shell/www/manifest.json assets/icon.svg "$out/"
+cp crates/web-shell/www/sw.js crates/web-shell/www/manifest.json assets/icon.svg assets/tab.svg "$out/"
 mkdir "$out/artifact"
 cp crates/web-shell/www/artifact/index.html "$out/artifact/"
 written artifact/sw.js > "$out/artifact/sw.js"

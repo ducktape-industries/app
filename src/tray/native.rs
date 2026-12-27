@@ -197,7 +197,8 @@ fn update(built: &[Built], items: &[Item], mtm: MainThreadMarker) {
     }
 }
 
-fn icon(pixels: &[u8], mtm: MainThreadMarker) -> Result<Retained<NSImage>, String> {
+fn icon(mtm: MainThreadMarker) -> Result<Retained<NSImage>, String> {
+    let pixels = include_bytes!("../../assets/menu-bar.rgba");
     let bytes = usize::try_from(ICON_SIDE * ICON_SIDE * 4).unwrap_or(0);
     if pixels.len() != bytes {
         return Err("the status icon is not 128 × 128 RGBA".into());
@@ -224,6 +225,7 @@ fn icon(pixels: &[u8], mtm: MainThreadMarker) -> Result<Retained<NSImage>, Strin
         std::ptr::copy_nonoverlapping(pixels.as_ptr(), data, bytes);
         let image = NSImage::initWithSize(mtm.alloc(), NSSize::new(18., 18.));
         image.addRepresentation(&rep);
+        image.setTemplate(true);
         Ok(image)
     }
 }
@@ -232,7 +234,6 @@ pub(super) struct StatusItem {
     item: Retained<NSStatusItem>,
     target: Retained<Target>,
     menu: Retained<NSMenu>,
-    icons: [Retained<NSImage>; 2],
     built: Vec<Built>,
     mtm: MainThreadMarker,
 }
@@ -240,10 +241,7 @@ pub(super) struct StatusItem {
 impl StatusItem {
     pub(super) fn new(send: UnboundedSender<String>) -> Result<Self, String> {
         let mtm = MainThreadMarker::new().ok_or_else(|| "not on the main thread".to_owned())?;
-        let icons = [
-            icon(include_bytes!("../../assets/tray-offline.rgba"), mtm)?,
-            icon(include_bytes!("../../assets/tray.rgba"), mtm)?,
-        ];
+        let icon = icon(mtm)?;
         let target = Target::new(mtm, send);
         let menu = NSMenu::new(mtm);
         let item = unsafe {
@@ -251,12 +249,17 @@ impl StatusItem {
             menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
             NSStatusBar::systemStatusBar().statusItemWithLength(-1.)
         };
-        unsafe { item.setMenu(Some(&menu)) };
+        let button = (unsafe { item.button(mtm) })
+            .ok_or_else(|| "the status item has no button".to_owned())?;
+        unsafe {
+            item.setMenu(Some(&menu));
+            button.setImage(Some(&icon));
+            button.setImagePosition(NSCellImagePosition::NSImageLeft);
+        }
         Ok(Self {
             item,
             target,
             menu,
-            icons,
             built: Vec::new(),
             mtm,
         })
@@ -272,8 +275,7 @@ impl StatusItem {
             .ok_or_else(|| "the status item has no button".to_owned())?;
         unsafe {
             if previous.is_none_or(|old| old.connected != next.connected) {
-                button.setImage(Some(&self.icons[usize::from(next.connected)]));
-                button.setImagePosition(NSCellImagePosition::NSImageLeft);
+                button.setAppearsDisabled(!next.connected);
             }
             if previous.is_none_or(|old| old.tooltip != next.tooltip) {
                 button.setToolTip(Some(&NSString::from_str(&next.tooltip)));

@@ -91,7 +91,7 @@ for variant in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
     "$plist"
 done
 swift -module-cache-path "$stage/swift-module-cache" "$repo/ops/macos-icon.swift" \
-  "$repo/assets/icon.svg" "$contents/Resources/Ducktape.icns"
+  "$repo/assets/icon.svg" "$repo/assets/icon-small.svg" "$contents/Resources/Ducktape.icns"
 sign_locally() {
   dmg="$repo/target/app-bundle/Ducktape-$version-$(uname -m).dmg"
   "$repo/ops/sign-app-macos.sh" "$app" "$dmg"

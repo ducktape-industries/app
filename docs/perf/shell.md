@@ -173,7 +173,7 @@ pages itself (the sidebar's), and in both the notification list a person
 has just emptied (`Emptied::moment`, `crates/host/src/emptied.rs`), which
 the Animations switch holds too. Opened empty, that list asks for none. The
 mark the app opens with (`render::OpeningMark`) asks for its frames the same
-way, while the app's own has its free end drawn out, and on its way to where
+way, while the app's own has its strip of tape drawn out, and on its way to where
 it stands; standing, it asks for none, and a network's logo stands from its
 first frame.
 The mark that steps out of its tile as a node refuses the app, and home at Try
