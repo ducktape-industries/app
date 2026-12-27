@@ -1022,6 +1022,13 @@ Published sources and the Apache-2.0 license retained.
   `a_side_press_a_binding_takes_reaches_no_listener_and_another_reaches_every_one`; `src/shell/panes_tests.rs`:
   `a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward`,
   `a_mouses_side_buttons_walk_the_places_of_a_window_of_its_own`.
+- **Files dragged in are dragged by the mouse.** While the last input was a key, nothing under the pointer
+  counts as hovered. The published window hears of a drag from another program through `FileDropEvent` alone
+  and does not take it for the mouse, so after a key no element lights up under the files and the drop
+  reaches none. Here such an event says the mouse is in use, as a move and a press do.
+  Files: `src/window.rs`.
+  Tests: `crates/host/src/render/tests/file_drop.rs`:
+  `files_dropped_after_a_key_reach_the_node_they_are_let_go_over`.
 - **A test reads the words a frame painted.** The published window keeps no record of its text, so
   nothing tells a word drawn from a word a screen reader is given. `Window::painted_words` lists each
   string an element drew, with where, in builds with `test-support` alone. They are kept among the
