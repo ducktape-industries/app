@@ -747,6 +747,61 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
     assert_eq!(panes(&native).1, in_front[1], "Back stays in its tab");
 }
 
+#[gpui_kit::test]
+fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, intent_for_test};
+    use view_wire::methods::Capability;
+    const PROGRAM: &str = "link-live-view";
+    const ASKER: &str = "link-live-asker";
+    cx.executor().allow_parking();
+    let live = ducktape_host::render::in_a_live_room();
+    let (app, console, _, mut native, call) =
+        console_drawing(PROGRAM, live, &[Capability::Live], cx);
+    let roster = crate::runtime::Roster::listing(&[PROGRAM, ASKER]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    crate::runtime::seat_for_test(&app.net.network, ASKER, 320);
+    let asker = desk_of(&app, console, &native).update(&mut native, |desk, cx| {
+        let arrival = ducktape_host::history::Arrival::Front;
+        desk.open_new(ASKER, None, None, true, arrival, cx)
+    });
+    turn(&app, &mut native);
+    let is_in_the_call = app.seats.read_with(&native, |seats, cx| {
+        let seat = seats.seat(call).expect("its seat");
+        seat.read(cx).is_itself_in_a_live_room(cx)
+    });
+    assert!(is_in_the_call, "its view is not in the call to begin with");
+    let link = format!("duck://{PROGRAM}/call/7");
+    for asked in [
+        Intent::OpenPaneInFront(link.clone()),
+        Intent::OpenPaneBehind(link.clone()),
+        Intent::OpenWindow(link.clone()),
+        Intent::OpenLink(link),
+    ] {
+        let said = format!("{asked:?}");
+        let desk = desk_of(&app, console, &native);
+        desk.update(&mut native, |desk, cx| {
+            let mut panes = desk.get().panes.iter();
+            let at = panes.position(|pane| pane.instance == asker);
+            desk.focus_for_link(at.expect("the asker's pane"), cx)
+        });
+        turn(&app, &mut native);
+        intent_for_test(&app.net.network, ASKER, asker, asked);
+        turn(&app, &mut native);
+        let (panes, focused) = desk.read_with(&native, |desk, _| {
+            let layout = desk.get();
+            (layout.panes.len(), layout.panes[layout.focused()].instance)
+        });
+        assert_eq!((panes, focused), (2, call), "{said}");
+        assert_eq!(window_count(&app, &native), 1, "{said}");
+        assert_eq!(
+            crate::runtime::take_route(&app.net.network, PROGRAM, call).as_deref(),
+            Some("call/7"),
+            "{said}"
+        );
+    }
+}
+
 /// A link that opens nothing says so until the reader has read it, and the same link again while
 /// that is up draws nothing.
 #[gpui_kit::test]
@@ -1555,10 +1610,26 @@ fn floating_console(
     VisualTestContext,
     u64,
 ) {
+    console_drawing(program, view_wire::Node::empty(), &[], cx)
+}
+
+fn console_drawing(
+    program: &'static str,
+    drawn: view_wire::Node,
+    declares: &[view_wire::methods::Capability],
+    cx: &mut TestAppContext,
+) -> (
+    Entities,
+    WindowKey,
+    gpui_kit::Entity<crate::shell::WindowRoot>,
+    VisualTestContext,
+    u64,
+) {
     use crate::shell::PaneMessage;
     use crate::shell::layers::tests::pane;
     let (app, console, view, mut native) = crate::shell::panes_tests::console(cx);
-    crate::runtime::seat_for_test(&app.net.network, program, 560);
+    crate::runtime::seat_drawing_for_test(&app.net.network, program, 560, drawn);
+    crate::runtime::declare_for_test(&app.net.network, program, declares);
     pane(&view, PaneMessage::Select(program), &mut native);
     turn(&app, &mut native);
     let instance = native.update(|_, cx| {

@@ -39,6 +39,16 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
     }
 }
 
+fn sends_or_plays_a_track(node: &wire::Node) -> bool {
+    match node {
+        wire::Node::Camera { publish, .. }
+        | wire::Node::Screen { publish, .. }
+        | wire::Node::Microphone { publish, .. } => publish.is_some(),
+        wire::Node::Remote { .. } => true,
+        _ => false,
+    }
+}
+
 /// Each piece that opens something, by its path; empty in a copy. Those heard or sent stand in the
 /// order of the document.
 #[derive(Debug, Default, PartialEq)]
@@ -107,6 +117,11 @@ impl ViewTree {
 
     pub(crate) fn shows_a_call(&self) -> bool {
         self.placed.opens.values().any(Opens::is_of_a_call)
+    }
+
+    pub(crate) fn is_in_a_live_room(&self) -> bool {
+        let mut pieces = self.placed.heard_or_sent.iter();
+        pieces.any(|(_, node)| sends_or_plays_a_track(node))
     }
 
     pub(crate) fn plays_or_sends(&self) -> bool {

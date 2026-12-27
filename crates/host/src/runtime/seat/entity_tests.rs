@@ -1658,21 +1658,7 @@ fn an_older_view_out_of_sight_is_asked_for_nothing_as_it_shows(cx: &mut TestAppC
 
 fn in_a_call() -> wire::Frame {
     wire::Frame {
-        root: Some(wire::Node::Container(view_wire::ContainerNode {
-            id: Some(wire::ElementIdWire::Name("call".into())),
-            style: crate::render::test_style(div().size_full().style().clone()),
-            interactivity: Default::default(),
-            children: vec![wire::Node::Remote {
-                id: wire::ElementIdWire::Name("voice".into()),
-                style: crate::render::plain_style(),
-                track: wire::methods::LiveTrack {
-                    room: "lobby".into(),
-                    name: "18".into(),
-                },
-                media: wire::RemoteMedia::Audio { output: None },
-                on_state: None,
-            }],
-        })),
+        root: Some(crate::render::in_a_live_room()),
         ..Default::default()
     }
 }
@@ -1702,6 +1688,35 @@ fn a_voice_that_comes_out_of_sight_reaches_the_pane(cx: &mut TestAppContext) {
     assert!(taken("one"), "the voice that came was let be");
     assert!(taken("two"), "the voice that went was let play on");
     assert!(!taken("three"), "with nothing open the pane rests again");
+}
+
+#[gpui_kit::test]
+fn a_clocks_timer_that_rings_before_its_tick_is_due_is_set_again(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "clock-rings-early";
+    const HOUR: Duration = Duration::from_secs(3600);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Clock]);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    let ticks = wire::Request {
+        id: 77,
+        kind: "clock.ticks".into(),
+        payload: wire::encode(&(HOUR.as_millis() as i64)),
+    };
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    crate::runtime::answer_for_test(&network, PROGRAM, instance, ticks);
+    seat.update(&mut native, |seat, cx| seat.turn(cx));
+    native.run_until_parked();
+    for nth in ["the first", "the one set again"] {
+        let turns = turns_of(&seat, &native);
+        native.executor().advance_clock(HOUR);
+        native.run_until_parked();
+        assert!(
+            turns_of(&seat, &native) > turns,
+            "{nth} rang and no turn came"
+        );
+    }
 }
 
 #[gpui_kit::test]

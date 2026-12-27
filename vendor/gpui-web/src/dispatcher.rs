@@ -259,7 +259,7 @@ impl PlatformDispatcher for WebDispatcher {
     }
 
     fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
-        let millis = duration.as_millis().min(i32::MAX as u128) as i32;
+        let millis = timeout_millis(duration);
         if self.on_main_thread() {
             let callback = Closure::once_into_js(move || {
                 runnable.run();
@@ -316,6 +316,12 @@ impl PlatformDispatcher for WebDispatcher {
     fn now(&self) -> Instant {
         Instant::now()
     }
+}
+
+/// The whole milliseconds a browser is asked to wait so that `duration` is over once it calls back.
+pub fn timeout_millis(duration: Duration) -> i32 {
+    let millis = duration.as_nanos().div_ceil(1_000_000);
+    millis.min(i32::MAX as u128) as i32
 }
 
 fn browser_window() -> web_sys::Window {

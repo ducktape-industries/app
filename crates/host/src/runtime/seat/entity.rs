@@ -875,6 +875,11 @@ impl Seat {
         self.tree.as_ref().is_some_and(in_its_tree) || self.frames.are_in_a_call(cx)
     }
 
+    pub fn is_itself_in_a_live_room(&self, cx: &App) -> bool {
+        let tree = self.tree.as_ref();
+        tree.is_some_and(|tree| tree.read(cx).is_in_a_live_room())
+    }
+
     pub(super) fn is_in_a_call(&self, cx: &App) -> bool {
         self.shows_a_call(cx)
             || match &mut lock(&self.mounted).slot {
@@ -2753,7 +2758,10 @@ impl Seat {
                 .timer(due.saturating_duration_since(Instant::now()));
             let task = cx.spawn(async move |this, cx| {
                 timer.await;
-                let _ = this.update(cx, |this, cx| this.turn(cx));
+                let _ = this.update(cx, |this, cx| {
+                    this.clock = None;
+                    this.turn(cx);
+                });
             });
             (due, task)
         });

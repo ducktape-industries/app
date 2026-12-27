@@ -479,6 +479,17 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_wait_is_asked_of_the_browser_in_whole_milliseconds_and_never_cut() {
+        use std::time::Duration;
+        let asked = gpui_kit::web::timeout_millis;
+        assert_eq!(asked(Duration::ZERO), 0);
+        assert_eq!(asked(Duration::from_millis(999)), 999);
+        assert_eq!(asked(Duration::from_micros(999_001)), 1000);
+        assert_eq!(asked(Duration::from_nanos(1)), 1);
+        assert_eq!(asked(Duration::MAX), i32::MAX);
+    }
+
+    #[wasm_bindgen_test]
     fn shift_turns_a_mouses_wheel_sideways_and_a_mac_has_turned_it_already() {
         let moved = |x: f64, y: f64, shift: bool, is_mac: bool| {
             let turned = web_sys::WheelEventInit::new();

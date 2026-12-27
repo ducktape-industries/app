@@ -123,8 +123,8 @@ mod test_support;
 mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
-    TestStyle, answered, draw_frame, plain_style, refresh_and_draw, sanitize_whole, sent,
-    test_style, test_styles, wire_style,
+    TestStyle, answered, draw_frame, in_a_live_room, plain_style, refresh_and_draw, sanitize_whole,
+    sent, test_style, test_styles, wire_style,
 };
 
 use accessibility::accessible;

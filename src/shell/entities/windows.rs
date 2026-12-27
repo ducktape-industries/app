@@ -3695,6 +3695,10 @@ impl Windows {
         opens: Opens,
         cx: &mut Context<Self>,
     ) {
+        let live = self.pane_in_a_live_room(on, program, cx);
+        if let Some((pane, route)) = live.zip(route.clone()) {
+            return self.raise_pane(on, program, pane, route, cx);
+        }
         let by_item = match opens {
             Opens::Desk(from) | Opens::Tagged(from, _) => {
                 from.is_none_or(|(from, _)| from != program)
@@ -3853,15 +3857,54 @@ impl Windows {
         route: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((key, index, instance)) = self.pane_showing(on, program, item, cx) else {
+        let Some(pane) = self.pane_showing(on, program, item, cx) else {
             return false;
         };
+        self.raise_pane(on, program, pane, route.to_owned(), cx);
+        true
+    }
+
+    fn raise_pane(
+        &mut self,
+        on: &Net,
+        program: &'static str,
+        (key, index, instance): (WindowKey, usize, u64),
+        route: String,
+        cx: &mut Context<Self>,
+    ) {
         self.by_window[&key]
             .desk
             .update(cx, |desk, cx| desk.focus_for_link(index, cx));
         self.raise(key, cx);
-        route_to_pane(on, (program, instance), route.to_owned(), cx);
-        true
+        route_to_pane(on, (program, instance), route, cx);
+    }
+
+    fn pane_in_a_live_room(
+        &self,
+        on: &Net,
+        program: &'static str,
+        cx: &App,
+    ) -> Option<(WindowKey, usize, u64)> {
+        let seats = on.seats.read(cx);
+        self.pane_of_net(on, cx, |pane| {
+            let seat = seats.seat(pane.instance);
+            pane.program() == Some(program)
+                && seat.is_some_and(|seat| seat.read(cx).is_itself_in_a_live_room(cx))
+        })
+    }
+
+    fn pane_of_net(
+        &self,
+        on: &Net,
+        cx: &App,
+        is_it: impl Fn(&Pane) -> bool,
+    ) -> Option<(WindowKey, usize, u64)> {
+        let mut here = self.by_window.iter().filter(|(_, own)| own.net == *on);
+        here.find_map(|(key, own)| {
+            let layout = own.desk.read(cx).get();
+            let index = layout.panes.iter().position(&is_it)?;
+            Some((*key, index, layout.panes[index].instance))
+        })
     }
 
     /// The window, place and instance of the pane showing `item` of `on`'s `program`.
@@ -3872,12 +3915,7 @@ impl Windows {
         item: &str,
         cx: &App,
     ) -> Option<(WindowKey, usize, u64)> {
-        let mut here = self.by_window.iter().filter(|(_, own)| own.net == *on);
-        here.find_map(|(key, own)| {
-            let layout = own.desk.read(cx).get();
-            let index = (layout.panes.iter()).position(|pane| pane.holds(program, item))?;
-            Some((*key, index, layout.panes[index].instance))
-        })
+        self.pane_of_net(on, cx, |pane| pane.holds(program, item))
     }
 
     fn open_as_asked(

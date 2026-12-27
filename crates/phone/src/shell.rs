@@ -552,11 +552,9 @@ fn opened(handle: AnyWindowHandle, root: &Entity<Root>, cx: &mut App) {
 fn handed_on(signal: Signal, cx: &mut App) {
     match signal {
         Signal::MemoryWarning => {
-            let stack = cx.global::<Phone>().stack.clone();
-            stack.update(cx, |stack, cx| {
-                stack.trim();
-                cx.notify();
-            });
+            let phone = cx.global::<Phone>();
+            let (stack, seats) = (phone.stack.clone(), phone.shared.seats.clone());
+            moves_the_stack(&stack, &seats, cx, Stack::trim);
         }
         Signal::Back => {
             if let Some(root) = root(cx) {
@@ -616,6 +614,26 @@ fn handed_on(signal: Signal, cx: &mut App) {
         // the host consumes these
         Signal::BannerClick(..) | Signal::Edit(_) => {}
     }
+}
+
+fn moves_the_stack<R>(
+    stack: &Entity<Stack>,
+    seats: &Entity<Seats>,
+    cx: &mut App,
+    moves: impl FnOnce(&mut Stack) -> R,
+) -> R {
+    let opened = stack.read(cx).open().iter().map(|opened| opened.instance);
+    let live: Vec<u64> = opened
+        .filter(|instance| {
+            let seat = seats.read(cx).seat(*instance);
+            seat.is_some_and(|seat| seat.read(cx).is_itself_in_a_live_room(cx))
+        })
+        .collect();
+    stack.update(cx, |stack, cx| {
+        stack.told_who_is_in_a_live_room(live);
+        cx.notify();
+        moves(stack)
+    })
 }
 
 /// Every seat of a program no longer open let go now, drawn or not: memory runs short in the
@@ -1163,14 +1181,15 @@ impl Root {
         cx.notify();
     }
 
+    fn moves_the_stack<R>(&self, cx: &mut Context<Self>, moves: impl FnOnce(&mut Stack) -> R) -> R {
+        moves_the_stack(&self.stack, &self.shared.seats, cx, moves)
+    }
+
     /// `tab`'s root, still: a tabs' swipe settling is over.
     fn pick(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.paging = None;
         let now = Self::now(cx);
-        self.stack.update(cx, |stack, cx| {
-            stack.pick(tab, now);
-            cx.notify();
-        });
+        self.moves_the_stack(cx, |stack| stack.pick(tab, now));
     }
 
     /// The tab bar turned to `tab` from its top, on it already or not, or to the main view's place
@@ -1261,11 +1280,7 @@ impl Root {
             Some(_) => Arrival::Link,
             None => arrival,
         };
-        let instance = self.stack.update(cx, |stack, cx| {
-            let instance = push(stack, program, arrival);
-            cx.notify();
-            instance
-        });
+        let instance = self.moves_the_stack(cx, |stack| push(stack, program, arrival));
         if let Some(route) = route {
             ducktape_host::runtime::route_to(&self.shared.net.network, program, instance, route);
             self.sent_elsewhere(from, cx);
@@ -1847,10 +1862,7 @@ impl Root {
         self.drawer = None;
         self.set_sheet(None, cx);
         self.keep_pages(0, cx);
-        self.stack.update(cx, |stack, cx| {
-            stack.pick(tab, now);
-            cx.notify();
-        });
+        self.moves_the_stack(cx, |stack| stack.pick(tab, now));
         self.to_the_top(tab, cx);
         self.moved(from, true, cx);
     }
@@ -2111,11 +2123,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> bool {
         let from = self.page(cx);
-        let popped = self.stack.update(cx, |stack, cx| {
-            let popped = step(stack);
-            cx.notify();
-            popped
-        });
+        let popped = self.moves_the_stack(cx, step);
         let went = !matches!(popped, Popped::Nothing);
         match popped {
             Popped::Nothing | Popped::Screen => {}
@@ -6174,6 +6182,53 @@ mod tests {
             Some((LINKED, first)),
             "one press, one Back"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_calls_link_goes_to_the_call_it_is_in_not_to_a_second_seat(cx: &mut TestAppContext) {
+        const HUDDLE: &str = "phone-link-live-target";
+        const ASKER: &str = "phone-link-live-asker";
+        cx.executor().allow_parking();
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let network = &shared.net.network;
+        let live = ducktape_host::render::in_a_live_room();
+        ducktape_host::runtime::seat_drawing_for_test(network, HUDDLE, 320, live);
+        let declares = [view_wire::methods::Capability::Live];
+        ducktape_host::runtime::declare_for_test(network, HUDDLE, &declares);
+        let call = root.update(cx, |root, cx| root.open(HUDDLE, cx));
+        run_out(cx);
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[HUDDLE, ASKER]), cx)
+        });
+        run_out(cx);
+        let is_in_the_call = shared.seats.read_with(cx, |seats, cx| {
+            let seat = seats.seat(call).expect("its seat");
+            seat.read(cx).is_itself_in_a_live_room(cx)
+        });
+        assert!(is_in_the_call, "its view is not in the call to begin with");
+        let asker = root.update(cx, |root, cx| root.open(ASKER, cx));
+        run_out(cx);
+        let link = format!("duck://{HUDDLE}/call/7");
+        for asked in [
+            SeatsEvent::OpenPane(ASKER, asker, link.clone(), true),
+            SeatsEvent::OpenWindow(ASKER, asker, link.clone()),
+            SeatsEvent::OpenLink(ASKER, asker, link),
+        ] {
+            cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
+            run_out(cx);
+            assert_eq!(
+                stack.read_with(cx, |stack, _| stack.top_seat()),
+                Some((HUDDLE, call)),
+                "{asked:?}"
+            );
+            assert_eq!(
+                ducktape_host::runtime::take_route(network, HUDDLE, call).as_deref(),
+                Some("call/7")
+            );
+            root.update(cx, |root, cx| root.back(cx));
+            run_out(cx);
+        }
     }
 
     fn told_a_visit_is_before(

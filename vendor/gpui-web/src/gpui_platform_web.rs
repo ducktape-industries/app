@@ -43,7 +43,7 @@ mod window;
 #[cfg(target_family = "wasm")]
 pub use a11y::ScreenReader;
 #[cfg(target_family = "wasm")]
-pub use dispatcher::WebDispatcher;
+pub use dispatcher::{WebDispatcher, timeout_millis};
 #[cfg(target_family = "wasm")]
 pub use events::{take_dropped_file, wheel_delta};
 #[cfg(target_family = "wasm")]

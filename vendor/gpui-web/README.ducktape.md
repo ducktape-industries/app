@@ -85,3 +85,8 @@ Published sources and the Apache-2.0 license retained.
   has to be asked while the press that copies is still under way.
   Files: `Cargo.toml`, `Cargo.toml.orig`, `src/platform.rs`.
   Tests: `crates/web-shell/src/page.rs`: `a_copy_is_answered_as_the_browser_answered_it`.
+- **A timer never fires early.** A browser counts a timeout in whole milliseconds, and the published crate cuts
+  what is left of one, so a wait of 999.9 ms could be over after 999: whoever looked then whether its moment had
+  come found that it had not. `timeout_millis` rounds up.
+  Files: `src/dispatcher.rs`, `src/gpui_platform_web.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `a_wait_is_asked_of_the_browser_in_whole_milliseconds_and_never_cut`.

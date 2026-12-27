@@ -60,6 +60,25 @@ pub fn test_styles() -> wire::Styles {
     STYLES.with_borrow(|(_, host)| host.clone())
 }
 
+pub fn in_a_live_room() -> wire::Node {
+    let track = wire::methods::LiveTrack {
+        room: "lobby".into(),
+        name: "18".into(),
+    };
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("call".into())),
+        style: test_style(gpui_kit::div().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: vec![wire::Node::Remote {
+            id: wire::ElementIdWire::Name("voice".into()),
+            style: plain_style(),
+            track,
+            media: wire::RemoteMedia::Audio { output: None },
+            on_state: None,
+        }],
+    })
+}
+
 /// `frame` as a view sends it: a whole one carries this test's table.
 pub fn sent(mut frame: wire::Frame) -> wire::Frame {
     if frame.root.is_some() {

@@ -13,7 +13,13 @@ pub async fn sleep(duration: Duration) {
     #[cfg(not(target_family = "wasm"))]
     tokio::time::sleep(duration).await;
     #[cfg(target_family = "wasm")]
-    gloo_timers::future::sleep(duration).await;
+    gloo_timers::future::sleep(in_whole_milliseconds(duration)).await;
+}
+
+#[cfg(any(test, target_family = "wasm"))]
+fn in_whole_milliseconds(duration: Duration) -> Duration {
+    let millis = duration.as_nanos().div_ceil(1_000_000);
+    Duration::from_millis(millis as u64)
 }
 
 pub async fn sleep_until(deadline: Instant) {
@@ -53,6 +59,20 @@ mod tests {
         assert_eq!(timeout(Duration::from_secs(30), never).await, Err(Elapsed));
         let at_once = async { 7 };
         assert_eq!(timeout(Duration::from_secs(30), at_once).await, Ok(7));
+    }
+
+    #[test]
+    fn a_browsers_sleep_is_asked_for_in_whole_milliseconds_and_never_cut() {
+        let asked = in_whole_milliseconds;
+        assert_eq!(asked(Duration::ZERO), Duration::ZERO);
+        assert_eq!(
+            asked(Duration::from_millis(999)),
+            Duration::from_millis(999)
+        );
+        assert_eq!(
+            asked(Duration::from_micros(999_001)),
+            Duration::from_secs(1)
+        );
     }
 
     #[tokio::test(start_paused = true)]

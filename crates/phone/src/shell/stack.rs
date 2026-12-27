@@ -113,6 +113,7 @@ pub struct Stack {
     roots_ahead: Vec<Root>,
     history: History,
     open: Vec<Opened>,
+    in_a_live_room: Vec<u64>,
     next: u64,
     showing: BTreeMap<&'static str, String>,
     main: Option<Main>,
@@ -126,6 +127,7 @@ impl Default for Stack {
             roots_ahead: Vec::new(),
             history: History::stacked(),
             open: Vec::new(),
+            in_a_live_room: Vec::new(),
             next: 1,
             showing: BTreeMap::new(),
             main: None,
@@ -327,6 +329,10 @@ impl Stack {
         self.leave_all(now);
     }
 
+    pub(crate) fn told_who_is_in_a_live_room(&mut self, seats: Vec<u64>) {
+        self.in_a_live_room = seats;
+    }
+
     /// `program` on top, in its seat (a new one the first time, the one it
     /// was left in after): a program already on top is not pushed twice.
     /// Its seat instance.
@@ -338,11 +344,8 @@ impl Stack {
     pub fn push_as(&mut self, program: &'static str, arrival: Arrival) -> u64 {
         self.roots_ahead.clear();
         self.settle();
-        let instance = match self
-            .open
-            .iter()
-            .position(|opened| opened.program == program)
-        {
+        let its_seat = |opened: &Opened| opened.program == program;
+        let instance = match (self.live_seat(program)).or(self.open.iter().position(its_seat)) {
             Some(at) => self.bring_forward(at),
             None => self.seat_new(program),
         };
@@ -350,13 +353,23 @@ impl Stack {
         instance
     }
 
-    /// A new seat of `program` on top, over whatever seat it has already.
+    /// A new seat of `program` on top, over whatever seat it has already; its seat in a live room if
+    /// it has one, which a second one would take the call from.
     pub fn push_new(&mut self, program: &'static str, arrival: Arrival) -> u64 {
         self.roots_ahead.clear();
         self.settle();
-        let instance = self.seat_new(program);
+        let instance = match self.live_seat(program) {
+            Some(at) => self.bring_forward(at),
+            None => self.seat_new(program),
+        };
         self.history.arrive(instance, arrival);
         instance
+    }
+
+    fn live_seat(&self, program: &str) -> Option<usize> {
+        (self.open.iter()).position(|opened| {
+            opened.program == program && self.in_a_live_room.contains(&opened.instance)
+        })
     }
 
     fn bring_forward(&mut self, at: usize) -> u64 {
@@ -381,13 +394,14 @@ impl Stack {
     }
 
     fn settle(&mut self) {
-        let pushed: Vec<u64> = self.history.seats().collect();
-        let mut kept: Vec<&'static str> = pushed
+        let live = self.in_a_live_room.iter().copied();
+        let pushed_or_live: Vec<u64> = self.history.seats().chain(live).collect();
+        let mut kept: Vec<&'static str> = pushed_or_live
             .iter()
             .filter_map(|instance| self.program_of(*instance))
             .collect();
         self.open.retain(|opened| {
-            if pushed.contains(&opened.instance) {
+            if pushed_or_live.contains(&opened.instance) {
                 return true;
             }
             let first = !kept.contains(&opened.program);
@@ -497,11 +511,14 @@ impl Stack {
     }
 
     /// The OS is short of memory: every seat not on the stack is let go
-    /// (SPEC §7.5); a program listed unseated holds none and stays listed.
+    /// (SPEC §7.5) but one in a live room; a program listed unseated holds
+    /// none and stays listed.
     pub fn trim(&mut self) {
-        let history = &self.history;
-        self.open
-            .retain(|opened| !opened.seated || history.holds(opened.instance));
+        let (history, live) = (&self.history, &self.in_a_live_room);
+        self.open.retain(|opened| {
+            let is_held = history.holds(opened.instance) || live.contains(&opened.instance);
+            !opened.seated || is_held
+        });
         self.forget_the_seats_let_go();
         let open = &self.open;
         self.showing
@@ -695,6 +712,49 @@ mod tests {
         assert_eq!(open.len(), 2, "the second seat stayed once left: {open:?}");
         assert!(open.contains(&first));
         assert_eq!(stack.kept().pushed, ["chat", "forge"]);
+    }
+
+    #[test]
+    fn a_program_in_a_live_room_opens_in_that_seat_however_it_is_opened() {
+        let mut stack = Stack::default();
+        let call = stack.push("huddle");
+        stack.push("chat");
+        stack.told_who_is_in_a_live_room(vec![call]);
+        assert_eq!(stack.push_new("huddle", Arrival::Link), call);
+        assert_eq!(stack.top_seat(), Some(("huddle", call)));
+        stack.told_who_is_in_a_live_room(Vec::new());
+        let another = stack.push_new("huddle", Arrival::Link);
+        assert_ne!(another, call, "with no call, a seat of its own");
+        stack.told_who_is_in_a_live_room(vec![call]);
+        assert_eq!(stack.push("huddle"), call, "not the one opened last");
+    }
+
+    #[test]
+    fn a_seat_in_a_live_room_is_let_go_by_no_move_and_no_want_of_memory() {
+        type Moves = fn(&mut Stack, Instant);
+        let moves: [(&str, Moves); 4] = [
+            ("another program", |stack, _| _ = stack.push("forge")),
+            ("a tab", |stack, now| stack.pick(Tab::Account, now)),
+            ("Back to the root", |stack, now| {
+                while stack.top().is_some() {
+                    stack.back(now);
+                }
+            }),
+            ("memory", |stack, _| stack.trim()),
+        ];
+        for (what, goes) in moves {
+            let now = Instant::now();
+            let mut stack = Stack::default();
+            stack.push("huddle");
+            stack.push("chat");
+            let call = stack.push_new("huddle", Arrival::Link);
+            stack.told_who_is_in_a_live_room(vec![call]);
+            assert_eq!(stack.back(now), Popped::Screen);
+            assert_eq!(stack.top(), Some("chat"));
+            goes(&mut stack, now);
+            let open: Vec<u64> = stack.open().iter().map(|it| it.instance).collect();
+            assert!(open.contains(&call), "{what} ended the call: {open:?}");
+        }
     }
 
     #[test]
