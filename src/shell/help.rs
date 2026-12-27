@@ -205,6 +205,12 @@ pub(super) fn help_view(
             ),
         ),
         t.says(
+            "Invite someone… opens where an invite is made: a link and its QR code that let \
+             one person in, once.",
+            "사람 초대…는 초대를 만드는 곳을 엽니다. 초대는 링크와 QR 코드이고, 한 사람이 한 번 \
+             들어올 수 있습니다.",
+        ),
+        t.says(
             "Add a device… signs another device in to this account: type the code \
              it shows, and approve only if both show the same fingerprint.",
             "기기 추가…는 다른 기기를 이 계정에 로그인시킵니다. 그 기기가 보여 주는 코드를 \

@@ -343,6 +343,16 @@ pub fn tab(
     if let Some(view) = account_program {
         let sections = [
             (
+                "account/invite",
+                "icons/user-plus.svg",
+                t.says("Invite someone", "사람 초대"),
+                t.says(
+                    "A link or QR code that lets one person in.",
+                    "한 사람이 들어올 수 있는 링크나 QR 코드를 만듭니다.",
+                ),
+                "invites",
+            ),
+            (
                 "account/profile",
                 "icons/key-round.svg",
                 t.says("Profile and keys", "프로필과 키"),
@@ -362,10 +372,10 @@ pub fn tab(
             (
                 "account/policies",
                 "icons/lock.svg",
-                t.says("Policies and invites", "권한 정책과 초대"),
+                t.says("Policies", "권한 정책"),
                 t.says(
-                    "Who may write what you own, and invites.",
-                    "내 것을 누가 쓸 수 있는지, 그리고 초대입니다.",
+                    "Who may write what you own.",
+                    "내 것을 누가 쓸 수 있는지 정합니다.",
                 ),
                 "policies",
             ),

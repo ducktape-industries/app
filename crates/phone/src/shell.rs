@@ -3532,6 +3532,7 @@ fn going(layer: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_ki
 
 #[cfg(test)]
 mod tests {
+    mod account_rows;
     mod back_swipe;
     mod face;
     #[path = "https.rs"]
@@ -5327,9 +5328,19 @@ mod tests {
     }
 
     fn sidebar_role(shared: &Shared, program: &'static str, cx: &mut VisualTestContext) {
+        fills(shared, ducktape_host::runtime::slot::ROLE, program, cx);
+    }
+
+    /// The node answers that `program` fills `role`, and nothing fills another.
+    fn fills(
+        shared: &Shared,
+        role: &'static str,
+        program: &'static str,
+        cx: &mut VisualTestContext,
+    ) {
         shared.chain.update(cx, |chain, cx| {
             let mut node = ducktape_host::session::tests::status(1);
-            node.roles = abi::Roles::from_iter([(ducktape_host::runtime::slot::ROLE, program)]);
+            node.roles = abi::Roles::from_iter([(role, program)]);
             let next = ducktape_host::session::Chain {
                 height: 1,
                 node: Some(node),

@@ -1,5 +1,5 @@
 //! The bar's drop-down menus: the node's status (height, epoch, hashes, the network's other nodes),
-//! the account on this network (its settings and views, the quickchat agent, a device, Lock), and
+//! the account on this network (inviting someone, its settings and views, a device, Lock), and
 //! the networks this device knows, one row each. Plus the formatters they read by.
 
 use super::{Chrome, CopyRow};
@@ -241,14 +241,24 @@ impl Chrome {
                 self.on_windows(move |windows, cx| windows.open_view(&net, program, route, cx)),
             )
         };
-        let mut rows = div().flex().flex_col().children(account_view.map(|view| {
-            self.menu_row(
-                "account-view",
-                t.says("Account settings", "계정 설정"),
-                opens(view, Some("account")),
-                ink,
-            )
-        }));
+        let mut rows = div().flex().flex_col();
+        if let Some(view) = account_view {
+            let sections = [
+                (
+                    "account-invite",
+                    t.says("Invite someone…", "사람 초대…"),
+                    "invites",
+                ),
+                (
+                    "account-view",
+                    t.says("Account settings", "계정 설정"),
+                    "account",
+                ),
+            ];
+            for (id, label, route) in sections {
+                rows = rows.child(self.menu_row(id, label, opens(view, Some(route)), ink));
+            }
+        }
         for (program, label) in others {
             let id = format!("account-view/{}", crate::runtime::slug(program));
             rows = rows.child(self.menu_row(id, Words::as_is(label), opens(program, None), ink));

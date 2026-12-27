@@ -433,6 +433,54 @@ fn a_press_on_the_menus_own_button_toggles_it_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_press_on_ones_name_shows_inviting_first_and_it_opens_where_invites_are_made(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::halo_log::tests::click;
+    use crate::shell::layers::tests::drawn;
+    const PROGRAM: &str = "programs";
+    let mut seed = seeds::desk();
+    seed.account.account = Some(Some((7, "ada".into())));
+    seed.chain.node = Some(super::node_status());
+    let (view, mut native) = open(seed, cx);
+    super::activate(&mut native);
+    let app = entities(&view, &mut native);
+    crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, "Account", "");
+    let roster = crate::runtime::Roster::listing(&[PROGRAM]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    native.run_until_parked();
+    let sections = [
+        ("Invite someone…", "invites"),
+        ("Account settings", "account"),
+    ];
+    for (row, section) in sections {
+        let name = bar_button(&mut native, "rail-account");
+        native.simulate_click(name, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+        let rows: Vec<String> = (drawn(&mut native).into_iter())
+            .filter(|(role, ..)| role == "MenuItem")
+            .map(|(_, name, _)| name)
+            .collect();
+        assert_eq!(rows[..2], sections.map(|(row, _)| row));
+        click(&mut native, row);
+        assert_eq!(open_now(&view, &mut native), None, "{row} left its menu");
+        let instance = view.read_with(&native, |view, cx| {
+            let layout = view.layout(cx);
+            let mut panes = layout.panes.iter();
+            let pane = panes.find(|pane| pane.program() == Some(PROGRAM));
+            pane.map(|pane| pane.instance)
+        });
+        let instance = instance.expect("a pane on the desk");
+        assert_eq!(
+            crate::runtime::take_route(&app.net.network, PROGRAM, instance).as_deref(),
+            Some(section),
+            "{row}"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn web_settings_draws_controls_over_the_same_desk_and_reopens_the_last_page(
     cx: &mut TestAppContext,
 ) {
