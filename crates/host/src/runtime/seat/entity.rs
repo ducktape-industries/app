@@ -43,6 +43,7 @@ use super::*;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Subscription};
+use std::collections::BTreeSet;
 
 const NOT_CONNECTED: Both<&str> = Both::new(
     "The node is not connected.",
@@ -244,6 +245,9 @@ pub struct Seat {
     on_its_way: Option<Way>,
     /// The title and the place its view said of itself on the way.
     said_on_its_way: Vec<Intent>,
+    asked_before_it_was_sent: BTreeSet<u64>,
+    has_come: bool,
+    has_marked_a_part_busy: bool,
     keys_wait: super::keys_wait::KeysWait,
     /// A turn asked for while holding or while a tick is in flight; it runs
     /// once the tree has drawn, or the frame has landed.
@@ -417,6 +421,9 @@ impl Seat {
             holding: false,
             on_its_way: None,
             said_on_its_way: Vec::new(),
+            asked_before_it_was_sent: BTreeSet::new(),
+            has_come: false,
+            has_marked_a_part_busy: false,
             keys_wait: Default::default(),
             owed: false,
             in_flight: None,
@@ -568,8 +575,11 @@ impl Seat {
                 Slot::Ready(view) => Some(&**view),
                 _ => None,
             };
-            self.on_its_way = Some(Way::to_go(until, view));
+            self.asked_before_it_was_sent = view.map(View::awaits).unwrap_or_default();
+            self.on_its_way = Some(Way::to_go(until));
         }
+        self.has_come = false;
+        self.has_marked_a_part_busy = false;
         self.let_go_of_the_draw();
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.goes_out_of_sight());
@@ -618,6 +628,39 @@ impl Seat {
         match &self.standin {
             Some(standin) => standin.loading,
             None => self.tree.is_none(),
+        }
+    }
+
+    /// Whether what it was opened for stands whole: its view drew it and marks no part busy, or, where it
+    /// never marked one, read all it asked for; and so each view framed in it as a part of the screen.
+    /// Or, where none comes, why. Until then whoever draws it may keep what stood in its place.
+    pub fn has_come(&self) -> bool {
+        match &self.standin {
+            Some(standin) => !standin.loading,
+            None => self.has_come,
+        }
+    }
+
+    pub(super) fn comes_once_it_is_whole(&mut self, cx: &mut Context<Self>) {
+        let is_its_view_up = self.standin.is_none();
+        let may_come_now = !self.has_come && is_its_view_up && !self.in_flight();
+        let Some(tree) = self.tree.as_ref().filter(|_| may_come_now) else {
+            return;
+        };
+        let has_a_busy_part = tree.read(cx).has_a_part_marked_busy();
+        self.has_marked_a_part_busy |= has_a_busy_part;
+        let stands = match &lock(&self.mounted).slot {
+            Slot::Ready(view) => {
+                let reads_unmarked = !self.has_marked_a_part_busy
+                    && view.reads_what_it_shows(&self.asked_before_it_was_sent);
+                view.drawn && !view.may_ask_on() && !reads_unmarked
+            }
+            _ => false,
+        };
+        let is_whole = stands && !has_a_busy_part && self.frames.have_come(cx);
+        if is_whole {
+            self.has_come = true;
+            cx.notify();
         }
     }
 
@@ -780,6 +823,14 @@ impl Seat {
             self.frames.place_all(window, in_front, self.in_sight(), cx);
             self.wake(cx);
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.pane == Pane::Open
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.placed.hidden
     }
 
     fn in_sight(&self) -> bool {
@@ -979,7 +1030,7 @@ impl Seat {
     fn hand_on(
         &mut self,
         intents: Vec<crate::runtime::Intent>,
-        heard: &std::collections::BTreeSet<u64>,
+        heard: &BTreeSet<u64>,
         cx: &mut Context<Self>,
     ) {
         let passed = self.answered_here(intents, heard, cx);
@@ -992,7 +1043,7 @@ impl Seat {
     fn answered_here(
         &mut self,
         intents: Vec<Intent>,
-        heard: &std::collections::BTreeSet<u64>,
+        heard: &BTreeSet<u64>,
         cx: &mut Context<Self>,
     ) -> Vec<Intent> {
         let mut passed = Vec::new();
@@ -1125,13 +1176,13 @@ impl Seat {
         let sight = (self.in_front, self.in_sight());
         let parent = self.frame_parent();
         let moved = (self.frames).place(placed, window, sight, &parent, cx);
-        if !moved {
-            return;
+        if moved {
+            let shown = self.frames.shown();
+            if let Some(tree) = &self.tree {
+                tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
+            }
         }
-        let shown = self.frames.shown();
-        if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
-        }
+        self.comes_once_it_is_whole(cx);
     }
 
     fn web_in_sight(&self) -> bool {
@@ -1537,6 +1588,10 @@ impl Seat {
     /// Closed, with nothing under way: whoever holds it lets it go.
     pub fn is_over(&self) -> bool {
         self.pane == Pane::Over
+    }
+
+    pub fn gives_its_view_back(&self) {
+        let_go(&self.network, self.program(), self.instance);
     }
 
     pub(super) fn end(&mut self, cx: &mut App) {
@@ -2245,6 +2300,10 @@ impl Seat {
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
         let back_queued = view.back_queued();
+        if !same {
+            self.asked_before_it_was_sent.clear();
+            self.has_marked_a_part_busy = false;
+        }
         if let Some(way) = &mut self.on_its_way {
             if !same {
                 way.starts_over();
@@ -2255,7 +2314,8 @@ impl Seat {
         }
         let is_on_its_way = view.route_queued()
             || back_queued
-            || (self.on_its_way.as_mut()).is_some_and(|way| way.goes_on(view, &intents));
+            || (self.on_its_way.as_mut())
+                .is_some_and(|way| way.goes_on(view, &self.asked_before_it_was_sent, &intents));
         drop(locked);
         let opens = !same || super::visits::Visits::goes_elsewhere(handed.as_ref(), &intents);
         let _asking = gpui_kit::asking(match pressed {
@@ -2359,6 +2419,7 @@ impl Seat {
         } else if self.holding {
             self.keys_wait.end_with_the_draw(answered);
         }
+        self.comes_once_it_is_whole(cx);
         let intents = self.says_where_it_is(intents);
         self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
@@ -2807,7 +2868,7 @@ fn lets_move_the_keys(command: &wire::WidgetCommand, may: bool) -> Result<(), St
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let_go(&self.network, self.program(), self.instance);
+        self.gives_its_view_back();
         // what its view never read goes with it: no seat takes its key again
         crate::runtime::seat_gone(&self.network, self.program(), self.instance);
         // the program's row is read off the seat put back, or another

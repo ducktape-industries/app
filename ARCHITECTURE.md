@@ -188,9 +188,10 @@ programs and then moves the pin here.
   draws none of it until the view has gone where it was sent, and says it loads
   only once that is a wait (`Seat::on_its_way`). Nor does it tell the shell the
   title and the place the view says of its home, so no row of the sidebar comes for
-  a place nobody opened (`Seat::says_where_it_is`). A frame sent to another place, and
-  a program the phone opens at one from another screen, draw nothing of the last
-  one meanwhile (`Seat::goes_elsewhere`). A frame is drawn again once its view heard
+  a place nobody opened (`Seat::says_where_it_is`). A frame sent to another place, a
+  program the phone opens at one from another screen, and a tab of the desk that a
+  link brings up from behind another draw nothing of the last one meanwhile
+  (`Seat::goes_elsewhere`). A frame is drawn again once its view heard
   where to go. A view keeps the page it leaves up until it has read the next, so the
   phone waits longer, or the screen would slide in with the page left and the next
   one slide over it: until the view names the place (`host.navigate`), or has ended its
@@ -202,6 +203,22 @@ programs and then moves the pin here.
   phone's own title row. Over a view on its way to a place it is unseen until the
   load is a wait, so what is named at once is read by its own name alone
   (`Pane::name_is_out`, `Seat::names_while_it_loads`).
+- **What stood there stays.** On the desk nothing slides in, so what a press takes
+  the place of, a pane or the bare desk, is kept over the new pane until that one
+  stands whole, and goes at once (`src/shell/layers/panes/kept.rs`). Whether it does
+  is the seat's to say (`Seat::has_come`): its view drew and marks no part as still
+  read (`aria-busy`), or, where it marks none at all, waits for nothing it has to
+  read since it was opened or sent; and so did each view framed in it as a part of
+  the screen and in sight. Or no view comes, and it says why. The strip is the new
+  pane's from the press on, which is the sign that the press was heard. After
+  `motion::LONGEST_KEPT`, a second, the pane shows what it has, or that it loads: as
+  long as a person waits on a press and still has in mind what they pressed. What is
+  kept is the last frame's drawing: no press, key or reader meets it, and the view
+  of a pane that closed goes to the next pane of its program all the same
+  (`Seat::gives_its_view_back`). Where nothing stood, as in a place just split off or
+  a window of its own, there is nothing to keep. Nor is there where the desk stood
+  for programs not listed yet: that is a sign of a load, whose end brought the pane.
+  A pane that went to another window is drawn there alone.
 - **One press, one movement.** What brings a screen moves it, and nothing else
   does. A view's own page change slides where the view was on the screen already.
   Where the shell brings the whole view in, the page it comes to stands in its

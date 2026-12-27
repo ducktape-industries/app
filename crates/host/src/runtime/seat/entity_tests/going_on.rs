@@ -362,6 +362,28 @@ fn a_view_that_only_follows_something_ends_as_its_pane_closes(cx: &mut TestAppCo
     assert!(page.is_over(), "nothing was asked of it");
 }
 
+#[cfg(feature = "door")]
+#[gpui_kit::test]
+fn a_closed_panes_view_goes_back_once_it_is_done_though_its_seat_is_held(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "going-on-goes-back";
+    let frames = [keyed("page"), keyed("done")];
+    let (seats, seat, mut native, _pump) = placed_by_seats(&network, cx, PROGRAM, &frames);
+    draw_now(&mut native);
+    let answer = with_view(&mounted_of(&seat, &native), |view| {
+        crate::runtime::kernel::asked_for_test(view, 90)
+    });
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    let is_its_own = || lock(&network.seats).contains_key(&(PROGRAM, instance));
+    native.update(|_, cx| seats.update(cx, |seats, cx| seats.keep(|_| false, cx)));
+    native.run_until_parked();
+    assert!(is_its_own(), "its view goes on with what was asked of it");
+    answer(Ok(Vec::new()));
+    native.run_until_parked();
+    assert!(seat.read_with(&native, |seat, _| seat.is_over()));
+    assert!(!is_its_own(), "a seat with nothing to do holds its view");
+}
+
 /// The session's seats hold a closed pane's view until it is done, and hear of it what concerns the person alone.
 #[cfg(feature = "door")]
 #[gpui_kit::test]

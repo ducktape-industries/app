@@ -82,6 +82,8 @@ pub(in crate::shell) struct EmptyPane {
     rail: Entity<Rail>,
     programs: Observed<Derived<ProgramsDrawn>>,
     pane: Option<Observed<Derived<StripDrawn>>>,
+    index_and_focus_it_stood_with: Option<(usize, bool)>,
+    stood_bare: bool,
     place: Place,
     landing: Landing,
     _observing: [Subscription; 3],
@@ -192,10 +194,16 @@ impl EmptyPane {
             rail: own.net.rail,
             programs: Observed::new(&own.programs, cx),
             pane,
+            index_and_focus_it_stood_with: None,
+            stood_bare: false,
             place,
             landing: own.landing,
             _observing: observing,
         }
+    }
+
+    pub(super) fn stood_bare(&self) -> bool {
+        self.stood_bare
     }
 
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -615,7 +623,8 @@ impl Render for EmptyPane {
         let programs = self.programs.read(cx).get().clone();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
         if let Place::Desk { spin, .. } = &self.place {
-            if programs.unlisted() {
+            self.stood_bare = !programs.unlisted();
+            if !self.stood_bare {
                 return self.mark_body(&programs, &ink, cx);
             }
             return Self::desk_body(spin, &programs, &ink, cx);
@@ -624,7 +633,8 @@ impl Render for EmptyPane {
             .map(|pane| pane.read(cx).get())
             .filter(|pane| pane.here)
             .map(|pane| (pane.index, pane.focused));
-        match at {
+        self.index_and_focus_it_stood_with = at.or(self.index_and_focus_it_stood_with);
+        match self.index_and_focus_it_stood_with {
             Some((index, focused)) => self.command_view(index, focused, &ink, window, cx),
             None => div().into_any_element(),
         }

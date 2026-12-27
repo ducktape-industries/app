@@ -500,6 +500,42 @@ fn the_arrows_turn_a_panes_tabs_and_stay_on_them(cx: &mut TestAppContext) {
     assert!(in_front(&mut native, &view));
 }
 
+#[gpui_kit::test]
+fn the_arrows_stay_on_the_tabs_of_the_half_behind(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    for program in ["pane-half-behind-view", "pane-half-in-front-view"] {
+        crate::runtime::seat_drawing_for_test(&app.net.network, program, 400, line(program));
+        pane(&view, PaneMessage::Another(program.into()), &mut native);
+    }
+    pane(&view, PaneMessage::Carry(layout::Side::Right), &mut native);
+    settle(&mut native);
+    let stands = |native: &mut VisualTestContext| {
+        let layout = native.update(|_, cx| view.read(cx).layout(cx));
+        (layout.shown(), layout.focused())
+    };
+    assert_eq!(stands(&mut native), (vec![1, 2], 2));
+    native.update(|window, cx| {
+        let behind = view.read(cx).layout(cx).panes[1].instance;
+        let panes = view.read(cx).panes.clone();
+        let tabs = panes.read(cx).tabs(behind, cx).expect("two windows");
+        tabs.focus(window, cx);
+    });
+    settle(&mut native);
+    assert_eq!(stands(&mut native), (vec![1, 2], 2));
+    for shown in [0, 1] {
+        key(&mut native, "left");
+        settle(&mut native);
+        assert_eq!(stands(&mut native), (vec![shown, 2], shown));
+        let held = native.update(|window, cx| {
+            draw(window, cx);
+            let held = super::layers::tests::holding(window, cx)?;
+            let id = held.borrow().id.clone();
+            Some(id)
+        });
+        assert_eq!(held, Some(format!("pane/{shown}/title")));
+    }
+}
+
 /// Tabs that do not all fit are counted by a button whose menu lists every one; it goes with the button.
 #[gpui_kit::test]
 fn tabs_with_no_room_are_listed_by_the_button_that_counts_them(cx: &mut TestAppContext) {
@@ -3162,7 +3198,7 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
     assert_eq!(native.window_title(), None, "the console took a view's");
 }
 
-fn bare_desk(app: &Entities, view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+pub(super) fn bare_desk(app: &Entities, view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
     app.rail.update(native, |rail, cx| {
         rail.read_off(crate::runtime::Roster::listing(&["bare-desk"]), cx)
     });

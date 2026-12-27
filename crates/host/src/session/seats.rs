@@ -244,7 +244,8 @@ impl Seats {
                     }
                     this.turned(program, instance, intents, cx)
                 });
-                let settles = cx.subscribe(&seat, move |this, _, _: &Settled, _| {
+                let settles = cx.subscribe(&seat, move |this, seat, _: &Settled, cx| {
+                    seat.read(cx).gives_its_view_back();
                     this.leaving.remove(&instance);
                 });
                 seat.update(cx, |seat, cx| {
@@ -286,7 +287,10 @@ impl Seats {
             };
             let program = routed.seat.read(cx).program();
             let intents = routed.seat.update(cx, |seat, cx| seat.hide(cx));
-            if !routed.seat.read(cx).is_over() {
+            let seat = routed.seat.read(cx);
+            if seat.is_over() {
+                seat.gives_its_view_back();
+            } else {
                 self.leaving.insert(instance, routed);
             }
             hidden.push((program, instance, intents));

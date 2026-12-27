@@ -164,6 +164,15 @@ pub fn on_the_way(way: FocusHandle, element: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
+pub fn passed_by_tab(element: AnyElement) -> AnyElement {
+    Met {
+        element,
+        way: None,
+        is_passed: true,
+    }
+    .into_any_element()
+}
+
 /// `element` as the keys meet it: a place on the way to what has them, which no press gives them to
 /// (`way`), or a row whose stops Tab passes, each a place Tab still goes on from (`is_passed`).
 pub(super) struct Met {

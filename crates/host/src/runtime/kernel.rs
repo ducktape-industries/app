@@ -66,11 +66,14 @@ pub mod slot;
 
 use hosted::hosted;
 pub(super) use node::{
-    Carried, Farewell, Joints, NodeTask, any_awaited, any_unanswered, awaited, carried, farewells,
-    farewells_under_way, reconnected, say_kept, spawn_host_subscription, spawn_reply, spawn_turn,
+    Carried, Farewell, Joints, NodeTask, any_awaited, any_unanswered, awaited,
+    awaited_beside_writes, carried, farewells, farewells_under_way, reconnected, say_kept,
+    spawn_host_subscription, spawn_reply, spawn_turn,
 };
 #[cfg(test)]
-pub(super) use node::{asked_at_length_for_test, asked_for_test, follows_for_test, hold_for_test};
+pub(super) use node::{
+    asked_at_length_for_test, asked_for_test, follows_for_test, hold_for_test, writes_for_test,
+};
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
     network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,

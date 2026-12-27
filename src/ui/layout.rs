@@ -885,7 +885,7 @@ impl Layout {
         }
     }
 
-    fn front_tabs(&self) -> Vec<usize> {
+    pub(crate) fn front_tabs(&self) -> Vec<usize> {
         let front = self.front();
         front.map_or(Vec::new(), |front| self.tabs(front))
     }

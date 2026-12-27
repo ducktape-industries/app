@@ -22,9 +22,10 @@ pub(super) enum Kind {
     SpotlightRow,
     /// What goes on moving.
     GoesOn,
+    Busy,
 }
 
-const KINDS: [Kind; 9] = [
+const KINDS: [Kind; 10] = [
     Kind::Page,
     Kind::TitleRow,
     Kind::Stays,
@@ -34,6 +35,7 @@ const KINDS: [Kind; 9] = [
     Kind::Embed,
     Kind::SpotlightRow,
     Kind::GoesOn,
+    Kind::Busy,
 ];
 
 impl Kind {
@@ -48,6 +50,7 @@ impl Kind {
             Self::Embed => matches!(node, wire::Node::Embed { .. }),
             Self::SpotlightRow => matches!(node, wire::Node::SpotlightRow { .. }),
             Self::GoesOn => moving::goes_on(node),
+            Self::Busy => node.interactivity().is_some_and(|it| it.aria.busy),
         }
     }
 }
@@ -348,6 +351,10 @@ impl Index {
     /// The fields whose arrows walk `list`.
     pub(super) fn walkers(&self, list: &wire::ElementIdWire) -> Option<&HashSet<AuthoredPath>> {
         self.walkers.get(list)
+    }
+
+    pub(super) fn has_a_busy_part(&self) -> bool {
+        self.has(Kind::Busy)
     }
 
     pub(super) fn is_layered(&self) -> bool {

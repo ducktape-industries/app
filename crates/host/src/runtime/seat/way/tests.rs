@@ -4,11 +4,25 @@ use super::super::first_frame_tests::{Opened, frames_in_order, open};
 use super::super::*;
 use super::*;
 use crate::history::Stood;
-use crate::runtime::kernel::asked_for_test;
+use crate::runtime::kernel::{asked_for_test, writes_for_test};
 use crate::runtime::{Network, Topic, return_to, route_to};
 use gpui_kit::{Entity, Styled as _, TestAppContext, VisualTestContext, div};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+fn marks_as_read_still(page: &str) -> wire::Frame {
+    let mut frame = shows(page, None);
+    if let Some(wire::Node::Container(page)) = &mut frame.root {
+        page.interactivity = Some(Box::new(wire::Interactivity {
+            aria: wire::Aria {
+                busy: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+    }
+    frame
+}
 
 fn shows(page: &str, step: Option<Navigation>) -> wire::Frame {
     let names = |step| wire::Request {
@@ -82,6 +96,14 @@ impl Screen {
         move || says(Ok(Vec::new()))
     }
 
+    fn still_writes(&self, id: u64) {
+        let mut locked = lock(&self.mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("not seated");
+        };
+        writes_for_test(view, id);
+    }
+
     fn is_sent(&mut self, until: Until, to: impl FnOnce(&Network, &'static str, u64)) {
         let (network, program) = (&self.network, self.program);
         self.seat.update(&mut self.native, |seat, cx| {
@@ -107,6 +129,10 @@ impl Screen {
     fn is_on_its_way(&self) -> bool {
         let loads = |seat: &Seat| seat.standin().is_some_and(|standin| standin.loading);
         self.seat.read_with(&self.native, |seat, _| loads(seat))
+    }
+
+    fn has_come(&self) -> bool {
+        self.seat.read_with(&self.native, |seat, _| seat.has_come())
     }
 
     /// The tick each drawing of it was of.
@@ -228,4 +254,55 @@ fn a_frame_is_drawn_once_its_view_heard_where_to_go(cx: &mut TestAppContext) {
     screen.goes_on();
     assert!(!screen.is_on_its_way(), "it says itself that it reads");
     assert_eq!(screen.ticks_drawn(), [1, 2]);
+}
+
+#[gpui_kit::test]
+fn a_screen_has_come_once_its_view_has_read_all_it_shows(cx: &mut TestAppContext) {
+    let room = Navigation::Visit(b"room".to_vec());
+    let frames = [
+        shows("room", Some(room)),
+        shows("room", None),
+        shows("room", None),
+    ];
+    let mut screen = Screen::at_home(cx, "way-reads-all-test", frames);
+    assert!(screen.has_come(), "its home, before it asked for more");
+    screen.is_sent(Until::ItStandsThere, a_room);
+    assert!(!screen.has_come());
+    let read = screen.asks(9);
+    screen.goes_on();
+    assert!(!screen.is_on_its_way(), "it named the room");
+    assert!(
+        !screen.has_come(),
+        "what is in the room is still to be read"
+    );
+    read();
+    screen.goes_on();
+    assert!(
+        screen.has_come(),
+        "what it asked at home is no part of the room"
+    );
+}
+
+#[gpui_kit::test]
+fn a_screen_has_come_as_its_view_marks_no_part_of_it_as_read_still(cx: &mut TestAppContext) {
+    let frames = [marks_as_read_still("room"), shows("room", None)];
+    let mut screen = Screen::at_home(cx, "way-marks-what-it-reads-test", frames);
+    screen.is_sent(Until::ItHeardWhere, a_room);
+    screen.goes_on();
+    assert!(!screen.is_on_its_way());
+    assert!(!screen.has_come(), "its view says that it still reads");
+    let read = screen.asks(9);
+    drop(screen.asks(10));
+    read();
+    screen.goes_on();
+    assert!(screen.has_come(), "what it reads yet it marks nowhere");
+}
+
+#[gpui_kit::test]
+fn a_screen_has_come_before_what_its_view_writes_is_kept(cx: &mut TestAppContext) {
+    let mut screen = Screen::at_home(cx, "way-writes-on-test", [shows("room", None)]);
+    screen.is_sent(Until::ItHeardWhere, a_room);
+    screen.still_writes(9);
+    screen.goes_on();
+    assert!(screen.has_come());
 }

@@ -96,14 +96,20 @@ struct Frame {
     on_stopped: Option<u32>,
     stop_told: bool,
     asks: BTreeMap<u64, u64>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
+}
+
+/// A frame no view runs in yet, for its box has not shown.
+struct Asleep {
+    wanted: Wanted,
+    was_laid_out_of_sight: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Frames {
     seated: HashMap<AuthoredPath, Frame>,
     cards: HashMap<AuthoredPath, String>,
-    asleep: HashMap<AuthoredPath, Wanted>,
+    asleep: HashMap<AuthoredPath, Asleep>,
     /// Frames whose node went while something asked of their view was under way, each until that is done.
     leaving: Vec<Frame>,
 }
@@ -188,7 +194,15 @@ impl Frames {
                 continue;
             }
             self.cards.remove(&path);
-            self.asleep.insert(path, wanted);
+            let was_laid_out_of_sight =
+                (self.asleep.get(&path)).is_some_and(|asleep| asleep.was_laid_out_of_sight);
+            self.asleep.insert(
+                path,
+                Asleep {
+                    wanted,
+                    was_laid_out_of_sight,
+                },
+            );
         }
         if !last.is_empty() {
             cx.emit(Turn(last));
@@ -311,11 +325,21 @@ impl Frames {
         if wakes {
             self.wake(path, parent, cx);
         }
+        if let Some(asleep) = self.asleep.get_mut(path) {
+            asleep.was_laid_out_of_sight = true;
+        }
         if let Some(frame) = self.seated.get_mut(path) {
             frame.placed = Some((placed.body, placed.visible));
             place_frame(frame, window, in_front, in_sight, cx);
         }
         wakes
+    }
+
+    pub(super) fn have_come(&self, cx: &App) -> bool {
+        let mut asleep = self.asleep.values();
+        let is_none_yet_to_wake =
+            asleep.all(|frame| !frame.wanted.body || frame.was_laid_out_of_sight);
+        is_none_yet_to_wake && (self.bodies_in_sight()).all(|(_, seat)| seat.read(cx).has_come())
     }
 
     pub(super) fn bodies_in_sight(&self) -> impl Iterator<Item = (&AuthoredPath, &Entity<Seat>)> {
@@ -325,7 +349,7 @@ impl Frames {
     }
 
     fn wake(&mut self, path: &AuthoredPath, parent: &Parent, cx: &mut Context<Seat>) {
-        let Some(wanted) = self.asleep.remove(path) else {
+        let Some(Asleep { wanted, .. }) = self.asleep.remove(path) else {
             return;
         };
         let mut last = Vec::new();
@@ -450,7 +474,10 @@ impl Frames {
     pub(super) fn end_all(&mut self, cx: &mut App) {
         let seated = self.seated.drain().map(|(_, frame)| frame);
         for frame in seated.chain(self.leaving.drain(..)) {
-            frame.seat.update(cx, |seat, cx| seat.end(cx));
+            frame.seat.update(cx, |seat, cx| {
+                seat.end(cx);
+                seat.gives_its_view_back();
+            });
         }
     }
 
@@ -565,6 +592,7 @@ fn seat(
     let settles = cx.subscribe(&seat, |embedder, _, _: &Settled, cx| {
         embedder.a_frame_settled(cx);
     });
+    let comes = cx.observe(&seat, |embedder, _, cx| embedder.comes_once_it_is_whole(cx));
     Frame {
         link: wanted.link,
         body: wanted.body,
@@ -576,7 +604,7 @@ fn seat(
         on_stopped: wanted.on_stopped,
         stop_told: false,
         asks: BTreeMap::new(),
-        _heard: [turns, settles],
+        _heard: [turns, settles, comes],
     }
 }
 

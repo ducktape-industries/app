@@ -66,7 +66,7 @@ mod inputs;
 mod inspect;
 mod interactivity;
 mod keys;
-pub use keys::on_the_way;
+pub use keys::{on_the_way, passed_by_tab};
 mod layout;
 pub(crate) use layout::bar;
 mod measure;

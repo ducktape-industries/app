@@ -635,6 +635,66 @@ fn a_frame_sent_to_another_place_draws_nothing_of_the_last_until_its_view_has_go
     );
 }
 
+#[gpui_kit::test]
+fn a_screen_has_come_with_each_view_framed_as_a_part_of_it(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-coming-parent";
+    const CHILD: &str = "frames-coming-child";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let screen = composed_of(filled_by("test:frames-coming-child"));
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, screen);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    draw_now(&mut native);
+    let has_come = |native: &VisualTestContext| parent.read_with(native, |seat, _| seat.has_come());
+    assert!(!has_come(&native), "the part of it that loads is white");
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert!(has_come(&native));
+}
+
+#[gpui_kit::test]
+fn a_screen_has_come_whatever_a_link_in_it_still_loads(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-coming-with-a-link";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let screen = framing(&["test:frames-linked-never-comes"]);
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, screen);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    draw_now(&mut native);
+    assert!(parent.read_with(&native, |seat, _| seat.has_come()));
+}
+
+#[gpui_kit::test]
+fn a_screen_has_come_though_a_part_of_it_is_out_of_sight(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-coming-below";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::on(network.clone(), PARENT, instance(), cx));
+    let window = cx.open_window(size(px(400.), px(300.)), |_, _| gpui_kit::Empty);
+    let part = Wanted {
+        body: true,
+        ..wanted_link("test:frames-below-the-fold")
+    };
+    parent.update(cx, |seat, cx| {
+        seat.set_opener(opener());
+        seat.place(window.into(), Some((400., 300.)), true, cx);
+        seat.reconcile_frames(vec![(at("a"), part.clone())], cx);
+        assert!(!seat.frames.have_come(cx), "nobody knows yet where it is");
+        let below = crate::render::FramePlaced {
+            path: at("a"),
+            body: (400., 300.),
+            visible: false,
+        };
+        seat.frame_placed(&below, cx);
+        assert!(seat.frames.have_come(cx));
+        seat.reconcile_frames(vec![(at("a"), part)], cx);
+        assert!(seat.frames.have_come(cx), "its box is where it was");
+    });
+}
+
 #[test]
 fn a_place_within_the_one_shown_or_around_it_is_no_other_place() {
     let room = "duck://net-1/@org/talk/room/1";

@@ -172,6 +172,13 @@ pub fn once_it_is_a_wait(drawn: Div) -> AnimationElement<Div> {
     })
 }
 
+#[cfg(feature = "ui")]
+pub const LONGEST_KEPT: Motion = Motion {
+    duration: ms(1000),
+    curve: Curve::EaseInOut,
+    slides: false,
+};
+
 /// How long `pulses` takes to go down and come back, as gpui-kit's own skeleton does.
 #[cfg(feature = "ui")]
 const PULSE: Duration = ms(2000);

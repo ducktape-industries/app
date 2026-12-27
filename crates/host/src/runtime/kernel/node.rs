@@ -292,6 +292,13 @@ pub(in crate::runtime) fn asked_at_length_for_test(
     }
 }
 
+#[cfg(test)]
+pub(in crate::runtime) fn writes_for_test(view: &mut View, id: u64) {
+    hold_for_test(view, id, std::future::pending());
+    let task = view.tasks.last_mut().expect("held above");
+    task.1.follows = Some(Follow::Write);
+}
+
 /// A follow of a program's changes, each item as the test says it.
 #[cfg(test)]
 pub(in crate::runtime) fn follows_for_test(view: &mut View, id: u64) -> impl Fn(Answer) + use<> {
@@ -967,6 +974,17 @@ pub(in crate::runtime) fn any_awaited(tasks: &[(u64, NodeTask)]) -> bool {
 
 /// The requests [`any_awaited`] is of.
 pub(in crate::runtime) fn awaited(tasks: &[(u64, NodeTask)]) -> impl Iterator<Item = u64> {
+    waited_for(tasks).map(|(id, _)| *id)
+}
+
+pub(in crate::runtime) fn awaited_beside_writes(
+    tasks: &[(u64, NodeTask)],
+) -> impl Iterator<Item = u64> {
+    let is_write = |task: &NodeTask| matches!(task.follows, Some(Follow::Write));
+    (waited_for(tasks).filter(move |(_, task)| !is_write(task))).map(|(id, _)| *id)
+}
+
+fn waited_for(tasks: &[(u64, NodeTask)]) -> impl Iterator<Item = &(u64, NodeTask)> {
     let waits_for_it = |task: &NodeTask| {
         let is_awaited = match task.follows {
             None | Some(Follow::Write) => !task.claim.is_answered(),
@@ -976,7 +994,7 @@ pub(in crate::runtime) fn awaited(tasks: &[(u64, NodeTask)]) -> impl Iterator<It
         };
         is_awaited && !task.task.is_finished()
     };
-    (tasks.iter()).filter_map(move |(id, task)| waits_for_it(task).then_some(*id))
+    (tasks.iter()).filter(move |(_, task)| waits_for_it(task))
 }
 
 /// A subscription, as a reconnect opens it again.

@@ -889,15 +889,21 @@ impl View {
         kernel::awaited(&self.tasks).collect()
     }
 
-    /// Whether it still reads the place it was handed: it waits for more than it did before
-    /// (`asked_before`), or has an answer to hear or a frame it has not ended, which it may ask on from.
-    /// One that hears no places was handed none.
+    /// Whether it still reads the place it was handed. One that hears no places was handed none.
     pub fn reads_where_it_goes(&self, asked_before: &std::collections::BTreeSet<u64>) -> bool {
         let hears_places = [super::Topic::Route, super::Topic::Return]
             .into_iter()
             .any(|topic| self.subscribers.first(topic).is_some());
         let waits_for_more = !self.awaits().is_subset(asked_before);
-        hears_places && (waits_for_more || self.has_an_answer_to_hear() || self.frame.busy)
+        hears_places && (waits_for_more || self.may_ask_on())
+    }
+
+    pub fn reads_what_it_shows(&self, asked_before: &std::collections::BTreeSet<u64>) -> bool {
+        kernel::awaited_beside_writes(&self.tasks).any(|id| !asked_before.contains(&id))
+    }
+
+    pub fn may_ask_on(&self) -> bool {
+        self.has_an_answer_to_hear() || self.frame.busy
     }
 
     /// Whether what it was asked to do is still under way: it has work to do now, or waits for an answer to go on from.

@@ -26,7 +26,7 @@ use ducktape_host::contract::NewWindow;
 use ducktape_host::history::{Arrival, Kept};
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
-use ducktape_host::runtime::{Link, ProgramList};
+use ducktape_host::runtime::{Link, ProgramList, Until};
 use ducktape_host::session::slot_feed::has_no_sidebar;
 use ducktape_host::session::{Elsewhere, Identified, NetworkPage, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -276,6 +276,15 @@ fn rooms_of(net: &Net, cx: &App) -> Option<&'static str> {
     match net.rail.read(cx).opening("duck://chat", here, cx) {
         Opening::Seat { program, .. } => Some(program),
         _ => None,
+    }
+}
+
+fn route_to_pane(on: &Net, (program, instance): (&'static str, u64), route: String, cx: &mut App) {
+    crate::runtime::route_to(&on.network, program, instance, route);
+    let seat = on.seats.read(cx).seat(instance);
+    let left_at_another_place = seat.filter(|seat| seat.read(cx).is_hidden());
+    if let Some(seat) = left_at_another_place {
+        seat.update(cx, |seat, cx| seat.goes_elsewhere(Until::ItStandsThere, cx));
     }
 }
 
@@ -3090,7 +3099,7 @@ impl Windows {
             }
         };
         if let Some((program, route)) = content.program().zip(route) {
-            crate::runtime::route_to(&on.network, program, instance, route);
+            route_to_pane(on, (program, instance), route, cx);
         }
     }
 
@@ -3808,7 +3817,7 @@ impl Windows {
             self.origins.insert(instance, (item, origin));
         }
         if let Some(route) = route {
-            crate::runtime::route_to(&net.network, program, instance, route);
+            route_to_pane(&net, (program, instance), route, cx);
         }
         self.raise(key, cx);
     }
@@ -3830,7 +3839,7 @@ impl Windows {
             desk.open_at(program, item, landing, arrival, cx)
         });
         if let Some(route) = route {
-            crate::runtime::route_to(&on.network, program, instance, route);
+            route_to_pane(on, (program, instance), route, cx);
         }
         self.raise(key, cx);
     }
@@ -3850,7 +3859,7 @@ impl Windows {
             .desk
             .update(cx, |desk, cx| desk.focus_for_link(index, cx));
         self.raise(key, cx);
-        crate::runtime::route_to(&on.network, program, instance, route.to_owned());
+        route_to_pane(on, (program, instance), route.to_owned(), cx);
         true
     }
 
@@ -3921,7 +3930,7 @@ impl Windows {
             desk.open_new(program, None, beside, in_front, arrival, cx)
         });
         if let Some(route) = route {
-            crate::runtime::route_to(&net.network, program, instance, route);
+            route_to_pane(&net, (program, instance), route, cx);
         }
     }
 
@@ -3973,7 +3982,7 @@ impl Windows {
             }
         };
         if let Some(route) = route {
-            crate::runtime::route_to(&on.network, program, instance, route);
+            route_to_pane(on, (program, instance), route, cx);
         }
     }
 
@@ -3991,7 +4000,7 @@ impl Windows {
     ) {
         if let Some((_, instance)) = from.filter(|(from, _)| *from == program) {
             if let Some(route) = route {
-                crate::runtime::route_to(&on.network, program, instance, route);
+                route_to_pane(on, (program, instance), route, cx);
             }
             return;
         }
@@ -4017,7 +4026,7 @@ impl Windows {
             }
         };
         if let Some((route, instance)) = route.zip(seat) {
-            crate::runtime::route_to(&on.network, program, instance, route);
+            route_to_pane(on, (program, instance), route, cx);
         }
     }
 
@@ -4697,7 +4706,7 @@ impl Windows {
         own.desk
             .update(cx, |desk, cx| desk.take_up(layout, visits.as_ref(), cx));
         for (program, instance, route) in routes {
-            crate::runtime::route_to(&own.net.network, program, instance, route);
+            route_to_pane(&own.net, (program, instance), route, cx);
         }
     }
 

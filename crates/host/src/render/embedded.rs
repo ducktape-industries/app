@@ -232,6 +232,10 @@ impl ViewTree {
         }
     }
 
+    pub(crate) fn has_a_part_marked_busy(&self) -> bool {
+        self.index.has_a_busy_part()
+    }
+
     /// Each node that frames a program, by its path.
     pub(crate) fn embeds(&self) -> Vec<(AuthoredPath, &wire::Node)> {
         let framed = self.index.all(&self.tree, index::Kind::Embed).into_iter();

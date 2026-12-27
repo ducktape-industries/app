@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PaneDrawn {
     pub(crate) here: bool,
+    pub(crate) covered: bool,
     pub(crate) index: usize,
     pub(crate) nth: Option<usize>,
     pub(crate) content: Content,
@@ -175,6 +176,7 @@ impl PaneSources {
         let label = panes::label(rows, pane.content, t);
         PaneDrawn {
             here: true,
+            covered: layout.desk.is_some() && layout.covered(index),
             index,
             nth: layout.nth(index),
             content: pane.content,

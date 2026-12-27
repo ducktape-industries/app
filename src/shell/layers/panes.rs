@@ -45,6 +45,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 
+mod kept;
 mod menus;
 mod tabs;
 
@@ -128,8 +129,7 @@ pub(in crate::shell) fn strip_name(
 
 struct Drawn {
     layout: layout::Layout,
-    /// The keys were on the tabs of the window in front as this frame began.
-    on_the_tabs: bool,
+    had_the_keys_on_its_tabs: Option<u64>,
 }
 
 struct Measured {
@@ -159,6 +159,7 @@ pub(in crate::shell) struct PaneLayer {
     rows: Rows,
     pub(in crate::shell) line: Option<pane_drag::HeldLine>,
     page: Page,
+    kept: kept::Kept,
     _subscriptions: [Subscription; 4],
 }
 
@@ -225,6 +226,7 @@ impl PaneLayer {
             rows: Rows::default(),
             line: None,
             page: Page::default(),
+            kept: kept::Kept::default(),
             _subscriptions: subscriptions,
         };
         this.reconcile(window, cx);
@@ -331,6 +333,7 @@ impl PaneLayer {
                 };
                 PaneView {
                     drawn: Observed::new(&slices.pane, cx),
+                    drawn_as_it_stood: PaneDrawn::default(),
                     strip,
                     key,
                     kind,
@@ -353,7 +356,14 @@ impl PaneLayer {
         }
         self.close_a_menu_gone(&layout, cx);
         let front = layout.front_pane().map(|pane| pane.instance);
-        let turned_by_its_tab = drawn.on_the_tabs & (self.front != front);
+        let is_in_the_front_row = |instance: u64| {
+            let mut row = layout.front_tabs().into_iter();
+            row.any(|index| layout.panes[index].instance == instance)
+        };
+        let turned_by_its_tab = self.front != front
+            && drawn
+                .had_the_keys_on_its_tabs
+                .is_some_and(is_in_the_front_row);
         let moved = self.front_pane_or_layout_changed(&layout, cx);
         for index in layout.shown() {
             let pane = &layout.panes[index];
@@ -472,10 +482,15 @@ impl Render for PaneLayer {
             .iter()
             .all(|pane| self.views.contains_key(&pane.instance))
         {
-            let tabs = self.front.and_then(|front| self.tabs(front, cx));
+            let has_the_keys_on_its_tabs = |pane: &u64| {
+                let tabs = self.tabs(*pane, cx);
+                tabs.is_some_and(|tabs| tabs.is_focused(window))
+            };
+            let had_the_keys_on_its_tabs =
+                (self.views.keys().copied()).find(has_the_keys_on_its_tabs);
             cx.emit(Drawn {
                 layout: layout.clone(),
-                on_the_tabs: tabs.is_some_and(|tabs| tabs.is_focused(window)),
+                had_the_keys_on_its_tabs,
             });
         }
         let this = cx.entity();
@@ -504,17 +519,15 @@ impl Render for PaneLayer {
             Some(_) => layout.shown(),
             None => layout.front().into_iter().collect(),
         };
+        let bare =
+            AnyView::from(self.empty_desk.clone()).cached(StyleRefinement::default().size_full());
         if on_the_desk.is_empty() {
+            self.kept.draws_the_bare_desk();
             return div()
                 .relative()
                 .size_full()
                 .child(canvas)
-                .child(
-                    page().child(
-                        AnyView::from(self.empty_desk.clone())
-                            .cached(StyleRefinement::default().size_full()),
-                    ),
-                )
+                .child(page().child(kept::bare_desk(bare)))
                 .into_any_element();
         }
         let some_left_out = on_the_desk.len() < layout.panes.len();
@@ -523,18 +536,27 @@ impl Render for PaneLayer {
             AnyView::from(self.empty_desk.clone())
                 .cached(StyleRefinement::default().absolute().size_full())
         });
-        let views = on_the_desk
-            .into_iter()
-            .enumerate()
-            .filter_map(|(rank, index)| {
-                let view = self.views.get(&layout.panes[index].instance)?;
-                Some(crate::render::deferred::clipped(
-                    view.clone().into_any_element(),
-                    rank,
-                ))
-            });
+        let places = on_the_desk.into_iter().filter_map(|index| {
+            let instance = layout.panes[index].instance;
+            Some(kept::Place {
+                instance,
+                frame: layout.frame(index),
+                view: self.views.get(&instance)?.clone(),
+            })
+        });
+        let places: Vec<_> = places.collect();
+        let desk_stood_bare = self.empty_desk.read(cx).stood_bare();
+        self.kept.draws(&places, desk_stood_bare, window, cx);
+        let views = places.iter().enumerate().flat_map(|(rank, place)| {
+            let what_stood = self.kept.pane_that_stood(place.instance);
+            let drawn = std::iter::once(place.element()).chain(what_stood);
+            drawn.map(move |drawn| crate::render::deferred::clipped(drawn, rank))
+        });
         let ink =
             super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
+        let strip = strip_height(console);
+        let desk_that_stood = self.kept.desk_that_stood(bare, strip, ink.bg);
+        let desk_that_stood = desk_that_stood.map(|desk| crate::render::deferred::clipped(desk, 0));
         let over_the_panes = layout.panes.len();
         let lines = layout.lines().into_iter().enumerate();
         let lines = lines.map(|(nth, line)| {
@@ -565,6 +587,7 @@ impl Render for PaneLayer {
                     .children(lines)
                     .children(round_the_keys),
             )
+            .child(page().children(desk_that_stood))
             .into_any_element()
     }
 }
@@ -640,12 +663,29 @@ pub(in crate::shell) struct PaneView {
     key: WindowKey,
     kind: WindowKind,
     drawn: Observed<Derived<PaneDrawn>>,
+    drawn_as_it_stood: PaneDrawn,
     strip: Entity<Strip>,
     own: FocusHandle,
     body: Body,
 }
 
 impl PaneView {
+    fn has_come(&self, cx: &App) -> bool {
+        match &self.body {
+            Body::Seat(seat) => seat.entity().read(cx).has_come(),
+            Body::Missing => false,
+            _ => true,
+        }
+    }
+
+    fn went_to_another_window(&self, cx: &App) -> bool {
+        let is_open = match &self.body {
+            Body::Seat(seat) => seat.entity().read(cx).is_open(),
+            _ => false,
+        };
+        is_open && !self.drawn.read(cx).get().here
+    }
+
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.body {
             Body::Seat(seat) => seat_element(seat.entity(), cx),
@@ -680,12 +720,7 @@ impl PaneView {
         ink: &super::super::ink::Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let PaneDrawn {
-            index,
-            frame,
-            on_desk,
-            ..
-        } = *drawn;
+        let PaneDrawn { index, on_desk, .. } = *drawn;
         let window = window_name(&drawn.label, drawn.content, Tongue::of(cx));
         let body = div()
             .id("pane")
@@ -696,25 +731,48 @@ impl PaneView {
             .overflow_hidden()
             .control_known_as(format!("pane/{index}").into(), Role::Group, window)
             .children(contents);
-        match (on_desk, frame) {
-            (false, _) => body.size_full().into_any_element(),
-            (true, None) => (body.occlude().absolute().top_0().left_0())
-                .size_full()
-                .into_any_element(),
-            (true, Some(at)) => (body.occlude().absolute().left(px(at.x)).top(px(at.y)))
+        Self::at_its_frame(body.when(on_desk, |body| body.occlude()), drawn).into_any_element()
+    }
+
+    fn at_its_frame(pane: Stateful<Div>, drawn: &PaneDrawn) -> Stateful<Div> {
+        match (drawn.on_desk, drawn.frame) {
+            (false, _) => pane.size_full(),
+            (true, None) => pane.absolute().top_0().left_0().size_full(),
+            (true, Some(at)) => (pane.absolute().left(px(at.x)).top(px(at.y)))
                 .w(px(at.w))
-                .h(px(at.h))
-                .into_any_element(),
+                .h(px(at.h)),
         }
+    }
+
+    fn body_as_it_stood(&self, cx: &mut Context<Self>) -> AnyElement {
+        let stood = &self.drawn_as_it_stood;
+        if !stood.here {
+            return div().into_any_element();
+        }
+        let ink = super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), stood.dark);
+        let strip = div().h(px(strip_height(stood.on_desk))).flex_shrink_0();
+        let view = (div().id("view").relative().flex_1().min_h_0().w_full())
+            .bg(ink.bg)
+            .child(self.body(cx))
+            .child(kept::meets_the_press());
+        let pane = crate::a11y::leaving(div().id("pane"))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(strip)
+            .child(view);
+        Self::at_its_frame(pane, stood).into_any_element()
     }
 }
 
 impl Render for PaneView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let drawn = self.drawn.read(cx).get().clone();
-        if !drawn.here {
-            return div().into_any_element();
+        let has_its_place = drawn.here && !drawn.covered;
+        if !has_its_place {
+            return self.body_as_it_stood(cx);
         }
+        self.drawn_as_it_stood = drawn.clone();
         let index = drawn.index;
         if crate::perf::on() {
             crate::perf::count(
