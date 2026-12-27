@@ -239,10 +239,10 @@ mach2 = "0.6"
 gpui_platform_macos = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 
 # Everywhere else the notifier is the freedesktop notifications service, one
-# `Notify` call on the session bus. zbus is already in this binary's graph
-# under the accessibility stack; this only names it.
+# `Notify` call on the session bus. No older zbus: a message can cut it off
+# the bus for good (`deny.toml`).
 [target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
-zbus = "5"
+zbus = "6.9"
 
 # Keep on Top on X11 (`shell/windows.rs`): one EWMH request on gpui's own
 # XCB connection. Already in the graph under gpui_platform_linux, with this feature.
@@ -255,9 +255,9 @@ gpui_platform_linux = "=0.3.0"
 # feature `call`: Cisco serves its OpenH264 binary bzip2-packed (pure
 # Rust, libbz2-rs-sys)
 bzip2 = { version = "0.6", optional = true }
-ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
+ksni = { version = "0.4", default-features = false, features = ["zruntime"] }
 # the launcher's shortcut on Wayland, through the GlobalShortcuts portal
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 global-hotkey = "0.9.0"

@@ -6,7 +6,7 @@ use super::{Item, Pick, Row, Snapshot};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use ksni::TrayMethods as _;
-use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, Submenu};
 
 const ICON_SIDE: i32 = 128;
 
@@ -46,7 +46,7 @@ fn entries(items: &[Item]) -> Vec<MenuItem<Menu>> {
                 ..Default::default()
             }
             .into(),
-            Item::Menu(row, items) => SubMenu {
+            Item::Menu(row, items) => Submenu {
                 label: words(row),
                 submenu: entries(items),
                 ..Default::default()
@@ -54,7 +54,7 @@ fn entries(items: &[Item]) -> Vec<MenuItem<Menu>> {
             .into(),
             Item::Row(row) => {
                 let id = row.pick.as_ref().map(|pick| pick.id());
-                let activate = Box::new(move |menu: &mut Menu| {
+                let activate = Box::new(move |menu: &mut Menu, _token: Option<String>| {
                     if let Some(id) = &id {
                         let _ = menu.send.unbounded_send(id.clone());
                     }

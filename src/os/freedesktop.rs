@@ -1,12 +1,17 @@
 //! Banners on every desktop off macOS: the freedesktop notifications
 //! service (`org.freedesktop.Notifications` on the session D-Bus), which
-//! each desktop answers through its own daemon. Pure Rust, and no new
-//! dependency — zbus is already in this binary's graph.
+//! each desktop answers through its own daemon. Pure Rust, over zbus.
+//!
+//! A thread waits for each answer of the bus itself, in a `zbus::block_on`,
+//! which panics inside another one. So each wraps one wait and nothing else:
+//! [`call`], and [`listen`]'s for the next message, never what is done with it.
 
 use super::{ANSWER, DECLINE, DEFAULT};
 use ducktape_host::locale::Tongue;
 use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
+use futures::StreamExt as _;
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -47,73 +52,60 @@ fn sounding(kind: NoticeKind, daemon_sounds: bool) -> Sounding {
 
 trait Bus {
     fn flag(&self, at: &Address, method: &str) -> Option<bool>;
-    fn property(&self, at: &Address, name: &str) -> Option<zbus::zvariant::OwnedValue>;
+    fn property(&self, at: &Address, name: &str) -> Option<zbus::OwnedVariant>;
 }
 
-impl Bus for zbus::blocking::Connection {
+/// One method of `at` called with `asked`, and the bus's answer waited for.
+fn call(
+    bus: &zbus::Connection,
+    at: &Address,
+    method: &str,
+    asked: &(impl serde::Serialize + zbus::DynamicType),
+) -> zbus::Result<zbus::Message> {
+    zbus::block_on(bus.call_method(
+        Some(at.destination),
+        at.path,
+        Some(at.interface),
+        method,
+        asked,
+    ))
+}
+
+impl Bus for zbus::Connection {
     fn flag(&self, at: &Address, method: &str) -> Option<bool> {
-        let reply = self
-            .call_method(
-                Some(at.destination),
-                at.path,
-                Some(at.interface),
-                method,
-                &(),
-            )
-            .ok()?;
+        let reply = call(self, at, method, &()).ok()?;
         reply.body().deserialize::<bool>().ok()
     }
 
-    fn property(&self, at: &Address, name: &str) -> Option<zbus::zvariant::OwnedValue> {
-        let reply = self
-            .call_method(
-                Some(at.destination),
-                at.path,
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &(at.interface, name),
-            )
-            .ok()?;
-        reply
-            .body()
-            .deserialize::<zbus::zvariant::OwnedValue>()
-            .ok()
+    fn property(&self, at: &Address, name: &str) -> Option<zbus::OwnedVariant> {
+        let properties = Address {
+            interface: "org.freedesktop.DBus.Properties",
+            ..*at
+        };
+        let reply = call(self, &properties, "Get", &(at.interface, name)).ok()?;
+        reply.body().deserialize::<zbus::OwnedVariant>().ok()
     }
 }
 
-fn capabilities(bus: &zbus::blocking::Connection) -> Vec<String> {
-    let at = &NOTIFICATIONS;
-    bus.call_method(
-        Some(at.destination),
-        at.path,
-        Some(at.interface),
-        "GetCapabilities",
-        &(),
-    )
-    .and_then(|reply| reply.body().deserialize::<Vec<String>>())
-    .unwrap_or_default()
+fn capabilities(bus: &zbus::Connection) -> Vec<String> {
+    call(bus, &NOTIFICATIONS, "GetCapabilities", &())
+        .and_then(|reply| reply.body().deserialize::<Vec<String>>())
+        .unwrap_or_default()
 }
 
-fn server(bus: &zbus::blocking::Connection) -> String {
-    let at = &NOTIFICATIONS;
-    bus.call_method(
-        Some(at.destination),
-        at.path,
-        Some(at.interface),
-        "GetServerInformation",
-        &(),
-    )
-    .and_then(|reply| {
-        reply
-            .body()
-            .deserialize::<(String, String, String, String)>()
-    })
-    .map(|(name, ..)| name)
-    .unwrap_or_default()
+fn server(bus: &zbus::Connection) -> String {
+    call(bus, &NOTIFICATIONS, "GetServerInformation", &())
+        .and_then(|reply| {
+            reply
+                .body()
+                .deserialize::<(String, String, String, String)>()
+        })
+        .map(|(name, ..)| name)
+        .unwrap_or_default()
 }
 
 fn quiet(bus: &impl Bus, server: &str, capabilities: &[String]) -> bool {
-    let flagged = |value: Option<zbus::zvariant::OwnedValue>| {
+    let flagged = |value: Option<zbus::OwnedVariant>| {
         value.and_then(|value| bool::try_from(value).ok()) == Some(true)
     };
     let inhibited = capabilities
@@ -218,9 +210,9 @@ fn kept_sound(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
 
 /// One session-bus connection per process. A host with no session bus
 /// answers every banner the same way, and says so once.
-fn session_bus() -> Option<&'static zbus::blocking::Connection> {
-    static BUS: OnceLock<Option<zbus::blocking::Connection>> = OnceLock::new();
-    BUS.get_or_init(|| match zbus::blocking::Connection::session() {
+fn session_bus() -> Option<&'static zbus::Connection> {
+    static BUS: OnceLock<Option<zbus::Connection>> = OnceLock::new();
+    BUS.get_or_init(|| match zbus::block_on(zbus::Connection::session()) {
         Ok(connection) => Some(connection),
         Err(error) => {
             tracing::info!(
@@ -276,16 +268,18 @@ fn acted(tokens: &mut HashMap<u32, String>, said: Said) -> Option<(u32, String, 
 
 /// One thread for the life of the process, hearing the daemon say a
 /// banner was clicked: what it names is opened.
-fn listen(bus: &'static zbus::blocking::Connection) {
+fn listen(bus: &zbus::Connection) {
     static LISTENING: OnceLock<()> = OnceLock::new();
     LISTENING.get_or_init(|| {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .interface("org.freedesktop.Notifications")
-            .map(|rule| rule.build());
-        let messages = rule
-            .and_then(|rule| zbus::blocking::MessageIterator::for_match_rule(rule, bus, Some(64)));
-        let messages = match messages {
+            .interface(NOTIFICATIONS.interface)
+            .build();
+        let messages = rule.and_then(|rule| {
+            let queued = NonZeroUsize::new(64);
+            zbus::block_on(zbus::MessageStream::for_match_rule(rule, bus, queued))
+        });
+        let mut messages = match messages {
             Ok(messages) => messages,
             Err(error) => {
                 tracing::info!(target: "ducktape::app", %error, "banner clicks are not heard");
@@ -296,7 +290,10 @@ fn listen(bus: &'static zbus::blocking::Connection) {
             .name("notice-clicks".into())
             .spawn(move || {
                 let mut tokens = HashMap::new();
-                for message in messages.flatten() {
+                while let Some(message) = zbus::block_on(messages.next()) {
+                    let Ok(message) = message else {
+                        continue;
+                    };
                     let header = message.header();
                     let told = message.body().deserialize::<(u32, String)>();
                     let said = match (header.member().map(|member| member.as_str()), told) {
@@ -416,14 +413,7 @@ fn close(banner: u32) {
     let Some(bus) = session_bus() else {
         return;
     };
-    let closed = bus.call_method(
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        Some("org.freedesktop.Notifications"),
-        "CloseNotification",
-        &(banner,),
-    );
-    if let Err(error) = closed {
+    if let Err(error) = call(bus, &NOTIFICATIONS, "CloseNotification", &(banner,)) {
         tracing::debug!(target: "ducktape::app", %error, "a standing banner was not closed");
     }
 }
@@ -438,14 +428,7 @@ pub(super) fn withdraw_host() {
     let Some(bus) = session_bus() else {
         return;
     };
-    let closed = bus.call_method(
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        Some("org.freedesktop.Notifications"),
-        "CloseNotification",
-        &(banner,),
-    );
-    if let Err(error) = closed {
+    if let Err(error) = call(bus, &NOTIFICATIONS, "CloseNotification", &(banner,)) {
         tracing::debug!(target: "ducktape::app", %error, "the host's banner was not closed");
     }
 }
@@ -500,21 +483,18 @@ fn request(
     t: Tongue,
 ) -> (
     Vec<String>,
-    HashMap<&'static str, zbus::zvariant::Value<'static>>,
+    HashMap<&'static str, zbus::Variant<'static>>,
     i32,
 ) {
-    let mut hints = HashMap::from([("desktop-entry", zbus::zvariant::Value::from(DESKTOP_ENTRY))]);
+    let mut hints = HashMap::from([("desktop-entry", zbus::Variant::from(DESKTOP_ENTRY))]);
     let call = notice.kind == NoticeKind::Call;
     if call {
         // critical: the daemon keeps it up, over a do-not-disturb
-        hints.insert("urgency", zbus::zvariant::Value::U8(2));
-        hints.insert("category", zbus::zvariant::Value::from("call.incoming"));
-        hints.insert(
-            "sound-name",
-            zbus::zvariant::Value::from("phone-incoming-call"),
-        );
+        hints.insert("urgency", zbus::Variant::U8(2));
+        hints.insert("category", zbus::Variant::from("call.incoming"));
+        hints.insert("sound-name", zbus::Variant::from("phone-incoming-call"));
     } else if let Some(sound) = sound {
-        hints.insert("sound-file", zbus::zvariant::Value::from(sound));
+        hints.insert("sound-file", zbus::Variant::from(sound));
     }
     let actions = match (clickable, call) {
         (true, true) => vec![
@@ -537,7 +517,7 @@ fn request(
 /// One `Notify` request: `(app_name, replaces_id, app_icon, summary,
 /// body, actions, hints, expire_timeout)` → the banner's id.
 fn notify(
-    bus: &zbus::blocking::Connection,
+    bus: &zbus::Connection,
     notice: &Notice,
     replaces: u32,
     clickable: bool,
@@ -548,22 +528,17 @@ fn notify(
     let sound = (sounding == Sounding::Hint).then(sound_file).flatten();
     let (actions, hints, timeout) = request(notice, clickable, sound, super::tongue());
     let body = markup_escaped(&notice.body);
-    let reply = bus.call_method(
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        Some("org.freedesktop.Notifications"),
-        "Notify",
-        &(
-            "Ducktape",
-            replaces,
-            "",
-            notice.headline(),
-            body.as_str(),
-            actions,
-            hints,
-            timeout,
-        ),
-    )?;
+    let asked = (
+        "Ducktape",
+        replaces,
+        "",
+        notice.headline(),
+        body.as_str(),
+        actions,
+        hints,
+        timeout,
+    );
+    let reply = call(bus, &NOTIFICATIONS, "Notify", &asked)?;
     let raised = reply.body().deserialize::<u32>()?;
     if sounding == Sounding::Itself && !quiet(bus, &server(bus), &capabilities) {
         #[cfg(feature = "av")]
@@ -624,11 +599,8 @@ fn a_calls_banner_answers_declines_and_stays() {
             "default", "Answer", "answer", "Answer", "decline", "Decline"
         ]
     );
-    assert_eq!(
-        hints["category"],
-        zbus::zvariant::Value::from("call.incoming")
-    );
-    assert_eq!(hints["urgency"], zbus::zvariant::Value::U8(2));
+    assert_eq!(hints["category"], zbus::Variant::from("call.incoming"));
+    assert_eq!(hints["urgency"], zbus::Variant::U8(2));
     assert_eq!(timeout, 0);
     assert!(!hints.contains_key("sound-file"), "a call quacked");
     let plain = Notice::default();
@@ -696,17 +668,14 @@ fn a_notice_quacks_and_a_call_keeps_its_ring() {
         Some(quack.clone()),
         Tongue::English,
     );
-    assert_eq!(
-        hints["sound-file"],
-        zbus::zvariant::Value::from(quack.clone())
-    );
+    assert_eq!(hints["sound-file"], zbus::Variant::from(quack.clone()));
     assert!(!hints.contains_key("sound-name"));
     let call = Notice {
         kind: NoticeKind::Call,
         ..Notice::default()
     };
     let (_, hints, _) = request(&call, false, Some(quack), Tongue::English);
-    let ring = zbus::zvariant::Value::from("phone-incoming-call");
+    let ring = zbus::Variant::from("phone-incoming-call");
     assert_eq!(hints["sound-name"], ring);
     assert!(!hints.contains_key("sound-file"));
 }
@@ -735,7 +704,7 @@ fn a_daemon_that_plays_no_sound_leaves_the_quack_to_the_app() {
 #[derive(Default)]
 struct FakeBus {
     flags: HashMap<(String, String), bool>,
-    properties: HashMap<(String, String), zbus::zvariant::Value<'static>>,
+    properties: HashMap<(String, String), zbus::Variant<'static>>,
 }
 
 #[cfg(test)]
@@ -751,12 +720,7 @@ impl FakeBus {
         self
     }
 
-    fn with_property(
-        mut self,
-        at: &Address,
-        name: &str,
-        value: zbus::zvariant::Value<'static>,
-    ) -> Self {
+    fn with_property(mut self, at: &Address, name: &str, value: zbus::Variant<'static>) -> Self {
         let key = (
             at.destination.to_owned(),
             format!("{}{}.{name}", at.path, at.interface),
@@ -776,7 +740,7 @@ impl Bus for FakeBus {
         self.flags.get(&key).copied()
     }
 
-    fn property(&self, at: &Address, name: &str) -> Option<zbus::zvariant::OwnedValue> {
+    fn property(&self, at: &Address, name: &str) -> Option<zbus::OwnedVariant> {
         let key = (
             at.destination.to_owned(),
             format!("{}{}.{name}", at.path, at.interface),
@@ -790,7 +754,7 @@ impl Bus for FakeBus {
 #[cfg(test)]
 #[test]
 fn each_known_daemon_says_when_it_is_quiet() {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
     let dunst = Address {
         interface: "org.dunstproject.cmd0",
         ..NOTIFICATIONS
@@ -806,13 +770,13 @@ fn each_known_daemon_says_when_it_is_quiet() {
         interface: "org.erikreider.swaync.cc",
     };
     let none: &[String] = &[];
-    let paused = FakeBus::default().with_property(&dunst, "paused", Value::from(true));
+    let paused = FakeBus::default().with_property(&dunst, "paused", Variant::from(true));
     assert!(quiet(&paused, "dunst", none));
-    let running = FakeBus::default().with_property(&dunst, "paused", Value::from(false));
+    let running = FakeBus::default().with_property(&dunst, "paused", Variant::from(false));
     assert!(!quiet(&running, "dunst", none));
     let modes = |modes: &[&str]| {
         let modes: Vec<String> = modes.iter().map(|mode| (*mode).to_owned()).collect();
-        FakeBus::default().with_property(&mako, "Modes", Value::from(modes))
+        FakeBus::default().with_property(&mako, "Modes", Variant::from(modes))
     };
     assert!(quiet(&modes(&["default", "do-not-disturb"]), "mako", none));
     assert!(!quiet(&modes(&["default"]), "mako", none));
@@ -822,7 +786,7 @@ fn each_known_daemon_says_when_it_is_quiet() {
     assert!(!quiet(&open, "SwayNotificationCenter", none));
     let inhibitions = ["inhibitions".to_owned()];
     let inhibited =
-        FakeBus::default().with_property(&NOTIFICATIONS, "Inhibited", Value::from(true));
+        FakeBus::default().with_property(&NOTIFICATIONS, "Inhibited", Variant::from(true));
     assert!(quiet(&inhibited, "Plasma", &inhibitions));
     assert!(
         !quiet(&inhibited, "Plasma", none),

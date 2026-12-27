@@ -279,15 +279,15 @@ async fn ask() -> Result<(Session<Screencast>, u32, OwnedFd), ashpd::Error> {
     let embedded = proxy
         .available_cursor_modes()
         .await
-        .is_ok_and(|modes| modes.contains(CursorMode::Embedded));
+        .is_ok_and(|modes| modes.contains(CursorMode::EMBEDDED));
     let cursor = if embedded {
-        CursorMode::Embedded
+        CursorMode::EMBEDDED
     } else {
-        CursorMode::Hidden
+        CursorMode::HIDDEN
     };
     let sources = SelectSourcesOptions::default()
         .set_cursor_mode(cursor)
-        .set_sources(SourceType::Monitor | SourceType::Window)
+        .set_sources(SourceType::MONITOR | SourceType::WINDOW)
         .set_multiple(false)
         .set_persist_mode(PersistMode::DoNot);
     proxy.select_sources(&session, sources).await?.response()?;

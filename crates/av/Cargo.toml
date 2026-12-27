@@ -121,7 +121,7 @@ libc = { workspace = true, optional = true }
 x11rb = { version = "0.13", optional = true }
 # under Wayland, the ScreenCast portal over D-Bus (pure Rust, already in the app's graph through
 # gpui) and the PipeWire stream it hands over, libpipewire loaded at run time
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"], optional = true }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "screencast"], optional = true }
 libloading = { version = "0.8", optional = true }
 pulseaudio = { version = "0.3", optional = true }
 # a call's picture, and a video file's: Cisco's prebuilt OpenH264 (the one build
