@@ -735,7 +735,9 @@ all of that, tells a screen reader of it where the view put it, so the rows are
 read in their order, runs it on a person's press, and keeps the field, what a
 row runs and what is typed for an action, none of which the view is told. An
 agent's list (the app gateway) is not the view's: it stands by how well each
-row fits, whatever the person picked.
+row fits, whatever the person picked. Opened as a page, by a link to its
+program, such a view has nothing to draw and its seat says so
+(`Listing::only_lays_spotlight_out`); its page on the phone offers no Open.
 
 A network's messages and pages are asked for again at each letter. What it
 answered last stands until it answers the text typed (`Source::earlier`), none

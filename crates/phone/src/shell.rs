@@ -61,6 +61,7 @@ pub mod swipe;
 
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
+use ducktape_host::backend::app_log::Launches;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal};
 use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::{Arrival, Steps};
@@ -900,6 +901,7 @@ pub struct Root {
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Both<&'static str>>,
     device_removed: bool,
+    app_log: Option<&'static Launches>,
     shares_log: bool,
     home_scroll: gpui_kit::ScrollHandle,
     settings_scroll: gpui_kit::ScrollHandle,
@@ -1104,6 +1106,7 @@ impl Root {
             view_memory_keys,
             view_memory_refused: None,
             device_removed: false,
+            app_log: crate::os::app_log(),
             shares_log: false,
             home_scroll: Default::default(),
             settings_scroll: Default::default(),
@@ -1231,7 +1234,8 @@ impl Root {
         self.open_by(Stack::push_as, program, route, arrival, cx)
     }
 
-    /// `program` pushed over the screen by `push`, and sent to `route`.
+    /// `program` pushed over the screen by `push`, and sent to `route`. The main view stands at its own
+    /// tab already, the one seat that hears what a main view is told, so the person goes there.
     fn open_by(
         &mut self,
         push: fn(&mut Stack, &'static str, Arrival) -> u64,
@@ -1240,6 +1244,19 @@ impl Root {
         arrival: Arrival,
         cx: &mut Context<Self>,
     ) -> u64 {
+        let main = self.stack.read(cx).main();
+        if let Some((_, instance)) = main.filter(|(main, _)| *main == program) {
+            self.go_to(Tab::Main, cx);
+            if let Some(route) = route {
+                ducktape_host::runtime::route_to(
+                    &self.shared.net.network,
+                    program,
+                    instance,
+                    route,
+                );
+            }
+            return instance;
+        }
         self.set_sheet(None, cx);
         let from = self.page(cx);
         self.keep_pages(0, cx);
@@ -3323,6 +3340,7 @@ impl Root {
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
                     device_removed: self.device_removed,
+                    app_log: self.app_log,
                     shares_log: self.shares_log,
                     scroll: self.settings_scroll.clone(),
                     ruler: self.text_ruler.clone(),
@@ -4331,7 +4349,6 @@ mod tests {
         for id in [
             "account/phone",
             "account/key-storage",
-            "account/share-log",
             "account/add-network",
             "appearance/system",
             "appearance/light",
@@ -4351,15 +4368,9 @@ mod tests {
             cx.debug_bounds("account/face").is_none(),
             "a face with no account to wear it"
         );
-        click("account/share-log", cx);
-        assert_eq!(
-            english(
-                shared
-                    .toast
-                    .read_with(cx, |toast, _| toast.standing().clone())
-            ),
-            "This build keeps no log to share.",
-            "a press on Share the app's log said nothing in a build with no log"
+        assert!(
+            cx.debug_bounds("account/share-log").is_none(),
+            "a build that keeps no log offers to share it"
         );
         seed_found(&shared, Some("A1F3 09C2"), false, cx);
         run_out(cx);

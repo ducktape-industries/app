@@ -197,6 +197,8 @@ pub(crate) struct ScrollGesture {
     latch: Option<Latch>,
     /// The latest movement moved its scroller up or down: there was room that way.
     moved_vertically: bool,
+    /// The latest movement moved a scroller either way.
+    moved: bool,
     current: Option<Latch>,
     /// The event being dispatched is where the finger's gesture became its scroller's.
     begins: bool,
@@ -248,8 +250,11 @@ impl ScrollGesture {
             .map(|latch| latch.target)
     }
 
-    pub(crate) fn pans(&self) -> bool {
-        self.latch.is_some_and(|latch| latch.pans)
+    /// Whether what glides is something a finger can catch. A pan's glide moves nothing gpui knows
+    /// of, and the glide of a scroller that is at its end, or that is no longer than its box, moves
+    /// nothing: a finger that lands then lands on something at rest.
+    pub(crate) fn can_be_caught(&self) -> bool {
+        self.moved && !self.latch.is_some_and(|latch| latch.pans)
     }
 
     pub(crate) fn offer(&mut self, offer: ScrollOffer) {
@@ -270,13 +275,16 @@ impl ScrollGesture {
                 self.reached |= self.meant.is_some() && self.latch.is_some();
                 self.begins = self.open && !self.glides;
             }
-            self.moved_vertically = self.latch.is_some_and(|latch| {
-                let toward = latch.take.apply(delta).y;
-                let mut offers = self.offers.iter();
-                offers.any(|offer| {
-                    offer.target == latch.target && has_room(offer, Axis::Vertical, toward)
+            let moved = |axis| {
+                self.latch.is_some_and(|latch| {
+                    let toward = latch.take.apply(delta).along(axis);
+                    let mut offers = self.offers.iter();
+                    offers
+                        .any(|offer| offer.target == latch.target && has_room(offer, axis, toward))
                 })
-            });
+            };
+            let (sideways, up_or_down) = (moved(Axis::Horizontal), moved(Axis::Vertical));
+            (self.moved, self.moved_vertically) = (sideways | up_or_down, up_or_down);
         }
         self.current = self.latch;
         let mut front_to_back = self.offers.iter().rev();

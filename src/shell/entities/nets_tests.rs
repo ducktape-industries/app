@@ -10,6 +10,7 @@ use super::{Entities, Net, Screen, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use gpui_kit::{Bounds, Entity, TestAppContext, VisualTestContext, point, px, size};
+use std::collections::BTreeMap;
 
 const A: &str = "http://127.0.0.1:1";
 const B: &str = "http://127.0.0.1:2";
@@ -517,6 +518,30 @@ fn another_networks_notice_opens_apart_by_its_button_and_the_window_in_front_sta
         net_of(&two.app, two.console, cx) == two.b,
         "B's window left B"
     );
+}
+
+#[gpui_kit::test]
+fn a_window_keeps_its_door_name_as_another_networks_console_opens_in_front(
+    cx: &mut TestAppContext,
+) {
+    let two = noticed("nets-door-names", cx);
+    let named = |cx: &TestAppContext| {
+        (two.app.windows).read_with(cx, |windows, _| {
+            let served = windows.served().into_iter();
+            served
+                .map(|(name, key, _)| (key, name))
+                .collect::<BTreeMap<_, _>>()
+        })
+    };
+    let before = named(cx);
+    assert_eq!(before[&two.console], "console");
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    assert_eq!(in_front(&two.app, cx).0, Some(on_a));
+    let after = named(cx);
+    for (key, name) in before {
+        assert_eq!(after[&key], name);
+    }
+    assert_ne!(after[&on_a], "console");
 }
 
 #[gpui_kit::test]

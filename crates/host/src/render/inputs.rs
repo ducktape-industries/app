@@ -165,8 +165,8 @@ pub(super) struct Field {
     drawn: Vec<(String, std::rc::Rc<wire::Node>)>,
     owned: std::rc::Weak<std::cell::RefCell<super::boundary::Owned>>,
     pub(super) stood: Option<typed::Stood>,
-    /// Where it stands once its scroller has gone where its last drawing says.
-    pub(super) goes_to: Option<typed::Stood>,
+    /// What a drawing of a frame that is not whole yet said.
+    pub(super) said: Option<typed::Said>,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
@@ -513,7 +513,7 @@ impl ViewTree {
             drawn: Vec::new(),
             owned: Default::default(),
             stood: None,
-            goes_to: None,
+            said: None,
             _observation: observation,
             _events: events,
             _keyboard: keyboard,

@@ -1382,6 +1382,20 @@ fn a_pane_with_no_view_says_whether_its_program_runs_without_one(cx: &mut TestAp
     assert_eq!(words(&native), unseen);
 }
 
+#[gpui_kit::test]
+fn a_pane_of_a_view_that_only_lays_spotlight_out_says_so(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "lays-spotlight-out-test";
+    let lines = [("name", "Compact"), ("capabilities", "spotlight,")];
+    crate::runtime::seat_started_for_test(&network, PROGRAM, &lines);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
+    native.run_until_parked();
+    let standin = seat.read_with(&native, |seat, _| seat.standin().cloned());
+    let words = standin.expect("the pane is blank").words;
+    let said = "Compact has no page of its own. It lays out what Spotlight finds, in Ducktape on a computer.";
+    assert_eq!(words.of(Tongue::English), said);
+}
+
 /// A load that panics fails as any failed load does: the pane names the
 /// failure and offers Retry, where it showed "Loading" for good, and the
 /// panic stops at the loader, which goes on to the next load.

@@ -3,7 +3,8 @@
 //! the description its manifest gives, Open, then each capability its
 //! manifest declares, in the contract's words for it (`Capability::allows`),
 //! and the narrowest pointer window it takes. A program without a view has no
-//! manifest: its page says so, and has no Open. A page pushed over the stack:
+//! manifest: its page says so, and has no Open, nor has that of a view that
+//! only lays Spotlight out. A page pushed over the stack:
 //! the header's back arrow (or Back) leaves it, its link icon copies the
 //! program's link, and both stand whatever the network lists.
 
@@ -29,7 +30,9 @@ pub fn page(
 ) -> Div {
     let t = Tongue::of(cx);
     let name = home::name_in(row.as_ref(), program);
-    let opens = row.as_ref().is_some_and(|row| row.ships != Ships::Nothing);
+    let ships_a_view = row.as_ref().is_some_and(|row| row.ships != Ships::Nothing);
+    let has_no_page = (listing.as_ref()).is_some_and(Listing::only_lays_spotlight_out);
+    let opens = ships_a_view && !has_no_page;
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
     let header = look::header("about/back", back, palette, t)
         .justify_between()
@@ -42,7 +45,7 @@ pub fn page(
         ));
     let description = match (&listing, &row) {
         (Some(listing), _) => Words::as_is(listing.description.clone()),
-        (None, Some(_)) if !opens => t.says(
+        (None, Some(_)) if !ships_a_view => t.says(
             "A program with no screen of its own.",
             "자기 화면이 없는 프로그램입니다.",
         ),

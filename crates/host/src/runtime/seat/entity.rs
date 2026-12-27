@@ -300,6 +300,7 @@ pub struct Seat {
     spotlight: Option<crate::runtime::SpotlightFeed>,
     spotlight_rows: Option<crate::render::spotlight::SpotlightRows>,
     laid_out: Option<u64>,
+    stands_apart: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
     /// Let go after `_wake`: a network that goes wakes the seats it held, from another thread.
@@ -347,6 +348,17 @@ fn why_no_view(network: &crate::runtime::Network, program: &str) -> Phrase {
             format!("이 네트워크는 이제 {name}을(를) 돌리지 않습니다."),
         ),
     }
+}
+
+fn why_nothing_is_drawn(name: &str) -> Phrase {
+    phrase(
+        format!(
+            "{name} has no page of its own. It lays out what Spotlight finds, in Ducktape on a computer."
+        ),
+        format!(
+            "{name}은(는) 따로 여는 화면이 없습니다. 컴퓨터의 Ducktape에서 Spotlight가 찾은 것을 보여 주는 프로그램입니다."
+        ),
+    )
 }
 
 impl Seat {
@@ -444,6 +456,7 @@ impl Seat {
             spotlight: None,
             spotlight_rows: None,
             laid_out: None,
+            stands_apart: false,
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
         }
@@ -458,7 +471,9 @@ impl Seat {
     ) -> Self {
         let network = crate::runtime::Network::new();
         network.give(program, code);
-        Self::on(network, program, super::frames::next_instance(), cx)
+        let mut seat = Self::on(network, program, super::frames::next_instance(), cx);
+        seat.stands_apart = true;
+        seat
     }
 
     /// Other `code` for a seat that stands [`apart`](Self::apart): it takes the place of what is
@@ -1948,6 +1963,12 @@ impl Seat {
             })
             .detach();
             return;
+        }
+        let nothing_to_draw = !self.stands_apart && view.listing.only_lays_spotlight_out();
+        if nothing_to_draw {
+            let words = why_nothing_is_drawn(&view.listing.name);
+            drop(locked);
+            return self.show_standin(words.into(), cx);
         }
         let Some((width, height)) = self.body else {
             return;

@@ -4,10 +4,11 @@
 //! or goes above a field with the keys, and the field stays where it is on the screen (AX-132). A list
 //! keeps its rows in place by itself.
 //!
-//! A frame may be drawn more than once before it is shown, so a drawing only says where the
-//! container goes, and it goes there after. What is above the field may be as tall as the container
-//! is scrolled (`wire::Follows`), so between two frames of the view it goes one way only: turned
-//! back by its own move it could go to and fro for ever.
+//! A frame may be drawn more than once before it is shown, and a drawing that is given up may have the
+//! field elsewhere. So a drawing only says where the field is and which line it asks for, and what the
+//! last one said is answered once the frame is whole. What is above the field may be as tall as the
+//! container is scrolled (`wire::Follows`), so between two frames of the view it goes one way only:
+//! turned back by its own move it could go to and fro for ever.
 use super::*;
 use crate::runtime::Reveal;
 
@@ -19,7 +20,16 @@ pub(super) struct Typed {
     pub(super) pixels: AnyElement,
 }
 
-/// Where a field with the keys was drawn, from the top of the scroller around it, and how far that
+/// What a drawing of a field said.
+pub(super) struct Said {
+    bounds: Bounds<Pixels>,
+    /// How far the scroller around it was scrolled.
+    scrolled: Option<Pixels>,
+    /// From where to where, down from its top, it asks to be in sight.
+    line: Option<[Pixels; 2]>,
+}
+
+/// Where a field with the keys was shown, from the top of the scroller around it, and how far that
 /// was scrolled.
 #[derive(Clone, Copy)]
 pub(super) struct Stood {
@@ -28,47 +38,104 @@ pub(super) struct Stood {
 }
 
 impl ViewTree {
+    fn scroller_around(
+        &self,
+        path: &AuthoredPath,
+        layer: usize,
+    ) -> Option<(Vec<wire::ElementIdWire>, ScrollHandle)> {
+        let (key, _) = self.nearest_above(path, layer)?;
+        Some((key.to_vec(), self.down_handle(key)?))
+    }
+
     fn field_drawn(
         &mut self,
         path: &AuthoredPath,
         layer: usize,
-        drawn: Bounds<Pixels>,
-        asks_to_be_shown: bool,
+        bounds: Bounds<Pixels>,
+        line: Option<[Pixels; 2]>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(field) = self.fields.get(path) else {
+        let scroller = self.scroller_around(path, layer);
+        let scrolled = scroller.map(|(_, handle)| handle.offset().y);
+        let Some(field) = self.fields.get_mut(path) else {
             return;
         };
-        let (stood, has_the_keys) = (field.stood, field.is_focused(window, cx));
-        let scroller = (self.nearest_above(path, layer))
-            .filter(|_| has_the_keys)
-            .and_then(|(key, _)| Some((key.to_vec(), self.down_handle(key)?)));
-        let Some((scroller, handle)) = scroller else {
-            if let Some(field) = self.fields.get_mut(path) {
-                (field.stood, field.goes_to) = (None, None);
-            }
+        let says_something = line.is_some() | field.is_focused(window, cx);
+        if !says_something {
+            (field.stood, field.said) = (None, None);
+            return;
+        }
+        let earlier = field.said.take();
+        let will_be_answered = earlier.is_some();
+        field.said = Some(Said {
+            bounds,
+            scrolled,
+            line: line.or(earlier.and_then(|it| it.line)),
+        });
+        if !will_be_answered {
+            let (tree, path) = (cx.entity().downgrade(), path.clone());
+            window.defer(cx, move |window, cx| {
+                let _ = tree.update(cx, |tree, cx| tree.field_shown(&path, layer, window, cx));
+            });
+        }
+    }
+
+    /// Answers what the last drawing of the field in this frame said: brings the line it asked for in
+    /// sight, or has its scroller go along, if nothing moved that since.
+    fn field_shown(
+        &mut self,
+        path: &AuthoredPath,
+        layer: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let said = (self.fields.get_mut(path)).and_then(|field| field.said.take());
+        let Some(Said {
+            bounds,
+            scrolled,
+            line,
+        }) = said
+        else {
+            return;
+        };
+        if let Some([top, bottom]) = line {
+            let wanted = Reveal::Field {
+                top: f32::from(bounds.top()),
+                bottom: f32::from(bounds.bottom()),
+                line_top: f32::from(bounds.top() + top),
+                line_bottom: f32::from(bounds.top() + bottom),
+            };
+            self.reveal_around(path, layer, wanted, cx);
+        }
+        let scroller = self.scroller_around(path, layer);
+        let Some(field) = self.fields.get_mut(path) else {
+            return;
+        };
+        let around = (scroller.zip(scrolled)).filter(|_| field.is_focused(window, cx));
+        let Some(((scroller, handle), scrolled)) = around else {
+            field.stood = None;
             return;
         };
         let stands = Stood {
-            top: drawn.top() - handle.bounds().top(),
-            scrolled: handle.offset().y,
+            top: bounds.top() - handle.bounds().top(),
+            scrolled,
         };
-        let stood = stood.filter(|it| !asks_to_be_shown && it.scrolled == stands.scrolled);
+        let stood = (field.stood).filter(|it| line.is_none() && it.scrolled == scrolled);
         let stays = stood.is_some_and(|it| (stands.top - it.top).abs() < px(1.));
-        let goes_to = (stood.filter(|_| !stays))
-            .and_then(|it| self.goes_along(&scroller, &handle, it, stands, drawn.size.height));
-        if let Some(field) = self.fields.get_mut(path) {
-            field.goes_to = goes_to;
-            if !stays && goes_to.is_none() {
-                field.stood = Some(stands);
-            }
+        if stays {
+            return;
         }
-        if goes_to.is_some() {
-            let (tree, path) = (cx.entity().downgrade(), path.clone());
-            cx.defer(move |cx| {
-                let _ = tree.update(cx, |tree, cx| tree.went_along(&path, &scroller, cx));
-            });
+        let offset = handle.offset();
+        let goes_to = (stood.filter(|_| offset.y == scrolled))
+            .and_then(|it| self.goes_along(&scroller, &handle, it, stands, bounds.size.height));
+        if let Some(field) = self.fields.get_mut(path) {
+            field.stood = Some(goes_to.unwrap_or(stands));
+        }
+        if let Some(to) = goes_to {
+            self.went_down = Some(to.scrolled < offset.y);
+            handle.set_offset(point(offset.x, to.scrolled));
+            self.touch(&scroller, cx);
         }
     }
 
@@ -93,48 +160,6 @@ impl ViewTree {
             top: stands.top + scrolled - stands.scrolled,
             scrolled,
         })
-    }
-
-    /// Moves the scroller to where the last drawing of the field said, if nothing moved it since.
-    fn went_along(
-        &mut self,
-        path: &AuthoredPath,
-        scroller: &[wire::ElementIdWire],
-        cx: &mut Context<Self>,
-    ) {
-        let Some(handle) = self.down_handle(scroller) else {
-            return;
-        };
-        let Some(field) = self.fields.get_mut(path) else {
-            return;
-        };
-        let offset = handle.offset();
-        let Some(to) = (field.goes_to.take())
-            .filter(|_| field.stood.is_some_and(|it| it.scrolled == offset.y))
-        else {
-            return;
-        };
-        field.stood = Some(to);
-        self.went_down = Some(to.scrolled < offset.y);
-        handle.set_offset(point(offset.x, to.scrolled));
-        self.touch(scroller, cx);
-    }
-}
-
-impl Typed {
-    fn reveals(&self, field: Bounds<Pixels>, row: Bounds<Pixels>, cx: &mut App) {
-        let request = Reveal::Field {
-            top: f32::from(field.top()),
-            bottom: f32::from(field.bottom()),
-            line_top: f32::from(row.top()),
-            line_bottom: f32::from(row.bottom()),
-        };
-        let (tree, path, layer) = (self.tree.clone(), self.path.clone(), self.layer);
-        cx.defer(move |cx| {
-            let _ = tree.update(cx, |tree, cx| {
-                tree.reveal_around(&path, layer, request, cx);
-            });
-        });
     }
 }
 
@@ -176,15 +201,12 @@ impl Element for Typed {
         let asked_before = window.take_autoscroll();
         self.pixels.prepaint(window, cx);
         let row = window.take_autoscroll();
-        let asks = row.is_some();
         if let Some(asked) = asked_before {
             window.request_autoscroll(asked);
         }
-        if let Some(row) = row {
-            self.reveals(bounds, row, cx);
-        }
+        let line = row.map(|row| [row.top() - bounds.top(), row.bottom() - bounds.top()]);
         let _ = self.tree.update(cx, |tree, cx| {
-            tree.field_drawn(&self.path, self.layer, bounds, asks, window, cx);
+            tree.field_drawn(&self.path, self.layer, bounds, line, window, cx);
         });
     }
 

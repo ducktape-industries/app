@@ -90,7 +90,9 @@ Published sources and the Apache-2.0 license retained.
   same way with `on_pan` and its `PanWay`, so a pull is never split with the list around it or a
   block that scrolls inside it, and it hears only its own, `Started` first: the window's gesture can
   have started before without moving, when a finger catches a glide. A finger that lands while a
-  pan's own glide goes on catches nothing (`ScrollOffer::pans`), so it can tap.
+  pan's own glide goes on catches nothing (`ScrollOffer::pans`), so it can tap, and so does one that
+  lands after a flick its scroller had no room for, or has none left for: what lies under it is at rest
+  (`ScrollGesture::can_be_caught`).
   A sheet contends so too, by `PanWay::Down` and, while it can still grow, `PanWay::UpOrDown`: a finger
   alone pulls it (a wheel or a trackpad scrolls what is in it), and what scrolls inside it hands a pull
   down over once it stands at its start. One that can grow takes a pull up before a scroller inside that
@@ -127,6 +129,7 @@ Published sources and the Apache-2.0 license retained.
   `a_swipe_past_the_end_of_the_block_inside_pulls_no_row`,
   `a_pull_by_the_finger_that_caught_a_glide_starts_as_any_other`,
   `a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap`,
+  `a_finger_that_lands_after_a_swipe_a_list_had_no_room_for_can_tap`,
   `a_node_that_names_no_way_hears_every_scroll_over_it`, `crates/host/src/render/tests/detents.rs`:
   `each_row_that_passes_the_top_edge_under_a_finger_clicks_once_either_way`,
   `a_list_the_program_scrolls_clicks_nothing`,
@@ -567,6 +570,14 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window.rs`, `src/platform.rs`.
   Tests: `crates/host/src/render/tests/picture_presentation.rs`:
   `a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window`.
+- **What was pressed says no more of itself.** The published crate lets a tooltip that waits for its delay
+  come though its element was pressed meanwhile, so it stands over the menu that press opened, and one more
+  move of the hand after a press has it wait again. Here a press ends the wait, and the element shows none
+  until the pointer has left it (`ActiveTooltip::Pressed`; links in a text too, by the same handlers). A
+  tooltip that is itself under the pointer stays, as published.
+  Files: `src/elements/div.rs`.
+  Tests: `crates/host/src/render/tests/gpui_reuse.rs`:
+  `a_pressed_element_shows_no_tooltip_until_the_pointer_has_left_it`.
 - **Paint through a transformation.** `Window::with_element_transform` (paint phase) draws what its
   closure paints through a `TransformationMatrix`, composed with any already in effect; the host
   scales and turns a box with it. Around its children's prepaint, where nothing is painted, the same

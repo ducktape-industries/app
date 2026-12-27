@@ -7673,9 +7673,8 @@ impl Window {
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
         }
-        if event.phase == crate::TouchPhase::Started && self.scroll_gesture.pans() {
-            // A pan's glide moves nothing gpui knows of, so this finger lands on something at
-            // rest, and may tap it.
+        if event.phase == crate::TouchPhase::Started && !self.scroll_gesture.can_be_caught() {
+            // This finger lands on something at rest, and may tap it.
             if let Some(stopped) = self.touch_gestures.stop_momentum() {
                 self.dispatch_recognized_touch_gesture(stopped, cx);
             }

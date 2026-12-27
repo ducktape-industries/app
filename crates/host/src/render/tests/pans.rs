@@ -201,38 +201,61 @@ fn a_pull_by_the_finger_that_caught_a_glide_starts_as_any_other(cx: &mut gpui_ki
     );
 }
 
-#[gpui_kit::test]
-fn a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap(cx: &mut gpui_kit::TestAppContext) {
-    crate::contract::testing::touch_first_for_test(true);
-    let mut row = seated(Some(wire::Pans::Left), cx);
-    let flick_then_tap = [
-        (1, Started, 180.),
-        (1, Moved, 160.),
-        (1, Moved, 140.),
-        (1, Moved, 120.),
-        (1, Ended, 120.),
-        (2, Started, 150.),
-        (2, Ended, 150.),
-    ];
-    for (finger, phase, x) in flick_then_tap {
+/// A finger flicks through `flick` and is gone; another taps at `tap` some frames later.
+fn flicked_then_tapped(row: &mut Seated, flick: [(f32, f32); 4], tap: (f32, f32)) {
+    let [down, way @ .., up] = flick;
+    let flicks = (way.map(|at| (1, Moved, at)).into_iter()).chain([
+        (1, Moved, up),
+        (1, Ended, up),
+        (2, Started, tap),
+        (2, Ended, tap),
+    ]);
+    for (finger, phase, (x, y)) in std::iter::once((1, Started, down)).chain(flicks) {
         let a_frame = std::time::Duration::from_millis(8);
         row.native.executor().advance_clock(a_frame);
         let touch = gpui_kit::TouchEvent {
             id: gpui_kit::TouchId(finger),
             phase,
-            position: point(px(x), px(20.)),
+            position: point(px(x), px(y)),
             predicted_position: None,
             force: None,
             ..Default::default()
         };
         row.native.update(|window, cx| {
+            window.simulate_next_frame(cx);
             let _ = window.dispatch_event(touch.to_platform_input(), cx);
         });
     }
     row.native.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut row = seated(Some(wire::Pans::Left), cx);
+    let flick = [180., 160., 140., 120.].map(|x| (x, 20.));
+    flicked_then_tapped(&mut row, flick, (150., 20.));
     let by: f32 = row.heard.take().iter().map(|(_, x, _)| x).sum();
     assert!(by < -50., "the row heard its pull: {by}");
     assert_eq!(row.presses.get(), 1);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+/// The list stands at its start, so a finger that swipes down moves nothing: the next one's press
+/// was taken for the catch of a glide nobody saw.
+#[gpui_kit::test]
+fn a_finger_that_lands_after_a_swipe_a_list_had_no_room_for_can_tap(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut row = seated(None, cx);
+    let down = [10., 30., 50., 70.].map(|y| (180., y));
+    flicked_then_tapped(&mut row, down, (150., 20.));
+    assert_eq!(row.presses.get(), 1, "the press after the swipe was eaten");
+
+    let up = [60., 55., 50., 45.].map(|y| (180., y));
+    flicked_then_tapped(&mut row, up, (150., 4.));
+    assert_eq!(row.presses.get(), 1, "a list on its way took a press");
     crate::contract::testing::touch_first_for_test(false);
 }
 

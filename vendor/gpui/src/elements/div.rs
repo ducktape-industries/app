@@ -4265,6 +4265,8 @@ fn draw_again_as_hover_moves(hitbox: HitboxId, laid_out: Option<bool>, window: &
 pub(crate) enum ActiveTooltip {
     /// Currently delaying before showing the tooltip.
     WaitingForShow { _task: Task<()> },
+    /// The element was pressed: it shows no tooltip until the pointer has left it.
+    Pressed,
     /// Tooltip is visible, element was hovered or for hoverable tooltips, the tooltip was hovered.
     Visible {
         tooltip: AnyTooltip,
@@ -4285,7 +4287,7 @@ pub(crate) fn clear_active_tooltip(
 ) {
     match active_tooltip.borrow_mut().take() {
         None => {}
-        Some(ActiveTooltip::WaitingForShow { .. }) => {}
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => {}
         Some(ActiveTooltip::Visible { .. }) => cx.notify(current_view),
         Some(ActiveTooltip::WaitingForHide { .. }) => cx.notify(current_view),
     }
@@ -4298,7 +4300,7 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
 ) {
     let should_clear = match active_tooltip.borrow().as_ref() {
         None => false,
-        Some(ActiveTooltip::WaitingForShow { .. }) => false,
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => false,
         Some(ActiveTooltip::Visible { is_hoverable, .. }) => !is_hoverable,
         Some(ActiveTooltip::WaitingForHide { .. }) => false,
     };
@@ -4314,7 +4316,7 @@ pub(crate) fn set_tooltip_on_window(
 ) -> Option<TooltipId> {
     let tooltip = match active_tooltip.borrow().as_ref() {
         None => return None,
-        Some(ActiveTooltip::WaitingForShow { .. }) => return None,
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => return None,
         Some(ActiveTooltip::Visible { tooltip, .. }) => tooltip.clone(),
         Some(ActiveTooltip::WaitingForHide { tooltip, .. }) => tooltip.clone(),
     };
@@ -4339,8 +4341,9 @@ pub(crate) fn register_tooltip_mouse_handlers(
         let build_tooltip = build_tooltip.clone();
         let check_is_hovered = check_is_hovered.clone();
         let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
-        move |_: &MouseMoveEvent, phase, window, cx| {
+        move |event: &MouseMoveEvent, phase, window, cx| {
             handle_tooltip_mouse_move(
+                event,
                 &active_tooltip,
                 &build_tooltip,
                 &check_is_hovered,
@@ -4357,9 +4360,18 @@ pub(crate) fn register_tooltip_mouse_handlers(
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
-        move |_: &MouseDownEvent, _phase, window: &mut Window, cx| {
-            if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
-                clear_active_tooltip_if_not_hoverable(&active_tooltip, current_view, cx);
+        let check_is_hovered = check_is_hovered.clone();
+        move |_: &MouseDownEvent, phase, window: &mut Window, cx| {
+            if tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+                return;
+            }
+            clear_active_tooltip_if_not_hoverable(&active_tooltip, current_view, cx);
+            let shows_none = matches!(
+                active_tooltip.borrow().as_ref(),
+                None | Some(ActiveTooltip::WaitingForShow { .. })
+            );
+            if phase.capture() && shows_none && check_is_hovered(window) {
+                active_tooltip.borrow_mut().replace(ActiveTooltip::Pressed);
             }
         }
     });
@@ -4433,6 +4445,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
 /// does not know if the hitbox is occluded. In the case where a tooltip gets displayed and then
 /// gets occluded after display, it will stick around until the mouse exits the hover bounds.
 fn handle_tooltip_mouse_move(
+    event: &MouseMoveEvent,
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
     build_tooltip: &Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered: &Rc<dyn Fn(&Window) -> bool>,
@@ -4468,6 +4481,14 @@ fn handle_tooltip_mouse_move(
                 Action::None
             } else {
                 Action::CancelShow
+            }
+        }
+        Some(ActiveTooltip::Pressed) => {
+            let has_left = event.pressed_button.is_none() && !check_is_hovered(window);
+            if has_left {
+                Action::CancelShow
+            } else {
+                Action::None
             }
         }
         Some(ActiveTooltip::Visible { is_hoverable, .. }) => {
@@ -4625,7 +4646,7 @@ fn handle_tooltip_check_visible_and_update(
                 Action::None
             }
         }
-        None | Some(ActiveTooltip::WaitingForShow { .. }) => Action::None,
+        None | Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => Action::None,
     };
 
     match action {

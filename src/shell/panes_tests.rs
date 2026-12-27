@@ -1806,6 +1806,32 @@ fn a_name_carried_from_the_bar_opens_where_it_is_let_go(cx: &mut TestAppContext)
     assert_eq!(place(&mut native), None);
 }
 
+/// Let go at once after a quick move, the place shown is still on its way: it does not stay over the
+/// other half once the half is taken.
+#[gpui_kit::test]
+fn a_place_on_its_way_is_shown_no_more_once_what_was_carried_has_landed(cx: &mut TestAppContext) {
+    const CARRIED: &str = "tests/carried-quickly";
+    let (app, _, view, mut native) = console_listing(&["tests/stood-there", CARRIED], cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
+    pane(&view, PaneMessage::Select("tests/stood-there"), &mut native);
+    settle(&mut native);
+    let slug = crate::runtime::slug(CARRIED);
+    let [x0, y0, x1, y1] = bounds(&mut native, &format!("rail/{slug}"));
+    let tab = ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
+    let top = (
+        layers::tests::WINDOW.0 / 2.,
+        pane_box(&mut native, 0)[1] as f32 + 20.,
+    );
+    carried(&mut native, tab, top);
+    assert!(place(&mut native).is_some());
+    let right = (layers::tests::WINDOW.0 - 20., 400.);
+    moved(&mut native, right);
+    let_go(&mut native, right);
+    assert_eq!(programs(&mut native, &view), ["tests/stood-there", CARRIED]);
+    let shown = native.debug_bounds("carried/place");
+    assert_eq!(shown, None, "a place is shown over the desk still");
+}
+
 /// What a program's view says its row stands for, and where a link in its words leads: each is carried
 /// out of the view it is in and opens on the side of the window it is let go on, with nothing in the
 /// app knowing the view.

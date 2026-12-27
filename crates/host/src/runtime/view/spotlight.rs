@@ -68,10 +68,17 @@ pub(in crate::runtime) fn asks_beside(listing: &Listing) -> Option<Vec<Capabilit
     (listing.capabilities.contains(&Capability::Spotlight)).then(|| beside.copied().collect())
 }
 
+impl Listing {
+    /// Whether the view lays Spotlight out and does nothing beside that: a page of its own has nothing on it.
+    pub fn only_lays_spotlight_out(&self) -> bool {
+        asks_beside(self).is_some_and(|more| more.is_empty())
+    }
+}
+
 /// Whether the view `code` lays Spotlight out and asks for nothing beside that. What a network's
 /// list says of a program may be of the code before this one.
 pub fn may_lay_out(code: &[u8]) -> bool {
-    asks_beside(&crate::runtime::manifest_of(code)).is_some_and(|more| more.is_empty())
+    crate::runtime::manifest_of(code).only_lays_spotlight_out()
 }
 
 /// What `frame` brings that a view laying out Spotlight may not place, `None` where all of it may

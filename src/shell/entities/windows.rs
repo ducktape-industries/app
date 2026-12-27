@@ -97,6 +97,8 @@ pub(crate) struct Windows {
     heard: BTreeMap<EntityId, Vec<Subscription>>,
     center: CenterHandle,
     handles: BTreeMap<WindowKey, AnyWindowHandle>,
+    /// The window the AX door calls "console" (`served`).
+    known_as_the_console: Option<WindowKey>,
     /// The windows asked for that the platform has not made yet, each with
     /// its making once begun.
     opening: BTreeMap<WindowKey, Option<Making>>,
@@ -348,6 +350,7 @@ impl Windows {
             heard: BTreeMap::new(),
             center,
             handles: BTreeMap::new(),
+            known_as_the_console: None,
             by_window: BTreeMap::new(),
             followed: BTreeMap::new(),
             covered: Vec::new(),
@@ -1150,15 +1153,14 @@ impl Windows {
     }
 
     /// The windows as the AX door names them, each name kept for the
-    /// window's life: the console "console", any other "console<key>"; in a
-    /// run, "console2", "console3", … as they open, a closed one's name
-    /// never reused.
+    /// window's life: "console" the console that opened while no window had
+    /// that name, any other "console<key>", never reused.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn served(&self) -> Vec<crate::ax::Served> {
         self.handles
             .iter()
             .map(|(key, handle)| {
-                let name = match self.console() == Some(*key) {
+                let name = match self.known_as_the_console == Some(*key) {
                     true => "console".to_owned(),
                     false => format!("console{}", key.0),
                 };
@@ -1618,6 +1620,11 @@ impl Windows {
         }
         crate::perf::mark("window");
         self.handles.insert(key, handle);
+        let the_name_is_free =
+            (self.known_as_the_console).is_none_or(|named| self.leaving.contains(&named));
+        if the_name_is_free & (self.console() == Some(key)) {
+            self.known_as_the_console = Some(key);
+        }
         let swapped = self
             .pending_swap
             .remove(&key)
@@ -2558,6 +2565,7 @@ impl Windows {
         self.opening.remove(&key);
         self.leaving.remove(&key);
         self.handles.remove(&key);
+        self.known_as_the_console.take_if(|named| *named == key);
         let the_last_of_settings = self.settings_windows() == [key];
         self.by_window.remove(&key);
         self.search_bodies(cx);

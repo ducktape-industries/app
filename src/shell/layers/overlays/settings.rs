@@ -887,9 +887,16 @@ impl OverlayLayer {
                 let program = row.program;
                 let at = crate::runtime::slug(program);
                 let name = super::super::tab_label(&row);
-                let hint = match week {
-                    0 => t.says("None yet", "아직 없음"),
-                    week => t.says(format!("{week} this week"), format!("이번 주 {week}개")),
+                let (heard, heard_ko) = match week {
+                    0 => ("None yet".to_owned(), "아직 없음".to_owned()),
+                    week => (format!("{week} this week"), format!("이번 주 {week}개")),
+                };
+                let hint = match chosen {
+                    Some(_) => t.says(heard, heard_ko),
+                    None => t.says(
+                        format!("{heard} · only calls pop up until you choose"),
+                        format!("{heard_ko} · 고르기 전에는 전화만 팝업으로 뜸"),
+                    ),
                 };
                 let control = self.segmented(
                     &format!("notify/view/{at}"),
@@ -1989,6 +1996,43 @@ mod tests {
         native.update(|window, _| window.activate_window());
         native.run_until_parked();
         (key, native)
+    }
+
+    #[gpui_kit::test]
+    fn a_program_nobody_decided_on_says_only_its_calls_pop_up(cx: &mut TestAppContext) {
+        use crate::runtime::{Roster, notify::Permission, seat_compiled_for_test};
+        use crate::shell::layers::tests::{Seed, drawn, open_console};
+        const SILENT: &str = "tests/silent";
+        const UNDECIDED: &str = "tests/undecided";
+        let (app, _, _, mut main) = open_console(Seed::boot(), cx);
+        let chain = (app.notifications).read_with(&main, |it, _| it.chain().to_owned());
+        let decided = [(SILENT.to_owned(), Permission::Silent)];
+        (app.prefs).update(&mut main, |prefs, cx| {
+            let views = [(chain, decided.into())].into();
+            prefs.edit(|prefs| prefs.notify.views = views, cx);
+        });
+        for program in [SILENT, UNDECIDED] {
+            seat_compiled_for_test(&app.net.network, program, program, "");
+        }
+        let roster = Roster::listing(&[SILENT, UNDECIDED]);
+        (app.rail).update(&mut main, |rail, cx| rail.read_off(roster, cx));
+        let (_, mut own) = settings_window(&app, SettingsPage::Notifications, &mut main);
+        let shown = drawn(&mut own);
+        let reach = |words: &str| {
+            let said = shown.iter().find(|(_, said, _)| said == words);
+            let (_, _, [_, top, _, bottom]) =
+                said.unwrap_or_else(|| panic!("no {words} in {shown:?}"));
+            top..bottom
+        };
+        for (program, words) in [
+            (SILENT, "None yet"),
+            (UNDECIDED, "None yet · only calls pop up until you choose"),
+        ] {
+            let (name, words) = (reach(program), reach(words));
+            let in_one_row = (name.start < words.end) & (words.start < name.end);
+            assert!(in_one_row, "{program}: {shown:?}");
+        }
+        let (_, _walked_as_the_test_ends) = settings_window(&app, SettingsPage::About, &mut main);
     }
 
     #[gpui_kit::test]

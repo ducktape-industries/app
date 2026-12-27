@@ -9,6 +9,7 @@ use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::row::{self, Line, Row};
 use super::{Root, about, home, join, network, networks, notifications};
 use ducktape_host::a11y::{self, Control as _, Patch};
+use ducktape_host::backend::app_log::Launches;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{Haptics, Pressed as _};
@@ -38,6 +39,7 @@ pub(super) struct Shown {
     pub(super) rows: Vec<RailRow>,
     pub(super) drawn: AccountDrawn,
     pub(super) device_removed: bool,
+    pub(super) app_log: Option<&'static Launches>,
     pub(super) shares_log: bool,
     pub(super) scroll: ScrollHandle,
     pub(super) ruler: Ruler,
@@ -288,6 +290,7 @@ pub fn tab(
         rows,
         drawn,
         device_removed,
+        app_log,
         shares_log,
         scroll,
         ruler,
@@ -470,24 +473,26 @@ pub fn tab(
         .under(kept)
         .badge(ok.then(|| t.says("OK", "안전")))
         .words();
-    let share = t.says("Share the app's log", "앱 로그 공유");
-    let share_log = Row::new("account/share-log", "icons/file-text.svg", share, palette);
-    let share_log = match shares_log {
-        true => {
-            let said = t.says("Getting the log ready…", "로그를 준비하는 중…");
-            Patch::default()
-                .busy()
-                .disabled()
-                .on(share_log.under(said).button())
+    let share_log = app_log.map(|log| {
+        let share = t.says("Share the app's log", "앱 로그 공유");
+        let share_log = Row::new("account/share-log", "icons/file-text.svg", share, palette);
+        match shares_log {
+            true => {
+                let said = t.says("Getting the log ready…", "로그를 준비하는 중…");
+                Patch::default()
+                    .busy()
+                    .disabled()
+                    .on(share_log.under(said).button())
+            }
+            false => share_log
+                .under(t.says(
+                    "The app's log and a record of how much each screen used this phone. Send it with a bug.",
+                    "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
+                ))
+                .button()
+                .on_press(cx.listener(move |root, _, _, cx| root.share_log(log, cx))),
         }
-        false => share_log
-            .under(t.says(
-                "The app's log and a record of how much each screen used this phone. Send it with a bug.",
-                "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
-            ))
-            .button()
-            .on_press(cx.listener(|root, _, _, cx| root.share_log(cx))),
-    };
+    });
     let another = t.says("Add a network…", "네트워크 추가…");
     let plus = row::lead("icons/plus.svg", look::SMALL_BUTTON, palette.muted());
     let add_network = Row::led("account/add-network", plus, another, palette)
@@ -541,7 +546,7 @@ pub fn tab(
         .children(notifications::refused(palette, cx))
         .child(phone)
         .child(storage)
-        .child(share_log);
+        .children(share_log);
     let networks = div()
         .child(about::section(
             "account/section/networks",

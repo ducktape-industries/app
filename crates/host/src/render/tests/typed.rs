@@ -337,3 +337,82 @@ fn a_head_as_tall_as_the_list_is_scrolled_sends_no_field_to_and_fro(
     let field = state.read_with(&native, |state, _| state.input_bounds());
     assert!(field.top() >= px(0.) && field.bottom() <= px(300.));
 }
+
+/// Rows, and among them the one a name is typed in, which stands off the row above it.
+fn a_list_and_a_name(is_typed: bool) -> wire::Node {
+    let row = |name: String| {
+        let mut style = div().w_full().h(px(40.)).flex_none();
+        container_with_style(&name, style.style().clone(), None)
+    };
+    let mut apart = div().w_full().mt(px(8.)).flex_none().flex().flex_col();
+    let named = is_typed.then(|| {
+        let field = input("Name", false, false);
+        container_with_style("named", apart.style().clone(), [field])
+    });
+    let mut list = div().size_full().flex().flex_col();
+    list.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let rows = (0..10)
+        .map(|at| row(format!("above-{at}")))
+        .chain(named)
+        .chain((0..8).map(|at| row(format!("below-{at}"))));
+    container_with_style("list", list.style().clone(), rows)
+}
+
+/// The list with a name's row come under its end and brought into sight as it got the keys.
+fn a_name_brought_into_sight(
+    cx: &mut gpui_kit::TestAppContext,
+) -> (
+    Entity<ViewTree>,
+    gpui_kit::ScrollHandle,
+    gpui_kit::VisualTestContext,
+) {
+    let (tree, mut native) = seated(a_list_and_a_name(false), cx);
+    let list = a_list_and_a_name(true);
+    native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(list, &[], cx)));
+    drawn(&mut native);
+    focused(&tree, &mut native);
+    let handle = tree.read_with(&native, |tree, _| {
+        tree.scrolls[&[named_id("list")][..]].handle.clone()
+    });
+    assert!(handle.offset().y < px(0.), "the field came under its end");
+    (tree, handle, native)
+}
+
+#[gpui_kit::test]
+fn a_field_brought_into_sight_stays_there_as_it_is_drawn_again(cx: &mut gpui_kit::TestAppContext) {
+    let (_tree, handle, mut native) = a_name_brought_into_sight(cx);
+    let brought = handle.offset();
+    for at in 0..4 {
+        drawn(&mut native);
+        assert_eq!(handle.offset(), brought, "in drawing {at} after it");
+    }
+}
+
+/// gpui gives up a drawing that does not fit and draws again before anything is shown. The first
+/// drawing here has the field where it never is: its list goes by the last.
+#[gpui_kit::test]
+fn a_list_goes_along_with_no_drawing_that_was_given_up(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, handle, mut native) = a_name_brought_into_sight(cx);
+    let scrolled = handle.offset() - point(px(0.), px(5.));
+    handle.set_offset(scrolled);
+    let path = tree.read_with(&native, |tree, _| {
+        let mut fields = tree.fields.keys();
+        fields.next().expect("the name's field").clone()
+    });
+    let stands = handle.bounds().top() + scrolled.y + px(10. * 40. + 8.);
+    let drawing = |top: Pixels| {
+        let field = crate::render::typed::Typed {
+            tree: tree.downgrade(),
+            path: path.clone(),
+            layer: 0,
+            pixels: div().w_full().h(px(26.)).into_any_element(),
+        };
+        div().absolute().w_full().top(top).child(field)
+    };
+    native.draw(point(px(0.), px(0.)), size(px(400.), px(300.)), |_, _| {
+        let drawings = [stands + px(8.), stands].map(drawing);
+        div().size_full().children(drawings)
+    });
+    native.run_until_parked();
+    assert_eq!(handle.offset(), scrolled);
+}

@@ -3,7 +3,8 @@
 //! place rests at the side of a pane nearest the pointer and the other sides that would take it are
 //! marked, so where it can go shows before the pointer is anywhere near. Over the desk the place
 //! stands a little within what a letting go there would take, and goes from side to side with the
-//! pointer. Let go there it opens there; let go anywhere else, or with Escape, it goes back.
+//! pointer. Let go there it opens there and the place, being taken, is shown no more, wherever it was on
+//! its way to; let go anywhere else, or with Escape, it goes back.
 //!
 //! What can be carried says so itself: a node of a view by its address, a pane by its strip. Where
 //! it may land is the layout's (`Layout::offer`), and opening it is `Windows::open_link_at`'s.
@@ -200,6 +201,7 @@ impl CarriedLayer {
         let Some(landing) = moving.and_then(|moving| layout.landing(at, moving)) else {
             return;
         };
+        self.cover = None;
         match &carried.load {
             Load::Own(instance) => {
                 let panes = &layout.panes;

@@ -16,18 +16,8 @@ static SHARES: AtomicU64 = AtomicU64::new(0);
 
 impl Root {
     /// The log on its way to the OS, one at a time: the row takes no press until this one is answered.
-    pub(super) fn share_log(&mut self, cx: &mut Context<Self>) {
-        let os = ducktape_host::contract::os();
-        let (Some(log), true) = (crate::os::app_log(), os.files().is_some()) else {
-            self.refused(
-                phrase(
-                    "This build keeps no log to share.",
-                    "이 빌드에는 공유할 로그가 없습니다.",
-                ),
-                cx,
-            );
-            return;
-        };
+    /// Only a build that keeps a log offers it.
+    pub(super) fn share_log(&mut self, log: &Launches, cx: &mut Context<Self>) {
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
@@ -35,7 +25,7 @@ impl Root {
         let logs: Vec<Launches> = (crate::os::spent_log().into_iter())
             .chain([log.clone()])
             .collect();
-        let cache = os.dirs().cache.clone();
+        let cache = ducktape_host::contract::os().dirs().cache.clone();
         self.shares_log = true;
         cx.notify();
         cx.spawn(async move |root, cx| {

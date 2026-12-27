@@ -196,19 +196,31 @@ fn program_memory_is_kept_as_the_field_is_left_and_a_wrong_one_stays_refused(
     assert_eq!(leaves("", cx), (None, false));
 }
 
+/// The app on a phone keeps a log, in the folder answered here.
+fn keeps_a_log(root: &Entity<Root>, cx: &mut VisualTestContext) -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let log = Box::leak(Box::new(Launches::in_dir(folder.path())));
+    root.update(cx, |root, cx| {
+        root.app_log = Some(log);
+        cx.notify();
+    });
+    folder
+}
+
 #[gpui_kit::test]
 fn the_log_on_its_way_takes_no_second_press(cx: &mut TestAppContext) {
     const SHARE: &str = "account/share-log";
-    const NO_LOG: &str = "This build keeps no log to share.";
     let (root, shared, cx) = connected(cx);
+    let _folder = keeps_a_log(&root, cx);
     click("tab/account", cx);
     root.update(cx, |root, cx| {
         root.shares_log = true;
         cx.notify();
     });
     run_out(cx);
+    let before = said(&shared, cx);
     click(SHARE, cx);
-    assert_ne!(said(&shared, cx), NO_LOG);
+    assert_eq!(said(&shared, cx), before);
     let full = Some("the disk is full".to_owned());
     root.update(cx, |root, cx| root.log_answered(full, cx));
     run_out(cx);
@@ -216,13 +228,15 @@ fn the_log_on_its_way_takes_no_second_press(cx: &mut TestAppContext) {
         said(&shared, cx),
         "The log was not shared: the disk is full"
     );
+    let full = said(&shared, cx);
     click(SHARE, cx);
-    assert_eq!(said(&shared, cx), NO_LOG, "the row stayed busy");
+    assert_ne!(said(&shared, cx), full, "the row stayed busy");
 }
 
 #[gpui_kit::test]
 fn manage_networks_lands_on_the_networks(cx: &mut TestAppContext) {
-    let (_, _, cx) = connected(cx);
+    let (root, _, cx) = connected(cx);
+    let _folder = keeps_a_log(&root, cx);
     short(cx);
     taps("tab/account", cx);
     let top = |cx: &mut VisualTestContext| cx.debug_bounds(THERES).expect("no Networks").top();

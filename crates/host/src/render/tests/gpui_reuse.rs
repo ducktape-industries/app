@@ -1074,6 +1074,35 @@ fn a_tooltip_draws_the_view_it_is_of(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_pressed_element_shows_no_tooltip_until_the_pointer_has_left_it(cx: &mut TestAppContext) {
+    let tip = piece(cx, |_, _| boxed(5., 5.).bg(red()));
+    let button = piece(cx, move |_, _| {
+        let tip = tip.clone();
+        (boxed(10., 10.).id("menu")).tooltip(move |_, _| tip.clone().into())
+    });
+    let mut native = stacked(&[button], cx);
+    let rests_at = |x, native: &mut VisualTestContext| {
+        native.simulate_mouse_move(point(px(x), px(5.)), None, Default::default());
+        native.executor().advance_clock(Duration::from_secs(1));
+        native.run_until_parked();
+        tops_and_opacities_painted_in(red(), native).len()
+    };
+    native.simulate_mouse_move(point(px(5.), px(5.)), None, Default::default());
+    native.simulate_click(point(px(5.), px(5.)), Default::default());
+    native.executor().advance_clock(Duration::from_secs(1));
+    native.run_until_parked();
+    let shown = tops_and_opacities_painted_in(red(), &mut native);
+    assert_eq!(shown, [], "the pointer came, pressed at once and stayed");
+    assert_eq!(
+        rests_at(6., &mut native),
+        0,
+        "a hand that trembles is no other visit"
+    );
+    assert_eq!(rests_at(50., &mut native), 0);
+    assert_eq!(rests_at(5., &mut native), 1, "it came back");
+}
+
+#[gpui_kit::test]
 fn a_text_style_or_an_opacity_set_around_a_view_reaches_it_in_the_same_frame(
     cx: &mut TestAppContext,
 ) {

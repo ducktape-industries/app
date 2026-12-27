@@ -254,7 +254,7 @@ impl OpeningMark {
                 let from = way.and_then(|way| way.from).unwrap_or(over_the_window);
                 let lands = landing.at(stands);
                 let drawn = drawn(left, from, lands);
-                seen.set(Some(drawn.at));
+                seen.set((!whole.is_empty()).then_some(drawn.at));
                 let mark = canvas(
                     |_, _, _| (),
                     move |_, (), window, _| wears.paint(drawn.at, drawn_out, window),
@@ -453,6 +453,20 @@ mod tests {
         stands(&screen, MarkStands::Nowhere, cx);
         arrives(cx);
         assert!(!opens(&screen, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_mark_drawn_before_its_window_has_room_goes_from_the_middle_of_the_window(
+        cx: &mut TestAppContext,
+    ) {
+        let (screen, cx) = opened(true, cx);
+        cx.simulate_resize(Default::default());
+        stands(&screen, MarkStands::InTheMiddle, cx);
+        screen.update(cx, |screen, _| screen.stands = MarkStands::Nowhere);
+        cx.simulate_resize(size(px(390.), px(844.)));
+        cx.run_until_parked();
+        let at = seen(&screen, cx).map(|seen| seen.center());
+        assert_eq!(at, Some(point(px(195.), px(422. - ABOVE_THE_MIDDLE))));
     }
 
     #[gpui_kit::test]

@@ -50,14 +50,41 @@ fn the_page_of_a_program_listed_no_more_leaves_and_one_back_leaves_what_stands(
     assert_eq!(shown(&root, cx), (Page::Root(Tab::Home), 0));
 }
 
+#[gpui_kit::test]
+fn a_link_to_the_main_view_goes_to_its_tab_and_seats_no_second_one(cx: &mut TestAppContext) {
+    const MAIN: &str = "phone-pages-main";
+    const OVER: &str = "phone-pages-over-main";
+    let (root, stack, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    ducktape_host::runtime::seat_listed_for_test(&shared.net.network, OVER, OVER, false);
+    sidebar_with_places(&shared, MAIN, cx);
+    lists(&shared, &[MAIN, OVER], cx);
+    root.update(cx, |root, cx| root.open(OVER, cx));
+    run_out(cx);
+    assert_eq!(shown(&root, cx), (Page::Program(OVER, 0), 0));
+    let main = main_of(&stack, cx);
+    root.update(cx, |root, cx| root.open_at(MAIN, "workspace", cx));
+    let route = ducktape_host::runtime::take_route(&shared.net.network, MAIN, main.1);
+    assert_eq!(route.as_deref(), Some("workspace"));
+    run_out(cx);
+    assert_eq!(shown(&root, cx), (Page::Root(Tab::Main), 0));
+    let is_a_second = stack.read_with(cx, |stack, _| {
+        stack.open().iter().any(|opened| opened.program == MAIN)
+    });
+    assert!(!is_a_second);
+}
+
 fn heard(cx: &mut VisualTestContext) -> Vec<String> {
     told::told(cx).iter().map(told::said).collect()
 }
 
 #[gpui_kit::test]
 fn the_page_of_a_program_without_a_view_names_it_and_goes_back(cx: &mut TestAppContext) {
-    use ducktape_host::runtime::{seat_empty_for_test, seat_listed_for_test};
+    use ducktape_host::runtime::{
+        seat_empty_for_test, seat_listed_for_test, seat_spotlight_for_test,
+    };
     const VIEWLESS: &str = "phone-pages-viewless";
+    const LAYS_OUT: &str = "phone-pages-lays-spotlight-out";
     const VIEWED: &str = "phone-pages-viewed";
     let (root, _, cx) = phone(cx);
     let shared = root.read_with(cx, |root, _| root.shared.clone());
@@ -87,6 +114,16 @@ fn the_page_of_a_program_without_a_view_names_it_and_goes_back(cx: &mut TestAppC
     root.update(cx, |root, cx| root.show_about(VIEWED, cx));
     run_out(cx);
     assert!(cx.debug_bounds("about/open").is_some());
+
+    seat_spotlight_for_test(&shared.net.network, LAYS_OUT, "Compact", &[]);
+    lists(&shared, &[VIEWLESS, VIEWED, LAYS_OUT], cx);
+    root.update(cx, |root, cx| root.show_about(LAYS_OUT, cx));
+    run_out(cx);
+    assert_eq!(shown(&root, cx).0, Page::About(LAYS_OUT));
+    assert!(
+        cx.debug_bounds("about/open").is_none(),
+        "it opens a page with nothing on it"
+    );
 }
 
 #[gpui_kit::test]
