@@ -168,7 +168,7 @@ PAGE = """<!doctype html>
 <main>
 <p class="eyebrow">{mirror}</p>
 <h1>All builds</h1>
-<p class="lede">The newest build on each channel. Stable is the release, built once at each stable cut of main; development, which the app alone has, is built as changes land.</p>
+<p class="lede">The newest build on each channel. A release of the app is one commit of main, built for both of its channels; the node has the stable one alone.</p>
 {groups}
 </main>
 <footer><span>Each link is the one its signed file names.</span><a href="{site}/">{host}</a></footer>
