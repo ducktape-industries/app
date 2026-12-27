@@ -132,6 +132,14 @@ struct Held {
     answer: Mutex<Answer>,
     opens: AtomicU64,
     moves: Mutex<Vec<async_channel::Sender<()>>>,
+    refusals: Mutex<Vec<async_channel::Sender<RefusedReader>>>,
+}
+
+/// Who read a network, by its chain and the key that signed the read, and was refused by its node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedReader {
+    pub chain: String,
+    pub key: Vec<u8>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -188,6 +196,17 @@ impl KeySeats {
                 Err(async_channel::TrySendError::Closed(()))
             )
         });
+    }
+
+    /// Each reader a node refuses from now on, of whichever network.
+    pub fn refusals(&self) -> async_channel::Receiver<RefusedReader> {
+        let (sender, receiver) = async_channel::unbounded();
+        lock(&self.0.refusals).push(sender);
+        receiver
+    }
+
+    fn refused(&self, reader: &RefusedReader) {
+        lock(&self.0.refusals).retain(|hears| hears.try_send(reader.clone()).is_ok());
     }
 
     fn ticket(&self) -> u64 {
@@ -297,11 +316,21 @@ impl NetworkSeat {
         &self.seats
     }
 
-    /// A client for a node of this network, whose read passes this seat's key signs.
+    /// A client for a node of this network, whose read passes this seat's key signs, and whose refused readers
+    /// `KeySeats::refusals` tells of.
     pub fn client(&self, base: impl Into<String>) -> RpcClient {
         let seat = self.clone();
         let reader = move |_: &str| seat.query_signer();
-        super::rpc_client(base).reading_as(Arc::new(reader))
+        let (seats, chain) = (self.seats.clone(), self.chain.clone());
+        let refused = move |key: &[u8]| {
+            seats.refused(&RefusedReader {
+                chain: chain.clone(),
+                key: key.to_vec(),
+            })
+        };
+        super::rpc_client(base)
+            .reading_as(Arc::new(reader))
+            .telling_refusals(Arc::new(refused))
     }
 
     fn open(&self) -> Option<Arc<dyn noded_client::Signer>> {
@@ -667,6 +696,22 @@ mod tests {
         assert_eq!(sign(&seated).await, Err(locked_seat()));
         seats.lock_signer();
         assert!(a.seated_signer().is_err());
+    }
+
+    #[test]
+    fn whom_a_node_refuses_is_told_by_its_network_and_key() {
+        let seats = KeySeats::default();
+        let refusals = seats.refusals();
+        let client = seat(&seats, "a").client("http://127.0.0.1:1");
+        let said = |reason: &str| abi::Refusal::new(reason, "no");
+        client.refused(&[1], &said(abi::reason::PROTOCOL));
+        client.refused(&[2], &said(abi::reason::UNAUTHORIZED));
+        let told = RefusedReader {
+            chain: "a-chain".into(),
+            key: vec![2],
+        };
+        assert_eq!(refusals.try_recv(), Ok(told));
+        assert!(refusals.try_recv().is_err());
     }
 
     #[tokio::test]

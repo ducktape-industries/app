@@ -22,7 +22,7 @@ use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
 use super::NetworkSeat;
 use super::RpcClient;
 #[cfg(feature = "passkey")]
-use super::identity::{create_seated, submit_seated};
+use super::identity::{create_seated, named, submit_seated};
 
 const NO_PASSKEYS: Both<&str> = Both::new(
     "This device can't use passkeys.",
@@ -272,12 +272,19 @@ async fn asserted(challenge: [u8; 32], step: &'static str) -> Result<Assertion, 
 }
 
 #[cfg(not(feature = "passkey"))]
-pub async fn create_account(_: &RpcClient, _: &super::NetworkSeat, _: &str) -> Result<(), Phrase> {
+pub async fn create_account(
+    _: &RpcClient,
+    _: &super::NetworkSeat,
+    _: &str,
+) -> Result<Option<(u64, String)>, Phrase> {
     Err(NO_PASSKEYS.into())
 }
 
 #[cfg(not(feature = "passkey"))]
-pub async fn sign_in(_: &RpcClient, _: &super::NetworkSeat) -> Result<(), Phrase> {
+pub async fn sign_in(
+    _: &RpcClient,
+    _: &super::NetworkSeat,
+) -> Result<Option<(u64, String)>, Phrase> {
     Err(NO_PASSKEYS.into())
 }
 
@@ -286,7 +293,7 @@ pub async fn create_account(
     client: &RpcClient,
     seat: &NetworkSeat,
     name: &str,
-) -> Result<(), Phrase> {
+) -> Result<Option<(u64, String)>, Phrase> {
     passkeys()?.here().await?;
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
@@ -354,11 +361,14 @@ pub async fn create_account(
         )
     })?;
     submit(client, frame.encode()).await?;
-    Ok(())
+    Ok(Some((number, name.to_owned())))
 }
 
 #[cfg(feature = "passkey")]
-pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Phrase> {
+pub async fn sign_in(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+) -> Result<Option<(u64, String)>, Phrase> {
     passkeys()?.here().await?;
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
@@ -399,7 +409,8 @@ pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Phras
             proof,
         },
     };
-    submit_seated(client, seat, &add).await.map(drop)
+    submit_seated(client, seat, &add).await?;
+    Ok(named(client, seat, number).await)
 }
 
 #[cfg(feature = "passkey")]

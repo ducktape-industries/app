@@ -1287,6 +1287,13 @@ fn programs_that_were_not_read_say_why_until_a_read_lists_them() {
         list,
         "the read the person asked for failed, and the list does not say so"
     );
+    network.views_start_over();
+    assert_eq!(network.roster.list(), ProgramList::Coming);
+    assert_eq!(failure(&waiting), None, "said to who read before");
+    node.held.lock().unwrap().renames_failing = 1;
+    assert!(read().is_none());
+    assert_eq!(network.roster.list(), list, "who reads now is told too");
+    assert_eq!(failure(&waiting), why, "the pane that started over");
     assert!(read().is_some(), "the next read lists them");
     assert_eq!(network.roster.list(), ProgramList::Read);
     for seat in [&waiting, &opened] {

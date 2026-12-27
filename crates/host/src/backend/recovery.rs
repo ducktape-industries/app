@@ -15,7 +15,7 @@ use noded_client::identity::{
     Unlanded, account_by_number, admission, ask, recovery_keys, recovery_seals,
 };
 
-use super::identity::{landed, settled_seated};
+use super::identity::{landed, named, settled_seated};
 use super::{NetworkSeat, RecoveryWords, Retype, RpcClient};
 use crate::contract::KeyRefusal;
 use crate::secrets::{self, Owner};
@@ -311,7 +311,7 @@ pub async fn join_with_recovery_key(
     client: &RpcClient,
     seat: &NetworkSeat,
     phrase: &str,
-) -> Result<(), Phrase> {
+) -> Result<Option<(u64, String)>, Phrase> {
     let words = words_of_phrase(phrase)?;
     let network = seat.network();
     let seated = Seated::read(client, seat, &words).await?;
@@ -354,7 +354,7 @@ pub async fn join_with_recovery_key(
         let error = error.of(Tongue::English);
         tracing::info!(target: "ducktape::app", %error, "the recovery key typed opens no later messages yet");
     }
-    Ok(())
+    Ok(named(client, seat, account).await)
 }
 
 async fn add_device(

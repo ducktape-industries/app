@@ -147,7 +147,10 @@ impl Mounted {
     pub(super) fn start_over(&mut self) {
         match &mut self.slot {
             Slot::Ready(view) => view.starts_over = true,
-            Slot::Failed(_) => {}
+            Slot::Failed(_) => {
+                self.slot = Slot::Loading;
+                self.wake.send_replace(());
+            }
             _ => return,
         }
         self.retry = Some(Retry { code: None });

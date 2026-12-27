@@ -62,6 +62,14 @@ pub async fn holds(
     noded_client::identity::holds(client, network, key, last, &*signer).await
 }
 
+/// The account the seated key has just come onto, by its number and name. None where the node does not say: the key
+/// is on it all the same, and [`holds`] names it later.
+pub async fn named(client: &RpcClient, seat: &NetworkSeat, number: u64) -> Option<(u64, String)> {
+    let (network, signer) = (seat.network(), seat.query_signer());
+    let held = noded_client::identity::account_by_number(client, network, number, &*signer);
+    Some((number, held.await.ok()?.card.name))
+}
+
 pub async fn key_elsewhere(
     client: &RpcClient,
     seat: &NetworkSeat,

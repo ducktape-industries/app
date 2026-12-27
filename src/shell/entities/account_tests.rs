@@ -187,7 +187,9 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
     }
     fn passkeyed(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = account_step(cx);
-        account.update(cx, |account, cx| account.passkey_done(AB.into(), cx));
+        account.update(cx, |account, cx| {
+            account.passkey_done(AB.into(), Some((9, "ada".into())), cx)
+        });
         (account, screen)
     }
     fn misanswered(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
@@ -341,14 +343,14 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             account_step,
             |a, cx| {
                 a.passkey_create("ada".into(), cx);
-                a.passkey_done(AB.into(), cx)
+                a.passkey_done(AB.into(), Some((9, "ada".into())), cx)
             },
             "Desk",
         ),
         (
             "passkey for another key",
             account_step,
-            |a, cx| a.passkey_done(CD.into(), cx),
+            |a, cx| a.passkey_done(CD.into(), Some((9, "ada".into())), cx),
             "Account",
         ),
         (
@@ -433,7 +435,18 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             |a, cx| a.recover_with("not a phrase".into(), cx),
             "Recover",
         ),
-        ("recovered", recover, |a, cx| a.joined(Ok(()), cx), "Desk"),
+        (
+            "recovered",
+            recover,
+            |a, cx| a.joined(Ok(Some((9, "ada".into()))), cx),
+            "Desk",
+        ),
+        (
+            "recovered, and the node did not name the account",
+            recover,
+            |a, cx| a.joined(Ok(None), cx),
+            "Desk",
+        ),
         (
             "not recovered",
             recover,

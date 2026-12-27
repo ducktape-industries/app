@@ -168,14 +168,6 @@ pub enum Standing {
     Account(u64, String),
 }
 
-/// Whom a node answers: the key that signs what this device reads, empty while none is open here, and
-/// the account it is known to hold.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Reader {
-    key: String,
-    account: Option<u64>,
-}
-
 impl AccountState {
     pub fn standing(&self) -> Standing {
         let seat_open = matches!(self.key, backend::KeySeat::Open(_));
@@ -202,16 +194,9 @@ impl AccountState {
         self.presumed_signed_in && self.key == backend::KeySeat::Opening
     }
 
-    fn number(&self) -> Option<u64> {
+    pub(super) fn number(&self) -> Option<u64> {
         let (number, _) = self.account.as_ref()?.as_ref()?;
         Some(*number)
-    }
-
-    pub(super) fn reader(&self) -> Reader {
-        Reader {
-            key: self.signer_key().to_owned(),
-            account: self.number(),
-        }
     }
 
     pub fn retypes_words(&self) -> Option<backend::Retype> {
@@ -1559,7 +1544,7 @@ impl Account {
             Ok(Next::Joined(number, name)) => {
                 self.link_request = None;
                 self.end_link(cx);
-                self.joined(Ok(()), cx);
+                self.joined(Ok(Some((number, name.clone()))), cx);
                 cx.emit(AccountEvent::Done(phrase(
                     format!("This device is on account {name} (#{number}) now."),
                     format!("이 기기가 {name} 계정(#{number})에 들어왔습니다."),
@@ -1626,13 +1611,18 @@ impl Account {
         }
     }
 
-    /// Another device or the recovery key added this one: the desk.
-    pub fn joined(&mut self, joined: Result<(), Phrase>, cx: &mut Context<Self>) {
+    /// Another device or the recovery key added this one: the desk, under the account it is on now if the node said.
+    pub fn joined(
+        &mut self,
+        joined: Result<Option<(u64, String)>, Phrase>,
+        cx: &mut Context<Self>,
+    ) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
         match joined {
-            Ok(()) => {
+            Ok(account) => {
+                self.edit(|state| state.account = account.map(Some), cx);
                 if matches!(
                     self.screen(cx),
                     Screen::Account { .. } | Screen::Recover { .. }
@@ -1667,13 +1657,13 @@ impl Account {
                 Some(name) => backend::passkey::create_account(&client, &network, name).await,
                 None => backend::passkey::sign_in(&client, &network).await,
             }
-            .map(|()| pubkey)
+            .map(|account| (pubkey, account))
         };
         self.passkey = Some(spawn_on_runtime(
             cx,
             work,
             |this, joined, cx| match joined {
-                Ok(pubkey) => this.passkey_done(pubkey, cx),
+                Ok((pubkey, account)) => this.passkey_done(pubkey, account, cx),
                 Err(error) => this.passkey_failed(error, cx),
             },
         ));
@@ -1739,12 +1729,18 @@ impl Account {
     }
 
     /// The passkey made (or joined) the account: the desk.
-    pub fn passkey_done(&mut self, pubkey: String, cx: &mut Context<Self>) {
+    pub fn passkey_done(
+        &mut self,
+        pubkey: String,
+        account: Option<(u64, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let _timed = timed();
         self.end_passkey(cx);
         if pubkey != self.state.signer_key() {
             return;
         }
+        self.edit(|state| state.account = account.map(Some), cx);
         if matches!(self.screen(cx), Screen::Account { .. }) {
             self.arrived(cx);
         }

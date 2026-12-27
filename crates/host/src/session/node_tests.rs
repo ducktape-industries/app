@@ -1811,19 +1811,18 @@ fn a_moved_identity_role_moves_the_watch_the_session_follows(cx: &mut TestAppCon
     assert_eq!(watching().len(), 4, "an unmoved binding re-armed");
 }
 
-fn every_watch_refused(cx: &mut TestAppContext) -> Vec<String> {
-    let watched = WATCHED.with(|watched| std::mem::take(&mut *watched.borrow_mut()));
-    let open = (watched.iter()).filter(|(_, tell)| !tell.is_closed());
-    let refused = open.map(|(program, _)| program.clone()).collect();
-    drop(watched);
-    cx.run_until_parked();
-    refused
-}
-
-#[gpui_kit::test]
-fn what_a_node_refused_one_reader_is_asked_again_once_another_reads(cx: &mut TestAppContext) {
+fn handed(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Session>,
+    crate::backend::NetworkSeat,
+    crate::backend::RpcClient,
+) {
     WATCHED.with(|watched| watched.borrow_mut().clear());
-    let session = cx.update(session);
+    let keys = crate::backend::KeySeats::default();
+    let seat = keys.of("session-test", "session-test");
+    let client = seat.client(ORIGIN);
+    let session = cx.update(|cx| session_of(keys, cx));
     let (source, _) = source(|_| {
         Ok(NodeStatus {
             roles: abi::Roles::from_iter([
@@ -1835,52 +1834,92 @@ fn what_a_node_refused_one_reader_is_asked_again_once_another_reads(cx: &mut Tes
     });
     session.update(cx, |session, cx| {
         session.on_its_runtime();
-        session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
+        session.watching_with(client.clone(), watched);
         session.seed_connected(on_node(), source, cx);
         session.node_watched(true, cx);
         session.node_watched(false, cx);
     });
     cx.run_until_parked();
-    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
-    let network = session.read_with(cx, |session, _| session.network().clone());
-    let reads = |key: &str, number: Option<u64>, cx: &mut TestAppContext| {
-        let state = AccountState {
-            key: crate::backend::KeySeat::Open(key.into()),
-            account: Some(number.map(|number| (number, "ada".to_owned()))),
-            ..AccountState::default()
-        };
-        account.update(cx, |account, cx| account.seed(state, None, None, cx));
-        cx.run_until_parked();
+    let taken = session.update(cx, |session, cx| session.hand_runtime(&client, &seat, cx));
+    assert!(taken);
+    WATCHED.with(|watched| watched.borrow_mut().clear());
+    (session, seat, client)
+}
+
+fn times_handed_again() -> usize {
+    watching()
+        .iter()
+        .filter(|(program, _)| program == "identity")
+        .count()
+}
+
+async fn reads_by(
+    seed: u64,
+    account: Option<u64>,
+    (session, seat): (&Entity<Session>, &crate::backend::NetworkSeat),
+    cx: &mut TestAppContext,
+) {
+    use commonware_cryptography::{Signer as _, ed25519};
+    let key = ed25519::PrivateKey::from_seed(seed);
+    seat.seat_key(std::sync::Arc::new(key)).await;
+    let state = AccountState {
+        key: seat.key_seat(),
+        account: Some(account.map(|number| (number, "ada".to_owned()))),
+        ..AccountState::default()
     };
-    let (both, none) = (["programs", "identity"], [""; 0]);
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    account.update(cx, |account, cx| account.seed(state, None, None, cx));
+    cx.run_until_parked();
+}
 
-    assert_eq!(every_watch_refused(cx), both);
-    assert_eq!(every_watch_refused(cx), none, "the same reader asked again");
-    assert!(network.reached_client().is_none());
-    reads("aa", None, cx);
-    assert_eq!(
-        every_watch_refused(cx),
-        both,
-        "the opened key heard nothing"
-    );
-    assert!(
-        network.reached_client().is_some(),
-        "its programs were not read again"
-    );
-    assert_eq!(every_watch_refused(cx), none, "the opened key asked twice");
-    reads("aa", Some(7), cx);
-    let own = |program: &str| (program.to_owned(), true);
-    let heard = [own("programs"), own("identity")];
-    assert_eq!(watching(), heard, "the key's new account heard nothing");
+fn refused_to(key: &[u8], client: &crate::backend::RpcClient, cx: &mut TestAppContext) {
+    let sentence = "this network answers its own accounts alone";
+    client.refused(key, &abi::Refusal::new(abi::reason::UNAUTHORIZED, sentence));
+    cx.run_until_parked();
+}
 
-    reads("bb", Some(8), cx);
-    assert_eq!(watching(), heard, "what is heard was asked again");
-    assert_eq!(every_watch_refused(cx), both);
-    assert_eq!(
-        watching(),
-        heard,
-        "a refusal of the reader before was final"
-    );
+#[gpui_kit::test]
+async fn what_a_node_refused_one_reader_is_asked_again_once_another_reads(cx: &mut TestAppContext) {
+    let (session, seat, client) = handed(cx);
+    let on = (&session, &seat);
+    let stand_in = seat.query_signer().public_key();
+    refused_to(&stand_in, &client, cx);
+    assert_eq!(times_handed_again(), 0, "the same reader asked again");
+    reads_by(1, None, on, cx).await;
+    assert_eq!(times_handed_again(), 1, "the opened key asked nothing");
+    refused_to(&stand_in, &client, cx);
+    assert_eq!(times_handed_again(), 1, "a late refusal asked twice");
+    let opened = seat.query_signer().public_key();
+    refused_to(&opened, &client, cx);
+    assert_eq!(times_handed_again(), 1, "the same reader asked again");
+    reads_by(1, Some(7), on, cx).await;
+    assert_eq!(times_handed_again(), 2, "the key's account asked nothing");
+    refused_to(&opened, &client, cx);
+    assert_eq!(times_handed_again(), 2, "the same account asked again");
+    reads_by(2, Some(8), on, cx).await;
+    assert_eq!(times_handed_again(), 3, "the next key asked nothing");
+}
+
+#[gpui_kit::test]
+async fn a_refusal_that_comes_once_another_key_reads_has_it_ask_again(cx: &mut TestAppContext) {
+    let (session, seat, client) = handed(cx);
+    let stand_in = seat.query_signer().public_key();
+    reads_by(1, Some(7), (&session, &seat), cx).await;
+    assert_eq!(times_handed_again(), 0, "nothing was refused");
+    let elsewhere = seat.seats().of("another", "another").client(ORIGIN);
+    refused_to(&stand_in, &elsewhere, cx);
+    assert_eq!(times_handed_again(), 0, "another network's refusal");
+    refused_to(&stand_in, &client, cx);
+    assert_eq!(times_handed_again(), 1, "what was refused stays refused");
+}
+
+#[gpui_kit::test]
+fn a_client_that_outlives_its_session_goes_on_any_thread(cx: &mut TestAppContext) {
+    let (session, seat, client) = handed(cx);
+    cx.update(|_| drop(session));
+    cx.run_until_parked();
+    let elsewhere = std::thread::spawn(move || drop((seat, client)));
+    assert!(elsewhere.join().is_ok());
 }
 
 #[gpui_kit::test]

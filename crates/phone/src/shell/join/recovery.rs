@@ -650,6 +650,7 @@ mod tests {
     use ducktape_host::contract::testing::{
         keyboards_asked_for_test, os_edits_touched_text_for_test, touch_first_for_test,
     };
+    use ducktape_host::session::Standing;
     use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 
     fn a_keyboard_that_learns_nothing() -> SoftKeyboard {
@@ -822,11 +823,15 @@ mod tests {
         write(&join, PAPER, cx);
         press(cx, PLACE_IDS[0]);
         keyboards_asked_for_test();
-        (shared.account).update(cx, |account, cx| account.joined(Ok(()), cx));
+        (shared.account).update(cx, |account, cx| {
+            account.joined(Ok(Some((7, "mina".into()))), cx)
+        });
         cx.run_until_parked();
         assert_ne!(shown(&join, cx), Some(Step::Recover));
         assert_eq!(typed(&join, cx), "");
         assert_eq!(keyboards_asked_for_test().last(), Some(&SoftKeyboard::Hide));
+        let stands = (shared.account).read_with(cx, |account, _| account.get().standing());
+        assert_eq!(stands, Standing::Account(7, "mina".into()));
     }
 
     #[gpui_kit::test]

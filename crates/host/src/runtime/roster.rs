@@ -444,11 +444,14 @@ impl Network {
         }
     }
 
+    /// Everything is asked again, so why a view or the list was not read is over until that read ends.
     pub fn views_start_over(&self) {
+        self.roster.starts_over();
         for seat in lock(&self.seats).values() {
             lock(seat).start_over();
         }
         self.notifiers.start_over();
+        rail_moved();
     }
 
     /// The person asked for the programs again: why they were not read is over until this read ends.
@@ -848,7 +851,7 @@ enum Listed {
     /// The first read is asked for or on its way.
     #[default]
     Asked,
-    /// It failed: the next block's read, a connect or a Try again asks again.
+    /// It failed: the next block's read, a connect, the views starting over or a Try again asks again.
     Failed(Failure),
     /// It failed, and the person asked again: this read's end says how it went.
     AskedAgain,
@@ -1146,6 +1149,13 @@ impl Roster {
         }
         drop(registry);
         rail_moved();
+    }
+
+    fn starts_over(&self) {
+        let mut bound = self.bound();
+        if !matches!(bound.listed, Listed::Read) {
+            bound.listed = Listed::Asked;
+        }
     }
 
     pub(super) fn asked_again(&self) {

@@ -226,6 +226,9 @@ impl Pass {
     }
 }
 
+/// Told the key of each reader the node refused to answer.
+pub type Refusals = std::sync::Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Client {
     base: String,
@@ -234,6 +237,7 @@ pub struct Client {
     roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
     served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
     readers: Option<Readers>,
+    refusals: Option<Refusals>,
     network: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pass: std::sync::Arc<std::sync::Mutex<Option<Pass>>>,
     session: std::sync::Arc<session::Session>,
@@ -260,6 +264,7 @@ impl Client {
             roles: Default::default(),
             served: Default::default(),
             readers: None,
+            refusals: None,
             network: Default::default(),
             pass: Default::default(),
         }
@@ -268,6 +273,19 @@ impl Client {
     pub fn reading_as(mut self, readers: Readers) -> Client {
         self.readers = Some(readers);
         self
+    }
+
+    pub fn telling_refusals(mut self, refusals: Refusals) -> Client {
+        self.refusals = Some(refusals);
+        self
+    }
+
+    /// The node said `refusal` to a read signed by `key`: told where it is of who read, not of what was asked.
+    pub fn refused(&self, key: &[u8], refusal: &Refusal) {
+        let of_the_reader = refusal.reason == abi::reason::UNAUTHORIZED;
+        if let (true, Some(refusals)) = (of_the_reader, &self.refusals) {
+            refusals(key);
+        }
     }
 
     pub fn endpoint(&self) -> &str {
@@ -481,7 +499,11 @@ impl Client {
 
     async fn signed_query(&self, layer: Layer, frame: Frame) -> Result<Vec<u8>> {
         let ask = Ask::Signed(frame.encode());
-        self.post(route::QUERY, &Query { layer, ask }).await
+        let answer = self.post(route::QUERY, &Query { layer, ask }).await;
+        if let Err(Error::Refused(refusal)) = &answer {
+            self.refused(&frame.body.signer, refusal);
+        }
+        answer
     }
 
     /// The framed bytes (`kind len\0body`) of a blob the node holds, read
@@ -917,13 +939,12 @@ impl Client {
         Answer: std::future::Future<Output = Result<T>>,
     {
         let sent = self.pass().await;
-        let passed = sent.is_some();
-        let answer = ask(sent).await;
+        let answer = self.asked_on(&sent, &ask).await;
         let anchor_refused = matches!(
             &answer,
             Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR
         );
-        let pass_aged_out = anchor_refused && passed;
+        let pass_aged_out = anchor_refused && sent.is_some();
         if !pass_aged_out {
             return answer;
         }
@@ -932,7 +953,19 @@ impl Client {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.status().await?;
-        ask(self.pass().await).await
+        self.asked_on(&self.pass().await, &ask).await
+    }
+
+    async fn asked_on<T, F, Answer>(&self, pass: &Option<Pass>, ask: &F) -> Result<T>
+    where
+        F: Fn(Option<String>) -> Answer,
+        Answer: std::future::Future<Output = Result<T>>,
+    {
+        let answer = ask(pass.as_ref().map(|pass| pass.signed.clone())).await;
+        if let (Some(pass), Err(Error::Refused(refusal))) = (pass, &answer) {
+            self.refused(&pass.key, refusal);
+        }
+        answer
     }
 
     async fn socket_pass(&self, pass: Option<String>) -> Result<Option<String>> {
@@ -946,7 +979,7 @@ impl Client {
         Ok(carried.then_some(pass))
     }
 
-    async fn pass(&self) -> Option<String> {
+    async fn pass(&self) -> Option<Pass> {
         let readers = self.readers.clone()?;
         let anchor = self.anchor().await.ok()?;
         let heard = self
@@ -966,21 +999,22 @@ impl Client {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let Some(pass) = kept.filter(|kept| kept.stands(&key, anchor)) {
-            return Some(pass.signed);
+            return Some(pass);
         }
         let frame = wire::sign_read(signer.as_ref(), network.as_bytes(), anchor)
             .await
             .ok()?;
         let signed = hex::hex_encode(&frame.encode());
+        let pass = Pass {
+            key,
+            at: anchor,
+            signed,
+        };
         *self
             .pass
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Pass {
-            key,
-            at: anchor,
-            signed: signed.clone(),
-        });
-        Some(signed)
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pass.clone());
+        Some(pass)
     }
 }
 
@@ -1293,6 +1327,14 @@ mod tests {
     /// One request off a socket, its body read whole whether sent by
     /// length or chunked (an upload is chunked), then `answer` with 200.
     async fn served_once(listener: tokio::net::TcpListener, answer: Vec<u8>) -> (String, Vec<u8>) {
+        served(&listener, "200 OK", &answer).await
+    }
+
+    async fn served(
+        listener: &tokio::net::TcpListener,
+        status: &str,
+        answer: &[u8],
+    ) -> (String, Vec<u8>) {
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
         let (stream, _) = listener.accept().await.unwrap();
         let mut stream = tokio::io::BufReader::new(stream);
@@ -1323,11 +1365,11 @@ mod tests {
             chunked = size > 0;
         }
         let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             answer.len()
         );
         stream.write_all(reply.as_bytes()).await.unwrap();
-        stream.write_all(&answer).await.unwrap();
+        stream.write_all(answer).await.unwrap();
         (head, body)
     }
 
@@ -1434,16 +1476,16 @@ mod tests {
             height: last,
             id: [5; 32],
         });
-        assert_eq!(client.pass().await.as_deref(), Some(pass));
+        assert_eq!(client.pass().await.unwrap().signed, pass);
         let aged = Tip {
             height: last + 1,
             id: [6; 32],
         };
         client.heard(aged);
-        let renewed = client.pass().await.unwrap();
+        let renewed = client.pass().await.unwrap().signed;
         let frame: Frame = abi::decode(&hex::hex_decode(&renewed).unwrap()).unwrap();
         assert_eq!(frame.body.anchor, aged);
-        assert_eq!(Client::new(base).pass().await, None);
+        assert!(Client::new(base).pass().await.is_none());
     }
 
     #[tokio::test]
@@ -1463,7 +1505,7 @@ mod tests {
             id: [4; 32],
         });
         let read_by = async || {
-            let pass = client.pass().await.unwrap();
+            let pass = client.pass().await.unwrap().signed;
             let frame: Frame = abi::decode(&hex::hex_decode(&pass).unwrap()).unwrap();
             frame.body.signer
         };
@@ -1474,6 +1516,42 @@ mod tests {
             [2; 32],
             "the key that read before signs on"
         );
+    }
+
+    #[tokio::test]
+    async fn whom_the_node_refuses_is_told_by_the_key_that_read() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let readers: Readers = std::sync::Arc::new(|_: &str| {
+            let signer: std::sync::Arc<dyn Signer> = std::sync::Arc::new(SeatedSigner(1));
+            signer
+        });
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hears = told.clone();
+        let refusals = move |key: &[u8]| hears.lock().unwrap().push(key.to_vec());
+        let client = Client::new(format!("http://{}", listener.local_addr().unwrap()))
+            .reading_as(readers)
+            .telling_refusals(std::sync::Arc::new(refusals));
+        *client.network.lock().unwrap() = Some("net".into());
+        client.heard(Tip {
+            height: 5,
+            id: [4; 32],
+        });
+        let of_the_reader = abi::reason::UNAUTHORIZED;
+        let answers = [of_the_reader, of_the_reader, abi::reason::PROTOCOL]
+            .map(|reason| abi::encode(&Refusal::new(reason, "no")));
+        let node = tokio::spawn(async move {
+            for answer in answers {
+                served(&listener, "400 Bad Request", &answer).await;
+            }
+        });
+        assert!(client.prove::<u8, u8>(&1).await.is_err());
+        let signer = SeatedSigner(2);
+        for _ in 0..2 {
+            let asked = client.query(Layer::Confirmed, &signer, b"net", "chat", Vec::new());
+            assert!(asked.await.is_err());
+        }
+        node.await.unwrap();
+        assert_eq!(*told.lock().unwrap(), [[1; 32], [2; 32]]);
     }
 
     #[tokio::test]

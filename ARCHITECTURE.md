@@ -254,10 +254,16 @@ programs and then moves the pin here.
   for its name says so in place of it (`Account::uninvited`,
   `crates/host/src/session/account.rs`).
   The app reaches a node before its key opens, and before it has an account, so
-  there what it follows is refused at first. The session keeps for whom it
-  follows its node's writes, and once another key or account reads it hands its
-  runtime the node again, as at a first connect (`hears_as_its_reader`,
-  `crates/host/src/session/node.rs`).
+  there what it asks is refused at first. No read asks again for itself: every
+  client of a network tells whose key its node refused (`NetworkSeat::client`,
+  `crates/host/src/backend/session.rs`), whatever was asked over it, and the
+  session alone has everything asked again. It keeps who has read since the
+  last time and whom of them the node refused, and once another key or account
+  reads it hands its runtime the node again, as at a first connect
+  (`hears_as_its_reader`, `crates/host/src/session/node.rs`). A key that comes
+  onto an account by words, a code or a passkey lands on the desk with the
+  account's name (`Account::joined`, `Account::passkey_done`), so nothing
+  refused to it as a stranger stands there meanwhile.
 - **Host and node.** `crates/noded-client` speaks the node's `/v1` wire.
   Every message is core's `node-wire` crate, which the node links too, and none
   is written here. However many programs are followed, a node costs this
@@ -959,7 +965,8 @@ connection, has the views start over (`Session::answers`,
 `Network::views_start_over`): each drawn view is replaced by a new instance of
 the code it runs, or of newer code if the network has it, the way a deployment
 replaces it (`swap_in` in `crates/host/src/runtime/seat.rs`), and one that
-failed loads again. The new instance starts from the state the drawn one hands
+failed loads again. What failed, a view or the list of programs, stands as on
+its way from that moment, not as failed until the answer comes. The new instance starts from the state the drawn one hands
 over, so its place and what the person wrote stay, and it asks the network for
 everything else again; a write that was not sent yet is its network's outbox's
 and goes on. A view waits with it while only its running instance can finish

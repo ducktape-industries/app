@@ -2,7 +2,6 @@
 //! holds what the shell draws of it and owns the work that moves it, each a task dropped with
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
-use super::account::Reader;
 use super::{
     Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Slice, Wearer,
     on_runtime, spawn_on_runtime,
@@ -21,6 +20,7 @@ use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The session's compared value.
@@ -410,7 +410,11 @@ pub struct Session {
     door: Option<Task<()>>,
     asking: Option<Task<()>>,
     watched: bool,
-    heard: Option<Heard>,
+    heard: Vec<Task<()>>,
+    /// Goes with the session: a client of the network may outlive it, on any thread.
+    _refusals: Task<()>,
+    /// Each key that read since the views last started over and, of one the node refused, the account it held then.
+    readers: BTreeMap<Vec<u8>, Option<Option<u64>>>,
     client: Option<backend::RpcClient>,
     armed: Option<abi::Roles>,
     watch: fn(&backend::RpcClient, &str) -> crate::runtime::Writes,
@@ -421,19 +425,6 @@ pub struct Session {
     tried: Option<Tried>,
     mark_before_the_status: Option<(u64, Option<[u8; 32]>)>,
     silent_since: Option<i64>,
-}
-
-/// What a session hears of its node's writes: for whom, and whether the node refused that reader.
-struct Heard {
-    reader: Reader,
-    refused: bool,
-    _changes: Vec<Task<()>>,
-}
-
-impl Heard {
-    fn refused_another(&self, reader: &Reader) -> bool {
-        self.refused & (self.reader != *reader)
-    }
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -463,8 +454,17 @@ impl Session {
             _ => {}
         })
         .detach();
-        cx.observe(&account, |this, _, cx| this.hears_as_its_reader(cx))
+        cx.observe(&account, |this, _, cx| this.hears_as_its_reader(None, cx))
             .detach();
+        let told = keys.refusals();
+        let refusals = cx.spawn(async move |this, cx| {
+            while let Ok(refused) = told.recv().await {
+                let heard = this.update(cx, |this, cx| this.hears_as_its_reader(Some(refused), cx));
+                if heard.is_err() {
+                    return;
+                }
+            }
+        });
         if let Some(nodes) = LocalNodes::of(cx) {
             cx.observe(&nodes, |this, _, cx| this.own_node_moved(cx))
                 .detach();
@@ -491,7 +491,9 @@ impl Session {
             door: None,
             asking: None,
             watched: false,
-            heard: None,
+            heard: Vec::new(),
+            _refusals: refusals,
+            readers: BTreeMap::new(),
             client: None,
             armed: None,
             watch: crate::runtime::writes,
@@ -545,7 +547,7 @@ impl Session {
         self.reach.door = Rc::new(move |_: &str| door());
     }
 
-    fn hand_runtime(
+    pub(super) fn hand_runtime(
         &mut self,
         client: &backend::RpcClient,
         seat: &backend::NetworkSeat,
@@ -571,7 +573,9 @@ impl Session {
             }
             self.client = Some(client.clone());
             self.armed = None;
-            self.heard = None;
+            self.heard.clear();
+            let reads = seat.query_signer().public_key();
+            self.readers.entry(reads).or_default();
             let roles = self
                 .chain
                 .read(cx)
@@ -638,28 +642,34 @@ impl Session {
                 this.account.update(cx, |account, cx| account.resolve(cx))
             })
         });
-        self.heard = Some(Heard {
-            reader: self.account.read(cx).get().reader(),
-            refused: false,
-            _changes: programs.into_iter().chain(identity).collect(),
-        });
+        self.heard = programs.into_iter().chain(identity).collect();
     }
 
-    fn unheard(&mut self, cx: &mut Context<Self>) {
-        if let Some(heard) = &mut self.heard {
-            heard.refused = true;
-        }
-        self.hears_as_its_reader(cx);
-    }
-
-    fn hears_as_its_reader(&mut self, cx: &mut Context<Self>) {
-        let reader = self.account.read(cx).get().reader();
-        let another_reads =
-            (self.heard.as_ref()).is_some_and(|heard| heard.refused_another(&reader));
-        let Some(client) = self.client.clone().filter(|_| another_reads) else {
+    /// Has everything asked again, as at a first connect, once the node refused who read before: another key, or this
+    /// one while it held another account or none. `refused`: whom a node refused just now.
+    fn hears_as_its_reader(
+        &mut self,
+        refused: Option<backend::RefusedReader>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((client, seat)) = self.network.reached_client() else {
             return;
         };
-        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        let key = seat.query_signer().public_key();
+        let account = self.account.read(cx).get().number();
+        self.readers.entry(key.clone()).or_default();
+        let refused = refused.filter(|refused| refused.chain == seat.chain());
+        if let Some(held) = refused.and_then(|refused| self.readers.get_mut(&refused.key)) {
+            held.get_or_insert(account);
+        }
+        let another_was_refused = self
+            .readers
+            .iter()
+            .any(|(reader, held)| held.is_some_and(|held| (reader, held) != (&key, account)));
+        if !another_was_refused {
+            return;
+        }
+        self.readers = BTreeMap::from([(key, None)]);
         self.network.views_start_over();
         self.hand_runtime(&client, &seat, cx);
     }
@@ -680,7 +690,6 @@ impl Session {
                 reason = "writes_unheard",
                 "the node refused a changes socket the session follows"
             );
-            let _ = this.update(cx, |this, cx| this.unheard(cx));
         })
     }
 
@@ -2030,7 +2039,7 @@ impl Session {
                 self.follow = None;
                 self.access = None;
                 self.asking = None;
-                self.heard = None;
+                self.heard.clear();
                 self.connects_anew();
             }
             Foreground if resumes => {
@@ -2119,7 +2128,8 @@ impl Session {
         if self.hands_runtime {
             self.network.disconnected();
         }
-        self.heard = None;
+        self.heard.clear();
+        self.readers.clear();
         self.client = None;
         self.armed = None;
         self.roster.clear();

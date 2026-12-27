@@ -427,6 +427,7 @@ impl Pushing<'_> {
                     let _ = self.client.status().await;
                     return;
                 }
+                self.refused(id, &refusal);
                 self.deliver(None, [(id, Watched::Ended(said(refusal)))]);
             }
             Pushed::Answer { id, outcome, .. } => self.deliver(None, [(id, Watched::of(outcome))]),
@@ -443,6 +444,11 @@ impl Pushing<'_> {
                 answers,
             } => {
                 parked.clear();
+                for (id, outcome) in &answers {
+                    if let Outcome::Refused(refusal) = outcome {
+                        self.refused(*id, refusal);
+                    }
+                }
                 let change = (!writes.is_empty()).then(|| {
                     let keys = writes.into_iter().map(|(key, _)| key).collect();
                     Ok(wire::encode(&Some(methods::Change { height, keys })))
@@ -452,6 +458,13 @@ impl Pushing<'_> {
                     .map(|(id, outcome)| (id, Watched::of(outcome)));
                 self.deliver(change, answers);
             }
+        }
+    }
+
+    fn refused(&self, id: u32, refusal: &abi::Refusal) {
+        let table = lock(&self.standings.table);
+        if let Some(standing) = table.held.get(&id) {
+            self.client.refused(&standing.key, refusal);
         }
     }
 
