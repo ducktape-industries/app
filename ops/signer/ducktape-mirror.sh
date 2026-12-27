@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, and the web pack with each node, halo, ducktape-found and git-remote-duck binary and its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
-# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names one, the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
+# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names them, the released codes and the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -102,7 +102,8 @@ from pathlib import Path
 staged, held_path, folder = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 handed = json.loads((staged / "handed.json").read_text())
 record = handed["record"]
-PACK = ("pack", "programs", "programs_time", "anchors", "anchors_time", "page", "page_time")
+MADE_FROM = {made: f"{made}_time" for made in ("programs", "anchors", "codes", "page")}
+PACK = ("pack", *MADE_FROM, *MADE_FROM.values())
 NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "git", "source")
 held = {}
 if held_path.is_file():
@@ -125,9 +126,7 @@ def advance(source, stamp):
         sys.exit(f"ducktape-mirror: different {source} commits share {stamp} {date}: not mirrored")
     return 1 if date > previous else -1
 
-made_from = {"programs": "programs_time", "anchors": "anchors_time"}
-if "page" in record:
-    made_from["page"] = "page_time"
+made_from = {made: stamp for made, stamp in MADE_FROM.items() if made in record or made in ("programs", "anchors")}
 pack = [advance(source, stamp) for source, stamp in made_from.items()]
 node = [advance("commit", "time"), advance("app", "app_time")]
 if min(pack + node) < 0:
@@ -146,7 +145,7 @@ merged = {**packed, **noded}
 if order:
     (staged / "release.json").write_text(json.dumps(merged) + "\n")
     (staged / "order").write_text("\n".join(order + ["release.json"]) + "\n")
-    print(max(int(merged[date]) for date in ("time", "app_time", "programs_time", "anchors_time", "page_time") if date in merged))
+    print(max(int(merged[date]) for date in ("time", "app_time", *MADE_FROM.values()) if date in merged))
 PY
 )
 if [[ -z "$sequence" ]]; then
