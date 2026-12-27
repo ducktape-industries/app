@@ -1647,6 +1647,25 @@ async fn programs_read(
     let Some(client) = asked_of.client.as_ref() else {
         return Ok(None);
     };
+    // Asked before the list, so a change that lands while the list and its sections are read is due at the next block.
+    let scheduled =
+        crate::backend::views::next_scheduled(client, &asked_of.network, &*asked_of.signer()).await;
+    let due = match scheduled {
+        Ok(Some(height)) => Due::At(height),
+        Ok(None) => Due::Never,
+        Err(unreached @ crate::backend::blobs::Fetch::Unreachable(_)) => {
+            return Err(("schedule_unreadable", unreached));
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "ducktape::app",
+                reason = "schedule_unreadable",
+                error = %error,
+                "the node's scheduled changes were not read"
+            );
+            Due::Unknown
+        }
+    };
     let read = crate::perf::time(crate::perf::Key::Shell, "roster");
     let listed =
         crate::backend::views::listed(client, &asked_of.network, &*asked_of.signer()).await;
@@ -1659,21 +1678,6 @@ async fn programs_read(
         refreshed.map_err(|error| ("section_index_unreadable", error))?;
         judge_files(roster, components, &programs).await;
     }
-    let scheduled =
-        crate::backend::views::next_scheduled(client, &asked_of.network, &*asked_of.signer()).await;
-    let due = match scheduled {
-        Ok(Some(height)) => Due::At(height),
-        Ok(None) => Due::Never,
-        Err(error) => {
-            tracing::warn!(
-                target: "ducktape::app",
-                reason = "schedule_unreadable",
-                error = %error,
-                "the node's scheduled changes were not read"
-            );
-            Due::Unknown
-        }
-    };
     let listed_before = roster.codes();
     let newly_listed = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
     let roles = if newly_listed {

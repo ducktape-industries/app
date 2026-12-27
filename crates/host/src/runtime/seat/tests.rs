@@ -532,6 +532,7 @@ struct Held {
     renames_failing: usize,
     renames_unknown: bool,
     programs_at: Option<String>,
+    lists_now: Option<Vec<::programs::Entry>>,
 }
 
 /// What a fake node answers.
@@ -640,6 +641,11 @@ impl FakeNode {
         self.held.lock().unwrap().ranges_cut_off = cut_off;
     }
 
+    /// The programs it lists from now on, as after a change to them.
+    fn lists(&self, programs: Vec<::programs::Entry>) {
+        self.held.lock().unwrap().lists_now = Some(programs);
+    }
+
     pub(in crate::runtime) fn wait_for_held(&self, done: impl Fn(usize) -> bool) {
         drop(
             self.changed
@@ -710,18 +716,19 @@ fn answer(
             let refused = abi::Refusal::new(abi::reason::UNKNOWN_PROGRAM, frame.body.target);
             return respond(&mut stream, "400 Bad Request", &abi::encode(&refused));
         }
+        let lists_now = held.lock().unwrap().lists_now.clone();
+        let programs = lists_now.unwrap_or_else(|| answers.programs.clone());
         let reply = match abi::decode(&frame.body.payload).unwrap() {
             ::programs::Query::Roster => ::programs::Reply::Roster {
                 height: 1,
-                programs: answers.programs.clone(),
+                programs,
                 views: answers.views.clone(),
             },
             ::programs::Query::Sections { .. } => {
                 ::programs::Reply::Sections(::programs::PageResponse {
                     height: 1,
                     next: None,
-                    items: answers
-                        .programs
+                    items: programs
                         .iter()
                         .map(|entry| {
                             let layout = answers
@@ -942,6 +949,8 @@ struct ProgramsNode {
     asked_of: Connection,
     _network: Arc<crate::runtime::Network>,
     tip: Arc<std::sync::atomic::AtomicU64>,
+    /// The tip it reaches as soon as it has answered with its list.
+    tip_once_listed: Arc<Mutex<Option<u64>>>,
     running: abi::BlobId,
     scheduled: abi::BlobId,
 }
@@ -952,13 +961,19 @@ impl ProgramsNode {
         let address = listener.local_addr().unwrap();
         let tip = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let height = tip.clone();
+        let tip_once_listed = Arc::<Mutex<Option<u64>>>::default();
+        let reaches = tip_once_listed.clone();
         let (founded, codes) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let (programs, running, scheduled) = programs_swapping(program, at);
             founded.send((running, scheduled)).unwrap();
             for mut stream in listener.incoming().flatten() {
                 let tip = height.load(std::sync::atomic::Ordering::SeqCst);
-                serve_programs(&mut stream, &programs, tip);
+                let listed = serve_programs(&mut stream, &programs, tip);
+                let reached = listed.then(|| reaches.lock().unwrap().take()).flatten();
+                if let Some(tip) = reached {
+                    height.store(tip, std::sync::atomic::Ordering::SeqCst);
+                }
             }
         });
         let (running, scheduled) = codes.recv().unwrap();
@@ -968,6 +983,7 @@ impl ProgramsNode {
             asked_of,
             _network: network,
             tip,
+            tip_once_listed,
             running,
             scheduled,
         }
@@ -1072,15 +1088,22 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
     (store, running, scheduled)
 }
 
-fn serve_programs(stream: &mut std::net::TcpStream, programs: &::program::MockHost, tip: u64) {
+/// Answers one request at `tip`: whether with the list of its programs.
+fn serve_programs(
+    stream: &mut std::net::TcpStream,
+    programs: &::program::MockHost,
+    tip: u64,
+) -> bool {
     use super::super::kernel::tests::{read_request, respond};
     use ::program::Program as _;
     let (line, body) = read_request(stream);
     if line.starts_with("GET /v1/status ") {
-        return respond(stream, "200 OK", &abi::encode(&status(tip)));
+        respond(stream, "200 OK", &abi::encode(&status(tip)));
+        return false;
     }
     if !line.starts_with("POST /v1/query ") {
-        return respond(stream, "200 OK", &abi::encode(&None::<Vec<u8>>));
+        respond(stream, "200 OK", &abi::encode(&None::<Vec<u8>>));
+        return false;
     }
     let query: noded_client::wire::Query = abi::decode(&body).unwrap();
     let noded_client::wire::Ask::Signed(frame) = query.ask else {
@@ -1091,6 +1114,7 @@ fn serve_programs(stream: &mut std::net::TcpStream, programs: &::program::MockHo
     let env = programs_env(tip + 1, ::program::Origin::Signed(frame.body.signer));
     let reply = programs_program::Programs::query(&programs.query(env), asked).unwrap();
     respond(stream, "200 OK", &abi::encode(&abi::encode(&reply)));
+    matches!(reply, ::programs::Reply::Roster { .. })
 }
 
 #[test]
@@ -1125,6 +1149,16 @@ fn the_roster_is_due_again_at_its_next_scheduled_change() {
     assert!(roster.due(4), "the block being built is at its height");
     node.code_at(4, "due-swap", &roster, &registry);
     assert!(!roster.due(1_000), "nothing more is scheduled");
+}
+
+#[test]
+fn a_change_that_lands_while_the_list_is_read_is_due_at_the_next_block() {
+    let node = ProgramsNode::swapping("swap-in-a-read", 5);
+    let (roster, registry) = (Roster::default(), Registry::default());
+    *node.tip_once_listed.lock().unwrap() = Some(4);
+    let read = node.code_at(3, "swap-in-a-read", &roster, &registry);
+    assert_eq!(read, Some(node.running), "the list came before the swap");
+    assert!(roster.due(4), "nobody reads the list again for the swap");
 }
 
 /// A blob body as the node stores a program's code: `program <len>\0<body>`.
@@ -1401,6 +1435,40 @@ fn a_network_taken_up_again_lists_what_its_node_listed_until_the_node_answers() 
         generation,
         "the same code loads once"
     );
+}
+
+#[test]
+fn a_kept_lists_code_is_drawn_after_the_index_names_another() {
+    const PROGRAM: &str = "seat-tests-index-moved-on";
+    let (kept, set) = (packed(PROGRAM, "Kept", &[]), packed(PROGRAM, "Set", &[]));
+    let set_code = set.entry.code;
+    let blobs = vec![kept.code, set.code];
+    let node = FakeNode::new(vec![kept.entry], Vec::new(), blobs).by_section();
+    let mut asked_of = node.asked_of.clone();
+    let first = &node.network;
+    handle().block_on(read_roster(asked_of.clone(), &first.roster, &first.seats));
+    node.lists(vec![set.entry]);
+
+    let client = asked_of.client.clone().unwrap();
+    let components = crate::backend::views::Components::new(client, &asked_of.chain, false);
+    let components = Arc::new(components);
+    asked_of.components = Some(components.clone());
+    let again = network_asking(&asked_of);
+    let asked_of = lock(&again.connection).clone();
+    handle().block_on(list_kept(&asked_of, &again.roster, &again.seats));
+    let another_view_asks = async {
+        let signer = asked_of.signer();
+        components
+            .indexed(&set_code, &asked_of.network, &*signer)
+            .await
+    };
+    handle().block_on(another_view_asks).unwrap();
+    let seat = mounted(&again, PROGRAM, 7603);
+    wait_for_seat(&seat, |seat| {
+        !matches!(seat.slot, Slot::Faced) && !seat.slot.loading()
+    });
+    let drawn = landed(&lock(&seat));
+    assert!(drawn.starts_with("compiled Kept"), "{drawn}");
 }
 
 #[test]

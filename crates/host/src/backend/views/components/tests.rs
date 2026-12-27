@@ -180,6 +180,39 @@ async fn a_code_is_outlined_whole_where_the_index_or_the_node_does_not_say_enoug
 }
 
 #[tokio::test]
+async fn a_codes_layout_outlives_an_index_without_it_and_goes_with_a_list_without_it() {
+    let (code, bytes, offset) = program();
+    let (_node, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
+    let reader = Components::new(client, "layouts-outlive-an-index", false);
+    index(&reader, code, offset, 4);
+    let newer = BlobId::Sha256([9; 32]);
+    reader.take_layouts([(newer, SectionLayout::NoModule)]);
+    let read = reader.one(code, false, Component::View, |_| {}).await;
+    assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
+    let listed = crate::backend::views::Kept {
+        programs: vec![crate::backend::views::Program {
+            name: "layouts-outlive-an-index".into(),
+            code: newer,
+            bare: false,
+        }],
+        roles: None,
+        renames: Vec::new(),
+        serves_files: Vec::new(),
+    };
+    reader.keep(listed).await;
+    assert_eq!(
+        reader
+            .one(code, false, Component::Schema, |_| {})
+            .await
+            .err(),
+        Some(Fetch::NotHeld),
+        "code no list and no index names is what the node does not have"
+    );
+    let known = reader.layouts.lock().unwrap().clone();
+    assert_eq!(known.into_keys().collect::<Vec<_>>(), [newer]);
+}
+
+#[tokio::test]
 async fn a_failed_bulk_read_is_shared_by_every_consumer_until_the_next_bulk_attempt() {
     let (code, _, offset) = program();
     let (node, client) = Served::serving(&[], ("unused", code), false).await;

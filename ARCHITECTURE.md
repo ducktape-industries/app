@@ -948,7 +948,10 @@ The state names the event that leaves it, and no clock is one:
   last visit, which may name code the node has let go of since. That is said to
   nobody: the view's stand-in stays until the node's own list, which is on its
   way, asks for the code it names, or says why it could not be read
-  (`Mounted::wait_for_the_list`, `crates/host/src/runtime/seat.rs`).
+  (`Mounted::wait_for_the_list`, `crates/host/src/runtime/seat.rs`). What this
+  device holds of that code is drawn meanwhile: where a code's sections lie
+  stays known until a list without the code is taken up
+  (`Components::take_layouts`, `crates/host/src/backend/views/components.rs`).
 - **The program writes.** `runtime::writes` follows one program, as the halo
   rows of Settings follow the rules they show.
 - **The person presses.** Try again, beside the one place that says why: it

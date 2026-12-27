@@ -52,7 +52,7 @@ pub(super) fn listed_in(root: &Path) -> Option<Kept> {
 
 impl Components {
     pub async fn keep(&self, listed: Kept) {
-        let layouts = self.layouts_now();
+        let layouts = self.only_layouts_of(&listed.programs);
         let path = self.root().join(LISTED);
         let written = rt::task::blocking_on(move || write(&path, &Record { listed, layouts }));
         if let Ok(Err(error)) = written.await {

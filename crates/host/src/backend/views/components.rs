@@ -4,7 +4,8 @@ use crate::backend::blobs::{self, Blob, Fetch, Incoming};
 use abi::BlobId;
 use ducktape_locale::phrase;
 use programs::{CodeSection, PageRequest, Query, Reply, SectionLayout};
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+use std::collections::{BTreeMap, BTreeSet};
+use std::{path::PathBuf, sync::Mutex};
 use view_wire::manifest::{MANIFEST_SECTION, Manifest, NOTIFIER_MANIFEST_SECTION, read_manifest};
 
 pub struct Components {
@@ -61,15 +62,23 @@ impl Components {
         &self.root
     }
 
-    pub(super) fn layouts_now(&self) -> Vec<(BlobId, SectionLayout)> {
-        let layouts = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
-        (layouts.iter())
-            .map(|(code, layout)| (*code, layout.clone()))
-            .collect()
+    /// Where a code's sections lie is a fact about that code, whatever the node lists now: an index read adds to what is
+    /// known, and a list taken up lets go of the rest (`only_layouts_of`).
+    pub(super) fn take_layouts(&self, layouts: impl IntoIterator<Item = (BlobId, SectionLayout)>) {
+        let mut known = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
+        known.extend(layouts);
     }
 
-    pub(super) fn take_layouts(&self, layouts: impl IntoIterator<Item = (BlobId, SectionLayout)>) {
-        *self.layouts.lock().unwrap_or_else(|p| p.into_inner()) = layouts.into_iter().collect();
+    pub(super) fn only_layouts_of(
+        &self,
+        listed: &[super::Program],
+    ) -> Vec<(BlobId, SectionLayout)> {
+        let listed: BTreeSet<BlobId> = listed.iter().map(|program| program.code).collect();
+        let mut known = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
+        known.retain(|code, _| listed.contains(code));
+        (known.iter())
+            .map(|(code, layout)| (*code, layout.clone()))
+            .collect()
     }
 
     /// The section index holds `code`, read now where it does not: a connection just made has none until its roster is
@@ -376,12 +385,7 @@ impl Components {
                 Some(SectionLayout::Unread(reason)) => {
                     done((code, bare), Err(Fetch::Unreadable(reason)))
                 }
-                None => done(
-                    (code, bare),
-                    Err(Fetch::Unreadable(
-                        "the section index omitted this program's code".into(),
-                    )),
-                ),
+                None => done((code, bare), Err(Fetch::NotHeld)),
             }
         }
         let mut ids = Vec::new();
