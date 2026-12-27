@@ -2980,7 +2980,7 @@ impl Windows {
     }
 
     /// Pop-out `key`'s pane onto the console's desk; false where there is
-    /// no console to go back to (or `key` is it).
+    /// no console to go back to (or `key` is it), or its pane stands in a window of its own alone.
     fn send_home(&mut self, key: WindowKey, cx: &mut Context<Self>) -> bool {
         let net = self.by_window.get(&key).map(|own| own.net.clone());
         let console = net
@@ -2993,6 +2993,10 @@ impl Windows {
         else {
             return false;
         };
+        let stays_out = |pane: &Pane| !pane.pops_in();
+        if (own.desk.read(cx).get().panes.first()).is_some_and(stays_out) {
+            return false;
+        }
         if let Some(crossing) = own.desk.update(cx, |desk, cx| desk.take_out(0, cx)) {
             (console.desk).update(cx, |desk, cx| desk.take_in(crossing, cx));
         }

@@ -27,6 +27,9 @@ use zeroize::Zeroizing;
 
 pub(crate) const SERVICE: &str = "dev.ducktape.app";
 
+/// The keyring of no network, whose names hold no space.
+pub(crate) const NO_NETWORK: &str = "no network";
+
 type Place = keystore::device::Place<i32>;
 type Refusal = keystore::device::Refusal<i32>;
 type Shut = keystore::device::Shut<i32>;
@@ -449,6 +452,16 @@ pub(crate) fn make(
 ) -> Result<Arc<dyn noded_client::Signer>, Phrase> {
     let made = place(keyring, Kind::MlDsa65, Some(prompt), Asks::Person)?.make();
     made.map(signer).map_err(words)
+}
+
+/// Whether the key store keeps a key made under `keyring`, which no network's is: one is made there
+/// and taken away again, since a store that is locked, absent or has no keyring yet says so of a write.
+pub(crate) fn would_keep(keyring: &str, prompt: &Prompt) -> Result<(), Phrase> {
+    if file_only() {
+        return Ok(());
+    }
+    make(keyring, prompt)?;
+    forget(keyring).map(drop)
 }
 
 pub(crate) fn save(keyring: &str, kind: Kind, seed: Seed) -> Result<(), Phrase> {

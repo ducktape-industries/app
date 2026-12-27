@@ -85,6 +85,29 @@ fn an_install_that_fails_says_what_is_still_missing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_founding_here_downloads_nothing_while_this_device_would_keep_no_key(cx: &mut TestAppContext) {
+    use super::super::local_nodes::played::Played;
+    use crate::contract::testing::{local_node_for_test, refuse_keys_for_test};
+    let played: &'static Played = Box::leak(Box::default());
+    local_node_for_test(Some(played));
+    refuse_keys_for_test(true);
+    let founding = device(cx);
+    founding.update(cx, |this, cx| {
+        this.ask_names(NodeAt::Here, cx);
+        this.confirm(["pond", "Ada", "", ""].map(str::to_owned), cx);
+    });
+    cx.run_until_parked();
+    let error = founding.read_with(cx, |this, _| this.state.error.clone());
+    assert_eq!(error, phrase("dismissed", "취소됨"));
+    assert!(played.asked().is_empty(), "a founding in vain downloaded");
+    refuse_keys_for_test(false);
+    founding.update(cx, |this, cx| this.take(Course::TryAgain, cx));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["fetch /new"]);
+    local_node_for_test(None);
+}
+
+#[gpui_kit::test]
 fn the_node_owns_the_entire_progress_answer(cx: &mut TestAppContext) {
     let at = Attaching::new(cx);
     let setup = Setup {

@@ -360,9 +360,10 @@ impl KeptPane {
         }
     }
 
-    /// None where no build makes what it held any more.
+    /// None where no build makes what it held any more, or a desk holds it no more.
     fn pane(&self) -> Option<Pane> {
-        let mut pane = Pane::new(Content::read(&self.program)?);
+        let held = Pane::new(Content::read(&self.program)?);
+        let mut pane = Some(held).filter(Pane::pops_in)?;
         pane.showing = self.showing.clone().filter(|showing| !showing.is_empty());
         pane.opened_for = self.item.clone().filter(|item| !item.is_empty());
         pane.text_size = self.text_size.and_then(TextSize::at);
@@ -375,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_kept_pane_naming_a_host_view_no_build_makes_is_left_out() {
+    fn a_kept_pane_no_build_makes_or_no_desk_holds_is_left_out() {
         let pane = |program: &str| KeptPane {
             program: program.to_owned(),
             frame: None,
@@ -386,8 +387,13 @@ mod tests {
             text_size: None,
         };
         let desk = KeptDesk {
-            panes: vec![pane("ducktape:guide"), pane("ducktape:help"), pane("chat")],
-            focused: 2,
+            panes: vec![
+                pane("ducktape:guide"),
+                pane("ducktape:help"),
+                pane("ducktape:settings"),
+                pane("chat"),
+            ],
+            focused: 3,
             filled: false,
             desk: None,
             split: None,

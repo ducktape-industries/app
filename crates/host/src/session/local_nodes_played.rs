@@ -25,7 +25,7 @@ type Answer<T> = oneshot::Sender<Result<T, Phrase>>;
 type Looked = Vec<Result<Apart, Phrase>>;
 
 #[derive(Default)]
-struct Played {
+pub(in crate::session) struct Played {
     asked: Mutex<Vec<String>>,
     gives: Mutex<Vec<Answer<Vec<PathBuf>>>>,
     workspaces: Mutex<Vec<Answer<Vec<Kept>>>>,
@@ -51,7 +51,7 @@ impl Played {
         self.asked.lock().unwrap().push(asked);
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(in crate::session) fn asked(&self) -> Vec<String> {
         std::mem::take(&mut *self.asked.lock().unwrap())
     }
 
@@ -107,7 +107,7 @@ impl Played {
 
 impl LocalNode for Played {
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>> {
-        Box::pin(std::future::ready(Err(Phrase::as_is("no founding here"))))
+        Box::pin(std::future::ready(Ok(PathBuf::from("/new"))))
     }
 
     fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>> {
@@ -134,8 +134,15 @@ impl LocalNode for Played {
         waiting(asked)
     }
 
-    fn fetch(&self, _: PathBuf, _: Fetched) -> rt::Fut<'static, Result<Release, Phrase>> {
-        Box::pin(std::future::ready(Err(Phrase::as_is("no founding here"))))
+    fn fetch(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>> {
+        self.ask(format!("fetch {}", workspace.display()));
+        let (answer, asked) = oneshot::channel();
+        self.renewals.lock().unwrap().push((answer, fetching));
+        waiting(asked)
     }
 
     fn give_each_its_own(&self) -> rt::Fut<'static, Result<Vec<PathBuf>, Phrase>> {

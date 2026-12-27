@@ -81,6 +81,11 @@ pub trait OsServices: Send + Sync + 'static {
         &self,
         keyring: &str,
     ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>>;
+    /// Whether [`make_device_key`](Self::make_device_key) would keep a key now, or why not: asked
+    /// before work that is in vain without one. `Ok`, the default, where the store is the app's own.
+    fn would_keep_a_key(&self) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
     /// The person locked this device's keys (Lock): a store that asks the
     /// person before a key is read asks again at the next read. Where no
     /// store asks: nothing.
@@ -1678,6 +1683,20 @@ pub mod testing {
         LOGIN_ITEM_HERE.set(here);
     }
 
+    thread_local! {
+        static LOCAL_NODE: std::cell::Cell<Option<&'static dyn LocalNode>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// The node this test thread's computer can install from now on; `None`: it runs none.
+    pub fn local_node_for_test(local: Option<&'static dyn LocalNode>) {
+        LOCAL_NODE.set(local);
+    }
+
+    fn dismissed() -> KeyRefusal {
+        KeyRefusal::Denied(phrase("dismissed", "취소됨"))
+    }
+
     /// The test host's login item, which opens nothing.
     struct TestLoginItem;
 
@@ -2176,9 +2195,8 @@ pub mod testing {
 
         fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
             KEYS_ASKED.with_borrow_mut(|asked| asked.push(keyring.to_owned()));
-            let refused = || KeyRefusal::Denied(phrase("dismissed", "취소됨"));
             let read = (!REFUSED.get()).then(|| read_keys(keyring));
-            Box::pin(std::future::ready(read.ok_or_else(refused)))
+            Box::pin(std::future::ready(read.ok_or_else(dismissed)))
         }
 
         fn network_keys_unasked(
@@ -2197,6 +2215,11 @@ pub mod testing {
             Box::pin(std::future::ready(Ok(fake_key(keyring, KeyKind::MlDsa65))))
         }
 
+        fn would_keep_a_key(&self) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+            let refused = REFUSED.get().then(dismissed);
+            Box::pin(std::future::ready(refused.map_or(Ok(()), Err)))
+        }
+
         fn keys_locked(&self) {
             KEYS_LOCKED.set(KEYS_LOCKED.get() + 1);
         }
@@ -2211,6 +2234,10 @@ pub mod testing {
         fn passkeys(&self) -> Option<&dyn Passkeys> {
             let runs_them = PASSKEYS_HERE.with_borrow(Option::is_some);
             runs_them.then_some(&TestPasskeys as &dyn Passkeys)
+        }
+
+        fn local_node(&self) -> Option<&dyn LocalNode> {
+            LOCAL_NODE.get()
         }
 
         fn login_item(&self) -> Option<&dyn LoginItem> {

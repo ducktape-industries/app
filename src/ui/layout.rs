@@ -220,6 +220,12 @@ impl Pane {
         self.is_view() || self.content == Content::Artifact
     }
 
+    /// Whether the console's desk may hold it. Settings stands in windows of its own alone: the page
+    /// it is on is the app's, open while such a window is, and no pane's.
+    pub(crate) fn pops_in(&self) -> bool {
+        self.content != Content::Settings
+    }
+
     pub(crate) fn links(&self) -> bool {
         self.is_view() || (self.content == Content::Artifact && self.showing.is_some())
     }

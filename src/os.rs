@@ -7,7 +7,7 @@
 //! updater's own notice ([`post_host`], [`withdraw_host`]) is the
 //! desktop's too.
 
-use crate::backend::device_key::Prompt;
+use crate::backend::device_key::{NO_NETWORK, Prompt};
 use ducktape_host::contract::{
     Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, Minted,
     NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
@@ -240,6 +240,10 @@ impl OsServices for DesktopOs {
         keyring: &str,
     ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>> {
         opened_in_turn(keyring, crate::backend::device_key::make)
+    }
+
+    fn would_keep_a_key(&self) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+        opened_in_turn(NO_NETWORK, crate::backend::device_key::would_keep)
     }
 
     fn keys_locked(&self) {

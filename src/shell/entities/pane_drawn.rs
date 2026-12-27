@@ -73,6 +73,7 @@ pub(crate) struct StripDrawn {
     pub(crate) label: Words,
     pub(crate) is_view: bool,
     pub(crate) pops_out: bool,
+    pub(crate) pops_in: bool,
     pub(crate) links: bool,
     pub(crate) asking: bool,
     pub(crate) dark: bool,
@@ -226,6 +227,7 @@ impl PaneSources {
             _ => None,
         };
         let label = label(pane.content);
+        let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
         let drawn = StripDrawn {
             here: true,
             index,
@@ -247,10 +249,11 @@ impl PaneSources {
             label,
             is_view: pane.is_view(),
             pops_out: pane.pops_out(),
+            pops_in: pane.pops_in() && !headless,
             links: pane.links(),
             asking: self.asks(pane, reads),
             dark: prefs.dark(),
-            headless: prefs.layout_or_default() == crate::backend::Layout::Headless,
+            headless,
         };
         let width = layout.room(index).map_or(f32::INFINITY, |room| room.w);
         StripDrawn {

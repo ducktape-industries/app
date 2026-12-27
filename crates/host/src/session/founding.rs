@@ -614,11 +614,15 @@ impl Founding {
         let Some(local) = crate::contract::os().local_node() else {
             return self.ask_names(NodeAt::Elsewhere, cx);
         };
-        self.call = Some(spawn_on_runtime(
-            cx,
-            local.fetch(workspace.clone(), fetching),
-            move |this, fetched, cx| this.fetched(workspace, fetched, cx),
-        ));
+        let key = crate::contract::os().would_keep_a_key();
+        let given = workspace.clone();
+        let fetch = async move {
+            key.await.map_err(|refused| refused.sentence())?;
+            local.fetch(given, fetching).await
+        };
+        self.call = Some(spawn_on_runtime(cx, fetch, move |this, fetched, cx| {
+            this.fetched(workspace, fetched, cx)
+        }));
     }
 
     fn downloaded(&mut self, percent: u8, cx: &mut Context<Self>) {

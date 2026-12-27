@@ -120,6 +120,33 @@ fn pane_strip_ax_actions_open_close_and_move_instances(cx: &mut TestAppContext) 
     }
 }
 
+#[gpui_kit::test]
+fn a_settings_window_offers_no_way_onto_the_consoles_desk_and_stays_out_of_it(
+    cx: &mut TestAppContext,
+) {
+    let (app, console_key, view, mut native) = console(cx);
+    app.windows
+        .update(&mut native, |windows, cx| windows.open_settings(None, cx));
+    native.run_until_parked();
+    let (settings, handle, _) = popped(&app, console_key, &mut native);
+    let controls = |native: &mut VisualTestContext| {
+        let nodes = native.update(|_, cx| handle.update(cx, |_, window, cx| draw(window, cx)));
+        ids(&nodes.expect("the Settings window stands"))
+    };
+    let offered = controls(&mut native);
+    assert!(offered.contains(&"console:pane/0/close".to_owned()));
+    assert!(!offered.contains(&"console:pane/0/popin".to_owned()));
+    app.windows
+        .update(&mut native, |windows, cx| windows.pop_in(settings, cx));
+    native.run_until_parked();
+    assert_eq!(controls(&mut native), offered, "its page went blank");
+    native.update(|_, cx| {
+        let desk = view.read(cx).layout(cx);
+        let on_the_desk = |pane: &layout::Pane| pane.content == layout::Content::Settings;
+        assert!(!desk.panes.iter().any(on_the_desk));
+    });
+}
+
 /// A control of the strip of the window with the keys, pressed.
 fn press_front(control: &str, view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
     native.update(|window, cx| {

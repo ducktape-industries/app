@@ -801,7 +801,7 @@ impl PaneAction {
             ],
             false => [
                 (Self::CopyLink, shown.links),
-                (Self::PopIn, !shown.headless),
+                (Self::PopIn, shown.pops_in),
                 (Self::Close, true),
             ],
         })
