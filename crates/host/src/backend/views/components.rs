@@ -114,6 +114,7 @@ pub enum Component {
     Describe,
     Warning,
     Face,
+    Requires,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +130,7 @@ impl Component {
             Self::Describe => describe::SECTION,
             Self::Warning => describe::WARNING_SECTION,
             Self::Face => MANIFEST_SECTION,
+            Self::Requires => program::requires::SECTION,
         }
     }
 

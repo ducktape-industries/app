@@ -35,12 +35,12 @@ pub(in crate::runtime::kernel) fn leave(
 ) {
     view.farewell = None;
     let left = wire::decode_asked::<Option<methods::Call>>(payload).map_err(malformed);
-    let mut call = match left.and_then(|left| left.map(named).transpose()) {
-        Ok(Some(call)) => call,
+    let call = match left.and_then(|left| left.map(named).transpose()) {
+        Ok(Some(call)) => led(view, call),
         Ok(None) => return view.reply(id, done()),
         Err(refusal) => return view.reply(id, Err(refusal)),
     };
-    let (signing, role) = asking::signing(view, &mut call, own);
+    let (signing, role) = asking::signing(view, &call, own);
     if role.is_some() {
         return view.refuse(id, refusal::NOT_ASKED, UNASKABLE);
     }

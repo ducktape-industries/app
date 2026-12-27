@@ -199,7 +199,7 @@ async fn a_codes_layout_outlives_an_index_without_it_and_goes_with_a_list_withou
         renames: Vec::new(),
         serves_files: Vec::new(),
     };
-    reader.keep(listed).await;
+    reader.keep(listed, Vec::new()).await;
     assert_eq!(
         reader
             .one(code, false, Component::Schema, |_| {})
@@ -357,10 +357,37 @@ async fn a_list_kept_with_no_faces_this_app_reads_is_still_taken_up() {
         renames: Vec::new(),
         serves_files: Vec::new(),
     };
-    reader.keep(listed).await;
+    reader.keep(listed, Vec::new()).await;
     assert!(reader.recall().await.is_some());
     assert!(reader.recall_faces().await.is_empty());
     std::fs::write(reader.root.join("faces"), b"another app's record").unwrap();
     assert!(reader.recall().await.is_some());
     assert!(reader.recall_faces().await.is_empty());
+}
+
+/// An app from before a code's own id was read kept none, and what it kept is still taken up: it is what an app
+/// lists with no node to ask.
+#[tokio::test]
+async fn a_list_kept_before_ids_were_read_is_still_taken_up() {
+    let client = RpcClient::new("http://kept-before-ids");
+    let reader = Components::new(client, "kept-before-ids", false);
+    let code = BlobId::Sha256([7; 32]);
+    let listed = crate::backend::views::Kept {
+        programs: vec![crate::backend::views::Program {
+            name: "notes".into(),
+            code,
+            bare: false,
+        }],
+        roles: None,
+        renames: Vec::new(),
+        serves_files: vec![(code, false)],
+    };
+    let written_as = vec![(code, Some("acme/notes".to_owned()))];
+    reader.keep(listed.clone(), written_as.clone()).await;
+    assert_eq!(reader.recall().await, Some((listed.clone(), written_as)));
+
+    let layouts: Vec<(BlobId, SectionLayout)> = Vec::new();
+    let before = abi::encode(&(listed.clone(), layouts));
+    std::fs::write(reader.root.join("listed"), before).unwrap();
+    assert_eq!(reader.recall().await, Some((listed, Vec::new())));
 }

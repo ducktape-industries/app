@@ -12,14 +12,14 @@ use crate::backend::views::Component;
 
 type Path = Vec<String>;
 
-/// What `program` calls what it keeps at `paths`, as far as it answers. One it names nothing for is left out. A page
-/// answers one path at the least, so it is asked no more often than there are paths.
+/// What the program an item's address names calls what it keeps at `paths`, as far as it answers. One it names nothing
+/// for is left out. A page answers one path at the least, so it is asked no more often than there are paths.
 pub(super) async fn labels(
     node: &Node,
     program: &str,
     paths: BTreeSet<Path>,
 ) -> BTreeMap<Path, String> {
-    let program = node.roster().current(program);
+    let program = node.roster().named(program);
     let mut called = BTreeMap::new();
     let Some(interface) = interface(node, &program).await else {
         return called;

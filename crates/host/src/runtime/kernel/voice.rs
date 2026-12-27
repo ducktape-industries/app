@@ -233,10 +233,11 @@ pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
+    let program = view.program_named(&ask.program);
     let Some(held) = view.voice_calls.live(ask.call) else {
         return no_call(view, id, ask.call);
     };
-    let sealed = super::voice_seal::sealed(&ask.node, &ask.program, &held.offer);
+    let sealed = super::voice_seal::sealed(&ask.node, &program, &held.offer);
     let answer = sealed.map(|(offer, pending)| {
         let to = pending.recipient().to_vec();
         held.pending = Some(pending);
@@ -462,8 +463,8 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_offer_keeps_the_calls_one_time_key_until_its_answer_takes_it() {
-        let mut view = crate::runtime::kernel::tests::view();
+    fn an_offer_is_sealed_for_the_program_its_id_names_with_a_key_its_answer_alone_takes() {
+        let mut view = crate::runtime::kernel::tests::view_written_as("acme/speech");
         let (offer, call, _told) =
             ducktape_voice_call::start("oai-events".into(), Box::new(|_, _| {})).unwrap();
         let (mic, _changes) = sync_mpsc::channel();
@@ -481,9 +482,19 @@ mod tests {
         let sealing = methods::VoiceSeal {
             call: 1,
             node,
-            program: "speech".into(),
+            program: "acme/speech".into(),
         };
         seal(&mut view, 7, &wire::encode(&sealing));
+        let Some(wire::Event::Response {
+            result: Ok(said), ..
+        }) = view.pending.pop()
+        else {
+            panic!("the offer is not sealed");
+        };
+        let said: methods::VoiceSealed = wire::decode(&said).unwrap();
+        let plain = delivery::open_as_node(&[7; 32], &said.offer).unwrap();
+        let (program, _): (String, Vec<u8>) = abi::decode(&plain).unwrap();
+        assert_eq!(program, view.program);
         assert!(
             view.voice_calls
                 .live(1)

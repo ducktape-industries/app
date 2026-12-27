@@ -149,6 +149,40 @@ fn a_notifier_no_node_could_give_starts_at_the_next_block() {
     assert_eq!(network.notifiers.running(), [program]);
 }
 
+/// The id a program's code was written as is read with the list, and kept with it for a start that reaches no node.
+#[test]
+fn a_program_is_found_by_the_id_its_code_was_written_as_and_still_with_no_node() {
+    use crate::runtime::notifier::tests::blob_of_section;
+    use crate::runtime::seat::tests::{FakeNode, blob_id};
+    use program::requires;
+
+    let written_as = "ducktape-industries/forge";
+    let stated = requires::Stated {
+        id: Some(written_as.into()),
+        ..Default::default()
+    };
+    let blob = blob_of_section(requires::SECTION, &requires::write(&stated));
+    let entry = ::programs::Entry {
+        program: "forge".into(),
+        code: blob_id(&blob),
+        params: Vec::new(),
+    };
+    let node = FakeNode::new(vec![entry], Vec::new(), vec![blob]).by_section();
+    let (network, asked_of) = (&node.network, &node.asked_of);
+    handle()
+        .block_on(read_roster(
+            asked_of.clone(),
+            &network.roster,
+            &network.seats,
+        ))
+        .unwrap();
+    assert_eq!(network.roster.named(written_as), "forge");
+
+    let started = Roster::default();
+    handle().block_on(list_recalled(asked_of, &started, &network.seats));
+    assert_eq!(started.named(written_as), "forge");
+}
+
 #[test]
 fn a_read_asked_for_while_one_is_in_flight_follows_it() {
     let reads = RosterReads::default();

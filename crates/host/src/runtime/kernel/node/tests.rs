@@ -2760,7 +2760,8 @@ enum Tells {
     Kept(u64),
 }
 
-/// The app holds none of that program's shapes: its own code says how it is asked and how it answers.
+/// The app holds none of that program's shapes: its own code says how it is asked and how it answers. An item names it
+/// by the id its code was written as, whatever this network runs it under.
 #[tokio::test]
 async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     use super::super::super::consent;
@@ -2768,6 +2769,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     use ::describe::{Description, Value, field};
     use std::collections::BTreeMap;
     const KEEPER: &str = "keeps-policies";
+    const WRITTEN_AS: &str = "acme/policies";
     let path = |id: &str| vec!["policy".to_owned(), id.to_owned()];
     let interface = abi::section::schema::interface::<u8, Asks, Tells>(KEEPER, &[], &[]);
     let labels = Tells::LinkPreviews(store::PageResponse {
@@ -2792,6 +2794,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
             code,
             bare: false,
         });
+    network.roster.written_for_test(KEEPER, WRITTEN_AS);
     let policy = |program: &str, id: &str| Value::Item {
         program: program.to_owned(),
         path: path(id),
@@ -2800,6 +2803,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     let policies = [
         policy(KEEPER, "1"),
         policy(KEEPER, "2"),
+        policy(WRITTEN_AS, "1"),
         policy("gone", "1"),
     ];
     let read = consent::Read {
@@ -2818,6 +2822,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     let _ = std::fs::remove_file(&cached);
     let called = BTreeMap::from([(path("1"), "anyone may write".to_owned())]);
     assert_eq!(names.items[KEEPER], called);
+    assert_eq!(names.items[WRITTEN_AS], called);
     assert!(
         names.items["gone"].is_empty(),
         "no program of that name runs"

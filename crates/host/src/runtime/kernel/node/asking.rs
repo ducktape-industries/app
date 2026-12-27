@@ -117,18 +117,15 @@ impl Asking {
     }
 }
 
-/// `call` as it would be signed for `view`, renamed to the program that has the name it is sent to
-/// now, and the role's card it asks for; `op.allow` stands in for that card.
+/// `call` as it would be signed for `view`, and the role's card it asks for; `op.allow` stands in for that card.
 pub(super) fn signing(
     view: &View,
-    call: &mut methods::Call,
+    call: &methods::Call,
     own: Option<u64>,
 ) -> (consent::Signing, Option<consent::RoleAsk>) {
-    let roster = view.connection.on.roster();
-    call.target = roster.current(&call.target);
     let signing = consent::Signing {
         program: view.program.to_owned(),
-        roles: roster.roles(),
+        roles: view.connection.on.roster().roles(),
         target: call.target.clone(),
         body: call.body.clone(),
         own,
@@ -139,16 +136,16 @@ pub(super) fn signing(
     (signing, role)
 }
 
-/// `op.submit`, to the program that has the name it is sent to now: signed once its target has said it takes nothing away, or once the person has
+/// `op.submit`: signed once its target has said it takes nothing away, or once the person has
 /// approved the card (`consent`). `op.allow` stands in for a role's card, never for what an op
 /// takes away.
 pub(in crate::runtime::kernel) fn spawn_submit(
     view: &mut View,
     id: u64,
-    mut call: methods::Call,
+    call: methods::Call,
     own: Option<u64>,
 ) {
-    let (signing, role) = signing(view, &mut call, own);
+    let (signing, role) = signing(view, &call, own);
     let payload = wire::encode(&call);
     let Some(admitted) = Admitted::of(view, id, role.is_some()) else {
         return;
@@ -178,9 +175,8 @@ pub(in crate::runtime::kernel) fn allow(view: &mut View, id: u64, payload: &[u8]
             "`op.allow` names no program",
         );
     }
-    let roster = view.connection.on.roster();
-    let target = roster.current(&target);
-    let roles = roster.roles();
+    let target = view.program_named(&target);
+    let roles = view.connection.on.roster().roles();
     let words = match consent::allowing(view.program, roles.as_ref(), &target) {
         Ok(Some(words)) if !view.allowed.holds(&target) => words,
         Ok(_) => return view.done(id),

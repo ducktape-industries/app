@@ -468,6 +468,7 @@ pub(super) fn changes(view: &mut View, id: u64, payload: &[u8]) {
         );
         return;
     }
+    let program = view.program_named(&program);
     let Some(node) = connected(view, id) else {
         return;
     };
@@ -1060,15 +1061,22 @@ fn named(call: methods::Call) -> Result<methods::Call, wire::Error> {
     }
 }
 
-/// The envelope of `program.query` or `op.submit` from `view`; `None`
-/// with the request refused `malformed_request` when it names no
-/// program. Any program may be named: whether a view may read or write
-/// it is that program's to decide, never the view's manifest's. The task
-/// decodes the envelope again: a string and the bytes, cheaper than
-/// carrying it.
+/// `call` to the program its target names for `view` ([`View::program_named`]).
+fn led(view: &View, call: methods::Call) -> methods::Call {
+    methods::Call {
+        target: view.program_named(&call.target),
+        body: call.body,
+    }
+}
+
+/// The envelope of `program.query`, `program.watch` or `op.submit` from
+/// `view`, to the program its target names for that view; `None` with the
+/// request refused `malformed_request` when it names no program. Any
+/// program may be named: whether a view may read or write it is that
+/// program's to decide, never the view's manifest's.
 pub(super) fn enveloped(view: &mut View, id: u64, payload: &[u8]) -> Option<methods::Call> {
     match call_of(payload) {
-        Ok(call) => Some(call),
+        Ok(call) => Some(led(view, call)),
         Err(refusal) => {
             view.reply(id, Err(refusal));
             None

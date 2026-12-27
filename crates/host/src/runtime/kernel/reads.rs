@@ -49,7 +49,7 @@ pub(in crate::runtime) fn places_moved(chain: &str) {
 
 pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
     let program = match methods::WatchReadPlaces::decode_request(payload) {
-        Ok(program) => program,
+        Ok(program) => view.program_named(&program),
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     if super::super::notify::stale(view) {
@@ -79,7 +79,7 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
 
 pub(super) fn count(view: &mut View, id: u64, payload: &[u8]) {
     let program = match methods::WatchNoticeCounts::decode_request(payload) {
-        Ok(program) => program,
+        Ok(program) => view.program_named(&program),
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     if super::super::notify::stale(view) {
@@ -345,6 +345,10 @@ mod tests {
     const CHAIN: &str = "duckpond#725bcad1";
 
     fn answered(view: &View, id: u64) -> Result<methods::ReadsOwed, String> {
+        item(view, id).map(|item| methods::WatchReadsOwed::decode_reply(&item).unwrap())
+    }
+
+    fn item(view: &View, id: u64) -> Result<Vec<u8>, String> {
         loop {
             let mut events = Vec::new();
             view.replies.drain_into(&mut events);
@@ -353,11 +357,66 @@ mod tests {
                 _ => None,
             });
             match said {
-                Some(Ok(item)) => return Ok(methods::WatchReadsOwed::decode_reply(&item).unwrap()),
+                Some(Ok(item)) => return Ok(item),
                 Some(Err(refusal)) => return Err(refusal.code),
                 None => std::thread::yield_now(),
             }
         }
+    }
+
+    #[test]
+    fn what_was_read_of_a_program_is_followed_by_the_id_its_code_was_written_as() {
+        let mut view = crate::runtime::kernel::tests::view_written_as("acme/talk");
+        view.connection.chain = "written-net#0a0b0c0d".into();
+        let read = methods::ReadPlace {
+            conversation: "request-test/room/r1".into(),
+            read_to: 3,
+            ..methods::ReadPlace::default()
+        };
+        let notice = methods::Notification {
+            title: "m".into(),
+            link: "duck://written-net-0a0b0c0d/@ducktape-industries/conversations/request-test/room/r1/4"
+                .into(),
+            ..methods::Notification::default()
+        };
+        let settings = notify::Settings {
+            banners: true,
+            in_front: false,
+            other_network: notify::OpensIn::default(),
+            views: Default::default(),
+            unasked: None,
+        };
+        {
+            let mut center = notify::center().lock();
+            center.shown(&view.connection.chain, &read);
+            center.post(
+                &view.connection.chain,
+                &settings,
+                "acme/bell",
+                "Bell",
+                notice,
+                0,
+            );
+        }
+        let asked = "acme/talk".to_owned();
+        follow(
+            &mut view,
+            1,
+            &methods::WatchReadPlaces::encode_request(&asked),
+        );
+        let places = methods::WatchReadPlaces::decode_reply(&item(&view, 1).unwrap()).unwrap();
+        assert_eq!(places.places, [read]);
+        count(
+            &mut view,
+            2,
+            &methods::WatchNoticeCounts::encode_request(&asked),
+        );
+        let counts = methods::WatchNoticeCounts::decode_reply(&item(&view, 2).unwrap()).unwrap();
+        let unread = methods::NoticeCount {
+            conversation: "request-test/room/r1".into(),
+            unread: 1,
+        };
+        assert_eq!(counts.counts, [unread]);
     }
 
     #[test]

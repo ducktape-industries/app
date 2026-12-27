@@ -296,6 +296,11 @@ pub(super) struct View {
 }
 
 impl View {
+    /// The program `id` names as this view asks for it: its own where that was written as `id`.
+    pub(super) fn program_named(&self, id: &str) -> String {
+        self.connection.on.roster().asked_by(self.program, id)
+    }
+
     pub(super) fn debug_dump(&self) -> String {
         let hash = noded_client::hex::hex_encode(&self.running.code_hash());
         format!(

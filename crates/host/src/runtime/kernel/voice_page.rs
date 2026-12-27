@@ -264,7 +264,7 @@ pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {
     };
     let (reply, answered) = oneshot::channel();
     let call = ask.call;
-    let command = Command::Seal(ask.node, ask.program, reply);
+    let command = Command::Seal(ask.node, view.program_named(&ask.program), reply);
     let handed = view
         .voice_calls
         .live(call)

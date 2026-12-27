@@ -2,15 +2,18 @@
 //! roster, seats and notifiers; the rail rows drawn from a roster, the loads a connect or a new
 //! block starts, and the reading of a `duck://` link against a roster.
 use super::faces::{Face, Faces};
+use super::names::Names;
 use super::*;
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, phrase};
 
-/// What every view is handed: its session, and whether a node has said which account its key holds.
+/// What every view is handed: its session, whether a node has said which account its key holds, and which
+/// programs the network runs under another id, which each view is told as its own program sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Props {
     session: wire::methods::Session,
     account_learned: bool,
+    names: Arc<Names>,
 }
 
 /// Whose a view's things on this device are.
@@ -27,8 +30,20 @@ pub(super) enum Reader<'a> {
 }
 
 impl Props {
+    pub fn with_names(self, names: Arc<Names>) -> Self {
+        Self { names, ..self }
+    }
+
     pub(super) fn session(&self) -> &wire::methods::Session {
         &self.session
+    }
+
+    /// The session as the view of `program` is told it.
+    pub(super) fn session_of(&self, program: &str) -> wire::methods::Session {
+        wire::methods::Session {
+            runs_as: self.names.told_to(program),
+            ..self.session.clone()
+        }
     }
 
     fn reader(&self) -> Reader<'_> {
@@ -60,8 +75,10 @@ pub fn props(
             signer: key.into(),
             account: account.flatten(),
             endpoint: endpoint.into(),
+            runs_as: Vec::new(),
         },
         account_learned: account.is_some(),
+        names: Arc::default(),
     }
 }
 
@@ -580,7 +597,7 @@ impl Network {
     pub fn parse_link(&self, roster: &Roster, link: &str) -> Link {
         match parse_link_among(link, &self.rail(roster)) {
             Link::Chain(mut parsed) if self.chain() == Some(parsed.chain.to_string().as_str()) => {
-                parsed.program = roster.current(&parsed.program);
+                parsed.program = roster.named(&parsed.program);
                 Link::Chain(parsed)
             }
             other => other,
@@ -853,6 +870,8 @@ struct Bound {
     roles: Option<abi::Roles>,
     renames: Vec<(String, String)>,
     serves_files: std::collections::HashMap<abi::BlobId, bool>,
+    /// The id each code says it was written as, `None` for one that says none.
+    written_as: std::collections::HashMap<abi::BlobId, Option<String>>,
     due: Due,
     listed: Listed,
     /// What this device kept of the list was read, whether it held one.
@@ -1020,6 +1039,30 @@ impl Roster {
             .collect()
     }
 
+    /// Which program each id names here.
+    pub fn names(&self) -> Names {
+        let programs = self.lock();
+        let bound = self.bound();
+        let listed = (programs.iter())
+            .map(|program| {
+                let written_as = bound.written_as.get(&program.code).cloned().flatten();
+                (program.name.clone(), written_as)
+            })
+            .collect();
+        Names::new(bound.renames.clone(), listed)
+    }
+
+    /// The program an id in a link or an address names here ([`Names::named`]).
+    pub fn named(&self, id: &str) -> String {
+        self.names().named(id).to_owned()
+    }
+
+    /// The program `id` names for the view of `own` ([`Names::asked_by`]).
+    pub(super) fn asked_by(&self, own: &str, id: &str) -> String {
+        self.names().asked_by(own, id).to_owned()
+    }
+
+    /// The id `program` goes by now, after a rename: what a person has of it follows it there.
     pub fn current(&self, program: &str) -> String {
         self.bound()
             .renames
@@ -1207,6 +1250,17 @@ impl Roster {
         }
     }
 
+    /// The id each program listed was written as, by its code, as this device keeps it.
+    fn written_as(&self) -> crate::backend::views::WrittenAs {
+        let programs = self.lock().clone();
+        let bound = self.bound();
+        let said = |program: crate::backend::views::Program| {
+            let written_as = bound.written_as.get(&program.code)?;
+            Some((program.code, written_as.clone()))
+        };
+        programs.into_iter().filter_map(said).collect()
+    }
+
     pub fn serves_files(&self, program: &str) -> bool {
         let Some((code, bare)) = self.code(program) else {
             return false;
@@ -1214,13 +1268,17 @@ impl Roster {
         !bare && self.bound().serves_files.get(&code) == Some(&true)
     }
 
-    fn unjudged(&self, programs: &[crate::backend::views::Program]) -> Vec<(abi::BlobId, bool)> {
+    /// The codes of `programs` that `is_known` holds nothing of yet, each once.
+    fn unread(
+        &self,
+        programs: &[crate::backend::views::Program],
+        is_known: impl Fn(&Bound, &abi::BlobId) -> bool,
+    ) -> Vec<(abi::BlobId, bool)> {
         let bound = self.bound();
         let mut codes: Vec<(abi::BlobId, bool)> = Vec::new();
         for program in programs.iter().filter(|program| !program.bare) {
-            let judged = bound.serves_files.contains_key(&program.code);
             let asked = codes.iter().any(|(code, _)| *code == program.code);
-            if !judged && !asked {
+            if !is_known(&bound, &program.code) && !asked {
                 codes.push((program.code, false));
             }
         }
@@ -1238,6 +1296,13 @@ impl Roster {
         });
         let serves = crate::runtime::artifact::reads_files(section);
         self.bound().serves_files.insert(code, serves);
+    }
+
+    /// The code `program` is listed at says it was written as `id`: a test's.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn written_for_test(&self, program: &str, id: &str) {
+        let (code, _) = self.code(program).expect("a program listed for the test");
+        self.bound().written_as.insert(code, Some(id.to_owned()));
     }
 
     /// Whether it lists `program`: a link to anything else names nothing.
@@ -1573,7 +1638,9 @@ async fn judge_files(
     components: &crate::backend::views::Components,
     programs: &[crate::backend::views::Program],
 ) {
-    let codes = roster.unjudged(programs);
+    let codes = roster.unread(programs, |bound, code| {
+        bound.serves_files.contains_key(code)
+    });
     let mut judged = Vec::new();
     components
         .read(
@@ -1590,6 +1657,34 @@ async fn judge_files(
         )
         .await;
     roster.bound().serves_files.extend(judged);
+}
+
+/// Which id each of `programs` was written as, read once out of its code.
+async fn read_ids(
+    roster: &Roster,
+    components: &crate::backend::views::Components,
+    programs: &[crate::backend::views::Program],
+) {
+    use program::requires;
+    let codes = roster.unread(programs, |bound, code| bound.written_as.contains_key(code));
+    let stated = |section: &[u8]| requires::read(section).ok().and_then(|stated| stated.id);
+    let mut read = Vec::new();
+    components
+        .read(
+            &codes,
+            crate::backend::views::Component::Requires,
+            |_| {},
+            |(code, _), section| {
+                if let Ok(section) = section {
+                    read.push((code, section.and_then(|(section, _)| stated(&section))));
+                }
+            },
+        )
+        .await;
+    if !read.is_empty() {
+        roster.bound().written_as.extend(read);
+        rail_moved();
+    }
 }
 
 pub(super) async fn read_roster(
@@ -1632,14 +1727,17 @@ async fn list_recalled(asked_of: &Connection, roster: &Roster, registry: &Regist
     if !roster.lists_nothing_yet() {
         return;
     }
-    let Some(kept) = components.recall().await else {
+    let Some((kept, written_as)) = components.recall().await else {
         return;
     };
     let faces = components.recall_faces().await;
     if let Some(network) = asked_of.on.get() {
         network.faces.recall(&asked_of.chain, faces);
     }
-    roster.bound().serves_files.extend(kept.serves_files);
+    let mut bound = roster.bound();
+    bound.serves_files.extend(kept.serves_files);
+    bound.written_as.extend(written_as);
+    drop(bound);
     let answered = Answered {
         programs: kept.programs,
         roles: kept.roles,
@@ -1691,6 +1789,7 @@ async fn programs_read(
             .await;
         refreshed.map_err(|error| ("section_index_unreadable", error))?;
         judge_files(roster, components, &programs).await;
+        read_ids(roster, components, &programs).await;
     }
     let listed_before = roster.codes();
     let newly_listed = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
@@ -1725,7 +1824,7 @@ async fn programs_read(
     };
     super::seat::read_ahead(loads);
     if let Some(components) = &asked_of.components {
-        components.keep(roster.kept()).await;
+        components.keep(roster.kept(), roster.written_as()).await;
         if newly_listed {
             if let Some(network) = asked_of.on.get() {
                 network.faces.keep(&asked_of);
@@ -2113,6 +2212,23 @@ mod local_link_tests {
         assert_eq!(program(&here), "ducktape-industries/arcade");
         assert_eq!(program(&there), "arcade");
         assert_eq!(program(&named), "chat");
+    }
+
+    #[test]
+    fn a_link_names_the_program_its_id_was_written_for_on_its_own_chain_alone() {
+        let network = Network::new();
+        network.bind_for_test("testkit#0a1b2c3d");
+        let roster = Roster::listing(&["forge"]);
+        roster.written_for_test("forge", "ducktape-industries/forge");
+        let program = |chain: &str| {
+            let link = ducklink::mint(chain, "ducktape-industries/forge", &["project"]).unwrap();
+            match network.parse_link(&roster, &link) {
+                Link::Chain(parsed) => parsed.program,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(program("testkit#0a1b2c3d"), "forge");
+        assert_eq!(program("elsewhere#0a1b2c3d"), "ducktape-industries/forge");
     }
 
     #[test]

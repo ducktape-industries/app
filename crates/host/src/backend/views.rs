@@ -25,7 +25,7 @@ mod components;
 mod kept;
 mod unused;
 pub use components::{Component, Components, Lifted, Outline, Read};
-pub use kept::Kept;
+pub use kept::{Kept, WrittenAs};
 pub use unused::{InUse, Stored};
 
 use abi::BlobId;

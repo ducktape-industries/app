@@ -87,7 +87,17 @@ programs and then moves the pin here.
   every key into the seats goes through `runtime::current_id`, which maps
   the programs role's renames to the id it runs under now, and what its view
   kept under the former id, its secrets included (`secrets::carry`), moves
-  to the new one on first use. The app links no program, only the contract
+  to the new one on first use. A network may also put a program's code up
+  under a name of its own, which no rename says. The code states the id it was
+  written as (`program::requires`), which is what its view, other views and a
+  link made elsewhere call it by, and `crates/host/src/runtime/names.rs` says
+  which program an id names: a view's own first, then the one of that name,
+  now or before a rename, then the one whose code states it. The kernel relay
+  leads each request there once, before anyone is asked to approve it; links
+  and the types a view takes are read by it; and `Session::runs_as` tells a
+  view the ids that differ, for what it writes where the app reads nothing.
+  Any code may state any id, so what a person has of a program follows a
+  rename alone. The app links no program, only the contract
   crates that hold a program's ops, queries and replies; `tools/dep-gate.sh`
   refuses a program's own crate anywhere outside tests. Through those the host
   still calls particular programs by name and runs features of theirs, such as

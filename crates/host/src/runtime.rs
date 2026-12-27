@@ -32,6 +32,7 @@ mod held_twice;
 mod kernel;
 mod keys;
 pub(crate) mod left;
+mod names;
 pub(crate) mod notifier;
 pub mod notify;
 mod owners;
@@ -65,6 +66,7 @@ pub use kernel::shown_title;
 pub use kernel::slot;
 #[cfg(feature = "av")]
 pub use kernel::wire_line;
+pub use names::Names;
 pub use roster::{
     Door, Link, Note, Prep, Props, RailRow, Ships, key_props, link_to, props, valid_route,
 };

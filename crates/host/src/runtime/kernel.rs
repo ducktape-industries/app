@@ -381,8 +381,9 @@ pub(super) fn answer(
             view.sync_route();
         }
         (Capability::Program, "query") => {
-            if node::enveloped(view, id, payload).is_some() {
-                spawn_asked(view, id, payload, query, "host_call.program.query")
+            if let Some(call) = node::enveloped(view, id, payload) {
+                let ask = wire::encode(&call);
+                spawn_asked(view, id, &ask, query, "host_call.program.query")
             }
         }
         (Capability::Chain, "status") => {
@@ -498,13 +499,7 @@ pub(super) fn answer(
         (Capability::Blob, "section") => {
             spawn_asked(view, id, payload, blob_section, "host_call.blob.section")
         }
-        (Capability::Program, "describe") => spawn_asked(
-            view,
-            id,
-            payload,
-            describe::describe,
-            "host_call.program.describe",
-        ),
+        (Capability::Program, "describe") => describe::answer(view, id, payload),
         (Capability::Program, "changes") => changes(view, id, payload),
         (Capability::Program, "watch") => watch(view, id, payload),
         (Capability::Chain, "heads") => heads(view, id, payload),

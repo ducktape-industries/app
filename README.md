@@ -276,11 +276,12 @@ newest Linux archive of each channel.
   support must be active on the node; unavailable metadata is an error,
   not a silent full-program download in trust mode.
   What a node lists is kept beside its section cache (`backend/views/kept.rs`: the
-  programs and their code, the roles, the renames, the section index), one record per
-  chain and node. A network taken up again lists its programs from that before its node
-  answers, and while it cannot be reached; the node's own list takes its place, and only
-  a program whose code moved loads again. Beside it stands what each of those programs last
-  said of its view, its manifest's text, or that it ships none (`runtime/faces.rs` owns it):
+  programs and their code, the id each code says it was written as, the roles, the
+  renames, the section index), one record per chain and node. A network taken up again
+  lists its programs from that before its node answers, and while it cannot be reached;
+  the node's own list takes its place, and only a program whose code moved loads again.
+  Beside it stands what each of those programs last said of its view, its manifest's
+  text, or that it ships none (`runtime/faces.rs` owns it):
   the rail, Home and the sidebar's view draw every program by its name, icon, tint, group
   and order from the first frame, before any of its code is read. A program's face stays
   over a reconnect, another node and an update until the code it runs now has been read,
@@ -536,7 +537,7 @@ earlier one, and when each can go.
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
 | `crates/host/src/runtime/devices.rs` | the views the person let use the camera or microphone, by network and program: a view that draws a camera or microphone piece, or opens a voice call, is asked for once through the consent card (`runtime/consent.rs`), the allow kept in `prefs.json` (`view_devices`) and a refusal not kept, and a grant removed closes what it opened at once; a microphone that publishes into a call is up whatever the answer, muted until it is yes, and one the view muted is not asked for; Settings lists the ones of the network on screen, and has no Camera and mic entry (on a phone, no section) while there is none |
 | `crates/voice-call`, `crates/host/src/runtime/kernel/voice.rs` | a view's voice call (`voice.*`, feature `call`): `crates/voice-call` runs one WebRTC call (str0m: ICE, DTLS on the app's aws-lc-rs, SRTP, one SCTP text channel) on a thread of its own, the offer made there and the answer handed in, over UDP and TCP to every candidate the answer offers (`crates/voice-call/src/native/paths.rs`); `kernel/voice.rs` answers the methods and bridges the app's one voice I/O (`ducktape_av::voice`), the microphone encoded as Opus into the call and its audio onto the speaker, the microphone released while muted or not yet connected; a call that loses its path says `Reconnecting` (`kernel/voice_items.rs`, to views at wire level 41 on) while it rebinds to the routes there are and dials again, and ends after 30 s without one; dropping `voice.open` hangs up; `kernel/voice_room.rs` lends a view's room to one `voice.join` call (the room's voices mixed into it, its audio onto the lent track), either end ending the other |
-| `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, what each program last said of its view (`runtime/faces.rs`), the kernel relay |
+| `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, what each program last said of its view (`runtime/faces.rs`), which program an id names (`runtime/names.rs`), the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key (core's `keystore::device`, with the Mac's Touch ID store in front of it), passkeys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it converts (`src/backend/convert.rs`) |
 | `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and the one right they give (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`), whose screen actions are the ones open views offer, kept and run by the host's one index of them (`crates/host/src/runtime/kernel/acts.rs`) |

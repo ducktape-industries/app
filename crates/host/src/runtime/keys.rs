@@ -195,7 +195,7 @@ pub(super) fn answer(
 }
 
 fn its_own(view: &View, asked: &str) -> Option<&'static str> {
-    (view.program == asked).then_some(view.program)
+    (view.program_named(asked) == view.program).then_some(view.program)
 }
 
 fn located(view: &View, props: &Option<Props>, asked: &str) -> Result<Disk, wire::Error> {

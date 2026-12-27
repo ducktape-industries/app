@@ -1294,10 +1294,11 @@ impl View {
         }
         crate::runtime::store::follow(self, props);
         let was = std::mem::replace(&mut self.props_followed, props.clone());
-        let session = props.as_ref().map(Props::session);
-        let session_moved = session != was.as_ref().map(Props::session);
+        let told = |props: &Option<Props>| Some(props.as_ref()?.session_of(self.program));
+        let (was, session) = (told(&was), told(props));
+        let session_moved = session != was;
         if let Some(session) = session.filter(|_| session_moved) {
-            self.publish(super::Topic::Session, wire::encode(session));
+            self.publish(super::Topic::Session, wire::encode(&session));
         }
     }
 

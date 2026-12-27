@@ -2,7 +2,7 @@
 //! per view pane the shell's windows hold, placed where the shell says
 //! (`place`: its window, and where it sits beyond it), told when it left
 //! every window, and handed the session as
-//! its props (`Session` and `Account`, observed here; a
+//! its props (`Session`, `Account` and the names `Rail` reads, observed here; a
 //! seat turns only when they moved). It routes what a seat asks for:
 //! a badge to `Rail`, a notice to `Notifications`, a slot view's trails to
 //! `Trails`; what concerns the shell's windows (a title, a view seated, a
@@ -82,7 +82,12 @@ pub enum SeatsEvent {
     Turned(u64),
 }
 
-fn props_of(session: &Entity<Session>, account: &Entity<Account>, cx: &App) -> Props {
+fn props_of(
+    session: &Entity<Session>,
+    account: &Entity<Account>,
+    rail: &Entity<Rail>,
+    cx: &App,
+) -> Props {
     let session = session.read(cx).get();
     let held = account.read(cx);
     let account = held.get().account.as_ref();
@@ -93,6 +98,7 @@ fn props_of(session: &Entity<Session>, account: &Entity<Account>, cx: &App) -> P
         account.map(|holds| holds.as_ref().map(|(number, _)| *number)),
         &session.connected_rpc,
     )
+    .with_names(rail.read(cx).names().clone())
 }
 
 pub struct Seats {
@@ -136,12 +142,13 @@ impl Seats {
         let mut this = Self {
             map: BTreeMap::new(),
             leaving: BTreeMap::new(),
-            props: props_of(session, account, cx),
+            props: props_of(session, account, rail, cx),
             key: Vec::new(),
             _intents,
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
+                cx.observe(rail, |this, _, cx| this.props_moved(cx)),
                 cx.observe_global::<MayEnd>(|this, cx| this.may_end(cx.global::<MayEnd>().0, cx)),
                 cx.observe_global::<crate::locale::Languages>(|this, cx| this.key_moved(cx)),
             ],
@@ -205,7 +212,7 @@ impl Seats {
 
     fn props_moved(&mut self, cx: &mut Context<Self>) {
         self.key_moved(cx);
-        let props = props_of(&self.session, &self.account, cx);
+        let props = props_of(&self.session, &self.account, &self.rail, cx);
         if props == self.props {
             return;
         }

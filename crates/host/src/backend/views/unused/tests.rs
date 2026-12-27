@@ -99,18 +99,21 @@ fn known(name: &str) -> Arc<Components> {
 
 fn listed(on: &Components, codes: &[u8]) {
     block_on(
-        on.keep(Kept {
-            programs: (codes.iter())
-                .map(|seed| Program {
-                    name: format!("program-{seed}"),
-                    code: program(*seed),
-                    bare: false,
-                })
-                .collect(),
-            roles: None,
-            renames: Vec::new(),
-            serves_files: Vec::new(),
-        }),
+        on.keep(
+            Kept {
+                programs: (codes.iter())
+                    .map(|seed| Program {
+                        name: format!("program-{seed}"),
+                        code: program(*seed),
+                        bare: false,
+                    })
+                    .collect(),
+                roles: None,
+                renames: Vec::new(),
+                serves_files: Vec::new(),
+            },
+            Vec::new(),
+        ),
     );
 }
 

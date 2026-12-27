@@ -5,7 +5,9 @@
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
-use crate::runtime::{Door, Link, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer};
+use crate::runtime::{
+    Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer,
+};
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use futures::StreamExt as _;
@@ -147,6 +149,7 @@ pub struct Rail {
     roster: Roster,
     list: ProgramList,
     recalls: bool,
+    names: Arc<Names>,
     network: Arc<Network>,
     session: WeakEntity<Session>,
     _drain: Task<()>,
@@ -197,6 +200,7 @@ impl Rail {
             badges: BTreeMap::new(),
             list: roster.list(),
             recalls: roster.recalls(),
+            names: Arc::new(roster.names()),
             roster,
             network,
             session: session.downgrade(),
@@ -263,14 +267,14 @@ impl Rail {
 
     fn named(&self) -> Named<'_> {
         Named {
-            conversations: self.roster.current(conversations::PROGRAM),
+            conversations: self.roster.named(conversations::PROGRAM),
             serves_files: Box::new(|program| self.roster.serves_files(program)),
         }
     }
 
     fn type_now(&self, taken: &str) -> String {
         match taken.rsplit_once('/') {
-            Some((program, kind)) => manifest::taken_type(&self.roster.current(program), kind),
+            Some((program, kind)) => manifest::taken_type(&self.roster.named(program), kind),
             None => taken.to_owned(),
         }
     }
@@ -306,6 +310,11 @@ impl Rail {
 
     pub fn rows(&self) -> &[RailRow] {
         &self.rows
+    }
+
+    /// Which program each id names on this network, as the rows were read.
+    pub(super) fn names(&self) -> &Arc<Names> {
+        &self.names
     }
 
     /// What this network calls the program it once listed as `program`.
@@ -375,14 +384,16 @@ impl Rail {
         let spotlights = self.network.spotlights(&self.roster);
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
-        let unmoved = (&rows, &spotlights, &shortcuts)
-            == (&self.rows, &self.spotlights, &self.shortcuts)
+        let names = self.roster.names();
+        let unmoved = (&rows, &spotlights, &shortcuts, &names)
+            == (&self.rows, &self.spotlights, &self.shortcuts, &*self.names)
             && (list, recalls) == (self.list, self.recalls);
         if unmoved {
             return false;
         }
         (self.rows, self.spotlights, self.shortcuts) = (rows, spotlights, shortcuts);
         (self.list, self.recalls) = (list, recalls);
+        self.names = Arc::new(names);
         cx.notify();
         true
     }
@@ -778,35 +789,47 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_conversation_of_a_renamed_program_lands_in_the_view_that_takes_it_under_either_name(
+    fn a_conversation_lands_in_the_view_that_takes_it_under_each_name_its_program_goes_by(
         cx: &mut TestAppContext,
     ) {
         const TAKER: &str = "renamed-chat-test-view";
-        const RENAMED: &str = "ducktape-industries/chat";
+        const WRITTEN: &str = "ducktape-industries/chat";
         let here = "renamed-chat-test#0a1b2c3d";
-        let roster = Roster::listing(&[TAKER, RENAMED, conversations::PROGRAM]);
-        roster.renamed(vec![("chat".to_owned(), RENAMED.to_owned())]);
-        let (_send, changes) = futures::channel::mpsc::unbounded();
-        let session = cx.update(crate::session::tests::session);
-        let network = crate::runtime::Network::new();
-        let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
-        let room = vec!["chat/room".to_owned()];
-        crate::runtime::opens::takes(here, TAKER, room, view_wire::MARKED_TAKEN_LEVEL);
+        let renamed = Roster::listing(&[TAKER, WRITTEN, conversations::PROGRAM]);
+        renamed.renamed(vec![("chat".to_owned(), WRITTEN.to_owned())]);
+        let put_up = Roster::listing(&[TAKER, conversations::PROGRAM]);
+        put_up.list_for_test(crate::backend::views::Program {
+            name: "chat".into(),
+            code: abi::BlobId::Sha256([7; 32]),
+            bare: false,
+        });
+        put_up.written_for_test("chat", WRITTEN);
         let lands = Opening::Seat {
             program: TAKER,
             route: Some("room:general/5".into()),
             notice: None,
         };
-        for program in ["chat", RENAMED] {
-            let resource = conversations::Resource::new(program, "room", "general");
-            let at = conversations::Address::at(resource, Vec::new());
-            let path = conversations::link::path(&at, Some(5));
-            let tail: Vec<&str> = path.iter().map(String::as_str).collect();
-            let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
-            let opened = rail.read_with(cx, |rail, app| rail.opening(&link, here, app));
-            assert_eq!(opened, lands, "{link}");
+        for (roster, takes) in [
+            (renamed, "chat/room"),
+            (put_up, "ducktape-industries/chat/room"),
+        ] {
+            let (_send, changes) = futures::channel::mpsc::unbounded();
+            let session = cx.update(crate::session::tests::session);
+            let network = crate::runtime::Network::new();
+            let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
+            let room = vec![takes.to_owned()];
+            crate::runtime::opens::takes(here, TAKER, room, view_wire::MARKED_TAKEN_LEVEL);
+            for program in ["chat", WRITTEN] {
+                let resource = conversations::Resource::new(program, "room", "general");
+                let at = conversations::Address::at(resource, Vec::new());
+                let path = conversations::link::path(&at, Some(5));
+                let tail: Vec<&str> = path.iter().map(String::as_str).collect();
+                let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+                let opened = rail.read_with(cx, |rail, app| rail.opening(&link, here, app));
+                assert_eq!(opened, lands, "{link} where {takes} is taken");
+            }
+            crate::runtime::opens::takes(here, TAKER, Vec::new(), 0);
         }
-        crate::runtime::opens::takes(here, TAKER, Vec::new(), 0);
     }
 
     #[gpui_kit::test]

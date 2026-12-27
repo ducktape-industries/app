@@ -69,6 +69,14 @@ fn a_view_reaches_its_own_programs_member_alone() {
 }
 
 #[test]
+fn a_view_reaches_its_programs_member_by_the_id_its_code_was_written_as() {
+    let view = crate::runtime::kernel::tests::view_written_as("acme/talk");
+    assert_eq!(its_own(&view, "acme/talk"), Some(view.program));
+    assert_eq!(its_own(&view, view.program), Some(view.program));
+    assert_eq!(its_own(&view, "acme/mail"), None);
+}
+
+#[test]
 fn an_ended_turn_frees_its_holder() {
     let member = Member::default();
     member.seat.blocking_lock().holder = Some(7);

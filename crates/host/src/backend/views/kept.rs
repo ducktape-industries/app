@@ -4,6 +4,7 @@
 use super::components::Components;
 use super::{BlobId, Program};
 use crate::backend::blobs;
+use abi::open::Later;
 use borsh::{BorshDeserialize, BorshSerialize};
 use noded_client::fs::{Answer, Change};
 use programs::SectionLayout;
@@ -19,10 +20,15 @@ pub struct Kept {
     pub serves_files: Vec<(BlobId, bool)>,
 }
 
+/// The id each code says it was written as, `None` for one that says none.
+pub type WrittenAs = Vec<(BlobId, Option<String>)>;
+
 #[derive(BorshSerialize, BorshDeserialize)]
 struct Record {
     listed: Kept,
     layouts: Vec<(BlobId, SectionLayout)>,
+    /// None in a record an app before it kept.
+    written_as: Later<WrittenAs>,
 }
 
 /// Each program's name and its view's manifest, none for one that ships no view.
@@ -51,10 +57,14 @@ pub(super) fn listed_in(root: &Path) -> Option<Kept> {
 }
 
 impl Components {
-    pub async fn keep(&self, listed: Kept) {
-        let layouts = self.only_layouts_of(&listed.programs);
+    pub async fn keep(&self, listed: Kept, written_as: WrittenAs) {
+        let record = Record {
+            layouts: self.only_layouts_of(&listed.programs),
+            listed,
+            written_as: Later(written_as),
+        };
         let path = self.root().join(LISTED);
-        let written = rt::task::blocking_on(move || write(&path, &Record { listed, layouts }));
+        let written = rt::task::blocking_on(move || write(&path, &record));
         if let Ok(Err(error)) = written.await {
             tracing::warn!(target: "ducktape::app", %error, "what the node listed was not kept");
         }
@@ -69,12 +79,16 @@ impl Components {
         }));
     }
 
-    pub async fn recall(&self) -> Option<Kept> {
+    pub async fn recall(&self) -> Option<(Kept, WrittenAs)> {
         let root = self.root().to_owned();
         let record = blobs::blocking(move || Ok(record_in(&root)));
-        let Record { listed, layouts } = record.await.ok().flatten()?;
+        let Record {
+            listed,
+            layouts,
+            written_as: Later(written_as),
+        } = record.await.ok().flatten()?;
         self.take_layouts(layouts);
-        Some(listed)
+        Some((listed, written_as))
     }
 
     pub async fn recall_faces(&self) -> Faces {

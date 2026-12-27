@@ -17,12 +17,12 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
     if let Err(why) = well_formed(&steps) {
         return view.refuse(id, refusal::MALFORMED_REQUEST, why);
     }
-    let roster = view.connection.on.roster().clone();
-    let roles = roster.roles();
+    let roster = view.connection.on.roster();
+    let (names, roles) = (roster.names(), roster.roles());
     let steps: Vec<Step> = steps
         .into_iter()
         .map(|mut step| {
-            step.target = roster.current(&step.target);
+            step.target = names.asked_by(view.program, &step.target).to_owned();
             let signing = consent::Signing {
                 program: view.program.to_owned(),
                 roles: roles.clone(),

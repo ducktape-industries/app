@@ -44,6 +44,19 @@ pub(in crate::runtime) fn view() -> View {
     view
 }
 
+/// [`view`]'s, its program listed at code that says it was written as `id`.
+pub(in crate::runtime) fn view_written_as(id: &str) -> View {
+    let view = view();
+    let roster = own_network().roster.clone();
+    roster.list_for_test(crate::backend::views::Program {
+        name: view.program.into(),
+        code: abi::BlobId::Sha256([0xa8; 32]),
+        bare: false,
+    });
+    roster.written_for_test(view.program, id);
+    view
+}
+
 /// The in-order queue `name` held by a job that waits for the returned
 /// sender to send or drop, so every job queued behind it waits too.
 pub(in crate::runtime) fn held(name: &str) -> std::sync::mpsc::Sender<()> {
@@ -1990,6 +2003,110 @@ fn an_op_to_a_programs_old_name_asks_what_that_program_asks() {
     );
     assert!(heads.try_recv().is_err(), "nothing was signed");
     network.roster.renamed(Vec::new());
+}
+
+/// A network may run a program's code under a name of its own. What the program's screen asks by the id that code
+/// was written as goes to it, and the card shows its own words.
+#[test]
+fn what_a_screen_asks_by_the_id_its_program_was_written_as_goes_to_that_program() {
+    use super::super::consent;
+    use super::describe::tests::{list_marking, warns};
+    let network = own_network();
+    let _serial = roles_serial();
+    let _roles = acl_roles(&network);
+    list_marking(&network, "request-test", 0xa7, false, None, Some(&warns()));
+    network
+        .roster
+        .written_for_test("request-test", "acme/notes");
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, heads, _node) = seated_view(&network, &seat);
+
+    let asks = |target: &str| {
+        wire::encode(&methods::Call {
+            target: target.into(),
+            body: vec![1, 2, 3],
+        })
+    };
+    for (id, named) in [
+        ("acme/notes", "request-test"),
+        ("request-test", "request-test"),
+        ("acme/other", "acme/other"),
+    ] {
+        let call = node::enveloped(&mut view, 9, &asks(id)).unwrap();
+        assert_eq!(
+            (call.target.as_str(), &call.body[..]),
+            (named, &[1, 2, 3][..])
+        );
+    }
+
+    press(&mut view);
+    submitted(&mut view, 1, "acme/notes");
+    let (alone, words) = asked();
+    assert_eq!(words.head, "The note is deleted");
+    assert!(!consent::answer(alone, false));
+    assert_eq!(
+        outcome(&mut view),
+        (1, Some(refusal::CONSENT_REFUSED.into()))
+    );
+
+    press(&mut view);
+    let step = methods::BulkStep {
+        target: "acme/notes".into(),
+        body: vec![1, 2, 3],
+        fills: vec![],
+    };
+    let request = wire::Request {
+        id: 2,
+        kind: "op.bulk".into(),
+        payload: wire::encode(&vec![step]),
+    };
+    view.answer(request, &None);
+    let (together, words) = asked();
+    assert_eq!(words.head, "The note is deleted");
+    assert!(
+        words.facts[0].value.ends_with("(request-test)"),
+        "{words:?}"
+    );
+    assert!(!consent::answer(together, false));
+    assert_eq!(
+        outcome(&mut view),
+        (2, Some(refusal::CONSENT_REFUSED.into()))
+    );
+    assert!(heads.try_recv().is_err(), "nothing was signed");
+}
+
+/// The app reads no id inside an op or a link, so a view is told which programs run under another, as its own
+/// program sees it, and again as that moves.
+#[test]
+fn a_view_is_told_the_ids_its_network_runs_programs_under() {
+    use super::super::names::Names;
+    let mut view = view();
+    let on = |written_as: Option<&str>| {
+        let listed = [
+            ("request-test", written_as),
+            ("acme/chat", Some("acme/chat")),
+        ];
+        let listed = listed.map(|(program, id)| (program.to_owned(), id.map(str::to_owned)));
+        let session = super::super::props(true, "test-network", "", None, "");
+        Some(session.with_names(std::sync::Arc::new(Names::new(Vec::new(), listed.into()))))
+    };
+    let told = |view: &mut View| {
+        let Some(wire::Event::Response { result, .. }) = view.pending.pop() else {
+            panic!("the view is told nothing")
+        };
+        let session: methods::Session = wire::decode(&result.unwrap()).unwrap();
+        session.runs_as("acme/notes").to_owned()
+    };
+    let request = wire::Request {
+        id: 22,
+        kind: "host.session".into(),
+        payload: Vec::new(),
+    };
+    view.answer(request, &on(None));
+    assert_eq!(told(&mut view), "acme/notes");
+    view.sync_props(&on(Some("acme/notes")));
+    assert_eq!(told(&mut view), "request-test");
 }
 
 /// One press puts up one card: of two marked ops sent on it one asks and the other is refused, and

@@ -128,6 +128,11 @@ fn notifier_starting(
 /// A program's code blob carrying `view` as its view section, as a
 /// founding packs it: a core module of custom sections.
 pub(in crate::runtime) fn blob_carrying(view: &[u8]) -> Vec<u8> {
+    blob_of_section(crate::backend::views::VIEW_SECTION, view)
+}
+
+/// A program's code blob whose one section is `name`, holding `held`.
+pub(in crate::runtime) fn blob_of_section(name: &str, held: &[u8]) -> Vec<u8> {
     fn leb(out: &mut Vec<u8>, mut value: usize) {
         loop {
             let byte = (value & 0x7f) as u8;
@@ -138,11 +143,10 @@ pub(in crate::runtime) fn blob_carrying(view: &[u8]) -> Vec<u8> {
             }
         }
     }
-    let name = crate::backend::views::VIEW_SECTION.as_bytes();
     let mut body = Vec::new();
     leb(&mut body, name.len());
-    body.extend_from_slice(name);
-    body.extend_from_slice(view);
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(held);
     let mut blob = b"\0asm\x01\0\0\0\0".to_vec();
     leb(&mut blob, body.len());
     blob.extend_from_slice(&body);

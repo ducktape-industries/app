@@ -312,7 +312,8 @@ impl View {
             }
             (Capability::Host, "session") => {
                 self.sync_props(props);
-                let session = props.as_ref().map(|props| wire::encode(props.session()));
+                let session = props.as_ref().map(|props| props.session_of(self.program));
+                let session = session.map(|session| wire::encode(&session));
                 self.subscribe(super::Topic::Session, id, session);
             }
             (Capability::Host, "log") => match wire::decode_asked::<String>(&payload) {

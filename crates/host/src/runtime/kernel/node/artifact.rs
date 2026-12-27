@@ -139,7 +139,7 @@ fn located(address: &str, roster: &crate::runtime::Roster) -> Option<Located> {
     let address = address.split(['?', '#']).next().unwrap_or_default();
     let folder = address.strip_suffix('/');
     let link = ducklink::Link::parse(folder.unwrap_or(address)).ok()?;
-    let program = roster.current(&link.program);
+    let program = roster.named(&link.program);
     let read = reads_as(roster, &program);
     let source = match (read, link.tail.as_slice()) {
         (Some(ArtifactKind::File), tail) if !tail.is_empty() => in_files(tail, folder.is_some())?,
@@ -926,7 +926,7 @@ pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Phra
         ));
     };
     let roster = roster_on(&link.chain);
-    let program = roster.current(&link.program);
+    let program = roster.named(&link.program);
     let in_files = reads_as(&roster, &program) == Some(ArtifactKind::File);
     if !in_files {
         return Err(phrase(

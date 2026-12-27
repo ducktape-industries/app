@@ -78,7 +78,16 @@ pub(in crate::runtime) fn keep_listed() {
     drop((modules, answers));
 }
 
-pub(super) fn describe(node: Node, ask: Vec<u8>) -> Answered {
+pub(super) fn answer(view: &mut View, id: u64, payload: &[u8]) {
+    let (program, op): (String, Vec<u8>) = match wire::decode_asked(payload) {
+        Ok(asked) => asked,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let ask = wire::encode(&(view.program_named(&program), op));
+    super::node::spawn_asked(view, id, &ask, describe, "host_call.program.describe");
+}
+
+fn describe(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let (program, op): (String, Vec<u8>) = wire::decode_asked(&ask).map_err(malformed)?;
         Ok(wire::encode(&described(&node, &program, op).await?))
