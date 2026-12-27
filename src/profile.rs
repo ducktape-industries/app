@@ -1,6 +1,6 @@
 //! The one running app: the copy holding `<config>/lock`. A later launch hands its arguments
-//! to it over a socket named for the config folder in a short private directory; a launch the OS
-//! made at login finds the app already running and leaves it as it is.
+//! or what `ducktape-app update` asks to it over a socket named for the config folder in a short
+//! private directory; a launch the OS made at login leaves the running app as it is.
 
 use std::fs::{File, TryLockError};
 use std::io::{Read as _, Write as _};
@@ -192,20 +192,38 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
 }
 
 fn hand_over(socket: &Path, launch: &Launch) -> Result<(), Phrase> {
-    let mut stream = UnixStream::connect(socket).map_err(|error| words::why(&error))?;
+    let stream = UnixStream::connect(socket).map_err(|error| words::why(&error))?;
     let asked = serde_json::to_vec(launch).map_err(|error| words::why(&error.into()))?;
-    let mut said = Vec::new();
-    stream
-        .write_all(&asked)
-        .and_then(|()| stream.shutdown(Shutdown::Write))
-        .and_then(|()| stream.read_to_end(&mut said))
-        .map_err(|error| words::why(&error))?;
+    let said = answered(stream, &asked).map_err(|error| words::why(&error))?;
     match said == TAKEN {
         true => Ok(()),
         false => Err(phrase(
             "it did not take this launch",
             "이번 실행을 받지 않았습니다",
         )),
+    }
+}
+
+fn answered(mut stream: UnixStream, asked: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut said = Vec::new();
+    stream.write_all(asked)?;
+    stream.shutdown(Shutdown::Write)?;
+    stream.read_to_end(&mut said)?;
+    Ok(said)
+}
+
+pub(crate) fn asked_of_the_running_copy(words: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let config = crate::backend::config_dir()?;
+    let sockets = sockets_dir().map_err(|why| why.of(Tongue::English).to_string())?;
+    asked_at(&socket_of(&config, &sockets), words).map_err(|error| error.to_string())
+}
+
+fn asked_at(socket: &Path, words: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    match UnixStream::connect(socket) {
+        Ok(stream) => answered(stream, words).map(Some),
+        Err(error) if matches!(error.kind(), NotFound | ConnectionRefused) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -280,6 +298,10 @@ fn serve_on(listener: &UnixListener, deliver: &dyn Fn(Launch) -> bool) {
         };
         let mut asked = Vec::new();
         if stream.read_to_end(&mut asked).is_err() {
+            continue;
+        }
+        if let Some(answer) = crate::update::answer_to_a_shell(&asked) {
+            let _ = stream.write_all(&answer);
             continue;
         }
         let Ok(launch) = serde_json::from_slice::<Launch>(&asked) else {
@@ -364,6 +386,22 @@ mod tests {
         let socket = socket_of(config.path(), sockets.path());
         assert_ne!(said(&socket, b"{\"args\": 7}"), TAKEN);
         assert_eq!(arrivals.recv().unwrap(), Launch::default());
+    }
+
+    #[test]
+    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
+    fn a_shell_that_asks_of_updates_is_answered_and_brings_nothing_forward() {
+        let (config, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let socket = socket_of(config.path(), sockets.path());
+        let words = br#"{"update":{"channel":null,"automatic":null,"now":false}}"#;
+        assert_eq!(asked_at(&socket, words).unwrap(), None, "no copy runs");
+        let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
+        let (arrived, arrivals) = std::sync::mpsc::channel();
+        serving(&first, move |launch| arrived.send(launch).is_ok());
+        let answer = asked_at(&socket, words).unwrap().unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["taken"], false, "a test's copy is not installed");
+        assert!(arrivals.try_recv().is_err());
     }
 
     #[test]

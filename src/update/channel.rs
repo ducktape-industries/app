@@ -20,6 +20,7 @@ use ducktape_updater::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{debug, info, warn};
 
+use super::command::Asked;
 use super::{Layout, TARGET, stage};
 use crate::runtime::notify::{CenterHandle, HOST};
 
@@ -181,7 +182,7 @@ fn start_armed() {
     }
 }
 
-fn say(input: Input) {
+pub(super) fn say(input: Input) {
     if let Some(inputs) = &lock(&DESK).inputs {
         let _ = inputs.send(input);
     }
@@ -384,6 +385,60 @@ impl Updater {
             };
             self.hear(&client, heard).await;
         }
+    }
+
+    pub(super) async fn through(&mut self, client: &reqwest::Client, heard: Heard) {
+        self.hear(client, heard).await;
+        while self.job.is_some() {
+            let heard = self.next().await;
+            self.hear(client, heard).await;
+        }
+    }
+
+    pub(super) async fn do_what_a_shell_asked(
+        &mut self,
+        client: &reqwest::Client,
+        asked: Asked,
+    ) -> Result<(), super::Refusal> {
+        let only_a_start_settles_it = match self.phase {
+            Phase::Swapping(_) | Phase::PendingHealthy(_) | Phase::RolledBack(_) => true,
+            Phase::Idle(_) | Phase::Downloading(_) | Phase::Staged(_) => false,
+        };
+        if only_a_start_settles_it {
+            return Err(super::Refusal::new(
+                "start_due",
+                "the last update is not settled before Ducktape starts: open it, then ask again",
+            ));
+        }
+        for press in asked.presses_that_waste_no_download() {
+            self.through(client, Heard::Said(press)).await;
+        }
+        Ok(())
+    }
+
+    pub(super) fn answered_and_refused_nothing(&self) -> bool {
+        let answered = self.checked.is_none_or(|checked| checked.answered);
+        let refused_nothing = match &self.banner {
+            None
+            | Some(
+                UpdateBanner::UpToDate
+                | UpdateBanner::Available { .. }
+                | UpdateBanner::Ready { .. }
+                | UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer),
+            ) => true,
+            Some(
+                UpdateBanner::Refused(_)
+                | UpdateBanner::DownloadFailed { .. }
+                | UpdateBanner::VerifyRefused { .. }
+                | UpdateBanner::ReleaseRefused(_)
+                | UpdateBanner::NotSaved { .. },
+            ) => false,
+        };
+        answered && refused_nothing
+    }
+
+    pub(super) fn shown(&self) -> Shown {
+        Shown::of(&self.reading(), Tongue::English)
     }
 
     async fn next(&mut self) -> Heard {
@@ -755,18 +810,6 @@ impl Updater {
     pub(super) fn inputs(&self) -> UnboundedSender<Input> {
         self.inputs.clone()
     }
-
-    pub(super) fn shown(&self) -> Shown {
-        Shown::of(&self.reading(), ducktape_host::locale::Tongue::English)
-    }
-
-    pub(super) async fn through(&mut self, client: &reqwest::Client, heard: Heard) {
-        self.hear(client, heard).await;
-        while self.job.is_some() {
-            let heard = self.next().await;
-            self.hear(client, heard).await;
-        }
-    }
 }
 
 fn moved() {
@@ -1076,6 +1119,9 @@ fn progress(reading: &Reading, t: Tongue) -> Option<Progress> {
     let Phase::Downloading(downloading) = &reading.phase else {
         return None;
     };
+    if !reading.checking {
+        return None;
+    }
     let size = downloading.size;
     let have = reading
         .received
@@ -1146,10 +1192,17 @@ fn status(reading: &Reading, t: Tongue) -> Words {
             );
         }
         Phase::Downloading(downloading) => {
-            return t.says(
-                format!("Downloading {}", downloading.display),
-                format!("{} 내려받는 중", downloading.display),
-            );
+            let display = &downloading.display;
+            return match reading.checking {
+                true => t.says(
+                    format!("Downloading {display}"),
+                    format!("{display} 내려받는 중"),
+                ),
+                false => t.says(
+                    format!("{display} came down in part: the next check goes on with it"),
+                    format!("{display}을(를) 받다가 멈췄습니다. 다음에 확인할 때 이어서 받습니다"),
+                ),
+            };
         }
         _ => {}
     }
@@ -1214,7 +1267,7 @@ fn status(reading: &Reading, t: Tongue) -> Words {
 }
 
 fn last_check(reading: &Reading, t: Tongue) -> Option<Words> {
-    let taking = matches!(reading.phase, Phase::Downloading(_));
+    let taking = matches!(reading.phase, Phase::Downloading(_)) && reading.checking;
     if taking {
         return None;
     }

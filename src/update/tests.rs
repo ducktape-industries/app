@@ -686,6 +686,71 @@ mod linux {
     }
 
     #[test]
+    fn a_shell_picks_the_channel_and_stages_the_newest_and_hears_when_it_could_not() {
+        use crate::update::channel::{read_automatic, read_channel};
+        use crate::update::command::Asked;
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        let b = publish(
+            &bucket,
+            Channel::Development,
+            installed.pinned_sequence() + 1,
+            &release_of(script("b")),
+        );
+        let ask = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            let asked = Asked::parse(&args).unwrap();
+            let mut updater = updater(&layout, &bucket, read_channel(&layout));
+            block(updater.do_what_a_shell_asked(&client(), asked)).unwrap();
+            (updater.answered_and_refused_nothing(), updater.shown())
+        };
+        let (went, shown) = ask(&[]);
+        assert!(!went, "stable has no file: {}", shown.status);
+
+        let (went, shown) = ask(&["--channel", "development", "--automatic", "off"]);
+        assert!(!shown.automatic && shown.update_now, "{}", shown.status);
+        assert!(went);
+        assert_eq!(state(&layout), installed, "nothing is taken unasked");
+        assert_eq!(read_channel(&layout), Channel::Development);
+        assert!(!read_automatic(&layout));
+
+        let (went, shown) = ask(&[]);
+        let Phase::Staged(staged) = state(&layout) else {
+            panic!("not staged: {}", shown.status);
+        };
+        assert!(went);
+        assert_eq!(staged.staged, b);
+    }
+
+    #[test]
+    fn a_shell_settles_no_release_that_has_yet_to_come_up() {
+        use crate::update::command::Asked;
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (installed, phase) = install(root.path(), &layout, &script("a"));
+        let pending = Phase::PendingHealthy(ducktape_updater::PendingHealthy {
+            current: installed,
+            previous: installed,
+            boots: 1,
+            pinned_sequence: phase.pinned_sequence(),
+            display: "b".into(),
+        });
+        let mut updater = Updater::new(
+            layout.clone(),
+            pending.clone(),
+            keys(),
+            Channel::Stable,
+            &bucket.base,
+        );
+        let asked = Asked::parse(&[]).unwrap();
+        let refused = block(updater.do_what_a_shell_asked(&client(), asked)).unwrap_err();
+        assert_eq!(refused.reason, "start_due");
+        assert_eq!(updater.phase(), &pending);
+        assert_eq!(state(&layout), phase, "nothing is written");
+    }
+
+    #[test]
     fn a_check_downloads_the_archive_from_the_url_its_manifest_signs() {
         let bucket = Bucket::new();
         let (root, layout) = rig();

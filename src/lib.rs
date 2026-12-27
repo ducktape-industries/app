@@ -69,6 +69,14 @@ pub fn main() {
         }
         // lay down a self-updating install of this binary
         Some("install") => std::process::exit(update::install_cli()),
+        Some("update") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            let updated = update::cli(&args, || {
+                let _ = install_os();
+                install_log();
+            });
+            std::process::exit(updated);
+        }
         Some("gateway") => {
             match profile::gateway_socket() {
                 Ok(socket) => println!("{}", socket.display()),
@@ -105,6 +113,9 @@ pub fn main() {
                 "       ducktape-app [--node <url>] [link...]  (the running app opens that node's network, then the links)"
             );
             println!("       ducktape-app install  (install this binary; it then updates itself)");
+            println!(
+                "       ducktape-app update [--status | [--channel stable|development] [--automatic on|off]]  (Settings › Updates from a shell; alone, it takes the newest release now)"
+            );
             println!(
                 "       ducktape-app send <network> <program> <op>  (one transaction, signed with this device's key; the op as JSON, hex or base64)"
             );

@@ -379,6 +379,26 @@ newest Linux archive of each channel.
   ended, as the kind of key the device keeps
   (`crates/host/src/session/account.rs`).
 
+## Updating from the terminal
+
+`ducktape-app update` does what Settings, Updates does, with no window:
+
+- alone, it takes the newest release of the channel now, as "Update now" does;
+- `--channel stable|development` moves to that channel and checks it at once,
+  and changes nothing where the app follows it already;
+- `--automatic on|off` switches updating by itself and checks the channel at
+  once;
+- `--status` says how updates stand and asks for nothing.
+
+While Ducktape runs, the command says what it asks to that copy over the
+profile's socket and answers at once; `--status` then says how far it is.
+Where none runs, the command does the work itself and answers once it is done.
+Either way a release that is ready takes over at the next start, and one that
+took over but has not come up yet is settled by a start of the app, never by
+the command. It exits 0, 1 when it could not do what it was asked, and 2 when
+the arguments are wrong. On macOS the binary is inside the bundle,
+`/Applications/Ducktape.app/Contents/MacOS/ducktape-app`, not on PATH.
+
 ## Sending a transaction from the terminal
 
 ```bash

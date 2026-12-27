@@ -23,7 +23,8 @@ use crate::sha::Sha;
 pub const BASE_URL: &str = publisher::APP_RELEASES;
 
 /// A release channel: one signed manifest under [`BASE_URL`], its sequence the commit's committer time, one order across every channel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Channel {
     #[default]
     Stable,

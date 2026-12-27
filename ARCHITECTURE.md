@@ -1041,8 +1041,9 @@ machine is `crates/updater`, whose `step` is a pure function, and
 of `main`, flips to a staged release, goes back from one that failed and runs
 the release that should run. `src/update/channel.rs` checks the chosen channel
 at once and hourly while the app runs, and downloads, verifies, tries out and
-stages the next release for the next start. `src/update/install.rs` lays down
-a clean install. The three share only what is on disk.
+stages the next release for the next start. `src/update/command.rs` is the
+same from a shell. `src/update/install.rs` lays down a clean install. They
+share only what is on disk.
 
 - **Every step that can fail has an event that says so**, and the machine goes
   on from the release that runs. A phase that cannot be written was not
@@ -1072,7 +1073,11 @@ a clean install. The three share only what is on disk.
 - **One process updates one install.** The updater is on only in the installed
   copy (`Layout::owns`), and of its processes in the one that holds `lock`. A
   bare binary, `cargo run` and a copy in a folder this user cannot write
-  leave everything as it is.
+  leave everything as it is. `ducktape-app update` is that one process where no
+  copy runs, but refuses in a phase that only a start settles: the machine takes
+  a `Tick` for word that the app came up. Where a copy runs, the command says
+  what it asks over the profile's socket, and that copy's updater takes it as it
+  takes a press in Settings.
 - **On macOS a release is the whole `Ducktape.app`.** The folder the bundle
   runs from holds the install when this user can write it, since an account
   that is not an administrator cannot write `/Applications`. The digest of the

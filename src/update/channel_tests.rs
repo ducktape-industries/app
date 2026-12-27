@@ -58,6 +58,7 @@ fn downloading_shows_the_archive_total_for_manual_and_automatic_updates() {
         channel: "stable".into(),
         asked: false,
     });
+    reading.checking = true;
     for automatic in [false, true] {
         let shown = shown_in(&reading, automatic);
         assert_eq!(shown.download_size.as_deref(), Some("1.2 GB"));
@@ -68,11 +69,19 @@ fn downloading_shows_the_archive_total_for_manual_and_automatic_updates() {
             Some(1_250_000_000)
         );
     }
+    reading.checking = false;
+    let cut_off = shown_in(&reading, true);
+    assert_eq!(
+        cut_off.status,
+        "next came down in part: the next check goes on with it"
+    );
+    assert_eq!(cut_off.progress, None, "nobody downloads it");
 }
 
 #[test]
 fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
     let mut reading = reading();
+    reading.checking = true;
     let target = Sha::digest(b"archive");
     reading.phase = Phase::Downloading(Downloading {
         current: Sha::ZERO,

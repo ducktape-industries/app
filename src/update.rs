@@ -1,9 +1,10 @@
-//! The app updates itself: [`boot`], at the top of `main`, flips, rolls back and runs the release that should run,
-//! [`channel`] checks and stages the next one while the app runs, and [`install`] lays down a clean install.
-//! They share only what is on disk; what that is, and the rules all three keep, is `ARCHITECTURE.md`, Updates.
+//! The app updates itself: [`boot`] flips, rolls back and runs the release that should run, [`channel`] stages the
+//! next while the app runs, [`command`] does it from a shell, and [`install`] lays down a clean install. They share
+//! only what is on disk; what that is, and the rules they keep, is `ARCHITECTURE.md`, Updates.
 
 mod boot;
 mod channel;
+mod command;
 mod install;
 mod macos;
 mod stage;
@@ -17,6 +18,7 @@ pub(crate) use channel::{
 };
 #[cfg(test)]
 pub(crate) use channel::{came_up_here, elsewhere_for_test};
+pub(crate) use command::{answer_to_a_shell, cli};
 pub(crate) use ducktape_updater::layout::Channel;
 pub(crate) use install::install_cli;
 
