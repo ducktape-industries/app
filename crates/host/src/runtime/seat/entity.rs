@@ -587,6 +587,43 @@ impl Seat {
         &self.waits
     }
 
+    /// Whether its view is still to come: one that loads, or that runs and has drawn nothing yet.
+    fn is_awaited(&self) -> bool {
+        match &self.standin {
+            Some(standin) => standin.loading,
+            None => self.tree.is_none(),
+        }
+    }
+
+    /// `drawn`, which stands for a view still to come, unseen until that is a wait. Its `seat` is none
+    /// until the first draw of the page it is on.
+    pub fn once_it_is_a_wait(seat: Option<&Self>, drawn: gpui_kit::Div) -> gpui_kit::AnyElement {
+        use gpui_kit::IntoElement as _;
+        let drawn = crate::motion::once_it_is_a_wait(drawn);
+        match seat {
+            Some(seat) => drawn.on_clock(seat.waits()).into_any_element(),
+            None => drawn.into_any_element(),
+        }
+    }
+
+    /// `name`, the program's, as a title row over the view `(network, program, instance)` says it. While
+    /// that view is still to come and on its way to a place, the place's own name belongs there: the
+    /// program's comes only once that is a wait.
+    pub fn names_while_it_loads(
+        seat: Option<&Self>,
+        (network, program, instance): (&crate::runtime::Network, &'static str, u64),
+        name: gpui_kit::Div,
+    ) -> gpui_kit::AnyElement {
+        use gpui_kit::IntoElement as _;
+        let is_awaited = seat.is_none_or(Self::is_awaited);
+        let is_sent = crate::runtime::is_sent(network, program, instance)
+            || seat.is_some_and(|seat| seat.on_its_way.is_some());
+        match is_awaited && is_sent {
+            true => Self::once_it_is_a_wait(seat, name),
+            false => name.into_any_element(),
+        }
+    }
+
     pub fn notice(&self) -> &Notice {
         &self.notice
     }
@@ -2398,8 +2435,7 @@ impl Seat {
                 tree.back_answered(cx);
             });
         }
-        let loads = |standin: Option<&Standin>| standin.is_some_and(|standin| standin.loading);
-        if loads(Some(&standin)) & !loads(self.standin.as_ref()) {
+        if standin.loading && !self.is_awaited() {
             self.waits = Default::default();
         }
         if self.standin.as_ref() != Some(&standin) {

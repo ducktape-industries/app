@@ -9,5 +9,5 @@ mod wasmtime;
 #[cfg(feature = "wasmtime")]
 pub use self::wasmtime::{COMPILE_APART, WasmtimeInstance, WasmtimeRunner, compile_child};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod deferred;

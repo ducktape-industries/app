@@ -11,7 +11,7 @@ use super::look::{self, Palette, Spoken as _};
 use super::{Root, home};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::{Risen, RowEnd, RowEnds};
-use ducktape_host::runtime::{RailRow, Seat};
+use ducktape_host::runtime::{Network, RailRow, Seat};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement as _,
     IntoElement, KeyContext, ParentElement as _, Styled as _, WeakEntity, Window, div, px,
@@ -19,8 +19,8 @@ use gpui_kit::{
 use std::rc::Rc;
 
 /// What the seat shows: its standin (a load, a failure, a stopped view)
-/// over any tree it keeps, else its tree, else the program's opening state
-/// until the seat is there.
+/// over any tree it keeps, else its tree, else the program's opening state,
+/// unseen as a load is until it is a wait.
 pub fn body(
     seat: Option<&Entity<Seat>>,
     row: Option<&RailRow>,
@@ -28,7 +28,7 @@ pub fn body(
     cx: &App,
 ) -> AnyElement {
     let Some(entity) = seat else {
-        return opening(row, palette, cx);
+        return opening(None, row, palette, cx);
     };
     let seat = entity.read(cx);
     match (seat.standin(), seat.tree()) {
@@ -54,7 +54,7 @@ pub fn body(
                 .children(seat.notice().element(entity.clone(), cx))
                 .into_any_element()
         }
-        (None, None) => opening(row, palette, cx),
+        (None, None) => opening(Some(seat), row, palette, cx),
     }
 }
 
@@ -73,11 +73,13 @@ pub fn goes_by(seat: Option<&Entity<Seat>>, shell: gpui_kit::EntityId, cx: &App)
     }
 }
 
-fn opening(row: Option<&RailRow>, palette: Palette, cx: &App) -> AnyElement {
-    match row {
-        Some(row) => home::opening(row, palette, Tongue::of(cx)).into_any_element(),
-        None => div().size_full().into_any_element(),
-    }
+fn opening(seat: Option<&Seat>, row: Option<&RailRow>, palette: Palette, cx: &App) -> AnyElement {
+    let opens = row.map(|row| home::opening(row, palette, Tongue::of(cx)));
+    div()
+        .id("on-its-way")
+        .size_full()
+        .children(opens.map(|opens| Seat::once_it_is_a_wait(seat, opens)))
+        .into_any_element()
 }
 
 /// Whether the view on screen has a title row of its own, with the shell's controls in it.
@@ -87,8 +89,16 @@ pub fn holds_the_controls(seat: &Entity<Seat>, cx: &App) -> bool {
 }
 
 /// The shell's own title row, over what has none: a view that marks none (a web page, a game), a
-/// view on its way or failed.
-pub fn title_row(name: Words, ends: &RowEnds, palette: Palette, cx: &App) -> Div {
+/// view on its way or failed. `name` is the program's, and `seat`, over `view`, says whether it may stand
+/// there yet.
+pub fn title_row(
+    name: Words,
+    seat: Option<&Entity<Seat>>,
+    view: (&Network, &'static str, u64),
+    ends: &RowEnds,
+    palette: Palette,
+    cx: &App,
+) -> Div {
     let name = palette
         .in_a_bar()
         .line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
@@ -96,6 +106,8 @@ pub fn title_row(name: Words, ends: &RowEnds, palette: Palette, cx: &App) -> Div
         .min_w_0()
         .px(px(look::gap::SM))
         .heads("title-row/name", 1, name);
+    let name = div().flex_1().min_w_0().flex().child(name);
+    let name = Seat::names_while_it_loads(seat.map(|seat| seat.read(cx)), view, name);
     look::bar(palette)
         .child(ends(RowEnd::Back, cx))
         .child(name)

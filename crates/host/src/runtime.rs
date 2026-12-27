@@ -377,6 +377,12 @@ pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Op
     })
 }
 
+/// Whether a place waits for the view of seat `instance` of `program` to go to it.
+fn is_sent(network: &Network, program: &'static str, instance: u64) -> bool {
+    let destination = |waiting: &mut Waiting| waiting.destination.as_ref().map(|_| ());
+    of_waiting(network, program, instance, destination).is_some()
+}
+
 fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Option<String> {
     of_waiting(network, program, instance, |waiting| {
         waiting.route().cloned()

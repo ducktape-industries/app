@@ -3185,11 +3185,12 @@ impl Root {
                 running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let row = home::row_of(self.drawn.rows(cx), program);
                 let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
-                let drawn = seat.filter(|seat| seat.read(cx).standin().is_none());
-                let held = drawn.is_some_and(|seat| running::holds_the_controls(&seat, cx));
+                let drawn = (seat.as_ref()).filter(|seat| seat.read(cx).standin().is_none());
+                let held = drawn.is_some_and(|seat| running::holds_the_controls(seat, cx));
                 let title = (!held).then(|| {
-                    let name = home::name_in(row.as_ref(), program);
-                    running::title_row(Words::as_is(name), &self.controls, palette, cx)
+                    let name = Words::as_is(home::name_in(row.as_ref(), program));
+                    let view = (&*self.shared.net.network, program, instance);
+                    running::title_row(name, seat.as_ref(), view, &self.controls, palette, cx)
                 });
                 let body = safe()
                     .flex()

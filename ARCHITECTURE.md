@@ -197,6 +197,10 @@ programs and then moves the pin here.
   act are never named. It hears where to go before the phone draws it, and a view out
   of sight goes there and names it without drawing it, so what it says there counts
   only once it is drawn (`crates/host/src/runtime/seat/way.rs`).
+  The program's name stands where a view named nothing, in a pane's strip and in the
+  phone's own title row. Over a view on its way to a place it is unseen until the
+  load is a wait, so what is named at once is read by its own name alone
+  (`Pane::name_is_out`, `Seat::names_while_it_loads`).
 - **One press, one movement.** What brings a screen moves it, and nothing else
   does. A view's own page change slides where the view was on the screen already.
   Where the shell brings the whole view in, the page it comes to stands in its
