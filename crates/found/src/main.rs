@@ -9,11 +9,12 @@ use std::process::ExitCode;
 use ducktape_founding::{self as founding, Consent, FOUNDED_ALREADY, Heard, Said};
 use node_seal::channel::Asking;
 use noded_client::Client;
-use noded_client::wire::setup::{InputKind, Progress};
-use noded_client::wire::{Setup, Watching};
+use noded_client::wire::Watching;
+use noded_client::wire::setup::InputKind;
 
 use ducktape_found::consent::{self, Kept};
 use ducktape_found::decide::{self, Answer, At, Given, Shown, Step};
+use ducktape_found::told::Told;
 
 const WAITS_ON_AN_ANSWER: u8 = 3;
 const ANOTHER_WAY: &str =
@@ -144,7 +145,7 @@ async fn found(args: Args) -> Result<Ended, String> {
         terminal,
     };
     let mut password = None;
-    let mut printed = Vec::new();
+    let mut told = Told::default();
     let mut shown: Option<Watching> = None;
     let first = Watching {
         founding: 0,
@@ -159,7 +160,9 @@ async fn found(args: Args) -> Result<Ended, String> {
             Heard::State(setup) => setup,
         };
         if founding::moved(shown, &setup) {
-            print_progress(&setup, &mut printed);
+            for line in told.lines(&setup.progress) {
+                println!("{line}");
+            }
         }
         let at = At {
             founding: setup.founding,
@@ -475,27 +478,6 @@ async fn returned(url: &str, back: &str) -> Result<String, String> {
         }
         Pasted::Typed(entered) => joined(entered),
     }
-}
-
-fn print_progress(setup: &Setup, printed: &mut Vec<(String, String, Progress)>) {
-    for (nth, step) in setup.progress.iter().enumerate() {
-        let now = (step.title.clone(), step.caption.clone(), step.progress);
-        if printed.get(nth) == Some(&now) {
-            continue;
-        }
-        let mark = match step.progress {
-            Progress::Waiting => continue,
-            Progress::Running => "...",
-            Progress::Done => "done",
-            Progress::Failed => "failed",
-        };
-        println!("{mark:>6}  {}  {}", step.title, step.caption);
-    }
-    *printed = setup
-        .progress
-        .iter()
-        .map(|step| (step.title.clone(), step.caption.clone(), step.progress))
-        .collect();
 }
 
 fn english(why: Phrase) -> String {
