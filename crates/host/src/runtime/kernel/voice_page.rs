@@ -13,7 +13,7 @@ use futures::channel::{mpsc, oneshot};
 use super::node::{spawn_host_subscription, spawn_reply};
 use super::voice_items::{CallPath, Worded, microphone_item, speaker_item};
 use super::*;
-use crate::runtime::devices::{Asker, Device, NOT_ALLOWED, TAKEN_BACK};
+use crate::runtime::devices::{Asker, Device, not_allowed, taken_back};
 
 enum Command {
     Seal(
@@ -200,12 +200,12 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                 Event::Allowed(yes) => {
                     sound.allowed = yes;
                     sound.speaks(&call);
-                    (!yes).then(|| silenced(NOT_ALLOWED, t))
+                    (!yes).then(|| silenced(not_allowed(Device::Microphone), t))
                 }
                 Event::TakenBack => {
                     sound.allowed = false;
                     sound.speaks(&call);
-                    Some(silenced(TAKEN_BACK, t))
+                    Some(silenced(taken_back(Device::Microphone), t))
                 }
                 Event::Heard(Heard::Closed(reason)) => {
                     let closed = methods::VoiceItem::Closed { reason };

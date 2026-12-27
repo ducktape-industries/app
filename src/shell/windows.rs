@@ -1,6 +1,6 @@
 //! Where an OS window goes: a pop-out off its source window (`cascade`,
-//! `unseated`), a view's float in its display's corner (`corner`), the
-//! launcher centred (`centered`), above other apps' windows or back among
+//! `unseated`), a view's float halfway down its display's right edge
+//! (`down_the_right`), the launcher centred (`centered`), above other apps' windows or back among
 //! them (`keep_above`), on every Space (`join_all_spaces`); and how one
 //! leaves the screen (`remove`). Opening one, and which are kept above, is
 //! `entities::Windows`'.
@@ -95,23 +95,29 @@ pub(in crate::shell) fn cascade(
 /// How far a view's float sits in from its display's work area.
 const FLOAT_INSET: f32 = 24.;
 
-/// Where a view's first float opens: `extent` in the bottom-right corner
-/// of `display`'s work area, [`FLOAT_INSET`] in from both edges, and
-/// never past its top-left corner when it doesn't fit.
-pub(in crate::shell) fn corner(extent: Size<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
-    let origin = point(
-        display.origin.x + display.size.width - extent.width - px(FLOAT_INSET),
-        display.origin.y + display.size.height - extent.height - px(FLOAT_INSET),
-    );
-    inside(origin, extent, Some(display))
+/// Where a view's first float opens: halfway down the right edge of
+/// `display`'s work area. A window keeps what is pressed at its head and
+/// its foot, so a float above it covers only what it shows.
+pub(in crate::shell) fn down_the_right(
+    extent: Size<Pixels>,
+    display: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let across = display.size.width - extent.width - px(FLOAT_INSET);
+    halfway_down(across, extent, display)
 }
 
 pub(in crate::shell) fn down_the_left(
     extent: Size<Pixels>,
     display: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
+    halfway_down(px(FLOAT_INSET), extent, display)
+}
+
+/// `extent` halfway down `display`, `across` it from its left edge, and
+/// never past its top-left corner when it doesn't fit.
+fn halfway_down(across: Pixels, extent: Size<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
     let origin = point(
-        display.origin.x + px(FLOAT_INSET),
+        display.origin.x + across,
         display.origin.y + (display.size.height - extent.height) / 2.,
     );
     inside(origin, extent, Some(display))
@@ -1255,24 +1261,26 @@ mod tests {
         );
     }
 
-    /// A view's first float sits in its display's bottom-right corner, 24
-    /// in from the work area's edges (a second display, under a menu bar),
-    /// and on a display too small for it at the work area's corner.
+    /// A view's first float sits halfway down its display's right edge, 24
+    /// in from it (a second display, under a menu bar), and on a display too
+    /// small for it at the work area's corner. The first window opens over
+    /// its whole display, so the bar at its head and what is written at its
+    /// foot are clear of it.
     #[test]
-    fn a_float_opens_in_the_corner_of_its_display() {
+    fn a_float_opens_clear_of_the_head_and_the_foot_of_the_window_under_it() {
         let float = size(px(320.), px(232.));
         let display = frame(1920., 25., 2560., 1415.);
         assert_eq!(
-            corner(float, display),
+            down_the_right(float, display),
             frame(
                 1920. + 2560. - 320. - 24.,
-                25. + 1415. - 232. - 24.,
+                25. + (1415. - 232.) / 2.,
                 320.,
                 232.
             )
         );
         let small = frame(0., 0., 300., 200.);
-        assert_eq!(corner(float, small).origin, point(px(0.), px(0.)));
+        assert_eq!(down_the_right(float, small).origin, point(px(0.), px(0.)));
     }
 
     #[cfg(target_os = "linux")]

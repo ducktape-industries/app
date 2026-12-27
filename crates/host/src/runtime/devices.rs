@@ -12,14 +12,31 @@ use crate::locale::Both;
 
 const PREF: &str = "view_devices";
 
-pub const NOT_ALLOWED: Both<&str> = Both::new(
-    "You did not allow it. Try again to be asked again.",
-    "허용하지 않았습니다. 다시 시도하면 다시 묻습니다.",
-);
-pub const TAKEN_BACK: Both<&str> = Both::new(
-    "You took it back in Settings. Try again to be asked again.",
-    "설정에서 허용을 취소했습니다. 다시 시도하면 다시 묻습니다.",
-);
+pub fn not_allowed(device: Device) -> Both<&'static str> {
+    match device {
+        Device::Camera => Both::new(
+            "You did not allow the camera. Try again to be asked again.",
+            "카메라를 허용하지 않았습니다. 다시 시도하면 다시 묻습니다.",
+        ),
+        Device::Microphone => Both::new(
+            "You did not allow the microphone. Try again to be asked again.",
+            "마이크를 허용하지 않았습니다. 다시 시도하면 다시 묻습니다.",
+        ),
+    }
+}
+
+pub fn taken_back(device: Device) -> Both<&'static str> {
+    match device {
+        Device::Camera => Both::new(
+            "You took the camera back in Settings. Try again to be asked again.",
+            "설정에서 카메라 허용을 취소했습니다. 다시 시도하면 다시 묻습니다.",
+        ),
+        Device::Microphone => Both::new(
+            "You took the microphone back in Settings. Try again to be asked again.",
+            "설정에서 마이크 허용을 취소했습니다. 다시 시도하면 다시 묻습니다.",
+        ),
+    }
+}
 
 /// A device of the person's that a view may need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

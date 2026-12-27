@@ -275,8 +275,8 @@ pub struct Seat {
     keys_home: Option<FocusHandle>,
     row_ends: Option<crate::render::RowEnds>,
     bar: Option<crate::render::Bar>,
-    /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
-    min_width: f32,
+    /// `MIN_WINDOW_WIDTH` of the seated view.
+    listed_min: f32,
     fills: bool,
     standin: Option<Standin>,
     why_it_stopped: Option<Standin>,
@@ -422,7 +422,7 @@ impl Seat {
             keys_home: None,
             row_ends: None,
             bar: None,
-            min_width: 0.,
+            listed_min: 0.,
             fills: false,
             standin: None,
             why_it_stopped: None,
@@ -570,8 +570,19 @@ impl Seat {
         self.tree.as_ref()?.read(cx).full_bleed()
     }
 
-    pub fn min_width(&self) -> f32 {
-        self.min_width
+    /// The width the pane lays the view out from, where it sits now.
+    pub fn min_width(&self, cx: &App) -> f32 {
+        self.min_width_of(self.listed_min, cx)
+    }
+
+    fn min_width_of(&self, listed_min: f32, cx: &App) -> f32 {
+        let sits_in_a_frame = self.in_frame.is_some();
+        let on_screen = match (sits_in_a_frame, self.placed.float_min) {
+            (true, _) => 0.,
+            (false, Some(float_min)) => float_min,
+            (false, None) => listed_min,
+        };
+        on_screen / crate::session::window_zoom(cx)
     }
 
     pub fn fills_its_body(&self) -> bool {
@@ -1144,7 +1155,11 @@ impl Seat {
     pub fn set_placed(&mut self, placed: Placed, cx: &mut Context<Self>) {
         if self.placed != placed {
             let sight_moved = self.placed.hidden != placed.hidden;
+            let min_width_moved = self.placed.float_min != placed.float_min;
             self.placed = placed;
+            if min_width_moved {
+                cx.notify();
+            }
             if placed.hidden {
                 self.goes_out_of_sight(cx);
             }
@@ -1974,7 +1989,7 @@ impl Seat {
         let width = if touch {
             width
         } else {
-            width.max(self.layout_min(view, cx))
+            width.max(self.min_width_of(view.listing.min_width as f32, cx))
         };
         let (width, height) = crate::render::zoom::viewport_in_view_pixels(
             width,
@@ -2011,16 +2026,6 @@ impl Seat {
         };
         self.finish(locked, ticks, shown, again, cx);
         self.after_turn(cx);
-    }
-
-    fn layout_min(&self, view: &View, cx: &gpui_kit::App) -> f32 {
-        let sits_in_a_frame = self.in_frame.is_some();
-        let on_screen = match (sits_in_a_frame, self.placed.float_min) {
-            (true, _) => 0.,
-            (false, Some(float_min)) => float_min,
-            (false, None) => view.listing.min_width as f32,
-        };
-        on_screen / crate::session::window_zoom(cx)
     }
 
     fn after_turn(&self, cx: &mut Context<Self>) {
@@ -2212,7 +2217,7 @@ impl Seat {
         // (a microphone's monitor, a recording) may start
         let pressed = view.pressed();
         let pressed_at = view.pressed_at().filter(|_| crate::perf::on());
-        let min_width = self.layout_min(view, cx);
+        let listed_min = view.listing.min_width as f32;
         let zoom = crate::session::text_scale(self.placed.text_size, cx);
         let body = view
             .viewport_sent
@@ -2262,8 +2267,8 @@ impl Seat {
             self.ticket = None;
             cx.notify();
         }
-        if self.min_width != min_width {
-            self.min_width = min_width;
+        if self.listed_min != listed_min {
+            self.listed_min = listed_min;
             cx.notify();
         }
         if let Some((drawn, pictures, rev, moved)) = fresh {

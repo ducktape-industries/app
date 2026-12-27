@@ -73,7 +73,7 @@ fn speaking_as(name: &str, muted: bool) -> wire::Node {
         monitor: false,
         revision: 0,
         commands: Vec::new(),
-        on_state: None,
+        on_state: Some(1),
         publish: Some(LiveTrack {
             room: "lobby".into(),
             name: name.into(),
@@ -117,6 +117,124 @@ fn a_microphone_is_let_in_and_muted_with_nobody_looking(cx: &mut gpui_kit::TestA
     assert_eq!(sends(cx), [false], "let in, it speaks");
     arrives(&tree, vec![speaking_as("voice/3", true)], cx);
     assert_eq!(sends(cx), [true], "muted, it is muted at once");
+}
+
+/// A window on a call's view the person was not asked for yet, with what its microphone says.
+struct Unasked {
+    tree: Entity<ViewTree>,
+    native: gpui_kit::VisualTestContext,
+    asker: devices::Asker,
+    says: std::rc::Rc<std::cell::RefCell<wire::MediaState>>,
+}
+
+impl Unasked {
+    fn opened(program: &'static str, cx: &mut gpui_kit::TestAppContext) -> Self {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let asker = devices::Asker::new("net#1", program, 1);
+        let asks = asker.clone();
+        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+            let tree = ViewTree::new(holder(Vec::new())).with_live(HostLive::silent());
+            tree.with_devices(asks, false)
+        });
+        let tree = window.root(cx).unwrap();
+        let says = std::rc::Rc::new(std::cell::RefCell::new(wire::MediaState::default()));
+        let into = says.clone();
+        cx.update(|cx| {
+            cx.subscribe(&tree, move |_, event: &wire::Event, _| {
+                if let wire::Event::Media { state, .. } = event {
+                    *into.borrow_mut() = state.clone();
+                }
+            })
+            .detach()
+        });
+        let native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        Self {
+            tree,
+            native,
+            asker,
+            says,
+        }
+    }
+
+    fn drawn(&mut self) {
+        self.native.run_until_parked();
+        self.native.update(|window, cx| window.draw(cx).clear(cx));
+        self.native.run_until_parked();
+    }
+
+    fn places(&mut self, muted: bool) {
+        let speaks = vec![speaking_as("voice/3", muted)];
+        arrives(&self.tree, speaks, &mut self.native.cx);
+        self.drawn();
+    }
+
+    fn is_asked(&self) -> bool {
+        crate::runtime::consent::front().is_some()
+    }
+
+    fn answers(&mut self, yes: bool) {
+        let (id, _) = crate::runtime::consent::front().expect("the person is asked");
+        crate::runtime::consent::answer(id, yes);
+        self.drawn();
+    }
+
+    /// The microphone's track, by the number of the piece that sends it, and whether it is muted.
+    fn sends(&self) -> Option<(u64, bool)> {
+        self.tree.read_with(&self.native, |tree, _| {
+            let mut publishers = tree.calls.publishers.values();
+            publishers.find_map(|held| Some((held.piece, held.voice.as_ref()?.muted)))
+        })
+    }
+
+    fn failed(&self) -> Option<String> {
+        let says = self.says.borrow();
+        (says.status == wire::MediaStatus::Failed).then(|| says.detail.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn whoever_joins_muted_is_there_and_is_asked_only_as_they_unmute(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut call = Unasked::opened("joins-muted", cx);
+    call.places(true);
+    let (track, muted) = call.sends().expect("a track");
+    assert!(muted);
+    assert!(!call.is_asked(), "a muted microphone opens no device");
+    call.places(false);
+    assert!(call.is_asked());
+    assert_eq!(call.sends(), Some((track, true)), "muted until the answer");
+    call.answers(true);
+    assert_eq!(call.sends(), Some((track, false)), "the same track, let in");
+}
+
+#[gpui_kit::test]
+fn a_microphone_refused_in_a_call_leaves_its_person_there_muted(cx: &mut gpui_kit::TestAppContext) {
+    let mut call = Unasked::opened("refused-in-a-call", cx);
+    let device = Device::Microphone;
+    call.places(false);
+    let (track, muted) = call.sends().expect("a track");
+    assert!(muted, "muted until the answer");
+    call.answers(false);
+    assert_eq!(call.sends(), Some((track, true)));
+    let refused = devices::not_allowed(device).of(Tongue::English).to_string();
+    assert_eq!(call.failed(), Some(refused));
+    call.places(false);
+    assert!(!call.is_asked(), "asked again by itself");
+    call.places(true);
+    assert_eq!(call.failed(), None, "muted, it is in no trouble");
+    call.places(false);
+    assert!(call.is_asked(), "unmuted, it is needed again");
+    call.answers(true);
+    assert_eq!(call.sends(), Some((track, false)));
+
+    devices::grants().remove(call.asker.view());
+    call.drawn();
+    assert_eq!(call.sends(), Some((track, true)));
+    let taken_back = devices::taken_back(device).of(Tongue::English).to_string();
+    assert_eq!(call.failed(), Some(taken_back));
+    assert!(!call.is_asked());
 }
 
 #[gpui_kit::test]

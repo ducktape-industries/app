@@ -363,6 +363,7 @@ impl Calls {
         path: &AuthoredPath,
         node: &wire::Node,
         meter: &Entity<ducktape_av::Meter>,
+        muted: bool,
         live: Option<&HostLive>,
         cx: &mut Context<ViewTree>,
     ) {
@@ -370,7 +371,6 @@ impl Calls {
             device,
             output,
             publish,
-            muted,
             ..
         } = node
         else {
@@ -389,7 +389,7 @@ impl Calls {
                 let pick = self.named.moved(device, output);
                 if let (true, Some(voice)) = (held.is(track, entity), &mut held.voice) {
                     voice.io.pick(pick);
-                    voice.mute(*muted);
+                    voice.mute(muted);
                     return;
                 }
                 pick
@@ -405,17 +405,13 @@ impl Calls {
             feed: meter.read(cx).feed().clone(),
             publication: live.publish(track, Mode::Datagram, VOICE_PRIORITY),
             teller: teller.clone(),
-            muted: *muted,
+            muted,
             tell: ask.clone(),
         };
         system::run("call-microphone", &teller, move || {
             microphone.sent(asked, ended)
         });
-        let sending = Sending {
-            io,
-            muted: *muted,
-            ask,
-        };
+        let sending = Sending { io, muted, ask };
         let publisher = Publisher::new(teller.piece, track, entity, Some(sending), running);
         self.publishers.insert(path.clone(), publisher);
     }

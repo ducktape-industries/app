@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use super::node::{spawn_host_subscription, spawn_reply};
 use super::voice_items::{CallPath, Worded, microphone_item, speaker_item};
 use super::*;
-use crate::runtime::devices::{Asker, Device, NOT_ALLOWED, TAKEN_BACK};
+use crate::runtime::devices::{Asker, Device, not_allowed, taken_back};
 
 pub(super) const VOICE_BITRATE: u32 = 24_000;
 
@@ -346,8 +346,8 @@ async fn microphone_allowed(
         let _ = mic.send(Mic::Allowed(false));
     }
     let why = match allowed {
-        true => TAKEN_BACK,
-        false => NOT_ALLOWED,
+        true => taken_back(Device::Microphone),
+        false => not_allowed(Device::Microphone),
     };
     let problem = why.of(t).to_string();
     let _ = trouble.send(methods::VoiceItem::Microphone { problem });
@@ -522,7 +522,9 @@ mod tests {
         crate::runtime::devices::grants().remove(asker.view());
         assert_eq!(permitting.now_or_never(), Some(()));
         assert!(matches!(changes.try_recv(), Ok(Mic::Allowed(false))));
-        let problem = TAKEN_BACK.of(Tongue::English).to_string();
+        let problem = taken_back(Device::Microphone)
+            .of(Tongue::English)
+            .to_string();
         assert_eq!(
             troubles.try_recv(),
             Ok(methods::VoiceItem::Microphone { problem })

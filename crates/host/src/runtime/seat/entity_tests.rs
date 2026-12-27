@@ -211,7 +211,27 @@ fn a_view_is_laid_out_from_its_own_minimum(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     crate::runtime::seat_for_test(&network, "laid-out-from", 560);
     let (seat, _, _native) = open(&network, cx, "laid-out-from", false);
-    assert_eq!(seat.read_with(cx, |seat, _| seat.min_width()), 560.);
+    assert_eq!(seat.read_with(cx, |seat, cx| seat.min_width(cx)), 560.);
+}
+
+/// A float's window is narrower than its view's own minimum, and is drawn before the view has
+/// taken a turn in it.
+#[gpui_kit::test]
+fn a_view_that_floats_is_laid_out_from_the_float_before_its_next_turn(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    crate::runtime::seat_for_test(&network, "floats-narrow", 560);
+    let (seat, _, _native) = open(&network, cx, "floats-narrow", false);
+    seat.update(cx, |seat, cx| {
+        let on_the_desk = seat.placed();
+        let floating = Placed {
+            float_min: Some(240.),
+            ..on_the_desk
+        };
+        seat.set_placed(floating, cx);
+        assert_eq!(seat.min_width(cx), 240.);
+        seat.set_placed(on_the_desk, cx);
+        assert_eq!(seat.min_width(cx), 560.);
+    });
 }
 
 /// The idle rule of docs/perf/view-draw.md, on the counters `GET /perf` serves: a

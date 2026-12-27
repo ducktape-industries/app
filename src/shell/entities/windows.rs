@@ -2728,8 +2728,8 @@ impl Windows {
     /// `min`, kept above other windows when `on_top` and this platform
     /// can; both fit the display the pane was on (a pane on no display
     /// does not float). It opens where this program's float was last left
-    /// in this run, else at that display's bottom-right
-    /// (`windows::corner`). Floating already, Keep on Top alone follows
+    /// in this run, else halfway down that display's right edge
+    /// (`windows::down_the_right`). Floating already, Keep on Top alone follows
     /// `on_top`. The shell knows nothing of what the view does in it.
     pub(crate) fn float(
         &mut self,
@@ -2773,7 +2773,7 @@ impl Windows {
             whole.map(|side| side * zoom)
         };
         let at = self.left.get(program).copied();
-        let at = at.or_else(|| Some(windows::corner(window(body), display)));
+        let at = at.or_else(|| Some(windows::down_the_right(window(body), display)));
         let Some(key) = self.pop_out(from, index, at, Some(window(min)), cx) else {
             return;
         };
