@@ -445,7 +445,6 @@ pub struct ViewTree {
     back_queued: bool,
     /// A drawn sheet's detent and drag.
     sheets: HashMap<AuthoredPath, sheet::SheetState>,
-    sheet_portal: deferred::Portal,
     /// Under touch, a sheet the view dropped, going down as it was drawn;
     /// and while it is walked, how much of it is drawn (`sheet.rs`).
     leaving: Option<sheet::Leaving>,
@@ -632,7 +631,6 @@ impl ViewTree {
             sizing: None,
             light: None,
             sheets: HashMap::new(),
-            sheet_portal: Default::default(),
             page,
             page_motion: None,
             answers_press: None,
@@ -1000,7 +998,6 @@ impl Render for ViewTree {
             layer.clear();
             layer.lies_over_window(self.over_window);
         }
-        self.sheet_portal.clear();
         self.lent = (self.layer.as_ref()).and_then(|_| deferred::lent(window));
         self.portal = self.over_the_tree();
         let own_screen = match self.lent {
@@ -1037,23 +1034,18 @@ impl Render for ViewTree {
         // tooltips and deferred draws) is fitted and clipped to, unless that
         // layer is drawn over the window (`set_over_window`).
         let left_sheet = left_sheet.map(|sheet| deferred::Layer(sheet, None).into_any_element());
-        let (lifted, layer) = match self.lent.clone() {
+        let (lent_tip, layer) = match &self.lent {
             Some(lent) => {
-                let owner = cx.entity_id();
-                let lifted: Vec<AnyElement> = (left_sheet.into_iter().map(|sheet| (sheet, 0)))
-                    .chain(tip.map(|tip| (tip, deferred::VIEW_CEILING)))
-                    .map(|(drawn, priority)| {
-                        deferred::over_layer(pointer::lifted(owner, drawn), priority, &lent.portal)
-                            .into_any_element()
-                    })
-                    .collect();
-                (lifted, None)
+                let tip = tip.map(|tip| pointer::lifted(cx.entity_id(), tip));
+                (
+                    tip.map(|tip| deferred::over_layer(tip, deferred::TIP, &lent.portal)),
+                    None,
+                )
             }
-            None => {
-                let layer = (self.layer.clone()).map(|layer| deferred::Portaled(layer, tip));
-                let sheet = deferred::Portaled(self.sheet_portal.clone(), None).into_any_element();
-                (left_sheet.into_iter().chain([sheet]).collect(), layer)
-            }
+            None => (
+                None,
+                (self.layer.clone()).map(|layer| deferred::Portaled(layer, tip)),
+            ),
         };
         let (in_pane, over_window) = match self.over_window {
             false => (layer, None),
@@ -1089,7 +1081,8 @@ impl Render for ViewTree {
             ))
             // what nothing holds that stands, over the body or in the view's layer
             .children(ghosts)
-            .children(lifted)
+            .children(left_sheet)
+            .children(lent_tip)
             .children(in_pane)
             .children(over_window);
         let pane = screen::cut_below(pane, self.own_home_bar());

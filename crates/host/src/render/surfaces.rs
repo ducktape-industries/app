@@ -164,7 +164,8 @@ impl ViewTree {
             let layer = match placed {
                 Some((portal, priority)) => {
                     let lifted = super::pointer::lifted(cx.entity_id(), layer);
-                    super::deferred::over_layer(lifted, priority, &portal).into_any_element()
+                    let rank = super::deferred::overlay(priority);
+                    super::deferred::over_layer(lifted, rank, &portal).into_any_element()
                 }
                 None => layer,
             };

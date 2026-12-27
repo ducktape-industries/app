@@ -726,9 +726,8 @@ impl ViewTree {
             (None, false) => (px(0.), 1.),
         };
         let named = label.as_deref().is_some_and(|label| !label.is_empty());
-        let owns = named || self.lent.is_some();
         let (content, own) =
-            self.in_own_portal(owns, |this| this.held_by_a_sheet(node, child, window, cx));
+            self.in_own_portal(true, |this| this.held_by_a_sheet(node, child, window, cx));
         let dismiss = (!goes).then_some(*on_dismiss).flatten();
         let grab = Grab {
             path: path.clone(),
@@ -890,11 +889,11 @@ impl ViewTree {
         let layer = self.below_the_bar(layer, leaving.is_none());
         self.owned().placed_in_an_outer_layer = true;
         let tree = cx.entity_id();
-        let portal = match &self.lent {
-            Some(lent) => &lent.portal,
-            None => &self.sheet_portal,
-        };
-        deferred::over_tree(super::pointer::lifted(tree, layer), tree, portal).into_any_element()
+        let layer = super::pointer::lifted(tree, layer);
+        match self.over_the_tree() {
+            Some(portal) => deferred::over_tree(layer, tree, &portal).into_any_element(),
+            None => layer,
+        }
     }
 
     /// Whether the frame that came shut the sheet that was up, which now goes down.

@@ -100,7 +100,17 @@ pub(super) fn lent(window: &Window) -> Option<Lent> {
 /// no view draw paints or takes a click above them.
 pub const HOST_BAND: usize = usize::MAX / 2;
 
-pub(super) const VIEW_CEILING: usize = 16;
+const VIEW_CEILING: usize = 16;
+
+/// What a view's layer draws over all the view defers into it, whatever priority it asks for: its
+/// sheet, over that its overlays, each by the priority asked for it, and over all of them its tip.
+pub(super) const SHEET: usize = VIEW_CEILING + 1;
+const OVERLAY: usize = SHEET + 1;
+pub(super) const TIP: usize = OVERLAY + VIEW_CEILING + 1;
+
+pub(super) fn overlay(priority: usize) -> usize {
+    OVERLAY + priority.min(VIEW_CEILING)
+}
 
 pub(super) const CHROME_LAYER: usize = HOST_BAND - 1;
 
@@ -199,7 +209,7 @@ impl ViewTree {
         };
         self.owned().placed_in_an_outer_layer = true;
         let content = self.over(|this| this.node(content, window, cx));
-        self.put_in(&portal, content, *priority, cx)
+        self.put_in(&portal, content, (*priority).min(VIEW_CEILING), cx)
     }
 
     /// Draws `content`, laid out in the box it stands in, in `portal`.
@@ -258,7 +268,7 @@ pub(super) fn over_tree(
     tree: gpui_kit::EntityId,
     portal: &Portal,
 ) -> SlotDeferred {
-    slot(child, 0, Destination::Tree(portal.clone(), tree))
+    slot(child, SHEET, Destination::Tree(portal.clone(), tree))
 }
 
 enum Destination {
@@ -283,7 +293,7 @@ fn slot(child: AnyElement, priority: usize, destination: Destination) -> SlotDef
     let scopes = Scopes::default();
     SlotDeferred {
         child: Some(Inside(child, scopes.clone()).into_any_element()),
-        priority: priority.min(VIEW_CEILING),
+        priority,
         scopes,
         destination,
     }
@@ -454,7 +464,7 @@ impl Element for Portaled {
                 .child(placed.element);
             drawn.push(draws(element.into_any_element(), at, placed.priority));
         }
-        drawn.extend(tip.map(|tip| draws(tip, bounds, VIEW_CEILING)));
+        drawn.extend(tip.map(|tip| draws(tip, bounds, TIP)));
         drawn
     }
 
@@ -1123,6 +1133,61 @@ mod tests {
     #[gpui_kit::test]
     fn a_frame_keeping_its_own_layer_lays_its_dialog_in_its_box(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(dialog_width(false, cx), 50.);
+    }
+
+    const SHOWN: u32 = 0x0000ff;
+
+    fn an_overlay_a_sheet_and_a_notice() -> wire::Node {
+        let over = wire::Node::Deferred {
+            priority: 16,
+            content: Box::new(boxed(
+                "notice",
+                gpui_kit::StyleRefinement::default()
+                    .size(px(40.))
+                    .bg(rgb(ABOVE)),
+                None,
+                Vec::new(),
+            )),
+        };
+        let sheet = wire::Node::Sheet {
+            id: wire::ElementIdWire::Name("sheet".to_owned().into()),
+            label: Some("Who can edit".to_owned()),
+            style: crate::render::test_style(gpui_kit::StyleRefinement::default().bg(rgb(SHOWN))),
+            detents: vec![1.],
+            on_dismiss: None,
+            docks_below: None,
+            child: Box::new(boxed(
+                "people",
+                gpui_kit::StyleRefinement::default(),
+                None,
+                Vec::new(),
+            )),
+        };
+        let fills = gpui_kit::StyleRefinement::default().size_full();
+        boxed("root", fills, None, vec![dialog(), sheet, over])
+    }
+
+    fn stands_in_order(lends: bool, cx: &mut gpui_kit::TestAppContext) {
+        let page = an_overlay_a_sheet_and_a_notice();
+        let [notice, sheet, overlay] = drawn(page, lends, cx, |_, window, _| {
+            [ABOVE, SHOWN, BELOW].map(|color| painted_at(window, color))
+        });
+        assert!(notice < sheet, "a sheet lies over what its view defers");
+        assert!(sheet < overlay, "an overlay lies over the sheet");
+    }
+
+    #[gpui_kit::test]
+    fn a_sheet_lies_over_all_its_view_defers_and_under_its_overlay(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        stands_in_order(false, cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_sheet_in_a_layer_lent_its_frame_stands_as_in_the_frames_own(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        stands_in_order(true, cx);
     }
 
     fn dialog_holding_a_popup() -> wire::Node {
