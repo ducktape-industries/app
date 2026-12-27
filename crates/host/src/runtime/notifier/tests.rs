@@ -9,7 +9,11 @@ use wire::methods::Notification;
 /// and its entries trap if run; the notifier's names `name`, declaring
 /// `capabilities` (`notify,` and the like) and the target `chat`, and its
 /// first turn posts `post`, every later one asks nothing.
-pub(super) fn notifier_posting(name: &str, capabilities: &str, post: &Notification) -> Vec<u8> {
+pub(in crate::runtime) fn notifier_posting(
+    name: &str,
+    capabilities: &str,
+    post: &Notification,
+) -> Vec<u8> {
     notifier_asking(name, capabilities, vec![posting(post)])
 }
 
@@ -54,6 +58,16 @@ fn a_view_is_read_for_a_notifier_only_where_its_lifted_manifest_names_one() {
 
 /// [`notifier_posting`], its first turn asking `requests`.
 fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>) -> Vec<u8> {
+    notifier_starting(name, capabilities, "", requests)
+}
+
+/// [`notifier_asking`], which runs `init` as it starts.
+fn notifier_starting(
+    name: &str,
+    capabilities: &str,
+    init: &str,
+    requests: Vec<wire::Request>,
+) -> Vec<u8> {
     let turn = |requests| {
         let turn = wire::notifier::Turn {
             requests,
@@ -105,7 +119,7 @@ fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>)
         (func (export "tick") (param i32 i32) (result i64) unreachable)
         (func (export "snapshot") (result i64) unreachable)
         (func (export "restore") (param i32 i32) (result i64) unreachable)
-        (func (export "notify_init"))
+        (func (export "notify_init") {init})
         (func (export "notify_tick") (param i32 i32) (result i64) {tick}))"#
     ))
     .unwrap()
@@ -135,7 +149,7 @@ pub(in crate::runtime) fn blob_carrying(view: &[u8]) -> Vec<u8> {
     blob
 }
 
-pub(super) fn mention() -> Notification {
+pub(in crate::runtime) fn mention() -> Notification {
     Notification {
         title: "ada mentioned you".into(),
         body: "look".into(),
@@ -262,6 +276,7 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
     notifiers.reconcile(&node.asked_of, &[listed(program, &first)]);
     wait_for_raised(1);
     let first_run = lock(&notifiers.running)[program].stop.clone();
+    notifiers.start_over();
     // the reads that follow, one a block, find it running
     for _ in 0..2 {
         notifiers.reconcile(&node.asked_of, &[listed(program, &first)]);
@@ -281,6 +296,27 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
 
     notifiers.reconcile(&node.asked_of, &[]);
     assert!(notifiers.running().is_empty());
+}
+
+/// The same code would end again at every read, so it is not started at each: it is tried again
+/// where a view that failed is.
+#[test]
+fn a_notifier_that_trapped_starts_again_only_as_the_views_start_over() {
+    let program = "notifier-tests-traps";
+    allow(program);
+    let traps = notifier_starting("Traps", "notify,", "unreachable", Vec::new());
+    let blob = blob_carrying(&traps);
+    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
+    let notifiers = &node.network.notifiers;
+    let read = || {
+        notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
+        lock(&notifiers.running)[program].stop.clone()
+    };
+    let first = read();
+    handle().block_on(first.closed());
+    assert!(read().same_channel(&first), "held off");
+    node.network.views_start_over();
+    assert!(!read().same_channel(&first), "started again");
 }
 
 /// The programs a roster read lists are looked into one after another, on

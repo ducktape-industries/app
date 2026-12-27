@@ -523,6 +523,7 @@ struct Held {
     let_go: usize,
     blob_requests: usize,
     ranges_asked: Vec<(abi::BlobId, u64, u64)>,
+    ranges_cut_off: bool,
     blobs_asked: Vec<Vec<abi::BlobId>>,
     released: bool,
     roles_asked: usize,
@@ -628,6 +629,11 @@ impl FakeNode {
             .filter(|(asked, ..)| asked == code)
             .map(|(_, _, len)| *len)
             .collect()
+    }
+
+    /// Whether the connection an answer to ranges comes over breaks before any of them came.
+    pub(in crate::runtime) fn cuts_ranges_off(&self, cut_off: bool) {
+        self.held.lock().unwrap().ranges_cut_off = cut_off;
     }
 
     pub(in crate::runtime) fn wait_for_held(&self, done: impl Fn(usize) -> bool) {
@@ -774,7 +780,16 @@ fn answer(
     }
     if line.starts_with("POST /v1/blobs/ranges ") {
         let ranges: Vec<(abi::BlobId, u64, u64)> = abi::decode(&body).unwrap();
-        held.lock().unwrap().ranges_asked.extend_from_slice(&ranges);
+        let cut_off = {
+            let mut held = held.lock().unwrap();
+            held.ranges_asked.extend_from_slice(&ranges);
+            held.ranges_cut_off
+        };
+        if cut_off {
+            use std::io::Write as _;
+            let head = "HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\n";
+            return stream.write_all(head.as_bytes()).unwrap();
+        }
         let mut reply = (ranges.len() as u32).to_le_bytes().to_vec();
         for (code, offset, len) in ranges {
             match answers.blobs.iter().find(|(id, _)| *id == code) {

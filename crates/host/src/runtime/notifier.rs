@@ -25,6 +25,15 @@
 //!   the notifier's to catch up on, from what it keeps in its store), when
 //!   the app leaves the network, and when the person blocks its program's
 //!   notices ([`permission_moved`]); one let through again starts.
+//! - One whose code could not be read is not kept as started: the next read of
+//!   the roster starts it, and where no node could be asked the next block
+//!   brings that read, as it does for a view.
+//! - One that ended by itself (its code did not load, or trapped) is held off,
+//!   since the same code would end again at every read: until other code is
+//!   listed, a connect, or the views start over ([`Notifiers::start_over`]).
+//!   One that runs is left running there: what it follows is the network's to
+//!   open again (`kernel::node`'s standing questions), not a view's that a
+//!   person looks at.
 //! - What it asks the app to move (a badge, a notice posted) reaches the
 //!   window thread over its network's intents, to that network's `Seats`.
 use super::*;
@@ -48,12 +57,19 @@ const UNATTENDED: [Capability; 7] = [
     Capability::Artifact,
 ];
 
-/// One running notifier: the code it runs, the connection it runs on, and
-/// its stop.
+/// One notifier started: the code it is of, the connection it was started on, and
+/// its stop, whose receiver its run holds for as long as it goes on.
 struct Running {
     code: abi::BlobId,
     rev: u64,
     stop: tokio::sync::watch::Sender<bool>,
+}
+
+impl Running {
+    /// Its run is over: the code carries none, did not load, or trapped.
+    fn ended(&self) -> bool {
+        self.stop.is_closed()
+    }
 }
 
 impl Drop for Running {
@@ -62,7 +78,8 @@ impl Drop for Running {
     }
 }
 
-/// The notifiers running on one network, by program.
+/// The notifiers of one network, by program: each that runs, and each that [`ended`](Running::ended)
+/// and so is not started again by the reads that list the same code.
 #[derive(Default)]
 pub(super) struct Notifiers {
     running: Mutex<HashMap<&'static str, Running>>,
@@ -115,6 +132,22 @@ impl Notifiers {
     /// another on one thread ([`start`]): a program that ships none costs a
     /// read of its blob and no thread.
     pub(super) fn reconcile(&self, asked_of: &Connection, programs: &[Program]) {
+        let Some(starting) = self.starting(asked_of, programs) else {
+            return;
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        let starting = with_this_threads_prefs(starting);
+        if let Err(error) = rt::task::worker("notifiers", starting) {
+            tracing::warn!(target: "ducktape::app", %error, "no thread to find the notifiers on");
+        }
+    }
+
+    /// What [`Self::reconcile`] has to start; `None` where every one listed was started before.
+    pub(super) fn starting(
+        &self,
+        asked_of: &Connection,
+        programs: &[Program],
+    ) -> Option<impl Future<Output = ()> + use<>> {
         let wanted = wanted(programs, &Settings::kept().blocked(&asked_of.chain));
         let mut running = lock(&self.running);
         running.retain(|program, run| {
@@ -130,9 +163,7 @@ impl Notifiers {
                 starting.push((program, code, bare, stopped));
             }
         }
-        if !starting.is_empty() {
-            start(starting, asked_of.clone());
-        }
+        (!starting.is_empty()).then(|| start(starting, asked_of.clone()))
     }
 
     /// Every notifier stopped.
@@ -144,7 +175,22 @@ impl Notifiers {
         lock(&self.running).remove(program);
     }
 
-    /// The programs a notifier runs for now.
+    /// The views start over (`Network::views_start_over`): each one that ended is let go, for the
+    /// roster read that follows to start.
+    pub(super) fn start_over(&self) {
+        lock(&self.running).retain(|_, run| !run.ended());
+    }
+
+    /// The code of `program`'s notifier, the one `stopped` stops, could not be read.
+    fn unread(&self, program: &str, stopped: &tokio::sync::watch::Receiver<bool>) {
+        let mut running = lock(&self.running);
+        let started_again_since = *stopped.borrow();
+        if !started_again_since {
+            running.remove(program);
+        }
+    }
+
+    /// The programs a notifier was started for.
     #[cfg(test)]
     pub(super) fn running(&self) -> Vec<&'static str> {
         let mut running: Vec<_> = lock(&self.running).keys().copied().collect();
@@ -182,11 +228,21 @@ pub(crate) fn permission_moved(chain: &str, program: &str, permission: Permissio
     }
 }
 
+/// A test's prefs are its own thread's (`backend::prefs`): `run`, polled on another, reads the same.
+#[cfg(any(test, feature = "test-support"))]
+fn with_this_threads_prefs<R: Future>(run: R) -> impl Future<Output = R::Output> {
+    let prefs = crate::backend::read_prefs().unwrap_or_default();
+    async move {
+        crate::backend::edit_prefs(move |kept| *kept = prefs.clone());
+        run.await
+    }
+}
+
 /// Each of `programs`' notifiers out of its code, each on a thread of its own until its stop.
 /// They are found and loaded one after another on one thread, so a set's
 /// first read holds one blob's pieces at a time, on one thread, whatever
 /// the roster lists.
-fn start(
+async fn start(
     programs: Vec<(
         &'static str,
         abi::BlobId,
@@ -195,72 +251,63 @@ fn start(
     )>,
     asked_of: Connection,
 ) {
-    // a test's prefs are its own thread's (`backend::prefs`): the notifier
-    // it starts reads the same
-    #[cfg(any(test, feature = "test-support"))]
-    let prefs = crate::backend::read_prefs().unwrap_or_default();
-    let found = async move {
+    if let Some(components) = &asked_of.components {
+        let codes = programs
+            .iter()
+            .filter(|(_, _, _, stopped)| !*stopped.borrow())
+            .filter(|(_, code, ..)| view_may_notify(components, code))
+            .map(|(_, code, bare, _)| (*code, *bare))
+            .collect::<Vec<_>>();
+        components
+            .prefetch(&codes, crate::backend::views::Component::View)
+            .await;
+    }
+    for (program, code, bare, stopped) in programs {
+        if *stopped.borrow() {
+            continue;
+        }
+        let loaded = load(program, &code, bare, &asked_of);
+        let Some(loaded) = until_stopped(stopped.clone(), loaded).await else {
+            continue;
+        };
+        let Some(network) = asked_of.on.get() else {
+            continue;
+        };
+        let notifier = match loaded {
+            Ok(Some(notifier)) => notifier,
+            Ok(None) => continue,
+            Err(error) => {
+                refused(program, &error.to_string());
+                network.notifiers.unread(program, &stopped);
+                if super::seat::Failure::of(error).asks_again_by_itself() {
+                    network.roster.asks_at_the_next_block();
+                }
+                continue;
+            }
+        };
+        let (session, key) = (network.props.subscribe(), network.key.subscribe());
+        let run = async move {
+            let _stopped = until_stopped(stopped, drive(notifier, session, key)).await;
+        };
         #[cfg(any(test, feature = "test-support"))]
-        {
-            let prefs = prefs.clone();
-            crate::backend::edit_prefs(move |kept| *kept = prefs.clone());
+        let run = with_this_threads_prefs(run);
+        if let Err(error) = rt::task::worker(&format!("notifier {program}"), run) {
+            tracing::warn!(target: "ducktape::app", program, %error, "no thread to run the notifier on");
         }
-        if let Some(components) = &asked_of.components {
-            let codes = programs
-                .iter()
-                .filter(|(_, _, _, stopped)| !*stopped.borrow())
-                .filter(|(_, code, ..)| view_may_notify(components, code))
-                .map(|(_, code, bare, _)| (*code, *bare))
-                .collect::<Vec<_>>();
-            components
-                .prefetch(&codes, crate::backend::views::Component::View)
-                .await;
-        }
-        for (program, code, bare, stopped) in programs {
-            if *stopped.borrow() {
-                continue;
-            }
-            let loaded = load(program, &code, bare, &asked_of);
-            let Some(Some(notifier)) = until_stopped(stopped.clone(), loaded).await else {
-                continue;
-            };
-            let Some(network) = asked_of.on.get() else {
-                continue;
-            };
-            let (session, key) = (network.props.subscribe(), network.key.subscribe());
-            #[cfg(any(test, feature = "test-support"))]
-            let prefs = prefs.clone();
-            let spawned = rt::task::worker(&format!("notifier {program}"), async move {
-                #[cfg(any(test, feature = "test-support"))]
-                crate::backend::edit_prefs(move |kept| *kept = prefs.clone());
-                let _stopped = until_stopped(stopped, drive(notifier, session, key)).await;
-            });
-            if let Err(error) = spawned {
-                tracing::warn!(target: "ducktape::app", program, %error, "no thread to run the notifier on");
-            }
-        }
-    };
-    if let Err(error) = rt::task::worker("notifiers", found) {
-        tracing::warn!(target: "ducktape::app", %error, "no thread to find the notifiers on");
     }
 }
 
 /// The notifier `code` carries ([`carried`]), seated, nothing run in it: none when
-/// it carries none, or it does not load, which app.log says.
+/// it carries none, or it does not load, which app.log says; why its code could not be
+/// read otherwise.
 async fn load(
     program: &'static str,
     code: &abi::BlobId,
     bare: bool,
     asked_of: &Connection,
-) -> Option<View> {
-    asked_of.client.as_ref()?;
-    let view = match carried(code, bare, asked_of).await {
-        Ok(Some(found)) => found,
-        Ok(None) => return None,
-        Err(error) => {
-            refused(program, &error.to_string());
-            return None;
-        }
+) -> Result<Option<View>, crate::backend::blobs::Fetch> {
+    let Some(view) = carried(code, bare, asked_of).await? else {
+        return Ok(None);
     };
     if let Some(components) = &asked_of.components {
         use sha2::Digest as _;
@@ -270,7 +317,7 @@ async fn load(
     if let Err(reason) = &notifier {
         refused(program, reason);
     }
-    notifier.ok()
+    Ok(notifier.ok())
 }
 
 fn refused(program: &str, reason: &str) {

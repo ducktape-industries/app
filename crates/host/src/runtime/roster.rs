@@ -448,6 +448,7 @@ impl Network {
         for seat in lock(&self.seats).values() {
             lock(seat).start_over();
         }
+        self.notifiers.start_over();
     }
 
     /// The person asked for the programs again: why they were not read is over until this read ends.

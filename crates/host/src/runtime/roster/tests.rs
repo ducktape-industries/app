@@ -47,6 +47,50 @@ fn a_view_no_node_could_give_is_asked_for_again_at_the_next_block() {
     )));
 }
 
+/// A deployment whose answer broke off on its way, as it does where a computer falls asleep under
+/// it: the notifier it could not give runs from the next block on.
+#[test]
+fn a_notifier_no_node_could_give_starts_at_the_next_block() {
+    use crate::runtime::notifier::tests::{blob_carrying, mention, notifier_posting};
+    use crate::runtime::seat::tests::{FakeNode, blob_id};
+
+    let program = "roster-tests-notifier-cut-off";
+    let blob = blob_carrying(&notifier_posting("Cut off", "notify,", &mention()));
+    let entry = ::programs::Entry {
+        program: program.into(),
+        code: blob_id(&blob),
+        params: Vec::new(),
+    };
+    let listed = crate::backend::views::Program {
+        name: program.into(),
+        code: entry.code,
+        bare: false,
+    };
+    let node = FakeNode::new(vec![entry], Vec::new(), vec![blob]).by_section();
+    let (network, asked_of) = (&node.network, &node.asked_of);
+    let sections = asked_of.components.clone().unwrap();
+    let indexed = async {
+        let signer = asked_of.signer();
+        sections.refresh(&asked_of.network, &*signer).await
+    };
+    handle().block_on(indexed).unwrap();
+    network.roster.bound().due = Due::Never;
+
+    let starts = |programs: &[crate::backend::views::Program]| {
+        let starting = network.notifiers.starting(asked_of, programs);
+        handle().block_on(starting.expect("nothing to start"));
+    };
+    node.cuts_ranges_off(true);
+    starts(&[listed]);
+    assert_eq!(network.notifiers.running(), [""; 0], "nothing runs for it");
+    assert!(network.roster.due(5), "the next block asks for it again");
+
+    node.cuts_ranges_off(false);
+    let read = read_roster(asked_of.clone(), &network.roster, &network.seats);
+    starts(&handle().block_on(read).unwrap());
+    assert_eq!(network.notifiers.running(), [program]);
+}
+
 #[test]
 fn a_read_asked_for_while_one_is_in_flight_follows_it() {
     let reads = RosterReads::default();

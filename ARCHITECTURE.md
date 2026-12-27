@@ -899,7 +899,9 @@ The state names the event that leaves it, and no clock is one:
   (`artifact::read`, `crates/host/src/runtime/kernel/node/artifact.rs`). The
   halo rows of Settings, too, are read again there (`Network::when_reached`). A
   view whose code could not be asked for has the next block read the list
-  again, which asks for it again (`Roster::asks_at_the_next_block`).
+  again, which asks for it again (`Roster::asks_at_the_next_block`), and so
+  does a program's notifier (`Notifiers`,
+  `crates/host/src/runtime/notifier.rs`), which nobody would see missing.
 - **The program writes.** `runtime::writes` follows one program, as the halo
   rows of Settings follow the rules they show.
 - **The person presses.** Try again, beside the one place that says why: it
@@ -921,7 +923,10 @@ over, so its place and what the person wrote stay, and it asks the network for
 everything else again; a write that was not sent yet is its network's outbox's
 and goes on. A view waits with it while only its running instance can finish
 something: a call, a camera or a microphone, files the person picked, a request
-whose answer it has not heard yet (`Seat::finishes_before`). Until the node is heard, nothing
+whose answer it has not heard yet (`Seat::finishes_before`). A notifier that ended
+starts again there too (`Notifiers::start_over`), and one that runs goes on:
+what it follows is asked again by the network once the node answers
+(`crates/host/src/runtime/kernel/node/standing.rs`). Until the node is heard, nothing
 starts over.
 
 What a view follows through its node names how a connect opens it again
