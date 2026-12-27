@@ -407,6 +407,34 @@ fn recent_endpoint_rows_and_their_forget_buttons_are_tab_reachable(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_recent_networks_name_takes_the_room_its_address_leaves(cx: &mut TestAppContext) {
+    let reached = |port: u32, network: &str| crate::backend::RecentEndpoint {
+        url: format!("http://127.0.0.1:{port}"),
+        network: network.to_owned(),
+        ..Default::default()
+    };
+    let mut seed = Seed::boot();
+    seed.known = ducktape_host::session::KnownState::reached(vec![
+        reached(9000, "testkit"),
+        reached(9001, "seabright-fork-10-76b0b90aa4108da1"),
+    ]);
+    let (_view, mut native) = open(seed, cx);
+    native.update(draw);
+    let [short, short_address, long, long_address] = [
+        "recent-name/http://127.0.0.1:9000",
+        "recent-address/http://127.0.0.1:9000",
+        "recent-name/http://127.0.0.1:9001",
+        "recent-address/http://127.0.0.1:9001",
+    ]
+    .map(|part| native.debug_bounds(part).expect(part));
+    assert_eq!(short.size.width, px(120.), "short names keep one column");
+    assert!(long.size.width > px(120.), "{long:?}");
+    assert!(long.right() < long_address.left(), "{long_address:?}");
+    assert!(long_address.size.width > px(0.), "{long_address:?}");
+    assert_eq!(short_address.right(), long_address.right());
+}
+
+#[gpui_kit::test]
 fn a_screen_change_that_unmounts_the_focused_control_refocuses_the_window(cx: &mut TestAppContext) {
     let (view, mut native) = open(Seed::boot(), cx);
     native.update(draw);

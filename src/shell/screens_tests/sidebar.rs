@@ -527,6 +527,61 @@ fn the_columns_edge_is_pulled_beside_a_window_and_kept_once_let_go(cx: &mut Test
     );
 }
 
+/// A view that is one line across it, which its reader pulls to give its parts another height.
+fn one_line_to_pull() -> view_wire::Node {
+    use gpui_kit::Styled as _;
+    let fills = || crate::render::test_style(gpui_kit::div().size_full().style().clone());
+    let line = view_wire::Node::Container(view_wire::ContainerNode {
+        id: None,
+        style: fills(),
+        interactivity: None,
+        children: Vec::new(),
+    });
+    view_wire::Node::ResizeHandle {
+        id: view_wire::ElementIdWire::Name("line".into()),
+        style: fills(),
+        interactivity: Default::default(),
+        on_press: None,
+        on_release: None,
+        on_drag: Some(1),
+        cursor: Some(view_wire::mouse::Cursor::ResizingVertically),
+        content: Box::new(line),
+        hold: None,
+    }
+}
+
+/// A line of the slot's view reaches the column's edge, where both would take the press.
+#[gpui_kit::test]
+fn the_columns_edge_is_pulled_where_a_line_of_its_view_reaches_it(cx: &mut TestAppContext) {
+    use crate::shell::panes_tests::drag;
+    use view_wire::methods::Capability;
+    const PANE: &str = "side-line-pane";
+    const SLOT: &str = "side-line-slot";
+    let (view, mut native) = open(sidebar(&[PANE, SLOT], &[(PANE, None)]), cx);
+    let app = entities(&view, &mut native);
+    let network = &app.net.network;
+    crate::runtime::seat_drawing_for_test(network, SLOT, 200, one_line_to_pull());
+    crate::runtime::declare_for_test(network, SLOT, &[Capability::Host, Capability::Slot]);
+    let names_the_slot = crate::backend::NodeStatus {
+        roles: abi::Roles::from_iter([(crate::runtime::slot::ROLE, SLOT)]),
+        ..status(7)
+    };
+    polled(&app, names_the_slot, &mut native);
+    for _ in 0..8 {
+        native.update(draw);
+        native.run_until_parked();
+    }
+    let width = |native: &VisualTestContext| {
+        (app.prefs).read_with(native, |prefs, _| prefs.get().sidebar_width)
+    };
+    let inside = (RAIL + 100., 400.);
+    drag(&mut native, inside, (inside.0 + 80., inside.1));
+    assert_eq!(width(&native), None, "the view's own line was pulled");
+    let edge = (RAIL + 218., 400.);
+    drag(&mut native, edge, (edge.0 + 80., edge.1));
+    assert_eq!(width(&native), Some(300.), "the edge was pulled");
+}
+
 #[gpui_kit::test]
 fn a_wide_column_gives_way_when_the_window_narrows(cx: &mut TestAppContext) {
     use crate::shell::panes_tests::drag;

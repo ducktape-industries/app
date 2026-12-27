@@ -108,7 +108,12 @@ impl LauncherLayer {
                 })
                 .child(
                     div()
-                        .w(px(120.))
+                        .debug_selector({
+                            let url = entry.url.clone();
+                            move || format!("recent-name/{url}")
+                        })
+                        .min_w(px(120.))
+                        .max_w(relative(0.6))
                         .flex_shrink_0()
                         .flex()
                         .flex_col()
@@ -120,6 +125,10 @@ impl LauncherLayer {
                 )
                 .child(
                     mono(400, 13.)
+                        .debug_selector({
+                            let url = entry.url.clone();
+                            move || format!("recent-address/{url}")
+                        })
                         .flex_1()
                         .min_w_0()
                         .truncate()

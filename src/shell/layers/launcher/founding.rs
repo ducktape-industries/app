@@ -345,8 +345,8 @@ impl LauncherLayer {
             (
                 "network-name-refused",
                 t.says(
-                    "Lowercase letters, digits and - only, like my-pond.",
-                    "영문 소문자, 숫자, -만 됩니다. 예: my-pond",
+                    "Only lowercase letters, digits and -.",
+                    "영문 소문자, 숫자, -만 됩니다.",
                 ),
             )
         });
@@ -1607,7 +1607,7 @@ mod tests {
                 })
             });
         };
-        let refusal = "Lowercase letters, digits and - only, like my-pond.";
+        let refusal = "Only lowercase letters, digits and -.";
         typed("My Net", &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, refusal), "{shown:?}");

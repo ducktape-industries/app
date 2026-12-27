@@ -279,6 +279,7 @@ impl Chrome {
             .bottom_0()
             .right_0()
             .w(px(layout::GRAB))
+            .block_mouse_except_scroll()
             .cursor(cursor)
             .on_mouse_down(
                 MouseButton::Left,
