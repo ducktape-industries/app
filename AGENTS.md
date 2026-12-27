@@ -34,6 +34,29 @@ blob is successfully held. no local."
   sender's own post as for anyone else's. Until then its chip shows progress
   with no picture.
 
+## The app is one user of the protocol
+
+Nothing may be possible in the app alone (orthory,
+duck://duckpond-725bcad1/@ducktape-industries/chat/channel-18df9127f1a3eef4-1792310773949584/21796),
+and no interface is made from what a screen needs (the same room, 21832). Otherwise this is an app
+whose builders decide what people can do, and no protocol.
+
+- An act is an op of the program that owns its fact, complete in frames that anyone may send with
+  neither the app nor the command line there. The app and the command line are two users of it. Each
+  sends the frames itself, and neither assumes that the other is installed.
+- The op comes first, made from what the act means to the network. The app is wired to it after. An
+  order of steps, a wait or a judgment that only a screen's code knows is a part of the act that its
+  program still lacks.
+- What no frame can carry, such as starting a node that is down or replacing this install, is code of
+  core or of this repository that a shell runs with no window, and the change that adds it says why
+  no frame can.
+- A person's own signature is no exception: a frame signed with their key is the same from any
+  client, and an agent asks for it through approvals.
+- The app's own is what only a screen has: drawing, windows, input, the microphone and the camera,
+  the OS's notices and passkeys, and how a device looks.
+- The reviewer refuses a change that adds an act with no other way to do it, and one that wires the
+  app to an act before the act stands without it.
+
 ## What changes the app
 
 The app is a shell people keep on their machines for years, so little in it needs to change
