@@ -531,7 +531,7 @@ A list drawn as tall as its rows stands so from the first frame it is in, and as
 
 ## Dependency line
 
-Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone.
+Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone. `[patch.crates-io]` takes core's copies of the published crates it patches at the same rev. `quinn-proto` alone is pinned to a later one, where core first had it; it joins the others once their rev holds it. Nothing else is taken from that rev, so no crate of core's is built twice.
 The app uses GPUI through crates.io patches and direct path dependencies in `vendor/`.
 
 Programs takes core's crates at the core rev it pins, so the two revs move together: a programs commit, and the core commit that programs commit pins. With one spelling of each address, `Cargo.lock` then holds each crate once.
