@@ -209,6 +209,13 @@ fn drew(native: &mut gpui_kit::VisualTestContext, name: &'static str) -> bool {
     native.update(|window, _| window.try_find(crate::render::view_id(name)).is_some())
 }
 
+/// The pictures that came where a state stood have faded in over it.
+fn arrives_whole(native: &mut gpui_kit::VisualTestContext) {
+    let fade = crate::motion::FADE.duration * 2;
+    native.executor().advance_clock(fade);
+    native.update(crate::render::refresh_and_draw);
+}
+
 fn blob_named() -> String {
     format!("sha256:{}", "5a".repeat(32))
 }
@@ -332,6 +339,7 @@ fn a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window
         (1..=most_w).contains(&drawn_at.width.0) && (1..=most_h).contains(&drawn_at.height.0),
         "a 400x200 picture held at {drawn_at:?} in a {most_w}x{most_h} window"
     );
+    arrives_whole(&mut native);
     assert!(!drew(&mut native, "loading") && !drew(&mut native, "fallback"));
 }
 
@@ -398,6 +406,7 @@ fn a_picture_whose_box_grows_is_drawn_all_along_and_read_no_more_once_whole(
         assert!(!drew(native, "loading"), "nothing drawn at {side}");
         asked.lock().unwrap().len()
     };
+    arrives_whole(&mut native);
     assert!(!drew(&mut native, "loading"));
     assert_eq!(turns_to(16., &mut native), 2, "read for the larger box");
     lets_land.send(()).expect("it is waited for");
@@ -559,19 +568,31 @@ struct Fading {
 
 impl Fading {
     fn begun(cx: &mut gpui_kit::TestAppContext) -> Self {
-        cx.update(gpui_kit::init);
         let (reader, _) = reading(Ok(png(40, 20)));
+        Self::of(blob_picture(6), reader, cx)
+    }
+
+    fn of(
+        picture: wire::Node,
+        reader: crate::runtime::pictures::PictureReader,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Self {
+        cx.update(gpui_kit::init);
         let window = cx.open_window(size(px(80.), px(40.)), |_, cx| Pane {
-            tree: cx.new(|_| ViewTree::new(blob_picture(6)).with_reader(reader)),
+            tree: cx.new(|_| ViewTree::new(picture).with_reader(reader)),
             covered: false,
         });
         let pane = window.root(cx).unwrap();
         let native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let mut fading = Self { pane, native };
-        fading.draws();
-        fading.native.run_until_parked();
-        fading.draws();
+        fading.settles();
         fading
+    }
+
+    fn settles(&mut self) {
+        self.draws();
+        self.native.run_until_parked();
+        self.draws();
     }
 
     fn draws(&mut self) {
@@ -620,6 +641,53 @@ fn a_picture_fades_in_once_where_its_placeholder_was_drawn(cx: &mut gpui_kit::Te
     fading.covers(true);
     fading.covers(false);
     assert!(fading.arriving().is_empty(), "back whole, with no fade");
+}
+
+#[gpui_kit::test]
+fn what_stands_for_a_picture_goes_once_the_picture_is_whole(cx: &mut gpui_kit::TestAppContext) {
+    use futures::FutureExt as _;
+    let (lets_land, waits) = futures::channel::oneshot::channel::<()>();
+    let waits = waits.shared();
+    let reader = crate::runtime::pictures::PictureReader::of(move |_| {
+        let waits = waits.clone();
+        Box::pin(async move {
+            waits.await.expect("the view stands");
+            Ok(png(40, 20))
+        })
+    });
+    let mut picture = blob_picture(6);
+    if let wire::Node::Image {
+        style,
+        state_children,
+        ..
+    } = &mut picture
+    {
+        let mut centres = div().size(px(30.)).flex().items_center().justify_center();
+        *style = crate::render::test_style(centres.style().clone());
+        let mut stands = div().size(px(10.)).bg(rgb(super::redraw::GREEN));
+        state_children[0] = container_with_style("loading", stands.style().clone(), []);
+    }
+    let mut fading = Fading::of(picture, reader, cx);
+    let stands = |fading: &mut Fading| {
+        fading.native.update(|window, _| {
+            let stands = window.try_find(crate::render::view_id("loading"));
+            stands.map(|stands| stands.bounds())
+        })
+    };
+    let is_whole =
+        |fading: &mut Fading| super::redraw::painted(super::redraw::GREEN, &mut fading.native) == 1;
+    let waiting = stands(&mut fading);
+    assert!(waiting.is_some() && is_whole(&mut fading));
+    lets_land.send(()).expect("it is waited for");
+    fading.settles();
+    assert_eq!(fading.arriving(), [0.], "the picture is not seen yet");
+    assert!(is_whole(&mut fading), "so what stood for it is, whole");
+    assert_eq!(stands(&mut fading), waiting, "and where it stood");
+    fading.passes(100);
+    assert!(is_whole(&mut fading), "it is under the picture that comes");
+    assert_eq!(stands(&mut fading), waiting);
+    fading.passes(300);
+    assert_eq!(stands(&mut fading), None, "the picture alone");
 }
 
 #[gpui_kit::test]

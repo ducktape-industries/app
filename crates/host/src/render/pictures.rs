@@ -1,6 +1,7 @@
 //! Image, Svg and Canvas nodes. A picture's bytes cross the wire once; later frames name it by the
 //! view's content hash, drawn from the seat's [`PictureBytes`], and its raster from the app's
 //! [`Rasters`], decoded off the UI thread.
+use super::moving::{fades_in, stands_under};
 use super::picture_resources::{RasterFit, decode_image, halved, own_sides, raster_fit};
 use super::*;
 use crate::render::native_id;
@@ -71,7 +72,7 @@ fn with_raster(
     picture.style().corner_radii = element.style().corner_radii.clone();
     let picture = picture.id(host_id("raster"));
     match arrives {
-        Some(shown) => element.child(super::moving::fades_in(picture, shown)),
+        Some(shown) => element.child(fades_in(picture, shown)),
         None => element.child(picture),
     }
 }
@@ -268,6 +269,12 @@ impl ViewTree {
                             .owned()
                             .played
                             .picture_arrives(&self.authored_path, *hash);
+                        let stood = Self::image_state(*loading, *fallback, state_children, false);
+                        if let Some((shown, stood)) = arrives.as_ref().zip(stood) {
+                            let stood = self.node(stood, window, cx);
+                            let style = element.style().clone();
+                            element = element.child(stands_under(stood, &style, shown));
+                        }
                         element = with_raster(element, image, image_style, arrives);
                         None
                     }

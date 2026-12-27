@@ -167,6 +167,8 @@ impl Post {
             self.native.update(crate::render::draw_frame);
             self.native.run_until_parked();
         }
+        (self.native.executor()).advance_clock(crate::motion::FADE.duration * 2);
+        self.native.update(crate::render::refresh_and_draw);
     }
 
     fn lands(&mut self, posted: Posted) {

@@ -131,6 +131,30 @@ fn a_round_picture_paints_round() {
     assert_near(corner, WHITE, "the page past the picture's round edge");
 }
 
+/// As a photo opens: its modal is laid out before it has anything to draw.
+#[test]
+fn a_modal_on_a_ground_of_its_own_shows_the_view_where_it_draws_nothing() {
+    for full_bleed in [Some(wire::FullBleed::default()), None] {
+        let filled = |key, style: gpui_kit::Div| {
+            container_with_style(key, style.size_full().style().clone(), [])
+        };
+        let mut modal = filled("modal", div());
+        if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut modal {
+            interactivity.get_or_insert_default().full_bleed = full_bleed;
+        }
+        let overlay = wire::Node::Overlay {
+            id: named_id("overlay"),
+            label: None,
+            on_dismiss: None,
+            children: vec![filled("base", div().bg(rgb(0xff0000))), modal],
+            style: crate::render::test_style(div().size_full().style().clone()),
+        };
+        let [middle] = painted_at(div(), overlay, [(30, 30)]);
+        let shows_the_view = middle == RED;
+        assert_eq!(shows_the_view, full_bleed.is_some(), "{middle:?}");
+    }
+}
+
 /// A face as the views draw one: a box of a length, a named layer in it, and a picture that fills
 /// both. The picture is printed in squares far finer than the box has pixels.
 #[test]

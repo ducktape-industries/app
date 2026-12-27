@@ -3,8 +3,11 @@
 //! also dismissed by a press anywhere in the window outside what it draws. One
 //! its layer aligns is laid down the layer's height, not across its width, so a
 //! share of its height that a part of it asks for is of the height it was given.
+//! One marked `full_bleed` stands on a ground of its own: nothing is drawn under
+//! it here, so the base is seen where it draws nothing.
 use super::*;
 use crate::render::native_id;
+use gpui_kit::prelude::FluentBuilder as _;
 use view_wire::methods::Haptic;
 
 /// A dialog on the screen: where the keys enter it, and what they go back to as it closes, which is
@@ -65,7 +68,10 @@ impl ViewTree {
                 Some(_) => shown,
                 None => modal,
             };
-            let shade = shades(anchored, &style).then(|| {
+            let has_its_own_ground =
+                (shown.interactivity()).is_some_and(|modal| modal.full_bleed.is_some());
+            let shaded = !has_its_own_ground & shades(anchored, &style);
+            let shade = shaded.then(|| {
                 div()
                     .id(host_id("backdrop"))
                     .absolute()
@@ -118,6 +124,7 @@ impl ViewTree {
             });
             self.overlay_base = around;
             self.popup_shown = popup_around;
+            let colours = gpui_kit::component::Theme::global(cx).color_tokens();
             let content = div()
                 .flex()
                 .flex_col()
@@ -125,14 +132,8 @@ impl ViewTree {
                 .min_h_0()
                 .max_w_full()
                 .max_h_full()
-                .bg(gpui_kit::component::Theme::global(cx)
-                    .color_tokens()
-                    .surface)
-                .text_color(
-                    gpui_kit::component::Theme::global(cx)
-                        .color_tokens()
-                        .surface_foreground,
-                )
+                .when(!has_its_own_ground, |content| content.bg(colours.surface))
+                .text_color(colours.surface_foreground)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(drawn);
             let content = match fills {

@@ -125,15 +125,48 @@ pub(super) struct Shown {
 }
 
 pub(super) fn fades_in<E: Styled + IntoElement + 'static>(picture: E, shown: Shown) -> AnyElement {
-    let fade = Animation::new(crate::motion::FADE.duration).with_easing(ease_in_out);
     let Shown { reached, clock } = shown;
     picture
-        .with_animation(host_id("arrival"), fade, move |picture, now| {
+        .with_animation(host_id("arrival"), arrival(), move |picture, now| {
             reached.set(now);
             picture.opacity(now)
         })
         .on_clock(&clock)
         .into_any_element()
+}
+
+/// What stood where a picture comes, whole under it for as long as that fades in ([`fades_in`]), so
+/// the ground is not seen between the two. The picture's `style` lays it out as before, and the frame
+/// that has the picture whole draws none of it.
+pub(super) fn stands_under(
+    stood: AnyElement,
+    style: &StyleRefinement,
+    shown: &Shown,
+) -> AnyElement {
+    let layer = || div().id(host_id("stood")).absolute().inset_0();
+    let mut lies = layer();
+    lies.style().refine(&StyleRefinement {
+        display: style.display,
+        flex_direction: style.flex_direction,
+        align_items: style.align_items,
+        justify_content: style.justify_content,
+        padding: style.padding.clone(),
+        ..StyleRefinement::default()
+    });
+    crate::a11y::leaving(lies)
+        .child(stood)
+        .with_animation(host_id("departure"), arrival(), move |stood, seen| {
+            match seen < 1. {
+                true => stood,
+                false => layer(),
+            }
+        })
+        .on_clock(&shown.clock)
+        .into_any_element()
+}
+
+fn arrival() -> Animation {
+    Animation::new(crate::motion::FADE.duration).with_easing(ease_in_out)
 }
 
 /// A frame as it arrives: the tree before, in its styles, the one now, what the frame moved and
