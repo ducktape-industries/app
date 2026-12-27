@@ -276,6 +276,11 @@ fn record(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("--out names a folder")?;
+    let tag = serde_json::json!({
+        "name": format!("release/{}/{}", args.channel.name(), args.sequence),
+        "message": text,
+        "time": args.sequence,
+    });
     let files: Vec<serde_json::Value> = args
         .archives
         .iter()
@@ -286,13 +291,11 @@ fn record(
             serde_json::json!({"path": path, "from": format!("{out}/{name}")})
         })
         .collect();
-    let tag = serde_json::json!({
-        "name": format!("release/{}/{}", args.channel.name(), args.sequence),
-        "message": text,
-        "time": args.sequence,
-    });
-    let publish = serde_json::json!({"files": files, "tag": tag}).to_string();
-    std::fs::write(args.out.join("publish.json"), publish)
+    let publish = match args.channel {
+        Channel::Stable => serde_json::json!({"files": files, "tag": tag}),
+        Channel::Development => serde_json::json!({"tag": tag}),
+    };
+    std::fs::write(args.out.join("publish.json"), publish.to_string())
         .map_err(|error| io("publish.json", error))
 }
 
@@ -530,18 +533,24 @@ mod tests {
             std::fs::read_to_string(out.join("development.json")).unwrap(),
             "the channel file R2 serves, byte for byte"
         );
-        let asked_for: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(out.join("publish.json")).unwrap()).unwrap();
-        let wanted = serde_json::json!({
-            "files": [{
-                "path": format!("/shared/releases/app/development/Ducktape-{}.tar.gz", Platform::HOST.key()),
-                "from": format!("out/{name}"),
-            }],
-            "tag": {"name": "release/development/7", "message": text, "time": 7},
-        });
+        let asked_for = |out: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(out.join("publish.json")).unwrap()).unwrap()
+        };
         assert_eq!(
-            asked_for, wanted,
-            "the path names no release, so a channel's next archive takes the last one's place"
+            asked_for(&out),
+            serde_json::json!({"tag": {"name": "release/development/7", "message": text, "time": 7}}),
+            "a development release puts no archive in files"
+        );
+        asked.channel = Channel::Stable;
+        asked.out = root.path().join("stable");
+        publish(&asked, &seed, Some(&handed)).unwrap();
+        assert_eq!(
+            asked_for(&asked.out)["files"],
+            serde_json::json!([{
+                "path": format!("/shared/releases/app/stable/Ducktape-{}.tar.gz", Platform::HOST.key()),
+                "from": format!("stable/{name}"),
+            }]),
+            "the path names no release, so the next stable's archive takes the last one's place"
         );
         let stranger = Handed {
             inputs: Vec::new(),

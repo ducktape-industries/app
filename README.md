@@ -626,9 +626,9 @@ binary's dSYM as the check's `ducktape-app.dSYM.tar.gz`: put it beside the app
 and `sample`, `heap` and `malloc_history` name the frames), then the signer's
 `developer-id`, `release-manifest` and `r2-mirror` tools (`ops/signer/`, its
 README) sign the Mac app, sign the channel file, publish the release record as
-the forge tag `release/<channel>/<sequence>` with the archives under
-`/shared/releases/app/<channel>/` in files, each in the place of that channel's
-last one (R2 keeps every release), and only then mirror to R2. Nothing
+the forge tag `release/<channel>/<sequence>`, with a stable's archives under
+`/shared/releases/app/stable/` in files, each in the place of the last one (R2 keeps
+every release of both channels), and only then mirror to R2. Nothing
 is signed there until the signer serves the `sign:dev.ducktape.app` label.
 Every release build (`ops/release-linux.sh`, `ops/release-macos.sh` and the
 TestFlight `ops/testflight-archive.sh`) sources `ops/neutral-paths.sh`, so the
