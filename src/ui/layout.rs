@@ -23,6 +23,8 @@ pub(crate) const MIN_WIDTH: f32 = 320.;
 pub(crate) const MIN_HEIGHT: f32 = 220.;
 /// How far from a pane's middle, as a share of the way to its sides, what is let go still opens in it whole.
 const MIDDLE: f32 = 0.25;
+/// A pane's strip on the desk, along its top; in an OS window of its own it is `TITLE`, a title bar's.
+pub(crate) const STRIP: f32 = 36.;
 pub(crate) const TITLE: f32 = 32.;
 pub(crate) use crate::render::GRAB;
 
@@ -257,12 +259,17 @@ pub(crate) struct Layout {
 }
 
 /// Where something let go over the desk opens: on that side of the pane `at`, or in its place; on a bare
-/// desk, all of it.
+/// desk, all of it. A tab let go along the strip it is in already is `in_place_of` the one it is over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Landing {
     pub(crate) at: Option<u64>,
     pub(crate) side: Option<Side>,
+    pub(crate) in_place_of: Option<u64>,
 }
+
+/// The tab at this far across the page in the strip of that pane, or the nearest to it there, and where it
+/// stands on the page.
+pub(crate) type TabAt<'a> = &'a dyn Fn(u64, f32) -> Option<(u64, Frame)>;
 
 /// What a person carries over the desk: a pane of it by its strip, or something that opens in a pane that
 /// may be this narrow.
@@ -272,12 +279,38 @@ pub(crate) enum Moving {
     New(f32),
 }
 
-/// `landing` comes with the room it takes, the others with the frame of the pane each is a side of.
+/// `landing` is shown over the room it takes, the others over the pane each is a side of, and what is let go on
+/// a strip over that strip.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Offer {
-    pub(crate) landing: Option<(Landing, Frame)>,
-    pub(crate) nearest: Option<(Landing, Frame)>,
-    pub(crate) others: Vec<(Landing, Frame)>,
+    pub(crate) landing: Option<Spot>,
+    pub(crate) nearest: Option<Spot>,
+    pub(crate) others: Vec<Spot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spot {
+    pub(crate) landing: Landing,
+    pub(crate) over: Frame,
+    pub(crate) becomes: Becomes,
+}
+
+/// What is let go becomes a place of the desk's, or a tab of a pane that shows something already; a tab let go
+/// on its own strip is one of its row still.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Becomes {
+    Place,
+    Tab { on_the_strip: bool },
+    OneOfItsRow,
+}
+
+impl Becomes {
+    pub(crate) fn is_on_a_strip(self) -> bool {
+        matches!(
+            self,
+            Becomes::Tab { on_the_strip: true } | Becomes::OneOfItsRow
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -286,6 +319,8 @@ pub(crate) enum PaneMessage {
     Open(&'static str),
     Another(Content),
     Close(usize),
+    /// Every pane with a tab in the strip of this one.
+    CloseTabs(usize),
     Focus(usize),
     PopOut {
         index: usize,
@@ -525,11 +560,21 @@ impl Layout {
     }
 
     /// Where what is carried opens, let go at `point` of the page.
-    pub(crate) fn landing(&self, point: (f32, f32), moving: Moving) -> Option<Landing> {
-        self.page().filter(|page| page.holds(point))?;
+    pub(crate) fn landing(
+        &self,
+        point: (f32, f32),
+        moving: Moving,
+        tab_at: TabAt,
+    ) -> Option<Landing> {
+        self.pointed_at(point, moving, tab_at)
+            .map(|spot| spot.landing)
+    }
+
+    fn pointed_at(&self, point: (f32, f32), moving: Moving, tab_at: TabAt) -> Option<Spot> {
+        let page = self.page().filter(|page| page.holds(point))?;
         let frames = self.frames();
         if frames.is_empty() {
-            return Some(Landing::default());
+            return Some(self.spot(Landing::default(), false, page));
         }
         let (index, frame) = frames.into_iter().find(|(_, frame)| {
             let reach = Frame {
@@ -539,37 +584,107 @@ impl Layout {
             };
             reach.holds(point)
         })?;
-        let at = Some(self.panes[index].instance);
-        let to = |side| Landing { at, side };
-        let side = frame.side_at(point, |side| self.takes(to(Some(side)), moving));
-        Some(to(side)).filter(|&landing| self.takes(landing, moving))
+        let shown = self.panes[index].instance;
+        let to = |side| Landing {
+            at: Some(shown),
+            side,
+            ..Landing::default()
+        };
+        let (strip, body) = frame.strip_and_body();
+        let is_on_the_strip = strip.holds(point);
+        let its_own_row = (self.carried_in_its_row(to(None), moving)).filter(|_| is_on_the_strip);
+        let along_it = its_own_row.and_then(|own| Some((own, tab_at(shown, point.0)?)));
+        let spot = match along_it {
+            Some((own, (tab, over))) => Spot {
+                landing: Landing {
+                    in_place_of: Some(tab).filter(|&tab| tab != own),
+                    ..to(None)
+                },
+                over,
+                becomes: Becomes::OneOfItsRow,
+            },
+            None => {
+                let side = || body.side_at(point, |side| self.takes(to(Some(side)), moving));
+                let side = (!is_on_the_strip).then(side).flatten();
+                self.spot(to(side), is_on_the_strip, page)
+            }
+        };
+        Some(spot).filter(|spot| self.takes(spot.landing, moving))
+    }
+
+    /// The pane carried, where the strip of the pane `landing` is at has its tab among others.
+    fn carried_in_its_row(&self, landing: Landing, moving: Moving) -> Option<u64> {
+        let Moving::Pane(instance) = moving else {
+            return None;
+        };
+        let has_others = || self.row(instance).len() > 1;
+        (self.is_a_tab_at(instance, landing) && has_others()).then_some(instance)
     }
 
     /// What a person carrying something over the desk is shown at `point` of the page, which may be past its
-    /// edges: the room it would take, else the nearest it could, and the other sides it could go to.
-    pub(crate) fn offer(&self, point: (f32, f32), moving: Moving) -> Option<Offer> {
+    /// edges: the room it would take, else the nearest it could, and the other sides and strips it could go to.
+    pub(crate) fn offer(&self, point: (f32, f32), moving: Moving, tab_at: TabAt) -> Option<Offer> {
         let page = self.page()?;
-        let landing = self.landing(point, moving);
-        let nearest = landing.or_else(|| self.landing(page.nearest_to(point), moving));
-        let of_its_pane = |landing: Landing| {
-            let index = landing.at.and_then(|at| self.index_of(at));
-            (
-                landing,
-                index.and_then(|index| self.frame(index)).unwrap_or(page),
-            )
-        };
-        let sides = Side::EVERY.map(Some);
-        let shown = self
-            .frames()
-            .into_iter()
-            .map(|(index, _)| self.panes[index].instance);
-        let every = shown.flat_map(|at| sides.map(|side| Landing { at: Some(at), side }));
-        let others = every.filter(|&other| Some(other) != nearest && self.takes(other, moving));
+        let landing = self.pointed_at(point, moving, tab_at);
+        let nearest = landing.or_else(|| self.pointed_at(page.nearest_to(point), moving, tab_at));
+        let everywhere = || Side::EVERY.map(Some).into_iter().chain([None]);
+        let shown = (self.frames().into_iter()).map(|(index, _)| self.panes[index].instance);
+        let every = shown.flat_map(|at| {
+            everywhere().map(move |side| Landing {
+                at: Some(at),
+                side,
+                ..Landing::default()
+            })
+        });
+        let others = every.filter(|&other| {
+            let is_there =
+                |spot: Spot| (spot.landing.at, spot.landing.side) == (other.at, other.side);
+            let takes_it =
+                self.takes(other, moving) || self.carried_in_its_row(other, moving).is_some();
+            !nearest.is_some_and(is_there) && takes_it
+        });
         Some(Offer {
-            landing: landing.and_then(|landing| Some((landing, self.room_at(landing, moving)?))),
-            nearest: nearest.map(of_its_pane),
-            others: others.map(of_its_pane).collect(),
+            landing: landing.and_then(|spot| {
+                let over = match spot.becomes.is_on_a_strip() {
+                    true => spot.over,
+                    false => self.room_at(spot.landing, moving)?,
+                };
+                Some(Spot { over, ..spot })
+            }),
+            nearest,
+            others: others
+                .map(|other| self.spot(other, other.side.is_none(), page))
+                .collect(),
         })
+    }
+
+    fn spot(&self, landing: Landing, is_on_a_strip: bool, page: Frame) -> Spot {
+        let index = landing.at.and_then(|at| self.index_of(at));
+        let frame = index.and_then(|index| self.frame(index));
+        let (strip, body) = frame.map_or((page, page), |frame| frame.strip_and_body());
+        let shows = index.is_some_and(|index| !self.panes[index].is_empty());
+        let (becomes, over) = match (shows & landing.side.is_none(), is_on_a_strip) {
+            (true, true) => (Becomes::Tab { on_the_strip: true }, strip),
+            (true, false) => (
+                Becomes::Tab {
+                    on_the_strip: false,
+                },
+                body,
+            ),
+            (false, _) => (Becomes::Place, body),
+        };
+        Spot {
+            landing,
+            over,
+            becomes,
+        }
+    }
+
+    /// Whether the pane is a tab there already, so let go there it is only turned to.
+    pub(crate) fn is_a_tab_at(&self, instance: u64, landing: Landing) -> bool {
+        let goes_elsewhere = landing.side.is_some() | landing.in_place_of.is_some();
+        let at = landing.at.filter(|_| !goes_elsewhere);
+        at.is_some_and(|at| self.row(at).contains(&instance))
     }
 
     /// The desk once what is carried is let go there.
@@ -592,7 +707,7 @@ impl Layout {
     fn takes(&self, landing: Landing, moving: Moving) -> bool {
         let stays = match (moving, landing.at) {
             (Moving::Pane(instance), Some(at)) if at == instance => {
-                !self.leaves_one_behind(at, landing.side)
+                landing.in_place_of.is_none() & !self.leaves_one_behind(at, landing.side)
             }
             _ => false,
         };
@@ -886,18 +1001,20 @@ impl Layout {
             return;
         };
         let lands_on_itself = landing.at == Some(instance);
-        let has_its_tab_there = landing
-            .at
-            .is_some_and(|at| self.row(at).contains(&instance));
         let stays_where_it_is = match landing.side {
             Some(side) => lands_on_itself & !self.leaves_one_behind(instance, Some(side)),
-            None => has_its_tab_there,
+            None => self.is_a_tab_at(instance, landing),
         };
         if stays_where_it_is {
             self.focus(index);
             return;
         }
         self.settle_on_what_is_seen();
+        if let Some(tab) = landing.in_place_of {
+            self.split.put_in_place_of(tab, instance);
+            self.give_keys(instance);
+            return;
+        }
         let place = self.split.place(instance).map(Place::held);
         let left = place.and_then(|held| held.iter().find(|&&other| other != instance).copied());
         self.split.take(instance);
@@ -943,11 +1060,12 @@ impl Layout {
         let instance = front.instance;
         let onto = onto.map(|at| Landing {
             at: Some(at),
-            side: None,
+            ..Landing::default()
         });
         let out = Landing {
             at: Some(instance),
             side: Some(side),
+            ..Landing::default()
         };
         let leaves_others = self.leaves_one_behind(instance, out.side);
         match onto.or(leaves_others.then_some(out)) {
@@ -1058,6 +1176,14 @@ impl Layout {
         self.give_keys(next.unwrap_or_default());
         self.alone &= self.split.is_shared();
         Some(pane)
+    }
+
+    pub(crate) fn close_tabs(&mut self, index: usize) {
+        let tabs = self.tabs(index).into_iter();
+        let tabs: Vec<u64> = tabs.map(|index| self.panes[index].instance).collect();
+        for instance in tabs {
+            self.index_of(instance).and_then(|index| self.close(index));
+        }
     }
 
     fn beside(&self, instance: u64) -> Option<u64> {

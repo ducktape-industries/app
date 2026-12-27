@@ -158,10 +158,11 @@ programs and then moves the pin here.
   to return to, and the view leaves its pages one by one down to its root.
   On the phone what a view has open over itself shuts first, as its root then
   hears Back (`on_back`). On a desk, Back and Forward go through the visits of
-  the place that has the keys and no other's, so they never take them to the pane
-  beside it (`History::stand_among`). A frame the view holds as part of its own
-  screen (`body`) is asked before the view is, so a sheet open in a room's
-  messages shuts and the room stays. A frame under a sheet or a dialog of the
+  the pane that has the keys and no other's, as in a browser's tab, so they never
+  turn to another tab or take the keys to the pane beside it (`History::stand_in`).
+  A pane a link opened has nothing before it. A frame the view holds as part of
+  its own screen (`body`) is asked before the view is, so a sheet open in a
+  room's messages shuts and the room stays. A frame under a sheet or a dialog of the
   view's is not asked, one inside it is (`Seat::back_goes_to`).
 - **A browser's Back.** A tab has a Back and a Forward of its own, a button, a
   key or a swipe, and they leave the app where they find no screen in it. They
@@ -176,7 +177,7 @@ programs and then moves the pin here.
   before. It takes a menu or the list of networks with it, which are no screens.
   On the phone the tabs and the main view's places are roots, and one step leads
   from any of them to the first (`Stack::back`).
-  On a desk it goes on into the other places once nothing is before the person
+  On a desk it goes on into the other panes once nothing is before the person
   in theirs, where ← stops, since past the last visit it leaves the app
   (`History::back_in_window`). A tab loaded again takes its visits up with its
   desk or its stack, in the same record; no other app keeps them, and a tab
@@ -496,10 +497,11 @@ over another, and each leaf is a place, holding every pane opened in it and
 showing one. The panes of a place keep their order (`Place`), and a strip shows
 them as tabs wherever there is more than one to turn to (`Layout::tabs`): what is
 opened in front stands after the one shown, and closing that one shows the one
-before it, or gives the place's room to its neighbours where it was the last. A
-pane stays in its place until a person moves it, so no pane stands over another
-or moves about by itself, and a line between two is moved or pressed twice to
-make them even. A view says how narrow it can
+before it, or gives the place's room to its neighbours where it was the last. The
+strip's menu closes all of its tabs at once (`Layout::close_tabs`). A pane stays
+in its place until a person moves it, so no pane stands over another or moves
+about by itself, and a line between two is moved or pressed twice to make them
+even. A view says how narrow it can
 be used (its `MIN_WINDOW_WIDTH`), and its pane is never narrower (`Pane::least`):
 the ones beside it make room, and a side is taken only where all of them still
 have what they need. A desk too small for its places, or
@@ -511,16 +513,20 @@ Where more than one place shows, a line in the accent the person picked goes
 round the one with the keys, on the lines it shares with the others, so nothing
 moves as the keys go from one to another (`Layout::round_the_keys`).
 
-Whatever the network names is carried to a side of the desk the same way, wherever it
-is shown. A node of a view says the address it stands for
+Whatever the network names is carried to a side of a pane, where it takes half of the
+pane's room, or to the pane's strip or middle, where it is one more tab of that pane, the
+same way wherever it is shown. A node of a view says the address it stands for
 (`Interactivity.resource`), and words say it with the link they are marked by;
 the app says it of its own tabs, tiles and rows. That address is all that
 crosses. The window's hand (`crates/host/src/render/pointer/carry.rs`) lifts it,
 `Layout::offer` says where it may land, `CarriedLayer`
-(`src/shell/layers/carried.rs`) draws that from the moment it is lifted, and
-letting it go opens it there (`Layout::open_at`). The place shown is the place it
-takes, drawn a little within its edges, whatever is open already: a pane of it in sight
-stays and a second opens, and one that lay under another is brought out. No view learns that a desk
+(`src/shell/layers/carried.rs`) draws that from the moment it is lifted, with
+nothing under it lighting up or saying its tip, and letting it go opens it there (`Layout::open_at`). The place shown is the place it
+takes, or the strip it joins, drawn a little within its edges, whatever is open
+already: a pane of it in sight stays and a second opens, and one that lay under another is brought out.
+A tab let go along the strip it is in takes the place of the tab it is over
+(`Landing::in_place_of`), and the place shown stands over that one: each strip says where it drew
+its tabs (`Rows`). No view learns that a desk
 is shared and the app never learns which program a row is of, so a program
 written later is carried with nothing added here. Only a window that takes what is carried
 has a hand: a phone, a pop-out and a window of its own have none.

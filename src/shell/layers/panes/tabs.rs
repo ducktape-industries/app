@@ -1,7 +1,7 @@
 //! A pane's windows as tabs in its strip, while it has more than one: a tab turns the pane to its window, and
 //! its × closes that window. No tab is narrower than `LEAST`: where they do not all fit, as many stand as do,
-//! and the button after them counts the rest and lists them all. Which stand first is `Begins`: a press on a
-//! tab moves none of them.
+//! and the button after them counts the rest and lists them all. Which stand first is `Rows`' to say: a press
+//! on a tab moves none of them. A tab dragged along the strip goes where it is let go (`carried.rs`).
 
 use super::super::super::PaneMessage;
 use super::super::super::entities::{Popover, StripDrawn, TabDrawn};
@@ -56,14 +56,24 @@ fn standing(began: usize, at: usize, fits: usize, count: usize) -> Range<usize> 
     from..(from + fits).min(count)
 }
 
-/// Which tab each row begins with, by every window of the row: one for all the strips of a desk, since the tab
-/// a person turns to is drawn by the strip of its own window.
+/// The rows of tabs of a desk, one for all its strips, since the tab a person turns to is drawn by the strip
+/// of its own window: which tab each begins with, by every window of the row, and where the strip of each
+/// window drew those that stand.
 #[derive(Clone, Default)]
-pub(super) struct Begins(Rc<RefCell<HashMap<u64, usize>>>);
+pub(in crate::shell) struct Rows {
+    begins: Rc<RefCell<HashMap<u64, usize>>>,
+    drawn: Rc<RefCell<HashMap<u64, Row>>>,
+}
 
-impl Begins {
+/// Tabs drawn one after another, each as wide as the others.
+struct Row {
+    tabs: Vec<u64>,
+    at: DrawnBounds,
+}
+
+impl Rows {
     fn stand(&self, shown: &StripDrawn, at: usize) -> Range<usize> {
-        let mut begins = self.0.borrow_mut();
+        let mut begins = self.begins.borrow_mut();
         let row = || shown.tabs.iter().map(|tab| tab.instance);
         let began = row().find_map(|instance| begins.get(&instance).copied());
         let count = shown.tabs.len();
@@ -72,8 +82,45 @@ impl Begins {
         standing
     }
 
+    /// Behind the tabs of the strip that shows `shown`, as wide as they are together.
+    fn measure(&self, shown: u64, tabs: Vec<u64>) -> impl IntoElement + use<> {
+        let drawn = self.drawn.clone();
+        canvas(
+            move |bounds, window, _| {
+                let at = window.drawn_bounds(bounds);
+                drawn.borrow_mut().insert(shown, Row { tabs, at });
+            },
+            |_, _, _, _| {},
+        )
+        .moving_along()
+        .absolute()
+        .inset_0()
+    }
+
+    /// The tab at `x` of the window in the strip that shows `shown`, or the nearest to it there, and where it
+    /// stands.
+    pub(in crate::shell) fn tab_at(
+        &self,
+        shown: u64,
+        x: Pixels,
+        window: &Window,
+    ) -> Option<(u64, Bounds<Pixels>)> {
+        let drawn = self.drawn.borrow();
+        let row = drawn.get(&shown)?;
+        let at = row.at.now(window);
+        let wide = at.size.width / row.tabs.len() as f32;
+        let nth = ((x - at.origin.x) / wide).max(0.) as usize;
+        let nth = nth.min(row.tabs.len() - 1);
+        let begins = at.origin + point(wide * nth as f32, px(0.));
+        Some((
+            row.tabs[nth],
+            Bounds::new(begins, size(wide, at.size.height)),
+        ))
+    }
+
     pub(super) fn keep(&self, here: impl Fn(&u64) -> bool) {
-        self.0.borrow_mut().retain(|instance, _| here(instance));
+        (self.begins.borrow_mut()).retain(|instance, _| here(instance));
+        (self.drawn.borrow_mut()).retain(|instance, _| here(instance));
     }
 }
 
@@ -100,8 +147,11 @@ impl Strip {
         let count = shown.tabs.len();
         let own = |tab: &TabDrawn| tab.index == shown.index;
         let at = shown.tabs.iter().position(own).unwrap_or_default();
-        let standing = self.begins.stand(shown, at);
+        let standing = self.rows.stand(shown, at);
         let left_out = count - standing.len();
+        let stand = shown.tabs[standing.clone()].iter();
+        let stand = stand.map(|tab| tab.instance).collect();
+        let measure = self.rows.measure(shown.instance, stand);
         let tabs: Vec<_> = standing.map(|nth| self.tab(shown, nth, ink, cx)).collect();
         let list = div()
             .id("tabs")
@@ -113,6 +163,7 @@ impl Strip {
             .flex()
             .min_w_0()
             .h_full()
+            .child(measure)
             .children(tabs);
         let order: Vec<usize> = shown.tabs.iter().map(|tab| tab.index).collect();
         let root = self.window.clone();

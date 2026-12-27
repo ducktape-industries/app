@@ -678,9 +678,12 @@ fn presses_side_button(toward: gpui_kit::NavigationDirection, native: &mut Visua
 }
 
 #[gpui_kit::test]
-fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut TestAppContext) {
+fn a_mouses_side_buttons_and_the_keys_walk_the_tab_in_front_back_and_forward(
+    cx: &mut TestAppContext,
+) {
     use crate::shell::shortcuts::Does;
     use gpui_kit::NavigationDirection::{Back, Forward};
+    use view_wire::methods::Navigation;
     let (_, _, view, mut native) = console(cx);
     settle(&mut native);
     pane(
@@ -688,44 +691,43 @@ fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut Te
         PaneMessage::Another("pane-ax-other".into()),
         &mut native,
     );
+    let desk = native.update(|_, cx| view.read(cx).desk.clone());
+    let list = Navigation::Replace(b"list".to_vec());
+    let page = Navigation::Visit(b"page/7".to_vec());
+    desk.update(&mut native, |desk, cx| {
+        let seat = desk.get().panes[1].instance;
+        for step in [list, page] {
+            desk.navigate(seat, step, cx);
+        }
+    });
     settle(&mut native);
-    assert_eq!(panes(&mut native, &view), (2, 1));
-
-    for (pressed, toward, front) in [
-        ("back", Back, 0),
-        ("back, with nothing before", Back, 0),
-        ("forward", Forward, 1),
-        ("forward, with nothing ahead", Forward, 1),
+    let stands = |native: &mut VisualTestContext| {
+        let is_on_the_page = desk.read_with(native, |desk, _| {
+            desk.leads_back_from(desk.get().panes[1].instance)
+        });
+        (panes(native, &view), is_on_the_page)
+    };
+    let (on_the_list, on_the_page) = (((2, 1), false), ((2, 1), true));
+    assert_eq!(stands(&mut native), on_the_page);
+    for (pressed, toward, there) in [
+        ("back", Back, on_the_list),
+        ("back, with nothing before", Back, on_the_list),
+        ("forward", Forward, on_the_page),
+        ("forward, with nothing ahead", Forward, on_the_page),
     ] {
         presses_side_button(toward, &mut native);
-        assert_eq!(panes(&mut native, &view), (2, front), "{pressed}");
+        assert_eq!(stands(&mut native), there, "{pressed}");
     }
     let [back, forward] = [Does::Back, Does::Forward].map(comes_with);
     key(&mut native, &back);
-    assert_eq!(panes(&mut native, &view), (2, 0), "{back}");
+    assert_eq!(stands(&mut native), on_the_list, "{back}");
     key(&mut native, &forward);
-    assert_eq!(panes(&mut native, &view), (2, 1), "{forward}");
+    assert_eq!(stands(&mut native), on_the_page, "{forward}");
 
     show(&view, Some(Overlay::Spotlight), &mut native);
     settle(&mut native);
     presses_side_button(Back, &mut native);
-    assert_eq!(panes(&mut native, &view), (2, 1), "under Spotlight");
-    show(&view, None, &mut native);
-    settle(&mut native);
-
-    presses_side_button(Back, &mut native);
-    pane(
-        &view,
-        PaneMessage::Another("pane-ax-third".into()),
-        &mut native,
-    );
-    settle(&mut native);
-    presses_side_button(Forward, &mut native);
-    let in_front = native.update(|_, cx| {
-        let layout = view.read(cx).layout(cx);
-        layout.panes[layout.focused()].content.word()
-    });
-    assert_eq!(in_front, "pane-ax-third", "nothing lies past a new window");
+    assert_eq!(stands(&mut native), on_the_page, "under Spotlight");
 }
 
 #[gpui_kit::test]
@@ -1769,7 +1771,7 @@ fn the_place_shown_stands_in_from_the_edges_of_the_room_taken(cx: &mut TestAppCo
     let [x0, y0, x1, y1] = desk.map(|edge| edge as f32);
     let sides = [
         (x0 + 20., middle.1),
-        (middle.0, y0 + 20.),
+        (middle.0, y0 + layers::STRIP + 20.),
         (x1 - 20., middle.1),
         (middle.0, y1 - 20.),
     ];
@@ -1821,7 +1823,7 @@ fn a_place_on_its_way_is_shown_no_more_once_what_was_carried_has_landed(cx: &mut
     let tab = ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
     let top = (
         layers::tests::WINDOW.0 / 2.,
-        pane_box(&mut native, 0)[1] as f32 + 20.,
+        pane_box(&mut native, 0)[1] as f32 + layers::STRIP + 20.,
     );
     carried(&mut native, tab, top);
     assert!(place(&mut native).is_some());
@@ -1831,6 +1833,142 @@ fn a_place_on_its_way_is_shown_no_more_once_what_was_carried_has_landed(cx: &mut
     assert_eq!(programs(&mut native, &view), ["tests/stood-there", CARRIED]);
     let shown = native.debug_bounds("carried/place");
     assert_eq!(shown, None, "a place is shown over the desk still");
+}
+
+/// A name let go on a pane's strip is a tab of that pane, over the tabs it has as beside them, and so is
+/// a pane carried there by its own strip.
+#[gpui_kit::test]
+fn what_is_let_go_on_a_panes_strip_is_a_tab_of_that_pane(cx: &mut TestAppContext) {
+    const STAYS: &str = "tests/strip-stays";
+    const BESIDE: &str = "tests/strip-beside";
+    const NAMED: &str = "tests/strip-named";
+    let (app, _, view, mut native) = console_listing(&[STAYS, BESIDE, NAMED], cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
+    pane(&view, PaneMessage::Select(STAYS), &mut native);
+    settle(&mut native);
+    let on_the_bar = |program, native: &mut VisualTestContext| {
+        let named = format!("rail/{}", crate::runtime::slug(program));
+        let [x0, y0, x1, y1] = bounds(native, &named);
+        ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.)
+    };
+    let beside = on_the_bar(BESIDE, &mut native);
+    let right = (layers::tests::WINDOW.0 - 20., 400.);
+    carried(&mut native, beside, right);
+    let_go(&mut native, right);
+    assert_eq!(programs(&mut native, &view), [STAYS, BESIDE]);
+
+    let strip = |index, native: &mut VisualTestContext| {
+        let [x0, y0, x1, _] = pane_box(native, index);
+        [x0, y0, x1, y0 + layers::STRIP as i64]
+    };
+    let near_its_start = |[x0, y0, _, y1]: [i64; 4]| (x0 as f32 + 40., (y0 + y1) as f32 / 2.);
+    let tabs = |native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            let tabs = layout.tabs(layout.focused()).into_iter();
+            tabs.map(|index| layout.panes[index].content.word())
+                .collect::<Vec<_>>()
+        })
+    };
+    let right_strip = strip(1, &mut native);
+    let named = on_the_bar(NAMED, &mut native);
+    carried(&mut native, named, near_its_start(right_strip));
+    let shown = place(&mut native).expect("a place is shown on the strip");
+    assert_stood_within(shown, right_strip);
+    let_go(&mut native, near_its_start(right_strip));
+    assert_eq!(programs(&mut native, &view), [STAYS, NAMED]);
+    assert_eq!(tabs(&mut native), [BESIDE, NAMED]);
+
+    let over_a_tab = near_its_start(right_strip);
+    let at = gpui_kit::point(px(over_a_tab.0), px(over_a_tab.1));
+    native.simulate_mouse_move(at, None, Default::default());
+    let one_second = std::time::Duration::from_secs(1);
+    ducktape_host::frames::deliver(&mut native, one_second);
+    assert!(native.debug_bounds("tip").is_some(), "a tab says its name");
+
+    let own = near_its_start(strip(0, &mut native));
+    carried(&mut native, own, (own.0 + 30., own.1));
+    moved(&mut native, over_a_tab);
+    ducktape_host::frames::deliver(&mut native, one_second);
+    assert_eq!(
+        native.debug_bounds("tip"),
+        None,
+        "and not over what is carried"
+    );
+    let_go(&mut native, over_a_tab);
+    assert_eq!(programs(&mut native, &view), [STAYS]);
+    assert_eq!(tabs(&mut native), [BESIDE, NAMED, STAYS]);
+}
+
+/// A tab dragged along its own strip goes where the one it is over stood, to either side and wherever the
+/// strip begins, and is the one shown; let go where it was, it is only turned to.
+#[gpui_kit::test]
+fn a_tab_dragged_along_its_strip_takes_the_place_of_the_one_it_is_over(cx: &mut TestAppContext) {
+    const ROW: [&str; 4] = ["tests/row-a", "tests/row-b", "tests/row-c", "tests/row-d"];
+    let [a, b, c, d] = ROW;
+    let (_, _, view, mut native) = console_listing(&ROW, cx);
+    for program in ROW {
+        pane(&view, PaneMessage::Open(program), &mut native);
+    }
+    settle(&mut native);
+    let row = |native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            let tabs = layout.tabs(layout.focused()).into_iter();
+            tabs.map(|index| layout.panes[index].content.word())
+                .collect::<Vec<_>>()
+        })
+    };
+    let tab = |program: &str, native: &mut VisualTestContext| {
+        let (front, index) = native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            let mut panes = layout.panes.iter();
+            let index = panes.position(|pane| pane.content.word() == program);
+            (layout.focused(), index.expect("a pane shows it"))
+        });
+        let known_as = match index == front {
+            true => format!("pane/{front}/title"),
+            false => format!("pane/{front}/show/{index}"),
+        };
+        bounds(native, &known_as)
+    };
+    let middle = |[x0, y0, x1, y1]: [i64; 4]| ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
+    let dragged = |program: &str, over: &str, native: &mut VisualTestContext| {
+        let (from, stood) = (tab(program, native), tab(over, native));
+        carried(native, middle(from), middle(stood));
+        let shown = place(native).expect("the place it would take is shown");
+        assert!(
+            shown[0] > stood[0] && shown[2] > stood[2] && shown[0] - stood[0] < 10,
+            "{shown:?} is over the tab at {stood:?}"
+        );
+        let_go(native, middle(stood));
+        assert_eq!(
+            tab(program, native),
+            stood,
+            "it stands where that one stood"
+        );
+        assert_eq!(programs(native, &view), [program]);
+    };
+    assert_eq!(row(&mut native), ROW);
+    dragged(a, c, &mut native);
+    assert_eq!(row(&mut native), [b, c, a, d]);
+    dragged(d, b, &mut native);
+    assert_eq!(row(&mut native), [d, b, c, a]);
+    dragged(d, a, &mut native);
+    assert_eq!(row(&mut native), [b, c, a, d]);
+
+    let own = middle(tab(c, &mut native));
+    carried(&mut native, own, (own.0 + 20., own.1));
+    let_go(&mut native, (own.0 + 20., own.1));
+    assert_eq!(row(&mut native), [b, c, a, d]);
+    assert_eq!(programs(&mut native, &view), [c]);
+
+    let (_, height) = layers::tests::WINDOW;
+    pane(&view, PaneMessage::Open(d), &mut native);
+    native.simulate_resize(gpui_kit::size(px(layers::NETWORK_RAIL + 420.), px(height)));
+    settle(&mut native);
+    dragged(d, a, &mut native);
+    assert_eq!(row(&mut native), [b, c, d, a], "two of the four stand");
 }
 
 /// What a program's view says its row stands for, and where a link in its words leads: each is carried

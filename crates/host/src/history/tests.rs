@@ -281,60 +281,51 @@ fn each_visit_keeps_where_it_was_left_standing_and_a_link_on_its_way_takes_none_
 }
 
 #[test]
-fn back_walks_the_place_the_person_is_in_and_going_between_places_is_no_visit() {
+fn back_and_forward_stay_in_the_seat_the_person_is_in_and_going_to_another_is_no_visit() {
     let mut window = History::default();
-    window.stand_among(&[1, 2]);
+    window.stand_in(1);
     standing(&mut window, 1, b"room/17");
     window.visit(1, b"room/19".to_vec());
-    window.stand_among(&[3]);
-    standing(&mut window, 3, b"document");
-    window.visit(3, b"document/2".to_vec());
-    assert_eq!(window.ahead(), Ahead::Place(3));
+    assert!(window.before_in(1));
+    window.stand_in(2);
+    standing(&mut window, 2, b"document");
+    assert_eq!(window.ahead(), Ahead::Root, "the room is beside it");
+    assert_eq!(window.back(), Return::Root);
+    assert!(!window.before_in(2));
+    window.visit(2, b"document/2".to_vec());
+    assert_eq!(window.ahead(), Ahead::Place(2));
 
-    window.stand_among(&[1, 2]);
+    window.stand_in(1);
     assert_eq!(window.current(), Some(1));
+    assert!(window.leads_back_in(2));
     assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
-    assert_eq!(window.ahead(), Ahead::Root);
     assert_eq!(window.back(), Return::Root);
 
-    window.stand_among(&[3]);
-    assert_eq!(window.back(), Return::Restore(3, b"document".to_vec()));
-    assert_eq!(window.ahead(), Ahead::Root);
+    window.stand_in(2);
+    assert_eq!(window.back(), Return::Restore(2, b"document".to_vec()));
+    assert_eq!(window.back(), Return::Root);
 }
 
 #[test]
-fn forward_leads_on_in_the_place_the_person_is_in_and_a_visit_in_another_leaves_it() {
+fn what_is_done_in_one_seat_leaves_what_lies_ahead_in_another() {
     let mut window = History::default();
-    window.stand_among(&[1]);
+    window.stand_in(1);
     standing(&mut window, 1, b"room/17");
     window.visit(1, b"room/19".to_vec());
     window.back();
-    window.stand_among(&[2]);
+    window.stand_in(2);
     standing(&mut window, 2, b"document");
     assert_eq!(window.forward(), Return::Root, "the room is beside it");
     window.visit(2, b"document/2".to_vec());
 
-    window.stand_among(&[1]);
+    window.stand_in(1);
     assert_eq!(window.forward(), Return::Restore(1, b"room/19".to_vec()));
-    window.stand_among(&[2]);
+    window.stand_in(2);
     window.back();
-    window.stand_among(&[1]);
+    window.stand_in(1);
     window.back();
-    window.stand_among(&[2]);
+    window.stand_in(2);
     assert_eq!(window.forward(), Return::Restore(2, b"document/2".to_vec()));
-}
-
-#[test]
-fn a_pane_carried_into_another_place_brings_its_visits() {
-    let mut window = History::default();
-    window.stand_among(&[1]);
-    standing(&mut window, 1, b"room/17");
-    window.stand_among(&[2]);
-    standing(&mut window, 2, b"document");
-    window.visit(2, b"document/2".to_vec());
-    window.stand_among(&[1, 2]);
-    assert_eq!(window.back(), Return::Restore(2, b"document".to_vec()));
-    assert_eq!(window.back(), Return::Focus(1));
 }
 
 #[test]
@@ -490,17 +481,17 @@ fn back_goes_as_many_screens_as_the_window_says_and_forward_all_of_them_again() 
 }
 
 #[test]
-fn a_tab_goes_back_out_of_a_place_with_nothing_before_it_and_forward_into_it_again() {
+fn a_tab_goes_back_out_of_a_seat_with_nothing_before_it_and_forward_into_it_again() {
     let mut window = History::default();
-    window.stand_among(&[1]);
+    window.stand_in(1);
     standing(&mut window, 1, b"room/17");
     window.visit(1, b"room/19".to_vec());
-    window.stand_among(&[2]);
+    window.stand_in(2);
     standing(&mut window, 2, b"document");
     assert_eq!(window.steps(), steps(2, 0));
     assert_eq!(window.back(), Return::Root, "nothing is before it there");
     assert_eq!(window.back_in_window(), Return::Focus(1));
-    window.stand_among(&[1]);
+    window.stand_in(1);
     assert_eq!(window.current(), Some(1));
     let room = |id: &[u8]| Return::Restore(1, id.to_vec());
     assert_eq!(window.back_in_window(), room(b"room/17"));
@@ -508,7 +499,7 @@ fn a_tab_goes_back_out_of_a_place_with_nothing_before_it_and_forward_into_it_aga
     assert_eq!(window.steps(), steps(0, 2));
     assert_eq!(window.forward_in_window(), room(b"room/19"));
     assert_eq!(window.forward_in_window(), Return::Focus(2));
-    window.stand_among(&[2]);
+    window.stand_in(2);
     assert_eq!(window.steps(), steps(2, 0));
 }
 

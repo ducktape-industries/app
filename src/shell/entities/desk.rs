@@ -1,12 +1,12 @@
 //! One window's panes: which program is where, the places the desk is split
 //! between and which pane has the keys (`ui::layout::Layout`), and the visits
-//! Back walks, each place's its own. Its layers observe it; its methods are its one
+//! Back walks, each pane's its own. Its layers observe it; its methods are its one
 //! writer, each a compared edit of the layout (`Slice::edit`), so a move
 //! that changes nothing notifies nobody. What crosses windows (a pane
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
 use super::{Rail, Slice};
 use crate::runtime::Network;
-use crate::ui::layout::{Content, Landing, Layout, Pane, PaneMessage, Place, Seat, Side};
+use crate::ui::layout::{Content, Landing, Layout, Pane, PaneMessage, Seat, Side};
 use ducktape_host::history::{Arrival, History, Kept, Return, Steps, Stood};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Context, Entity};
@@ -67,24 +67,18 @@ impl Desk {
         self.history.kept()
     }
 
-    /// Whether Back leads somewhere from the pane, in its own place.
+    /// Whether Back leads somewhere in the pane.
     pub(crate) fn leads_back_from(&self, instance: u64) -> bool {
-        self.history.leads_back_among(self.place_of(instance))
+        self.history.leads_back_in(instance)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stands_at(&self, instance: u64) -> Option<Vec<u8>> {
+        self.history.place_of(instance)
     }
 
     pub(crate) fn before(&self, instance: u64) -> bool {
-        let place = self.place_of(instance);
-        self.history
-            .before_among(instance, place)
-            .unwrap_or_default()
-    }
-
-    fn place_of(&self, instance: u64) -> &[u64] {
-        self.layout
-            .get()
-            .split()
-            .place(instance)
-            .map_or(&[], Place::held)
+        self.history.before_in(instance)
     }
 }
 
@@ -105,12 +99,11 @@ impl std::ops::DerefMut for Desk {
 /// How far one press of the keys that size a pane takes its line.
 const SIZED_BY_A_KEY: f32 = 32.;
 
-/// The pane with the keys and the place it is in: what the visits go by.
+/// The pane with the keys: what the visits go by.
 #[derive(PartialEq)]
 struct Standing {
     panes: usize,
     front: Option<u64>,
-    place: Vec<u64>,
 }
 
 fn timed() -> Option<crate::perf::Timer> {
@@ -154,7 +147,6 @@ impl Desk {
         Standing {
             panes: layout.panes.len(),
             front,
-            place: front.map_or(Vec::new(), |front| self.place_of(front).to_vec()),
         }
     }
 
@@ -168,7 +160,7 @@ impl Desk {
         self.history
             .retain(|seat| layout.panes.iter().any(|pane| pane.instance == seat));
         if let Some(front) = stands.front {
-            self.history.stand_among(&stands.place);
+            self.history.stand_in(front);
             self.history.arrive(front, arrival);
         }
         if steps != self.history.steps() {
@@ -215,7 +207,7 @@ impl Desk {
         self.returned(step, cx);
     }
 
-    /// Back as a browser's tab takes it: on into the other places once nothing is before the person in theirs.
+    /// Back as a browser's tab takes it: on into the other panes once nothing is before the person in theirs.
     pub(crate) fn back_in_window(&mut self, cx: &mut Context<Self>) {
         let step = self.history.back_in_window();
         self.returned(step, cx);
@@ -528,6 +520,7 @@ impl Desk {
             PaneMessage::Size(side) => self.size(side, cx),
             PaneMessage::Put(index, landing) => self.put(index, landing, cx),
             PaneMessage::Close(index) => _ = self.close(index, cx),
+            PaneMessage::CloseTabs(index) => _ = self.moved(|layout| layout.close_tabs(index), cx),
             PaneMessage::PopOut { .. } | PaneMessage::PopIn => {}
         }
     }

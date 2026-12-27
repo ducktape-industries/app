@@ -98,9 +98,12 @@ impl Place {
     }
 
     fn put_next(&mut self, instance: u64) {
-        let next = (self.shown + 1).min(self.held.len());
-        self.held.insert(next, instance);
-        self.shown = next;
+        self.put_at((self.shown + 1).min(self.held.len()), instance);
+    }
+
+    fn put_at(&mut self, nth: usize, instance: u64) {
+        self.held.insert(nth, instance);
+        self.shown = nth;
     }
 
     /// Only those it `keeps`: where the one it showed is not among them, it shows the one before it, else after.
@@ -202,6 +205,13 @@ impl Frame {
             h: (foot - y).max(0.),
             ..*self
         }
+    }
+
+    /// A pane's strip, and what of the pane lies under it.
+    pub(crate) fn strip_and_body(&self) -> (Frame, Frame) {
+        let strip = super::STRIP.min(self.h);
+        let part = |from, to| self.part(Axis::Down, from, to);
+        (part(0., strip), part(strip, self.h))
     }
 
     /// The side of it `point` is nearest, among those there is room at; none near its middle.
@@ -540,6 +550,22 @@ impl Split {
     /// `instance` shown in the place `at` stands in, next to what it showed; in the first where `at` stands in none.
     pub(crate) fn put_next(&mut self, at: Option<u64>, instance: u64) {
         self.place_or_first(at).put_next(instance);
+    }
+
+    /// `instance` shown where `tab` stands in the row of them all: `tab` and those between the two go one
+    /// toward where `instance` was, which is a tab of the place `tab` stands in from then on.
+    pub(crate) fn put_in_place_of(&mut self, tab: u64, instance: u64) {
+        let row: Vec<&[u64]> = self.places().into_iter().map(Place::held).collect();
+        let row = row.concat();
+        let nth = |one| row.iter().position(|&held| held == one);
+        let (Some(from), Some(to)) = (nth(instance), nth(tab)) else {
+            return;
+        };
+        self.take(instance);
+        let place = self.place_or_first(Some(tab));
+        let at = place.held.iter().position(|&held| held == tab);
+        let at = at.map_or(0, |at| at + usize::from(from < to));
+        place.put_at(at, instance);
     }
 
     /// `instance` after all the others in the place `at` stands in, which shows what it showed.

@@ -737,15 +737,14 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
             seat.read(cx).placed().before
         })
     };
-    assert!(told_before(in_front[1], &native));
-    assert!(!told_before(instance, &native));
     let landed = Navigation::Visit(b"room/7".to_vec());
     let desk = desk_of(&app, console, &native);
     desk.update(&mut native, |desk, cx| {
         desk.navigate(in_front[1], landed, cx);
         desk.back(cx);
     });
-    assert_eq!(panes(&native).1, instance, "one press, one Back");
+    assert!(!told_before(in_front[1], &native));
+    assert_eq!(panes(&native).1, in_front[1], "Back stays in its tab");
 }
 
 /// A link that opens nothing says so until the reader has read it, and the same link again while

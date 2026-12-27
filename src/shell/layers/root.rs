@@ -140,8 +140,8 @@ impl WindowRoot {
             cx.new(|cx| PaneLayer::new(app, key, kind, own.clone(), keys, this, window, cx))
         };
         let carried = console.then(|| {
-            let (page, this) = (panes.read(cx).page.clone(), cx.weak_entity());
-            cx.new(|cx| CarriedLayer::new(&app, key, &own, page, this, window, cx))
+            let (over, this) = (panes.read(cx).for_what_is_carried(), cx.weak_entity());
+            cx.new(|cx| CarriedLayer::new(&app, key, &own, over, this, window, cx))
         });
         let subscriptions = [
             // a switch to this window is timed to the frame that shows it

@@ -3,7 +3,7 @@
 use super::Desk;
 use super::tests::notifies;
 use crate::runtime::Network;
-use crate::ui::layout::{Frame, Landing, Layout, Pane, Side, Split};
+use crate::ui::layout::{Frame, Layout, Pane, Side, Split};
 use ducktape_host::history::Arrival;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use std::sync::Arc;
@@ -105,69 +105,65 @@ fn leads_back(desk: &Entity<Desk>, cx: &TestAppContext) -> bool {
 }
 
 #[gpui_kit::test]
-fn back_walks_the_panes_and_places_in_the_order_they_were_visited(cx: &mut TestAppContext) {
+fn back_and_forward_walk_the_places_of_the_tab_in_front_and_turn_to_no_other(
+    cx: &mut TestAppContext,
+) {
     let desk = desk(cx);
     let chat = front(&desk, cx);
-    let general = Navigation::Replace(b"general".to_vec());
-    desk.update(cx, |desk, cx| desk.navigate(chat, general, cx));
-    assert!(!leads_back(&desk, cx), "one pane on its first place");
-    desk.update(cx, |desk, cx| desk.another("files", cx));
-    let (files_at, files) = pane_of(&desk, "files", cx);
-    desk.update(cx, |desk, cx| desk.focus(files_at, cx));
-    assert_eq!(front(&desk, cx), files);
-    assert!(leads_back(&desk, cx));
-    let (chat_at, _) = pane_of(&desk, "chat", cx);
-    desk.update(cx, |desk, cx| desk.focus_for_link(chat_at, cx));
-    let linked = Navigation::Visit(b"random/3".to_vec());
-    desk.update(cx, |desk, cx| desk.navigate(chat, linked, cx));
-    desk.update(cx, |desk, cx| desk.back(cx));
-    assert_eq!(front(&desk, cx), files);
-    desk.update(cx, |desk, cx| desk.back(cx));
-    assert_eq!(front(&desk, cx), chat);
-    assert!(!leads_back(&desk, cx));
-    desk.update(cx, |desk, cx| desk.back(cx));
-    assert_eq!(front(&desk, cx), chat, "the last visit stays");
-}
-
-#[gpui_kit::test]
-fn back_in_a_split_walks_the_place_the_person_is_in(cx: &mut TestAppContext) {
-    let desk = desk(cx);
-    let chat = front(&desk, cx);
-    let right = Landing {
-        at: Some(chat),
-        side: Some(Side::Right),
+    let step = |seat, step, cx: &mut TestAppContext| {
+        desk.update(cx, |desk, cx| _ = desk.navigate(seat, step, cx));
     };
+    let (general, thread) = (b"general".to_vec(), b"general/3".to_vec());
+    step(chat, Navigation::Replace(general.clone()), cx);
+    step(chat, Navigation::Visit(thread.clone()), cx);
     let files = desk.update(cx, |desk, cx| {
-        desk.open_at("files", None, right, Arrival::Front, cx)
+        desk.open_new("files", None, Some(chat), true, Arrival::Link, cx)
     });
-    assert!(!leads_back(&desk, cx), "chat is beside it, not before it");
-    desk.update(cx, |desk, cx| desk.another("task", cx));
+    step(files, Navigation::Visit(b"notes".to_vec()), cx);
+    assert!(
+        !leads_back(&desk, cx),
+        "a link opened it: nothing is before it"
+    );
+    step(files, Navigation::Visit(b"notes/7".to_vec()), cx);
     assert!(leads_back(&desk, cx));
+    let standing = |cx: &mut TestAppContext| {
+        let in_front = front(&desk, cx);
+        let stands_at = desk.read_with(cx, |desk, _| desk.stands_at(in_front));
+        (in_front, stands_at, leads_back(&desk, cx))
+    };
+    for _ in 0..2 {
+        desk.update(cx, |desk, cx| desk.back(cx));
+        assert_eq!(standing(cx), (files, Some(b"notes".to_vec()), false));
+    }
     let (chat_at, _) = pane_of(&desk, "chat", cx);
     desk.update(cx, |desk, cx| desk.focus(chat_at, cx));
-    assert!(!leads_back(&desk, cx), "nothing was before chat");
-    let (task_at, task) = pane_of(&desk, "task", cx);
-    let (files_at, _) = pane_of(&desk, "files", cx);
-    desk.update(cx, |desk, cx| desk.focus(task_at, cx));
+    assert_eq!(standing(cx), (chat, Some(thread.clone()), true));
     desk.update(cx, |desk, cx| desk.back(cx));
-    assert_eq!(front(&desk, cx), files);
-    assert_eq!(layout(&desk, cx).shown().len(), 2);
-    assert!(!leads_back(&desk, cx));
-    desk.update(cx, |desk, cx| desk.focus(chat_at, cx));
-    desk.update(cx, |desk, cx| desk.forward(cx));
-    assert_eq!(front(&desk, cx), chat, "task is ahead beside it");
+    assert_eq!(standing(cx), (chat, Some(general), false));
+    for _ in 0..2 {
+        desk.update(cx, |desk, cx| desk.forward(cx));
+        assert_eq!(standing(cx), (chat, Some(thread.clone()), true));
+    }
+    let (files_at, _) = pane_of(&desk, "files", cx);
     desk.update(cx, |desk, cx| desk.focus(files_at, cx));
     desk.update(cx, |desk, cx| desk.forward(cx));
-    assert_eq!(front(&desk, cx), task);
+    assert_eq!(standing(cx), (files, Some(b"notes/7".to_vec()), true));
 }
 
 #[gpui_kit::test]
-fn a_pane_split_off_goes_back_to_nothing_it_left_beneath(cx: &mut TestAppContext) {
+fn a_pane_split_off_keeps_its_own_way_back(cx: &mut TestAppContext) {
     let desk = desk(cx);
     desk.update(cx, |desk, cx| desk.another("files", cx));
+    let files = front(&desk, cx);
+    desk.update(cx, |desk, cx| {
+        desk.navigate(files, Navigation::Replace(b"notes".to_vec()), cx);
+        desk.navigate(files, Navigation::Visit(b"notes/7".to_vec()), cx);
+        desk.carry(Side::Right, cx);
+    });
     assert!(leads_back(&desk, cx));
-    desk.update(cx, |desk, cx| desk.carry(Side::Right, cx));
-    assert!(!leads_back(&desk, cx), "chat is beside it now");
+    desk.update(cx, |desk, cx| desk.back(cx));
+    assert_eq!(front(&desk, cx), files);
+    assert!(!leads_back(&desk, cx), "chat is beside it");
 }
 
 /// chat on the left, files over task on the right, with the keys.
@@ -227,33 +223,7 @@ fn with_one_pane_shown_alone_the_keys_go_through_the_split_and_carry_what_is_see
 }
 
 #[gpui_kit::test]
-fn forward_leads_through_the_panes_and_places_back_came_from(cx: &mut TestAppContext) {
-    let desk = desk(cx);
-    let chat = front(&desk, cx);
-    let general = Navigation::Replace(b"general".to_vec());
-    desk.update(cx, |desk, cx| desk.navigate(chat, general, cx));
-    let thread = Navigation::Visit(b"general/3".to_vec());
-    desk.update(cx, |desk, cx| desk.navigate(chat, thread, cx));
-    desk.update(cx, |desk, cx| desk.another("files", cx));
-    let files = front(&desk, cx);
-    for is_before in [true, false] {
-        desk.update(cx, |desk, cx| desk.back(cx));
-        let stands = (front(&desk, cx), leads_back(&desk, cx));
-        assert_eq!(stands, (chat, is_before));
-    }
-    for in_front in [chat, files, files] {
-        desk.update(cx, |desk, cx| desk.forward(cx));
-        assert_eq!(front(&desk, cx), in_front);
-        assert!(leads_back(&desk, cx));
-    }
-    let (chat_at, _) = pane_of(&desk, "chat", cx);
-    let left = desk.update(cx, |desk, cx| desk.take_out(chat_at, cx));
-    let stands_at = left.and_then(|crossing| crossing.stands_at);
-    assert_eq!(stands_at.as_deref(), Some(b"general/3".as_slice()));
-}
-
-#[gpui_kit::test]
-fn a_pane_a_link_opened_is_one_visit_and_its_view_hears_one_is_before_it(cx: &mut TestAppContext) {
+fn a_pane_a_link_opened_is_one_visit_and_its_view_hears_none_is_before_it(cx: &mut TestAppContext) {
     let desk = desk(cx);
     let asking = front(&desk, cx);
     let page = Navigation::Replace(b"page/7".to_vec());
@@ -271,9 +241,7 @@ fn a_pane_a_link_opened_is_one_visit_and_its_view_hears_one_is_before_it(cx: &mu
     let before = desk.read_with(cx, |desk, _| {
         [asking, behind, opened].map(|seat| desk.before(seat))
     });
-    assert_eq!(before, [false, false, true]);
-    desk.update(cx, |desk, cx| desk.back(cx));
-    assert_eq!(front(&desk, cx), asking);
+    assert_eq!(before, [false; 3]);
     assert!(!leads_back(&desk, cx));
 }
 
@@ -295,9 +263,7 @@ fn a_kept_pane_stands_where_its_view_lands_in_front_or_behind(cx: &mut TestAppCo
     desk.update(cx, |desk, cx| desk.focus(pages_at, cx));
     let page = Navigation::Visit(b"7".to_vec());
     desk.update(cx, |desk, cx| desk.navigate(pages, page, cx));
-    desk.update(cx, |desk, cx| desk.back(cx));
-    assert_eq!(front(&desk, cx), chat, "one press, one Back");
-    assert!(!leads_back(&desk, cx));
+    assert!(!leads_back(&desk, cx), "nor at the other's");
 }
 
 #[gpui_kit::test]
@@ -317,17 +283,4 @@ fn a_pane_moved_to_another_window_is_gone_back_to_where_it_stood(cx: &mut TestAp
     let crossing = apart.update(cx, |desk, cx| desk.take_out(0, cx));
     let stands_at = crossing.and_then(|crossing| crossing.stands_at);
     assert_eq!(stands_at.as_deref(), Some(b"general".as_slice()));
-}
-
-#[gpui_kit::test]
-fn a_pane_that_closed_is_not_gone_back_to(cx: &mut TestAppContext) {
-    let desk = desk(cx);
-    desk.update(cx, |desk, cx| desk.another("files", cx));
-    let (files_at, files) = pane_of(&desk, "files", cx);
-    desk.update(cx, |desk, cx| desk.focus(files_at, cx));
-    assert!(leads_back(&desk, cx));
-    let (chat_at, _) = pane_of(&desk, "chat", cx);
-    desk.update(cx, |desk, cx| _ = desk.close(chat_at, cx));
-    assert_eq!(front(&desk, cx), files);
-    assert!(!leads_back(&desk, cx));
 }

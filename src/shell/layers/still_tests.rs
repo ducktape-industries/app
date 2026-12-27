@@ -276,6 +276,7 @@ fn a_view_waking_draws_no_artifact_and_no_settings_beside_it(cx: &mut TestAppCon
         let under_it = layout::Landing {
             at: Some(instance_of(&view, over, &mut native)),
             side: Some(layout::Side::Bottom),
+            ..layout::Landing::default()
         };
         pane(&view, PaneMessage::Another(beside), &mut native);
         let front = native.update(|_, cx| view.read(cx).layout(cx).focused());

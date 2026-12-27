@@ -2,11 +2,11 @@
 //! A place is bytes only its seat's view reads; the empty place is that view's root.
 //! What is stepped back from lies ahead, and Forward leads there until the person goes somewhere new.
 //! A stacked window shows one seat's one page at a time, so its last visit leaves to its root.
-//! A window split into places shows several seats, and Back and Forward walk the visits of the place
-//! the person is in (`stand_among`): going from one place to another is no visit, and what is done
-//! in one leaves what lies ahead in the others.
+//! Where a window shows several seats, in places beside each other and as tabs, Back and Forward walk
+//! the visits of the seat the person is in (`stand_in`): going to another seat is no visit, and what
+//! is done in one leaves what lies ahead in the others.
 //! A browser's tab has a Back and a Forward of its own, which leave the app where they lead nowhere in it. So they
-//! walk every visit here (`back_in_window`), on from a place with nothing before it to the one the person was in
+//! walk every visit here (`back_in_window`), on from a seat with nothing before it to the one the person was in
 //! before. The tab keeps a list beside this one, which mirrors how many visits there are each way (`steps`) and holds
 //! nothing else (`contract::TabHistory`), and `kept` is what a tab loaded again takes its visits up from.
 use crate::runtime::AuthoredPath;
@@ -69,9 +69,9 @@ pub struct History {
     places: BTreeMap<u64, Arc<[u8]>>,
     handed_behind: BTreeSet<u64>,
     stacked: bool,
-    /// The seats of the place the person is in, whose visits stand last in both lists; none where the
-    /// window is one place.
-    among: Option<BTreeSet<u64>>,
+    /// The seat the person is in, whose visits stand last in both lists; none where Back goes from
+    /// seat to seat.
+    stands_in: Option<u64>,
 }
 
 /// How many screens of the window stand behind the one on screen, for a tab's Back, and ahead of it, for its Forward.
@@ -184,16 +184,15 @@ impl History {
         }
     }
 
-    pub fn stand_among(&mut self, seats: &[u64]) {
+    pub fn stand_in(&mut self, seat: u64) {
         for visits in [&mut self.visits, &mut self.forward] {
-            visits.sort_by_key(|visit| seats.contains(&visit.seat));
+            visits.sort_by_key(|visit| visit.seat == seat);
         }
-        self.among = Some(seats.iter().copied().collect());
+        self.stands_in = Some(seat);
     }
 
     fn is_here(&self, visit: &Visit) -> bool {
-        let among = self.among.as_ref();
-        among.is_none_or(|among| among.contains(&visit.seat))
+        self.stands_in.is_none_or(|seat| visit.seat == seat)
     }
 
     fn walked(&self) -> &[Visit] {
@@ -285,13 +284,13 @@ impl History {
         self.visits.extend(since);
     }
 
-    pub fn leads_back_among(&self, seats: &[u64]) -> bool {
-        self.ahead_over(&self.visits_of(seats)) != Ahead::Root
+    pub fn leads_back_in(&self, seat: u64) -> bool {
+        self.ahead_over(&self.visits_of(seat)) != Ahead::Root
     }
 
-    fn visits_of(&self, seats: &[u64]) -> Vec<&Visit> {
+    fn visits_of(&self, seat: u64) -> Vec<&Visit> {
         let visits = self.visits.iter();
-        visits.filter(|visit| seats.contains(&visit.seat)).collect()
+        visits.filter(|visit| visit.seat == seat).collect()
     }
 
     pub fn hand_behind(&mut self, seat: u64) {
@@ -425,10 +424,8 @@ impl History {
         latest.map(|at| at > 0)
     }
 
-    pub fn before_among(&self, seat: u64, seats: &[u64]) -> Option<bool> {
-        let visits = self.visits_of(seats);
-        let latest = visits.iter().rposition(|visit| visit.seat == seat);
-        latest.map(|at| at > 0)
+    pub fn before_in(&self, seat: u64) -> bool {
+        self.visits_of(seat).len() > 1
     }
 
     pub fn back(&mut self) -> Return {
@@ -457,9 +454,9 @@ impl History {
     }
 
     fn in_window(&mut self, step: impl FnOnce(&mut Self) -> Return) -> Return {
-        let among = self.among.take();
+        let stands_in = self.stands_in.take();
         let led = step(self);
-        self.among = among;
+        self.stands_in = stands_in;
         led
     }
 

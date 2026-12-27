@@ -6,6 +6,7 @@ use super::*;
 const DESK: (f32, f32) = (1401., 861.);
 /// Something new carried over the desk, whose view asks for no more than any pane has.
 const NEW: Moving = Moving::New(MIN_WIDTH);
+const NO_TABS: TabAt = &|_, _| None;
 const EMPTY: &str = Content::Empty.word();
 const HELP: &str = Content::Help.word();
 
@@ -43,6 +44,7 @@ fn side_of(layout: &Layout, program: &str, side: Option<Side>) -> Landing {
     Landing {
         at: Some(layout.panes[index(layout, program)].instance),
         side,
+        ..Landing::default()
     }
 }
 
@@ -133,19 +135,32 @@ fn what_opens_fills_the_desk_and_closing_it_shows_what_was_there() {
     assert!(!layout.focus(0));
 }
 
+/// Where what is let go at `point` opens, and the room it is shown to take.
+fn room_shown(layout: &Layout, point: (f32, f32), moving: Moving) -> Option<(Landing, Frame)> {
+    let landing = layout.offer(point, moving, NO_TABS)?.landing;
+    landing.map(|spot| (spot.landing, spot.over))
+}
+
+/// The tabs of the pane with the keys.
+fn tabs(layout: &Layout) -> Vec<&'static str> {
+    let tabs = layout.tabs(layout.focused).into_iter();
+    tabs.map(|index| layout.panes[index].content.word())
+        .collect()
+}
+
 #[test]
 fn a_drop_on_a_side_halves_that_pane_into_the_place_it_was_shown() {
     let near = [
         (Side::Left, (10., 430.)),
         (Side::Right, (1390., 430.)),
-        (Side::Top, (700., 10.)),
+        (Side::Top, (700., 60.)),
         (Side::Bottom, (700., 850.)),
     ];
     for (side, point) in near {
         let mut layout = desk(&["chat"]);
-        let landing = layout.landing(point, NEW).unwrap();
+        let landing = layout.landing(point, NEW, NO_TABS).unwrap();
         assert_eq!(landing, side_of(&layout, "chat", Some(side)));
-        let room = layout.offer(point, NEW).unwrap().landing;
+        let room = room_shown(&layout, point, NEW);
         layout.open_at("files", None, landing);
         shares_the_desk(&layout);
         assert_eq!((layout.shown().len(), front(&layout)), (2, "files"));
@@ -161,9 +176,9 @@ fn a_drop_on_a_side_halves_that_pane_into_the_place_it_was_shown() {
 #[test]
 fn a_drop_in_the_middle_opens_over_that_pane_which_comes_back() {
     let mut layout = pair();
-    let landing = layout.landing((350., 430.), NEW).unwrap();
+    let landing = layout.landing((350., 430.), NEW, NO_TABS).unwrap();
     assert_eq!(landing, side_of(&layout, "chat", None));
-    let room = layout.offer((350., 430.), NEW).unwrap().landing;
+    let room = room_shown(&layout, (350., 430.), NEW);
     assert_eq!(room, Some((landing, frame(0., 0., 700., 861.))));
     layout.open_at("task", None, landing);
     assert_eq!(programs(&layout), ["task", "files"]);
@@ -175,7 +190,7 @@ fn a_drop_in_the_middle_opens_over_that_pane_which_comes_back() {
 #[test]
 fn a_drop_over_an_empty_pane_takes_its_place() {
     let mut layout = desk(&[EMPTY]);
-    let landing = layout.landing((700., 430.), NEW).unwrap();
+    let landing = layout.landing((700., 430.), NEW, NO_TABS).unwrap();
     layout.open_at("task", None, landing);
     assert_eq!(layout.panes.len(), 1);
     assert_eq!(seen(&layout), [("task", WHOLE)]);
@@ -184,8 +199,8 @@ fn a_drop_over_an_empty_pane_takes_its_place() {
 #[test]
 fn a_drop_on_a_bare_desk_takes_all_of_it() {
     let mut layout = desk(&[]);
-    let landing = layout.landing((10., 10.), NEW).unwrap();
-    let room = layout.offer((10., 10.), NEW).unwrap().landing;
+    let landing = layout.landing((10., 10.), NEW, NO_TABS).unwrap();
+    let room = room_shown(&layout, (10., 10.), NEW);
     assert_eq!(room, Some((landing, WHOLE)));
     layout.open_at("task", None, landing);
     assert_eq!(seen(&layout), [("task", WHOLE)]);
@@ -224,23 +239,19 @@ fn a_side_with_no_room_for_a_pane_is_not_offered() {
     let mut layout = desk(&["chat"]);
     layout.desk = Some((700., 500.));
     dropped(&mut layout, "files", "chat", Side::Left);
-    let side_at = |point| layout.landing(point, NEW).unwrap().side;
+    let side_at = |point| layout.landing(point, NEW, NO_TABS).unwrap().side;
     assert_eq!(side_at((5., 250.)), None, "a quarter is too narrow");
     assert_eq!(
-        side_at((5., 20.)),
+        side_at((5., 60.)),
         Some(Side::Top),
         "half its height is not"
     );
-    let offer = layout.offer((-50., 250.), NEW).unwrap();
-    let sides: Vec<_> = offer
-        .others
-        .iter()
-        .map(|(landing, _)| landing.side)
-        .collect();
-    let up_or_down = [Some(Side::Top), Some(Side::Bottom)];
-    assert_eq!(sides, up_or_down.repeat(2));
+    let offer = layout.offer((-50., 250.), NEW, NO_TABS).unwrap();
+    let sides: Vec<_> = offer.others.iter().map(|spot| spot.landing.side).collect();
+    let [up, down] = [Some(Side::Top), Some(Side::Bottom)];
+    assert_eq!(sides, [up, down, up, down, None], "the strip beside it too");
     layout.desk = Some((600., 400.));
-    assert_eq!(layout.landing((5., 5.), NEW).unwrap().side, None);
+    assert_eq!(layout.landing((5., 60.), NEW, NO_TABS).unwrap().side, None);
 }
 
 /// `needs` for each pane of a program, as its view says it when it comes.
@@ -296,14 +307,13 @@ fn a_side_is_offered_where_both_views_have_the_room_they_need() {
     let mut layout = desk(&["chat"]);
     needing(&mut layout, &[("chat", 560.)]);
     let side = |layout: &Layout, least| {
-        let landing = layout.landing((5., 430.), Moving::New(least));
+        let landing = layout.landing((5., 430.), Moving::New(least), NO_TABS);
         landing.unwrap().side
     };
     layout.desk = Some((921., 861.));
     assert_eq!(side(&layout, 360.), Some(Side::Left));
     assert_eq!(side(&layout, 361.), None);
-    let offer = layout.offer((5., 430.), Moving::New(360.)).unwrap();
-    let (landing, room) = offer.landing.unwrap();
+    let (landing, room) = room_shown(&layout, (5., 430.), Moving::New(360.)).unwrap();
     layout.open_at("pages", None, landing);
     needing(&mut layout, &[("pages", 360.)]);
     assert_eq!(layout.frame(layout.focused), Some(room));
@@ -315,7 +325,7 @@ fn what_is_in_sight_stays_there_and_opens_again_in_the_room_shown() {
     let mut layout = pair();
     dropped(&mut layout, "task", "files", Side::Right);
     let point = (5., 430.);
-    let (landing, room) = layout.offer(point, NEW).unwrap().landing.unwrap();
+    let (landing, room) = room_shown(&layout, point, NEW).unwrap();
     layout.open_at("task", None, landing);
     assert_eq!(programs(&layout), ["task", "chat", "files", "task"]);
     assert_eq!(layout.frame(layout.focused), Some(room));
@@ -333,7 +343,7 @@ fn what_lies_under_another_pane_is_brought_out_into_the_room_shown() {
     layout.open("task", Seat::Root);
     let files = side_of(&layout, "files", None).at;
     assert_eq!(programs(&layout), ["chat", "task"]);
-    let (landing, room) = layout.offer((5., 430.), NEW).unwrap().landing.unwrap();
+    let (landing, room) = room_shown(&layout, (5., 430.), NEW).unwrap();
     assert_eq!(Some(layout.open_at("files", None, landing)), files);
     assert_eq!(programs(&layout), ["files", "chat", "task"]);
     assert_eq!(layout.frame(layout.focused), Some(room));
@@ -346,19 +356,189 @@ fn what_lies_under_another_pane_is_brought_out_into_the_room_shown() {
 fn what_is_carried_is_shown_the_nearest_place_and_every_other() {
     let layout = pair();
     let left = side_of(&layout, "chat", Some(Side::Left));
-    let away = layout.offer((-200., 430.), NEW).unwrap();
-    let chat = (left, frame(0., 0., 700., 861.));
+    let away = layout.offer((-200., 430.), NEW, NO_TABS).unwrap();
+    let chat = Spot {
+        landing: left,
+        over: frame(0., STRIP, 700., 861. - STRIP),
+        becomes: Becomes::Place,
+    };
     assert_eq!((away.landing, away.nearest), (None, Some(chat)));
-    assert_eq!(away.others.len(), 7);
-    let over = layout.offer((5., 430.), NEW).unwrap();
+    let strips: Vec<Frame> = (away.others.iter())
+        .filter(|spot| spot.becomes == Becomes::Tab { on_the_strip: true })
+        .map(|spot| spot.over)
+        .collect();
+    let its_strip = |x| frame(x, 0., 700., STRIP);
+    assert_eq!(strips, [its_strip(0.), its_strip(701.)]);
+    assert_eq!(away.others.len(), 7 + strips.len());
+    let over = layout.offer((5., 430.), NEW, NO_TABS).unwrap();
     let half_of_it = frame(0., 0., 350., 861.);
-    assert_eq!(over.landing, Some((left, half_of_it)));
+    let taken = Spot {
+        over: half_of_it,
+        ..chat
+    };
+    assert_eq!(over.landing, Some(taken));
     assert_eq!(over.nearest, Some(chat));
     let files = layout.panes[layout.focused].instance;
-    let own = layout.offer((-200., 430.), Moving::Pane(files)).unwrap();
-    let elsewhere = own.others.iter().all(|(landing, _)| landing.at == left.at);
+    let own = layout
+        .offer((-200., 430.), Moving::Pane(files), NO_TABS)
+        .unwrap();
+    let elsewhere = (own.others.iter()).all(|spot| spot.landing.at == left.at);
     assert!(elsewhere, "a pane has no place beside itself");
-    assert_eq!(own.others.len(), 3);
+    assert_eq!(own.others.len(), 4);
+}
+
+#[test]
+fn what_is_let_go_anywhere_on_a_strip_is_a_tab_of_that_pane() {
+    for x in [703., 1050., 1399.] {
+        let mut layout = pair();
+        let chat = layout.panes[index(&layout, "chat")].instance;
+        let its_strip = Spot {
+            landing: side_of(&layout, "files", None),
+            over: frame(701., 0., 700., STRIP),
+            becomes: Becomes::Tab { on_the_strip: true },
+        };
+        for moving in [NEW, Moving::Pane(chat)] {
+            let offer = layout.offer((x, 10.), moving, NO_TABS).unwrap();
+            assert_eq!(offer.landing, Some(its_strip), "{x} {moving:?}");
+        }
+        layout.open_at("task", None, its_strip.landing);
+        assert_eq!(programs(&layout), ["chat", "task"]);
+        assert_eq!(tabs(&layout), ["files", "task"]);
+        let onto = side_of(&layout, "task", None);
+        layout.put(index(&layout, "chat"), onto);
+        assert_eq!(tabs(&layout), ["files", "task", "chat"]);
+        assert_eq!(seen(&layout), [("chat", WHOLE)]);
+    }
+}
+
+#[test]
+fn a_tab_carried_along_its_own_strip_goes_nowhere() {
+    let layout = pair();
+    let files = layout.panes[layout.focused].instance;
+    let along = layout
+        .offer((1050., 10.), Moving::Pane(files), NO_TABS)
+        .unwrap();
+    assert_eq!((along.landing, along.nearest), (None, None));
+}
+
+#[test]
+fn a_tab_let_go_where_it_is_one_already_is_turned_to() {
+    let mut layout = pair();
+    let files = layout.panes[index(&layout, "files")].instance;
+    layout.open_at("task", None, side_of(&layout, "files", None));
+    let on_the_strip = layout
+        .landing((1050., 10.), Moving::Pane(files), NO_TABS)
+        .unwrap();
+    assert!(layout.is_a_tab_at(files, on_the_strip));
+    let to_a_side = layout
+        .landing((1390., 430.), Moving::Pane(files), NO_TABS)
+        .unwrap();
+    assert!(!layout.is_a_tab_at(files, to_a_side));
+    layout.put(index(&layout, "files"), on_the_strip);
+    assert_eq!(programs(&layout), ["chat", "files"]);
+    assert_eq!(tabs(&layout), ["files", "task"]);
+}
+
+/// chat, files, task and pages as the tabs of one pane, pages shown, and the tab at each hundredth of the desk.
+fn row_of_four() -> (Layout, impl Fn(u64, f32) -> Option<(u64, Frame)>) {
+    let mut layout = desk(&["chat"]);
+    for program in ["files", "task", "pages"] {
+        layout.open_at(program, None, side_of(&layout, "chat", None));
+    }
+    let row = layout.row(layout.panes[0].instance);
+    let tab_at = move |_, x: f32| {
+        let nth = ((x / 100.) as usize).min(row.len() - 1);
+        Some((row[nth], frame(nth as f32 * 100., 0., 100., STRIP)))
+    };
+    (layout, tab_at)
+}
+
+#[test]
+fn a_tab_let_go_over_another_of_its_row_takes_its_place() {
+    let cases = [
+        ("chat", 250., ["files", "task", "chat", "pages"]),
+        ("chat", 1390., ["files", "task", "pages", "chat"]),
+        ("pages", 5., ["pages", "chat", "files", "task"]),
+        ("task", 150., ["chat", "task", "files", "pages"]),
+    ];
+    for (carried, x, row) in cases {
+        let (mut layout, tab_at) = row_of_four();
+        assert_eq!(tabs(&layout), ["chat", "files", "task", "pages"]);
+        let moving = Moving::Pane(layout.panes[index(&layout, carried)].instance);
+        let offer = layout.offer((x, 10.), moving, &tab_at).unwrap();
+        let shown = offer.landing.unwrap();
+        assert_eq!(shown.becomes, Becomes::OneOfItsRow);
+        layout.put(index(&layout, carried), shown.landing);
+        assert_eq!(tabs(&layout), row, "{carried} at {x}");
+        assert_eq!(programs(&layout), [carried], "what is carried is shown");
+        let nth = row.iter().position(|program| *program == carried).unwrap();
+        assert_eq!(shown.over, frame(nth as f32 * 100., 0., 100., STRIP));
+    }
+}
+
+#[test]
+fn a_tab_over_its_own_place_in_the_row_stays_there() {
+    let (mut layout, tab_at) = row_of_four();
+    let strip_marked = |offer: &Offer| offer.others.iter().any(|spot| spot.landing.side.is_none());
+    let pane =
+        |layout: &Layout, program| Moving::Pane(layout.panes[index(layout, program)].instance);
+    let shown = layout.offer((350., 10.), pane(&layout, "pages"), &tab_at);
+    let shown = shown.unwrap();
+    assert_eq!((shown.landing, shown.nearest), (None, None));
+    assert!(strip_marked(&shown), "its strip is where it can go");
+    let hidden = layout.offer((150., 10.), pane(&layout, "files"), &tab_at);
+    let landing = hidden.unwrap().landing.unwrap();
+    assert_eq!(landing.over, frame(100., 0., 100., STRIP));
+    layout.put(index(&layout, "files"), landing.landing);
+    assert_eq!(tabs(&layout), ["chat", "files", "task", "pages"]);
+    assert_eq!(programs(&layout), ["files"], "it is turned to");
+}
+
+#[test]
+fn a_tab_goes_along_the_row_of_a_split_shown_one_place_at_a_time() {
+    let mut layout = pair();
+    layout.toggle_alone(index(&layout, "files"));
+    assert_eq!(tabs(&layout), ["chat", "files"]);
+    let chat = layout.panes[index(&layout, "chat")].instance;
+    let its_place = Landing {
+        in_place_of: Some(chat),
+        ..side_of(&layout, "files", None)
+    };
+    layout.put(index(&layout, "files"), its_place);
+    assert_eq!(tabs(&layout), ["files", "chat"]);
+    assert_eq!(seen(&layout), [("files", WHOLE)]);
+}
+
+#[test]
+fn a_strip_of_an_empty_pane_is_that_pane() {
+    let mut layout = desk(&[EMPTY]);
+    let over = layout
+        .offer((700., 10.), NEW, NO_TABS)
+        .unwrap()
+        .landing
+        .unwrap();
+    assert_eq!((over.over, over.becomes), (WHOLE, Becomes::Place));
+    layout.open_at("task", None, over.landing);
+    assert_eq!((layout.panes.len(), programs(&layout)), (1, vec!["task"]));
+}
+
+#[test]
+fn closing_the_tabs_of_a_strip_closes_them_all_and_nothing_beside_it() {
+    let mut layout = pair();
+    let files = side_of(&layout, "files", None);
+    for program in ["task", "pages"] {
+        layout.open_at(program, None, files);
+    }
+    let (chat, pages) = (index(&layout, "chat"), index(&layout, "pages"));
+    assert_eq!(layout.tabs(chat), [chat]);
+    layout.close_tabs(pages);
+    assert_eq!(layout.panes.len(), 1);
+    assert_eq!(
+        (seen(&layout), front(&layout)),
+        (vec![("chat", WHOLE)], "chat")
+    );
+    layout.close_tabs(0);
+    assert!(layout.panes.is_empty());
 }
 
 #[test]
@@ -366,15 +546,14 @@ fn a_pane_carried_by_its_strip_goes_where_it_is_let_go() {
     let mut layout = pair();
     let files = layout.panes[layout.focused].instance;
     assert_eq!(
-        layout.landing((1390., 430.), Moving::Pane(files)),
+        layout.landing((1390., 430.), Moving::Pane(files), NO_TABS),
         None,
         "its own"
     );
-    let landing = layout.landing((10., 430.), Moving::Pane(files)).unwrap();
-    let room = layout
-        .offer((10., 430.), Moving::Pane(files))
-        .unwrap()
-        .landing;
+    let landing = layout
+        .landing((10., 430.), Moving::Pane(files), NO_TABS)
+        .unwrap();
+    let room = room_shown(&layout, (10., 430.), Moving::Pane(files));
     layout.put(index(&layout, "files"), landing);
     assert_eq!(programs(&layout), ["files", "chat"]);
     let took = layout.frame(layout.focused).unwrap();
@@ -382,7 +561,9 @@ fn a_pane_carried_by_its_strip_goes_where_it_is_let_go() {
     assert_eq!((layout.panes.len(), front(&layout)), (2, "files"));
     layout.put(index(&layout, "files"), side_of(&layout, "chat", None));
     assert_eq!(seen(&layout), [("files", WHOLE)]);
-    let landing = layout.landing((1390., 430.), Moving::Pane(files)).unwrap();
+    let landing = layout
+        .landing((1390., 430.), Moving::Pane(files), NO_TABS)
+        .unwrap();
     layout.put(index(&layout, "files"), landing);
     assert_eq!(
         programs(&layout),
@@ -396,7 +577,9 @@ fn a_pane_changes_sides_on_a_desk_with_room_for_only_two() {
     let mut layout = pair();
     layout.desk = Some((700., 500.));
     let files = layout.panes[layout.focused].instance;
-    let landing = layout.landing((5., 250.), Moving::Pane(files)).unwrap();
+    let landing = layout
+        .landing((5., 250.), Moving::Pane(files), NO_TABS)
+        .unwrap();
     assert_eq!(landing.side, Some(Side::Left));
     layout.put(index(&layout, "files"), landing);
     assert_eq!(programs(&layout), ["files", "chat"]);
@@ -633,7 +816,7 @@ fn a_pane_shown_alone_leaves_the_split_as_it_was() {
 fn a_drop_on_a_pane_that_stands_alone_splits_what_is_seen() {
     let mut layout = pair();
     layout.toggle_alone(1);
-    let landing = layout.landing((1390., 430.), NEW).unwrap();
+    let landing = layout.landing((1390., 430.), NEW, NO_TABS).unwrap();
     layout.open_at("task", None, landing);
     assert_eq!(programs(&layout), ["files", "task"]);
     layout.close(index(&layout, "files"));
@@ -722,12 +905,6 @@ fn opening_what_is_open_shows_it_where_it_stands_and_anything_else_opens_where_t
     assert_eq!(front(&layout), "chat");
     layout.close(layout.focused);
     assert_eq!(programs(&layout), ["task", "files"]);
-}
-
-fn tabs(layout: &Layout) -> Vec<&'static str> {
-    let row = layout.tabs(layout.front().unwrap()).into_iter();
-    row.map(|index| layout.panes[index].content.word())
-        .collect()
 }
 
 #[test]

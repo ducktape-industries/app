@@ -144,21 +144,22 @@ pub(super) fn help_view(
         t.says(
             format!(
                 "Windows open in one place are tabs in its title bar. Click a tab to turn to its \
-                 window, or drag it to a side to put it beside the others. {closes} Tabs with no \
-                 room are listed by the + and a number after the last one."
+                 window, drag it along the bar to change their order, or drag it to a side to put \
+                 it beside the others. {closes} Tabs with no room are listed by the + and a number \
+                 after the last one."
             ),
             format!(
                 "한자리에 연 창은 그 자리의 제목 막대에 탭으로 나란히 보입니다. 탭을 누르면 그 창이 \
-                 나오고, 끌어서 한쪽에 놓으면 나란히 놓입니다. {closes} 자리가 모자란 탭은 마지막 탭 \
-                 옆의 +숫자를 누르면 나옵니다."
+                 나오고, 막대를 따라 끌면 순서가 바뀌고, 끌어서 한쪽에 놓으면 나란히 놓입니다. \
+                 {closes} 자리가 모자란 탭은 마지막 탭 옆의 +숫자를 누르면 나옵니다."
             ),
         ),
         t.says(
             "Drag a program's name, a row or a link onto a side of a window: it opens there, \
-             beside what is open, in the place drawn as you drag. Let go in the middle and it \
-             opens as a tab next to that window.",
+             beside what is open, in the place drawn as you drag. Let go on a window's title \
+             bar or in its middle and it opens as a tab there.",
             "프로그램 이름이나 목록의 줄, 링크를 끌어 창의 한쪽에 놓으면, 끄는 동안 그려지는 \
-             그 자리에 나란히 열립니다. 가운데에 놓으면 그 창 옆에 탭으로 열립니다.",
+             그 자리에 나란히 열립니다. 창의 제목 막대나 가운데에 놓으면 그 자리에 탭으로 열립니다.",
         ),
         t.says(
             "Drag a title bar to move its window to another side, and the line between two \
@@ -372,10 +373,11 @@ fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
     );
     let desk_buttons = t.says(
         "In a title bar, ⋯ copies the window's link, opens another window of the \
-         same program, shows the window alone, or moves it out into one of its own \
-         (its arrow brings it back), and × closes it.",
+         same program, shows the window alone, moves it out into one of its own (its arrow \
+         brings it back), or closes all of the bar's tabs at once, and × closes the window you see.",
         "제목 막대의 ⋯에서는 창의 링크를 복사하고, 같은 프로그램의 창을 하나 더 열고, 그 창만 \
-         보거나 창을 따로 떼어 냅니다(떼어 낸 창의 화살표로 되돌립니다). ×는 창을 닫습니다.",
+         보거나, 창을 따로 떼어 내거나(떼어 낸 창의 화살표로 되돌립니다), 그 막대의 탭을 한 번에 모두 \
+         닫습니다. ×는 보던 창을 닫습니다.",
     );
     let column = t.says(
         format!(

@@ -266,7 +266,8 @@ pub(super) fn tip(name: Words) -> impl Fn(&mut Window, &mut App) -> AnyView + 's
     move |window, cx| {
         let name = name.clone();
         let said = move |_: &mut Window, _: &mut App| {
-            crate::a11y::said_otherwise(div()).child(name.clone())
+            let words = div().debug_selector(|| "tip".into()).child(name.clone());
+            crate::a11y::said_otherwise(div()).child(words)
         };
         Tooltip::element(said).build(window, cx)
     }

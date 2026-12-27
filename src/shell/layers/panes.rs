@@ -48,10 +48,8 @@ use std::collections::HashMap;
 mod menus;
 mod tabs;
 
-pub(in crate::shell) use layout::TITLE;
-pub(in crate::shell) use tabs::tabs_fitting;
-/// A pane's strip on the desk; in an OS window of its own it is `TITLE`, a title bar's.
-pub(in crate::shell) const STRIP: f32 = 36.;
+pub(in crate::shell) use layout::{STRIP, TITLE};
+pub(in crate::shell) use tabs::{Rows, tabs_fitting};
 const BUTTON: f32 = 28.;
 const GAP: f32 = 8.;
 
@@ -158,10 +156,9 @@ pub(in crate::shell) struct PaneLayer {
     pub(in crate::shell) panes_moved: bool,
     front: Option<u64>,
     menu: Option<FocusHandle>,
-    begins: tabs::Begins,
+    rows: Rows,
     pub(in crate::shell) line: Option<pane_drag::HeldLine>,
-    /// Where its page begins in the window, for what is carried over it.
-    pub(in crate::shell) page: Page,
+    page: Page,
     _subscriptions: [Subscription; 4],
 }
 
@@ -225,7 +222,7 @@ impl PaneLayer {
             panes_moved: false,
             front: None,
             menu,
-            begins: tabs::Begins::default(),
+            rows: Rows::default(),
             line: None,
             page: Page::default(),
             _subscriptions: subscriptions,
@@ -238,11 +235,16 @@ impl PaneLayer {
         self.desk.read(cx).get().clone()
     }
 
+    /// Where its page begins in the window, and where its strips drew their tabs.
+    pub(super) fn for_what_is_carried(&self) -> (Page, Rows) {
+        (self.page.clone(), self.rows.clone())
+    }
+
     fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.layout(cx);
         let here = |instance: &u64| layout.panes.iter().any(|pane| pane.instance == *instance);
         self.pane_keys.retain(|instance, _| here(instance));
-        self.begins.keep(here);
+        self.rows.keep(here);
         let views_before = self.views.len();
         self.views.retain(|instance, _| here(instance));
         let unread_before = std::mem::replace(&mut self.unread, layout.unread());
@@ -272,13 +274,13 @@ impl PaneLayer {
             let (help, dark) = (self.help.clone(), self.dark.clone());
             let desk_window = self.window.clone();
             let menus = (self.overlays.clone(), self.menu.clone());
-            let begins = self.begins.clone();
+            let rows = self.rows.clone();
             let (content, instance) = (pane.content, pane.instance);
             let slices = self.panes.update(cx, |panes, cx| panes.of(instance, cx));
             let view = cx.new(|cx| {
                 let strip = cx.new(|cx| {
                     let root = desk_window.clone();
-                    let drawn = (&slices.strip, begins);
+                    let drawn = (&slices.strip, rows);
                     Strip::new((key, kind), &app, drawn, menus, root, window, cx)
                 });
                 let body = match (seat, content) {
@@ -767,7 +769,7 @@ pub(in crate::shell) struct Strip {
     kind: WindowKind,
     window: WeakEntity<WindowRoot>,
     drawn: Observed<Derived<StripDrawn>>,
-    begins: tabs::Begins,
+    rows: Rows,
     stop: FocusHandle,
     overlays: Entity<Overlays>,
     menu: Option<FocusHandle>,
@@ -784,6 +786,7 @@ enum PaneAction {
     PopOut,
     PopIn,
     Close,
+    CloseTabs,
     CopyLink,
     Back,
     More,
@@ -814,6 +817,7 @@ impl PaneAction {
             (Self::Another, true),
             (Self::Alone, shown.alone == Some(false)),
             (Self::PopOut, shown.pops_out),
+            (Self::CloseTabs, !shown.tabs.is_empty()),
         ])
     }
 
@@ -823,7 +827,10 @@ impl PaneAction {
     }
 
     fn is_of_one_window(self) -> bool {
-        !matches!(self, Self::Another | Self::Split | Self::Back)
+        !matches!(
+            self,
+            Self::Another | Self::Split | Self::Back | Self::CloseTabs
+        )
     }
 
     fn chord(self, cx: &App) -> Option<String> {
@@ -879,6 +886,11 @@ impl PaneAction {
                 t.says(format!("Close {window}"), format!("{window} 닫기")),
                 IconName::X,
             ),
+            Self::CloseTabs => (
+                "close-tabs",
+                t.says("Close all tabs", "탭 모두 닫기"),
+                IconName::X,
+            ),
             Self::CopyLink => (
                 "copy-link",
                 t.says("Copy link", "링크 복사"),
@@ -898,7 +910,7 @@ impl Strip {
     fn new(
         (key, kind): (WindowKey, WindowKind),
         app: &Entities,
-        (drawn, begins): (&Entity<Derived<StripDrawn>>, tabs::Begins),
+        (drawn, rows): (&Entity<Derived<StripDrawn>>, Rows),
         (overlays, menu): (Entity<Overlays>, Option<FocusHandle>),
         root: WeakEntity<WindowRoot>,
         window: &mut Window,
@@ -916,7 +928,7 @@ impl Strip {
             kind,
             window: root,
             drawn: Observed::new(drawn, cx),
-            begins,
+            rows,
             stop: cx.focus_handle().tab_stop(true),
             overlays,
             menu,
@@ -953,6 +965,7 @@ impl Strip {
             PaneAction::Another => PaneMessage::Another(content),
             PaneAction::Alone | PaneAction::Split => PaneMessage::Alone(index),
             PaneAction::Close => PaneMessage::Close(index),
+            PaneAction::CloseTabs => PaneMessage::CloseTabs(index),
             PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
             PaneAction::PopIn => PaneMessage::PopIn,
             PaneAction::Back => PaneMessage::Back,

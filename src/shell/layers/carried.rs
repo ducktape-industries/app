@@ -1,22 +1,25 @@
 //! What a person carries over the console (`render::pointer::Hand`), drawn: its words by the
 //! pointer, and over the desk the place it would open in. From the moment it is picked up that
-//! place rests at the side of a pane nearest the pointer and the other sides that would take it are
-//! marked, so where it can go shows before the pointer is anywhere near. Over the desk the place
-//! stands a little within what a letting go there would take, and goes from side to side with the
-//! pointer. Let go there it opens there and the place, being taken, is shown no more, wherever it was on
-//! its way to; let go anywhere else, or with Escape, it goes back.
+//! place rests at the side of a pane nearest the pointer and the other sides and the strips that would
+//! take it are marked, so where it can go shows before the pointer is anywhere near. Over the desk the
+//! place stands a little within what a letting go there would take, over a strip along it, and goes
+//! from side to side with the pointer. Let go there it opens there, on a strip or in a pane's middle as
+//! a tab of that pane, and the place, being taken, is shown no more, wherever it was on its way to; let
+//! go anywhere else, or with Escape, it goes back. Along the strip it is in already a tab takes the
+//! place of the one it is over, so the place stands over that one.
 //!
 //! What can be carried says so itself: a node of a view by its address, a pane by its strip. Where
 //! it may land is the layout's (`Layout::offer`), and opening it is `Windows::open_link_at`'s.
 use super::super::entities::{Derived, Desk, Entities, Overlay, Overlays, WindowEntities, Windows};
 use super::super::ink::{Ink, sans};
 use super::super::{PaneMessage, WindowKey, WindowRoot, layout};
+use super::panes::Rows;
 use crate::render::pointer::{Carried, Hand, LetGo, Load};
 use ducktape_host::locale::Tongue;
 use ducktape_host::motion::{Curve, FADE, Motion, Tween, now};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use layout::{Axis, Frame, Landing, Moving};
+use layout::{Axis, Becomes, Frame, Moving, Spot};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -28,6 +31,7 @@ const GOES: Motion = Motion {
 };
 /// How far in from the edges it is shown over the place stands, and the marks with it.
 const MARGIN: f32 = 10.;
+const MARGIN_ON_A_STRIP: f32 = 3.;
 const REST_DEEP: f32 = 0.32;
 const MARK_LONG: f32 = 44.;
 const MARK_THICK: f32 = 4.;
@@ -38,12 +42,14 @@ const CHIP_AWAY: f32 = 10.;
 /// Where the desk's page begins in the window, as the pane layer last measured it.
 pub(in crate::shell) type Page = Rc<Cell<Point<Pixels>>>;
 
-/// The place it would take: `lit` once it is over it, `moves` where a pane of the desk's goes there.
+/// The place or tab it would be: `lit` once it is over it, `moves` where a pane goes there from
+/// elsewhere on the desk.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     at: Frame,
     lit: f32,
     moves: bool,
+    becomes: Becomes,
 }
 
 impl Place {
@@ -58,6 +64,7 @@ impl Place {
             },
             lit: part(self.lit, to.lit),
             moves: to.moves,
+            becomes: to.becomes,
         }
     }
 }
@@ -89,6 +96,7 @@ pub(in crate::shell) struct CarriedLayer {
     overlays: Entity<Overlays>,
     dark: Entity<Derived<bool>>,
     page: Page,
+    rows: Rows,
     cover: Option<Cover>,
     lifted: Option<Tween>,
     escapes: Option<Subscription>,
@@ -119,7 +127,7 @@ impl CarriedLayer {
         app: &Entities,
         key: WindowKey,
         own: &WindowEntities,
-        page: Page,
+        (page, rows): (Page, Rows),
         root: WeakEntity<WindowRoot>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -144,6 +152,7 @@ impl CarriedLayer {
             overlays,
             dark: own.dark.clone(),
             page,
+            rows,
             cover: None,
             lifted: None,
             escapes: None,
@@ -191,6 +200,21 @@ impl CarriedLayer {
         (at.x.into(), at.y.into())
     }
 
+    /// Where the strips drew their tabs, as the layout asks it.
+    fn tab_at(&self, window: &Window) -> impl Fn(u64, f32) -> Option<(u64, Frame)> {
+        let page = self.page.get();
+        move |shown, across| {
+            let (tab, at) = self.rows.tab_at(shown, page.x + px(across), window)?;
+            let over = Frame {
+                x: (at.origin.x - page.x).into(),
+                y: (at.origin.y - page.y).into(),
+                w: at.size.width.into(),
+                h: at.size.height.into(),
+            };
+            Some((tab, over))
+        }
+    }
+
     fn let_go(&mut self, carried: &Carried, window: &mut Window, cx: &mut Context<Self>) {
         if carried.on_its_ground {
             return;
@@ -198,7 +222,8 @@ impl CarriedLayer {
         let layout = self.desk.read(cx).get();
         let at = self.on_the_page(carried.at);
         let moving = self.moving(&carried.load, cx);
-        let Some(landing) = moving.and_then(|moving| layout.landing(at, moving)) else {
+        let landing = moving.and_then(|moving| layout.landing(at, moving, &self.tab_at(window)));
+        let Some(landing) = landing else {
             return;
         };
         self.cover = None;
@@ -235,15 +260,20 @@ impl CarriedLayer {
     }
 
     fn place(offer: &layout::Offer, moves: bool) -> Option<Place> {
-        let over = offer
-            .landing
-            .map(|(_, room)| (room.inset(None, MARGIN, 1.), 1.));
-        let at_rest = || {
-            let (landing, pane) = offer.nearest?;
-            Some((pane.inset(landing.side, MARGIN, REST_DEEP), 0.))
+        let over = |spot: Spot| (spot.over.inset(None, margin(spot.becomes), 1.), 1., spot);
+        let at_rest = |spot: Spot| {
+            let side = spot.landing.side;
+            let rests = spot.over.inset(side, margin(spot.becomes), REST_DEEP);
+            (rests, 0., spot)
         };
-        let (at, lit) = over.or_else(at_rest)?;
-        Some(Place { at, lit, moves })
+        let shown = offer.landing.map(over);
+        let (at, lit, spot) = shown.or_else(|| offer.nearest.map(at_rest))?;
+        Some(Place {
+            at,
+            lit,
+            moves,
+            becomes: spot.becomes,
+        })
     }
 
     fn cover_goes_to(&mut self, wanted: Option<Place>, cx: &App) {
@@ -289,6 +319,13 @@ pub(super) fn mixed(from: Hsla, to: Hsla, share: f32) -> Hsla {
     from.blend(to.opacity(share))
 }
 
+fn margin(becomes: Becomes) -> f32 {
+    match becomes.is_on_a_strip() {
+        true => MARGIN_ON_A_STRIP,
+        false => MARGIN,
+    }
+}
+
 fn framed(at: Frame) -> Div {
     (div().absolute().left(px(at.x)).top(px(at.y)))
         .w(px(at.w))
@@ -296,10 +333,21 @@ fn framed(at: Frame) -> Div {
 }
 
 fn drawn_place(place: Place, t: Tongue, ink: &Ink) -> Div {
-    let Place { at, lit, moves } = place;
-    let words = match moves {
-        false => t.says("Open it here", "여기에 열기"),
-        true => t.says("Move it here", "여기로 옮기기"),
+    let Place {
+        at,
+        lit,
+        moves,
+        becomes,
+    } = place;
+    let words = match (becomes, moves) {
+        (Becomes::Place | Becomes::OneOfItsRow, false) => t.says("Open it here", "여기에 열기"),
+        (Becomes::Place | Becomes::OneOfItsRow, true) => t.says("Move it here", "여기로 옮기기"),
+        (Becomes::Tab { .. }, false) => t.says("Open it as a tab", "탭으로 열기"),
+        (Becomes::Tab { .. }, true) => t.says("Move it here as a tab", "탭으로 옮기기"),
+    };
+    let size = match becomes.is_on_a_strip() {
+        true => 13.,
+        false => 15.,
     };
     framed(at)
         .debug_selector(|| "carried/place".into())
@@ -311,16 +359,19 @@ fn drawn_place(place: Place, t: Tongue, ink: &Ink) -> Div {
         .justify_center()
         .overflow_hidden()
         .child(
-            sans(600, 15.)
+            sans(600, size)
                 .text_color(mixed(ink.muted, ink.ink, lit))
                 .child(words),
         )
 }
 
-/// A bar at the side of a pane that would take it.
-fn mark(landing: Landing, pane: Frame, ink: &Ink) -> Option<Div> {
-    let side = landing.side?;
-    let edge = pane.inset(Some(side), MARGIN, 0.);
+/// A bar at the side of a pane that would take it, or a line round a strip that would.
+fn mark(spot: &Spot, ink: &Ink) -> Div {
+    let Some(side) = spot.landing.side else {
+        let round = spot.over.inset(None, margin(spot.becomes), 1.);
+        return framed(round).border_1().border_color(ink.strong);
+    };
+    let edge = spot.over.inset(Some(side), MARGIN, 0.);
     let (across, down) = (edge.x + edge.w / 2., edge.y + edge.h / 2.);
     let half = MARK_LONG / 2.;
     let at = match (side, side.axis()) {
@@ -339,7 +390,15 @@ fn mark(landing: Landing, pane: Frame, ink: &Ink) -> Option<Div> {
         w,
         h,
     });
-    Some(bar.rounded(px(2.)).bg(ink.strong))
+    bar.rounded(px(2.)).bg(ink.strong)
+}
+
+/// Nothing it passes lights up or says its tip over what is carried. The view that moves it by itself
+/// is not under this, since it hears the pointer.
+fn nothing_under_it_is_hovered() -> Div {
+    (div().absolute().top_0().left_0())
+        .size_full()
+        .block_mouse_except_scroll()
 }
 
 fn chip(carried: &Carried, ink: &Ink) -> impl IntoElement {
@@ -375,7 +434,8 @@ impl Render for CarriedLayer {
         let over_the_desk = carried.as_ref().and_then(|carried| {
             let moving = self.moving(&carried.load, cx)?;
             let at = self.on_the_page(carried.at);
-            self.desk.read(cx).get().offer(at, moving)
+            let layout = self.desk.read(cx).get();
+            layout.offer(at, moving, &self.tab_at(window))
         });
         let offer = over_the_desk.filter(|offer| {
             let its_view_has_it = carried
@@ -384,8 +444,17 @@ impl Render for CarriedLayer {
             let its_view_moves_it = its_view_has_it & offer.landing.is_some();
             !its_view_moves_it
         });
-        let moves = (carried.as_ref()).is_some_and(|carried| matches!(carried.load, Load::Own(_)));
-        let place = offer.as_ref().and_then(|offer| Self::place(offer, moves));
+        let place = offer.as_ref().and_then(|offer| {
+            let moves = match carried.as_ref()?.load {
+                Load::Own(pane) => !self
+                    .desk
+                    .read(cx)
+                    .get()
+                    .is_a_tab_at(pane, offer.nearest?.landing),
+                Load::Address(_) => false,
+            };
+            Self::place(offer, moves)
+        });
         self.cover_goes_to(place, cx);
         if carried.is_none() && self.cover.is_none() {
             return div().absolute().into_any_element();
@@ -397,15 +466,15 @@ impl Render for CarriedLayer {
             drawn_place(place, t, &ink).opacity(cover.fades.frame(window, cx))
         });
         let shown = self.lifted.map_or(0., |lifted| lifted.frame(window, cx));
-        let under_the_pointer = offer.as_ref().and_then(|offer| offer.landing?.0.at);
+        let under_the_pointer = offer.as_ref().and_then(|offer| offer.landing?.landing.at);
         let marks = offer.iter().flat_map(|offer| &offer.others);
-        let marks = marks.filter_map(|&(landing, pane)| {
-            let elsewhere = under_the_pointer.is_some() && landing.at != under_the_pointer;
+        let marks = marks.map(|spot| {
+            let elsewhere = under_the_pointer.is_some() && spot.landing.at != under_the_pointer;
             let faint = match elsewhere {
                 true => 0.5,
                 false => 0.9,
             };
-            Some(mark(landing, pane, &ink)?.opacity(faint * shown))
+            mark(spot, &ink).opacity(faint * shown)
         });
         let page = self.page.get();
         let page = div()
@@ -423,6 +492,7 @@ impl Render for CarriedLayer {
             |_, _, _| {},
             |_, _, window, _| window.set_window_cursor_style(CursorStyle::ClosedHand),
         );
+        let is_the_desks = (carried.as_ref()).is_some_and(|carried| !carried.on_its_ground);
         div()
             .absolute()
             .top_0()
@@ -430,6 +500,9 @@ impl Render for CarriedLayer {
             .size_full()
             .child(page)
             .when(carried.is_some(), |layer| layer.child(closed_hand))
+            .when(is_the_desks, |layer| {
+                layer.child(nothing_under_it_is_hovered())
+            })
             .children(chip)
             .into_any_element()
     }

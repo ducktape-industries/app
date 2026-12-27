@@ -1031,7 +1031,7 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/bound_buttons.rs`, `src/window.rs`.
   Tests: `crates/host/src/render/tests/side_buttons.rs`:
   `a_side_press_a_binding_takes_reaches_no_listener_and_another_reaches_every_one`; `src/shell/panes_tests.rs`:
-  `a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward`,
+  `a_mouses_side_buttons_and_the_keys_walk_the_tab_in_front_back_and_forward`,
   `a_mouses_side_buttons_walk_the_places_of_a_window_of_its_own`.
 - **Files dragged in are dragged by the mouse.** While the last input was a key, nothing under the pointer
   counts as hovered. The published window hears of a drag from another program through `FileDropEvent` alone
