@@ -16,7 +16,7 @@ pub(in crate::shell) fn label(
     t: ducktape_host::locale::Tongue,
 ) -> Words {
     match content {
-        Content::Empty => t.says("Empty", "빈 창"),
+        Content::Empty => t.says("Empty tab", "빈 탭"),
         Content::Help => t.says("Help", "도움말"),
         Content::Memory => t.says("Memory", "메모리"),
         Content::Artifact => t.says("Artifact", "아티팩트"),
@@ -124,6 +124,19 @@ impl WindowRoot {
     ) {
         self.pane_message(PaneMessage::Focus(index), window, cx);
         self.open_view(program, window, cx);
+    }
+
+    /// Search for `text`, from the pane at `index`, which what is picked there fills.
+    pub(super) fn search_from(
+        &mut self,
+        index: usize,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane_message(PaneMessage::Focus(index), window, cx);
+        let (windows, key) = (self.app.windows.clone(), self.key);
+        cx.defer(move |cx| windows.update(cx, |windows, cx| windows.search_for(key, text, cx)));
     }
 
     pub(super) fn open_view(

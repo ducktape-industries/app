@@ -2174,6 +2174,13 @@ impl Windows {
         self.show_spotlight_in(over, SpotlightMode::Search, cx);
     }
 
+    /// Spotlight with `text` in it, as if it had been typed there.
+    pub(crate) fn search_for(&mut self, over: WindowKey, text: String, cx: &mut Context<Self>) {
+        self.show_spotlight(Some(over), cx);
+        self.spotlight
+            .update(cx, |spotlight, cx| spotlight.set_query(text, cx));
+    }
+
     /// ⌘E: Spotlight in Ask, opening it when it is shut.
     pub(crate) fn ask_spotlight(&mut self, over: Option<WindowKey>, cx: &mut Context<Self>) {
         let spotlight = self.spotlight.clone();

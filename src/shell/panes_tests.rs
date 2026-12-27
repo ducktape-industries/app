@@ -3,9 +3,9 @@
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
-    CONSOLES_VIEW, DESK_AT, draw_as, frame, its_view_comes, line, open_help, open_now, pane,
-    polled, pop_out, popped, reconnecting, run_spot, select_view, set_motion, show, toast,
-    tree_renders,
+    CONSOLES_VIEW, DESK_AT, draw_as, drawn, frame, its_view_comes, line, named, open_help,
+    open_now, pane, polled, pop_out, popped, reconnecting, run_spot, select_view, set_motion, show,
+    toast, tree_renders,
 };
 use super::layouts::DrawnLayout;
 use super::screens_tests::told::{told, word};
@@ -574,8 +574,8 @@ pub(super) fn panes(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -
 }
 
 /// The desk's own keys (⌘N, ⌘1, ⌘W) act on its windows only while no
-/// overlay is open; an overlay keeps its keys, and ⌘W is then the app
-/// window's, as it is once the desk is empty.
+/// overlay is open; an overlay keeps its keys, and ⌘W closes it and nothing
+/// under it. Once the desk is empty ⌘W closes the app's window.
 #[gpui_kit::test]
 fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
@@ -590,12 +590,7 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
 
     for name in ALL_OVERLAYS {
         show(&view, Some(name), &mut native);
-        assert_eq!(
-            native.update(|_, cx| view.read(cx).command_w_pane(cx)),
-            None,
-            "⌘W under {name:?} closes the window, not a pane"
-        );
-        for stroke in ["secondary-n", "secondary-2"] {
+        for stroke in ["secondary-n", "secondary-2", "secondary-w"] {
             key(&mut native, stroke);
             assert_eq!(
                 panes(&mut native, &view),
@@ -603,7 +598,7 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
                 "{stroke} reached the desk under {name:?}"
             );
         }
-        show(&view, None, &mut native);
+        assert_eq!(open_now(&view, &mut native), None, "⌘W left {name:?} open");
     }
 
     assert_eq!(
@@ -1197,6 +1192,114 @@ fn an_empty_window_opens_what_its_field_finds(cx: &mut TestAppContext) {
         let layout = view.read(cx).layout(cx);
         assert_eq!(layout.panes[1].program(), Some("cmdtest-beta"));
     });
+}
+
+/// ⌘T opens a tab in the window with the keys, of a split too, whose field has them at once, and ⌘W
+/// takes it away and leaves the window as it was.
+#[gpui_kit::test]
+fn a_new_tab_opens_where_the_keys_are_and_closes_back_to_the_tab_before(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    side_by_side(&view, &mut native);
+    for window_with_the_keys in ["secondary-1", "secondary-2"] {
+        key(&mut native, window_with_the_keys);
+        settle(&mut native);
+        let before = native.update(|_, cx| view.read(cx).layout(cx));
+        let held = native.update(|window, cx| window.focused(cx));
+
+        key(&mut native, "secondary-t");
+        settle(&mut native);
+        let opened = native.update(|_, cx| view.read(cx).layout(cx));
+        assert!(opened.panes[opened.focused()].is_empty());
+        assert_eq!(
+            opened.shown().len(),
+            before.shown().len(),
+            "a split of its own"
+        );
+        assert_eq!(strip_tabs(&view, &mut native).len(), 2);
+        native.simulate_input("zebra");
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Search everything for “zebra”"), "{shown:?}");
+
+        key(&mut native, "secondary-w");
+        settle(&mut native);
+        let after = native.update(|_, cx| view.read(cx).layout(cx));
+        assert_eq!(
+            (after.shown(), after.focused()),
+            (before.shown(), before.focused())
+        );
+        assert_eq!(native.update(|window, cx| window.focused(cx)), held);
+    }
+}
+
+/// What no program is called is looked for everywhere: Search opens with what was typed, and goes on from it.
+#[gpui_kit::test]
+fn a_new_tab_hands_what_is_typed_in_it_on_to_search(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    key(&mut native, "secondary-t");
+    settle(&mut native);
+    native.simulate_input("zebr");
+    native.simulate_keystrokes("enter");
+    settle(&mut native);
+    assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
+    native.simulate_input("a");
+    let searched = app.windows.read_with(&native, |windows, cx| {
+        windows.spotlight().read(cx).get().query.clone()
+    });
+    assert_eq!(searched, "zebra");
+}
+
+/// The keys given to what is not drawn, and given so again before the next frame, are lost with nobody told.
+#[gpui_kit::test]
+fn a_shortcut_is_heard_while_nothing_drawn_has_the_keys(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    key(&mut native, "secondary-t");
+    settle(&mut native);
+    native.update(|window, cx| {
+        let nowhere = [cx.focus_handle(), cx.focus_handle()];
+        window.focus(&nowhere[0], cx);
+        ducktape_host::render::draw_frame(window, cx);
+        window.focus(&nowhere[1], cx);
+    });
+    settle(&mut native);
+    assert!(
+        !in_front(&mut native, &view),
+        "something drawn has the keys"
+    );
+    key(&mut native, "secondary-w");
+    assert_eq!(panes(&mut native, &view), (1, 0));
+}
+
+/// A view can take away the field one types in as it draws again, and the keys go to what stands around it.
+/// ⌘W closes the tab at each moment of that.
+#[gpui_kit::test]
+fn command_w_closes_the_tab_as_its_view_takes_away_the_field_typed_in(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-field-goes-view";
+    let (app, _, view, mut native) = console(cx);
+    let draws = |node| crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, node);
+    let close =
+        gpui_kit::Keystroke::parse_with_os("secondary-w", crate::shell::keys::os()).unwrap();
+    for frames_since in 0..4 {
+        draws(a_views_field("message"));
+        pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
+        settle(&mut native);
+        native.simulate_input("half a wo");
+        let typed_in = native.update(|window, cx| window.focused(cx));
+        draws(line("an agent works"));
+        for _ in 0..frames_since {
+            frame(&mut native);
+        }
+        if frames_since == 3 {
+            let has_the_keys = native.update(|window, cx| window.focused(cx));
+            assert!(typed_in.is_some() && has_the_keys != typed_in);
+        }
+        native.update(|window, cx| window.dispatch_keystroke(close.clone(), cx));
+        settle(&mut native);
+        assert_eq!(
+            panes(&mut native, &view),
+            (1, 0),
+            "{frames_since} frames since"
+        );
+    }
 }
 
 /// ⌘/ opens Help in a window of its own: the app draws it, with no program
@@ -3532,22 +3635,15 @@ fn a_popped_out_seat_moves_into_its_window_when_it_opens(cx: &mut TestAppContext
     );
 }
 
-/// A pane picked in Spotlight hands the keys by its view's first frame, as
-/// the draw that showed that frame did while the view ticked on the draw
-/// path: a view whose first frame has no control keeps them on the pane's
-/// box even though its second frame, ticked before that draw (props, a
-/// reply, a busy frame), has a field. The seat holds that second tick
-/// until the first's frame has drawn (`Seat::turn`, one tick per draw).
-#[gpui_kit::test]
-fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestAppContext) {
+/// A field that a view draws.
+fn a_views_field(name: &str) -> view_wire::Node {
     use gpui_kit::Styled as _;
-    const PROGRAM: &str = "pane-first-frame-view";
-    let field = view_wire::Node::Field {
+    view_wire::Node::Field {
         options: Box::new(view_wire::InputOptions {
-            label: "Search".into(),
+            label: name.into(),
             ..Default::default()
         }),
-        id: view_wire::ElementIdWire::Name("search".into()),
+        id: view_wire::ElementIdWire::Name(name.to_owned().into()),
         multiline: false,
         cursor: Default::default(),
         generation: 1,
@@ -3567,7 +3663,19 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
         language: None,
         drawn_tokens: Default::default(),
         children: Vec::new(),
-    };
+    }
+}
+
+/// A pane picked in Spotlight hands the keys by its view's first frame, as
+/// the draw that showed that frame did while the view ticked on the draw
+/// path: a view whose first frame has no control keeps them on the pane's
+/// box even though its second frame, ticked before that draw (props, a
+/// reply, a busy frame), has a field. The seat holds that second tick
+/// until the first's frame has drawn (`Seat::turn`, one tick per draw).
+#[gpui_kit::test]
+fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-first-frame-view";
+    let field = a_views_field("search");
     let (app, _, view, mut native) = console(cx);
     settle(&mut native);
     key(&mut native, "secondary-k");

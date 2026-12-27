@@ -1052,6 +1052,36 @@ fn the_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
     assert_eq!((layout.panes.len(), layout.focused), (2, 0));
 }
 
+/// What a person opens by its name or its row fills the empty tab they are in. What a program asks for leaves
+/// theirs alone.
+#[test]
+fn an_empty_pane_with_the_keys_takes_what_the_person_opens_and_nothing_else() {
+    let with_an_empty_tab = || {
+        let mut layout = Layout::default();
+        layout.another("chat");
+        let asking = layout.panes[0].instance;
+        layout.another(Content::Empty);
+        (layout, asking)
+    };
+    let (mut layout, _) = with_an_empty_tab();
+    let opened = layout.open_new("task", Some("a-task".into()), None, true);
+    assert_eq!((layout.panes.len(), layout.focused), (2, 1));
+    assert_eq!(layout.panes[1].instance, opened);
+    assert_eq!(layout.panes[1].opened_for.as_deref(), Some("a-task"));
+    layout.open_new("task", None, None, true);
+    assert_eq!(layout.panes.len(), 3, "an open window is not taken");
+
+    for in_front in [true, false] {
+        let (mut layout, asking) = with_an_empty_tab();
+        layout.open_new("task", None, Some(asking), in_front);
+        assert_eq!(layout.panes.len(), 3);
+        assert!(layout.panes.iter().any(Pane::is_empty));
+    }
+    let (mut layout, _) = with_an_empty_tab();
+    layout.open_new("task", None, None, false);
+    assert_eq!(layout.panes.len(), 3, "behind");
+}
+
 #[test]
 fn a_programs_root_takes_only_a_pane_showing_its_root_and_a_route_takes_any_of_its_panes() {
     for program in ["chat", "pages"] {

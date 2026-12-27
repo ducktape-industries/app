@@ -812,7 +812,10 @@ impl Layout {
 
     /// `content` where the pane with the keys was.
     pub(crate) fn load(&mut self, content: impl Into<Content>) {
-        let mut pane = Pane::new(content);
+        self.stand_in(Pane::new(content));
+    }
+
+    fn stand_in(&mut self, mut pane: Pane) {
         let Some(index) = self.front() else {
             self.split.put_next(self.keys(), pane.instance);
             self.panes.push(pane);
@@ -926,6 +929,8 @@ impl Layout {
         self.panes[self.focused].showing = Some(showing);
     }
 
+    /// `program` in a pane of its own, over the one with the keys or behind the one that asked. The person's
+    /// own opening fills an empty pane they are in.
     pub(crate) fn open_new(
         &mut self,
         program: &'static str,
@@ -940,6 +945,11 @@ impl Layout {
             ..Pane::new(program)
         };
         let instance = pane.instance;
+        let waits_empty = self.front_pane().is_some_and(Pane::is_empty);
+        if in_front && asking.is_none() && waits_empty {
+            self.stand_in(pane);
+            return instance;
+        }
         let kept = self.keys().filter(|_| !in_front);
         let Some(kept) = kept else {
             self.insert(pane, index);

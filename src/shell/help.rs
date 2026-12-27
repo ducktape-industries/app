@@ -78,11 +78,12 @@ pub(super) fn help_view(
     let empty = held.label(Does::NewWindow).map(|n| {
         t.says(
             format!(
-                "{n} opens an empty window: type part of a program's name, pick it \
-                 with ↑↓ and open it with ↵."
+                "{n} opens a new tab next to the one you are in: type part of a program's \
+                 name, pick it with ↑↓ and open it with ↵."
             ),
             format!(
-                "{n}은(는) 빈 창을 엽니다. 프로그램 이름 일부를 입력하고 ↑↓로 고른 뒤 ↵로 여세요."
+                "{n}은(는) 지금 탭 옆에 새 탭을 엽니다. 프로그램 이름 일부를 입력하고 ↑↓로 고른 뒤 \
+                 ↵로 여세요."
             ),
         )
     });
@@ -101,12 +102,12 @@ pub(super) fn help_view(
     let open: Vec<Words> = click.into_iter().chain(unfolds).chain(open).collect();
     let closes = match held.label(Does::CloseWindow) {
         Some(w) => t.says(
-            format!("{w} closes the window you see and shows the tab to its left."),
-            format!("{w}은(는) 보던 창을 닫고 바로 왼쪽 탭의 창을 보여 줍니다."),
+            format!("{w} closes the tab you see and shows the one to its left."),
+            format!("{w}은(는) 보던 탭을 닫고 바로 왼쪽 탭을 보여 줍니다."),
         ),
         None => t.says(
-            "Closing the window you see shows the tab to its left.",
-            "보던 창을 닫으면 바로 왼쪽 탭의 창이 나옵니다.",
+            "Closing the tab you see shows the one to its left.",
+            "보던 탭을 닫으면 바로 왼쪽 탭이 나옵니다.",
         ),
     };
     let alone = match held.label(Does::Alone) {

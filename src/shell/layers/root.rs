@@ -143,6 +143,7 @@ impl WindowRoot {
             let (over, this) = (panes.read(cx).for_what_is_carried(), cx.weak_entity());
             cx.new(|cx| CarriedLayer::new(&app, key, &own, over, this, window, cx))
         });
+        window.rest_keys_on(&focus);
         let subscriptions = [
             // a switch to this window is timed to the frame that shows it
             // (`Windows` hears the activation too: the front, the hold)
@@ -281,8 +282,8 @@ impl WindowRoot {
         self.kind == WindowKind::Console && self.on_desk(cx) && !self.drawn.read(cx).get().overlaid
     }
 
-    /// What ⌘W closes: the focused desk window, when the desk's keys reach
-    /// it and it has one; `None` is the app's window (`close_by_key`).
+    /// What ⌘W closes with nothing open over the desk: the focused desk window, when the desk's keys
+    /// reach it and it has one; `None` is the app's window (`close_by_key`).
     pub(in crate::shell) fn command_w_pane(&self, cx: &gpui_kit::App) -> Option<usize> {
         let front = self.desk.read(cx).get().front();
         front.filter(|_| self.desk_keys(cx))

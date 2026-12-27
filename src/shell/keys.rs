@@ -289,7 +289,7 @@ fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
             MenuItem::action(t.says("Default Text Size", "기본 글자 크기"), TextReset),
         ]),
         Menu::new(t.says("Window", "윈도우")).windows().items([
-            MenuItem::action(t.says("New Window", "새 윈도우"), NewWindow),
+            MenuItem::action(t.says("New Tab", "새 탭"), NewWindow),
             MenuItem::action(t.says("Close", "닫기"), CloseWindow),
             MenuItem::separator(),
             MenuItem::action(t.says("Show Only This Window", "이 창만 보기"), PaneAlone),
@@ -366,6 +366,17 @@ impl WindowRoot {
         });
     }
 
+    /// Closes what is open over this window, and says whether anything was.
+    fn close_overlay(&self, cx: &mut Context<Self>) -> bool {
+        self.overlays.update(cx, |overlays, cx| {
+            let open = *overlays.get();
+            if let Some(open) = open {
+                overlays.close(open, cx);
+            }
+            open.is_some()
+        })
+    }
+
     /// `moves` on the desk; in the Headless layout, which has none, the keys go to the next OS window.
     fn cycle(
         &mut self,
@@ -394,12 +405,16 @@ impl WindowRoot {
             .on_action(|_: &gpui_kit::base::input::Copy, window, cx| {
                 crate::render::pointer::copy(window, cx)
             })
-            .on_action(cx.listener(
-                |this, _: &CloseWindow, window, cx| match this.command_w_pane(cx) {
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                let stands_over_the_tabs = this.kind == WindowKind::Console;
+                if stands_over_the_tabs && this.close_overlay(cx) {
+                    return;
+                }
+                match this.command_w_pane(cx) {
                     Some(index) => this.pane_message(PaneMessage::Close(index), window, cx),
                     None => this.close_by_key(window, cx),
-                },
-            ))
+                }
+            }))
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
                 match this.app.windows.read(cx).headless() {
                     true => this.another_window(window, cx),
@@ -497,13 +512,7 @@ impl WindowRoot {
                     .windows
                     .update(cx, |windows, cx| windows.help_asked(cx));
             }))
-            .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
-                this.overlays.update(cx, |overlays, cx| {
-                    if let Some(open) = *overlays.get() {
-                        overlays.close(open, cx);
-                    }
-                });
-            }))
+            .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| _ = this.close_overlay(cx)))
     }
 }
 
@@ -587,20 +596,22 @@ mod tests {
     fn the_desks_keys_answer_only_where_their_context_says(cx: &mut gpui_kit::TestAppContext) {
         cx.update(comes);
         let desk = "Ducktape console on_desk desk";
-        assert_eq!(
-            resolve("secondary-n", &[desk], cx).as_deref(),
-            Some("desk::NewWindow")
-        );
-        assert_eq!(
-            resolve("secondary-n", &["Ducktape console"], cx),
-            None,
-            "the launcher"
-        );
-        assert_eq!(
-            resolve("secondary-n", &["Ducktape console on_desk overlay"], cx),
-            None,
-            "an overlay keeps its keys"
-        );
+        for new_tab in ["secondary-t", "secondary-n"] {
+            assert_eq!(
+                resolve(new_tab, &[desk], cx).as_deref(),
+                Some("desk::NewWindow")
+            );
+            assert_eq!(
+                resolve(new_tab, &["Ducktape console"], cx),
+                None,
+                "the launcher"
+            );
+            assert_eq!(
+                resolve(new_tab, &["Ducktape console on_desk overlay"], cx),
+                None,
+                "an overlay keeps its keys"
+            );
+        }
         assert_eq!(resolve("secondary-d", &[desk], cx), None);
         assert_eq!(resolve("secondary-shift-d", &[desk], cx), None);
         assert_eq!(
@@ -959,7 +970,6 @@ mod tests {
                 "{context}"
             );
         }
-        assert_eq!(resolve("secondary-t", &["Ducktape"], cx), None);
     }
 
     #[test]

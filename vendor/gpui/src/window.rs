@@ -1869,6 +1869,7 @@ pub struct Window {
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
+    keys_rest_on: Option<FocusHandle>,
     default_prevented: bool,
     mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
@@ -3137,6 +3138,7 @@ impl Window {
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
+            keys_rest_on: None,
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
@@ -3491,6 +3493,12 @@ impl Window {
             self.rendered_frame.dispatch_tree.focusable_node_id(*id)?;
             FocusHandle::for_id(*id, &cx.focus_handles)
         })
+    }
+
+    /// Has every key and action heard where `handle` is drawn while nothing drawn has the focus: it was given to
+    /// what is not drawn, or went with what had it. At the tree's own root none of the app's elements hears one.
+    pub fn rest_keys_on(&mut self, handle: &FocusHandle) {
+        self.keys_rest_on = Some(handle.clone());
     }
 
     /// Move focus to the element associated with the given [`FocusHandle`].
@@ -8395,13 +8403,13 @@ impl Window {
     }
 
     fn focus_node_id_in_rendered_frame(&self, focus_id: Option<FocusId>) -> DispatchNodeId {
-        focus_id
-            .and_then(|focus_id| {
-                self.rendered_frame
-                    .dispatch_tree
-                    .focusable_node_id(focus_id)
-            })
-            .unwrap_or_else(|| self.rendered_frame.dispatch_tree.root_node_id())
+        let tree = &self.rendered_frame.dispatch_tree;
+        let rests_on = self.keys_rest_on.as_ref().map(|handle| handle.id);
+        [focus_id, rests_on]
+            .into_iter()
+            .flatten()
+            .find_map(|focus_id| tree.focusable_node_id(focus_id))
+            .unwrap_or_else(|| tree.root_node_id())
     }
 
     fn dispatch_action_on_node(

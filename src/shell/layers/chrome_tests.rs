@@ -207,11 +207,11 @@ fn a_bare_desk_waits_for_its_programs_with_the_mark_alone(cx: &mut TestAppContex
     pane(&view, PaneMessage::Close(0), &mut native);
     assert!(native.debug_bounds("app-mark").is_some());
     let shown = drawn(&mut native);
-    assert!(!named(&shown, "New window"), "{shown:?}");
+    assert!(!named(&shown, "New tab"), "{shown:?}");
     listed(&app, Roster::listing(&["chrome-bare"]), &mut native);
     assert!(native.debug_bounds("app-mark").is_none());
     let shown = drawn(&mut native);
-    assert!(named(&shown, "New window"), "{shown:?}");
+    assert!(named(&shown, "New tab"), "{shown:?}");
 }
 
 #[gpui_kit::test]

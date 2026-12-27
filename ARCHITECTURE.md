@@ -798,6 +798,14 @@ which every computer has its own of, so that one stays on its computer
 and Settings lets none of them be taken. What a view hears in its own part of the
 window is the view's (`consumes_keys` in the wire), and no row here.
 
+A press of a shortcut always reaches the element that hears it. Where nothing
+drawn has the keys, they are the window's own outermost element's
+(`Window::rest_keys_on`, `src/shell/layers/root.rs`), and on a Mac a key held with
+⌘ ends what an input method is composing and is the window's
+(`vendor/gpui-macos`). ⌘W closes the nearest thing: what is open over the desk,
+else the tab with the keys, and the app's window only once no tab is left
+(`WindowRoot::on_keys`, `src/shell/keys.rs`).
+
 ## What failed
 
 Whatever the app could not read, open or start is a state of its owner, not a

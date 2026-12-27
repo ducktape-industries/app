@@ -342,12 +342,11 @@ impl OverlayLayer {
             self.approve_code.wipe(window, cx);
         }
         if open == Overlay::Spotlight {
+            let query = self.spotlight.read(cx).get().query.clone();
             self.field.update(cx, |field, cx| {
-                field.set_value("", window, cx);
+                field.set_value(query, window, cx);
                 field.focus(window, cx);
             });
-            self.spotlight
-                .update(cx, |spotlight, cx| spotlight.set_query(String::new(), cx));
         }
         self.entering = Some(match open {
             Overlay::Network | Overlay::Menu(_) => self.menu.clone(),

@@ -23,6 +23,15 @@ Published sources and the Apache-2.0 license retained.
   macOS 27 with Apple Korean 2-Set; winit#4744 reads the key again for the same report (Apple FB17460926).
   Files: `src/window.rs`.
   Tests: none, it needs a logged-in Mac with Apple's Korean input method.
+- **A key held with ⌘ is the window's while text is composed.** The published crate gives every key to the
+  input method first while the field has marked text. One that answers that it took the key ends its
+  composition and the command is lost, so the first ⌘W after a Korean word did nothing and the second closed
+  the tab (winit#4906 reports it of macOS 27.2 with 2-Set Korean). `handle_key_event` ends the composition as
+  it stands before such a key is read (`end_composition`, which a press of the mouse did already), so the text
+  stays and the key goes to the window's bindings, and to the input method only once nothing took it. An input
+  method that moves about its own candidates by ⌘ and an arrow no longer does.
+  Files: `src/window.rs`.
+  Tests: none, it needs a logged-in Mac with an input method.
 - **An idle display link pauses on macOS 13 and older.** The published crate pauses the `CADisplayLink` it
   uses from macOS 14 on, and leaves the `CVDisplayLink` of an older one ticking for as long as the window is
   shown, which wakes the main thread at the display's refresh rate for a still screen. The app runs from

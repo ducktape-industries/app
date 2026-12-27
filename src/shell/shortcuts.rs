@@ -336,8 +336,8 @@ impl Does {
 
     pub(crate) const fn name(self) -> Both<&'static str> {
         match self {
-            Self::NewWindow => Both::new("New window", "새 창"),
-            Self::CloseWindow => Both::new("Close the window", "창 닫기"),
+            Self::NewWindow => Both::new("New tab", "새 탭"),
+            Self::CloseWindow => Both::new("Close the tab", "탭 닫기"),
             Self::Alone => Both::new("Show only this window", "이 창만 보기"),
             Self::KeepOnTop => Both::new("Keep on top", "항상 위에"),
             Self::Back => Both::new("Back", "뒤로"),
@@ -390,6 +390,14 @@ impl Does {
                 "In a browser's tab the browser has these keys.",
                 "브라우저 탭에서는 브라우저가 이 키를 씁니다.",
             )),
+            Self::NewWindow => Some(Both::new(
+                "Where every window is separate, a new window.",
+                "창이 따로 뜨는 배치에서는 새 창이 열립니다.",
+            )),
+            Self::CloseWindow => Some(Both::new(
+                "What is open over the tab closes first. With no tab left, the app's window does.",
+                "탭 위에 열린 것이 있으면 그것부터 닫습니다. 남은 탭이 없으면 앱 창을 닫습니다.",
+            )),
             Self::TabByNumber => Some(Both::new(
                 "Where a window has no tabs, a window by its place.",
                 "탭이 없는 창에서는 순서로 창을 고릅니다.",
@@ -431,7 +439,7 @@ impl Does {
             Keyboard::Mac | Keyboard::Linux | Keyboard::Page => "ctrl",
         };
         let strokes = match self {
-            Self::NewWindow => kept("n"),
+            Self::NewWindow => ["t", "n"].map(kept).concat(),
             Self::CloseWindow => kept("w"),
             Self::Alone => match on.is_a_macs() {
                 true => primary("shift-enter"),
@@ -1199,7 +1207,13 @@ mod tests {
         let size = Does::To(Toward::Size, Side::Bottom);
         let read = |on: Keyboard, does: Does| comes(on).labels(does).join(", ");
         for (does, mac, linux, mac_page, page) in [
-            (Does::NewWindow, "⌘N", "Ctrl N", "⌃N", "Alt N"),
+            (
+                Does::NewWindow,
+                "⌘T, ⌘N",
+                "Ctrl T, Ctrl N",
+                "⌃T, ⌃N",
+                "Alt T, Alt N",
+            ),
             (Does::Search, "⌘K", "Ctrl K", "⌘K", "Ctrl K"),
             (
                 Does::KeepOnTop,

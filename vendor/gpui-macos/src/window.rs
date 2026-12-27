@@ -3217,6 +3217,26 @@ fn korean_key_answer(this: &AnyObject, insert: Option<(&str, &Option<Range<usize
     }
 }
 
+fn is_composing(this: &AnyObject) -> bool {
+    with_input_handler(this, |input_handler| input_handler.marked_text_range())
+        .flatten()
+        .is_some()
+}
+
+/// Ends the composition open in the field, if one is, and leaves its text there.
+fn end_composition(this: &AnyObject) {
+    if !is_composing(this) {
+        return;
+    }
+    unsafe {
+        let input_context: *mut AnyObject = msg_send![this, inputContext];
+        if !input_context.is_null() {
+            let _: () = msg_send![input_context, discardMarkedText];
+        }
+    }
+    with_input_handler(this, |input_handler| input_handler.unmark_text());
+}
+
 fn put_down_jamo(this: &AnyObject, jamo: char) {
     with_input_handler(this, |input_handler| {
         input_handler.replace_text_in_range(None, jamo.encode_utf8(&mut [0; 4]))
@@ -3266,10 +3286,12 @@ extern "C" fn handle_key_event(
 
             drop(lock);
 
-            let is_composing =
-                with_input_handler(this, |input_handler| input_handler.marked_text_range())
-                    .flatten()
-                    .is_some();
+            // An input method keeps a key held with ⌘ while it composes and says that it took it, so the
+            // command would be lost. The composition ends as it stands and the key is the window's.
+            if key_down_event.keystroke.modifiers.platform {
+                end_composition(this);
+            }
+            let is_composing = is_composing(this);
 
             // A key that waits is handled again at its turn (`keep_key`), and only then does the
             // input method read it. A composition already open in what waits goes on there.
@@ -3480,16 +3502,8 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
                     // it here, like the Linux backends do.
                     // The input method is told first so that anything it commits in response
                     // still replaces the marked range rather than landing next to it.
-                    if !handled_by_input_method.as_bool()
-                        && with_input_handler(this, |input_handler| {
-                            input_handler.marked_text_range().is_some()
-                        })
-                        .unwrap_or(false)
-                    {
-                        unsafe {
-                            let _: () = msg_send![input_context, discardMarkedText];
-                        }
-                        with_input_handler(this, |input_handler| input_handler.unmark_text());
+                    if !handled_by_input_method.as_bool() {
+                        end_composition(this);
                     }
                 }
                 lock = window_state.as_ref().lock();

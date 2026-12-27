@@ -912,6 +912,14 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
   `src/app/test_context.rs`.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`.
+- **Keys that nothing drawn has are heard where the window says.** The published window hears a key at its
+  tree's own root while no element drawn has the focus (it was given to a handle the frame doesn't hold, or
+  what had it is gone), above every element an app made, so none of the app's bindings answers there and a
+  press does nothing. `Window::rest_keys_on` names the handle whose element hears keys and actions then,
+  which an app gives its own outermost element. `on_focus_lost` can't cover it: it speaks of a frame that had
+  the focus and one after it that has not, and a focus given twice to what isn't drawn makes no such pair.
+  Files: `src/window.rs`.
+  Tests: `src/shell/panes_tests.rs`: `a_shortcut_is_heard_while_nothing_drawn_has_the_keys`.
 - **The menu the OS lists windows in is marked, not named.** The published macOS platform gives its
   window list to the menu called "Window". `Menu::windows` marks the menu, so one in another language
   gets the list too.

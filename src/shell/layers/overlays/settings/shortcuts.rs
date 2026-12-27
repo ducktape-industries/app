@@ -624,7 +624,7 @@ mod tests {
     use crate::shell::entities::{Entities, Prefs, SettingsPage};
     use crate::shell::layers::tests::{drawn, frame, named, natives, press};
     use crate::shell::panes_tests;
-    use crate::shell::shortcuts::{self, Does, Held};
+    use crate::shell::shortcuts::{Does, Held};
     use ducktape_host::locale::Tongue;
     use gpui_kit::{TestAppContext, VisualTestContext};
 
@@ -632,12 +632,16 @@ mod tests {
         settings_window(app, SettingsPage::Shortcuts, native).1
     }
 
-    /// The row of `does`, by what it says: its name and the key it has.
+    /// The row of `does`, by what it says: its name and the keys it has.
     fn row(does: Does, native: &mut VisualTestContext) -> String {
         native.update(|_, cx| {
             let name = does.name().said(Tongue::English);
-            let key = shortcuts::aloud(does, cx);
-            format!("{name}, {}", key.as_deref().unwrap_or("no key"))
+            let keys = cx.global::<Held>().aloud(does);
+            let keys = match keys.is_empty() {
+                true => "no key".to_owned(),
+                false => keys.join(", "),
+            };
+            format!("{name}, {keys}")
         })
     }
 
@@ -666,20 +670,22 @@ mod tests {
         let before = count(&mut desk);
         let mut native = page(&app, &mut desk);
         let as_it_came = row(Does::NewWindow, &mut native);
-        assert_eq!(as_it_came, format!("New window, {}", told("N")));
+        assert_eq!(as_it_came, format!("New tab, {}, {}", told("T"), told("N")));
         press(&as_it_came, &mut native);
-        assert!(named(&drawn(&mut native), "New keys for New window"));
+        assert!(named(&drawn(&mut native), "New keys for New tab"));
         presses("f9", &mut native);
-        assert!(named(&drawn(&mut native), "New window, F9"));
+        assert!(named(&drawn(&mut native), "New tab, F9"));
 
-        panes_tests::key(&mut desk, "secondary-n");
-        assert_eq!(count(&mut desk), before, "the key it had still opens one");
+        for had in ["secondary-t", "secondary-n"] {
+            panes_tests::key(&mut desk, had);
+            assert_eq!(count(&mut desk), before, "{had} still opens one");
+        }
         panes_tests::key(&mut desk, "f9");
         assert_eq!(count(&mut desk), before + 1, "its new key opens none");
         let again = Held::of(&Prefs::load(), false);
         assert_eq!(again.labels(Does::NewWindow), ["F9"], "gone with the app");
 
-        press("Reset New window", &mut native);
+        press("Reset New tab", &mut native);
         assert!(named(&drawn(&mut native), &as_it_came));
         assert_eq!(Prefs::load().shortcuts, Default::default());
     }
@@ -702,17 +708,17 @@ mod tests {
         presses("secondary-w", &mut native);
         press("Move it here", &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, &format!("New window, {}", told("W"))));
-        assert!(named(&shown, "Close the window, no key"));
+        assert!(named(&shown, &format!("New tab, {}", told("W"))));
+        assert!(named(&shown, "Close the tab, no key"));
 
-        press("Reset Close the window", &mut native);
+        press("Reset Close the tab", &mut native);
         press("Move it here", &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, &as_they_came[1]));
-        assert!(named(&shown, "New window, no key"));
+        assert!(named(&shown, "New tab, no key"));
 
         press("Reset all", &mut native);
-        assert!(named(&drawn(&mut native), "New window, no key"), "unasked");
+        assert!(named(&drawn(&mut native), "New tab, no key"), "unasked");
         press("Reset all", &mut native);
         let shown = drawn(&mut native);
         for row in &as_they_came {
@@ -781,21 +787,21 @@ mod tests {
         press(&as_it_came, &mut native);
         for unfit in ["a", "secondary-c", "enter", "down"] {
             presses(unfit, &mut native);
-            let listens = named(&drawn(&mut native), "New keys for New window");
+            let listens = named(&drawn(&mut native), "New keys for New tab");
             assert!(listens, "{unfit} was taken, or ended it");
         }
         presses("escape", &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, &as_it_came));
-        assert!(!named(&shown, "New keys for New window"));
+        assert!(!named(&shown, "New keys for New tab"));
 
         press(&as_it_came, &mut native);
-        press("No key for New window", &mut native);
-        assert!(named(&drawn(&mut native), "New window, no key"));
-        press("New window, no key", &mut native);
+        press("No key for New tab", &mut native);
+        assert!(named(&drawn(&mut native), "New tab, no key"));
+        press("New tab, no key", &mut native);
         presses(&["tab"; 3].join(" "), &mut native);
         assert!(
-            named(&drawn(&mut native), "New window, no key"),
+            named(&drawn(&mut native), "New tab, no key"),
             "it listens on once the keys are elsewhere"
         );
     }

@@ -5,7 +5,7 @@
 //! the network has nothing to open or the ways to open something; until its
 //! programs are read, its logo or the app's mark alone, over why and the press that brings
 //! the network back once they could not be), and an empty window on the desk (one field that finds
-//! a program to open in it).
+//! a program to open in it, and hands what it doesn't find on to Search).
 
 use super::super::entities::{
     Derived, Desk, Entities, Observed, Overlay, Overlays, Prefs, ProgramsDrawn, Rail, Session,
@@ -32,6 +32,14 @@ struct CommandLine {
     pick: usize,
     _changed: Subscription,
     _box_focused: Subscription,
+}
+
+/// What a row of the field's list opens.
+#[derive(Clone)]
+enum Pick {
+    Program(&'static str),
+    /// Search, with what was typed.
+    Search(String),
 }
 
 fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
@@ -255,8 +263,11 @@ impl EmptyPane {
         }
     }
 
-    fn open_here(&self, index: usize, program: &'static str, window: &mut Window, cx: &mut App) {
-        self.on_desk(cx, |desk, cx| desk.open_here(index, program, window, cx));
+    fn open_here(&self, index: usize, pick: Pick, window: &mut Window, cx: &mut App) {
+        self.on_desk(cx, |desk, cx| match pick {
+            Pick::Program(program) => desk.open_here(index, program, window, cx),
+            Pick::Search(text) => desk.search_from(index, text, window, cx),
+        });
     }
 
     fn desk_body(spin: &Entity<Spin>, programs: &ProgramsDrawn, ink: &Ink, cx: &App) -> AnyElement {
@@ -395,7 +406,11 @@ impl EmptyPane {
             false => String::new(),
         };
         let rows = matching(rail, &query);
-        let pick = command.pick.min(rows.len().saturating_sub(1));
+        let typed_text = query.trim();
+        let programs = rows.iter().map(|row| Pick::Program(row.program));
+        let search = (!typed_text.is_empty()).then(|| Pick::Search(typed_text.to_owned()));
+        let picks: Vec<Pick> = programs.chain(search.clone()).collect();
+        let pick = command.pick.min(picks.len().saturating_sub(1));
         command.pick = pick;
         let typed = field.read(cx).focus_handle(cx);
         let typing = focused && typed.is_focused(window);
@@ -414,7 +429,7 @@ impl EmptyPane {
             })
             .child(
                 div().flex_1().min_w_0().child(match focused {
-                    true => command_field(&field, !rows.is_empty(), cx),
+                    true => command_field(&field, !picks.is_empty(), cx),
                     false => sans(400, 17.)
                         .text_color(ink.muted)
                         .child(words(
@@ -425,19 +440,27 @@ impl EmptyPane {
                 }),
             );
         let bar = crate::a11y::around_field(bar, typing, ink.ring(false));
-        let programs: Vec<&'static str> = rows.iter().map(|row| row.program).collect();
-        let list = rows.iter().enumerate().map(|(nth, row)| {
+        let searches = search.map(|search| {
+            let name = t.says(
+                format!("Search everything for “{typed_text}”"),
+                format!("전체에서 “{typed_text}” 검색"),
+            );
+            ("empty/search".to_owned(), name, None, search)
+        });
+        let found = !rows.is_empty();
+        let programs = rows.iter().map(|row| {
             let program = row.program;
-            let picked = focused && nth == pick;
-            let name = super::tab_label(row);
             let unread = badges.get(program).copied().filter(|count| *count > 0);
             let note = unread
                 .map(|count| t.says(format!("{count} unread"), format!("읽지 않음 {count}개")));
+            let id = format!("empty/{}", crate::runtime::slug(program));
+            (id, super::tab_label(row), note, Pick::Program(program))
+        });
+        let lines = programs.chain(searches).enumerate();
+        let list = lines.map(|(nth, (id, name, note, opens))| {
+            let picked = focused && nth == pick;
             sans(400, 15.)
-                .id(SharedString::from(format!(
-                    "empty/{}",
-                    crate::runtime::slug(program)
-                )))
+                .id(SharedString::from(id))
                 .control(Role::ListBoxOption, name.clone())
                 .aria_selected(picked)
                 .when_some(note.clone(), |row, note| row.aria_description(note))
@@ -450,7 +473,7 @@ impl EmptyPane {
                 .cursor_pointer()
                 .when(picked, |row| row.bg(ink.surface))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_here(index, program, window, cx);
+                    this.open_here(index, opens.clone(), window, cx);
                 }))
                 .child(div().text_color(ink.ink).child(name))
                 .child(
@@ -467,7 +490,6 @@ impl EmptyPane {
                         .child(if picked { "↵" } else { "" }),
                 )
         });
-        let found = !programs.is_empty();
         let none_by_that_name = read && !found;
         let search = (shortcuts::label(Does::Search, cx)).zip(shortcuts::aloud(Does::Search, cx));
         let search = search.map(|(chord, aloud)| {
@@ -510,7 +532,6 @@ impl EmptyPane {
             .border_1()
             .border_t_0()
             .border_color(ink.line)
-            .children(list)
             .when(none_by_that_name, |rows| {
                 rows.child(
                     sans(400, 13.)
@@ -525,7 +546,8 @@ impl EmptyPane {
                             ),
                         )),
                 )
-            });
+            })
+            .children(list);
         div()
             .id("empty-window")
             .control(Role::Group, t.says("Open in this window", "이 창에서 열기"))
@@ -541,14 +563,12 @@ impl EmptyPane {
                     let Some(command) = this.command() else {
                         return;
                     };
-                    let last = programs.len().saturating_sub(1);
+                    let last = picks.len().saturating_sub(1);
                     match event.keystroke.key.as_str() {
                         "up" => command.pick = command.pick.saturating_sub(1),
                         "down" => command.pick = (command.pick + 1).min(last),
-                        "enter" => match programs.get(command.pick.min(last)) {
-                            Some(&program) => {
-                                this.on_desk(cx, |desk, cx| desk.open_view(program, window, cx))
-                            }
+                        "enter" => match picks.get(command.pick.min(last)).cloned() {
+                            Some(pick) => this.open_here(index, pick, window, cx),
                             None => return,
                         },
                         _ => return,
