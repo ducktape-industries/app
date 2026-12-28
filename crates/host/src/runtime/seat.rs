@@ -761,6 +761,11 @@ pub(super) fn mounted(
     let here = code_is_here(network, program);
     let roster_answered = listing.read() || here;
     let asked = snapshot.client.is_some() && listing.read() || here;
+    let failed_before_it_was_opened = asked && matches!(locked.slot, Slot::Failed(..));
+    if failed_before_it_was_opened {
+        locked.slot = Slot::Loading;
+        locked.retry = None;
+    }
     let ready_to_load = matches!(locked.slot, Slot::Compiled(_) | Slot::Faced);
     let components = snapshot.components.clone();
     let reading = !first

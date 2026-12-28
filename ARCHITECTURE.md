@@ -1087,7 +1087,9 @@ That a node or a runner could not answer is never kept (`Fetch::Unreachable`,
 `view_runner::Unanswered::Runner`), nor that a node does not hold a program's
 code yet, nor that what came of it was lost here. Each is told to whoever asked
 for that read, and the next read asks the node (`Components::prefetch`,
-`crates/host/src/backend/views/components.rs`). Code asked for together fails
+`crates/host/src/backend/views/components.rs`). A view is read before anyone
+opens it, and where that failed, the pane that opens it asks the node again
+(`mounted` in `crates/host/src/runtime/seat.rs`). Code asked for together fails
 apart: only an answer the connection cut off fails what was still to come in it.
 
 A node heard again after a minute or more of silence, whatever ended the
