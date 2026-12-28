@@ -514,6 +514,89 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn one_press_of_enter_is_one_enter_to_the_app() {
+        use gpui_kit::web::is_written_as_a_line;
+        use web_sys::{KeyboardEvent, KeyboardEventInit};
+        let goes_down = |key: &str, code: u32, held: fn(&KeyboardEventInit)| {
+            let press = KeyboardEventInit::new();
+            press.set_key(key);
+            press.set_key_code(code);
+            held(&press);
+            KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &press).expect("a key")
+        };
+        let alone: fn(&KeyboardEventInit) = |_| {};
+        let with: [fn(&KeyboardEventInit); 4] = [
+            alone,
+            |press| press.set_shift_key(true),
+            |press| press.set_ctrl_key(true),
+            |press| press.set_alt_key(true),
+        ];
+        for held in with {
+            assert!(is_written_as_a_line(&goes_down("Enter", 13, held)));
+        }
+        for (key, code) in [("F5", 116), ("t", 84), ("ArrowLeft", 37), ("Tab", 9)] {
+            let shortcut = goes_down(key, code, |press| press.set_ctrl_key(true));
+            assert!(!is_written_as_a_line(&shortcut), "{key} is the browser's");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn a_press_in_a_composition_is_told_to_the_app_once() {
+        use gpui_kit::web::InputMethodKeys;
+        use web_sys::{KeyboardEvent, KeyboardEventInit};
+        const METHODS: u32 = 229;
+        let goes_down = |key: &str, code: u32, with_command: bool, at: f64| {
+            let press = KeyboardEventInit::new();
+            press.set_key(key);
+            press.set_code(key);
+            press.set_key_code(code);
+            press.set_meta_key(with_command);
+            press.set_is_composing(code == METHODS);
+            let press = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &press);
+            let press = press.expect("a key");
+            let time = js_sys::Object::new();
+            js_sys::Reflect::set(&time, &"value".into(), &at.into()).expect("a plain object");
+            js_sys::Object::define_property(&press, &"timeStamp".into(), &time);
+            press
+        };
+
+        let keys = InputMethodKeys::default();
+        assert!(!keys.gives_to_the_app(&goes_down("Enter", METHODS, false, 1.)));
+        assert!(
+            keys.composition_ends().is_none(),
+            "Enter may be the method's own"
+        );
+        let said_again = goes_down("Enter", 13, false, 1.);
+        assert!(
+            keys.gives_to_the_app(&said_again),
+            "it ended a syllable and went on"
+        );
+
+        assert!(!keys.gives_to_the_app(&goes_down("k", METHODS, true, 2.)));
+        let waited = keys.composition_ends().map(|key| key.key());
+        assert_eq!(waited.as_deref(), Some("k"), "the page hears no more of it");
+        assert!(keys.composition_ends().is_none());
+
+        assert!(!keys.gives_to_the_app(&goes_down("Backspace", METHODS, true, 3.)));
+        assert!(keys.composition_ends().is_some());
+        keys.goes_up();
+        let said_again = goes_down("Backspace", 8, true, 3.);
+        assert!(
+            !keys.gives_to_the_app(&said_again),
+            "it was told as the composition ended"
+        );
+        let pressed_again = goes_down("Backspace", 8, true, 4.);
+        assert!(keys.gives_to_the_app(&pressed_again));
+
+        assert!(!keys.gives_to_the_app(&goes_down("ArrowDown", METHODS, true, 5.)));
+        keys.goes_up();
+        assert!(
+            keys.composition_ends().is_none(),
+            "the method went on composing with it"
+        );
+    }
+
+    #[wasm_bindgen_test]
     fn a_read_a_paste_key_caused_waits_for_what_the_key_brings() {
         use futures::FutureExt as _;
         use gpui_kit::ClipboardItem;

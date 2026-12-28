@@ -857,8 +857,7 @@ impl WebWindowInner {
                 return;
             }
 
-            let is_held = event.repeat();
-            let key_char = compute_key_char(&event, &key, &modifiers);
+            let keystroke = keystroke_from_keyboard_event(&event, this.is_mac);
 
             // The software keyboard must edit the mirror itself: cancelling
             // keydown prevents iOS from updating its autocorrect context and
@@ -870,78 +869,89 @@ impl WebWindowInner {
                 && !modifiers.platform
                 && !modifiers.control
                 && !modifiers.alt
-                && (key_char.is_some() || matches!(key.as_str(), "backspace" | "delete" | "enter"))
+                && (keystroke.key_char.is_some()
+                    || matches!(key.as_str(), "backspace" | "delete" | "enter"))
             {
                 return;
             }
 
-            let keystroke = Keystroke {
-                modifiers: keystroke_modifiers(&key, modifiers),
-                key,
-                key_char: key_char.clone(),
-            };
-            let is_written_by_the_browser =
-                is_written_by_the_browser(&event, &keystroke, this.is_mac);
-            let pastes = keystroke.pastes();
-            if pastes {
-                this.paste_key.goes_down();
-            }
-
-            let result = this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
-                keystroke,
-                is_held,
-                prefer_character_input: false,
-            }));
-
-            let went = match &result {
-                Some(result) if result.held => KeyWent::Held,
-                Some(result) if !result.propagate => KeyWent::ToTheApp,
-                _ => KeyWent::ToTheBrowser,
-            };
-            if pastes {
-                this.paste_key.went(went);
-            } else if went != KeyWent::Held {
-                this.paste_key.is_past();
-            }
-
-            if let Some(result) = result {
-                if !result.propagate {
-                    // What such a key writes comes by an event after it, and waits behind it. What
-                    // a paste key brings comes so too, to the app that took the key.
-                    let is_left_to_the_browser = pastes || result.held && is_written_by_the_browser;
-                    if !is_left_to_the_browser {
-                        event.prevent_default();
-                    }
-                    this.schedule_ime_mirror_sync();
-                    return;
+            // What a paste key brings comes right after the key, so that key waits for nothing.
+            if !keystroke.pastes() && !this.input_method_keys.gives_to_the_app(&event) {
+                if event.meta_key() {
+                    event.prevent_default();
                 }
-            }
-
-            if this.is_composing.get() || event.is_composing() {
-                event.prevent_default();
+                this.schedule_ime_mirror_sync();
                 return;
             }
-
-            if keystroke_inserts_text(&modifiers, this.is_mac)
-                && let Some(text) = key_char
-            {
-                this.with_input_handler(|handler| {
-                    handler.replace_text_in_range(None, &text);
-                });
-                // The character went into the input handler; suppress browser
-                // side-effects for the same keystroke (space scrolling the
-                // page, quick-find, etc.). Everything not handled above falls
-                // through so browser shortcuts keep their defaults.
-                event.prevent_default();
-            }
-            this.schedule_ime_mirror_sync();
+            this.tell_key(&event, keystroke);
         })
+    }
+
+    fn tell_key(self: &Rc<Self>, event: &web_sys::KeyboardEvent, keystroke: Keystroke) {
+        let is_written_by_the_browser = is_written_by_the_browser(event, &keystroke, self.is_mac);
+        let pastes = keystroke.pastes();
+        if pastes {
+            self.paste_key.goes_down();
+        }
+
+        let result = self.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: event.repeat(),
+            prefer_character_input: false,
+        }));
+
+        let went = match &result {
+            Some(result) if result.held => KeyWent::Held,
+            Some(result) if !result.propagate => KeyWent::ToTheApp,
+            _ => KeyWent::ToTheBrowser,
+        };
+        if pastes {
+            self.paste_key.went(went);
+        } else if went != KeyWent::Held {
+            self.paste_key.is_past();
+        }
+
+        if let Some(result) = result {
+            if !result.propagate {
+                // What such a key writes comes by an event after it, and waits behind it. What
+                // a paste key brings comes so too, to the app that took the key.
+                let is_left_to_the_browser = pastes || result.held && is_written_by_the_browser;
+                if !is_left_to_the_browser {
+                    event.prevent_default();
+                }
+                self.schedule_ime_mirror_sync();
+                return;
+            }
+        }
+
+        if self.is_composing.get() || event.is_composing() {
+            event.prevent_default();
+            return;
+        }
+
+        if keystroke_inserts_text(&keystroke.modifiers, self.is_mac)
+            && let Some(text) = &keystroke.key_char
+        {
+            self.with_input_handler(|handler| {
+                handler.replace_text_in_range(None, text);
+            });
+            // The character went into the input handler; suppress browser
+            // side-effects for the same keystroke (space scrolling the
+            // page, quick-find, etc.). Everything not handled above falls
+            // through so browser shortcuts keep their defaults.
+            event.prevent_default();
+        }
+        if is_written_as_a_line(event) {
+            event.prevent_default();
+        }
+        self.schedule_ime_mirror_sync();
     }
 
     fn register_key_up(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen_keys("keyup", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
+            this.input_method_keys.goes_up();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
             let capslock = capslock_from_keyboard_event(&event);
@@ -959,14 +969,7 @@ impl WebWindowInner {
                 return;
             }
 
-            let key_char = compute_key_char(&event, &key, &modifiers);
-
-            let keystroke = Keystroke {
-                modifiers: keystroke_modifiers(&key, modifiers),
-                key,
-                key_char,
-            };
-
+            let keystroke = keystroke_from_keyboard_event(&event, this.is_mac);
             let result = this.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
             if let Some(result) = result {
                 if !result.propagate {
@@ -1168,9 +1171,10 @@ impl WebWindowInner {
     /// event (`key: "Unidentified"`, `keyCode` 229). This handler only
     /// intercepts the intents that must not mutate the mirror element;
     /// ordinary edits deliberately proceed to the element and are imported
-    /// by `register_input`. Desktop keystrokes never reach this handler,
-    /// because `register_key_down` calls `preventDefault()` for every
-    /// keystroke it inserts, which cancels the corresponding `beforeinput`.
+    /// by `register_input`. A key `register_key_down` told the app of never
+    /// reaches this handler as well: it calls `preventDefault()` for each
+    /// character it inserts and for Enter, which cancels the corresponding
+    /// `beforeinput`.
     fn register_before_input(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen_input("beforeinput", move |event: JsValue| {
@@ -1346,6 +1350,10 @@ impl WebWindowInner {
             // app-side divergence afterwards.
             this.ime_mirror.adopt_element_state();
             this.schedule_ime_mirror_sync();
+            if let Some(key) = this.input_method_keys.composition_ends() {
+                let keystroke = keystroke_from_keyboard_event(&key, this.is_mac);
+                this.tell_key(&key, keystroke);
+            }
         })
     }
 
@@ -1616,6 +1624,17 @@ fn keystroke_modifiers(key: &str, mut modifiers: Modifiers) -> Modifiers {
     modifiers
 }
 
+fn keystroke_from_keyboard_event(event: &web_sys::KeyboardEvent, is_mac: bool) -> Keystroke {
+    let modifiers = modifiers_from_keyboard_event(event, is_mac);
+    let key = dom_key_to_gpui_key(event);
+    let key_char = compute_key_char(event, &key, &modifiers);
+    Keystroke {
+        modifiers: keystroke_modifiers(&key, modifiers),
+        key,
+        key_char,
+    }
+}
+
 fn is_modifier_only_key(key: &str) -> bool {
     matches!(
         key,
@@ -1623,8 +1642,15 @@ fn is_modifier_only_key(key: &str) -> bool {
     )
 }
 
+/// Whether the browser writes a line break in the hidden field for a key, whatever is held with it.
+/// `register_before_input` takes one for the Enter of a soft keyboard, so it is kept from the browser for
+/// each Enter the app was told of.
+pub fn is_written_as_a_line(event: &web_sys::KeyboardEvent) -> bool {
+    dom_key_to_gpui_key(event) == "enter"
+}
+
 /// Whether the browser writes what comes of a key by an event of its own: a paste, the composition
-/// of an input method (key code 229) or a dead key, or a character `compute_key_char` leaves to it.
+/// of a dead key, or a character `compute_key_char` leaves to it.
 fn is_written_by_the_browser(
     event: &web_sys::KeyboardEvent,
     keystroke: &Keystroke,
@@ -1633,7 +1659,7 @@ fn is_written_by_the_browser(
     let is_left_character = keystroke.key_char.is_none()
         && event.key().chars().count() == 1
         && keystroke_inserts_text(&keystroke.modifiers, is_mac);
-    keystroke.pastes() || keystroke.key == "dead" || event.key_code() == 229 || is_left_character
+    keystroke.pastes() || keystroke.key == "dead" || is_left_character
 }
 
 /// Whether a keystroke with these modifiers produces text to insert.

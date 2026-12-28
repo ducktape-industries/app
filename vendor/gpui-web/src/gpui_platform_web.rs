@@ -24,6 +24,8 @@ mod http_client;
 #[cfg(target_family = "wasm")]
 mod ime_mirror;
 #[cfg(target_family = "wasm")]
+mod input_method;
+#[cfg(target_family = "wasm")]
 mod keyboard;
 #[cfg(target_family = "wasm")]
 mod logging;
@@ -47,13 +49,15 @@ pub use a11y::ScreenReader;
 #[cfg(target_family = "wasm")]
 pub use dispatcher::{WebDispatcher, timeout_millis};
 #[cfg(target_family = "wasm")]
-pub use events::{take_dropped_file, wheel_delta};
+pub use events::{is_written_as_a_line, take_dropped_file, wheel_delta};
 #[cfg(target_family = "wasm")]
 pub use display::WebDisplay;
 #[cfg(target_family = "wasm")]
 pub use gpui_renderer_wgpu::WebBackendPreference;
 #[cfg(target_family = "wasm")]
 pub use http_client::{FetchCredentials, FetchHttpClient};
+#[cfg(target_family = "wasm")]
+pub use input_method::InputMethodKeys;
 #[cfg(target_family = "wasm")]
 pub use keyboard::WebKeyboardLayout;
 #[cfg(target_family = "wasm")]

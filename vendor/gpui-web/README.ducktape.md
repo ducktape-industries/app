@@ -36,6 +36,22 @@ Published sources and the Apache-2.0 license retained.
   over the page: the app shows its own, in the person's language.
   Files: `src/platform.rs`.
   Tests: none, a page of the gates has no run of the platform.
+- **One press of a key is one key to the app.** A browser may tell of a press twice, and the published crate hands
+  both on. A one-line field tells of Enter and lets it by, so the browser went on to write a line break in the hidden
+  field, which `beforeinput` brings as the Enter of a soft keyboard: Enter on a row of a list chose it and pressed
+  what came next too. The line break is now kept from the browser for each Enter the app was told of
+  (`is_written_as_a_line`). And a Mac's Chrome tells of a key that ends a composition, an arrow or Enter after a
+  Korean syllable, once as the input method's and once more as its own. The first is now the input method's alone
+  (`InputMethodKeys`), as it was wherever the browser names it `Process`. A letter that starts a composition was
+  written by the app too where it is a Latin one, as Japanese is typed. A key held with ⌘ comes there as the input
+  method's and mostly no second time, and while the composition is open, when a view's field leaves keys alone: ⌘⌫ or
+  ⌘← right after a syllable did nothing. The app is now told of such a key once, as the composition ends. A paste's is
+  told of as it comes, since the paste follows it at once. A soft keyboard's Enter comes by `beforeinput` alone, as
+  before.
+  Files: `src/events.rs`, `src/input_method.rs`, `src/window.rs`, `src/gpui_platform_web.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `one_press_of_enter_is_one_enter_to_the_app` and
+  `a_press_in_a_composition_is_told_to_the_app_once`, of what each event is. That the page's listeners go by it is
+  seen by hand, as for the drop above.
 - **On a Mac the page's shortcut key is Command.** gpui-base and gpui-component choose most of their keys as
   they are built, and a page's build chooses Control's, so ⌘C, ⌘A or ⌘Z in a field of the published crate
   does nothing. Here the page of a Mac or an iPad hands Command over as Control and Control as Command, in
@@ -60,9 +76,9 @@ Published sources and the Apache-2.0 license retained.
 - **A key that waits is kept from the browser, but not what it writes.** While `Window::hold_keyboard`
   (gpui's README) keeps what is typed, the page prevents each key's own effect as for one the app took, so a
   browser shortcut pressed in the wait does nothing. A key whose text the browser itself writes afterwards, a
-  paste's, an input method's, a dead key's or a character that is no ASCII, is left to it, and that text
-  waits behind the key. Any other writes at its turn by the rule a key pressed now does
-  (`keystroke_inserts_text`, asked by `keep_key`).
+  paste's, a dead key's or a character that is no ASCII, is left to it, and that text waits behind the key.
+  An input method's key is none of the app's, and its text waits by itself. Any other key writes at its turn by the
+  rule a key pressed now does (`keystroke_inserts_text`, asked by `keep_key`).
   Files: `src/events.rs`, `src/window.rs`.
   Tests: none, as for the drop above.
 - **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `WgpuRenderer::draw_changed`

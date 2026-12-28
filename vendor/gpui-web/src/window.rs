@@ -5,6 +5,7 @@ use crate::events::{
     keystroke_inserts_text,
 };
 use crate::ime_mirror::ImeMirror;
+use crate::input_method::InputMethodKeys;
 use crate::paste::PasteKey;
 use crate::platform::{GraphicsUnavailable, WebWindowLifecycle};
 use crate::viewport::WebViewport;
@@ -64,6 +65,7 @@ pub(crate) struct WebWindowInner {
     pub(crate) canvas: web_sys::HtmlCanvasElement,
     graphics_unavailable: GraphicsUnavailable,
     pub(crate) paste_key: Rc<PasteKey>,
+    pub(crate) input_method_keys: InputMethodKeys,
     pub(crate) ime_mirror: Rc<ImeMirror>,
     pub(crate) a11y: WebA11y,
     pub(crate) viewport: RefCell<WebViewport>,
@@ -225,6 +227,7 @@ impl WebWindow {
             canvas,
             graphics_unavailable,
             paste_key,
+            input_method_keys: InputMethodKeys::default(),
             ime_mirror,
             a11y,
             viewport: RefCell::new(viewport),
