@@ -146,6 +146,7 @@ pub(super) fn header(
     };
     let its_mark = breathing(its_mark, reached_for, window, cx);
     let title = div()
+        .debug_selector(|| "home/networks/name".to_owned())
         .flex()
         .items_center()
         .gap(px(look::gap::XXS))
@@ -188,6 +189,21 @@ pub(super) fn header(
             .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)))
             .child(a11y::said_otherwise(line))
     });
+    let has_a_caption = reached_for | !caption.is_empty();
+    let under_the_name = has_a_caption.then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(look::gap::XXS))
+            .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
+            .child(
+                palette
+                    .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .min_w_0()
+                    .when(!heading.connecting, |text| text.truncate())
+                    .child(caption.clone()),
+            )
+    });
     let words = div()
         .flex_1()
         .min_w_0()
@@ -197,20 +213,7 @@ pub(super) fn header(
         .top(px(-look::gap::XS * gone))
         .opacity(1. - gone)
         .child(title)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(look::gap::XXS))
-                .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
-                .child(
-                    palette
-                        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                        .min_w_0()
-                        .when(!heading.connecting, |text| text.truncate())
-                        .child(caption.clone()),
-                ),
-        );
+        .children(under_the_name);
     let switch = t.says("Switch network", "네트워크 전환");
     let said = [switch, Words::as_is(name.clone()), caption].into_iter();
     let button = div()

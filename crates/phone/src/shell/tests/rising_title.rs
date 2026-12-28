@@ -277,7 +277,7 @@ fn a_title_in_the_header_stands_over_the_network_and_who_reads(cx: &mut TestAppC
     let mut shown = shown("phone-rising-names", false, cx);
     shown.on_a_network_called("lab");
     scroll(-300., shown.cx);
-    let said = |shown: &mut Shown| {
+    let said = |shown: &mut Shown<'_>| {
         let network = shown.drawn("home/networks/title/network").expect("a name");
         let reader = shown.drawn("home/networks/title/reader").expect("a reader");
         (network, reader)
@@ -304,5 +304,27 @@ fn a_title_in_the_header_stands_over_the_network_and_who_reads(cx: &mut TestAppC
         same(whole.right() + down, add.left()),
         "the name has the rest"
     );
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_networks_name_stands_beside_its_mark_where_nobody_reads(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-name-alone", false, cx);
+    shown.on_a_network_called("fieldwork");
+    let over_the_middle = |shown: &mut Shown<'_>| {
+        let name = shown.drawn("home/networks/name").expect("the name");
+        shown.networks().center().y - name.center().y
+    };
+    let over_a_reader = over_the_middle(&mut shown);
+    assert!(over_a_reader > px(4.), "{over_a_reader:?}");
+    let nobody = AccountState {
+        account: Some(None),
+        ..Default::default()
+    };
+    let account = shown.shared.account.clone();
+    account.update(shown.cx, |it, cx| it.seed(nobody, None, None, cx));
+    run_out(shown.cx);
+    let alone = over_the_middle(&mut shown);
+    assert!(alone.abs() < px(1.), "{alone:?}");
     touch_first_for_test(false);
 }
