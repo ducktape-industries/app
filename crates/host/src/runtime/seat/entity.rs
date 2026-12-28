@@ -215,7 +215,7 @@ pub struct Seat {
     instance: u64,
     mounted: Arc<Mutex<Mounted>>,
     /// The window the pane is placed in now; set by `Seats::reconcile`
-    /// through `place`. Widget commands and the carried presentation need it.
+    /// through `place`. Widget commands need it.
     window: Option<AnyWindowHandle>,
     /// The body the pane lays the view out in, as the layout has it before
     /// the draw (`place`): the view hears it ahead of every tick, so its
@@ -792,7 +792,7 @@ impl Seat {
 
     /// A turn from a window callback (`on_next_frame`, `observe_in`, a
     /// `window.update` closure): the window is borrowed there, so a nested
-    /// `window.update` in `turn`/`mount` would fail ("window not found").
+    /// `window.update` in `turn` would fail ("window not found").
     /// Deferred, the turn runs after that update returns, at app level.
     pub fn wake(&self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
@@ -1426,7 +1426,7 @@ impl Seat {
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.back_heard());
         }
-        self.turn(cx);
+        self.wake(cx);
         Back::Heard
     }
 
@@ -2471,7 +2471,7 @@ impl Seat {
 
     fn turned_after_the_frame(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.turns_again) {
-            self.turn(cx);
+            self.wake(cx);
         }
     }
 
@@ -2609,15 +2609,9 @@ impl Seat {
                 }
             }
         }));
-        // the presentation carried over needs the window the old tree drew
-        // in; `turn` is app-level (see `wake`), so this update succeeds
-        let presentation = match (&self.tree, self.window) {
-            (Some(tree), Some(window)) => window
-                .update(cx, |_, window, cx| {
-                    tree.update(cx, |tree, _| tree.take_presentation(window))
-                })
-                .unwrap_or_default(),
-            _ => Default::default(),
+        let presentation = match &self.tree {
+            Some(tree) => tree.update(cx, |tree, _| tree.take_presentation()),
+            None => Default::default(),
         };
         let chain = lock(&self.network.connection).chain.clone();
         let tree = cx.new(|_| {

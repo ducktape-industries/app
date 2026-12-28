@@ -124,13 +124,9 @@ impl ViewTree {
         if node.identity().is_some() {
             let path = self.authored_path.clone();
             let kind = std::mem::discriminant(node);
-            let restore = self
-                .presentation
-                .focused_container
-                .as_ref()
-                .is_some_and(|(saved, saved_kind)| saved == &path && *saved_kind == kind);
-            if restore {
-                self.presentation.focused_container = None;
+            let has_the_keys_still = (self.presentation.focus_targets.get(&path))
+                .is_some_and(|(was, handle)| *was == kind && handle.is_focused(window));
+            if has_the_keys_still {
                 let (_, handle) = self
                     .focus_targets
                     .entry(path.clone())

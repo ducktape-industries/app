@@ -473,7 +473,7 @@ fn a_composite_focused_again_in_a_new_tree_claims_on_its_first_frame(
     native.update(crate::render::draw_frame);
     focus_on(&tree, &mut native, vec![key("screen"), key("files")]);
     let fresh = native.update(|window, cx| {
-        let saved = tree.update(cx, |tree, _| tree.take_presentation(window));
+        let saved = tree.update(cx, |tree, _| tree.take_presentation());
         let fresh = cx.new(|_| ViewTree::new(two_composites(None)).with_presentation(saved));
         host.update(cx, |host, cx| {
             host.0 = fresh.clone();

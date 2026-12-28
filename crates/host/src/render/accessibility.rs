@@ -591,11 +591,9 @@ fn place_of(event: &gpui_kit::ClickEvent) -> Option<gpui_kit::Point<gpui_kit::Pi
 }
 
 impl ViewTree {
-    pub fn take_presentation(&mut self, window: &Window) -> NativePresentation {
+    pub fn take_presentation(&mut self) -> NativePresentation {
         NativePresentation {
-            focused_container: self.focus_targets.iter().find_map(|(key, (kind, handle))| {
-                handle.is_focused(window).then(|| (key.clone(), *kind))
-            }),
+            focus_targets: std::mem::take(&mut self.focus_targets),
             fields: std::mem::take(&mut self.fields),
         }
     }

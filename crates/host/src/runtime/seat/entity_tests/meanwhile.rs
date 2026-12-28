@@ -20,11 +20,15 @@ struct Page {
 
 impl Page {
     fn open(program: &'static str, cx: &mut TestAppContext) -> Self {
+        Self::answering(program, Self::frame(""), cx)
+    }
+
+    fn answering(program: &'static str, frame: wire::Frame, cx: &mut TestAppContext) -> Self {
         let network = crate::runtime::Network::new();
         let runner = DeferredRunner::default();
         let pump = runner.pump.clone();
         let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-        let code = Self::code_knowing("", &runner);
+        let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[frame]));
         crate::runtime::seat_code_on_for_test(&runner, &network, program, 320, code);
         let (seat, _, mut native) = open(&network, cx, program, false);
         native.update(|window, _| window.activate_window());
@@ -45,13 +49,13 @@ impl Page {
         page
     }
 
-    fn code_knowing(words: &str, runner: &Arc<dyn ViewRunner>) -> [u8; 32] {
-        let frame = page(vec![line("message", words, 11), button()]);
-        crate::runtime::view::prepared_on_for_test(runner, frames_wat(&[frame]))
+    fn frame(words: &str) -> wire::Frame {
+        page(vec![line("message", words, 11), button()])
     }
 
     fn is_replaced_by_code_knowing(&mut self, words: &str) {
-        let code = Self::code_knowing(words, &self.runner);
+        let code = frames_wat(&[Self::frame(words)]);
+        let code = crate::runtime::view::prepared_on_for_test(&self.runner, code);
         self.pump.hold();
         park_swap(
             &self.network,
@@ -70,6 +74,11 @@ impl Page {
             let line = tree.read(cx).line_for_test("message").expect("a line");
             read(line.read(cx))
         })
+    }
+
+    fn tree(&self) -> Option<gpui_kit::EntityId> {
+        let tree = self.seat.read_with(&self.native, |seat, _| seat.tree());
+        tree.map(|tree| tree.entity_id())
     }
 
     fn reads(&mut self) -> String {
@@ -120,6 +129,30 @@ fn what_is_written_as_new_code_is_seated_stands_in_it_and_is_written_on(cx: &mut
             _ => None,
         });
     assert_eq!(told_last.as_deref(), Some("ask bo"));
+}
+
+#[gpui_kit::test]
+fn the_keys_stay_where_a_frame_turns_new_code_before_its_seat_hears_of_it(cx: &mut TestAppContext) {
+    let busy = wire::Frame {
+        busy: true,
+        ..Page::frame("")
+    };
+    let mut page = Page::answering("meanwhile-after-a-frame", busy, cx);
+    let (old, drawn) = (drawn_view(&page.mounted), page.tree());
+    page.is_replaced_by_code_knowing("");
+    for step in &STEPS[..3] {
+        page.step_lands(step);
+    }
+    assert!(page.pump.release_next());
+    while Arc::ptr_eq(&drawn_view(&page.mounted), &old) {
+        assert!(page.native.executor().tick(), "no new code came");
+    }
+    assert_eq!(page.tree(), drawn, "the seat heard of it before the frame");
+    (page.native).update(|window, cx| window.simulate_next_frame(cx));
+    assert_ne!(page.tree(), drawn, "the frame turned no new code");
+    page.everything_lands();
+    page.native.simulate_input("ask");
+    assert_eq!(page.reads(), "ask");
 }
 
 #[gpui_kit::test]

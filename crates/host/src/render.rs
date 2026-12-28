@@ -229,10 +229,10 @@ fn keeps_words_unselected(role: gpui_kit::Role) -> bool {
     is_control(role) || role == gpui_kit::Role::ListMarker
 }
 
-/// What the tree of a view's new instance takes over from the one before: the container with the keys, and each field.
+/// What the tree of a view's new instance takes over from the one before: the handles of its containers, and each field.
 #[derive(Default)]
 pub struct NativePresentation {
-    focused_container: Option<(AuthoredPath, std::mem::Discriminant<wire::Node>)>,
+    focus_targets: HashMap<AuthoredPath, (std::mem::Discriminant<wire::Node>, FocusHandle)>,
     fields: HashMap<AuthoredPath, Field>,
 }
 
@@ -1031,7 +1031,7 @@ impl Render for ViewTree {
         let ghosts = self.ghosts(None, cx);
         let left_sheet = self.leaving_sheet(window, cx);
         let carried_over =
-            self.presentation.focused_container.is_some() || !self.presentation.fields.is_empty();
+            !self.presentation.focus_targets.is_empty() || !self.presentation.fields.is_empty();
         if carried_over {
             let tree = cx.entity().downgrade();
             cx.defer(move |cx| {

@@ -67,6 +67,17 @@ fn two_lines(new: &str) -> wire::Frame {
     page(vec![line("old", "", 11), line("new", new, 12), button()])
 }
 
+fn heard_back(mut page: wire::Frame) -> wire::Frame {
+    let Some(wire::Node::Container(root)) = &mut page.root else {
+        unreachable!()
+    };
+    root.interactivity = Some(Box::new(wire::Interactivity {
+        on_back: Some(4),
+        ..Default::default()
+    }));
+    page
+}
+
 pub(super) fn focus_on(name: &'static str) -> wire::WidgetCommand {
     wire::WidgetCommand::Focus {
         target: ["page", name]
@@ -197,6 +208,35 @@ fn a_line_that_comes_with_the_keys_has_them_in_the_draw_that_brings_it(cx: &mut 
         [Some(false), Some(true)],
         "the new line was drawn with the caret still in the one above it"
     );
+}
+
+#[gpui_kit::test]
+fn the_turn_after_a_busy_frame_and_the_turn_after_a_back_move_the_focus(cx: &mut TestAppContext) {
+    use super::super::first_frame_tests::frames_wat;
+    cx.update(gpui_kit::init);
+    for (program, busy) in [("keyboard-frame", true), ("keyboard-back", false)] {
+        let frame = wire::Frame {
+            busy,
+            ..heard_back(two_lines(""))
+        };
+        let network = crate::runtime::Network::new();
+        let code = crate::runtime::view::prepared_for_test(frames_wat(&[frame]));
+        crate::runtime::seat_code_for_test(&network, program, 320, code);
+        let (seat, _, mut native) = another(&network, cx, program, false);
+        let [old, _] = middles(&seat, &mut native);
+        native.simulate_click(old, Default::default());
+        two_frames(&mut native);
+        moves_the_focus_to("new", &seat, &native);
+        if busy {
+            next_frame(&mut native);
+        } else {
+            let back = native.update(|_, cx| seat.update(cx, |seat, cx| seat.back(cx)));
+            assert_eq!(back, Back::Heard);
+        }
+        draw_now(&mut native);
+        native.simulate_input("ask Bo");
+        assert_eq!(reads(&seat, &mut native), ["", "ask Bo"], "{program}");
+    }
 }
 
 #[gpui_kit::test]
