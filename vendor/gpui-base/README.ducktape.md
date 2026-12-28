@@ -114,13 +114,16 @@ Published sources and the Apache-2.0 license retained.
   parent's height, whichever is more. Layout wraps at exactly the width it is offered; the box it leaves is
   then snapped to device pixels, a part of a pixel wider or narrower, and painting it keeps the rows it was
   laid out for (`laid_wrap_width`).
+  Asked how wide it has to be, where it is offered no width, it is as tall as its lines when none of them
+  wraps, whatever width it wrapped them at before: a measure answers the same whenever it is asked the same,
+  or a view that is drawn again no longer fits the layout its answers made, and the frame is drawn twice.
   Rows that do not wrap stand above the bar a line past the edge brings, which takes its height under them
   (`bar_height`), from the rows shown where the field is capped; the published field draws that bar over its
   last row, which can then be neither read nor pressed. What is left above the bar is the field's own height
   to all that scrolls it, so an end or a caret scrolled to stands clear of the bar. The width that brings the
   bar is the longest line's as measured (`longest_line_width`); where drawing finds a wider one, the next
   frame lays the field out for it.
-  Files: `src/input/base/element.rs`, `src/input/base/state.rs`.
+  Files: `src/input/base/element.rs`, `src/input/base/mode.rs`, `src/input/base/state.rs`.
   Tests: `crates/host/src/render/tests/field_height.rs`:
   `a_wrapped_paragraph_fits_its_box_at_any_scale_and_text_size`,
   `a_paragraph_in_a_list_fits_its_box_in_every_frame`,
@@ -130,6 +133,8 @@ Published sources and the Apache-2.0 license retained.
   `a_line_past_the_edge_brings_a_bar_that_lies_under_the_last_row`,
   `a_line_wider_than_the_longest_by_bytes_makes_room_for_its_bar`,
   `a_capped_field_scrolled_to_its_end_or_to_its_caret_shows_its_last_row_above_its_bar`.
+  `crates/host/src/render/tests/gpui_reuse.rs`:
+  `a_field_that_wraps_into_other_rows_at_each_width_is_drawn_once`.
 - **A field follows its caret while it holds the keyboard.** The published field brings a caret it has not
   drawn before into view whether or not anyone writes there. The app's fields are handed their text with the
   caret at its end, so a code block one only reads opened scrolled to the end of its last line, with the

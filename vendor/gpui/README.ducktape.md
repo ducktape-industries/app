@@ -482,7 +482,8 @@ Published sources and the Apache-2.0 license retained.
     that has to draw anyway, as when it moved and holds what stays, renders into the nodes it kept, and a measured leaf
     whose key does not say it measures the same is asked again all that it was asked (`KeptLeaf`), as
     what is around it was made by each of those answers: words that are cut short fit any width they
-    are given, and say that they want more only where they are given none. A leaf that every new width
+    are given, and say that they want more only where they are given none. So a measure has to answer by
+    what it is asked and never by what it was asked before. A leaf that every new width
     asks more of, as a field in a pane whose edge is dragged, is asked anew before that is more than it
     keeps (`was_asked_much`), while the element that answers is there. A view
     that comes out otherwise than it was kept, as an animation does when it moves between the frames

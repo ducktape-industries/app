@@ -258,7 +258,6 @@ impl LayoutMode {
     }
 
     /// At least 1 row be return.
-    #[allow(unused)]
     pub(super) fn min_rows(&self) -> usize {
         match self {
             LayoutMode::AutoGrow { min_rows, .. } => *min_rows,

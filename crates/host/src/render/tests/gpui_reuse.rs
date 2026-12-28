@@ -2318,6 +2318,38 @@ fn a_view_as_wide_as_a_room_that_is_dragged_draws_once_at_each_width(cx: &mut Te
     is_drawn_as_a_whole_window_is(&mut native);
 }
 
+/// A field beside another box is asked how wide it has to be as well, where it is offered no width.
+/// What it answers there goes by its words, and by no width it wrapped them at before, so one that
+/// wraps into other rows as its room is dragged fits the layout made by its answers.
+#[gpui_kit::test]
+fn a_field_that_wraps_into_other_rows_at_each_width_is_drawn_once(cx: &mut TestAppContext) {
+    let field = OnceCell::new();
+    let row = piece(cx, move |window, cx| {
+        let state = field.get_or_init(|| {
+            cx.new(|cx| {
+                let words = "words that wrap in a narrow room and in a wide one stand in a line";
+                let state = TextareaState::new(window, cx).auto_grow(1, 8);
+                state.default_value(words)
+            })
+        });
+        let cell = div().flex_1().child(Textarea::new(state));
+        div().w_full().flex().child(cell).child(boxed(20., 10.))
+    });
+    let (held, room) = (row.clone(), Rc::new(Cell::new(200.)));
+    let wide = room.clone();
+    let root = piece(cx, move |_, _| {
+        boxed(wide.get(), 300.).child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    native.update(|_, cx| listen(cx));
+    for to in [120., 380., 90., 260., 100., 200.] {
+        room.set(to);
+        let rendered = rendered_for(&root, [&row], &mut native);
+        assert_eq!(rendered, ([1], Vec::new()), "{to}");
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
 #[gpui_kit::test]
 fn a_view_with_an_edge_between_pixels_draws_where_that_is_snapped_otherwise(
     cx: &mut TestAppContext,

@@ -4594,30 +4594,31 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     AvailableSpace::Definite(width) => Some(width),
                     _ => None,
                 });
+                let Some(width) = width else {
+                    // Lines that do not wrap: the rows it has are of the width it was asked last.
+                    let state = field.read(cx);
+                    let rows = state.text.lines_len().max(state.mode.min_rows());
+                    let rows = rows.min(state.mode.max_rows());
+                    let height = ceil_to_device_pixel(rows * line_height, scale_factor);
+                    return size(Self::least_width(state, window, cx), height);
+                };
                 let height = field.update(cx, |state, cx| {
-                    let mut bar = px(0.);
-                    if let Some(width) = width {
-                        // No gutter in auto grow; only a left scrollbar's
-                        // clearance comes off the width, as in prepaint.
-                        let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
-                        let text_width = width - reserved;
-                        let wrap_width = Self::wrap_width(state, text_width);
-                        state.display_map.on_layout_changed(wrap_width, cx);
-                        state.mode.update_auto_grow(&state.display_map);
-                        // The box this leaves is snapped to device pixels, at most one
-                        // narrower, and its rows keep clear of a bar at that width too.
-                        let snapped = width - px(1. / scale_factor);
-                        bar = Self::bar_height(state, &font, text_size, snapped, window, cx);
-                    }
+                    // No gutter in auto grow; only a left scrollbar's
+                    // clearance comes off the width, as in prepaint.
+                    let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
+                    let wrap_width = Self::wrap_width(state, width - reserved);
+                    state.display_map.on_layout_changed(wrap_width, cx);
+                    state.mode.update_auto_grow(&state.display_map);
+                    // The box this leaves is snapped to device pixels, at most one
+                    // narrower, and its rows keep clear of a bar at that width too.
+                    let snapped = width - px(1. / scale_factor);
+                    let bar = Self::bar_height(state, &font, text_size, snapped, window, cx);
                     let rows = state.mode.rows() * line_height + bar;
                     // A capped field gives the bar its room out of the rows it shows, down to one.
                     let cap = state.mode.max_rows() * line_height;
                     rows.min(cap.max(line_height + bar))
                 });
-                size(
-                    width.unwrap_or_else(|| Self::least_width(field.read(cx), window, cx)),
-                    ceil_to_device_pixel(height, scale_factor),
-                )
+                size(width, ceil_to_device_pixel(height, scale_factor))
             },
         );
         (layout_id, tokens)

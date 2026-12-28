@@ -6800,6 +6800,10 @@ impl Window {
     /// returns a `Size`. It is invoked every frame; see [`Self::request_keyed_measured_layout`] to
     /// keep the measured sizes while what they depend on is unchanged.
     ///
+    /// It must answer by those two alone and never by what it was asked before: an element that is
+    /// drawn again where it lies is asked all of it once more, and where it answers otherwise the
+    /// layout around it no longer holds, so the whole draw is given up and begun again.
+    ///
     /// This method should only be called as part of the request_layout or prepaint phase of element drawing.
     pub fn request_measured_layout<F>(&mut self, style: Style, measure: F) -> LayoutId
     where
