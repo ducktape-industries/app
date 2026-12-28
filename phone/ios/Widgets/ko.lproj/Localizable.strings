@@ -1,6 +1,18 @@
 /* the widget as the phone's gallery and its settings name it */
 "At a glance" = "한눈에 보기";
-"What is going on for you on your networks." = "내 네트워크에서 지금 무슨 일이 되고 있는지 보여 줍니다.";
+"Waiting for you" = "답할 일";
+"Unread" = "안 읽은 대화";
+"Agents" = "에이전트";
+"What waits for your answer, with a button for the one recommended." = "내 답을 기다리는 일과, 추천한 답을 바로 누르는 버튼입니다.";
+"Who wrote to you, where, and what they said." = "누가 어디서 무슨 말을 했는지 보여 줍니다.";
+"What each agent is doing for you." = "에이전트마다 지금 무엇을 하고 있는지 보여 줍니다.";
+"What's left" = "남은 양";
+"How much is left of what runs out, such as AI accounts, and when it is full again." = "AI 계정처럼 쓰면 줄어드는 것이 얼마나 남았고 언제 다시 차는지 보여 줍니다.";
+"Any one thing your networks show, some in a look of its own." = "네트워크가 보여 주는 것 중 하나를 골라 놓습니다. 모양까지 따로 만든 것도 있습니다.";
+"One thing" = "작업 하나";
+"How far along one task is." = "고른 작업이 어디까지 왔는지 보여 줍니다.";
+"Task" = "작업";
+"Answer" = "답하기";
 "Panel" = "패널";
 /* where a panel has nothing to show */
 "Open Ducktape and join a network to see it here." = "Ducktape를 열어 네트워크에 들어가면 여기에 보입니다.";

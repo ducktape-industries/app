@@ -16,7 +16,7 @@ use push_contract::{
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use wake::{Network, Sealing};
+use wake::{Network, Sealing, Talk};
 
 use crate::{Address, Device, Here, Kept, Off, Reached, cards};
 
@@ -180,6 +180,22 @@ impl Rows {
         self.with(move |items| async move {
             wake::speaks(&*items, tongue).await?;
             wake::calls(&*items, &names).await
+        })
+        .await
+    }
+
+    /// What each network here has unread, as `unread` says it: none for one it knows nothing of yet.
+    pub(crate) async fn stand(
+        &self,
+        unread: impl Fn(&str) -> Option<(u64, Vec<Talk>)> + Send + 'static,
+    ) -> Result<(), Phrase> {
+        self.with(move |items| async move {
+            for network in wake::enrolled(&*items).await? {
+                if let Some((through, talks)) = unread(&network.chain) {
+                    wake::stand(&*items, &network, through, talks).await?;
+                }
+            }
+            Ok(())
         })
         .await
     }

@@ -1,28 +1,35 @@
 //! What this device says of its networks where the app is not open, whichever shell shows it. A push's
 //! letter is opened with what the device keeps of each network it enrolled with (`kept`), and says what its
 //! notice does; what it leaves out is read from that network alone (`read`), as what stands there at a glance
-//! is (`panels`). What was said sealed is opened here, with what the app lent (`lent`). A card of a lock
-//! screen is drawn from what the OS keeps with it (`card`).
+//! is (`panels`, whose own looks are in `pieces`), with what is unread here (`talks`) and one thing a reader
+//! keeps to (`followed`). What was said sealed is opened here, with what the app lent (`lent`). A card of a
+//! lock screen is drawn from what the OS keeps with it (`card`).
 //! No gpui and no host, so the phone, its iOS extensions and a browser's worker say one push alike.
 mod card;
+mod followed;
 mod kept;
 mod lent;
 mod panels;
 mod pictures;
+mod pieces;
 mod read;
 mod said;
+mod talks;
 #[cfg(test)]
 mod tests;
 
 pub use card::{Card, Doer, Drawn, DrawnStage, drawn, face};
+pub use followed::{Followed, followed};
 pub use kept::{
     Change, Items, Network, OneByOne, Sealing, Store, calls, enrolled, item_of, keep, received,
     speaks, tongue, unread, without,
 };
 pub use lent::{lend, take_back};
-pub use panels::{Asks, Face, Glance, Joined, Row, Shown, glance};
+pub use panels::{Asks, Face, Glance, Joined, Press, Row, Shown, glance};
+pub use pieces::{Ink, Look, Own, Piece, Style};
 pub use read::{Links, answer, ended, links, reader_key};
 pub use said::{Kind, Woken};
+pub use talks::{Talk, stand};
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -103,6 +110,24 @@ async fn said_alone(items: &dyn Items, heard: &Heard) -> Woken {
         },
         Opened::Unread => Woken::unread(network, None, voice),
     }
+}
+
+/// The end a push says, for an app handed one itself: the notice it names is unread here no more (`talks`). None
+/// of a push that ends nothing.
+pub async fn over(items: &dyn Items, carried: &str) -> Option<Woken> {
+    let heard = heard(items, carried, tongue(items, "").await).await?;
+    let Opened::Told {
+        what: What::Over { added },
+        ..
+    } = &heard.opened
+    else {
+        return None;
+    };
+    if let Err(error) = talks::over(items, &heard.network, *added).await {
+        let error = error.of(Tongue::English);
+        tracing::warn!(target: "ducktape::wake", %error, "a notice that is over is not kept as such");
+    }
+    Some(said_alone(items, &heard).await)
 }
 
 /// What a push says, a notice's words read from its network where its letter has none. A notice counts as
@@ -220,6 +245,11 @@ pub async fn message(
     };
     let client = read::client(&heard.network);
     let said = words(items, &client, &heard).await;
+    let kept = talks::heard(items, &heard.network, &heard.opened, &said).await;
+    if let Err(error) = kept {
+        let error = error.of(Tongue::English);
+        tracing::warn!(target: "ducktape::wake", %error, "what is unread is not kept as a push told it");
+    }
     let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
     let told = heard.says().and_then(|says| says.by).map(Who::from);
     let message = Message {

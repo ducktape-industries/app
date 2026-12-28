@@ -18,7 +18,7 @@ use crate::disk;
 
 use super::alerts::{Alert, Alerts};
 use super::center::{
-    About, CARRIED_KEPT, DEVICE_ROW_ID_BIT, Entry, Filing, Notice, UnreadItem, WEEK,
+    About, CARRIED_KEPT, DEVICE_ROW_ID_BIT, Entry, Filing, Notice, UnreadItem, UnreadTalk, WEEK,
     notifications_dir, rings,
 };
 use super::reads::{Joined, Passed, Reads, Subject};
@@ -392,6 +392,27 @@ impl Rows {
 
     pub(super) fn unread_items(&self) -> Vec<UnreadItem> {
         self.unread.items.values().cloned().collect()
+    }
+
+    /// Each conversation with something unread by its newest notice, and the newest notice of all.
+    pub(super) fn unread_talks(&self) -> (u64, Vec<UnreadTalk>) {
+        let talks = self
+            .unread
+            .parts
+            .iter()
+            .filter_map(|(conversation, parts)| {
+                let newest = parts.values().filter_map(|ids| ids.last()).max()?;
+                let row = self.get(newest.1)?;
+                Some(UnreadTalk {
+                    program: row.program.clone(),
+                    conversation: conversation.clone(),
+                    change: row.change?,
+                    at: row.at,
+                })
+            });
+        let mut talks: Vec<UnreadTalk> = talks.collect();
+        talks.sort_by_key(|talk| talk.change);
+        (self.newest.unwrap_or(0), talks)
     }
 
     pub(super) fn read_all_of(&mut self, program: &str, item: &str) -> Vec<(String, String)> {

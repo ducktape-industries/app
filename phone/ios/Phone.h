@@ -50,6 +50,11 @@ uint8_t ducktape_phone_notice(const char *payload, double at, uint8_t front, uin
 // first of the reader's `languages` it knows. Main thread.
 void ducktape_phone_send(const char *id, const char *typed, const char *languages);
 
+// What one press on a widget does (`PressIntent`), sent to `program` of the network `chain` with no window open: NULL once
+// it was, else the words that say it was not, `title` and `why` as JSON, in the language as above. Freed with
+// `ducktape_phone_text_free`. Any thread but the main one, for it waits for the network.
+char *ducktape_phone_press(const char *chain, const char *program, const char *op, const char *languages);
+
 // This device's push token of `kind` ("voip": PushKit's, as hex), for the device registry; "" when withdrawn.
 void ducktape_phone_push_token(const char *kind, const char *token);
 

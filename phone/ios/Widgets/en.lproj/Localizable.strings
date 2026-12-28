@@ -1,6 +1,18 @@
 /* the widget as the phone's gallery and its settings name it */
 "At a glance" = "At a glance";
-"What is going on for you on your networks." = "What is going on for you on your networks.";
+"Waiting for you" = "Waiting for you";
+"Unread" = "Unread";
+"Agents" = "Agents";
+"What waits for your answer, with a button for the one recommended." = "What waits for your answer, with a button for the one recommended.";
+"Who wrote to you, where, and what they said." = "Who wrote to you, where, and what they said.";
+"What each agent is doing for you." = "What each agent is doing for you.";
+"What's left" = "What's left";
+"How much is left of what runs out, such as AI accounts, and when it is full again." = "How much is left of what runs out, such as AI accounts, and when it is full again.";
+"Any one thing your networks show, some in a look of its own." = "Any one thing your networks show, some in a look of its own.";
+"One thing" = "One thing";
+"How far along one task is." = "How far along one task is.";
+"Task" = "Task";
+"Answer" = "Answer";
 "Panel" = "Panel";
 /* where a panel has nothing to show */
 "Open Ducktape and join a network to see it here." = "Open Ducktape and join a network to see it here.";

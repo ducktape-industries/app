@@ -44,6 +44,10 @@ impl Device for Handset {
         cfg!(target_os = "ios")
     }
 
+    fn shows_unread(&self) -> bool {
+        cfg!(target_os = "ios")
+    }
+
     #[cfg(target_os = "ios")]
     fn cards(&self) -> Option<&dyn push::Cards> {
         Some(crate::os::ios::cards::kept()?)

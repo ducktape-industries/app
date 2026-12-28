@@ -1,7 +1,7 @@
 //! What the device keeps to be woken: a row per network it enrolled with, which its registrar alone
 //! writes, which notices of each network were read here, the language the app speaks and what it calls
 //! each network. What hears a push is another process or worker than the app, so an item is one of theirs
-//! alone: `push-seen` is the handler's, the rest the app's. Several of either may run at once (two tabs,
+//! alone: `push-seen` is the handler's, those of `talks` as it says, the rest the app's. Several of either may run at once (two tabs,
 //! two pushes), so an item is changed only from what it holds in its turn (`Items::change`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};

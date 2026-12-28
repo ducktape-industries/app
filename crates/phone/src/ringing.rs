@@ -1,6 +1,6 @@
 //! A push as this phone's launchers hear it: what it says, a ring it brought followed by its name until
-//! it is over, answered or left, and what a person typed on a notice sent. The launchers keep nothing of
-//! a ring but that name (`Woken::id`).
+//! it is over, answered or left, and what a person typed on a notice or pressed on a widget sent. The
+//! launchers keep nothing of a ring but that name (`Woken::id`).
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -25,6 +25,12 @@ fn waited<T>(work: impl Future<Output = T>) -> std::io::Result<T> {
 /// What a push says, no network asked; `languages` as `wake::opened` takes them.
 pub(crate) fn opened(items: &dyn Items, carried: &str, languages: &str) -> Woken {
     named_here(block_on(wake::opened(items, carried, languages)))
+}
+
+/// The end a push handed to the app says; none where it ends nothing.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn ended(items: &dyn Items, carried: &str) -> Option<Woken> {
+    block_on(wake::over(items, carried)).map(named_here)
 }
 
 /// The end of a notice this phone bannered itself names that banner too.
@@ -104,21 +110,51 @@ pub(crate) fn left(id: &str) -> Option<String> {
     leaves().remove(id).filter(|link| !link.is_empty())
 }
 
-/// What a launcher shows where the words typed on a notice were not sent: that, and why.
+/// What a launcher shows where what a person typed on a notice or pressed on a widget was not sent: that, and why.
 #[cfg(any(target_os = "ios", test))]
+#[derive(serde::Serialize)]
 pub(crate) struct Unsent {
     pub title: String,
     pub why: String,
 }
 
+/// Sends the words `typed` on the notice `id`.
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn sent(items: &dyn Items, id: &str, typed: &str, languages: &str) -> Option<Unsent> {
-    let sent = rt::task::entered(push::answer(items, id, typed));
-    let why = block_on(sent).err()?;
-    let error = why.of(ducktape_host::locale::Tongue::English);
-    tracing::error!(target: "ducktape::phone", id, %error, "an answer typed on a notice was not sent");
-    let tongue = block_on(wake::tongue(items, languages));
     let title = phrase("Your reply was not sent", "답장을 보내지 못했습니다");
+    unsent(items, push::answer(items, id, typed), title, languages)
+}
+
+/// Sends what one press on a widget does: `op` (hex) to `program` of the network `chain`.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn pressed(
+    items: &dyn Items,
+    (chain, program, op): (&str, &str, &str),
+    languages: &str,
+) -> Option<Unsent> {
+    let title = phrase(
+        "What you pressed was not sent",
+        "누르신 답을 보내지 못했습니다",
+    );
+    unsent(
+        items,
+        push::press(items, chain, program, op),
+        title,
+        languages,
+    )
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn unsent(
+    items: &dyn Items,
+    sending: impl Future<Output = Result<(), Phrase>>,
+    title: Phrase,
+    languages: &str,
+) -> Option<Unsent> {
+    let why = block_on(rt::task::entered(sending)).err()?;
+    let error = why.of(ducktape_host::locale::Tongue::English);
+    tracing::error!(target: "ducktape::phone", %error, "what a person sent with the app closed was not sent");
+    let tongue = block_on(wake::tongue(items, languages));
     Some(Unsent {
         title: title.of(tongue).to_string(),
         why: why.of(tongue).to_string(),
@@ -283,11 +319,24 @@ mod tests {
     }
 
     #[test]
+    fn a_press_on_a_widget_whose_network_does_not_answer_is_said_to_be_unsent() {
+        let items = enrolled();
+        for chain in ["net#00000001", "gone#00000002"] {
+            let unsent = pressed(&items, (chain, "org/work", "0701"), "ko-KR,en").unwrap();
+            assert_eq!(unsent.title, "누르신 답을 보내지 못했습니다");
+            assert!(!unsent.why.is_empty());
+        }
+    }
+
+    #[test]
     fn the_end_of_a_notice_bannered_here_names_the_banner() {
         let items = enrolled();
         crate::os::leave_to_our_banner("net#00000001/61", "org/talk/message/7");
         let end = letter(62, push_contract::What::Over { added: 61 });
-        assert_eq!(opened(&items, &end, "en").tag, "org/talk/message/7");
+        assert_eq!(ended(&items, &end).unwrap().tag, "org/talk/message/7");
         assert_eq!(opened(&items, &end, "en").tag, "");
+        for ends_nothing in [carried(&[250, 1]), letter(63, push_contract::What::Notice)] {
+            assert_eq!(ended(&items, &ends_nothing), None);
+        }
     }
 }

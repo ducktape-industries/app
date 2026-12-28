@@ -37,6 +37,11 @@
 //! - `ducktape_phone_send(id, typed, languages)`: words typed on a notice
 //!   that takes an answer, sent with no view of its network open
 //!   ([`crate::ringing::sent`]); `ducktape_phone_sent` hears what came of it.
+//! - `ducktape_phone_press(chain, program, op, languages) -> json`: what one
+//!   press on a widget does, sent with no window open
+//!   ([`crate::ringing::pressed`]); null once it was, else what says it was
+//!   not, let go with `ducktape_phone_text_free(text)`. Any thread but the
+//!   main one: it waits for the network.
 //! - `ducktape_phone_call_audio(active)`: CallKit's audio session up or down.
 //! - `ducktape_phone_battery(percent, charging, saves_power)`: how full the
 //!   battery is, whether it is on a cable and whether the phone saves power,
@@ -279,17 +284,16 @@ pub(crate) fn banner(json: &str) -> bool {
     }
 }
 
-/// A background push, its payload as JSON: the end it says is told before this returns, for iOS may
-/// suspend the app then.
+/// A background push, its payload as JSON: the end it says is kept for the widgets and told before this returns, for
+/// iOS may suspend the app then.
 fn remote_notification(json: String) -> bool {
     let payload: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
     let carried = payload["wake"].as_str().unwrap_or_default();
-    let said = crate::ringing::opened(&*crate::device::items(), carried, "");
-    if said.kind != wake::Kind::Over {
-        tracing::warn!(target: "ducktape::phone", kind = ?said.kind, "a background push that ends nothing");
+    let Some(end) = crate::ringing::ended(&*crate::device::items(), carried) else {
+        tracing::warn!(target: "ducktape::phone", "a background push that ends nothing");
         return false;
-    }
-    over(&said.id, &said.tag);
+    };
+    over(&end.id, &end.tag);
     true
 }
 
@@ -459,10 +463,10 @@ pub unsafe extern "C" fn ducktape_phone_wake(
     text(&said).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
-/// Frees what [`ducktape_phone_wake`] answered.
+/// Frees what [`ducktape_phone_wake`] or [`ducktape_phone_press`] answered.
 ///
 /// # Safety
-/// `text` is null or came from [`ducktape_phone_wake`], and is freed once.
+/// `text` is null or came from one of them, and is freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ducktape_phone_text_free(text: *mut c_char) {
     if !text.is_null() {
@@ -622,6 +626,29 @@ pub unsafe extern "C" fn ducktape_phone_send(
             unsafe { ducktape_phone_sent(id.as_ptr(), handed(&title), handed(&why)) }
         }
     });
+}
+
+/// Sends `op` (hex) to `program` of the network `chain`: null once it was,
+/// else [`crate::ringing::Unsent`]'s JSON; the caller frees it
+/// ([`ducktape_phone_text_free`]).
+///
+/// # Safety
+/// `chain`, `program`, `op` and `languages` are null or NUL-terminated
+/// strings alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_press(
+    chain: *const c_char,
+    program: *const c_char,
+    op: *const c_char,
+    languages: *const c_char,
+) -> *mut c_char {
+    // SAFETY: the caller's contract above.
+    let [chain, program, op, languages] = [chain, program, op, languages]
+        .map(|raw| unsafe { text_from_optional_nul_terminated_pointer(raw) }.unwrap_or_default());
+    let sent = (chain.as_str(), program.as_str(), op.as_str());
+    crate::ringing::pressed(&*crate::device::items(), sent, &languages)
+        .and_then(|unsent| text(&serde_json::to_string(&unsent).ok()?))
+        .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// CallKit's audio session up (non-zero) or down, a call answered or ended.

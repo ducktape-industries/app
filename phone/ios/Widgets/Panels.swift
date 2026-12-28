@@ -2,23 +2,143 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// The home screen's panel: which one it shows is picked in the widget's own settings, from those the networks make.
+extension PanelSize {
+  /// Every room a panel is drawn for.
+  static var families: [WidgetFamily] {
+    var families: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
+    #if os(iOS)
+    families += [.accessoryCircular, .accessoryRectangular, .accessoryInline]
+    #endif
+    return families
+  }
+
+  /// The way a panel its program laid out for this room is laid out.
+  fileprivate var room: String { self == .medium || self == .large ? "wide" : "square" }
+}
+
+/// What everything on every network has for one use, as one panel.
 @available(iOS 17.0, *)
-struct Panels: Widget {
+private func use(_ about: Glance.About, _ name: LocalizedStringKey, _ says: LocalizedStringKey) -> some WidgetConfiguration {
+  StaticConfiguration(kind: about.rawValue, provider: UseProvider(about: about)) { PanelView(entry: $0) }
+    .configurationDisplayName(name)
+    .description(says)
+    .supportedFamilies(PanelSize.families)
+}
+
+@available(iOS 17.0, *)
+struct AsksWidget: Widget {
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: "panel", intent: PanelIntent.self, provider: PanelProvider()) { PanelView(entry: $0) }
-      .configurationDisplayName("At a glance")
-      .description("What is going on for you on your networks.")
-      .supportedFamilies([.systemSmall, .systemMedium])
+    use(.asks, "Waiting for you", "What waits for your answer, with a button for the one recommended.")
   }
 }
 
 @available(iOS 17.0, *)
-struct PanelIntent: WidgetConfigurationIntent {
+struct UnreadWidget: Widget {
+  var body: some WidgetConfiguration {
+    use(.unread, "Unread", "Who wrote to you, where, and what they said.")
+  }
+}
+
+@available(iOS 17.0, *)
+struct WorkWidget: Widget {
+  var body: some WidgetConfiguration {
+    use(.work, "Agents", "What each agent is doing for you.")
+  }
+}
+
+/// A panel of what is left of something: one of them at a time, for each network has things of its own.
+@available(iOS 17.0, *)
+struct LevelsWidget: Widget {
+  var body: some WidgetConfiguration {
+    AppIntentConfiguration(kind: "levels", intent: LevelsIntent.self, provider: PanelProvider<LevelsIntent>()) { PanelView(entry: $0) }
+      .configurationDisplayName("What's left")
+      .description("How much is left of what runs out, such as AI accounts, and when it is full again.")
+      .supportedFamilies(PanelSize.families)
+  }
+}
+
+/// Any one panel: which one is picked in the widget's own settings, from those the networks make.
+@available(iOS 17.0, *)
+struct Panels: Widget {
+  var body: some WidgetConfiguration {
+    AppIntentConfiguration(kind: "panel", intent: PanelIntent.self, provider: PanelProvider<PanelIntent>()) { PanelView(entry: $0) }
+      .configurationDisplayName("At a glance")
+      .description("Any one thing your networks show, some in a look of its own.")
+      .supportedFamilies(PanelSize.families)
+  }
+}
+
+@available(iOS 17.0, *)
+struct PanelEntry: TimelineEntry {
+  let date: Date
+  let panel: Glance.Panel?
+  let joined: Glance.Joined
+  let picked: Bool
+  let many: Bool
+  let size: PanelSize
+
+  init(_ glance: Glance, _ panel: Glance.Panel?, picked: Bool = false, size: PanelSize) {
+    date = Date()
+    self.panel = panel
+    joined = glance.joined
+    self.picked = picked
+    many = glance.networks > 1
+    self.size = size
+  }
+
+  /// A widget is read again with each push, and where none comes, after this long.
+  static let again: TimeInterval = 60 * 60
+}
+
+@available(iOS 17.0, *)
+private struct UseProvider: TimelineProvider {
+  let about: Glance.About
+
+  private func entry(_ glance: Glance, _ context: Context) -> PanelEntry {
+    PanelEntry(glance, glance.uses.first { $0.kind == about }, size: PanelSize(context.family))
+  }
+
+  func placeholder(in context: Context) -> PanelEntry { entry(Glance.kept, context) }
+
+  func getSnapshot(in context: Context, completion: @escaping (PanelEntry) -> Void) {
+    Task { completion(entry(await Glance.now(), context)) }
+  }
+
+  func getTimeline(in context: Context, completion: @escaping (Timeline<PanelEntry>) -> Void) {
+    getSnapshot(in: context) { completion(Timeline(entries: [$0], policy: .after($0.date.addingTimeInterval(PanelEntry.again)))) }
+  }
+}
+
+/// A widget whose panel is picked, from those for the use it is of, or of any.
+@available(iOS 17.0, *)
+protocol PicksPanel: WidgetConfigurationIntent {
+  static var about: Glance.About? { get }
+  var panel: PanelChoice? { get }
+}
+
+@available(iOS 17.0, *)
+struct PanelIntent: PicksPanel {
   static let title: LocalizedStringResource = "Panel"
+  static let about: Glance.About? = nil
 
   @Parameter(title: "Panel")
   var panel: PanelChoice?
+}
+
+@available(iOS 17.0, *)
+struct LevelsIntent: PicksPanel {
+  static let title: LocalizedStringResource = "What's left"
+  static let about: Glance.About? = .levels
+
+  @Parameter(title: "Panel", optionsProvider: LevelsOptions())
+  var panel: PanelChoice?
+}
+
+@available(iOS 17.0, *)
+struct LevelsOptions: DynamicOptionsProvider {
+  func results() async throws -> [PanelChoice] {
+    await Glance.now().panels.filter { $0.kind == .levels }.map(PanelChoice.init)
+  }
 }
 
 @available(iOS 17.0, *)
@@ -61,39 +181,30 @@ struct PanelQuery: EntityQuery {
 }
 
 @available(iOS 17.0, *)
-struct PanelEntry: TimelineEntry {
-  let date: Date
-  let panel: Glance.Panel?
-  let joined: Glance.Joined
-  let picked: Bool
-  let many: Bool
-  let small: Bool
-
-  init(_ glance: Glance, _ picked: String?, room: String) {
-    date = Date()
-    panel = glance.panel(picked, room: room)
-    joined = glance.joined
-    self.picked = picked != nil
-    many = glance.networks > 1
-    small = room == "square"
-  }
-}
-
-@available(iOS 17.0, *)
-struct PanelProvider: AppIntentTimelineProvider {
-  private static let again: TimeInterval = 60 * 60
-
-  private static func room(_ context: Context) -> String { context.family == .systemSmall ? "square" : "wide" }
-
-  func placeholder(in context: Context) -> PanelEntry { PanelEntry(Glance.kept, nil, room: Self.room(context)) }
-
-  func snapshot(for intent: PanelIntent, in context: Context) async -> PanelEntry {
-    let (picked, room) = (intent.panel?.id, Self.room(context))
-    return PanelEntry(await Glance.now(for: picked, room: room), picked, room: room)
+struct PanelProvider<Intent: PicksPanel>: AppIntentTimelineProvider {
+  /// The panel picked, or the first there is that suits the room.
+  private static func shown(_ glance: Glance, _ picked: String?, _ size: PanelSize) -> Glance.Panel? {
+    if let picked { return glance.panels.first { $0.id == picked } }
+    let some = glance.panels.filter { Intent.about == nil || $0.kind == Intent.about }
+    return some.first { $0.room == size.room } ?? some.first
   }
 
-  func timeline(for intent: PanelIntent, in context: Context) async -> Timeline<PanelEntry> {
+  private static func entry(_ glance: Glance, _ picked: String?, _ size: PanelSize) -> PanelEntry {
+    PanelEntry(glance, shown(glance, picked, size), picked: picked != nil, size: size)
+  }
+
+  func placeholder(in context: Context) -> PanelEntry { Self.entry(Glance.kept, nil, PanelSize(context.family)) }
+
+  /// Asks the network of the panel it shows alone, so another that does not answer holds it up no longer.
+  func snapshot(for intent: Intent, in context: Context) async -> PanelEntry {
+    let (picked, size) = (intent.panel?.id, PanelSize(context.family))
+    let shown = picked ?? Self.shown(Glance.kept, nil, size)?.id
+    let chain = shown.map { String($0.prefix { $0 != "/" }) } ?? ""
+    return Self.entry(await Glance.now(asking: chain), picked, size)
+  }
+
+  func timeline(for intent: Intent, in context: Context) async -> Timeline<PanelEntry> {
     let entry = await snapshot(for: intent, in: context)
-    return Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(Self.again)))
+    return Timeline(entries: [entry], policy: .after(entry.date.addingTimeInterval(PanelEntry.again)))
   }
 }

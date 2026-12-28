@@ -110,6 +110,13 @@ impl Card {
 pub fn drawn(card: &str, at: u32, words: &str) -> Option<Drawn> {
     let card: Card = serde_json::from_str(card).ok()?;
     let progress = card.said(words).unwrap_or_else(|| card.first(at));
+    let who = card.who.filter(|who| Some(who.account) == progress.who);
+    let link = ducklink::on_chain(&card.chain, &card.address).unwrap_or_default();
+    Some(told(progress, who, link))
+}
+
+/// How far along a thing is, as a shell draws it.
+pub(crate) fn told(progress: Progress, who: Option<Doer>, link: String) -> Drawn {
     let at = usize::try_from(progress.at).unwrap_or(usize::MAX);
     let count = match progress.over {
         None if progress.running.is_none() && !progress.stages.is_empty() => {
@@ -127,8 +134,8 @@ pub fn drawn(card: &str, at: u32, words: &str) -> Option<Drawn> {
         icon: stage.icon.clone().unwrap_or_default(),
         reached: place <= at,
     });
-    Some(Drawn {
-        who: card.who.filter(|who| Some(who.account) == progress.who),
+    Drawn {
+        who,
         stages: stages.collect(),
         count,
         share: share(progress.at, progress.stages.len()),
@@ -137,10 +144,10 @@ pub fn drawn(card: &str, at: u32, words: &str) -> Option<Drawn> {
         icon: icon.unwrap_or_default(),
         since: progress.running.map(|since| since as f64 / 1000.),
         over: progress.over.as_ref().map_or("", ended),
-        link: ducklink::on_chain(&card.chain, &card.address).unwrap_or_default(),
+        link,
         line: line(progress.line, progress.over),
         title: progress.title,
-    })
+    }
 }
 
 fn hex([red, green, blue]: [u8; 3]) -> String {

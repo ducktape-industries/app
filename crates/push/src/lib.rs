@@ -3,8 +3,9 @@
 //! cards on its own lock screen move by the same enrollment (`cards`). It looks again whenever that can
 //! have changed: the list, the account or the device's address moved, the app came back in front, the
 //! route of the network in hand moved, or a person opened the page that says it. What a person types on
-//! a notice is sent from here too (`answer`), with no window open, and what opens a notice said sealed is
-//! kept here beside what it enrolled (`lend`).
+//! a notice is sent from here too (`answer`), with no window open, and so is a press on a widget (`press`).
+//! What opens a notice said sealed is kept here beside what it enrolled (`lend`), and so is what stands
+//! unread, on a device that shows it with the app closed (`Registrar::stand`).
 mod cards;
 mod enroll;
 mod notices;
@@ -17,15 +18,18 @@ pub use push_contract::{Address, RelayAt};
 pub use wake::{Items, Woken};
 
 use ducktape_host::contract::Lent;
-use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
+use ducktape_host::locale::{Languages, Phrase, Tongue, Words, phrase};
+use ducktape_host::runtime::notify::center;
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
 use ducktape_host::session::{KnownNetwork, Shared, names_beside_notices, networks_of, on_runtime};
 use enroll::{Enrolled, Failed, Rows, Settled, Want};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use noded_client::hex::hex_decode;
 use push_contract::{Query, ROLE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use wake::Talk;
 
 pub type Kept = Arc<dyn Items>;
 
@@ -49,6 +53,10 @@ pub trait Device: Send + Sync {
     /// What the device's own push handler reads too.
     fn items(&self) -> Kept;
     fn reads_unwoken(&self) -> bool;
+    /// Whether something of this device shows what is unread with the app closed.
+    fn shows_unread(&self) -> bool {
+        false
+    }
     fn cards(&self) -> Option<&dyn Cards> {
         None
     }
@@ -69,6 +77,33 @@ pub async fn answer(items: &dyn Items, id: &str, typed: &str) -> Result<(), Phra
     let (program, op) = wake::answer(&network, change, typed).await?;
     let sent = enroll::send(&network, &program, op).await;
     sent.map_err(Failed::said)
+}
+
+/// Sends the `op` (hex) of one press on what this device shows with the app closed, to the program of `chain` that showed
+/// it, as the account it is enrolled with there.
+pub async fn press(items: &dyn Items, chain: &str, program: &str, op: &str) -> Result<(), Phrase> {
+    let networks = wake::enrolled(items).await?;
+    let network = networks.into_iter().find(|kept| kept.chain == chain);
+    let network = network.ok_or(enroll::UNKNOWN)?;
+    let op = hex_decode(op).map_err(|error| {
+        phrase(
+            format!("what this press sends could not be read: {error}"),
+            format!("이 버튼이 보낼 내용을 읽지 못했습니다: {error}"),
+        )
+    })?;
+    let sent = enroll::send(&network, program, op).await;
+    sent.map_err(Failed::said)
+}
+
+/// The conversations of `chain` with something unread, among every notice up to the first of these.
+fn unread_talks(chain: &str) -> Option<(u64, Vec<Talk>)> {
+    let (through, talks) = center().lock().unread_talks(chain)?;
+    let talks = talks.into_iter().map(|talk| Talk {
+        place: format!("{}/{}", talk.program, talk.conversation),
+        change: talk.change,
+        at: talk.at,
+    });
+    Some((through, talks.collect()))
 }
 
 const TURN: &str = "push-items.turn";
@@ -199,7 +234,9 @@ pub struct Registrar {
     answering: Answering,
     reading: Task<()>,
     speaking: Task<()>,
+    standing: Task<()>,
     _moving: Task<()>,
+    _hearing: Option<Task<()>>,
     _observing: Vec<Subscription>,
 }
 
@@ -263,6 +300,16 @@ impl Registrar {
                 }),
                 cx.observe_global::<Languages>(|this: &mut Self, cx| this.speak(cx)),
             ];
+            let hearing = (device.shows_unread()).then(|| {
+                let mut heard = center().lock().heard();
+                cx.spawn(async move |this, cx| {
+                    while heard.changed().await.is_ok() {
+                        if this.update(cx, |this, cx| this.stand(cx)).is_err() {
+                            return;
+                        }
+                    }
+                })
+            });
             Self {
                 shared,
                 rows: Rows::new(device.items()),
@@ -279,7 +326,9 @@ impl Registrar {
                 }),
                 reading: Task::ready(()),
                 speaking: Task::ready(()),
+                standing: Task::ready(()),
                 _moving: moving,
+                _hearing: hearing,
                 _observing: observing,
             }
         });
@@ -302,6 +351,24 @@ impl Registrar {
             if let Err(error) = on_runtime(rows.speak(tongue, names)).await {
                 let error = error.of(Tongue::English);
                 tracing::warn!(target: "ducktape::push", %error, "pushes are not said as the app says them yet");
+            }
+        });
+    }
+
+    /// Keeps what stands unread on each network this device keeps a row of, for what shows it while the app is closed:
+    /// as the app is told of it, and as the rows are read, since a network may be kept after its last notice. One after
+    /// another, as `speak`.
+    fn stand(&mut self, cx: &mut Context<Self>) {
+        if !self.device.shows_unread() {
+            return;
+        }
+        let rows = self.rows.clone();
+        let before = std::mem::replace(&mut self.standing, Task::ready(()));
+        self.standing = cx.spawn(async move |_, _| {
+            before.await;
+            if let Err(error) = on_runtime(rows.stand(unread_talks)).await {
+                let error = error.of(Tongue::English);
+                tracing::warn!(target: "ducktape::push", %error, "what is unread is not kept for this device to show");
             }
         });
     }
@@ -555,6 +622,7 @@ impl Registrar {
     fn read(&mut self, read: Result<Vec<wake::Network>, Phrase>, cx: &mut Context<Self>) {
         let unread = match read {
             Ok(kept) => {
+                self.stand(cx);
                 self.start_due(&kept, cx);
                 None
             }

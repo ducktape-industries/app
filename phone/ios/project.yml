@@ -34,6 +34,8 @@ targets:
       - Woken.swift
       # a push's words where the Wake extension never got to it
       - Words
+      # what a widget's button does, which iOS runs in the app
+      - Widgets/PressIntent.swift
       - Phone.h
       - Assets.xcassets
       - path: PrivacyInfo.xcprivacy

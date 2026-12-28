@@ -1,5 +1,5 @@
 //! What the device asks a network with the reader key it keeps for it: the finished notice by its
-//! number, who said it, when a ring is over, and the panels its programs make.
+//! number, who said it, when a ring is over, the panels its programs make, and how far along one thing is.
 use std::sync::Arc;
 
 use abi::ProgramId;
@@ -11,6 +11,7 @@ use noded_client::wire::Layer;
 use noded_client::{Asked, Client, SignError, Signer};
 use notifications_contract::{Panel, PanelsFor, Query, ROLE, Reply, Told, tables::ENDS};
 use push_contract::SaidBy;
+use store::progress::{Progress, ProgressAsk};
 
 use crate::said::linked;
 use crate::{Face, Network, pictures};
@@ -173,6 +174,28 @@ pub(crate) async fn panels(
         Reply::Panels(panels) => Ok(panels),
         _ => Err(UNREAD.into()),
     }
+}
+
+/// How far along what `address` names is, none where its program has nothing of it.
+pub(crate) async fn progress(
+    client: &Client,
+    network: &Network,
+    asks: &ProgressAsk,
+    address: &str,
+) -> Result<Option<Progress>, Phrase> {
+    let (program, path) = ducklink::parts(address).ok_or(UNREAD)?;
+    let reader = Reader::of(&network.reader);
+    let answer = client
+        .query(
+            Layer::Preconfirmed,
+            &reader,
+            network.network.as_bytes(),
+            &program,
+            asks.asked(path),
+        )
+        .await
+        .map_err(Asked::said)?;
+    asks.read(&answer).ok_or_else(|| UNREAD.into())
 }
 
 pub async fn answer(

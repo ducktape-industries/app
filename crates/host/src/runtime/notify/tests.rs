@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, read_log};
+use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, UnreadTalk, read_log};
 use super::chain_log::{READ_KEPT_FOR, log_path, stored_rows};
 use super::settings::{FRONT_PREF, NOTIFY_PREF, OTHER_NETWORK_PREF, OpensIn, Permission, Settings};
 use super::{checked, in_order};
@@ -1710,6 +1710,46 @@ fn notice_counts_are_kept_as_rows_land_and_are_read_and_answer_only_what_moved()
         [count("chat/room/r2", 1)]
     );
     assert_eq!(center.unread(CHAIN), 2);
+}
+
+#[test]
+fn what_is_unread_stands_by_each_conversations_newest_notice_beside_the_newest_of_all() {
+    let mut center = Center::default();
+    let allow = settings(Some(Permission::Allow));
+    assert_eq!(center.unread_talks(CHAIN), None, "its log is not held");
+    let told = |center: &mut Center, room: &str, seq: u64, change: u64| {
+        let mention = Notification {
+            link: format!(
+                "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/{room}/{seq}"
+            ),
+            ..post("m", &format!("message/{room}-{seq}"))
+        };
+        let about = super::center::About {
+            change: Some(change),
+            ..super::center::About::default()
+        };
+        center.post_about(CHAIN, &allow, "chat", "Chat", mention, about, change as i64);
+    };
+    let talk = |room: &str, change: u64| UnreadTalk {
+        program: "chat".into(),
+        conversation: format!("chat/room/{room}"),
+        change,
+        at: change as i64,
+    };
+    told(&mut center, "r1", 3, 61);
+    told(&mut center, "r2", 2, 62);
+    told(&mut center, "r1", 4, 63);
+    let both = vec![talk("r2", 62), talk("r1", 63)];
+    assert_eq!(center.unread_talks(CHAIN), Some((63, both)));
+    let read = methods::ReadPlace {
+        conversation: "chat/room/r1".into(),
+        read_to: 4,
+        threads: Vec::new(),
+        since: 0,
+    };
+    center.shown(CHAIN, &read);
+    let one = vec![talk("r2", 62)];
+    assert_eq!(center.unread_talks(CHAIN), Some((63, one)));
 }
 
 #[test]

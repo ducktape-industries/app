@@ -95,6 +95,10 @@ impl Device for Handset {
         self.reads_unwoken
     }
 
+    fn shows_unread(&self) -> bool {
+        true
+    }
+
     fn cards(&self) -> Option<&dyn Cards> {
         Some(self.cards.as_ref()?)
     }
@@ -503,22 +507,28 @@ async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_
     }
 }
 
-#[tokio::test]
-async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_gave_it() {
-    let os = ducktape_host::contract::os();
-    let key = os.make_device_key("push-answers").await;
+/// A device enrolled with the played network by a key it keeps as `name`.
+async fn on_the_played(name: &str) -> (Handset, wake::Network, Arc<Mutex<played::Played>>) {
+    let key = ducktape_host::contract::os().make_device_key(name).await;
     let (url, network) = played::started();
     let device = Handset::default();
-    let rows = Rows::new(device.items());
     let chain = played::chain();
     let kept = wake::Network {
         url,
-        keyring: "push-answers".into(),
+        keyring: name.into(),
         network: "home".into(),
         ..row(&chain, 15, &hex_encode(&key.unwrap().public_key()))
     };
     let made = kept.clone();
+    let rows = Rows::new(device.items());
     rows.keep(&chain, |_| made).await.unwrap();
+    (device, kept, network)
+}
+
+#[tokio::test]
+async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_gave_it() {
+    let (device, kept, network) = on_the_played("push-answers").await;
+    let chain = kept.chain.clone();
     let answer = async |chain: &str| {
         let items = device.items();
         answer(&*items, &format!("{chain}/43"), "on my way").await
@@ -537,9 +547,28 @@ async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_g
         chain: FAR.into(),
         ..kept
     };
+    let rows = Rows::new(device.items());
     rows.keep(FAR, |_| elsewhere).await.unwrap();
     network.lock().unwrap().told = Some(played::told(Some(vec![7, 1])));
     assert!(answer(FAR).await.is_err(), "its node serves another");
+    assert!(network.lock().unwrap().said.is_empty());
+}
+
+#[tokio::test]
+async fn a_press_sends_its_op_as_this_account_to_the_program_that_showed_it() {
+    let (device, kept, network) = on_the_played("push-presses").await;
+    let press = async |chain: &str, op: &str| {
+        let items = device.items();
+        press(&*items, chain, "org/talk", op).await
+    };
+    assert_eq!(press(&kept.chain, "0701").await, Ok(()));
+    let said = std::mem::take(&mut network.lock().unwrap().said);
+    assert_eq!(said, [vec![7, 1]]);
+    assert!(press(&kept.chain, "no op").await.is_err());
+    assert!(
+        press(AWAY, "0701").await.is_err(),
+        "a network this device left"
+    );
     assert!(network.lock().unwrap().said.is_empty());
 }
 
@@ -829,6 +858,28 @@ async fn a_push_that_comes_with_the_app_closed_names_its_network_as_the_app_does
         let named = names.get(&network.chain().unwrap()).map(String::as_str);
         assert_eq!(named, name);
     }
+}
+
+#[gpui_kit::test]
+async fn what_is_unread_stands_for_a_network_kept_after_its_last_notice(cx: &mut TestAppContext) {
+    center().lock().hold(AWAY);
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    let stood = async |cx: &mut TestAppContext| {
+        let taken = |task: &mut Task<()>| std::mem::replace(task, Task::ready(()));
+        let look = registrar.update(cx, |this, _| taken(&mut this.reading));
+        look.await;
+        let standing = registrar.update(cx, |this, _| taken(&mut this.standing));
+        standing.await;
+        let stood = device.items.get(&format!("talks-standing:{AWAY}")).await;
+        stood.unwrap().is_some()
+    };
+    assert!(!stood(cx).await, "it stands for a network not kept here");
+    let rows = Rows::new(device.items());
+    rows.keep(AWAY, |_| row(AWAY, 15, "aa")).await.unwrap();
+    registrar.update(cx, |this, cx| {
+        this.settled(AWAY, Ok(Enrolled::On), cx);
+    });
+    assert!(stood(cx).await, "it waits for the next notice");
 }
 
 #[gpui_kit::test]

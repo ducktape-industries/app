@@ -1,6 +1,7 @@
 //! The one Rust library of the iOS extensions, over the items `phone/ios/WakeStore.swift` keeps:
 //! `phone/ios/Wake` asks what a push says with who said it and its pictures, `phone/ios/Widgets` what stands at a
-//! glance, read from its own network (`crates/wake`), and what a card of the lock screen draws.
+//! glance and how far along one thing is, read from its own network (`crates/wake`), and what a card of the lock
+//! screen draws.
 #[cfg(target_os = "ios")]
 use std::ffi::c_char;
 #[cfg(any(target_os = "ios", test))]
@@ -48,13 +49,25 @@ fn message(items: &dyn Items, wake: &str, languages: &str, folder: &str, stands:
 }
 
 #[cfg(any(target_os = "ios", test))]
-fn glance(items: &dyn Items, folder: &str, chain: Option<&str>, rows: u8) -> Option<CString> {
+fn glance(
+    items: &dyn Items,
+    folder: &str,
+    chain: Option<&str>,
+    rows: u8,
+    languages: &str,
+) -> Option<CString> {
     let asks = match chain {
         None => Asks::Nobody,
         Some("") => Asks::Every,
         Some(chain) => Asks::One(chain),
     };
-    said(&waited(wake::glance(items, Path::new(folder), asks, rows))?)
+    let glance = wake::glance(items, Path::new(folder), asks, rows, languages);
+    said(&waited(glance)?)
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn followed(items: &dyn Items, folder: &str, named: &str) -> Option<CString> {
+    said(&waited(wake::followed(items, Path::new(folder), named))??)
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -172,18 +185,34 @@ pub mod ios {
     }
 
     /// # Safety
-    /// `folder` is a NUL-terminated string alive for the call, and so is `chain` where it is not null.
+    /// `folder` and `languages` are NUL-terminated strings alive for the call, and so is `chain` where it is not null.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn ducktape_wake_glance(
         folder: *const c_char,
         chain: *const c_char,
         rows: u8,
+        languages: *const c_char,
     ) -> *mut c_char {
         // SAFETY: the caller's contract above.
-        let folder = unsafe { CStr::from_ptr(folder) }.to_string_lossy();
+        let (folder, languages) = unsafe { (CStr::from_ptr(folder), CStr::from_ptr(languages)) };
+        let (folder, languages) = (folder.to_string_lossy(), languages.to_string_lossy());
         // SAFETY: the caller's contract above.
         let chain = (!chain.is_null()).then(|| unsafe { CStr::from_ptr(chain) }.to_string_lossy());
-        super::glance(&KEPT, &folder, chain.as_deref(), rows).map_or(null_mut(), CString::into_raw)
+        super::glance(&KEPT, &folder, chain.as_deref(), rows, &languages)
+            .map_or(null_mut(), CString::into_raw)
+    }
+
+    /// # Safety
+    /// `folder` and `named` are NUL-terminated strings alive for the call.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ducktape_wake_followed(
+        folder: *const c_char,
+        named: *const c_char,
+    ) -> *mut c_char {
+        // SAFETY: the caller's contract above.
+        let (folder, named) = unsafe { (CStr::from_ptr(folder), CStr::from_ptr(named)) };
+        let (folder, named) = (folder.to_string_lossy(), named.to_string_lossy());
+        super::followed(&KEPT, &folder, &named).map_or(null_mut(), CString::into_raw)
     }
 
     /// # Safety
@@ -238,10 +267,14 @@ mod tests {
     fn a_device_on_no_network_has_nothing_at_a_glance() {
         let kept = wake::OneByOne::<Shelf>::default();
         for chain in [None, Some(""), Some("net#00000001")] {
-            let said = glance(&kept, "", chain, 3).unwrap();
+            let said = glance(&kept, "", chain, 3, "ko").unwrap();
             let said: serde_json::Value = serde_json::from_slice(said.as_bytes()).unwrap();
-            assert_eq!(said, serde_json::json!({ "joined": "no", "panels": [] }));
+            assert_eq!(
+                said,
+                serde_json::json!({ "joined": "no", "panels": [], "uses": [] })
+            );
         }
+        assert_eq!(followed(&kept, "", "net#00000001 33 25 @org/task/7"), None);
     }
 
     #[test]

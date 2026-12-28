@@ -20,7 +20,7 @@ mod settings;
 mod tests;
 
 pub use center::{
-    CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeKind, UnreadItem, center, wall,
+    CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeKind, UnreadItem, UnreadTalk, center, wall,
 };
 #[cfg(feature = "ui")]
 pub(crate) use center::{FOUNDER_KEY, NODE_KEY, ONLY_KEY};

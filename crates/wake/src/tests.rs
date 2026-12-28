@@ -15,20 +15,29 @@ use futures::SinkExt as _;
 use mls_keys::mls_member::Member;
 use noded_client::wire::{self, Ask, Change as Block, Status};
 use notifications_contract::{
-    Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Panel, PanelMark, PanelRoom,
-    PanelRow, Picture, Query, ROLE, Reason, Reply, Said as Drawn, Sealed, Source, Strength,
-    Told as Answered, Words, tables::ENDS,
+    Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Panel, Picture, Query, ROLE, Reason,
+    Reply, Said as Drawn, Sealed, Source, Strength, Told as Answered, Words, tables::ENDS,
 };
 use push_contract::{Holder, SaidBy};
+use store::PageResponse;
+use store::progress::{LinkProgress, Progress, ProgressAsk};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
 
+mod glance;
+
 const PROGRAM: &str = "org/notices";
 const IDENTITY: &str = "org/identity";
 const CHAIN: &str = "net#00000001";
+const WORK: &str = "org/work";
+/// How `WORK` is asked how far along one of its things is.
+const MOVES: ProgressAsk = ProgressAsk {
+    query: 33,
+    reply: 25,
+};
 
 #[derive(Default)]
 struct Shelf(Mutex<HashMap<String, Vec<u8>>>);
@@ -65,6 +74,7 @@ struct Node {
     accounts: Mutex<BTreeMap<u64, identity::Account>>,
     blobs: Mutex<BTreeMap<BlobId, Vec<u8>>>,
     panels: Mutex<Vec<(ProgramId, Open<Panel>)>>,
+    moved: Mutex<Option<Progress>>,
     head: std::sync::atomic::AtomicU64,
     readers: Mutex<Vec<Vec<u8>>>,
     signers_of_blob_passes: Mutex<Vec<Option<Vec<u8>>>>,
@@ -90,6 +100,7 @@ impl Node {
             accounts: Mutex::default(),
             blobs: Mutex::default(),
             panels: Mutex::default(),
+            moved: Mutex::default(),
             head: 0.into(),
             readers: Mutex::default(),
             signers_of_blob_passes: Mutex::default(),
@@ -223,6 +234,17 @@ impl Node {
         match frame.body.target.as_str() {
             PROGRAM => abi::encode(&self.notices(abi::decode(&frame.body.payload).unwrap())),
             IDENTITY => abi::encode(&self.identity(abi::decode(&frame.body.payload).unwrap())),
+            WORK => {
+                let asked: (u8, LinkProgress) = abi::decode(&frame.body.payload).unwrap();
+                assert_eq!(asked.0, MOVES.query);
+                let moved = self.moved.lock().unwrap().clone().map(Open::from);
+                let page = PageResponse {
+                    height: 4,
+                    items: asked.1.paths.into_iter().zip([moved]).collect(),
+                    next: None,
+                };
+                abi::encode(&(MOVES.reply, page))
+            }
             other => panic!("nothing asks {other}"),
         }
     }
@@ -1242,113 +1264,6 @@ async fn a_reader_lent_while_the_one_before_it_is_taken_back_is_still_found() {
     again.unwrap();
     left().await.unwrap();
     assert!(!lent_to(&items.shelf, 18));
-}
-
-#[tokio::test]
-async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_read() {
-    let agent = identity::Control::Program {
-        manager: 18,
-        category: identity::Category::Agent,
-        life: identity::Life::Active { keys: Vec::new() },
-        script: None,
-    };
-    let panel = |text: &str| {
-        let row = |who, mark, link: Option<&str>| {
-            Open::from(PanelRow {
-                who,
-                text: text.into(),
-                mark,
-                link: link.map(str::to_owned),
-                line: Grown::default(),
-                at: Grown::default(),
-                more: Grown::default(),
-                press: Grown::default(),
-            })
-        };
-        let panel = Panel {
-            name: "agents".into(),
-            title: "Agents".into(),
-            room: PanelRoom::Wide,
-            count: Some("2".into()),
-            rows: vec![
-                row(Some(5), PanelMark::Works, Some("@org/work/7")),
-                row(None, PanelMark::Other(99), None),
-            ],
-            link: None,
-            titles: Grown::default(),
-            about: Grown::default(),
-            progress: Grown::default(),
-            drawn: Grown::default(),
-        };
-        vec![(ProgramId::from("org/work"), Open::from(panel))]
-    };
-    let (home, away) = (Node::started().await, Node::started().await);
-    let items = enrolled_at(&home.url).await;
-    let elsewhere = Network {
-        chain: "away#00000002".into(),
-        network: "away".into(),
-        ..row(&away.url)
-    };
-    kept(&items, &elsewhere).await;
-    for node in [&home, &away] {
-        node.knows(5, "ada", agent.clone());
-        *node.panels.lock().unwrap() = panel("first");
-    }
-    let folder = tempfile::tempdir().unwrap();
-    let glance = async |asks| glance(&items, folder.path(), asks, 3).await;
-    let texts = |glance: &Glance| {
-        let said = glance.panels.iter();
-        let said = said.map(|panel| (panel.rows[0].text.clone(), panel.earlier));
-        said.collect::<Vec<_>>()
-    };
-    let stands = |text: &str| (text.to_owned(), false);
-
-    let none = glance(Asks::Nobody).await;
-    assert_eq!(none.joined, Joined::Yes);
-    assert_eq!(none.panels, []);
-
-    let first = glance(Asks::Every).await;
-    assert_eq!(texts(&first), [stands("first"), stands("first")]);
-    let shown = &first.panels[0];
-    assert_eq!(shown.id, "net#00000001/org/work/agents");
-    let said = [&shown.network, &shown.title, &shown.room, &shown.count];
-    assert_eq!(said, ["net", "Agents", "wide", "2"]);
-    let [works, unread] = &shown.rows[..] else {
-        panic!("a row of two was lost");
-    };
-    assert_eq!(
-        (works.mark.as_str(), unread.mark.as_str()),
-        ("works", "rests")
-    );
-    assert_eq!(works.link, "duck://net-00000001/@org/work/7");
-    let who = works.who.as_ref().unwrap();
-    assert_eq!((who.name.as_str(), who.agent), ("ada", true));
-    let face = std::fs::read(folder.path().join(&who.picture)).unwrap();
-    assert_eq!(face, b"ada");
-    assert_eq!(unread.who, None);
-
-    for node in [&home, &away] {
-        *node.panels.lock().unwrap() = panel("second");
-    }
-    let one = glance(Asks::One("away#00000002")).await;
-    assert_eq!(texts(&one), [stands("first"), stands("second")]);
-    assert_eq!(glance(Asks::Nobody).await, one);
-
-    home.goes_down();
-    let every = glance(Asks::Every).await;
-    assert_eq!(texts(&every), [("first".into(), true), stands("second")]);
-    assert!(!glance(Asks::Nobody).await.panels[0].earlier);
-}
-
-#[tokio::test]
-async fn networks_that_could_not_be_read_are_not_said_to_be_none() {
-    let glance = async |items: &dyn Items| {
-        let glance = glance(items, Path::new(""), Asks::Every, 3).await;
-        assert_eq!(glance.panels, []);
-        glance.joined
-    };
-    assert_eq!(glance(&OneByOne::new(Locked)).await, Joined::Unread);
-    assert_eq!(glance(&Kept::default()).await, Joined::No);
 }
 
 #[tokio::test]

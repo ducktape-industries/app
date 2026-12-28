@@ -103,12 +103,31 @@ reader key in them, which reads as the account and signs nothing for it:
   services are installed as the process starts (`os::opened`) and not with the shell. What the answer is sent as is
   the network's to say (`NoticeSaid::answer`), so this app names no program. A reply that was not sent is shown as
   such, with its words.
-- **A panel on the home screen** (`ios/Widgets`, iOS 17): the panels the programs of a network make (`RegisterPanels`
-  of its notifications role), such as what agents do for you and your tasks. The person picks one in the widget's own
-  settings; a pick whose panel is not there shows nothing, never another panel in its place. It is read again when a
-  push comes, when the app goes behind, and every hour; where the network does not answer, what it said last stands
-  with a mark. The registrar keeps the reader key on every network the phone has an account on, pushes or not
-  (`Device::reads_unwoken`), for this.
+- **The widgets** (`ios/Widgets`, iOS 17), on the home screen and the lock screen. What they show is made elsewhere: the
+  panels the programs of a network make (`RegisterPanels` of its notifications role), read as one answer (`wake::glance`),
+  so a program adds one with no build of this app, and this app names none.
+  - Four are of a use: what waits for you, what is unread, who is at work, and what is left of what runs out. What
+    several programs and networks have for one use stands as one list, the network named beside each row where there are
+    several (`wake`'s `panels.rs`). What is left is of a thing of its own on each network, so that one is picked.
+  - "At a glance" shows one panel, whichever program made it. Its person picks it in the widget's own settings; a pick
+    whose panel is not there shows nothing, never another panel in its place.
+  - "One thing" keeps to one task or whatever else a program says the progress of, picked from the rows of any panel, and
+    asks that program how far along it is (`wake::followed`) after the row has left its panel too.
+  - A panel is drawn here in rows, or as its program drew it for that size (`Panel::drawn`): `Drawn.swift` draws each piece
+    `wake`'s `pieces.rs` spells. A list made of several panels is always rows.
+  - What is unread is known on the device alone, since what a person read is sealed for their own devices. The app keeps
+    the newest unread notice of each conversation by its number (`push`'s `Registrar::stand`), and that one is over as a
+    background push says so (`wake::over`), for iOS hands those to the app and never to an extension. The `Wake`
+    extension keeps what came since, and the widget reads the words themselves from the network (`wake`'s `talks.rs`).
+    Words that were said sealed are kept in the keychain alone.
+  - A row may carry an answer one press gives, and the button says it whole. iOS runs the press in the app's process with
+    no window, once the phone is unlocked (`PressIntent.swift`), since a widget holds no key that signs: `push::press` sends
+    the op to the program that made the panel and to no other. One that was not sent is said in a notice.
+  - What a widget says is `.privacySensitive()`, in rows, in a program's drawing and on a button, so the person's own iOS
+    setting hides it on a locked phone.
+  - Every widget is read again when a push comes, when the app goes behind, and every hour; where the network does not
+    answer, what it said last stands with a mark. The registrar keeps the reader key on every network the phone has an
+    account on, pushes or not (`Device::reads_unwoken`), for this.
 - **A card on the lock screen** and in the Dynamic Island (iOS 16.2; `ios/Cards.swift` puts it up,
   `ios/Widgets/ProgressCard.swift` draws it): how far along one thing is, put up by a person's press in a view
   (`host.card`), never by a network. ActivityKit's own list is what is up, and all this app needs of a card again is in
@@ -118,9 +137,8 @@ reader key in them, which reads as the account and signs nothing for it:
   alone, for iOS opens no keychain while it draws one. `push::cards` keeps the network's rows to the OS's list each time
   the registrar looks: a card the person took off is taken off there, and one a push missed is redrawn or ended.
 
-The first two's pictures are files in each extension's own caches (`ios/Pictured.swift`), named by the blobs they are, which
-iOS
-empties when it needs the room.
+The first two's pictures are files in each extension's own caches (`ios/Pictured.swift`), named by the blobs they are,
+which iOS empties when it needs the room.
 
 ## The icons a person can wear
 

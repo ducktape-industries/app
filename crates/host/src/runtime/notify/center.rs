@@ -172,6 +172,16 @@ pub struct UnreadItem {
     pub posted: i64,
 }
 
+/// A conversation with something unread, by its newest notice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadTalk {
+    pub program: String,
+    pub conversation: String,
+    pub change: u64,
+    /// In Unix seconds.
+    pub at: i64,
+}
+
 /// Whether a notice rings: it is a call, and has a tag to be taken down by. When it goes stale is
 /// its `until`'s to say, and nothing else is.
 pub(super) fn rings(post: &Notification) -> bool {
@@ -738,6 +748,12 @@ impl Center {
 
     pub fn unread_items(&self, chain: &str) -> Vec<UnreadItem> {
         (self.chains.get(chain)).map_or_else(Vec::new, |log| log.rows.unread_items())
+    }
+
+    /// Each conversation of `chain` with something unread, among every notice up to the first of these; none while its
+    /// log is not held.
+    pub fn unread_talks(&self, chain: &str) -> Option<(u64, Vec<UnreadTalk>)> {
+        Some(self.chains.get(chain)?.rows.unread_talks())
     }
 
     /// The person closed `program`'s `item` on `chain`: every notice about it is read, wherever it

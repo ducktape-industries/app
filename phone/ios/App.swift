@@ -23,6 +23,7 @@ enum App {
     Pinch.shared.follow()
     Ring.shared.follow()
     Battery.shared.follow()
+    if #available(iOS 17.0, *) { PressIntent.sends = Ring.press }
     ducktape_phone_main(documents, caches)
   }
 }
@@ -211,7 +212,7 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
 ///
 /// An end comes by a background push to the regular remote-notification token (kind `apns`), which gpui_platform_ios's app
 /// delegate hands Rust, and Rust hands on (`ducktape_phone_over`): the ring it names stops, or the notice it names
-/// leaves the list. An app the person force-quit gets no background push.
+/// leaves the list and the widgets. An app the person force-quit gets no background push.
 ///
 /// A notice comes to the same token as an alert, worded by the `Wake` extension on its way, a message with its sender's
 /// face and picture. A tap on it opens its `link`, and one that takes an answer takes it typed there (`reply`). Every
@@ -413,6 +414,29 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     }
   }
 
+  /// Sends what a widget's button does, and has the widgets read again. Where it was not sent a notice says so, for there
+  /// is no window to say it in.
+  @available(iOS 17.0, *)
+  static func press(_ press: PressIntent) async {
+    let (says, chain, program, op) = (press.says, press.chain, press.program, press.op)
+    let unsent: Data? = await withCheckedContinuation { heard in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let said = ducktape_phone_press(chain, program, op, Woken.languages)
+        defer { ducktape_phone_text_free(said) }
+        heard.resume(returning: said.map { Data(String(cString: $0).utf8) })
+      }
+    }
+    if let unsent, let said = try? JSONDecoder().decode([String: String].self, from: unsent) {
+      let content = UNMutableNotificationContent()
+      content.title = said["title"] ?? ""
+      content.body = "\(says)\n\(said["why"] ?? "")"
+      content.sound = quack
+      let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+      do { try await UNUserNotificationCenter.current().add(request) } catch { NSLog("ducktape widgets: a press not sent was not said: \(error)") }
+    }
+    HomeScreen.reads()
+  }
+
   private static let quack = UNNotificationSound(named: UNNotificationSoundName(rawValue: "quack.wav"))
 
   /// This phone's own banner of a program's notice (Rust's, the app in front): `payload` as its `userInfo`, so a tap on
@@ -518,6 +542,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   /// it, which `tag` names where that is what was shown. Main thread.
   func over(_ id: String, _ tag: String) {
     if ended(Ring.call(id), .remoteEnded) { return NSLog("ducktape ring: \(id) over") }
+    HomeScreen.reads()
     // a push is answered as this returns and iOS may suspend the app then: held awake until the list is read
     var awake = UIBackgroundTaskIdentifier.invalid
     awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape over") {
