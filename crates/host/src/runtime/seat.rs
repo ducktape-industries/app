@@ -794,6 +794,9 @@ pub(super) fn mounted(
     });
     drop(locked);
     drop(registry);
+    if failed_before_it_was_opened {
+        network.roster.asks_at_the_next_block();
+    }
     let here = lock(&seat).slot.startable(code, &components);
     match load {
         Some(load) if here => load.land(|load, timing| {
@@ -827,6 +830,7 @@ fn give(
 /// again now, under a new generation, past any hold-off a block's retries
 /// left. A failure goes back to loading, and a stopped view gives up its
 /// seat, so what lands is a fresh instance rather than a swap against it.
+/// The next block asks for whatever else did not come.
 pub fn retry(network: &Arc<Network>, program: &'static str, instance: u64) {
     let program = current_id(network, program);
     let registry = lock(&network.seats);
@@ -851,6 +855,7 @@ pub fn retry(network: &Arc<Network>, program: &'static str, instance: u64) {
         network.deployments_checked();
         return;
     }
+    network.roster.asks_at_the_next_block();
     queue(Load {
         program,
         seat,

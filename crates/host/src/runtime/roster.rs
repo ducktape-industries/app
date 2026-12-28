@@ -1253,7 +1253,8 @@ impl Roster {
         awaits_it && self.lock().is_empty()
     }
 
-    /// A view's code could not be asked for: the next block reads the list again, and so asks for it again.
+    /// The next block reads the list again, and so asks again for each view and notifier that did not come:
+    /// a node could not be asked for one, or a person asks for one again.
     pub(super) fn asks_at_the_next_block(&self) {
         self.bound().due = Due::Unknown;
     }

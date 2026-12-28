@@ -1143,7 +1143,10 @@ The state names the event that leaves it, and no clock is one:
 - **The person presses.** Try again, beside the one place that says why: it
   reaches for the node, whose link says so until it answers
   (`Session::poll_now`), and reads again. In a pane it stands only where no
-  other event brings its view (`Failure::asks_again_by_itself`).
+  other event brings its view (`Failure::asks_again_by_itself`). One press is
+  for all that did not come: the next block reads the list again, which asks
+  again for each view nobody has opened, whose name and icon the sidebar draws,
+  and for each notifier (`Roster::asks_at_the_next_block`).
 
 Only an answer about the thing itself is kept, which no later read finds
 otherwise: that a module reads no such op, that a program ships no such section.
@@ -1153,8 +1156,9 @@ code yet, nor that what came of it was lost here. Each is told to whoever asked
 for that read, and the next read asks the node (`Components::prefetch`,
 `crates/host/src/backend/views/components.rs`). A view is read before anyone
 opens it, and where that failed, the pane that opens it asks the node again
-(`mounted` in `crates/host/src/runtime/seat.rs`). Code asked for together fails
-apart: only an answer the connection cut off fails what was still to come in it.
+(`mounted` in `crates/host/src/runtime/seat.rs`), and the next block asks for
+the rest, as after Try again. Code asked for together fails apart: only an
+answer the connection cut off fails what was still to come in it.
 
 A node heard again after a minute or more of silence, whatever ended the
 connection, has the views start over (`Session::answers`,

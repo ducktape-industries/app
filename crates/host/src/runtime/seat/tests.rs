@@ -1990,6 +1990,57 @@ fn a_pane_asks_the_node_for_a_view_that_failed_before_anyone_opened_it() {
     assert!(shown.starts_with("compiled Came"), "{shown}");
 }
 
+/// The code of neither program came as the app started. Whoever asks for one of them again, by opening it or by Try
+/// again, has the next block ask for the other, whose name and icon the sidebar lacks and nobody would press for.
+#[test]
+fn a_view_asked_for_again_brings_what_else_did_not_come() {
+    const ASKED: &str = "seat-tests-asked-again";
+    const BESIDE: &str = "seat-tests-beside-it";
+    const PANE: u64 = 7608;
+    let (asked, beside) = (packed(ASKED, "Asked", &[]), packed(BESIDE, "Beside", &[]));
+    let node = FakeNode::new(
+        vec![asked.entry, beside.entry],
+        Vec::new(),
+        vec![asked.code, beside.code],
+    )
+    .by_section();
+    let network = node.network.clone();
+    let reads_the_list = || {
+        let asked_of = lock(&network.connection).clone();
+        handle().block_on(read_roster(asked_of, &network.roster, &network.seats));
+    };
+    let seat = |program, instance| lock(&network.seats)[&(program, instance)].clone();
+    let came = |seat: &Mounted| matches!(seat.slot, Slot::Faced | Slot::Compiled(_));
+    let did_not_come = |program, instance| {
+        let seat = seat(program, instance);
+        wait_for_seat(&seat, came);
+        lock(&seat).load_failed(
+            program,
+            None,
+            Unloaded {
+                hash: None,
+                failure: Failure::NotHeld,
+            },
+        );
+    };
+    reads_the_list();
+    did_not_come(ASKED, 0);
+    did_not_come(BESIDE, 0);
+    assert!(!network.roster.due(1), "nothing asks for them by itself");
+    mounted(&network, ASKED, PANE);
+    assert!(network.roster.due(1), "opening one asks for it alone");
+    reads_the_list();
+    wait_for_seat(&seat(BESIDE, 0), came);
+
+    did_not_come(ASKED, PANE);
+    did_not_come(BESIDE, 0);
+    assert!(!network.roster.due(1), "nothing asks for them by itself");
+    retry(&network, ASKED, PANE);
+    assert!(network.roster.due(1), "Try again asks for one alone");
+    reads_the_list();
+    wait_for_seat(&seat(BESIDE, 0), came);
+}
+
 #[test]
 fn a_pane_left_before_its_code_came_leaves_its_seat_listed() {
     let seat = Mounted::seat();
