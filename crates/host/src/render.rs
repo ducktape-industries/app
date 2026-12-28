@@ -38,7 +38,7 @@ pub fn key_os() -> gpui_kit::OperatingSystem {
 mod accessibility;
 mod anchored;
 mod app_mark;
-pub use app_mark::{breathing, mark_in_the_middle, mark_place};
+pub use app_mark::{breathing, mark_in_the_middle, mark_place, tape_colour};
 pub mod av;
 mod boundary;
 pub mod call;

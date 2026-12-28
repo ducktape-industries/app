@@ -4,9 +4,9 @@ use super::super::super::ink::*;
 use super::walk::Made;
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::render::tape_colour;
 use gpui_kit::*;
 
-const TAPE: u32 = 0xf5b81c;
 const STRIP: (f32, f32) = (34., 13.);
 const HANGS: [(f32, f32); 5] = [(0., -10.), (6., 0.), (30., 9.), (10., -5.), (22., 7.)];
 
@@ -38,14 +38,16 @@ pub(super) fn taped(made: &[Made], ink: &Ink, t: Tongue) -> Option<AnyElement> {
                     .child(words(id, Words::as_is((*title).to_owned()))),
             ),
         };
+        let card = div()
+            .bg(ink.card)
+            .border_1()
+            .border_color(ink.line)
+            .child(told);
         div()
             .relative()
             .mt(px(drop))
             .max_w_full()
-            .bg(ink.card)
-            .border_1()
-            .border_color(ink.line)
-            .child(told)
+            .child(card)
             .child(tape(lean))
     });
     let cards = div()
@@ -85,7 +87,7 @@ fn tape(lean: f32) -> impl IntoElement {
             }
             strip.close();
             if let Ok(strip) = strip.build() {
-                window.paint_path(strip, rgb(TAPE));
+                window.paint_path(strip, tape_colour());
             }
         },
     )

@@ -151,6 +151,11 @@ impl Shape {
     }
 }
 
+pub fn tape_colour() -> Hsla {
+    let strip = SHAPES.last();
+    strip.expect("assets/icon.svg has a strip of tape").ink
+}
+
 pub(super) fn paint_mark(tile: Bounds<Pixels>, drawn_out: f32, window: &mut Window) {
     let unit = tile.size.width / TILE;
     let at = |to: Point| tile.origin + point(unit * (to.x - TILE_FROM), unit * (to.y - TILE_FROM));
@@ -246,6 +251,7 @@ mod tests {
         for (shape, ink) in [(tile, 0x111111), (duck, 0xffffff), (strip, 0x2a5fff)] {
             assert_eq!(shape.ink, Hsla::from(rgb(ink)));
         }
+        assert_eq!(tape_colour(), strip.ink);
         let within = tile.outline.bounds();
         for (stands, wanted) in [
             (within.left(), TILE_FROM),
