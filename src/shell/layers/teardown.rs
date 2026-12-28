@@ -344,6 +344,10 @@ fn told_by(why: &Why, t: Tongue) -> Option<Words> {
             "This computer's halo for this network isn't running. Open the network from Search with its halo on, so this computer can leave it.",
             "이 네트워크에서 쓰는 이 컴퓨터의 halo가 돌고 있지 않습니다. 검색에서 이 네트워크를 열고 halo를 켜 두어야 이 컴퓨터가 네트워크에서 빠질 수 있습니다.",
         ),
+        Why::HaloAway => t.says(
+            "This computer's halo can't connect to this network right now.",
+            "지금은 이 컴퓨터의 halo가 이 네트워크에 연결할 수 없습니다.",
+        ),
         Why::NotAllowed => t.says(
             "This computer doesn't let the app delete it. Check the folder's permissions.",
             "이 컴퓨터가 앱이 지우는 것을 막았습니다. 폴더의 권한을 확인해 주세요.",
@@ -1333,7 +1337,7 @@ mod tests {
         let mut only_a_halo = counted(Counted::In, AccountKeys::Unneeded, &halo);
         only_a_halo.node = None;
         let mut unread = only_a_halo.clone();
-        unread.chain = OnChain::Unreadable(Why::Logged);
+        unread.chain = OnChain::Unreadable(Why::HaloAway);
         let mut shown = |walk| {
             (app.net.teardown).update(&mut native, |teardown, cx| {
                 teardown.seed(home_net(), walk, cx)
@@ -1346,6 +1350,8 @@ mod tests {
         let unread = shown(Walk::new(unread));
         let ticks = "Delete it anyway; the network may go on listing this computer";
         assert!(named(&unread, ticks), "{unread:?}");
+        let away = "This computer's halo can't connect to this network right now. If this computer is still in it, the network goes on listing it.";
+        assert!(named(&unread, away), "{unread:?}");
         let node = "Whether the network still counts on this computer's node could not be read.";
         assert!(!named(&unread, node), "{unread:?}");
     }

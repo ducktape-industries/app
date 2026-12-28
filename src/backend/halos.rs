@@ -15,12 +15,14 @@ use ducktape_host::contract::{
     HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos, Vouch,
 };
 use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::teardown::Why;
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use halo_node::Reach;
 use halo_node::process::{self, Bootstrap, Ended, RunBy};
 use node_home::{Holder, Place, Settings, Workspace};
 use node_seal::reach::Proof;
+use tokio::sync::watch;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
@@ -43,14 +45,41 @@ struct Running {
     stop: Option<oneshot::Sender<()>>,
     ended: Option<HaloEnd>,
     serving: Option<HaloServing>,
-    reaches: Option<bool>,
+    reaches: watch::Sender<Option<bool>>,
 }
 
 impl Running {
     fn stands(&self) -> impl Iterator<Item = HaloTold> {
         let serving = self.serving.clone().map(HaloTold::Serving);
-        let reaches = self.reaches.map(HaloTold::Reaches);
-        serving.into_iter().chain(reaches)
+        let reaches = *self.reaches.borrow();
+        serving.into_iter().chain(reaches.map(HaloTold::Reaches))
+    }
+}
+
+/// The HTTP door of a halo that runs here. The halo answers there by asking its network, so while it has no link to it,
+/// it holds what it was asked until it has one.
+pub(crate) struct Door {
+    pub(crate) http: String,
+    reaches: watch::Receiver<Option<bool>>,
+}
+
+impl Door {
+    /// What `asked` of the door comes to, or why nobody answers it: the halo says that it is away from its network, or
+    /// its run ends.
+    pub(crate) async fn answered<T>(&self, asked: impl Future<Output = T>) -> Result<T, Why> {
+        let mut reaches = self.reaches.clone();
+        let says_it_is_away = async {
+            let away = reaches.wait_for(|reaches| *reaches == Some(false)).await;
+            away.is_ok()
+        };
+        tokio::select! {
+            biased;
+            answered = asked => Ok(answered),
+            away = says_it_is_away => Err(match away {
+                true => Why::HaloAway,
+                false => Why::HaloOff,
+            }),
+        }
     }
 }
 
@@ -176,6 +205,26 @@ impl Runs {
         running.serving.clone()
     }
 
+    /// The door of the halo that serves in `folder`.
+    pub(crate) fn door_of(&self, folder: &Path) -> Option<Door> {
+        let folders = self.folders();
+        let running = folders.get(folder)?.run.as_ref()?;
+        Some(Door {
+            http: running.serving.clone()?.http,
+            reaches: running.reaches.subscribe(),
+        })
+    }
+
+    /// A run in `folder` that serves at `http` and says whether it reaches its network.
+    #[cfg(test)]
+    pub(crate) fn stand_for_test(&self, folder: &Path, http: String, reaches: bool) {
+        let (told, _) = futures::channel::mpsc::unbounded();
+        self.hear(folder, told, oneshot::channel().0);
+        let key = "0c6f".to_owned();
+        self.tell(folder, HaloTold::Serving(HaloServing { key, http }));
+        self.tell(folder, HaloTold::Reaches(reaches));
+    }
+
     fn hear(
         &self,
         folder: &Path,
@@ -233,7 +282,9 @@ impl Runs {
         if let Some(running) = &mut heard.run {
             match &told {
                 HaloTold::Serving(serving) => running.serving = Some(serving.clone()),
-                HaloTold::Reaches(reaches) => running.reaches = Some(*reaches),
+                HaloTold::Reaches(reaches) => {
+                    running.reaches.send_replace(Some(*reaches));
+                }
                 HaloTold::Ended(_) => {}
             }
         }
@@ -695,6 +746,33 @@ mod tests {
         assert_eq!(RUNS.served_at(&folder), Some(at_its_door()));
         RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
         assert_eq!(RUNS.served_at(&folder), None);
+    }
+
+    #[tokio::test]
+    async fn what_a_halos_door_holds_ends_once_the_halo_is_away_or_its_run_is_over() {
+        let folder = std::env::temp_dir().join("halo-door");
+        let held = || std::future::pending::<()>();
+        assert!(RUNS.door_of(&folder).is_none());
+        let (told, _hearing) = unbounded();
+        assert_eq!(RUNS.hear(&folder, told, unstopped()), Heard::Fresh);
+        assert!(RUNS.door_of(&folder).is_none(), "it does not serve yet");
+        RUNS.tell(&folder, serving());
+        let door = RUNS.door_of(&folder).unwrap();
+        assert_eq!(door.http, at_its_door().http);
+        {
+            let mut waits = std::pin::pin!(door.answered(held()));
+            assert!(futures::poll!(&mut waits).is_pending(), "it has not said");
+            RUNS.tell(&folder, HaloTold::Reaches(true));
+            assert!(futures::poll!(&mut waits).is_pending(), "it may answer");
+            RUNS.tell(&folder, HaloTold::Reaches(false));
+            assert_eq!(waits.await, Err(Why::HaloAway));
+        }
+        assert_eq!(door.answered(async { 7 }).await, Ok(7));
+        RUNS.tell(&folder, HaloTold::Reaches(true));
+        let mut waits = std::pin::pin!(door.answered(held()));
+        assert!(futures::poll!(&mut waits).is_pending(), "it is back");
+        RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
+        assert_eq!(waits.await, Err(Why::HaloOff));
     }
 
     #[test]

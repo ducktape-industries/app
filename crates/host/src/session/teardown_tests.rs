@@ -7,9 +7,10 @@ use crate::contract::testing::{
     computer_beside_a_silent_network, computer_for_test, computer_still_deleting_its_node,
     computer_that_keeps_its_node,
 };
+use crate::session::{HaloState, SessionState, Shared};
 use crate::teardown::{
     AccountKeys, Chain, Counted, Ended, Ending, Link, Next, OnChain, Plan, Standing, Step, Told,
-    Untold, Walk, Workspace,
+    Untold, Walk, What, Workspace,
 };
 
 const NODE: &str = "/home/p/.ducktape/nodes/1a2b3c4d";
@@ -125,6 +126,39 @@ fn the_sheet_names_the_plans_ending_and_before_it_what_this_computer_told() {
     assert_eq!(state.ending(), Ending::Keys);
     state.walk = planned(standing(Counted::In)).walk;
     assert_eq!(state.ending(), Ending::Member, "the plan tells it apart");
+}
+
+#[gpui_kit::test]
+fn a_halo_that_first_runs_here_is_told_among_what_goes(cx: &mut TestAppContext) {
+    computer_for_test(None, Vec::new());
+    let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+    shared.session.update(cx, |session, cx| {
+        let in_hand = SessionState {
+            network: ending().name,
+            founded: ending().founded,
+            ..session.get().clone()
+        };
+        session.seed(in_hand, cx);
+    });
+    cx.run_until_parked();
+    let told = |cx: &mut TestAppContext| {
+        let teardown = &shared.net.teardown;
+        teardown.read_with(cx, |teardown, _| {
+            teardown.get().offered_for(&ending(), false)
+        })
+    };
+    assert_eq!(told(cx), Some(Ending::Keys));
+    computer_for_test(None, vec![What::Halo(PathBuf::from("/home/p/halo"))]);
+    shared.net.halo.update(cx, |halo, cx| {
+        let runs = HaloState {
+            key: Some("0c6f".to_owned()),
+            ..HaloState::default()
+        };
+        halo.seed(runs, cx);
+    });
+    assert_eq!(told(cx), Some(Ending::Keys), "it stands while it is read");
+    cx.run_until_parked();
+    assert_eq!(told(cx), Some(Ending::Member));
 }
 
 fn teardown(cx: &mut TestAppContext) -> Entity<Teardown> {

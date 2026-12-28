@@ -57,6 +57,8 @@ pub enum Why {
     LastNow,
     /// The halo the app runs here for the network does not run, so the network could not be asked by its key.
     HaloOff,
+    /// That halo runs and has no link to the network, so nobody answers what it is asked.
+    HaloAway,
     /// This computer does not let the app delete it.
     NotAllowed,
     /// The op was sent, and nothing tells whether it ran: trying again reads what the network holds.

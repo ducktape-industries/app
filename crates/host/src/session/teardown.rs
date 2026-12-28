@@ -11,11 +11,11 @@ use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use noded_client::Signer;
 
-use super::{Account, Session, on_runtime, spawn_on_runtime};
+use super::{Account, Halo, Session, on_runtime, spawn_on_runtime};
 use crate::backend::NetworkPlace;
 use crate::backend::founding::held_founder_key;
 use crate::backend::programs::Seat;
-use crate::teardown::{self, Ending, Next, State, Step, Walk, Why};
+use crate::teardown::{self, Computer, Ending, Next, State, Step, Walk, Why};
 
 /// Where the walk stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -157,7 +157,10 @@ pub struct Teardown {
     account: Entity<Account>,
     call: Option<Task<()>>,
     offering: Option<Task<()>>,
+    /// The key of the halo that runs here, as `here` was last told.
+    halo_key: Option<String>,
     _session: Subscription,
+    _halo: Option<Subscription>,
 }
 
 impl EventEmitter<TeardownEvent> for Teardown {}
@@ -178,8 +181,26 @@ impl Teardown {
             account,
             call: None,
             offering: None,
+            halo_key: None,
             _session: in_hand,
+            _halo: None,
         }
+    }
+
+    /// Reads what ending the network does here again whenever the halo here has another key: its folder is on this
+    /// computer from its first run on.
+    pub fn follow(&mut self, halo: &Entity<Halo>, cx: &mut Context<Self>) {
+        self.halo_key = halo.read(cx).get().key.clone();
+        self._halo = Some(cx.observe(halo, |this, halo, cx| {
+            let key = halo.read(cx).get().key.clone();
+            if this.halo_key == key {
+                return;
+            }
+            this.halo_key = key;
+            if let Some(computer) = crate::contract::os().computer() {
+                this.read_here(computer, cx);
+            }
+        }));
     }
 
     pub fn get(&self) -> &TeardownState {
@@ -212,15 +233,20 @@ impl Teardown {
             return;
         }
         self.offering = None;
-        let Some(chain) = in_hand else {
-            self.edit(|state| state.here = None, cx);
+        let here = in_hand.map(|chain| Here {
+            chain,
+            answered: None,
+        });
+        self.edit(|state| state.here = here, cx);
+        self.read_here(computer, cx);
+    }
+
+    /// Reads what ending the network in hand does here, over what was told before.
+    fn read_here(&mut self, computer: &'static dyn Computer, cx: &mut Context<Self>) {
+        let Some(here) = &self.state.here else {
             return;
         };
-        let asked = Here {
-            chain: chain.clone(),
-            answered: None,
-        };
-        self.edit(|state| state.here = Some(asked), cx);
+        let chain = here.chain.clone();
         let job = async move { teardown::ending_as_this_computer_tells(computer, &chain).await };
         self.offering = Some(spawn_on_runtime(cx, job, |this, answered, cx| {
             this.offering = None;

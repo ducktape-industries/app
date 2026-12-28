@@ -240,6 +240,7 @@ impl Net {
             let (known, endings) = (common.known.clone(), common.endings.clone());
             cx.new(|cx| Halo::new(session, account, known, endings, cx))
         };
+        teardown.update(cx, |teardown, cx| teardown.follow(&halo, cx));
         let wake = common.wakes.update(cx, |wakes, _| wakes.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
         let notifications = cx.new(|_| Notifications::new(common.center.clone(), network.clone()));

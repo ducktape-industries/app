@@ -353,7 +353,11 @@ programs and then moves the pin here.
   (`node_home::removal`), as `ducktape leave` and `ducktape remove` do with
   no app. `src/backend/teardown.rs` calls both through core's own library, so
   a node is asked by its own key and at its own address whatever network the
-  app is connected to. `crates/host/src/teardown.rs` is what the screen adds:
+  app is connected to. Where only the app's halo is here, it is asked at the
+  halo's own door (`halos::Door`). A halo with no link to its network holds
+  what it is asked there, so the halo's own word that it is away, or the end
+  of its run, ends the asking, and the plan is shown without the network's
+  answer. `crates/host/src/teardown.rs` is what the screen adds:
   the plan a person confirms, and the order of the few steps, which only
   `Walk::next` says. The links of a network of one close before its node
   goes, since that node alone can carry the news; a node beside others goes

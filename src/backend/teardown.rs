@@ -13,7 +13,7 @@ use node_client::Client;
 use node_home::removal::{self, Refused};
 use program_client::computer::Speaker;
 
-use super::halos::RUNS;
+use super::halos::{Door, RUNS};
 use super::local_node::{held, is_written_in, workspace_of};
 
 const CLIENT: &str = "ducktape";
@@ -23,42 +23,45 @@ pub(crate) struct ThisComputer;
 pub(crate) static THIS_COMPUTER: ThisComputer = ThisComputer;
 
 /// This computer as one network knows it: the node of it that is asked, by the key of what runs here, and every other key
-/// this computer acts with there.
+/// this computer acts with there. Where only a halo runs here, it is asked at the halo's door.
 struct Known {
     client: Client,
+    door: Option<Door>,
     folder: PathBuf,
     key: PrivateKey,
     others: Vec<PrivateKey>,
 }
 
 impl Known {
-    /// By the node kept here for the network, else by the halo the app runs for it. `None` where neither has a key, so
-    /// nothing here can be of the network.
-    fn here(network: &Chain, node: Option<PathBuf>) -> Result<Option<Known>, Why> {
-        let own = super::halos::folder_of(&network.name, network.founded)?;
+    /// By the node kept here for the network, else by the halo the app runs for it, in the workspace `own`. `None` where
+    /// neither has a key, or only a halo has and its network took it off the list: nothing here is of the network then.
+    fn here(own: PathBuf, node: Option<PathBuf>) -> Result<Option<Known>, Why> {
         let halo = node_home::Workspace::at(&own);
+        let is_taken_off = halo.unlisted().is_some();
         let halo = match halo.identity() {
             Ok(key) => Some(key),
             Err(node_home::Error::NoKey(_)) => None,
             Err(error) => return Err(error.to_string().into()),
         };
         let unread = |error: node_home::Error| Why::from(error.to_string());
-        let (at, folder, key, others) = match (node, halo) {
+        let (at, folder, key, others, door) = match (node, halo) {
             (Some(folder), halo) => {
                 let node = node_home::Workspace::at(&folder);
                 let at = format!("http://{}", node.http().map_err(unread)?);
                 let beside = node.halo_beside().map_err(unread)?;
                 let key = node.identity().map_err(unread)?;
-                (at, folder, key, beside.into_iter().chain(halo).collect())
+                let others = beside.into_iter().chain(halo).collect();
+                (at, folder, key, others, None)
             }
-            (None, Some(key)) => {
-                let serving = RUNS.served_at(&own).ok_or(Why::HaloOff)?;
-                (serving.http, own, key, Vec::new())
+            (None, Some(key)) if !is_taken_off => {
+                let door = RUNS.door_of(&own).ok_or(Why::HaloOff)?;
+                (door.http.clone(), own, key, Vec::new(), Some(door))
             }
-            (None, None) => return Ok(None),
+            (None, _) => return Ok(None),
         };
         Ok(Some(Known {
             client: Client::new(at).asking_as(key.clone()),
+            door,
             folder,
             key,
             others,
@@ -66,7 +69,11 @@ impl Known {
     }
 
     async fn counted(&self) -> Result<Counted, Why> {
-        let counted = removal::counted(&self.client, &self.key, &self.others).await;
+        let asked = removal::counted(&self.client, &self.key, &self.others);
+        let counted = match &self.door {
+            Some(door) => door.answered(asked).await?,
+            None => asked.await,
+        };
         Ok(match counted.map_err(|error| error.to_string())? {
             removal::Counted::Out => Counted::Out,
             removal::Counted::Last => Counted::Last,
@@ -94,7 +101,8 @@ impl Known {
 }
 
 async fn known(network: Chain, node: Option<PathBuf>) -> Result<Option<Known>, Why> {
-    let known = rt::task::blocking(move || Known::here(&network, node)).await;
+    let own = super::halos::folder_of(&network.name, network.founded)?;
+    let known = rt::task::blocking(move || Known::here(own, node)).await;
     known.map_err(|_| Why::from("reading this computer's keys did not finish"))?
 }
 
@@ -325,6 +333,32 @@ fn deleted(folder: &Path) -> Result<Ended, Why> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a_halo_that_joined() -> (tempfile::TempDir, node_home::Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = node_home::Workspace::at(dir.path());
+        std::fs::write(workspace.identity_path(), "07".repeat(32)).unwrap();
+        (dir, workspace)
+    }
+
+    #[tokio::test]
+    async fn a_halo_away_from_its_network_is_said_to_be_and_is_never_waited_for() {
+        let (dir, _) = a_halo_that_joined();
+        let holds = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let http = format!("http://{}", holds.local_addr().unwrap());
+        RUNS.stand_for_test(dir.path(), http, false);
+        let known = Known::here(dir.path().to_owned(), None).unwrap().unwrap();
+        assert_eq!(known.counted().await, Err(Why::HaloAway));
+    }
+
+    #[test]
+    fn a_halo_its_network_took_off_is_no_computer_of_it_and_one_that_is_off_may_be() {
+        let (dir, workspace) = a_halo_that_joined();
+        let here = || Known::here(dir.path().to_owned(), None).map(|known| known.is_some());
+        assert_eq!(here(), Err(Why::HaloOff));
+        workspace.mark_unlisted(halo_node::GONE).unwrap();
+        assert_eq!(here(), Ok(false));
+    }
 
     #[test]
     fn a_folder_is_deleted_once_and_then_reads_as_gone() {
