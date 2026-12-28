@@ -6,6 +6,7 @@ use crate::runtime::{Framed, Standin, Stop};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
+use view_wire::methods::FrameLayout;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FramePlaced {
@@ -329,6 +330,7 @@ impl ViewTree {
             link,
             style,
             flows,
+            fits,
             shares_layer,
             ..
         } = node
@@ -376,7 +378,8 @@ impl ViewTree {
         } = (self.frames.seated.get(&path))
             .map(|drawn| drawn.read(cx).get().clone())
             .unwrap_or_default();
-        let loads = loads.map(|loads| loads.in_its_frame(seat.read(cx), cx));
+        let layout = FrameLayout::of(*flows, *fits);
+        let loads = loads.map(|loads| loads.in_its_frame(layout, seat.read(cx), cx));
         let stop = stop.map(|stop| stop.element(seat.clone(), cx));
         if fills {
             style.size.height = cap;

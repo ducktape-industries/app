@@ -1518,6 +1518,38 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
     assert_eq!(load_said(&mut native), None, "the load is over");
 }
 
+/// A frame that fills its box is full of rows while its view is on its way, as a pane is; one as tall
+/// as its view is a line.
+#[gpui_kit::test]
+fn a_frame_that_fills_its_box_stands_as_rows_while_its_view_loads(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-rows-parent";
+    cx.update(gpui_kit::init);
+    let shapes = |lays_out: (bool, bool), cx: &mut TestAppContext| {
+        let network = crate::runtime::Network::new();
+        let mut framing = composed_of(filled_by("test:frames-rows-child"));
+        let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut framing else {
+            unreachable!()
+        };
+        let Some(wire::Node::Embed { flows, fits, .. }) = children.first_mut() else {
+            unreachable!()
+        };
+        (*flows, *fits) = lays_out;
+        crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+        let (_parent, mut native) = opened(cx, &network, PARENT);
+        assert!(load_said(&mut native).is_some(), "{lays_out:?}");
+        native.update(|window, _| {
+            let quads = window.painted_quads().into_iter();
+            let fills = quads.filter_map(|quad| quad.background.as_solid());
+            fills.filter(|fill| fill.a > 0.).count()
+        })
+    };
+    let (flows, fits, fills) = ((true, false), (false, true), (false, false));
+    assert_eq!(shapes(flows, cx), 1);
+    assert_eq!(shapes(fits, cx), 1);
+    let rows_in_the_window = 300 / 40;
+    assert!(shapes(fills, cx) >= 2 * rows_in_the_window);
+}
+
 fn the_first_frame() -> AuthoredPath {
     vec![
         wire::ElementIdWire::Name("root".into()),

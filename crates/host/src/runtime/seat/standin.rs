@@ -5,6 +5,7 @@
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px};
+use view_wire::methods::FrameLayout;
 
 pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
 const TRYING_AGAIN: Both<&str> = Both::new("Trying again…", "다시 시도하는 중…");
@@ -24,17 +25,16 @@ fn bar(width: f32, height: f32, cx: &App) -> Div {
     bar.w(px(width)).h(px(height))
 }
 
-/// A view on its way, whatever it is, laid out as the views lay themselves out: its title, where the
-/// shell draws none over it, then a list's rows, fainter towards the last, since nobody knows how
-/// many come.
-fn a_view_to_come(cx: &App) -> Div {
-    use gpui_kit::ParentElement as _;
+fn ruled(height: f32, cx: &App) -> Div {
     use gpui_kit::component::ActiveTheme as _;
-    let ruled = |height: f32| {
-        let row = div().h(px(height)).flex_none().px_4().flex().flex_col();
-        let row = row.justify_center().gap(px(6.));
-        row.border_b_1().border_color(cx.theme().border)
-    };
+    let row = div().h(px(height)).flex_none().px_4().flex().flex_col();
+    let row = row.justify_center().gap(px(6.));
+    row.border_b_1().border_color(cx.theme().border)
+}
+
+/// A list's rows, fainter towards the last, since nobody knows how many come.
+fn rows_to_come(cx: &App) -> Vec<Div> {
+    use gpui_kit::ParentElement as _;
     let is_touched = crate::contract::os().facts().touch_first;
     let (tall, title, caption) = match is_touched {
         true => (56., 15., 12.),
@@ -42,14 +42,26 @@ fn a_view_to_come(cx: &App) -> Div {
     };
     let row = |at: usize| {
         let share = |at: usize| SHARES[at % SHARES.len()];
-        ruled(tall)
+        ruled(tall, cx)
             .opacity(1. - at as f32 / ROWS as f32)
             .child(bar(TITLE * share(at), title, cx))
             .child(bar(CAPTION * share(at + 2), caption, cx))
     };
-    let heading = (!is_touched).then(|| ruled(48.).child(bar(TITLE, 16., cx)));
-    let shapes = div().size_full().overflow_hidden().flex().flex_col();
-    shapes.children(heading).children((0..ROWS).map(row))
+    (0..ROWS).map(row).collect()
+}
+
+fn down_the_pane() -> Div {
+    div().size_full().overflow_hidden().flex().flex_col()
+}
+
+/// A view on its way, whatever it is, laid out as the views lay themselves out: its title, where the
+/// shell draws none over it, then a list's rows.
+fn a_view_to_come(cx: &App) -> Div {
+    use gpui_kit::ParentElement as _;
+    let is_titled_here = !crate::contract::os().facts().touch_first;
+    let heading = is_titled_here.then(|| ruled(48., cx).child(bar(TITLE, 16., cx)));
+    let shapes = down_the_pane().children(heading);
+    shapes.children(rows_to_come(cx))
 }
 
 /// What a pane draws where its view is not: the shapes of a view on its way, or why there is none —
@@ -165,11 +177,18 @@ impl Standin {
         Standin::on_its_way(OPENING.into()).in_its_pane(seat, cx)
     }
 
-    /// What a frame draws where `seat`'s view is on its way: one line, for a frame may be no taller.
-    pub(crate) fn in_its_frame(&self, seat: &Seat, cx: &App) -> AnyElement {
+    /// What a frame draws where `seat`'s view is on its way: a list's rows down the box it fills, under
+    /// the title its embedder draws, or one line where it stands as tall as its view, which may be no
+    /// taller.
+    pub(crate) fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
         use gpui_kit::ParentElement as _;
-        let line = |cx: &App| div().p_2().child(bar(TITLE, 12., cx));
-        self.told_by(line, Some(seat), cx)
+        let shapes: fn(&App) -> Div = match layout {
+            FrameLayout::Fill => |cx: &App| down_the_pane().children(rows_to_come(cx)),
+            FrameLayout::Flow | FrameLayout::Fit => {
+                |cx: &App| div().p_2().child(bar(TITLE, 12., cx))
+            }
+        };
+        self.told_by(shapes, Some(seat), cx)
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so
