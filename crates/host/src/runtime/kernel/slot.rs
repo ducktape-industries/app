@@ -57,7 +57,7 @@ impl Drop for Ask {
         let slot = slot();
         (slot.typed).send_modify(|now| now.asks.retain(|ask| ask.id != self.0));
         for finder in slot.finders.values() {
-            (finder.answers).send_modify(|answers| _ = answers.remove(&self.0));
+            (finder.answers).send_if_modified(|answers| answers.remove(&self.0).is_some());
         }
     }
 }

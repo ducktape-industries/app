@@ -492,9 +492,11 @@ fn unknown_kinds_finish_with_a_typed_refusal() {
     assert!(view.pending.is_empty());
 }
 
-/// The roster's role bindings are the process's: a test that binds them
-/// (`acl_roles`), or whose requests read them (`invite.create`,
-/// `op.submit`), holds this for its whole run.
+/// The roster's role bindings and the texts asked of the finders
+/// (`slot.typed`) are the process's: a test that binds the roles
+/// (`acl_roles`), whose requests read them (`invite.create`,
+/// `op.submit`), or that asks a text (`slot::find`), holds this for its
+/// whole run.
 pub(in crate::runtime) fn roles_serial() -> std::sync::MutexGuard<'static, ()> {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     SERIAL

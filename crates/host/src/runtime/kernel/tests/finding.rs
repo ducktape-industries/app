@@ -152,6 +152,35 @@ fn a_text_asked_beside_the_typed_one_is_answered_apart_from_it_and_by_nobody_who
 }
 
 #[test]
+fn a_text_still_looked_for_is_not_woken_as_another_is_let_go() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Woken(AtomicBool);
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let _serial = roles_serial();
+    let here = ["finding-waits-here".to_owned()];
+    let there = ["finding-waits-there".to_owned()];
+    for chain in here.iter().chain(&there) {
+        slot::find_for_test(chain, SlotFound::default());
+    }
+    let woken = Arc::new(Woken(AtomicBool::new(false)));
+    let waker = std::task::Waker::from(woken.clone());
+    let mut looks = Box::pin(slot::find("plan", &here));
+    let polled = looks
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(&waker));
+    assert!(polled.is_pending());
+    let mut other = Box::pin(slot::find("plan", &there));
+    assert_eq!((&mut other).now_or_never(), None);
+    drop(other);
+    assert!(!woken.0.load(Ordering::Relaxed));
+}
+
+#[test]
 fn a_view_lists_the_apps_own_pages_and_a_press_shows_one_the_app_has() {
     pages::publish([pages::RECOVERY_WORDS], Tongue::Korean);
     let mut view = view();
