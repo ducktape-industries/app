@@ -628,6 +628,49 @@ fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppC
     assert!(told.get() > 0, "and the seat tells whoever frames it");
 }
 
+/// A view that asks first what the app answers follows `spotlight.ask` a turn after it opened, its
+/// tree as it was. Until then the shell has another view lay asking out, so it is told.
+#[gpui_kit::test]
+fn a_seat_tells_its_frame_when_its_view_begins_to_lay_ask_out(cx: &mut TestAppContext) {
+    use wire::methods::{Capability, Method as _, WatchSpotlightAsk};
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "lays-ask-out-later-test";
+    let unchanged = || wire::Frame {
+        unchanged: true,
+        ..Default::default()
+    };
+    let follows = wire::Frame {
+        requests: vec![wire::Request {
+            id: 7,
+            kind: WatchSpotlightAsk::KIND.into(),
+            payload: WatchSpotlightAsk::encode_request(&()),
+        }],
+        ..unchanged()
+    };
+    let frames = [keyed("rows"), unchanged(), follows, unchanged()];
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &frames);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    {
+        let mounted = mounted_of(&seat, &native);
+        let mut locked = mounted.lock().unwrap();
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("seated")
+        };
+        let declared = [Capability::Host, Capability::Spotlight];
+        view.listing.capabilities.extend(declared);
+    }
+    let lays_ask_out =
+        |native: &VisualTestContext| seat.read_with(native, |seat, _| seat.lays_ask_out());
+    let (told, _observing) = notifies(&seat, cx);
+    nudge(&seat, on_network("one"), &mut native);
+    let for_a_quiet_turn = told.take();
+    assert!(!lays_ask_out(&native));
+    nudge(&seat, on_network("two"), &mut native);
+    assert!(lays_ask_out(&native));
+    assert!(told.get() > for_a_quiet_turn, "nobody heard of it");
+}
+
 /// Props land as a turn only when they moved.
 #[gpui_kit::test]
 fn a_seat_turns_when_its_props_move_and_not_otherwise(cx: &mut TestAppContext) {

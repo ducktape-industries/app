@@ -115,6 +115,11 @@ pub(crate) fn picked(
         spotlight.update(cx, |spotlight, cx| spotlight.fill(asking, cx));
         return;
     }
+    if let Some((chain, agent)) = picked.as_ref().and_then(asked_from_now_on) {
+        let spotlight = app.windows.read(cx).spotlight().clone();
+        spotlight.update(cx, |spotlight, cx| spotlight.chose_agent(chain, agent, cx));
+        return;
+    }
     let ran = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx));
     let Some(picked) = ran else {
         return;
@@ -152,6 +157,7 @@ fn lands_on_the_console(spot: &Spot) -> bool {
         | Spot::Appearance(_)
         | Spot::KeepOnTop(_)
         | Spot::Act(_)
+        | Spot::Agent(_)
         | Spot::Network(
             NetworkAction::Manage
             | NetworkAction::Apart(_)
@@ -165,6 +171,13 @@ fn lands_on_the_console(spot: &Spot) -> bool {
 
 fn asks_first(picked: &Picked) -> bool {
     matches!(&picked.spot, Spot::Act(act) if act.asked().is_some())
+}
+
+fn asked_from_now_on(picked: &Picked) -> Option<(String, u64)> {
+    match picked.spot {
+        Spot::Agent(agent) => Some((picked.chain.clone()?, agent)),
+        _ => None,
+    }
 }
 
 pub(crate) async fn act(act: ActSpot) -> Ran {
@@ -285,6 +298,7 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
             | Spot::CreateAccount
             | Spot::RecoveryWords,
             None,
-        ) => {}
+        )
+        | (Spot::Agent(_), _) => {}
     }
 }

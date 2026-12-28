@@ -5,9 +5,9 @@
 //! and with none of them open the ask about opening at login
 //! (`open_at_login.rs`). A
 //! keystroke in Spotlight's field moves `Spotlight` and draws this layer,
-//! and nothing else in the window; what it finds goes to the view that lays
-//! the list out (`SpotlightView`), and Enter runs the picked row once the
-//! list for what was typed is drawn.
+//! and nothing else in the window; what it finds, and whom it can ask, goes
+//! to the view that lays the list out (`SpotlightView`), and Enter runs the
+//! picked row once the list it was pressed for is drawn.
 //!
 //! Here the keys go where something opening or closing over the desk
 //! sends them, whoever draws it (the bar's menus are `Chrome`'s): whatever
@@ -74,7 +74,7 @@ pub(in crate::shell) struct OverlayLayer {
     listening: Option<settings::Listening>,
     listens: FocusHandle,
     asks_all_back: bool,
-    agent_rows: spotlight::AgentRows,
+    agent_rows: gpui_kit::ScrollHandle,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
@@ -390,6 +390,8 @@ impl OverlayLayer {
 
     fn mode_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.spotlight.read(cx).get();
+        let list = state.list_for();
+        self.enters.take_if(|enter| !enter.waits_for(&list));
         let mode = state.mode;
         let filling = state.filling();
         let asks = filling.map(|act| (act.key, act.values.len()));

@@ -173,6 +173,20 @@ fn what_a_button_answers_a_press_with_is_heard(cx: &mut gpui_kit::TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_message_that_draws_no_words_is_named_and_valued_by_those_given_it_either_way(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut reading = with(container("reading", []), Role::Status, None);
+    reading.interactivity_mut().unwrap().aria.value = Some("Reading the agents".into());
+    let refused = with(container("refused", []), Role::Alert, Some("Not sent"));
+    let mut native = opened(container("page", [reading, refused]), cx);
+    let told = told_to_a_reader(&mut native);
+    for words in ["Reading the agents", "Not sent"] {
+        assert_eq!(told.named(words)["value"], words);
+    }
+}
+
+#[gpui_kit::test]
 fn a_message_said_whole_by_its_article_is_not_read_again(cx: &mut gpui_kit::TestAppContext) {
     let words = [
         text("who", "Ada"),

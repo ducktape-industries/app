@@ -301,6 +301,7 @@ pub struct Seat {
     spotlight: Option<crate::runtime::SpotlightFeed>,
     spotlight_rows: Option<crate::render::spotlight::SpotlightRows>,
     laid_out: Option<u64>,
+    lays_ask_out: bool,
     stands_apart: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
@@ -471,6 +472,7 @@ impl Seat {
             spotlight: None,
             spotlight_rows: None,
             laid_out: None,
+            lays_ask_out: false,
             stands_apart: false,
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
@@ -1351,10 +1353,15 @@ impl Seat {
         }
     }
 
-    /// What Spotlight found, for the view of this seat to lay out; [`Intent::LaidOut`] says when it has.
+    /// What Spotlight lists, for the view of this seat to lay out; [`Intent::LaidOut`] says when it has.
     pub fn set_spotlight(&mut self, feed: crate::runtime::SpotlightFeed, cx: &mut Context<Self>) {
         self.spotlight = Some(feed);
         self.wake(cx);
+    }
+
+    /// Whether the view this seat draws lays asking an agent out, beside what was found.
+    pub fn lays_ask_out(&self) -> bool {
+        self.lays_ask_out
     }
 
     /// How the shell draws the rows the view of this seat lays out.
@@ -2342,7 +2349,7 @@ impl Seat {
             })
             .collect();
         let intents = std::mem::take(&mut view.intents);
-        let laid_out = view.laying.answered();
+        let (laid_out, lays_ask_out) = (view.laying.answered(), view.lays_ask_out());
         let handed = view.handed.take();
         let heard = view.heard_frame_asks().clone();
         let tooltips = std::mem::take(&mut view.tooltip_responses);
@@ -2382,7 +2389,10 @@ impl Seat {
         });
         let mut intents = (self.visits).follow(handed, intents, self.tree.as_ref(), cx);
         let lays_out_anew = fresh.is_some() | (self.laid_out != laid_out);
-        self.laid_out = laid_out;
+        if self.lays_ask_out != lays_ask_out {
+            cx.notify();
+        }
+        (self.laid_out, self.lays_ask_out) = (laid_out, lays_ask_out);
         intents.extend(laid_out.filter(|_| lays_out_anew).map(Intent::LaidOut));
 
         if !same {

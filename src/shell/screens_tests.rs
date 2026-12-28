@@ -17,7 +17,7 @@ mod intro;
 mod korean;
 mod launcher;
 mod overlays;
-mod roving;
+pub(in crate::shell) mod roving;
 mod seeds;
 mod sidebar;
 pub(in crate::shell) mod told;

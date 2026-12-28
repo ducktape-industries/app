@@ -362,12 +362,16 @@ impl ViewTree {
             role.filter(named_so)
                 .and_then(|_| descendant_text(node, &self.styles))
         };
+        // macOS speaks a message's value, AT-SPI and UIA its name: the words given as either are both
+        let is_a_message = role.is_some_and(super::hush::is_a_message);
         if let Some(value) = &aria.label {
             element = element.aria_label(value.clone());
         } else if let Some(name) = own.name {
             element = element.aria_label(name);
         } else if let Some(text) = drawn() {
             element = element.aria_label(text);
+        } else if let (true, Some(said)) = (is_a_message, &aria.value) {
+            element = element.aria_label(said.clone());
         }
         if let Some(value) = &aria.description {
             element = element.aria_description(value.clone());
@@ -379,10 +383,10 @@ impl ViewTree {
             element = element.aria_value(value.clone());
         } else if let (Some(gpui_kit::Role::Label), Some(label)) = (role, &aria.label) {
             element = element.aria_value(label.clone());
-        } else if matches!(role, Some(gpui_kit::Role::Status | gpui_kit::Role::Alert))
-            && let Some(text) = drawn()
-        {
+        } else if let (true, Some(text)) = (is_a_message, drawn()) {
             element = element.aria_value(text);
+        } else if let (true, Some(label)) = (is_a_message, &aria.label) {
+            element = element.aria_value(label.clone());
         }
         if let Some(value) = &aria.placeholder {
             element = element.aria_placeholder(value.clone());

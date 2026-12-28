@@ -1,15 +1,18 @@
 //! The view that lays Spotlight out, by what the person picked, what its network lists and what
 //! came of its code.
 use super::super::spotlight::{Section, Source};
-use super::super::{Entities, Overlay, RowNetwork, SessionState, Spot};
+use super::super::{Entities, Overlay, RowNetwork, SessionState, Spot, SpotlightMode};
 use super::*;
 use crate::backend::{RecentRow, SpotlightRecent};
 use crate::shell::layers::WindowRoot;
 use crate::shell::layers::tests::{native, open_now, show};
 use crate::shell::panes_tests::{console, draw, settle};
+use crate::shell::screens_tests::roving::press_by_key;
 use crate::shell::screens_tests::told::{told, word};
 use ducktape_host::locale::{Phrase, Words};
+use ducktape_host::runtime::slot::errands::Notifier;
 use gpui_kit::{TestAppContext, VisualTestContext};
+use view_wire::methods::{Method as _, SlotAskable, SlotAskee, WatchSpotlightAsk};
 
 const CHAIN: &str = "spotlight-choice";
 const PROGRAM: &str = "acme-spotlight";
@@ -40,6 +43,22 @@ fn asking(capabilities: &str) -> Blob {
 
 fn broken() -> Blob {
     asking("spotlight,")
+}
+
+/// A view that lays out what was found and follows no asking: the app's own, which here asks for a
+/// name no app knows in its place.
+fn lays_no_ask_out() -> Blob {
+    let mut code = spotlight_view::carried().to_vec();
+    let asking = WatchSpotlightAsk::KIND.as_bytes();
+    let named: Vec<usize> = (code.windows(asking.len()).enumerate())
+        .filter(|(_, bytes)| *bytes == asking)
+        .map(|(at, _)| at)
+        .collect();
+    assert!(!named.is_empty(), "the app's own lays asking out");
+    for at in named {
+        code[at + asking.len() - 1] = b'_';
+    }
+    code.into()
 }
 
 struct Desk {
@@ -131,6 +150,56 @@ impl Desk {
         settle(&mut self.native);
     }
 
+    /// The network this desk is on, `on`, takes questions for two agents, and the person who has
+    /// Spotlight open picks one to ask.
+    fn picks_an_agent(&mut self, on: &str) -> Notifier {
+        let state = SessionState {
+            connected: true,
+            chain: on.into(),
+            network: on.into(),
+            ..SessionState::default()
+        };
+        (self.app.session).update(&mut self.native, |session, cx| session.seed(state, cx));
+        let agent = |account, name: &str| SlotAskee {
+            account,
+            name: name.into(),
+        };
+        let agents = SlotAskable::These(vec![agent(21, "tech"), agent(17, "chief")]);
+        let notifier = Notifier::listening(on, agents);
+        self.native.run_until_parked();
+        self.open();
+        self.turns_to(SpotlightMode::Ask);
+        let spotlight = self.spotlight();
+        spotlight.update(&mut self.native, |spotlight, cx| spotlight.choose(true, cx));
+        settle(&mut self.native);
+        notifier
+    }
+
+    fn turns_to(&mut self, mode: SpotlightMode) {
+        let spotlight = self.spotlight();
+        spotlight.update(&mut self.native, |spotlight, cx| {
+            spotlight.set_mode(mode, cx)
+        });
+        settle(&mut self.native);
+    }
+
+    fn spotlight(&self) -> Entity<super::super::Spotlight> {
+        (self.app.windows).read_with(&self.native, |windows, _| windows.spotlight().clone())
+    }
+
+    fn lists_both_agents(&self) -> bool {
+        let choosing = ListFor::Ask { choosing: true };
+        self.laid()
+            .is_some_and(|laid| (laid.of == choosing) & (laid.order.len() == 2))
+    }
+
+    /// Whose view lays out what the window lists: none for the app's own.
+    fn in_front(&self) -> Option<SpotlightFrom> {
+        self.view.read_with(&self.native, |view, _| {
+            view.in_front().expect("a view").from.clone()
+        })
+    }
+
     fn laid(&self) -> Option<Rc<Laid>> {
         self.view
             .read_with(&self.native, |view, _| view.laid().cloned())
@@ -152,7 +221,7 @@ fn row(chain: &str) -> SpotRow {
     }
 }
 
-fn found(rows: Vec<SpotRow>) -> Found {
+fn found(rows: Vec<SpotRow>) -> ForTheView {
     let section = Section { title: None, rows };
     let source = Source {
         in_front: false,
@@ -161,17 +230,19 @@ fn found(rows: Vec<SpotRow>) -> Found {
         missed: false,
         sections: vec![section],
     };
-    Found {
+    ForTheView::Found(Rc::new(Found {
         text: "chat".into(),
         sources: vec![source],
-    }
+    }))
 }
 
 fn numbered(rows: Vec<SpotRow>, desk: &Desk) -> Vec<SpotlightRow> {
     let found = found(rows);
     desk.view.read_with(&desk.native, |view, cx| {
-        let fed = view.numbered(&found, cx);
-        fed.found.sources[0].sections[0].rows.clone()
+        match view.numbered(&found, cx).lists {
+            SpotlightLists::Found(found) => found.sources[0].sections[0].rows.clone(),
+            SpotlightLists::Ask(_) => panic!("rows were found"),
+        }
     })
 }
 
@@ -215,7 +286,7 @@ fn a_row_says_its_network_only_beside_a_row_of_another(cx: &mut TestAppContext) 
     let mut desk = Desk::new(cx);
     desk.open();
     let mut said = |rows: Vec<SpotRow>| -> Vec<String> {
-        let found = Rc::new(found(rows));
+        let found = found(rows);
         (desk.view).update(&mut desk.native, |view, cx| view.feed(&found, cx));
         settle(&mut desk.native);
         let nodes = told(&mut desk.native);
@@ -406,7 +477,83 @@ fn a_networks_view_that_stopped_says_whose_it_was_and_the_default_goes_on_with_w
     let open = open_now(&desk.root, &mut desk.native);
     assert_eq!(open, Some(Overlay::Spotlight));
     let laid = desk.laid().expect("the default's list");
-    assert_eq!(laid.text, "help");
+    assert_eq!(laid.of, ListFor::Text("help".into()));
     let first = laid.row(laid.order[0]).map(|row| row.spot.clone());
     assert_eq!(first, Some(Spot::Help));
+}
+
+#[gpui_kit::test]
+fn the_apps_own_lays_out_what_was_found_and_whom_to_ask_in_one_seat(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    let _listens = desk.picks_an_agent("spotlight-own-asks");
+    assert!(desk.lists_both_agents());
+    let beside = |view: &SpotlightView, _: &App| view.for_ask.is_some();
+    assert!(!desk.view.read_with(&desk.native, beside));
+    desk.turns_to(SpotlightMode::Search);
+    let laid = desk.laid().expect("what was found");
+    assert_eq!(laid.of, ListFor::Text(String::new()));
+}
+
+#[gpui_kit::test]
+fn a_picked_view_that_lays_no_asking_out_goes_on_laying_out_what_was_found(
+    cx: &mut TestAppContext,
+) {
+    let kept = Version {
+        code: BEFORE,
+        bytes: lays_no_ask_out(),
+    };
+    let mut desk = Desk::with_theirs_picked(Some(kept), cx);
+    let _listens = desk.picks_an_agent("spotlight-without-asks");
+    assert!(desk.lists_both_agents());
+    assert_eq!(desk.in_front(), None, "the app's own lists them");
+    desk.turns_to(SpotlightMode::Search);
+    assert_eq!(desk.in_front(), Some(theirs()));
+    let laid = desk.laid().expect("what was found");
+    assert_eq!(laid.of, ListFor::Text(String::new()));
+
+    desk.turns_to(SpotlightMode::Ask);
+    assert_eq!(desk.in_front(), None);
+    let newer = Version {
+        code: LISTED,
+        bytes: spotlight_view::carried(),
+    };
+    (desk.view.clone()).update(&mut desk.native, |view, cx| view.run(newer, cx));
+    settle(&mut desk.native);
+    assert_eq!(desk.in_front(), Some(theirs()), "its new version asks too");
+    assert!(desk.laid().is_some());
+}
+
+#[gpui_kit::test]
+fn a_person_whose_picked_view_stopped_can_still_ask(cx: &mut TestAppContext) {
+    let kept = Version {
+        code: BEFORE,
+        bytes: broken(),
+    };
+    let mut desk = Desk::with_theirs_picked(Some(kept), cx);
+    let _listens = desk.picks_an_agent("spotlight-stopped-asks");
+    assert!(desk.lists_both_agents());
+    desk.turns_to(SpotlightMode::Search);
+    let stopped = desk.view.read_with(&desk.native, |view, cx| {
+        view.stopped(cx).map(|whose| whose.cloned())
+    });
+    assert_eq!(stopped, Some(Some(theirs())), "Search says whose stopped");
+    let mode = |desk: &Desk| {
+        let spotlight = desk.spotlight();
+        spotlight.read_with(&desk.native, |spotlight, _| spotlight.get().mode)
+    };
+
+    press_by_key(&mut desk.native, "shell:spotlight/ask-mode");
+    settle(&mut desk.native);
+    assert_eq!(mode(&desk), SpotlightMode::Ask);
+    desk.native.simulate_keystrokes("tab");
+    settle(&mut desk.native);
+    assert_eq!(mode(&desk), SpotlightMode::Search, "the view of Ask runs");
+
+    press_by_key(&mut desk.native, "shell:spotlight/goes-on");
+    settle(&mut desk.native);
+    let picked = (desk.app.prefs).read_with(&desk.native, |prefs, _| prefs.get().spotlight.clone());
+    assert_eq!(picked, None);
+    desk.native.simulate_keystrokes("tab");
+    settle(&mut desk.native);
+    assert_eq!(mode(&desk), SpotlightMode::Ask, "the default's runs again");
 }

@@ -208,6 +208,8 @@ pub(crate) enum Spot {
     Account,
     Link(String),
     Act(ActSpot),
+    /// Whom Ask sends to from now on.
+    Agent(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,6 +281,7 @@ impl Spot {
             Spot::Notifications => "notifications".into(),
             Spot::Account => "account".into(),
             Spot::Act(act) => act_key(act.instance, act.key),
+            Spot::Agent(agent) => format!("ask/{agent}"),
         }
     }
 }

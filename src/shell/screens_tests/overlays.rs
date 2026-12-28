@@ -1202,12 +1202,12 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_takes_questions(cx: &mu
     let now = |native: &VisualTestContext| {
         spotlight.read_with(native, |spotlight, _| spotlight.get().clone())
     };
-    assert_eq!(now(&native).menu, Some(0), "the agent menu is open");
+    assert!(now(&native).choosing, "the agents are up");
     press("escape", &mut native);
-    assert_eq!(now(&native).menu, None, "Escape closes the agent menu");
+    assert!(!now(&native).choosing, "Escape puts the agents away");
     assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
     press("down", &mut native);
-    assert_eq!(now(&native).menu, Some(0));
+    assert!(now(&native).choosing);
     assert_eq!(now(&native).looks_for(), "", "an ask is no search");
     says(SlotAskable::Nobody, &mut native);
     assert!(!asks(&mut native));

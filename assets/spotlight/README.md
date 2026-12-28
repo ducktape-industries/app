@@ -1,8 +1,9 @@
 # The Spotlight view the app carries
 
 `spotlight_view.wasm` lays ⌘K out for everyone who picked no other view in Settings › Spotlight, and with no network at
-all. It is the program view `crates/app/spotlight-view` of the `programs` repository, taken as any network's own
-Spotlight is (`crates/host/src/runtime/view/spotlight.rs` says what one may ask for).
+all; for someone whose picked view lays no asking out, it lays out that alone. It is the program view
+`crates/app/spotlight-view` of the `programs` repository, taken as any network's own Spotlight is
+(`crates/host/src/runtime/view/spotlight.rs` says what one may ask for).
 
 Its `ducktape.source` section names the `programs` commit it was built from, one the workspace pinned (`Cargo.toml`).
 The pin may move on without it, since the wire only grows. No app build makes it: whoever changes the view builds it

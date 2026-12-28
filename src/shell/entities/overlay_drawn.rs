@@ -1,7 +1,7 @@
 //! What one window's overlay layer draws, derived at the top: the dialog open over its desk, the
 //! states that dialog or page of Settings shows and no other's, and what Spotlight found
-//! (`spotlight.rs`), or Ask's networks. With none open it holds only the login question.
-use super::spotlight::{Arranges, AskDrawn, AskNetwork, Found, Mode, OnOffer, SpotlightState};
+//! (`spotlight.rs`), or whom it can ask. With none open it holds only the login question.
+use super::spotlight::{Arranges, AskDrawn, AskNetwork, ForTheView, Mode, OnOffer, SpotlightState};
 use super::spotlight_view::{Choice, SpotlightView};
 use super::{
     Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached, Screen,
@@ -79,14 +79,14 @@ pub(crate) struct Framing {
     pub(crate) dark: bool,
 }
 
-/// What Search lists.
+/// What stands under Spotlight's field.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SpotlightList {
     /// The act whose next value is being typed: the app draws it itself, since what a person types
     /// for an act is no view's to see.
     Filling(Box<SpotRow>),
-    /// What was found, for the view that lays Spotlight out.
-    Found(Rc<Found>),
+    /// The view that lays Spotlight out draws it.
+    ByTheView(ForTheView),
 }
 
 /// Everything one window's overlay layer draws.
@@ -155,11 +155,15 @@ impl OverlaySources {
         let shown = self.shown(open, prefs, reads);
         let (list, ask) = match &shown {
             DialogShown::Spotlight(spotlight) => {
+                let ask = self.ask(spotlight, prefs, reads);
                 let list = match spotlight.mode {
                     Mode::Search => self.spotlight_list(spotlight, prefs, reads),
-                    Mode::Ask => None,
+                    Mode::Ask => ask.as_ref().map(|ask| {
+                        let listed = ask.listed(spotlight, ducktape_host::locale::read(reads));
+                        SpotlightList::ByTheView(ForTheView::Ask(Rc::new(listed)))
+                    }),
                 };
-                (list, self.ask(spotlight, prefs, reads))
+                (list, ask)
             }
             _ => (None, None),
         };
@@ -295,7 +299,7 @@ impl OverlaySources {
         let offered = offered_on(&networks, windows, prefs, over, desk.flatten(), t);
         let chain_in_front = windows.chain_in_front(reads);
         let found = spotlight.found(offered, &chain_in_front);
-        Some(SpotlightList::Found(Rc::new(found)))
+        Some(SpotlightList::ByTheView(ForTheView::Found(Rc::new(found))))
     }
 
     fn ask(&self, spotlight: &SpotlightState, prefs: &Prefs, reads: &Reads) -> Option<AskDrawn> {

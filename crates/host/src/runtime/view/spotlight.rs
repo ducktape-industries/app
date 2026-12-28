@@ -1,15 +1,42 @@
-//! A view that lays out Spotlight (`spotlight.found`) is told what its seat was handed, each once,
-//! and `answered` is the last whose tick has landed: the tree now held lays that one out. Such a
-//! view sees what every network the person is in found, so it places nothing that carries a word of
-//! it out, nothing the app's rows would not stand over, and no row where nobody sees it ([`beyond`]).
+//! A view that lays out Spotlight (`spotlight.found`, `spotlight.ask`) is told what its seat was
+//! handed, each once, and `answered` is the last whose tick has landed: the tree now held lays that
+//! one out. Such a view sees what every network the person is in found, so it places nothing that
+//! carries a word of it out, nothing the app's rows would not stand over, and no row where nobody
+//! sees it ([`beyond`]).
 use super::*;
-use wire::methods::{Method as _, SpotlightFound, WatchSpotlightFound};
+use wire::methods::{
+    Method as _, SpotlightAsk, SpotlightFound, WatchSpotlightAsk, WatchSpotlightFound,
+};
 
-/// What was found for what the person typed, numbered as the shell handed it over.
+/// What the shell hands over to be laid out, numbered as it was handed.
 #[derive(Clone, Debug)]
 pub struct SpotlightFeed {
     pub number: u64,
-    pub found: Arc<SpotlightFound>,
+    pub lists: SpotlightLists,
+}
+
+#[derive(Clone, Debug)]
+pub enum SpotlightLists {
+    /// What was found for what the person typed.
+    Found(Arc<SpotlightFound>),
+    /// Whom they can ask, while they ask.
+    Ask(Arc<SpotlightAsk>),
+}
+
+impl SpotlightFeed {
+    fn found(&self) -> Option<&SpotlightFound> {
+        match &self.lists {
+            SpotlightLists::Found(found) => Some(found),
+            SpotlightLists::Ask(_) => None,
+        }
+    }
+
+    fn ask(&self) -> Option<&SpotlightAsk> {
+        match &self.lists {
+            SpotlightLists::Found(_) => None,
+            SpotlightLists::Ask(ask) => Some(ask),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -39,24 +66,50 @@ impl View {
         let Some(feed) = feed else {
             return;
         };
-        let given = self.laying.given.as_ref().map(|given| given.number);
-        if given == Some(feed.number) {
+        let was = self.laying.given.as_ref();
+        if was.map(|given| given.number) == Some(feed.number) {
             return;
         }
+        let asked = was.is_some_and(|given| given.ask().is_some());
         self.laying.given = Some(feed.clone());
-        if self.subscribers.of(Topic::Spotlight).is_empty() {
-            return;
+        if asked && feed.ask().is_none() {
+            self.publish(Topic::SpotlightAsk, WatchSpotlightAsk::encode_reply(&None));
         }
-        self.laying.told = Some(feed.number);
-        let found = WatchSpotlightFound::encode_reply(&feed.found);
-        self.publish(Topic::Spotlight, found);
+        let (topic, item) = match &feed.lists {
+            SpotlightLists::Found(found) => {
+                (Topic::Spotlight, WatchSpotlightFound::encode_reply(found))
+            }
+            SpotlightLists::Ask(ask) => {
+                let ask = Some(SpotlightAsk::clone(ask));
+                (Topic::SpotlightAsk, WatchSpotlightAsk::encode_reply(&ask))
+            }
+        };
+        if !self.subscribers.of(topic).is_empty() {
+            self.laying.told = Some(feed.number);
+            self.publish(topic, item);
+        }
     }
 
     pub(crate) fn follow_spotlight(&mut self, id: u64) {
         let given = self.laying.given.as_ref();
-        self.laying.told = given.map(|given| given.number);
-        let found = given.map(|given| WatchSpotlightFound::encode_reply(&given.found));
-        self.subscribe(Topic::Spotlight, id, found);
+        let found = given.and_then(|given| Some((given.number, given.found()?)));
+        let item = found.map(|(_, found)| WatchSpotlightFound::encode_reply(found));
+        self.laying.told = found.map(|(number, _)| number).or(self.laying.told);
+        self.subscribe(Topic::Spotlight, id, item);
+    }
+
+    pub(crate) fn follow_spotlight_ask(&mut self, id: u64) {
+        let given = self.laying.given.as_ref();
+        let ask = given.and_then(|given| Some((given.number, given.ask()?)));
+        let item = WatchSpotlightAsk::encode_reply(&ask.map(|(_, ask)| ask.clone()));
+        self.laying.told = ask.map(|(number, _)| number).or(self.laying.told);
+        self.subscribe(Topic::SpotlightAsk, id, Some(item));
+    }
+
+    /// Whether it lays asking an agent out too, which it says by following `spotlight.ask`: as it
+    /// opens, or a turn later, once it has heard that this host answers it (`host.methods`).
+    pub(crate) fn lays_ask_out(&self) -> bool {
+        !self.subscribers.of(Topic::SpotlightAsk).is_empty()
     }
 }
 
@@ -312,21 +365,44 @@ mod tests {
         };
         SpotlightFeed {
             number,
-            found: Arc::new(found),
+            lists: SpotlightLists::Found(Arc::new(found)),
         }
     }
 
-    fn heard(view: &View, stream: u64) -> Vec<String> {
+    fn ask(number: u64, choosing: bool) -> SpotlightFeed {
+        let ask = SpotlightAsk {
+            choosing,
+            ..Default::default()
+        };
+        SpotlightFeed {
+            number,
+            lists: SpotlightLists::Ask(Arc::new(ask)),
+        }
+    }
+
+    fn told<M: wire::methods::Method>(view: &View, stream: u64) -> Vec<M::Reply> {
         (view.pending.iter())
             .filter_map(|event| match event {
                 wire::Event::Response {
                     id,
                     result: Ok(item),
                     ..
-                } if *id == stream => WatchSpotlightFound::decode_reply(item).ok(),
+                } if *id == stream => M::decode_reply(item).ok(),
                 _ => None,
             })
-            .map(|found| found.text)
+            .collect()
+    }
+
+    fn heard(view: &View, stream: u64) -> Vec<String> {
+        let found = told::<WatchSpotlightFound>(view, stream);
+        found.into_iter().map(|found| found.text).collect()
+    }
+
+    /// Of each item told of asking, whether the person is picking an agent; none where they search.
+    fn heard_of_ask(view: &View, stream: u64) -> Vec<Option<bool>> {
+        let asks = told::<WatchSpotlightAsk>(view, stream);
+        (asks.into_iter())
+            .map(|ask| ask.map(|ask| ask.choosing))
             .collect()
     }
 
@@ -340,6 +416,39 @@ mod tests {
         view.sync_spotlight(Some(&feed(1, "ro")));
         view.sync_spotlight(Some(&feed(2, "roo")));
         assert_eq!(heard(&view, 7), ["ro", "roo"]);
+    }
+
+    #[test]
+    fn a_view_hears_of_asking_while_the_person_asks_and_that_they_search_again_once() {
+        let mut view = crate::runtime::kernel::tests::view();
+        view.follow_spotlight(7);
+        assert!(!view.lays_ask_out());
+        view.follow_spotlight_ask(8);
+        assert!(view.lays_ask_out());
+        view.sync_spotlight(Some(&feed(1, "ro")));
+        view.sync_spotlight(Some(&ask(2, false)));
+        view.sync_spotlight(Some(&ask(3, true)));
+        view.sync_spotlight(Some(&feed(4, "ro")));
+        view.sync_spotlight(Some(&feed(5, "roo")));
+        assert_eq!(heard(&view, 7), ["ro", "ro", "roo"]);
+        let of_ask = heard_of_ask(&view, 8);
+        assert_eq!(of_ask, [None, Some(false), Some(true), None]);
+        view.follow_spotlight_ask(9);
+        assert_eq!(heard_of_ask(&view, 9), [None]);
+        view.sync_spotlight(Some(&ask(6, true)));
+        view.follow_spotlight_ask(10);
+        assert_eq!(heard_of_ask(&view, 10), [Some(true)]);
+    }
+
+    #[test]
+    fn a_view_that_follows_no_asking_never_answers_for_it() {
+        let mut view = crate::runtime::kernel::tests::view();
+        view.follow_spotlight(7);
+        view.sync_spotlight(Some(&feed(1, "ro")));
+        view.sync_spotlight(Some(&ask(2, false)));
+        view.laying.tick_begins();
+        view.laying.tick_landed();
+        assert_eq!(view.laying.answered(), Some(1));
     }
 
     #[test]

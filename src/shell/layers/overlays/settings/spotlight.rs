@@ -205,8 +205,8 @@ impl OverlayLayer {
         let words = Card {
             head: head.clone(),
             body: t.says(
-                "This Spotlight sees what you type and what was found on every network you are in. It cannot keep any of it or send it anywhere.",
-                "이 Spotlight는 내가 입력한 글자와, 들어가 있는 모든 네트워크에서 찾은 결과를 봅니다. 그 내용을 저장하거나 밖으로 보낼 수는 없습니다.",
+                "This Spotlight sees what you search for, what was found, and the agents you can ask, on every network you are in. It never sees what you ask them, and cannot keep any of the rest or send it anywhere.",
+                "이 Spotlight는 내가 찾으려고 입력한 글자와, 들어가 있는 모든 네트워크에서 찾은 결과와 물어볼 수 있는 에이전트를 봅니다. 에이전트에게 묻는 말은 보지 못하고, 본 것을 저장하거나 밖으로 보낼 수도 없습니다.",
             ),
             source: None,
             facts: vec![
@@ -361,7 +361,7 @@ mod tests {
         let (app, _, mut native) = offered_one(cx);
         let asks = |native: &mut VisualTestContext| {
             let nodes = native.update(draw).to_string();
-            nodes.contains("This Spotlight sees what you type")
+            nodes.contains("This Spotlight sees what you search for")
         };
         uses(1, &mut native);
         assert!(asks(&mut native));

@@ -1,12 +1,15 @@
 //! The view that lays Spotlight's list out, one for the whole app: the one the person picked from a
-//! network (Settings › Spotlight), or the app's own. What is found is handed to it numbered, and
-//! the list stands as it laid the last one out, whole, until it has laid out the next.
+//! network (Settings › Spotlight), or the app's own. What is found, and whom the person can ask, is
+//! handed to it numbered, and the list stands as it laid the last one out, whole, until it has laid
+//! out the next. A picked one that lays no asking out, or stopped, leaves that to the app's own,
+//! which then runs beside it, so everyone can ask whatever they picked.
 //!
 //! The view runs on a network of its own that reaches no node (`Seat::apart`), so nothing it is
 //! handed leaves it. A picked one's new versions come from the network it was picked from, and the
 //! last that ran is kept on this device.
-use super::spotlight::Found;
+use super::spotlight::{Askable, Asking, ForTheView, Found, ListFor};
 use super::{Derived, Known, Net, Prefs, Reads, Slice, SpotRow, spawn_on_runtime};
+use crate::backend::SpotlightRecent;
 use crate::shell::WindowKey;
 use ducktape_host::backend::SpotlightFrom;
 use ducktape_host::backend::blobs::Blob;
@@ -16,18 +19,20 @@ use ducktape_host::locale::Tongue;
 use ducktape_host::render::ViewTree;
 use ducktape_host::render::spotlight::SpotlightRows;
 use ducktape_host::runtime::{
-    Intent, Placed, ProgramList, Seat, Ships, SpotlightFeed, SpotlightOffer, Turn, may_lay_out,
+    Intent, Placed, ProgramList, Seat, Ships, SpotlightFeed, SpotlightLists, SpotlightOffer, Turn,
+    may_lay_out,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Pixels, Subscription, Task,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::rc::Rc;
 use std::sync::Arc;
 use view_wire::methods::{
-    Capability, SpotlightFound, SpotlightRow, SpotlightSection, SpotlightSource,
+    Capability, SpotlightAgents, SpotlightAsk, SpotlightAskable, SpotlightAsked, SpotlightFound,
+    SpotlightRow, SpotlightSection, SpotlightSource,
 };
 
 /// A view a network here offers to lay Spotlight out.
@@ -149,6 +154,23 @@ struct Running {
     _heard: [Subscription; 2],
 }
 
+impl Running {
+    fn stopped(&self, cx: &App) -> bool {
+        let standin = self.seat.read(cx).standin();
+        standin.is_some_and(|standin| !standin.loading)
+    }
+
+    /// Whether it lays asking out: nothing to say of one that has yet to open.
+    fn lays_ask_out(&self, cx: &App) -> Option<bool> {
+        let seat = self.seat.read(cx);
+        let opened = seat.tree().map(|_| seat.lays_ask_out());
+        match self.stopped(cx) {
+            true => Some(false),
+            false => opened,
+        }
+    }
+}
+
 /// Where Spotlight is drawn: the window it opened over, how wide and tall its list may be, and how
 /// that window draws a row.
 #[derive(Clone)]
@@ -162,10 +184,12 @@ pub(crate) struct Shown {
 #[derive(Clone)]
 struct Fed {
     number: u64,
-    text: String,
+    of: ListFor,
+    /// The row picked until the person goes to another; none for the first the view places.
+    start: Option<u64>,
     rows: Rc<HashMap<u64, SpotRow>>,
     out: Out,
-    found: Arc<SpotlightFound>,
+    lists: SpotlightLists,
 }
 
 /// What of a list waits for a network to answer its text: the rows an earlier text found, and whether
@@ -176,15 +200,18 @@ struct Out {
     any: bool,
 }
 
-/// The list as the view laid it out for `text`: the rows it placed, from the first on, and where
-/// each was last drawn, from the list's first line down. The view says where a row stands, so only
-/// a draw knows its place.
+/// The list as the view laid it out: the rows it placed, from the first on, and where each was last
+/// drawn, from the list's first line down. The view says where a row stands, so only a draw knows
+/// its place.
 pub(crate) struct Laid {
-    pub(crate) text: String,
+    pub(crate) of: ListFor,
     pub(crate) order: Vec<u64>,
     pub(crate) places: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
-    /// Its rows are of more than one network.
+    /// Its rows are of more than one network, and each says which it is of.
     pub(crate) names_networks: bool,
+    /// The agents came up, and the picked one is still to be brought in sight.
+    pub(crate) comes_up: Cell<bool>,
+    start: Option<u64>,
     at: HashMap<u64, usize>,
     rows: Rc<HashMap<u64, SpotRow>>,
     out: Out,
@@ -200,18 +227,21 @@ impl Laid {
         self.at.get(&number).copied()
     }
 
-    /// The row picked, or the first where none is, or the one that was is not in this list.
-    pub(crate) fn picked(&self, pick: Option<u64>) -> Option<u64> {
-        let listed = pick.filter(|row| self.at.contains_key(row));
-        listed.or_else(|| self.order.first().copied())
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self.of, ListFor::Ask { .. })
     }
 
-    /// Whether Enter has its row: the one the person went to, or the first once `text` found it, not
-    /// an earlier one. With no row, whether none is still to come.
+    /// The row picked, or the one a list starts at where none is, or the one that was is not in it.
+    pub(crate) fn picked(&self, pick: Option<u64>) -> Option<u64> {
+        pick.filter(|row| self.at.contains_key(row)).or(self.start)
+    }
+
+    /// Whether Enter has its row: the one the person went to, or the one the list starts at once the
+    /// text typed found it, not an earlier one. With no row, whether none is still to come.
     pub(crate) fn has_the_row_enter_runs(&self, pick: Option<u64>) -> bool {
         let is_theirs = pick.is_some_and(|row| self.at.contains_key(&row));
-        let is_found = match self.order.first() {
-            Some(first) => !self.out.earlier.contains(first),
+        let is_found = match &self.start {
+            Some(start) => !self.out.earlier.contains(start),
             None => !self.out.any,
         };
         is_theirs | is_found
@@ -233,6 +263,8 @@ pub(crate) struct SpotlightView {
     prefs: Entity<Slice<Prefs>>,
     offers: Entity<Derived<Offers>>,
     running: Option<Running>,
+    /// The app's own, beside a picked one that lays no asking out.
+    for_ask: Option<Running>,
     /// What the person picked when this last settled for a view; none before it first did.
     settled_for: Option<Option<SpotlightFrom>>,
     /// The code of the one picked last taken, whether it could run or not.
@@ -243,7 +275,7 @@ pub(crate) struct SpotlightView {
     kept: Option<abi::BlobId>,
     numbers: RandomState,
     last: u64,
-    found: Option<Rc<Found>>,
+    listed: Option<ForTheView>,
     /// Handed over and not laid out yet, the newest last; the one laid out stays.
     fed: Vec<Fed>,
     laid: Option<Rc<Laid>>,
@@ -272,13 +304,14 @@ impl SpotlightView {
             prefs,
             offers,
             running: None,
+            for_ask: None,
             settled_for: None,
             took: None,
             reading: None,
             kept: None,
             numbers: RandomState::new(),
             last: 0,
-            found: None,
+            listed: None,
             fed: Vec::new(),
             laid: None,
             shown: None,
@@ -411,34 +444,84 @@ impl SpotlightView {
         handed: Vec<Version>,
         cx: &mut Context<Self>,
     ) {
+        self.running = Some(Self::seated(from, code, handed, cx));
+        self.have_ask_laid_out(cx);
+        self.start_the_list_over(cx);
+    }
+
+    fn seated(
+        from: Option<SpotlightFrom>,
+        code: Blob,
+        handed: Vec<Version>,
+        cx: &mut Context<Self>,
+    ) -> Running {
         let seat = cx.new(|cx| Seat::apart(spotlight_view::NAME, code, cx));
         let heard = [
-            cx.subscribe(&seat, |this, _, turn: &Turn, cx| this.heard(turn, cx)),
-            cx.observe(&seat, |_, _, cx| cx.notify()),
+            cx.subscribe(&seat, |this, seat, turn: &Turn, cx| {
+                this.heard(&seat, turn, cx)
+            }),
+            cx.observe(&seat, |this, _, cx| {
+                this.have_ask_laid_out(cx);
+                cx.notify();
+            }),
         ];
-        self.running = Some(Running {
+        Running {
             from,
             seat,
             given: handed.last().map(|version| version.code),
             handed,
             _heard: heard,
-        });
+        }
+    }
+
+    /// Another view lays out what the window lists from now on.
+    fn start_the_list_over(&mut self, cx: &mut Context<Self>) {
         self.laid = None;
         self.place(cx);
         self.hand_over(cx);
         cx.notify();
     }
 
+    fn asks(&self) -> bool {
+        self.listed.as_ref().is_some_and(ForTheView::asks)
+    }
+
+    /// The one that lays out what the window lists now.
+    fn in_front(&self) -> Option<&Running> {
+        let for_ask = self.for_ask.as_ref().filter(|_| self.asks());
+        for_ask.or(self.running.as_ref())
+    }
+
+    /// While the person asks, the app's own lays that out beside a picked one that does not. One
+    /// that has yet to open is waited for.
+    fn have_ask_laid_out(&mut self, cx: &mut Context<Self>) {
+        let picked = self.running.as_ref().filter(|it| it.from.is_some());
+        let lays_it_out = picked.map_or(Some(true), |picked| picked.lays_ask_out(cx));
+        match (lays_it_out, self.for_ask.is_some()) {
+            (Some(true), true) => self.for_ask = None,
+            (Some(false), false) if self.asks() => {
+                let own = Self::seated(None, spotlight_view::carried(), Vec::new(), cx);
+                self.for_ask = Some(own);
+            }
+            _ => return,
+        }
+        if self.asks() {
+            self.start_the_list_over(cx);
+        }
+    }
+
     /// Spotlight opened over a window, or that window's size moved.
     pub(crate) fn show(&mut self, shown: Shown, cx: &mut Context<Self>) {
         let opens = self.shown.as_ref().map(|was| was.over) != Some(shown.over);
         self.shown = Some(shown);
+        if opens {
+            (self.laid, self.listed) = (None, None);
+            self.fed.clear();
+        }
         self.place(cx);
         if !opens {
             return;
         }
-        (self.laid, self.found) = (None, None);
-        self.fed.clear();
         match self.settled_for.is_some() {
             true => self.take_what_is_listed(cx),
             false => self.settle(cx),
@@ -455,121 +538,91 @@ impl SpotlightView {
     }
 
     fn place(&self, cx: &mut Context<Self>) {
-        let Some(running) = &self.running else {
-            return;
-        };
-        let shown = self.shown.clone();
-        running.seat.update(cx, |seat, cx| {
-            let placed = Placed {
-                hidden: shown.is_none(),
-                ..Placed::default()
-            };
-            seat.set_placed(placed, cx);
-            if let Some(shown) = shown {
-                seat.set_spotlight_rows(shown.rows, cx);
-                seat.place(shown.window, Some(shown.body), true, cx);
-            }
-        });
+        let in_front = self.in_front().map(|running| running.seat.entity_id());
+        for running in [&self.running, &self.for_ask].into_iter().flatten() {
+            let is_in_front = Some(running.seat.entity_id()) == in_front;
+            let shown = self.shown.clone().filter(|_| is_in_front);
+            running.seat.update(cx, |seat, cx| {
+                let placed = Placed {
+                    hidden: shown.is_none(),
+                    ..Placed::default()
+                };
+                seat.set_placed(placed, cx);
+                if let Some(shown) = shown {
+                    seat.set_spotlight_rows(shown.rows, cx);
+                    seat.place(shown.window, Some(shown.body), true, cx);
+                }
+            });
+        }
     }
 
-    /// What was found, for the view to lay out.
-    pub(crate) fn feed(&mut self, found: &Rc<Found>, cx: &mut Context<Self>) {
-        if self.found.as_ref() == Some(found) {
+    /// What the window lists, for the view to lay out.
+    pub(crate) fn feed(&mut self, listed: &ForTheView, cx: &mut Context<Self>) {
+        if self.listed.as_ref() == Some(listed) {
             return;
         }
-        self.found = Some(found.clone());
+        let turned = self.asks() != listed.asks();
+        self.listed = Some(listed.clone());
         self.last += 1;
-        if self.stopped(cx).is_some() {
+        if turned | self.stopped(cx).is_some() {
             self.fed.clear();
         }
-        self.fed.push(self.numbered(found, cx));
-        self.hand_over(cx);
+        self.fed.push(self.numbered(listed, cx));
+        self.have_ask_laid_out(cx);
+        match turned {
+            true => self.start_the_list_over(cx),
+            false => self.hand_over(cx),
+        }
     }
 
     fn hand_over(&self, cx: &mut Context<Self>) {
-        let (Some(running), Some(fed)) = (&self.running, self.fed.last()) else {
+        let (Some(running), Some(fed)) = (self.in_front(), self.fed.last()) else {
             return;
         };
         let feed = SpotlightFeed {
             number: fed.number,
-            found: fed.found.clone(),
+            lists: fed.lists.clone(),
         };
         (running.seat).update(cx, |seat, cx| seat.set_spotlight(feed, cx));
     }
 
-    /// Each row under a number of its own, which it keeps for as long as the app runs: made of
-    /// what it runs, with a seed no network can know, so none can have a row take another's place.
-    fn numbered(&self, found: &Found, cx: &App) -> Fed {
-        let t = Tongue::of(cx);
-        let recent = &self.prefs.read(cx).get().spotlight_recent;
-        let mut rows = HashMap::new();
-        let mut number = |row: &SpotRow, key: &str| {
-            let mut number = self.numbers.hash_one((row.chain(), key));
-            while rows.contains_key(&number) {
-                number = number.wrapping_add(1);
-            }
-            rows.insert(number, row.clone());
-            number
+    fn numbered(&self, listed: &ForTheView, cx: &App) -> Fed {
+        let mut rows = Numbering {
+            numbers: &self.numbers,
+            recent: &self.prefs.read(cx).get().spotlight_recent,
+            t: Tongue::of(cx),
+            rows: HashMap::new(),
         };
-        let mut numbered = |row: &SpotRow| {
-            let key = row.spot.key();
-            let ran = recent.standing(row.chain(), &key);
-            let network = row.network.as_ref().map(|network| network.label.clone());
-            SpotlightRow {
-                row: number(row, &key),
-                title: row.title.to_string(),
-                meta: row.meta.to_string(),
-                kind: row.kind.of(t).to_string(),
-                network: network.unwrap_or_default(),
-                app: matches!(row.spot, super::Spot::Open(_)),
-                used: ran.map_or(0, |(_, times)| u32::try_from(times).unwrap_or(u32::MAX)),
-                last_used: ran.and_then(|(at, _)| u32::try_from(at).ok()),
+        let (lists, start, out) = match listed {
+            ForTheView::Found(found) => {
+                let (found, out) = rows.found(found);
+                (SpotlightLists::Found(Arc::new(found)), None, out)
+            }
+            ForTheView::Ask(ask) => {
+                let (ask, out) = rows.ask(ask);
+                let start = ask.to;
+                (SpotlightLists::Ask(Arc::new(ask)), start, out)
             }
         };
-        let mut sources = Vec::with_capacity(found.sources.len());
-        let mut earlier = HashSet::new();
-        for source in &found.sources {
-            let mut sections = Vec::with_capacity(source.sections.len());
-            for section in &source.sections {
-                let title = section.title.clone();
-                let rows: Vec<SpotlightRow> = section.rows.iter().map(&mut numbered).collect();
-                if source.earlier & title.is_some() {
-                    earlier.extend(rows.iter().map(|row| row.row));
-                }
-                sections.push(SpotlightSection {
-                    title: title.unwrap_or_default(),
-                    rows,
-                });
-            }
-            sources.push(SpotlightSource {
-                in_front: source.in_front,
-                searching: source.searching,
-                missed: source.missed,
-                sections,
-                earlier: source.earlier,
-            });
-        }
-        let text = found.text.clone();
         Fed {
             number: self.last,
-            found: Arc::new(SpotlightFound {
-                text: text.clone(),
-                sources,
-            }),
-            text,
-            rows: Rc::new(rows),
-            out: Out {
-                earlier: Rc::new(earlier),
-                any: (found.sources.iter()).any(|source| source.searching | source.earlier),
-            },
+            of: listed.of(),
+            start,
+            rows: Rc::new(rows.rows),
+            out,
+            lists,
         }
     }
 
-    fn heard(&mut self, turn: &Turn, cx: &mut Context<Self>) {
+    fn heard(&mut self, seat: &Entity<Seat>, turn: &Turn, cx: &mut Context<Self>) {
         for intent in &turn.0 {
+            let is_in_front = self.in_front().is_some_and(|it| it.seat == *seat);
             match intent {
-                Intent::LaidOut(number) => self.laid_out(*number, cx),
-                Intent::Seated => self.keep_what_runs(cx),
+                Intent::LaidOut(number) if is_in_front => self.laid_out(*number, cx),
+                Intent::Seated => {
+                    self.keep_what_runs(cx);
+                    self.have_ask_laid_out(cx);
+                }
                 _ => {}
             }
         }
@@ -587,11 +640,17 @@ impl SpotlightView {
         order.retain(|row| fed.rows.contains_key(row));
         let mut chains = (order.iter()).filter_map(|row| fed.rows.get(row)?.chain());
         let first = chains.next();
-        let names_networks = chains.any(|chain| Some(chain) != first);
+        let of_several = chains.any(|chain| Some(chain) != first);
+        let start = fed.start.filter(|row| order.contains(row));
+        let was = self.laid.as_ref().filter(|laid| laid.of == fed.of);
+        let is_up = was.is_some_and(|laid| !laid.comes_up.get());
+        let choosing = ListFor::Ask { choosing: true };
         self.laid = Some(Rc::new(Laid {
-            text: fed.text.clone(),
+            of: fed.of.clone(),
             places: Rc::default(),
-            names_networks,
+            names_networks: of_several & matches!(fed.of, ListFor::Text(_)),
+            comes_up: Cell::new((fed.of == choosing) & !is_up),
+            start: start.or_else(|| order.first().copied()),
             at: order
                 .iter()
                 .enumerate()
@@ -627,20 +686,18 @@ impl SpotlightView {
     }
 
     pub(crate) fn tree(&self, cx: &App) -> Option<Entity<ViewTree>> {
-        self.running.as_ref()?.seat.read(cx).tree()
+        self.in_front()?.seat.read(cx).tree()
     }
 
     /// Whose view stopped, where the one that runs did: none for the app's own.
     pub(crate) fn stopped(&self, cx: &App) -> Option<Option<&SpotlightFrom>> {
-        let running = self.running.as_ref()?;
-        let standin = running.seat.read(cx).standin();
-        let stopped = standin.is_some_and(|standin| !standin.loading);
-        stopped.then_some(running.from.as_ref())
+        let running = self.in_front()?;
+        running.stopped(cx).then_some(running.from.as_ref())
     }
 
     /// Starts the app's own view over, after it stopped.
     pub(crate) fn start_over(&self, cx: &App) {
-        if let Some(running) = &self.running {
+        if let Some(running) = self.in_front() {
             running.seat.read(cx).give(spotlight_view::carried());
         }
     }
@@ -705,6 +762,118 @@ impl SpotlightView {
             Theirs::Unsaid => (!runs).then_some(Hindered::Coming),
         };
         choices
+    }
+}
+
+/// The rows of one list, each under a number of its own, which it keeps for as long as the app runs:
+/// made of what it runs, with a seed no network can know, so none can have a row take another's place.
+struct Numbering<'a> {
+    numbers: &'a RandomState,
+    recent: &'a SpotlightRecent,
+    t: Tongue,
+    rows: HashMap<u64, SpotRow>,
+}
+
+impl Numbering<'_> {
+    fn number(&mut self, row: &SpotRow, key: &str) -> u64 {
+        let mut number = self.numbers.hash_one((row.chain(), key));
+        while self.rows.contains_key(&number) {
+            number = number.wrapping_add(1);
+        }
+        self.rows.insert(number, row.clone());
+        number
+    }
+
+    fn row(&mut self, row: &SpotRow) -> SpotlightRow {
+        let key = row.spot.key();
+        let ran = self.recent.standing(row.chain(), &key);
+        let network = row.network.as_ref().map(|network| network.label.clone());
+        SpotlightRow {
+            row: self.number(row, &key),
+            title: row.title.to_string(),
+            meta: row.meta.to_string(),
+            kind: row.kind.of(self.t).to_string(),
+            network: network.unwrap_or_default(),
+            app: matches!(row.spot, super::Spot::Open(_)),
+            used: ran.map_or(0, |(_, times)| u32::try_from(times).unwrap_or(u32::MAX)),
+            last_used: ran.and_then(|(at, _)| u32::try_from(at).ok()),
+        }
+    }
+
+    fn found(&mut self, found: &Found) -> (SpotlightFound, Out) {
+        let mut sources = Vec::with_capacity(found.sources.len());
+        let mut earlier = HashSet::new();
+        for source in &found.sources {
+            let mut sections = Vec::with_capacity(source.sections.len());
+            for section in &source.sections {
+                let title = section.title.clone();
+                let rows: Vec<SpotlightRow> =
+                    section.rows.iter().map(|row| self.row(row)).collect();
+                if source.earlier & title.is_some() {
+                    earlier.extend(rows.iter().map(|row| row.row));
+                }
+                sections.push(SpotlightSection {
+                    title: title.unwrap_or_default(),
+                    rows,
+                });
+            }
+            sources.push(SpotlightSource {
+                in_front: source.in_front,
+                searching: source.searching,
+                missed: source.missed,
+                sections,
+                earlier: source.earlier,
+            });
+        }
+        let out = Out {
+            earlier: Rc::new(earlier),
+            any: (found.sources.iter()).any(|source| source.searching | source.earlier),
+        };
+        let text = found.text.clone();
+        (SpotlightFound { text, sources }, out)
+    }
+
+    fn ask(&mut self, ask: &Askable) -> (SpotlightAsk, Out) {
+        let mut to = None;
+        let mut networks = Vec::with_capacity(ask.networks.len());
+        for on in &ask.networks {
+            let agents = match &on.agents {
+                None => SpotlightAgents::Reading,
+                Some(Err(why)) => SpotlightAgents::Unread(why.clone()),
+                Some(Ok(agents)) => {
+                    let mut rows = Vec::with_capacity(agents.len());
+                    for agent in agents {
+                        let row = self.row(agent);
+                        if ask.to.as_ref() == Some(&agent.picked()) {
+                            to = Some(row.row);
+                        }
+                        rows.push(row);
+                    }
+                    SpotlightAgents::These(rows)
+                }
+            };
+            networks.push(SpotlightAskable {
+                network: on.network.clone(),
+                agents,
+            });
+        }
+        let out = Out {
+            any: ask.networks.iter().any(|on| on.agents.is_none()),
+            ..Out::default()
+        };
+        let stands = match &ask.stands {
+            Asking::Typing => SpotlightAsked::NotSent,
+            Asking::Sending { .. } => SpotlightAsked::Sending,
+            Asking::Refused(why) => SpotlightAsked::Refused(why.clone()),
+            Asking::Unknown { .. } => SpotlightAsked::InDoubt,
+        };
+        let ask = SpotlightAsk {
+            networks,
+            to,
+            choosing: ask.choosing,
+            stands,
+        };
+        (ask, out)
     }
 }
 

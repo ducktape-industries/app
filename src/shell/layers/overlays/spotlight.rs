@@ -1,6 +1,6 @@
-//! ⌘K: search the programs, the networks and the things to do. The field, the footer and each row
-//! are the app's; where the rows stand is the view's that lays Spotlight out (`SpotlightView`),
-//! drawn between them.
+//! ⌘K: search the programs, the networks and the things to do, or ask an agent (`spotlight/ask.rs`).
+//! The field, the footer and each row are the app's; where the rows stand is the view's that lays
+//! Spotlight out (`SpotlightView`), drawn between them.
 
 use super::super::super::ink::*;
 use super::super::fields;
@@ -8,7 +8,7 @@ use super::{ASK_PLACEHOLDER, CARD_EDGE, DIALOG_EDGE, OverlayLayer, card_edge, di
 use crate::a11y::{Control as _, Named as _};
 use crate::render::pointer::{Load, lifts};
 use crate::shell::entities::{
-    Overlay, Picked, Spot, SpotRow, SpotlightLaid as Laid, SpotlightList, SpotlightMode,
+    ListFor, Overlay, Picked, Spot, SpotRow, SpotlightLaid as Laid, SpotlightList, SpotlightMode,
     SpotlightShown, actions,
 };
 use crate::shell::keys;
@@ -25,9 +25,6 @@ mod ask;
 #[cfg(test)]
 mod tests;
 
-pub(super) use ask::AgentRows;
-use ask::AskKeys;
-
 const FIELD: f32 = design::height::CONTROL as f32 + 2. * design::spacing::MD as f32;
 const ROW: f32 = design::height::CONTROL as f32 + 2. * design::spacing::XXS as f32;
 const LIST_EDGE: f32 = 6.;
@@ -42,11 +39,17 @@ fn a_row_shows_over_the_footer(card_tall: f32) -> bool {
     card_tall >= 2. * CARD_EDGE + FIELD + 2. * LIST_EDGE + 2. * ROW
 }
 
-/// Enter pressed in Search: the picked row runs once the list for `text` is drawn, the first one only
-/// where `text` found it, in a window of its own where `another` asks for one.
+/// Enter pressed over a list: the picked row runs once the list `on` names is drawn, in Search the
+/// first one only where the text typed found it, in a window of its own where `another` asks for one.
 pub(super) struct Enter {
-    text: String,
+    on: ListFor,
     another: bool,
+}
+
+impl Enter {
+    pub(super) fn waits_for(&self, list: &ListFor) -> bool {
+        self.on == *list
+    }
 }
 
 /// What the rows of one list are drawn by.
@@ -62,14 +65,21 @@ struct Line {
     seen: AnyElement,
 }
 
-/// Notes the place in `list` of the row it is drawn over, in sight or a scroll away.
-fn noting(laid: &Laid, number: u64, list: ScrollHandle) -> impl IntoElement {
-    let places = laid.places.clone();
+/// Notes the place in `list` of the row it is drawn over, in sight or a scroll away, and scrolls to
+/// the `picked` one of a list that just came up.
+fn noting(laid: Rc<Laid>, number: u64, picked: bool, list: ScrollHandle) -> impl IntoElement {
     let note = canvas(
-        move |bounds, _, _| {
+        move |bounds, window, _| {
             let from = list.bounds().origin + list.offset();
             let place = Bounds::new(bounds.origin - from, bounds.size);
-            places.borrow_mut().insert(number, place);
+            laid.places.borrow_mut().insert(number, place);
+            if picked && laid.comes_up.take() {
+                window.on_next_frame(move |window, _| {
+                    if reveal(&laid, number, &list) {
+                        window.refresh();
+                    }
+                });
+            }
         },
         |_, _, _, _| {},
     );
@@ -84,10 +94,11 @@ fn shows(place: Bounds<Pixels>, shown: Size<Pixels>, reached: Pixels) -> bool {
     down & (across >= px(ROW_SHOWS))
 }
 
-/// Scrolls `list` as little as shows the row, or to its first line for its first row.
-fn reveal(laid: &Laid, number: u64, list: &ScrollHandle) {
+/// Scrolls `list` as little as shows the row, or to its first line for its first row, and says
+/// whether it had to.
+fn reveal(laid: &Laid, number: u64, list: &ScrollHandle) -> bool {
     let Some(place) = laid.places.borrow().get(&number).copied() else {
-        return;
+        return false;
     };
     let (at, tall) = (list.offset(), list.bounds().size.height);
     let above = match laid.at(number) {
@@ -99,13 +110,20 @@ fn reveal(laid: &Laid, number: u64, list: &ScrollHandle) {
     let to = match (above < shown, below > shown + tall) {
         (true, _) => above,
         (false, true) => below - tall,
-        (false, false) => return,
+        (false, false) => return false,
     };
     list.set_offset(point(at.x, -to));
+    true
 }
 
 /// The view that lays the list out stopped: whose it was, and the way on.
-fn stopped(whose: Option<&SpotlightFrom>, on: impl IntoElement, ink: &Ink, t: Tongue) -> Div {
+fn stopped(
+    whose: Option<&SpotlightFrom>,
+    asks: bool,
+    on: impl IntoElement,
+    ink: &Ink,
+    t: Tongue,
+) -> Div {
     let title = match whose {
         Some(from) => t.says(
             format!("{}\u{2019}s Spotlight stopped", from.network),
@@ -113,10 +131,16 @@ fn stopped(whose: Option<&SpotlightFrom>, on: impl IntoElement, ink: &Ink, t: To
         ),
         None => t.says("Spotlight stopped", "Spotlight가 멈췄습니다"),
     };
-    let said = t.says(
-        "It can\u{2019}t show what was found.",
-        "찾은 결과를 보여 주지 못하고 있습니다.",
-    );
+    let said = match asks {
+        true => t.says(
+            "It can\u{2019}t show whom you can ask.",
+            "물어볼 에이전트를 보여 주지 못하고 있습니다.",
+        ),
+        false => t.says(
+            "It can\u{2019}t show what was found.",
+            "찾은 결과를 보여 주지 못하고 있습니다.",
+        ),
+    };
     div()
         .px(px(design::spacing::BLOCK as f32))
         .py(px(design::spacing::LG as f32))
@@ -180,10 +204,14 @@ impl OverlayLayer {
         };
         let (asks, offers_ask) = (state.mode == SpotlightMode::Ask, ask.is_some());
         let typed = input.read(cx).focus_handle(cx);
-        let laid = self.spotlight_view.read(cx).laid().cloned();
+        let view = self.spotlight_view.read(cx);
+        let laid = view.laid().cloned();
+        let by_the_view = matches!(listed, Some(SpotlightList::ByTheView(_)));
+        // where the view stopped, the way on is a button under the field: Tab goes to it
+        let tab_switches = offers_ask && !(by_the_view && view.stopped(cx).is_some());
         let picked = match &listed {
             Some(SpotlightList::Filling(row)) => Some((**row).clone()),
-            Some(SpotlightList::Found(_)) => laid.as_ref().and_then(|laid| {
+            Some(SpotlightList::ByTheView(_)) => laid.as_ref().and_then(|laid| {
                 let picked = laid.picked(state.pick)?;
                 laid.row(picked).cloned()
             }),
@@ -205,15 +233,26 @@ impl OverlayLayer {
             (picked.and_then(|row| row.network)).map(|network| (network.label, network.connected));
         let alone = self.inset(window, cx).alone;
         let narrow = is_narrower_than_a_pop_out(window);
+        let name = match asks {
+            true => t.says("Agents", "에이전트"),
+            false => t.says("Results", "결과"),
+        };
+        let lists_agents = laid.as_ref().is_some_and(|laid| {
+            laid.of == ListFor::Ask { choosing: true } || laid.asks() && !laid.order.is_empty()
+        });
         let list = div()
             .id("spotlight-rows")
             .debug_selector(|| "spotlight-rows".into())
-            .scroller_named(Role::ListBox, t.says("Results", "결과"))
-            .when(!alone, |list| list.max_h(px(LIST_TALL)))
+            .when(!asks | lists_agents, |list| {
+                list.scroller_named(Role::ListBox, name).py(px(LIST_EDGE))
+            })
+            .when(asks & lists_agents, |list| {
+                list.border_t_1().border_color(ink.line)
+            })
+            .when(!alone | asks, |list| list.max_h(px(LIST_TALL)))
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.spotlight_rows)
-            .py(px(LIST_EDGE))
+            .track_scroll(self.scroll_of(asks))
             .child(self.list(listed, window, cx));
         let ask = ask.filter(|_| asks);
         let field_said = match asks {
@@ -229,15 +268,15 @@ impl OverlayLayer {
             .when_some(sends_to, |field, agent| field.aria_description(agent))
             .aria_value(input.read(cx).value().to_string())
             .aria_expanded(match asks {
-                true => state.menu.is_some(),
+                true => state.choosing,
                 false => lists_any,
             });
         let native = || fields::inspected(&input, Some(role), Some(field_said.into()), false, cx);
         let field = crate::a11y::inspected(field, native);
         let popped = alone && cfg!(target_os = "macos");
         let focused = typed.is_focused(window);
-        let switch =
-            offers_ask.then(|| ask::mode_switch(&ink, state.mode, &self.spotlight, &input, t));
+        let switch = offers_ask
+            .then(|| ask::mode_switch(&ink, state.mode, tab_switches, &self.spotlight, &input, t));
         let header = div()
             .h(px(FIELD))
             .flex_shrink_0()
@@ -264,29 +303,26 @@ impl OverlayLayer {
                     .child(keycap(&ink, Cap::Escape.drawn()))
             });
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
-        let ask_keys = AskKeys {
-            asks,
-            menu: state.menu,
-            rows: ask.as_ref().map_or(0, |ask| ask.menu().len()),
-            start: ask.as_ref().map_or(0, |ask| ask.menu_start()),
-        };
-        let (body, foot) = match &ask {
-            Some(ask) => {
-                let (body, foot) = self.ask_parts(ask, &state, &ink, &typed, t);
-                (body, Some(foot))
-            }
-            None => (
-                list.into_any_element(),
-                lists_any.then(|| footer(&ink, network, verbs)),
+        let (answers, foot) = match &ask {
+            Some(ask) => (
+                Some(self.answers(ask, state.choosing, &ink, t)),
+                Some(ask::foot(
+                    ask,
+                    network,
+                    state.choosing,
+                    tab_switches,
+                    &ink,
+                    t,
+                )),
             ),
+            None => (None, lists_any.then(|| footer(&ink, network, verbs))),
         };
         let spotlight = self.spotlight.clone();
-        let (switched, unlisted) = (spotlight.clone(), spotlight.clone());
+        let (switched, put_away) = (spotlight.clone(), spotlight);
         let other = match state.mode {
             SpotlightMode::Search => SpotlightMode::Ask,
             SpotlightMode::Ask => SpotlightMode::Search,
         };
-        let lists_agents = state.menu.is_some();
         let layer = cx.entity().downgrade();
         let (top, tall) = dialog_fit(self.room(window).1, self.inset(window, cx), 490., 84.);
         scrim(
@@ -317,21 +353,18 @@ impl OverlayLayer {
                         .h_auto()
                         .self_start(),
                 };
-                card.when(offers_ask, |card| {
+                card.when(tab_switches, |card| {
                     card.key_context(keys::ASKS)
                         .on_action(move |_: &keys::SwitchMode, _, cx| {
                             ask::to_mode(other, &switched, cx)
                         })
                 })
-                .when(lists_agents, |card| {
+                .when(state.choosing, |card| {
                     card.on_action(move |_: &keys::CloseOverlay, _, cx| {
-                        unlisted.update(cx, |spotlight, cx| spotlight.hide_menu(cx))
+                        put_away.update(cx, |spotlight, cx| spotlight.choose(false, cx))
                     })
                 })
                 .capture_key_down(move |event: &KeyDownEvent, _, cx| {
-                    if ask_keys.took(event, &spotlight, cx) {
-                        return;
-                    }
                     let secondary = event.keystroke.modifiers.secondary(cx);
                     let does: fn(&mut OverlayLayer, &mut Context<OverlayLayer>) =
                         match (event.keystroke.key.as_str(), secondary) {
@@ -343,7 +376,15 @@ impl OverlayLayer {
                     cx.stop_propagation();
                     let _ = layer.update(cx, does);
                 })
-                .child(div().flex().flex_col().min_h_0().child(header).child(body))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .child(header)
+                        .children(answers)
+                        .child(list),
+                )
                 .children(foot.filter(|_| alone || a_row_shows_over_the_footer(tall)))
                 .into_any_element()
             },
@@ -352,7 +393,15 @@ impl OverlayLayer {
 }
 
 impl OverlayLayer {
-    /// What stands between the field and the footer.
+    /// Where the list is scrolled to: Search and Ask each keep their own.
+    fn scroll_of(&self, asks: bool) -> &ScrollHandle {
+        match asks {
+            true => &self.agent_rows,
+            false => &self.spotlight_rows,
+        }
+    }
+
+    /// What the view that lays Spotlight out draws, or the act being filled in.
     fn list(
         &self,
         listed: Option<SpotlightList>,
@@ -370,6 +419,7 @@ impl OverlayLayer {
             return div().relative().child(said).child(seen).into_any_element();
         }
         let view = self.spotlight_view.read(cx);
+        let asks = matches!(&listed, Some(SpotlightList::ByTheView(listed)) if listed.asks());
         if let Some(whose) = view.stopped(cx).filter(|_| listed.is_some()) {
             let whose = whose.cloned();
             let (field, prefs) = (self.field.clone(), self.prefs.clone());
@@ -387,7 +437,7 @@ impl OverlayLayer {
             };
             let id = "spotlight/goes-on";
             let on = button_in_window(id, on, Kind::Small, goes_on, Press::Ready, &ink);
-            return stopped(whose.as_ref(), on, &ink, t).into_any_element();
+            return stopped(whose.as_ref(), asks, on, &ink, t).into_any_element();
         }
         let is_laid = view.laid().is_some();
         let tree = view.tree(cx).filter(|_| listed.is_some());
@@ -400,12 +450,12 @@ impl OverlayLayer {
         }
     }
 
-    /// What was found, or how it is drawn, moved: the view that lays the list out is handed it
-    /// while this window shows the list.
+    /// What was found, whom the person can ask, or how it is drawn, moved: the view that lays the
+    /// list out is handed it while this window shows the list.
     pub(super) fn list_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let over = self.key;
         let list = self.drawn.read(cx).get().spotlight.clone();
-        let Some(SpotlightList::Found(found)) = list else {
+        let Some(SpotlightList::ByTheView(listed)) = list else {
             self.enters = None;
             (self.spotlight_view).update(cx, |view, cx| view.hide(over, cx));
             return;
@@ -430,11 +480,15 @@ impl OverlayLayer {
             let picked = laid.picked(layer.spotlight.read(cx).get().pick) == Some(number);
             let row = laid.row(number)?.clone();
             let rows = Rows {
-                chords: &chords,
+                chords: match laid.asks() {
+                    true => &[],
+                    false => &chords,
+                },
                 names_networks: laid.names_networks,
             };
             let Line { said, seen } = layer.line(nth, row, picked, &rows, window, cx);
-            let note = noting(&laid, number, layer.spotlight_rows.clone());
+            let list = layer.scroll_of(laid.asks()).clone();
+            let note = noting(laid, number, picked, list);
             Some(DrawnRow {
                 said: said.child(note).into_any_element(),
                 seen,
@@ -452,7 +506,7 @@ impl OverlayLayer {
         };
         self.spotlight_view.update(cx, |view, cx| {
             view.show(shown, cx);
-            view.feed(&found, cx);
+            view.feed(&listed, cx);
         });
     }
 
@@ -464,21 +518,29 @@ impl OverlayLayer {
         cx.notify();
     }
 
+    /// An arrow: in Ask the first one down brings the agents up.
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {
         self.enters = None;
-        let pick = self.spotlight.read(cx).get().pick;
+        let state = self.spotlight.read(cx).get();
+        let (pick, asks) = (state.pick, state.mode == SpotlightMode::Ask);
+        if asks & !state.choosing {
+            if down {
+                (self.spotlight).update(cx, |spotlight, cx| spotlight.choose(true, cx));
+            }
+            return;
+        }
         let Some(laid) = self.spotlight_view.read(cx).laid().cloned() else {
             return;
         };
         if let Some(to) = laid.step(pick, down) {
-            reveal(&laid, to, &self.spotlight_rows);
+            reveal(&laid, to, self.scroll_of(laid.asks()));
             (self.spotlight).update(cx, |spotlight, cx| spotlight.pick(Some(to), cx));
         }
     }
 
     pub(super) fn enter(&mut self, another: bool, cx: &mut Context<Self>) {
-        let text = self.spotlight.read(cx).get().query.trim().to_owned();
-        self.enters = Some(Enter { text, another });
+        let on = self.spotlight.read(cx).get().list_for();
+        self.enters = Some(Enter { on, another });
         cx.notify();
     }
 
@@ -488,7 +550,7 @@ impl OverlayLayer {
             return false;
         };
         let pick = self.spotlight.read(cx).get().pick;
-        (laid.text == enter.text) & laid.has_the_row_enter_runs(pick)
+        enter.waits_for(&laid.of) & laid.has_the_row_enter_runs(pick)
     }
 
     /// Enter's row runs only where the person could see it: the view may have put it out of sight.
@@ -500,7 +562,7 @@ impl OverlayLayer {
         let ran = self.spotlight_view.read(cx).laid().and_then(|laid| {
             let number = laid.picked(pick)?;
             let place = laid.places.borrow().get(&number).copied()?;
-            let list = &self.spotlight_rows;
+            let list = self.scroll_of(laid.asks());
             let shown = list.bounds().size;
             let shows = shows(place, shown, shown.height + list.max_offset().y);
             laid.row(number).filter(|_| shows).map(SpotRow::picked)
@@ -538,7 +600,14 @@ impl OverlayLayer {
         let chord = (rows.chords.iter())
             .find(|(name, _)| *name == row.title)
             .map(|(_, chord)| chord.clone());
-        let icon = lead(&row.spot);
+        let lead = match lead(&row.spot) {
+            Some(icon) => {
+                let icon = gpui_kit::component::Icon::new(icon);
+                icon.size(px(design::height::ICON as f32))
+                    .into_any_element()
+            }
+            None => ask::letter(&name).into_any_element(),
+        };
         let named = (row.network.as_ref())
             .filter(|_| rows.names_networks)
             .map(|network| Words::as_is(network.label.clone()));
@@ -591,9 +660,7 @@ impl OverlayLayer {
                     .justify_center()
                     .bg(if picked { ink.bg } else { ink.raised })
                     .text_color(ink.ink)
-                    .child(
-                        gpui_kit::component::Icon::new(icon).size(px(design::height::ICON as f32)),
-                    ),
+                    .child(lead),
             )
             .child(
                 sans(
@@ -794,9 +861,11 @@ fn enters(picked: Option<&SpotRow>, t: Tongue) -> Words {
     }
 }
 
-fn lead(spot: &Spot) -> IconName {
+/// The icon in front of a row; none for an agent, whose letter stands there.
+fn lead(spot: &Spot) -> Option<IconName> {
     use crate::backend::Appearance;
-    match spot {
+    let icon = match spot {
+        Spot::Agent(_) => return None,
         Spot::Open(_) | Spot::Another(_) => IconName::WindowRestore,
         Spot::Network(NetworkAction::Add) => IconName::Plus,
         Spot::Network(NetworkAction::Manage) => IconName::Settings,
@@ -815,5 +884,6 @@ fn lead(spot: &Spot) -> IconName {
         Spot::Appearance(Appearance::Light) => IconName::Sun,
         Spot::Appearance(Appearance::Dark) => IconName::Moon,
         Spot::Appearance(Appearance::System) => IconName::Palette,
-    }
+    };
+    Some(icon)
 }

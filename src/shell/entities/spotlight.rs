@@ -1,7 +1,7 @@
 //! ⌘K, one for the whole app: what is typed, the picked row, and what the text finds, held apart by
 //! who found it, each network and then the app itself: in which order it is listed is for the view
-//! that lays it out to say (`spotlight_view.rs`). In Ask, where the typed text sent to an agent
-//! stands.
+//! that lays it out to say (`spotlight_view.rs`). In Ask, whom the typed text can be sent to, for
+//! that same view, and where it stands once it is sent.
 use super::overlays::{ActSpot, SettingsPage};
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
@@ -15,6 +15,7 @@ use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::runtime::pages;
 use ducktape_host::session::NetworkAction;
 use gpui_kit::Context;
+use std::rc::Rc;
 use view_wire::methods::{Findable, SlotAskee, SlotEnd, SlotFound, SlotFoundRow};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,7 +24,8 @@ pub(crate) struct SpotlightState {
     /// The row of the list picked, by its number; none for the first.
     pub(crate) pick: Option<u64>,
     pub(crate) mode: Mode,
-    pub(crate) menu: Option<usize>,
+    /// The person is picking whom to ask.
+    pub(crate) choosing: bool,
     pub(crate) asking: Asking,
     pub(crate) ask_picked: Option<(String, u64)>,
     pub(crate) filling: Option<Picked>,
@@ -110,23 +112,16 @@ impl Spotlight {
         self.edit(|spotlight| spotlight.turned_to(mode), cx);
     }
 
-    pub(crate) fn show_menu(&mut self, at: usize, cx: &mut Context<Self>) {
-        self.edit(|spotlight| spotlight.menu = Some(at), cx);
-    }
-
-    pub(crate) fn hide_menu(&mut self, cx: &mut Context<Self>) {
-        self.edit(|spotlight| spotlight.menu = None, cx);
-    }
-
-    pub(crate) fn move_menu(&mut self, down: bool, rows: usize, cx: &mut Context<Self>) {
-        self.edit(|spotlight| spotlight.menu_moved(down, rows), cx);
+    /// Shows whom the person can ask, from the one the question goes to now, or puts them away.
+    pub(crate) fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.chooses(choosing), cx);
     }
 
     pub(crate) fn chose_agent(&mut self, chain: String, agent: u64, cx: &mut Context<Self>) {
         self.edit(
             |spotlight| {
                 spotlight.ask_picked = Some((chain, agent));
-                spotlight.menu = None;
+                spotlight.chooses(false);
             },
             cx,
         );
@@ -151,6 +146,7 @@ const NETWORK: Both<&str> = Both::new("Network", "네트워크");
 const COMMAND: Both<&str> = Both::new("Command", "명령");
 const NOT_CONNECTED: Both<&str> = Both::new("not connected", "연결 안 됨");
 const SETTINGS: Both<&str> = Both::new("Settings", "설정");
+const AGENT: Both<&str> = Both::new("Agent", "에이전트");
 
 /// A network Spotlight lists, in the order Settings › Networks lists them: its name, the node a
 /// pick of it reaches, and what it offers once the app holds it connected.
@@ -293,6 +289,52 @@ pub(crate) struct Found {
     /// What was typed, without the spaces around it.
     pub(crate) text: String,
     pub(crate) sources: Vec<Source>,
+}
+
+/// What the window lists under its field, for the view that lays Spotlight out.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ForTheView {
+    Found(Rc<Found>),
+    Ask(Rc<Askable>),
+}
+
+/// What a list is for: a text typed to search for, or whom to ask, the person picking one or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ListFor {
+    Text(String),
+    Ask { choosing: bool },
+}
+
+impl ForTheView {
+    pub(crate) fn of(&self) -> ListFor {
+        match self {
+            Self::Found(found) => ListFor::Text(found.text.clone()),
+            Self::Ask(ask) => ListFor::Ask {
+                choosing: ask.choosing,
+            },
+        }
+    }
+
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self, Self::Ask(_))
+    }
+}
+
+/// Whom the person can ask, network by network, and where what they asked stands. What they type is
+/// not in it: the view that lays this out is never told that.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Askable {
+    pub(crate) networks: Vec<AskableOn>,
+    pub(crate) to: Option<Picked>,
+    pub(crate) choosing: bool,
+    pub(crate) stands: Asking,
+}
+
+/// The agents of one network that answer the person: none until it says, or why they could not be read.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AskableOn {
+    pub(crate) network: String,
+    pub(crate) agents: Option<Result<Vec<SpotRow>, String>>,
 }
 
 /// What one of them found: a network, or the app itself.
@@ -681,8 +723,7 @@ impl SpotlightState {
 
     fn typed(&mut self, query: String) {
         self.query = query;
-        self.pick = None;
-        self.menu = None;
+        self.chooses(false);
         let sending = matches!(self.asking, Asking::Sending { .. });
         if !sending {
             self.asking = Asking::Typing;
@@ -697,16 +738,22 @@ impl SpotlightState {
 
     fn turned_to(&mut self, mode: Mode) {
         self.mode = mode;
-        self.menu = None;
+        self.choosing = false;
     }
 
-    fn menu_moved(&mut self, down: bool, rows: usize) {
-        let at = self.menu.unwrap_or_default();
-        self.menu = Some(match (down, rows) {
-            (_, 0) => 0,
-            (true, rows) => (at + 1).min(rows - 1),
-            (false, _) => at.saturating_sub(1),
-        });
+    fn chooses(&mut self, choosing: bool) {
+        self.choosing = choosing;
+        self.pick = None;
+    }
+
+    /// The list the field asks for as it stands.
+    pub(crate) fn list_for(&self) -> ListFor {
+        match self.mode {
+            Mode::Search => ListFor::Text(self.query.trim().to_owned()),
+            Mode::Ask => ListFor::Ask {
+                choosing: self.choosing,
+            },
+        }
     }
 
     /// The key the next send goes under: the one whose answer went missing, so a second send of it is
@@ -738,7 +785,7 @@ pub(crate) const ASK: &str = "ask";
 
 /// A network Ask can send to: its chain and name, whether its node answers now, the agents
 /// its notifier says the person can ask there (none until it says, or why they could not be
-/// read), and the one picked on it in the menu.
+/// read), and the one picked on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AskNetwork {
     pub(crate) chain: String,
@@ -769,17 +816,8 @@ pub(crate) struct AskDrawn {
     pub(crate) at: usize,
 }
 
-/// One row of the chip's menu: an agent of a network.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AgentRow {
-    pub(crate) chain: String,
-    pub(crate) network: String,
-    pub(crate) agent: SlotAskee,
-    pub(crate) chosen: bool,
-}
-
 impl AskDrawn {
-    /// The chip's network: the one picked in the menu, else the one asked on last, else the
+    /// The chip's network: the one of the agent picked, else the one asked on last, else the
     /// first; nothing with no network to send to.
     pub(crate) fn of(
         networks: Vec<AskNetwork>,
@@ -821,30 +859,43 @@ impl AskDrawn {
         Words::as_is(format!("{named} \u{b7} {}", network.label))
     }
 
-    /// The menu's rows, network by network in their order.
-    pub(crate) fn menu(&self) -> Vec<AgentRow> {
-        let mut rows = Vec::new();
-        for network in &self.networks {
-            let Some(Ok(agents)) = &network.agents else {
-                continue;
+    /// What the view that lays Ask out is given: each network's agents as rows, in its own order.
+    pub(crate) fn listed(&self, spotlight: &SpotlightState, t: Tongue) -> Askable {
+        let to = self.agent().map(|(chain, agent)| Picked {
+            chain: Some(chain),
+            spot: Spot::Agent(agent),
+        });
+        let row = |network: &AskNetwork, agent: &SlotAskee| {
+            let mut row = SpotRow {
+                kind: AGENT.into(),
+                title: Words::as_is(agent.name.clone()),
+                meta: Words::default(),
+                spot: Spot::Agent(agent.account),
+                held: false,
+                network: Some(RowNetwork {
+                    chain: network.chain.clone(),
+                    label: network.label.clone(),
+                    connected: network.connected,
+                }),
             };
-            let chosen = network.chosen();
-            rows.extend(agents.iter().map(|agent| AgentRow {
-                chain: network.chain.clone(),
-                network: network.label.clone(),
-                agent: agent.clone(),
-                chosen: chosen == Some(agent.account),
-            }));
+            if to.as_ref() == Some(&row.picked()) {
+                row.meta = t.says("Ask sends here", "여기로 보냄");
+            }
+            row
+        };
+        let networks = self.networks.iter().map(|network| AskableOn {
+            network: network.label.clone(),
+            agents: (network.agents.as_ref()).map(|read| match read {
+                Ok(agents) => Ok(agents.iter().map(|agent| row(network, agent)).collect()),
+                Err(why) => Err(why.clone()),
+            }),
+        });
+        Askable {
+            networks: networks.collect(),
+            choosing: spotlight.choosing,
+            stands: spotlight.asking.clone(),
+            to,
         }
-        rows
-    }
-
-    /// Where the menu opens: on the chip's agent, else its first row.
-    pub(crate) fn menu_start(&self) -> usize {
-        let chosen = self.agent();
-        (self.menu().iter())
-            .position(|row| Some((row.chain.clone(), row.agent.account)) == chosen)
-            .unwrap_or_default()
     }
 }
 
@@ -1197,7 +1248,7 @@ mod ask_tests {
     }
 
     #[test]
-    fn a_network_picked_in_the_menu_wins_and_a_gone_one_falls_back() {
+    fn the_network_of_the_agent_picked_wins_and_a_gone_one_falls_back() {
         let drawn = AskDrawn::of(two(), Some("a"), &asked_on(&["b"])).unwrap();
         assert_eq!(drawn.at, 0);
         let drawn = AskDrawn::of(two(), Some("gone"), &asked_on(&["gone", "b"])).unwrap();
@@ -1206,19 +1257,34 @@ mod ask_tests {
     }
 
     #[test]
-    fn the_menu_lists_every_read_networks_agents_and_opens_on_the_chips() {
+    fn every_networks_agents_are_listed_and_only_the_one_asked_says_so() {
         let mut networks = two();
         networks.push(AskNetwork {
             agents: None,
             ..network("c", &[], None)
         });
         let drawn = AskDrawn::of(networks, None, &SpotlightRecent::default()).unwrap();
-        let menu = drawn.menu();
-        let named: Vec<(&str, u64, bool)> = (menu.iter())
-            .map(|row| (row.chain.as_str(), row.agent.account, row.chosen))
-            .collect();
-        assert_eq!(named, [("a", 21, true), ("a", 17, false), ("b", 5, true)]);
-        assert_eq!(drawn.menu_start(), 0);
+        let listed = drawn.listed(&SpotlightState::default(), Tongue::English);
+        let said = |on: &AskableOn| -> Vec<(Spot, String)> {
+            let rows = (on.agents.iter()).flat_map(|read| read.as_ref().expect("read"));
+            rows.map(|row| (row.spot.clone(), row.meta.to_string()))
+                .collect()
+        };
+        let said: Vec<_> = listed.networks.iter().map(said).collect();
+        let (tech, chief, ops) = (Spot::Agent(21), Spot::Agent(17), Spot::Agent(5));
+        assert_eq!(
+            said,
+            [
+                vec![
+                    (tech.clone(), "Ask sends here".into()),
+                    (chief, String::new())
+                ],
+                vec![(ops, String::new())],
+                Vec::new()
+            ]
+        );
+        let to = listed.to.expect("whom it goes to");
+        assert_eq!((to.chain.as_deref(), to.spot), (Some("a"), tech));
     }
 
     #[test]
@@ -1271,29 +1337,18 @@ mod ask_tests {
     }
 
     #[test]
-    fn tab_flips_the_mode_and_closes_the_menu_and_opening_clears_the_text() {
+    fn tab_flips_the_mode_and_puts_the_agents_away_and_opening_clears_the_text() {
         let mut state = SpotlightState {
             query: "old".into(),
-            menu: Some(2),
+            choosing: true,
             ..SpotlightState::default()
         };
         state.turned_to(Mode::Ask);
-        assert_eq!((state.mode, state.menu), (Mode::Ask, None));
+        assert_eq!((state.mode, state.choosing), (Mode::Ask, false));
         state.turned_to(Mode::Search);
         assert_eq!(state.mode, Mode::Search);
         state.open_in(Mode::Ask);
         assert_eq!((state.mode, state.query.as_str()), (Mode::Ask, ""));
-    }
-
-    #[test]
-    fn the_menu_moves_within_its_rows() {
-        let mut state = SpotlightState::default();
-        state.menu_moved(true, 3);
-        state.menu_moved(true, 3);
-        state.menu_moved(true, 3);
-        assert_eq!(state.menu, Some(2));
-        state.menu_moved(false, 3);
-        assert_eq!(state.menu, Some(1));
     }
 }
 

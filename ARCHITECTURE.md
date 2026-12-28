@@ -865,17 +865,32 @@ network that chose it would fight the others over a screen that shows them
 all.
 
 `SpotlightView` (`src/shell/entities/spotlight_view.rs`), one for the whole
-app, runs that view. It hands over what was found with a number for each row,
-and the list the view laid out last (`Laid`) stands whole until it has laid
-out the next. The view says where each row stands (`Node::SpotlightRow`) and
-draws what stands around them. The rest is the app's: it draws the row over
-all of that, tells a screen reader of it where the view put it, so the rows are
-read in their order, runs it on a person's press, and keeps the field, what a
-row runs and what is typed for an action, none of which the view is told. An
+app, runs that view. It hands over what was found (`spotlight.found`) or, while
+the person asks, whom they can ask and where their question stands
+(`spotlight.ask`), with a number for each row, and the list the view laid out
+last (`Laid`) stands whole until it has laid out the next. The view says where
+each row stands (`Node::SpotlightRow`) and draws what stands around them. The
+rest is the app's: it draws the row over all of that, tells a screen reader of
+it where the view put it, so the rows are read in their order, runs it on a
+person's press, and keeps the field, its Search | Ask switch, what a row runs
+and what is typed for an action, none of which the view is told. An
 agent's list (the app gateway) is not the view's: it stands by how well each
 row fits, whatever the person picked. Opened as a page, by a link to its
 program, such a view has nothing to draw and its seat says so
 (`Listing::only_lays_spotlight_out`); its page on the phone offers no Open.
+
+What a person types to an agent is told to no view that lays Spotlight out: the
+app keeps it and hands it to the notifier of the network asked
+(`slot/errands.rs`). The line that names that agent stands between the field and
+the view, and is the app's (`overlays/spotlight/ask.rs`), so no view can name
+one agent while the question goes to another. An agent is a row like any other,
+and running it picks whom the question goes to. A view says that it lays asking
+out by following `spotlight.ask`: as it opens, or a turn later, once it has
+heard that the app answers it (`host.methods`). One that follows it without
+looking has an app before level 120 say that it is too old. The seat tells the
+shell when that begins (`Seat::lays_ask_out`). Beside a picked one that does
+not, or not yet, or that stopped, the app runs its own for that alone, so
+whatever a person picked they can ask.
 
 What a network holds is found by that network's own finder, never by the app:
 the notifier of the program in its `sidebar` role, which runs whether or not
@@ -905,9 +920,9 @@ were not looked through whole, or an empty list would read as "no such thing". I
 is given names alone, never what a message or a page says: what a grant lets a
 session do is find a thing and open it before the person.
 
-The view is shown what every network found, so nothing it is shown may leave
-it. It is seated on a network of its own that reaches no node (`Seat::apart`).
-What it may draw is an allow list
+The view is shown what every network found and whom the person can ask there, so
+nothing it is shown may leave it. It is seated on a network of its own that
+reaches no node (`Seat::apart`). What it may draw is an allow list
 (`crates/host/src/runtime/view/spotlight.rs`, `beyond`), shut to whatever the
 wire adds until somebody opens it. It holds nothing that would stand over the
 app's rows or hide one, and no address a person could carry off. A version that

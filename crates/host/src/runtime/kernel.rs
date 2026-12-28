@@ -633,6 +633,10 @@ pub(super) fn answer(
             Ok(()) => view.follow_spotlight(id),
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
+        (Capability::Spotlight, "ask") => match wire::decode_asked::<()>(payload) {
+            Ok(()) => view.follow_spotlight_ask(id),
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         (Capability::Host, "pages") => pages::follow(view, id, payload),
         (Capability::Host, "locale") => match methods::HostLocale::decode_request(payload) {
             Ok(()) => slot::follow_watched(view, id, crate::locale::follow()),

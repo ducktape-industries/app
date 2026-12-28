@@ -2467,6 +2467,7 @@ fn search_twice_over_the_console_opens_spotlight_then_closes_it(cx: &mut TestApp
 /// left standing would run nothing.
 #[gpui_kit::test]
 fn an_open_search_follows_what_the_views_offer(cx: &mut TestAppContext) {
+    use super::spotlight::ForTheView;
     use crate::runtime::acts;
     use view_wire::methods::ActOffer;
     const CHAIN: &str = "search-offers-net";
@@ -2486,7 +2487,9 @@ fn an_open_search_follows_what_the_views_offer(cx: &mut TestAppContext) {
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlay.clone());
     let listed_acts = |cx: &TestAppContext| -> Vec<String> {
         drawn.read_with(cx, |drawn, _| {
-            let Some(super::SpotlightList::Found(found)) = &drawn.get().spotlight else {
+            let Some(super::SpotlightList::ByTheView(ForTheView::Found(found))) =
+                &drawn.get().spotlight
+            else {
                 panic!("Search is open");
             };
             let sections = found.sources.iter().flat_map(|source| &source.sections);

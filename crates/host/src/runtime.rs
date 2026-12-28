@@ -91,7 +91,7 @@ use seat::{
     view_override,
 };
 pub use view::Holding;
-pub use view::spotlight::{SpotlightFeed, may_lay_out};
+pub use view::spotlight::{SpotlightFeed, SpotlightLists, may_lay_out};
 use view::{Redraw, Topic, View};
 
 #[cfg(test)]

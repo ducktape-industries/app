@@ -1,14 +1,18 @@
-//! What Enter runs in Search and what a row shows, over the app's own view.
+//! What Enter runs in Search, whom the arrows and Enter pick in Ask, and what a row shows, over the
+//! app's own view.
 use super::{Enter, META_SHOWS, OverlayLayer, ROW, enters, shows};
-use crate::shell::entities::{ActSpot, Entities, Overlay, SessionState, Spot, SpotRow};
+use crate::shell::entities::{
+    ActSpot, Entities, ListFor, Overlay, SessionState, Spot, SpotRow, SpotlightMode,
+};
 use crate::shell::layers::WindowRoot;
-use crate::shell::layers::tests::{open_now, show};
+use crate::shell::layers::tests::{is_in_sight, open_now, show};
 use crate::shell::panes_tests::{console, settle};
 use crate::shell::screens_tests::told::{told, word};
 use ducktape_host::runtime::slot;
+use ducktape_host::runtime::slot::errands::Notifier;
 use gpui_kit::{Bounds, Entity, TestAppContext, VisualTestContext, accesskit, point, px, size};
 use std::sync::atomic::{AtomicU32, Ordering};
-use view_wire::methods::{SlotFound, SlotFoundRow};
+use view_wire::methods::{SlotAskable, SlotAskee, SlotFound, SlotFoundRow};
 
 fn searching(cx: &mut TestAppContext) -> (Entities, Entity<WindowRoot>, VisualTestContext) {
     let (app, _, root, mut native) = console(cx);
@@ -130,6 +134,102 @@ impl Typing {
     fn is_open(&mut self) -> bool {
         open_now(&self.root, &mut self.native) == Some(Overlay::Spotlight)
     }
+
+    /// The network takes questions for `agents`, and Spotlight is turned to Ask.
+    fn asks(&mut self, agents: &[(u64, &str)]) -> Notifier {
+        let askee = |(account, name): &(u64, &str)| SlotAskee {
+            account: *account,
+            name: name.to_string(),
+        };
+        let askable = SlotAskable::These(agents.iter().map(askee).collect());
+        let notifier = Notifier::listening(&self.on, askable);
+        let spotlight = (self.layer).read_with(&self.native, |layer, _| layer.spotlight.clone());
+        spotlight.update(&mut self.native, |spotlight, cx| {
+            spotlight.set_mode(SpotlightMode::Ask, cx)
+        });
+        settle(&mut self.native);
+        notifier
+    }
+
+    fn listed(&mut self) -> Vec<String> {
+        let rows = (self.native).update(|_, cx| self.layer.read(cx).rows(cx));
+        rows.iter().map(|row| row.title.to_string()).collect()
+    }
+}
+
+#[gpui_kit::test]
+fn the_arrows_and_enter_pick_the_agent_a_question_then_goes_to(cx: &mut TestAppContext) {
+    let mut typing = Typing::open(cx);
+    let notifier = typing.asks(&[(21, "tech"), (17, "chief")]);
+    assert_eq!(typing.listed(), [""; 0], "nobody is picking");
+    assert!(typing.says("Agent: tech"));
+    typing.presses("down");
+    assert_eq!(typing.listed(), ["tech", "chief"]);
+    assert!(typing.says("Ask sends here"));
+    typing.presses("down");
+    typing.presses("enter");
+    assert!(typing.is_open(), "picking one asks nothing yet");
+    assert_eq!(typing.listed(), [""; 0]);
+    assert!(typing.says("Agent: chief"));
+    assert!(notifier.questions().is_empty());
+    typing.native.simulate_input("what is next?");
+    typing.presses("enter");
+    let asked = notifier.questions();
+    let asked: Vec<_> = (asked.iter())
+        .map(|asked| (asked.account, asked.text.as_str()))
+        .collect();
+    assert_eq!(asked, [(17, "what is next?")]);
+    assert!(typing.says("Sending\u{2026}"));
+}
+
+#[gpui_kit::test]
+fn an_enter_let_go_with_the_agents_picks_nobody_later(cx: &mut TestAppContext) {
+    let mut typing = Typing::open(cx);
+    let _listens = typing.asks(&[(21, "tech"), (17, "chief")]);
+    typing.layer.update(&mut typing.native, |layer, cx| {
+        layer.step(true, cx);
+        layer.enter(false, cx);
+        assert!(layer.enters.is_some());
+        (layer.spotlight.clone()).update(cx, |spotlight, cx| spotlight.choose(false, cx));
+    });
+    settle(&mut typing.native);
+    typing.presses("down");
+    assert_eq!(
+        typing.listed(),
+        ["tech", "chief"],
+        "the agents went by themselves"
+    );
+}
+
+#[gpui_kit::test]
+fn the_agent_picked_is_in_sight_as_the_agents_come_up_and_as_the_arrows_move(
+    cx: &mut TestAppContext,
+) {
+    let mut typing = Typing::open(cx);
+    let names: Vec<_> = (0..30).map(|nth| format!("agent {nth}")).collect();
+    let agents: Vec<_> = (0..).zip(names.iter().map(String::as_str)).collect();
+    let _listens = typing.asks(&agents);
+    let chain = typing.on.clone();
+    let spotlight = (typing.layer).read_with(&typing.native, |layer, _| layer.spotlight.clone());
+    spotlight.update(&mut typing.native, |spotlight, cx| {
+        spotlight.chose_agent(chain, 29, cx)
+    });
+    typing.presses("down");
+    let native = &mut typing.native;
+    native.update(|window, cx| window.simulate_next_frame(cx));
+    settle(native);
+    assert!(
+        is_in_sight("spotlight/29", native),
+        "it opened out of sight"
+    );
+    for nth in (3..29).rev() {
+        typing.presses("up");
+        let native = &mut typing.native;
+        assert!(
+            is_in_sight(&format!("spotlight/{nth}"), native),
+            "up to {nth}"
+        );
+    }
 }
 
 fn enter_waits_for_what_was_typed(earlier: &[&str], cx: &mut TestAppContext) {
@@ -199,7 +299,7 @@ fn typing_on_after_enter_lets_what_it_waited_for_go(cx: &mut TestAppContext) {
     let layer = layer(&root, &native);
     layer.update(&mut native, |layer, _| {
         layer.enters = Some(Enter {
-            text: "ducktape".into(),
+            on: ListFor::Text("ducktape".into()),
             another: false,
         });
     });

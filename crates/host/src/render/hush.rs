@@ -58,7 +58,7 @@ fn is_a_line(role: Role) -> bool {
     )
 }
 
-fn is_a_message(role: Role) -> bool {
+pub(super) fn is_a_message(role: Role) -> bool {
     matches!(role, Role::Status | Role::Alert)
 }
 
