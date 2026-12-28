@@ -99,7 +99,7 @@ pub(super) fn typed_in(inner: &Entity<ViewTree>, native: &mut VisualTestContext)
         crate::render::draw_frame(window, cx);
         let fields = &inner.read(cx).fields;
         let field = fields.values().next().expect("the framed field");
-        field.presentation(window, cx).value
+        field.value(cx)
     })
 }
 

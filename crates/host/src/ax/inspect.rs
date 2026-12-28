@@ -247,7 +247,7 @@ fn native(drawn: &Drawn) -> Inspected {
 fn every(door: &Door<'_>, cx: &mut App) -> Vec<(Node, Place)> {
     let mut nodes = Vec::new();
     for (view, handle, tree) in views(door, cx) {
-        let read = handle.update(cx, |_, window, cx| tree.read(cx).inspect(window, cx));
+        let read = handle.update(cx, |_, _, cx| tree.read(cx).inspect(cx));
         let places_kept = cx.has_global::<shown::Views>();
         for mut node in read.unwrap_or_default() {
             node.undrawn = places_kept

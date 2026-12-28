@@ -229,24 +229,11 @@ fn keeps_words_unselected(role: gpui_kit::Role) -> bool {
     is_control(role) || role == gpui_kit::Role::ListMarker
 }
 
-/// Native widget state worth carrying into a fresh `ViewTree` when a view's
-/// view is re-instantiated: plain data only, no entity or handler id, since
-/// the new view's handler ids mean different things. Taken by
-/// `ViewTree::presentation`, consumed by the new tree's first frame.
+/// What the tree of a view's new instance takes over from the one before: the container with the keys, and each field.
 #[derive(Default)]
 pub struct NativePresentation {
     focused_container: Option<(AuthoredPath, std::mem::Discriminant<wire::Node>)>,
-    inputs: HashMap<AuthoredPath, InputPresentation>,
-}
-
-/// A text field as its user left it: restored only onto a field the new
-/// view gives the same value and secrecy.
-struct InputPresentation {
-    value: String,
-    secure: bool,
-    selection: std::ops::Range<usize>,
-    focused: bool,
-    by_hand: inputs::by_hand::ByHand,
+    fields: HashMap<AuthoredPath, Field>,
 }
 
 /// A tree to draw and the table its nodes name their styles in: what a
@@ -1037,7 +1024,7 @@ impl Render for ViewTree {
         let ghosts = self.ghosts(None, cx);
         let left_sheet = self.leaving_sheet(window, cx);
         let carried_over =
-            self.presentation.focused_container.is_some() || !self.presentation.inputs.is_empty();
+            self.presentation.focused_container.is_some() || !self.presentation.fields.is_empty();
         if carried_over {
             let tree = cx.entity().downgrade();
             cx.defer(move |cx| {

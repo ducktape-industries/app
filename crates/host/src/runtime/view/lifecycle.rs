@@ -877,6 +877,27 @@ impl View {
         !self.answers_no_more() && self.pending.iter().any(is_input)
     }
 
+    pub fn has_an_act_only_it_can_answer(&self) -> bool {
+        let is_an_act = |event: &wire::Event| {
+            matches!(
+                event,
+                wire::Event::Message(_)
+                    | wire::Event::Click { .. }
+                    | wire::Event::AuxClick { .. }
+                    | wire::Event::MouseDown { .. }
+                    | wire::Event::MouseUp { .. }
+                    | wire::Event::MouseDownOut { .. }
+                    | wire::Event::MouseUpOut { .. }
+                    | wire::Event::KeyDown { .. }
+                    | wire::Event::Select { .. }
+                    | wire::Event::A11yAction { .. }
+                    | wire::Event::Back { .. }
+                    | wire::Event::FileDrop { .. }
+            )
+        };
+        !self.answers_no_more() && self.pending.iter().any(is_an_act)
+    }
+
     /// Whether there is something for it to do that waits for nobody to see it: what a person did here, an answer to
     /// what it asked, or a frame it has not ended. Its news, and an animation, wait until it is seen.
     pub fn has_work_unseen(&self) -> bool {

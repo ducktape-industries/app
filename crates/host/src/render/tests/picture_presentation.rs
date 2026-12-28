@@ -154,7 +154,7 @@ fn picture_caches_survive_view_tree_recreation(cx: &mut gpui_kit::TestAppContext
 
     let original = host.read_with(&native, |host, _| host.tree.clone());
     native.update(|window, cx| {
-        let saved = original.read_with(cx, |tree, cx| tree.presentation(window, cx));
+        let saved = original.update(cx, |tree, _| tree.take_presentation(window));
         host.update(cx, |host, cx| {
             host.tree = cx.new(|_| {
                 let mut tree = ViewTree::new(pictures(false)).with_presentation(saved);

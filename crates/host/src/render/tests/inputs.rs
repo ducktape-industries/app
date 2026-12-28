@@ -43,12 +43,7 @@ fn text(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> St
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let tree = tree.read(cx);
-        tree.fields
-            .values()
-            .next()
-            .expect("a field")
-            .presentation(window, cx)
-            .value
+        tree.fields.values().next().expect("a field").value(cx)
     })
 }
 
@@ -59,7 +54,7 @@ fn text_at(
 ) -> String {
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
-        tree.read(cx).fields[path].presentation(window, cx).value
+        tree.read(cx).fields[path].value(cx)
     })
 }
 
@@ -702,10 +697,7 @@ fn a_cursor_command_moves_the_caret_without_taking_the_keys(cx: &mut gpui_kit::T
             });
             let tree = tree.read(cx);
             let field = &tree.fields[path.as_slice()];
-            (
-                field.is_focused(window, cx),
-                field.presentation(window, cx).selection,
-            )
+            (field.is_focused(window, cx), field.selection(cx))
         })
     };
     assert_eq!(
@@ -1114,13 +1106,13 @@ fn geometry_and_pixels_keep_the_wire_meaning() {
 }
 
 #[gpui_kit::test]
-fn a_backward_selection_crosses_a_new_generation(cx: &mut gpui_kit::TestAppContext) {
+fn a_backward_selection_crosses_into_the_tree_of_new_code(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let root = || container("form", [input("Room name", false, false)]);
     let window = cx.open_window(size(px(400.), px(200.)), |_, _| ViewTree::new(root()));
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    let saved = native.update(|window, cx| {
+    native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let state = tree.read(cx).first_input_for_test().unwrap();
         state.update(cx, |state, cx| {
@@ -1133,19 +1125,42 @@ fn a_backward_selection_crosses_a_new_generation(cx: &mut gpui_kit::TestAppConte
         }
         let selected = state.read_with(cx, |state, _| (state.selected_range(), state.cursor()));
         assert_eq!(selected, (2..5, 2));
-        tree.read(cx).presentation(window, cx)
     });
-    let window = cx.open_window(size(px(400.), px(200.)), |_, _| {
-        ViewTree::new(root()).with_presentation(saved)
-    });
-    let tree = window.root(cx).unwrap();
-    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    let restored = native.update(|window, cx| {
-        crate::render::draw_frame(window, cx);
-        let state = tree.read(cx).first_input_for_test().unwrap();
-        state.read_with(cx, |state, _| (state.selected_range(), state.cursor()))
-    });
-    assert_eq!(restored, (2..5, 5));
+    let tree = drawn_by_new_code(&tree, root(), &mut native);
+    let state = line(&tree, &native);
+    let restored = state.read_with(&native, |state, _| (state.selected_range(), state.cursor()));
+    assert_eq!(restored, (2..5, 2));
+}
+
+#[gpui_kit::test]
+fn what_was_written_is_undone_in_the_tree_of_new_code(cx: &mut gpui_kit::TestAppContext) {
+    let shows = || input("Message", false, false);
+    let (tree, mut native) = mounted(shows(), cx);
+    focus(&tree, &mut native, &[named_id("i")]);
+    native.simulate_input("!");
+    let tree = drawn_by_new_code(&tree, shows(), &mut native);
+    assert_eq!(text(&tree, &mut native), "hunter2!");
+    pressed(&mut native, &[UNDO]);
+    assert_eq!(text(&tree, &mut native), "hunter2");
+}
+
+#[gpui_kit::test]
+fn a_field_new_code_has_other_words_for_shows_them_and_keeps_the_keys(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = mounted(input("Message", false, false), cx);
+    focus(&tree, &mut native, &[named_id("i")]);
+    native.simulate_input("!");
+    let mut other = input("Message", false, false);
+    let wire::Node::Field { value, cursor, .. } = &mut other else {
+        unreachable!()
+    };
+    *value = "ask".into();
+    *cursor = wire::TextRange::caret("ask".len());
+    let tree = drawn_by_new_code(&tree, other, &mut native);
+    assert_eq!(text(&tree, &mut native), "ask");
+    native.simulate_input("!");
+    assert_eq!(text(&tree, &mut native), "ask!");
 }
 
 #[gpui_kit::test]
@@ -2313,13 +2328,7 @@ fn a_secret_field_gives_no_address_and_a_field_drawn_anew_keeps_what_it_gave(
         if gave {
             assert_eq!(gives(&tree, &mut native), [typed]);
         }
-        let saved = native.update(|window, cx| tree.read(cx).presentation(window, cx));
-        let window = cx.open_window(size(px(400.), px(200.)), |_, _| {
-            ViewTree::new(holding(typed)).with_presentation(saved)
-        });
-        let tree = window.root(cx).unwrap();
-        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        native.update(crate::render::draw_frame);
+        let tree = drawn_by_new_code(&tree, holding(typed), &mut native);
         assert_eq!(gives(&tree, &mut native), told);
     }
 }

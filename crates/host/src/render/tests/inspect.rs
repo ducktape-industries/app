@@ -31,7 +31,7 @@ fn mounted(
 #[gpui_kit::test]
 fn the_inspector_reads_the_views_tree_by_path(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = mounted(form(), cx);
-    let nodes = native.update(|window, cx| tree.read(cx).inspect(window, cx));
+    let nodes = native.update(|_, cx| tree.read(cx).inspect(cx));
     let at = |path: &str| {
         nodes
             .iter()
@@ -54,7 +54,7 @@ fn the_inspector_reads_the_views_tree_by_path(cx: &mut gpui_kit::TestAppContext)
 #[gpui_kit::test]
 fn a_secure_fields_text_is_not_read(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = mounted(container("form", [input("PIN", true, false)]), cx);
-    let nodes = native.update(|window, cx| tree.read(cx).inspect(window, cx));
+    let nodes = native.update(|_, cx| tree.read(cx).inspect(cx));
     let field = nodes.iter().find(|node| node.path == "form/i").unwrap();
     assert_eq!(field.value, None);
 }

@@ -126,11 +126,11 @@ fn live(
 }
 
 fn shown(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> (String, String) {
-    native.update(|window, cx| {
+    native.update(|_, cx| {
         let tree = tree.read(cx);
         let field = tree.fields.values().next().expect("a field");
-        let shown = field.presentation(window, cx);
-        (shown.value[shown.selection.clone()].to_owned(), shown.value)
+        let value = field.value(cx);
+        (value[field.selection(cx)].to_owned(), value)
     })
 }
 

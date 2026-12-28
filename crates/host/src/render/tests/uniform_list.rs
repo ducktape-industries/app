@@ -673,7 +673,7 @@ fn a_wheel_at_a_list_asks_the_view_for_the_rows_it_brings(cx: &mut gpui_kit::Tes
     });
     native.update(crate::render::draw_frame);
     let texts: Vec<String> = native
-        .update(|window, cx| tree.read(cx).inspect(window, cx))
+        .update(|_, cx| tree.read(cx).inspect(cx))
         .into_iter()
         .filter_map(|node| node.text)
         .collect();

@@ -40,6 +40,10 @@ macro_rules! engine {
 }
 
 impl Engine {
+    fn is_multiline(&self) -> bool {
+        matches!(self, Engine::Area(_))
+    }
+
     /// The character whose place is nearest `at` as the text is laid out.
     pub(super) fn character_at(&self, at: Point<Pixels>, cx: &App) -> usize {
         let (character, _) = engine!(self, |state| state.read(cx).index_for_mouse_position(at));
@@ -167,8 +171,13 @@ pub(super) struct Field {
     pub(super) stood: Option<typed::Stood>,
     /// What a drawing of a frame that is not whole yet said.
     pub(super) said: Option<typed::Said>,
-    _observation: Subscription,
-    _events: Subscription,
+    _hears: Hears,
+}
+
+/// What the tree that draws a field hears from its engine.
+struct Hears {
+    _edits: Subscription,
+    _enter: Subscription,
     _keyboard: Option<[Subscription; 2]>,
 }
 
@@ -249,16 +258,7 @@ impl ViewTree {
             field.language = language.as_deref().map(Into::into);
         }
         let mut events = Vec::new();
-        let awaited = field
-            .deferred
-            .iter()
-            .rev()
-            .find_map(|deferred| match deferred {
-                Deferred::Adopt { generation, .. } => Some(*generation),
-                _ => None,
-            })
-            .unwrap_or(field.generation);
-        if awaited != *generation {
+        if field.newest_document() != *generation {
             let adopted = field.adopt(
                 *generation,
                 value,
@@ -413,12 +413,15 @@ impl ViewTree {
         if self.fields.contains_key(path) {
             return;
         }
+        let left = (self.presentation.fields.remove(path))
+            .filter(|field| field.secure == *secure)
+            .filter(|field| field.engine.is_multiline() == *multiline);
+        if let Some(field) = left {
+            let field = self.taken_up_from_the_tree_before(path, field, node, window, cx);
+            self.fields.insert(path.clone(), field);
+            return;
+        }
         let style = self.style(*style);
-        let saved = self
-            .presentation
-            .inputs
-            .remove(path)
-            .filter(|saved| saved.value == *value && saved.secure == *secure);
         let words = self.words_left(path).unwrap_or_else(|| Words {
             text: value.clone(),
             tokens: tokens.to_vec(),
@@ -452,30 +455,7 @@ impl ViewTree {
             Engine::Line(state) => Contract::Line(TextInput::new(state, configuration, cx)),
             Engine::Area(state) => Contract::Area(TextInput::new(state, configuration, cx)),
         };
-        let observed = path.clone();
-        let observation = engine!(&engine, |state| cx.observe_in(
-            state,
-            window,
-            move |this, _, window, cx| this.field_observed(&observed, window, cx)
-        ));
-        let submitted = path.clone();
-        let events = engine!(&engine, |state| cx.subscribe_in(
-            state,
-            window,
-            move |this, _, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event
-                    && let Some(message) = this.fields.get(&submitted).and_then(|f| f.on_submit)
-                {
-                    this.activate();
-                    this.keep_keys_waiting(window, cx);
-                    cx.emit(wire::Event::Message(message));
-                }
-            }
-        ));
-        let keyboard = crate::contract::os()
-            .facts()
-            .touch_first
-            .then(|| keyboard::follow(&engine, path.clone(), window, cx));
+        let hears = Self::hears_field(&engine, path, window, cx);
         let mut field = Field {
             engine,
             contract,
@@ -514,24 +494,108 @@ impl ViewTree {
             owned: Default::default(),
             stood: None,
             said: None,
-            _observation: observation,
-            _events: events,
-            _keyboard: keyboard,
+            _hears: hears,
         };
-        let (selection, focused, by_hand) = match saved {
-            Some(saved) => (saved.selection, saved.focused, saved.by_hand),
-            None => (words.cursor, false, Default::default()),
-        };
-        field.install(&words.text, &words.tokens, selection, window, cx);
+        field.install(&words.text, &words.tokens, words.cursor, window, cx);
         field.paint_marks(cx);
         field.conceal_markup(cx);
         field.text = words.text;
-        field.by_hand = by_hand;
         field.cursor = field.read(window, cx).1;
-        if focused {
-            field.focus(window, cx);
-        }
         self.fields.insert(path.clone(), field);
+    }
+
+    fn hears_field(
+        engine: &Engine,
+        path: &AuthoredPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Hears {
+        let observed = path.clone();
+        let edits = engine!(engine, |state| cx.observe_in(
+            state,
+            window,
+            move |this, _, window, cx| this.field_observed(&observed, window, cx)
+        ));
+        let submitted = path.clone();
+        let enter = engine!(engine, |state| cx.subscribe_in(
+            state,
+            window,
+            move |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event
+                    && let Some(message) = this.fields.get(&submitted).and_then(|f| f.on_submit)
+                {
+                    this.activate();
+                    this.keep_keys_waiting(window, cx);
+                    cx.emit(wire::Event::Message(message));
+                }
+            }
+        ));
+        let keyboard = crate::contract::os()
+            .facts()
+            .touch_first
+            .then(|| keyboard::follow(engine, path.clone(), window, cx));
+        Hears {
+            _edits: edits,
+            _enter: enter,
+            _keyboard: keyboard,
+        }
+    }
+
+    fn taken_up_from_the_tree_before(
+        &mut self,
+        path: &AuthoredPath,
+        mut field: Field,
+        node: &wire::Node,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Field {
+        let wire::Node::Field {
+            value,
+            cursor,
+            generation,
+            revision,
+            tokens,
+            marks,
+            conceal,
+            on_change,
+            ..
+        } = node
+        else {
+            return field;
+        };
+        let _told_to_the_tree_before = field.settle(Made::Observed, window, cx);
+        field._hears = Self::hears_field(&field.engine, path, window, cx);
+        field.on_change = *on_change;
+        field.tab_released = false;
+        field.coloured = None;
+        field.colouring = None;
+        field.owned = Default::default();
+        field.stood = None;
+        field.said = None;
+        let is_between_documents = field.newest_document() != field.generation;
+        let told = if is_between_documents {
+            None
+        } else if field.holds_what_was_written_on(value, *revision) {
+            field.generation = *generation;
+            let told = field.what_the_view_has_yet_to_hear(*revision, *cursor, cx);
+            field.frame(*revision, None);
+            told
+        } else {
+            field.adopt(
+                *generation,
+                value,
+                tokens,
+                marks,
+                conceal,
+                cursor.range(),
+                window,
+                cx,
+            )
+        };
+        if let Some(event) = told {
+            cx.emit(event);
+        }
+        field
     }
 
     /// A field's pixels, which its keys and its caret draw alone.
@@ -917,16 +981,77 @@ impl Field {
             .update(cx, |state, cx| { state.focus(window, cx) }));
     }
 
-    pub(super) fn presentation(&self, window: &Window, cx: &App) -> InputPresentation {
-        engine!(&self.engine, |state| {
-            let state = state.read(cx);
-            InputPresentation {
-                value: state.value().to_string(),
-                secure: self.secure,
-                selection: state.selected_range(),
-                focused: state.focus_handle(cx).is_focused(window),
-                by_hand: self.by_hand.clone(),
-            }
+    pub(super) fn value(&self, cx: &App) -> String {
+        engine!(&self.engine, |state| state.read(cx).value().to_string())
+    }
+
+    #[cfg(test)]
+    pub(super) fn selection(&self, cx: &App) -> Range<usize> {
+        engine!(&self.engine, |state| state.read(cx).selected_range())
+    }
+
+    fn newest_document(&self) -> u64 {
+        let adopted = |deferred: &Deferred| match deferred {
+            Deferred::Adopt { generation, .. } => Some(*generation),
+            Deferred::Ask(_) => None,
+        };
+        (self.deferred.iter().rev())
+            .find_map(adopted)
+            .unwrap_or(self.generation)
+    }
+
+    fn edits_since(&self, revision: u64) -> impl Iterator<Item = wire::Edit> {
+        (self.log.iter())
+            .filter(move |(at, _)| *at > revision)
+            .map(|(_, edit)| *edit)
+    }
+
+    fn holds_what_was_written_on(&self, value: &str, revision: u64) -> bool {
+        let written = self.edits_since(revision).reduce(wire::Edit::then);
+        let is_written_in = |edit: wire::Edit| {
+            let from = edit.range.range();
+            let to = from.start..from.start + edit.len as usize;
+            let left_alone = text_beside(value, from);
+            left_alone.is_some() && left_alone == text_beside(&self.text, to)
+        };
+        self.text == value || written.is_some_and(is_written_in)
+    }
+
+    fn what_the_view_has_yet_to_hear(
+        &self,
+        revision: u64,
+        cursor: wire::TextRange,
+        cx: &App,
+    ) -> Option<wire::Event> {
+        let is_as_it_knows = (self.revision, self.cursor) == (revision, cursor);
+        let has_heard = is_as_it_knows & self.preedit.is_none();
+        if has_heard {
+            return None;
+        }
+        let tokens = engine!(&self.engine, |state| tokens_in(state.read(cx).tokens()));
+        let written = self.edits_since(revision).reduce(wire::Edit::then);
+        self.text_event(written, wire::ChangedBy::Hand, tokens)
+    }
+
+    fn text_event(
+        &self,
+        edit: Option<wire::Edit>,
+        by: wire::ChangedBy,
+        tokens: Vec<wire::TextToken>,
+    ) -> Option<wire::Event> {
+        self.on_change.map(|handler| wire::Event::Text {
+            handler,
+            change: wire::TextChange {
+                generation: self.generation,
+                revision: self.revision,
+                edit,
+                text: self.text.clone(),
+                cursor: self.cursor,
+                preedit: self.preedit,
+                tokens,
+                marks: Some(reported(&self.marks)),
+                by: Some(by),
+            },
         })
     }
 
@@ -1130,43 +1255,21 @@ impl Field {
                     self.by_hand = Default::default();
                 }
             }
-            self.text.clone_from(&text);
+            self.text = text;
             self.by_hand.stands_in(&self.text);
         }
         self.cursor = cursor;
         self.preedit = preedit;
-        let event = self.on_change.map(|handler| wire::Event::Text {
-            handler,
-            change: wire::TextChange {
-                generation: self.generation,
-                revision: self.revision,
-                edit,
-                text,
-                cursor,
-                preedit,
-                tokens,
-                marks: Some(reported(&self.marks)),
-                by: Some(by),
-            },
-        });
-        Some((event, changed))
+        Some((self.text_event(edit, by, tokens), changed))
     }
 
     fn restyle(&mut self, marks: &[wire::TextMark], revision: u64, cx: &mut App) {
-        let since = self
-            .log
-            .iter()
-            .filter(|(at, _)| *at > revision)
-            .map(|(_, edit)| *edit);
-        self.marks = wire::carry_marks(marks, since);
+        self.marks = wire::carry_marks(marks, self.edits_since(revision));
         self.paint_marks(cx);
     }
 
     fn reconceal(&mut self, conceal: &[wire::TextConceal], revision: u64, cx: &mut App) {
-        let since = (self.log.iter())
-            .filter(|(at, _)| *at > revision)
-            .map(|(_, edit)| *edit);
-        self.conceal = wire::carry_conceal(conceal, since);
+        self.conceal = wire::carry_conceal(conceal, self.edits_since(revision));
         self.paint_marks(cx);
         self.conceal_markup(cx);
     }
@@ -1304,12 +1407,7 @@ impl Field {
             self.deferred.push(Deferred::Ask(command));
             return None;
         }
-        let since: Vec<wire::Edit> = self
-            .log
-            .iter()
-            .filter(|(at, _)| *at > revision)
-            .map(|(_, edit)| *edit)
-            .collect();
+        let since: Vec<wire::Edit> = self.edits_since(revision).collect();
         let edits = match command {
             wire::WidgetCommand::Replace {
                 range,
@@ -1598,6 +1696,10 @@ fn on_row(
     }
 }
 
+fn text_beside(text: &str, range: Range<usize>) -> Option<(&str, &str)> {
+    Some((text.get(..range.start)?, text.get(range.end..)?))
+}
+
 fn clamp(range: wire::TextRange, len: usize) -> Range<usize> {
     let start = (range.start as usize).min(len);
     let end = (range.end as usize).min(len);
@@ -1738,7 +1840,7 @@ fn placed(
     (placed, drawn)
 }
 
-pub(super) mod by_hand;
+mod by_hand;
 mod touch_handles;
 
 mod keyboard {

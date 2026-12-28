@@ -1,0 +1,203 @@
+//! What a person does in a view while new code for it is being seated: their words stay in the field they write them
+//! in, and a press or a key goes to the view it was made in, before the new code has the seat.
+use super::super::first_frame_tests::frames_wat;
+use super::keyboard::{button, line, page};
+use super::*;
+use gpui_kit::component::input::InputState;
+
+const STEPS: [&str; 4] = ["Snapshot", "Seated", "Restored", "Frame"];
+
+/// A page of one line, which has the keys, and a button.
+struct Page {
+    network: Arc<crate::runtime::Network>,
+    program: &'static str,
+    runner: Arc<dyn ViewRunner>,
+    pump: Pump,
+    seat: Entity<Seat>,
+    mounted: Arc<Mutex<Mounted>>,
+    native: VisualTestContext,
+}
+
+impl Page {
+    fn open(program: &'static str, cx: &mut TestAppContext) -> Self {
+        let network = crate::runtime::Network::new();
+        let runner = DeferredRunner::default();
+        let pump = runner.pump.clone();
+        let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+        let code = Self::code_knowing("", &runner);
+        crate::runtime::seat_code_on_for_test(&runner, &network, program, 320, code);
+        let (seat, _, mut native) = open(&network, cx, program, false);
+        native.update(|window, _| window.activate_window());
+        draw_now(&mut native);
+        let mounted = mounted_of(&seat, &native);
+        let mut page = Self {
+            network,
+            program,
+            runner,
+            pump,
+            seat,
+            mounted,
+            native,
+        };
+        let middle = page.of_the_line(|line| line.input_bounds().center());
+        page.native.simulate_click(middle, Default::default());
+        three_frames(&mut page.native);
+        page
+    }
+
+    fn code_knowing(words: &str, runner: &Arc<dyn ViewRunner>) -> [u8; 32] {
+        let frame = page(vec![line("message", words, 11), button()]);
+        crate::runtime::view::prepared_on_for_test(runner, frames_wat(&[frame]))
+    }
+
+    fn is_replaced_by_code_knowing(&mut self, words: &str) {
+        let code = Self::code_knowing(words, &self.runner);
+        self.pump.hold();
+        park_swap(
+            &self.network,
+            &self.mounted,
+            self.program,
+            &self.runner,
+            code,
+        );
+        self.native.run_until_parked();
+    }
+
+    fn of_the_line<R>(&mut self, read: impl Fn(&InputState) -> R) -> R {
+        let seat = self.seat.clone();
+        self.native.update(|_, cx| {
+            let tree = seat.read(cx).tree().expect("the page is drawn");
+            let line = tree.read(cx).line_for_test("message").expect("a line");
+            read(line.read(cx))
+        })
+    }
+
+    fn reads(&mut self) -> String {
+        self.of_the_line(|line| line.value().to_string())
+    }
+
+    fn step_lands(&mut self, step: &str) {
+        assert_eq!(self.pump.held_kinds(), [step]);
+        assert!(self.pump.release_next());
+        self.native.run_until_parked();
+    }
+
+    fn everything_lands(&mut self) {
+        self.pump.at_once();
+        self.pump.release_all();
+        three_frames(&mut self.native);
+    }
+
+    fn heard(&self) -> Vec<wire::Event> {
+        match &lock(&self.mounted).slot {
+            Slot::Ready(view) => view.ticked_with.iter().flatten().cloned().collect(),
+            _ => panic!("not seated"),
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn what_is_written_as_new_code_is_seated_stands_in_it_and_is_written_on(cx: &mut TestAppContext) {
+    let mut page = Page::open("meanwhile-writes", cx);
+    let old = drawn_view(&page.mounted);
+    page.is_replaced_by_code_knowing("");
+    for (step, letter) in STEPS.into_iter().zip(["a", "s", "k", " "]) {
+        page.native.simulate_input(letter);
+        page.step_lands(step);
+    }
+    page.native.simulate_input("b");
+    page.everything_lands();
+    assert!(!Arc::ptr_eq(&drawn_view(&page.mounted), &old));
+    page.native.simulate_input("o");
+    assert_eq!(page.reads(), "ask bo");
+    page.everything_lands();
+    let told_last = page
+        .heard()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            wire::Event::Text { change, .. } => Some(change.text),
+            _ => None,
+        });
+    assert_eq!(told_last.as_deref(), Some("ask bo"));
+}
+
+#[gpui_kit::test]
+fn a_syllable_being_composed_as_new_code_is_seated_is_composed_on(cx: &mut TestAppContext) {
+    for (program, is_known) in [
+        ("meanwhile-composes-known", true),
+        ("meanwhile-composes", false),
+    ] {
+        let mut page = Page::open(program, cx);
+        let begins = |page: &mut Page| {
+            let begun = page.native.with_input_handler(|field| {
+                field.replace_and_mark_text_in_range(None, "하", Some(1..1));
+            });
+            begun.expect("the line has the keys");
+        };
+        match is_known {
+            true => {
+                begins(&mut page);
+                three_frames(&mut page.native);
+                page.is_replaced_by_code_knowing("하");
+            }
+            false => {
+                page.is_replaced_by_code_knowing("");
+                begins(&mut page);
+            }
+        }
+        STEPS.into_iter().for_each(|step| page.step_lands(step));
+        page.everything_lands();
+        let marked = page.native.with_input_handler(|field| {
+            let marked = field.marked_text_range();
+            field.replace_and_mark_text_in_range(None, "한", Some(1..1));
+            field.replace_text_in_range(None, "한");
+            marked
+        });
+        assert_eq!(marked, Some(Some(0..1)), "{program}");
+        assert_eq!(page.reads(), "한", "{program}");
+    }
+}
+
+fn is_answered_before_new_code_is_seated(
+    program: &'static str,
+    cx: &mut TestAppContext,
+    acts: impl FnOnce(&mut Page),
+) {
+    let mut page = Page::open(program, cx);
+    let old = drawn_view(&page.mounted);
+    page.is_replaced_by_code_knowing("");
+    acts(&mut page);
+    STEPS.into_iter().for_each(|step| page.step_lands(step));
+    assert!(Arc::ptr_eq(&drawn_view(&page.mounted), &old));
+    page.step_lands("Frame");
+    assert!(Arc::ptr_eq(&drawn_view(&page.mounted), &old));
+    let is_the_act = |event: &wire::Event| {
+        matches!(
+            event,
+            wire::Event::Click { handler: 3, .. } | wire::Event::KeyDown { handler: 2, .. }
+        )
+    };
+    let heard = page.heard();
+    assert!(heard.iter().any(is_the_act), "{heard:?}");
+    page.everything_lands();
+    assert!(!Arc::ptr_eq(&drawn_view(&page.mounted), &old));
+}
+
+#[gpui_kit::test]
+fn a_click_as_new_code_is_seated_is_answered_by_the_view_it_was_made_in(cx: &mut TestAppContext) {
+    is_answered_before_new_code_is_seated("meanwhile-clicks", cx, |page| {
+        let line = page.of_the_line(|line| line.input_bounds().center());
+        let button = line + gpui_kit::point(px(0.), px(24.));
+        page.native.simulate_click(button, Default::default());
+    });
+}
+
+#[gpui_kit::test]
+fn an_enter_as_new_code_is_seated_is_answered_by_the_view_it_was_made_in(cx: &mut TestAppContext) {
+    is_answered_before_new_code_is_seated("meanwhile-enter", cx, |page| {
+        let line = page.of_the_line(|line| line.input_bounds().center());
+        page.native.simulate_click(line, Default::default());
+        page.native.simulate_keystrokes("enter");
+    });
+}

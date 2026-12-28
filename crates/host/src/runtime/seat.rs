@@ -1635,7 +1635,23 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
                 }
             }
         }
-        if !stale {
+        let was_acted_on = match &locked.slot {
+            Slot::Ready(old) => {
+                Arc::ptr_eq(&old.alive, &alive) && old.has_an_act_only_it_can_answer()
+            }
+            _ => false,
+        };
+        let answers_first = !stale && prepared.is_ok() && was_acted_on;
+        if answers_first {
+            drop(prepared);
+            locked.swap = Some(Box::new(Parked {
+                code,
+                shown,
+                generation,
+                asked_of,
+                timing: LoadTiming::default(),
+            }));
+        } else if !stale {
             let Mounted {
                 slot,
                 instance,

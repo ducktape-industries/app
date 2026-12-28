@@ -110,7 +110,7 @@ fn container_focus_is_native_and_handoff_never_reuses_retired_handles(
         "focused menu participates in native key capture"
     );
     native.update(|window, cx| {
-        let saved = tree.read_with(cx, |tree, cx| tree.presentation(window, cx));
+        let saved = tree.update(cx, |tree, _| tree.take_presentation(window));
         host.update(cx, |host, cx| {
             host.tree = cx.new(|_| ViewTree::new(menu()).with_presentation(saved));
             cx.notify();

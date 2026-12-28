@@ -401,9 +401,9 @@ fn a_press_in_a_field_a_scroll_took_along_lands_on_the_letter_that_shows_there(
             named_id("page"),
         ];
         native.update(|window, cx| {
-            let said = tree.read(cx).fields[&here[..]].presentation(window, cx);
-            assert!(said.focused, "scrolled by {by:?}");
-            said.selection
+            let field = &tree.read(cx).fields[&here[..]];
+            assert!(field.is_focused(window, cx), "scrolled by {by:?}");
+            field.selection(cx)
         })
     };
     let ways: [&[f32]; 4] = [&[], &[-40.], &[-40., -40.], &[-9., -7.3, -90., 30.]];
@@ -621,9 +621,9 @@ fn a_field_scrolled_away_keeps_its_focus_and_takes_what_is_typed(
     native.simulate_click(at, Default::default());
     native.simulate_input("ada ");
     let typed = |native: &mut VisualTestContext| {
-        native.update(|window, cx| {
+        native.update(|_, cx| {
             let field = tree.read(cx).fields.values().next().expect("a field");
-            field.presentation(window, cx).value
+            field.value(cx)
         })
     };
     far_and_back(&mut native, |native| {
@@ -1158,9 +1158,9 @@ fn the_door_presses_and_types_in_rows_out_of_sight(cx: &mut gpui_kit::TestAppCon
     let typed = Ask::Type(serde_json::from_value(words).unwrap());
     let (status, words) = asked(typed, seat(), cx);
     assert_eq!(status, 200, "{words}");
-    let written = native.update(|window, cx| {
+    let written = native.update(|_, cx| {
         let field = tree.read(cx).fields.values().next().expect("a field");
-        field.presentation(window, cx).value
+        field.value(cx)
     });
     assert_eq!(written, "ada");
 }

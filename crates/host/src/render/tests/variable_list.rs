@@ -438,7 +438,7 @@ fn rows_holding_one_id_are_each_their_own_field(cx: &mut gpui_kit::TestAppContex
     let nodes = native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         crate::render::draw_frame(window, cx);
-        tree.read(cx).inspect(window, cx)
+        tree.read(cx).inspect(cx)
     });
     let fields: Vec<(&str, Option<&str>)> = nodes
         .iter()
@@ -487,26 +487,18 @@ fn a_field_in_a_list_row_crosses_a_new_generation(cx: &mut gpui_kit::TestAppCont
     });
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    let saved = native.update(|window, cx| {
+    native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let (target, start, end) = (field("thread"), 2, 5);
         let select = wire::WidgetCommand::Select { target, start, end };
         tree.update(cx, |tree, cx| {
             tree.execute_widget_command(select, window, cx).unwrap();
         });
-        tree.read(cx).presentation(window, cx)
     });
-    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
-        ViewTree::new(root(["thread", "timeline"])).with_presentation(saved)
-    });
-    let tree = window.root(cx).unwrap();
-    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    let selected = native.update(|window, cx| {
-        crate::render::draw_frame(window, cx);
+    let tree = drawn_by_new_code(&tree, root(["thread", "timeline"]), &mut native);
+    let selected = native.update(|_, cx| {
         let tree = tree.read(cx);
-        ["timeline", "thread"]
-            .map(|pane| tree.fields[field(pane).as_slice()].presentation(window, cx))
-            .map(|field| field.selection)
+        ["timeline", "thread"].map(|pane| tree.fields[field(pane).as_slice()].selection(cx))
     });
     assert_eq!(selected, [7..7, 2..5]);
 }

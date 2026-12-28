@@ -286,6 +286,19 @@ impl Render for Seat {
     }
 }
 
+fn drawn_by_new_code(
+    tree: &Entity<ViewTree>,
+    root: wire::Node,
+    native: &mut gpui_kit::VisualTestContext,
+) -> Entity<ViewTree> {
+    native.update(|window, cx| {
+        let left = tree.update(cx, |tree, _| tree.take_presentation(window));
+        let tree = window.replace_root(cx, |_, _| ViewTree::new(root).with_presentation(left));
+        crate::render::draw_frame(window, cx);
+        tree
+    })
+}
+
 /// Every event `tree` emits while the subscription lives.
 pub(super) fn emitted(
     tree: &Entity<ViewTree>,

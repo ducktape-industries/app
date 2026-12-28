@@ -2,9 +2,9 @@
 //! an `Accessible` (role, name, value, states); `announce` writes one onto
 //! the element a renderer built; `view_aria`, the one aria mapper, writes
 //! the view's own `Interactivity` for the nodes that carry it (Container,
-//! Image, Svg, UniformList, List, ResizeHandle). `ViewTree::presentation` also lives
-//! here for now, though it is not accessibility: it is the native state
-//! carried across a view generation (see its doc).
+//! Image, Svg, UniformList, List, ResizeHandle). `ViewTree::take_presentation` also
+//! lives here for now, though it is not accessibility: it is what the tree of a
+//! view's new instance takes over (`NativePresentation`).
 use super::boundary::Composite;
 use super::*;
 use crate::a11y::from_zero;
@@ -591,17 +591,12 @@ fn place_of(event: &gpui_kit::ClickEvent) -> Option<gpui_kit::Point<gpui_kit::Pi
 }
 
 impl ViewTree {
-    pub fn presentation(&self, window: &Window, cx: &App) -> NativePresentation {
-        let inputs = self
-            .fields
-            .iter()
-            .map(|(key, field)| (key.clone(), field.presentation(window, cx)))
-            .collect();
+    pub fn take_presentation(&mut self, window: &Window) -> NativePresentation {
         NativePresentation {
             focused_container: self.focus_targets.iter().find_map(|(key, (kind, handle))| {
                 handle.is_focused(window).then(|| (key.clone(), *kind))
             }),
-            inputs,
+            fields: std::mem::take(&mut self.fields),
         }
     }
 

@@ -238,7 +238,7 @@ fn a_name_made_of_what_is_drawn_has_no_word_drawn_unseen(cx: &mut gpui_kit::Test
         lines.retain(|line| !line.starts_with("Window"));
         let tab = format!("Tab {name}");
         assert_eq!(lines, ["Heading Change", "TabList Parts", tab.as_str()]);
-        let nodes = native.update(|window, cx| tree.read(cx).inspect(window, cx));
+        let nodes = native.update(|_, cx| tree.read(cx).inspect(cx));
         let tab = nodes.iter().find(|node| node.path == "page/tabs/files");
         assert_eq!(tab.unwrap().label.as_deref(), Some(name));
     };

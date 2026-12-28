@@ -10,6 +10,8 @@ mod keyboard;
 
 mod keys_in_order;
 
+mod meanwhile;
+
 use super::tests::wait_for_seat;
 use super::*;
 use gpui_kit::{

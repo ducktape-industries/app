@@ -2607,7 +2607,9 @@ impl Seat {
         // in; `turn` is app-level (see `wake`), so this update succeeds
         let presentation = match (&self.tree, self.window) {
             (Some(tree), Some(window)) => window
-                .update(cx, |_, window, cx| tree.read(cx).presentation(window, cx))
+                .update(cx, |_, window, cx| {
+                    tree.update(cx, |tree, _| tree.take_presentation(window))
+                })
                 .unwrap_or_default(),
             _ => Default::default(),
         };

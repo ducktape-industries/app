@@ -234,7 +234,7 @@ fn presses(node: &wire::Node) -> Vec<&'static str> {
 impl ViewTree {
     /// Every node of the frame being drawn, in document order. A field
     /// reads as its engine holds it, a secure one never.
-    pub fn inspect(&self, window: &Window, cx: &App) -> Vec<Inspected> {
+    pub fn inspect(&self, cx: &App) -> Vec<Inspected> {
         let mut nodes = Vec::new();
         walk::<()>(self.tree.root(), &mut |address, path, node| {
             let mut seen = inspected(node, address, &self.styles);
@@ -245,7 +245,7 @@ impl ViewTree {
                     false => self
                         .fields
                         .get(path)
-                        .map(|field| field.presentation(window, cx).value)
+                        .map(|field| field.value(cx))
                         .or(seen.value),
                 };
             }

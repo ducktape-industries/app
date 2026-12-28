@@ -3745,7 +3745,7 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
             .find(|(_, program, _)| *program == PROGRAM)
             .expect("the view is seated");
         tree.read(cx)
-            .inspect(window, cx)
+            .inspect(cx)
             .into_iter()
             .any(|node| node.path == "search")
     });
