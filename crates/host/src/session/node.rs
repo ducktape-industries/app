@@ -391,6 +391,14 @@ impl Tried {
     }
 }
 
+/// The words `key` signs now, one for each of `nodes` by its URL and node key.
+#[cfg(feature = "reach")]
+struct Vouching {
+    key: String,
+    nodes: Vec<(String, [u8; 32])>,
+    _signs: Task<()>,
+}
+
 pub struct Session {
     state: SessionState,
     known: Entity<Known>,
@@ -406,7 +414,7 @@ pub struct Session {
     follow: Option<Task<()>>,
     access: Option<Task<()>>,
     #[cfg(feature = "reach")]
-    vouching: Option<(String, Task<()>)>,
+    vouching: Option<Vouching>,
     #[cfg(feature = "reach")]
     direct: Option<Task<()>>,
     #[cfg(feature = "reach")]
@@ -458,8 +466,11 @@ impl Session {
             _ => {}
         })
         .detach();
-        cx.observe(&account, |this, _, cx| this.hears_as_its_reader(None, cx))
-            .detach();
+        cx.observe(&account, |this, _, cx| {
+            this.hears_as_its_reader(None, cx);
+            this.vouch(cx);
+        })
+        .detach();
         let told = keys.refusals();
         let refusals = cx.spawn(async move |this, cx| {
             while let Ok(refused) = told.recv().await {
@@ -1745,46 +1756,56 @@ impl Session {
 
     #[cfg(feature = "reach")]
     fn access_heard(&mut self, pass: Pass, cx: &mut Context<Self>) {
-        let url = self.state.connected_rpc.clone();
-        let node = pass.signed.access.node;
-        if backend::note_access(&url, pass) {
+        if backend::note_access(&self.state.connected_rpc, pass) {
             self.known.update(cx, |known, cx| known.reread(cx));
             self.follow_direct(cx);
         }
-        let vouched =
-            (backend::held_access().iter()).any(|held| held.url == url && held.proof.is_some());
-        let under_way = (self.vouching.as_ref()).is_some_and(|(at, _)| *at == url);
-        let vouches = !vouched && !under_way;
-        if vouches {
-            self.vouch(url, node, cx);
-        }
+        self.vouch(cx);
     }
 
+    #[cfg(not(feature = "reach"))]
+    fn vouch(&mut self, _: &mut Context<Self>) {}
+
     #[cfg(feature = "reach")]
-    fn vouch(&mut self, url: String, node: [u8; 32], cx: &mut Context<Self>) {
+    fn vouch(&mut self, cx: &mut Context<Self>) {
         let seat = self.keys.of(&self.state.chain, &self.state.network);
-        let at = url.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let vouched = async move {
-                let signer = seat.signer_once_seated().await?;
-                backend::reach::vouched(&signer, &node).await
+        let backend::KeySeat::Open(key) = seat.key_seat() else {
+            return;
+        };
+        let nodes = (self.known.read(cx).get()).unvouched(seat.chain(), &key);
+        let is_under_way =
+            (self.vouching.as_ref()).is_some_and(|out| out.key == key && out.nodes == nodes);
+        if is_under_way {
+            return;
+        }
+        self.vouching = None;
+        if nodes.is_empty() {
+            return;
+        }
+        let asked = nodes.clone();
+        let signs = cx.spawn(async move |this, cx| {
+            let signed = async move {
+                let signer = seat.seated_signer().ok()?;
+                let mut words = Vec::new();
+                for (url, node) in asked {
+                    words.push((url, backend::reach::vouched(&signer, &node).await?));
+                }
+                Some(words)
             };
-            let proof = on_runtime(vouched).await;
-            let noted = proof.is_some();
-            if let Some(proof) = proof {
-                backend::note_proof(&url, proof);
-            }
+            let words = on_runtime(signed).await;
             let _ = this.update(cx, |this, cx| {
-                let ours = (this.vouching.as_ref()).is_some_and(|(at, _)| *at == url);
-                if ours {
-                    this.vouching = None;
+                this.vouching = None;
+                for (url, word) in words.into_iter().flatten() {
+                    backend::note_proof(&url, word);
                 }
-                if noted {
-                    this.known.update(cx, |known, cx| known.reread(cx));
-                }
+                this.known.update(cx, |known, cx| known.reread(cx));
             });
         });
-        self.vouching = Some((at, task));
+        self.vouching = Some(Vouching {
+            key,
+            nodes,
+            _signs: signs,
+        });
     }
 
     fn head_heard(&mut self, head: noded_client::wire::Head, cx: &mut Context<Self>) {

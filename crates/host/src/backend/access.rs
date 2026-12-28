@@ -2,7 +2,7 @@
 //! (`node_seal::reach::Pass`, an invite's secret with it until that is spent) and this device's proof for
 //! the node's halo, kept with the node in its network's record (`networks`).
 
-use node_seal::reach::{Pass, Unread};
+use node_seal::reach::{Pass, Proof, Unread};
 use noded_client::endpoint::UNADDRESSED;
 
 use super::networks::{
@@ -27,6 +27,14 @@ pub struct HeldAccess {
     pub url: String,
     pub pass: Pass,
     pub proof: Option<Vec<u8>>,
+}
+
+impl HeldAccess {
+    pub fn is_vouched_by(&self, key: &str) -> bool {
+        let proof = self.proof.as_deref().and_then(Proof::read);
+        matches!(proof, Some(Proof::Account { key: signed, .. })
+            if noded_client::hex::hex_encode(&signed) == key)
+    }
 }
 
 /// Every node's access info this device holds.

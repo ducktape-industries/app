@@ -212,6 +212,56 @@ fn a_test_that_lets_go_of_its_nodes_leaves_another_tests_reached(cx: &mut TestAp
 }
 
 #[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn each_node_of_the_network_in_hand_is_shown_the_word_of_the_key_seated_now(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::reach::Reaching;
+    use commonware_cryptography::{Signer as _, ed25519::PrivateKey};
+    use gpui_kit::AppContext as _;
+    cx.executor().allow_parking();
+    let nodes = [5, 6].map(|node| {
+        let url = crate::backend::open_access(access_to(node));
+        saved(&url, true, [0; 32]);
+        url
+    });
+    let session = cx.update(session);
+    let never_answers = (still().status)(&nodes[0]);
+    session.update(cx, |session, cx| {
+        session.connect_through(nodes[0].clone(), never_answers, cx);
+        session.reach_moves(&Reaching::Seeking, cx);
+    });
+    cx.run_until_parked();
+    let shown_the_word_of = |key: &str| {
+        let held = crate::backend::held_access();
+        held.iter().filter(|held| held.is_vouched_by(key)).count()
+    };
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let (first, seat) = account.read_with(cx, |account, _| {
+        (
+            account.get().signer_key().to_owned(),
+            account.seat().clone(),
+        )
+    });
+    assert_eq!(
+        shown_the_word_of(&first),
+        nodes.len(),
+        "a node that does not answer is shown no word"
+    );
+    let another: std::sync::Arc<dyn noded_client::Signer> =
+        std::sync::Arc::new(PrivateKey::from_seed(9));
+    let second = noded_client::hex::hex_encode(&another.public_key());
+    cx.background_spawn(async move { seat.seat_key(another).await })
+        .detach();
+    cx.run_until_parked();
+    assert_eq!(
+        shown_the_word_of(&second),
+        nodes.len(),
+        "the word of the key this device left still stands"
+    );
+}
+
+#[cfg(feature = "reach")]
 const UNADDRESSED: &str = "https://ab.ab.invalid";
 
 #[cfg(feature = "reach")]

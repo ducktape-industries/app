@@ -161,6 +161,15 @@ impl KnownState {
         (self.networks.iter()).find(|record| record.chain().as_deref() == Some(chain))
     }
 
+    #[cfg(feature = "reach")]
+    pub(super) fn unvouched(&self, chain: &str, key: &str) -> Vec<(String, [u8; 32])> {
+        let record = self.of_chain(chain).map(std::slice::from_ref);
+        (backend::held_in(record.unwrap_or_default()).into_iter())
+            .filter(|held| !held.is_vouched_by(key))
+            .map(|held| (held.url, held.pass.signed.access.node))
+            .collect()
+    }
+
     pub fn account_of(&self, chain: &str, key: &str) -> Option<(u64, String)> {
         let record = self.of_chain(chain)?;
         let holder = (record.holder.as_ref()).filter(|holder| holder.key == key)?;
