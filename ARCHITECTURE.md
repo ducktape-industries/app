@@ -328,30 +328,37 @@ programs and then moves the pin here.
   is a new route or a capability the node advertises. So one release serves
   every network, and no release job asks a node before it publishes
   (`ops/signer/signer-tools-test.py`).
-- **This computer and the network it leaves.** `crates/teardown` is the one
-  way a node, its workspace or its keys go, whether a person ends a network
-  or gives up a founding. A network counts this computer's node in its
-  quorum until the epoch it sits in closes, so nothing is stopped or
-  deleted before valset holds the node as no member and that epoch closed,
-  and a step refused or in doubt stops everything after it; trying again
-  reads the plan from the network anew, so what did run is not sent twice.
-  Only a member is surely heard, so what the network must take (a link
-  closed, a model account removed) goes before the leave, and a step on the
-  network ends by what a block holds, never by what this node predicts.
-  Only `Walk::next` (`crates/teardown/src/walk.rs`) says which step may run;
-  a shell runs what it answers and adds no order of its own. What did not
-  read is said before the person confirms, never taken for an answer: a node
+- **This computer and the network it leaves.** The app owns no part of how a
+  computer leaves. The network takes it out by one op of the program that
+  keeps its list of computers, sent by the computer's own keys, and each
+  program clears what it kept of it; core takes the node off this computer
+  (`node_home::removal`), as `ducktape leave` and `ducktape remove` do with
+  no app. `src/backend/teardown.rs` calls both through core's own library, so
+  a node is asked by its own key and at its own address whatever network the
+  app is connected to. `crates/host/src/teardown.rs` is what the screen adds:
+  the plan a person confirms, and the order of the few steps, which only
+  `Walk::next` says. The links of a network of one close before its node
+  goes, since that node alone can carry the news; a node beside others goes
+  once the epoch that counts its votes closed, which core waits for; the
+  app's own places (`What`: keys, the device key, the halo it runs) go last.
+  A step refused or in doubt stops everything after it, and trying again
+  reads the plan anew, so what did run is not sent twice. What did not read
+  is said before the person confirms, never taken for an answer: a node
   folder that does not say its network may be this one's, so it goes only
   where the person ticks it, told what that may cost. What the node, the
   network or the OS said of a failure is the log's: `Why` is all of it a
   screen can tell, in the screen's own words. The order guards the others
   and never locks the person in: wherever a step waits, was refused or is in
-  doubt, `Walk::insist` asks the network nothing more and goes on to the
-  places here, so only this computer can keep a file. A folder its person
-  made, whose node the app only took over (`Workspace::stays`), is no such
-  place: the node stops and is let go (`What::LetGo`), and the folder stays.
-  A node a service of the OS keeps is taken from it as it stops, or the next
-  login would start it again.
+  doubt, `Walk::insistable` says what going on without it leaves behind and
+  `Walk::insist` goes on over just that. Past the links the node still goes
+  only while it is the network's last; past anything else the network is
+  asked nothing more, so in the end only this computer can keep a file. Once
+  the network let the node go (`Told::LetGo`), its deletion is this
+  computer's own, and nothing offers a way past while it runs. A folder is a
+  node's only while something a node or a halo wrote is there, so one that
+  keeps just its person's files starts no node and goes to no founding. A
+  folder its person made, whose node the app only took over
+  (`Workspace::stays`), stays; its node leaves and stops all the same.
   `walk_tests.rs` holds a walk at every step in every such state, and a new
   step joins it there.
 - **When a write goes.** A network's outbox (`crates/host/src/runtime/kernel/node/outbox.rs`)

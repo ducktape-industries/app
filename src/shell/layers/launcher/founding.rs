@@ -1763,7 +1763,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use ducktape_host::contract::testing::computer_for_test;
-        use ducktape_teardown::{AccountKeys, Chain, OnChain, Plan, Untold, Walk, What, Workspace};
+        use ducktape_host::teardown::{
+            AccountKeys, Chain, OnChain, Plan, Step, Untold, Walk, Workspace,
+        };
         let computer = computer_for_test(None, Vec::new());
         let (app, _, _, mut native) = open_console(founding(), cx);
         let node = Workspace {
@@ -1777,6 +1779,7 @@ mod tests {
             genesis: None,
         };
         let walk = Walk::new(Plan {
+            network: given_up.clone(),
             chain: OnChain::Unstarted,
             account: AccountKeys::Unneeded,
             node: Some(node),
@@ -1788,9 +1791,12 @@ mod tests {
         });
         let shown = drawn(&mut native);
         assert!(named(&shown, "End pond"), "{shown:?}");
-        assert!(named(&shown, "Delete the node's workspace"), "{shown:?}");
+        assert!(
+            named(&shown, "Stop the node and delete its files"),
+            "{shown:?}"
+        );
         assert!(computer.removed().is_empty(), "deleted before the confirm");
         press("End network", &mut native);
-        assert_eq!(computer.removed(), vec![What::Workspace("/nodes/a".into())]);
+        assert_eq!(computer.removed(), vec![Step::Node("/nodes/a".into())]);
     }
 }

@@ -14,7 +14,7 @@ use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
-use ducktape_teardown::Ending;
+use ducktape_host::teardown::{Chain, Ending};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use noded_client::endpoint::has_address;
@@ -296,7 +296,7 @@ impl OverlayLayer {
         ink: &Ink,
         t: Tongue,
     ) -> Option<Div> {
-        let chain = ducktape_teardown::Chain {
+        let chain = Chain {
             name: network.name.clone(),
             founded: network.founded,
             genesis: network.genesis,
@@ -340,7 +340,7 @@ impl OverlayLayer {
     fn end(
         &self,
         ending: Ending,
-        chain: ducktape_teardown::Chain,
+        chain: Chain,
         network: &KnownNetwork,
         ink: &Ink,
         t: Tongue,

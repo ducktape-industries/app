@@ -4,7 +4,6 @@
 //! asks: this file asks it, and says in a person's words what it answered.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use abi::carrier::valset::Grant;
 use commonware_cryptography::ed25519;
@@ -12,17 +11,18 @@ use ducktape_host::contract::{
     Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started,
 };
 use ducktape_host::locale::{Both, Phrase, Words, phrase};
-use ducktape_teardown::Found;
+use ducktape_host::teardown::Found;
 use ducktape_updater::TrustedKeys;
 use node_home::lifetime::{self, Ended, Running};
 use node_home::nodes::{self, Node, Unread};
 use node_home::release::{Channel, Placed, Refused};
+use node_home::removal;
 use node_home::{End, Keeping, NodeEnded, Phase, Workspace};
 use noded_client::endpoint::local_url;
 use noded_client::hex::hex_encode;
-use noded_client::words::{because, failed_at, failed_for, own, refused};
+use noded_client::words::{because, failed_at, failed_for, own};
 
-use super::{RpcClient, no_home, send};
+use super::{RpcClient, no_home};
 
 const KEY_UNTOLD: &str = "key-untold";
 const HOUR_MS: u64 = 60 * 60 * 1000;
@@ -53,12 +53,7 @@ pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
 
 impl LocalNode for Released {
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>> {
-        Box::pin(looking(|ducktape_home| {
-            let mut held = held_in(ducktape_home)?;
-            held.retain(|held| is_made_in(ducktape_home, &held.workspace));
-            let waiting = held.into_iter().find(|held| held.network == Ok(None));
-            Ok(waiting.map_or_else(|| fresh_in(ducktape_home), |held| held.workspace))
-        }))
+        Box::pin(looking(waiting_in))
     }
 
     fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>> {
@@ -441,9 +436,14 @@ pub(super) fn stays(workspace: &Path) -> bool {
     !ducktape_home.is_ok_and(|ducktape_home| is_made_in(&ducktape_home, workspace))
 }
 
-/// Takes `workspace` off the list of those whose nodes the app runs, its folder left as it is: whether it was on it.
-pub(super) fn let_go(workspace: &Path) -> Result<bool, Phrase> {
-    unlinked(&ducktape_home::root().map_err(no_home)?, workspace)
+/// Stops the node in `workspace`, which stays its person's own, and takes it off the list of those whose nodes the app
+/// runs: whether it was on it.
+pub(super) async fn let_go(workspace: PathBuf) -> Result<bool, Phrase> {
+    in_the_workspace(workspace, |node| {
+        lifetime::uninstall(node).map_err(not_stopped)?;
+        unlinked(&ducktape_home::root().map_err(no_home)?, node.dir())
+    })
+    .await
 }
 
 fn unlinked(ducktape_home: &Path, workspace: &Path) -> Result<bool, Phrase> {
@@ -498,12 +498,6 @@ pub(super) fn workspace_of(workspaces: Vec<Held>, network: &(String, u64)) -> Fo
         true => Found::Nowhere,
         false => Found::Unsaid(unsaid),
     }
-}
-
-/// The key the node in `workspace` signs with.
-pub(super) async fn key_of(workspace: PathBuf) -> Result<Vec<u8>, Phrase> {
-    let key = in_the_workspace(workspace, identity).await?;
-    Ok(noded_client::Signer::public_key(&key))
 }
 
 fn identity(node: &Workspace) -> Result<ed25519::PrivateKey, Phrase> {
@@ -581,42 +575,6 @@ fn answers(node: &Workspace) -> Option<String> {
     Some(local_url(at))
 }
 
-/// Ends the node in `workspace` for good: no service brings it back either.
-pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), Phrase> {
-    ducktape_host::session::node_removed(workspace.clone()).await?;
-    in_the_workspace(workspace, |node| {
-        lifetime::uninstall(node).map_err(not_stopped)
-    })
-    .await
-}
-
-/// Has the node in `workspace` give up its place in its network, by the op its own key signs.
-pub(super) async fn left(workspace: PathBuf) -> Result<(), Phrase> {
-    let read = in_the_workspace(workspace, |node| {
-        let at = node.http();
-        let at = at.map_err(|error| failed_at(node.dir().display(), error))?;
-        Ok((identity(node)?, at))
-    });
-    let (key, at) = read.await?;
-    let client = ducktape_host::backend::address_client(local_url(at));
-    let status = client.status().await.map_err(|error| error.said())?;
-    let validators = status.roles.bound(abi::role::VALIDATORS);
-    let validators = validators.map_err(|refusal| refused(&refusal.sentence))?;
-    let leave = send::Call::Json(serde_json::json!("leave"));
-    let sent = send::submit(&client, &status, Arc::new(key), validators, &leave).await;
-    let sent = sent.map_err(|failure| {
-        because(
-            "The network did not confirm that the node left",
-            "노드가 네트워크에서 나갔다는 확인을 받지 못했습니다",
-            &own(failure),
-        )
-    })?;
-    match sent.outcome {
-        abi::Outcome::Applied { .. } => Ok(()),
-        abi::Outcome::Rejected(refusal) => Err(refused(&refusal.sentence)),
-    }
-}
-
 fn home() -> Result<PathBuf, Phrase> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     home.map(PathBuf::from).ok_or_else(|| {
@@ -627,9 +585,42 @@ fn home() -> Result<PathBuf, Phrase> {
     })
 }
 
+/// The workspaces of the nodes the app runs. A folder a node was taken out of is none, whatever its person keeps there.
 fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
-    ducktape_home::made_workspaces(ducktape_home)
-        .map_err(|error| failed_at(ducktape_home::nodes(ducktape_home).display(), error))
+    let made = ducktape_home::made_workspaces(ducktape_home);
+    let mut made =
+        made.map_err(|error| failed_at(ducktape_home::nodes(ducktape_home).display(), error))?;
+    made.retain(|workspace| is_written_in(workspace));
+    Ok(made)
+}
+
+/// Whether anything a node or a halo wrote in `workspace` is there, or may be, where that does not read.
+pub(super) fn is_written_in(workspace: &Path) -> bool {
+    let entries = match std::fs::read_dir(workspace) {
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+        Ok(entries) => entries,
+    };
+    let halo = Workspace::at(workspace).halo();
+    entries.flatten().any(|entry| {
+        let is_the_halos = entry.path() == halo.dir();
+        match is_the_halos {
+            true => is_written_in(halo.dir()),
+            false => (entry.file_name().to_str()).is_some_and(removal::is_a_nodes),
+        }
+    })
+}
+
+/// The workspace of a node of no network yet that the app made, or a new one where none waits for its network.
+fn waiting_in(ducktape_home: &Path) -> Result<PathBuf, Phrase> {
+    let mut held = held_in(ducktape_home)?;
+    held.retain(|held| is_made_in(ducktape_home, &held.workspace));
+    let waiting = held.into_iter().find(|held| held.network == Ok(None));
+    Ok(waiting.map_or_else(|| fresh_in(ducktape_home), |held| held.workspace))
+}
+
+/// What the app wrote in a workspace it made, taken out of it.
+pub(super) fn unmarked(workspace: &Path) -> Result<(), Phrase> {
+    keep_untold(workspace, false)
 }
 
 fn keep_untold(workspace: &Path, untold: bool) -> Result<(), Phrase> {
@@ -650,6 +641,8 @@ fn fresh_in(ducktape_home: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -811,7 +804,7 @@ mod tests {
             assert_eq!(told(workspace), [Err(why)]);
         }
         assert_eq!(told(&folder.path().join("gone")), []);
-        std::fs::create_dir_all(&made).unwrap();
+        std::fs::create_dir_all(Workspace::at(&made).programs_dir()).unwrap();
         assert_eq!(told(&made), []);
     }
 
@@ -855,6 +848,33 @@ mod tests {
         let made = ducktape_home::nodes(&home).join("a");
         assert!(is_made_in(&home, &made));
         assert!(is_made_in(&home, &ducktape_home::local_workspace(&home)));
+    }
+
+    #[test]
+    fn a_folder_its_node_was_taken_out_of_is_no_workspace_whatever_its_person_keeps_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        let made = |name: &str| {
+            let node = a_node_in(&ducktape_home::nodes(home).join(name));
+            let theirs = node.halo().dir().join("outside").join("pond.jpg");
+            std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+            std::fs::write(&theirs, b"duck").unwrap();
+            std::fs::write(node.halo().dir().join("identity.key"), b"").unwrap();
+            (node.dir().to_path_buf(), theirs)
+        };
+        let ((emptied, theirs), (beside, _)) = (made("a"), made("b"));
+        assert_eq!(
+            workspaces_in(home),
+            Ok(vec![emptied.clone(), beside.clone()])
+        );
+        removal::emptied(&emptied).unwrap();
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"duck");
+        assert_eq!(workspaces_in(home), Ok(vec![beside]));
+        let given = waiting_in(home).unwrap();
+        assert!(!given.exists(), "{given:?} was given to a founding");
+        let fetched = ducktape_home::nodes(home).join("c");
+        std::fs::create_dir_all(Workspace::at(&fetched).programs_dir()).unwrap();
+        assert_eq!(waiting_in(home), Ok(fetched));
     }
 
     #[test]

@@ -104,6 +104,9 @@ device-code = { git = "duck://duckpond-725bcad1/forge/core", rev = "93f11ed5b7a0
 # this computer's halo, run in the app's own process through the entrance every node uses (`src/backend/halos.rs`)
 halo-node = { git = "duck://duckpond-725bcad1/forge/core", rev = "93f11ed5b7a0e0c8200ba7a11b1a204d1e05b860", package = "halo-node" }
 node-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "93f11ed5b7a0e0c8200ba7a11b1a204d1e05b860", package = "node-home" }
+# what a node on this computer is asked by its own key, and that computer's words to its network (`src/backend/teardown.rs`)
+node-client = { git = "duck://duckpond-725bcad1/forge/core", rev = "93f11ed5b7a0e0c8200ba7a11b1a204d1e05b860", package = "node-client" }
+program-client = { git = "duck://duckpond-725bcad1/forge/core", rev = "93f11ed5b7a0e0c8200ba7a11b1a204d1e05b860", package = "program-client" }
 
 # --- external ---
 borsh = { version = "1", default-features = false, features = ["derive", "std"] }
@@ -156,7 +159,6 @@ default = ["av", "call", "web"]
 [dependencies]
 # what the host hands on to the shell (`Host::signals`)
 async-channel = "2"
-ducktape-teardown = { path = "crates/teardown" }
 # whether each network's notices come to this device, for the page that says it; the browser's desk starts the registrar,
 # and so does a Mac for its widgets (`src/widgets.rs`)
 push = { package = "ducktape-push", path = "crates/push" }
@@ -265,7 +267,9 @@ global-hotkey = "0.9.0"
 # sockets, so not on Windows)
 ducktape-host = { path = "crates/host", features = ["reach"] }
 halo-node.workspace = true
+node-client.workspace = true
 node-home.workspace = true
+program-client.workspace = true
 node-seal = { workspace = true, features = ["reach"] }
 
 [dev-dependencies]

@@ -273,7 +273,7 @@ mod tests {
         Attached, Founded, FoundingState, Heard, Input, InputKind, NodeAt, Part, Progress, Stage,
         Step, Waiting, WordsStand,
     };
-    use ducktape_teardown::Found;
+    use ducktape_host::teardown::Found;
 
     const T: Tongue = Tongue::English;
 

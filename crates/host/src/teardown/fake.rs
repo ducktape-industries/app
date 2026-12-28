@@ -1,6 +1,5 @@
-//! A host that runs the programs a founded network runs, answers their queries from a script by how
-//! many ops were sent before, and keeps every op; a node that tells its epochs from a script; a
-//! computer that keeps what it was asked to do.
+//! A host that runs the programs a founded network runs, answers their queries from a script by how many ops were sent
+//! before, and keeps every op; a node that hears a number of blocks; a computer that keeps what it was asked to do.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -8,30 +7,23 @@ use std::sync::Mutex;
 use abi::Refusal;
 use ducktape_locale::Phrase;
 use futures::StreamExt as _;
-use noded_client::programs::Unanswered;
-use noded_client::wire::{Network, PeerStatus};
+use noded_client::programs::{Host, Node, Unanswered};
 use noded_client::{Client, SignError, Signer};
 use serde_json::Value;
 
-use crate::{
-    Chain, Computer, Ended, Epochs, Found, Host, Node, Place, Reach, Reached, Seat, Standing, What,
-    Why, Workspace,
+use super::{
+    Blocks, Chain, Computer, Counted, Ended, Found, Link, Over, Place, Reach, Standing, Tells,
+    Told, What, Why, Workspace,
 };
 
 /// The programs a teardown asks, by the ids programs' founding.toml founds a network with.
-const FOUNDED: [&str; 6] = [
-    "valset",
-    "identity",
-    "crosspond",
-    "ducktape-industries/chat",
-    "ducktape-industries/conversations",
-    "ducktape-industries/model",
-];
+const FOUNDED: [&str; 3] = ["valset", "identity", "crosspond"];
 
 #[derive(Default)]
 pub struct Fake {
     answers: Vec<(String, usize, Value)>,
     refusals: Vec<(String, Unanswered)>,
+    unknown: Vec<String>,
     sent: Mutex<Vec<(String, Value)>>,
 }
 
@@ -55,6 +47,12 @@ impl Fake {
         let refusal = Refusal::new(reason, format!("{called} is refused"));
         self.refusals
             .push((called.to_owned(), Unanswered::Refused(refusal)));
+        self
+    }
+
+    /// The program is from before the op `called`.
+    pub fn before(mut self, called: &str) -> Fake {
+        self.unknown.push(called.to_owned());
         self
     }
 
@@ -106,9 +104,19 @@ impl Host for Fake {
         })
     }
 
-    fn encode<'a>(&'a self, _: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>> {
+    fn encode<'a>(
+        &'a self,
+        program: &'a str,
+        op: Value,
+    ) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>> {
+        let is_unknown = self.unknown.contains(&Fake::called(program, &op));
         let bytes = serde_json::to_vec(&op).unwrap_or_default();
-        Box::pin(async move { Ok(bytes) })
+        Box::pin(async move {
+            match is_unknown {
+                true => Err(Unanswered::Unasked(Phrase::as_is("no such op"))),
+                false => Ok(bytes),
+            }
+        })
     }
 
     fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>> {
@@ -151,66 +159,17 @@ pub fn unreached() -> Client {
     Client::new("http://127.0.0.1:9")
 }
 
-/// A node whose epochs are told in order: one now, the next at each block it hears of.
+/// A node that hears so many blocks, one each time it is asked, and none after.
 #[derive(Default)]
-pub struct Told {
-    epochs: Vec<Network>,
-    heard: Mutex<usize>,
-}
+pub struct Heard(pub usize);
 
-impl Told {
-    pub fn seating(epochs: &[&[&str]]) -> Told {
-        let member = |key: &&str| PeerStatus {
-            key: unhex(key),
-            signed: None,
-        };
-        let epochs = epochs.iter().enumerate().map(|(nth, members)| Network {
-            height: nth as u64 + 1,
-            members: members.iter().map(member).collect(),
-        });
-        Told {
-            epochs: epochs.collect(),
-            heard: Mutex::new(0),
-        }
-    }
-
-    /// The same epochs, on a node that heard a vote of every member.
-    pub fn voting(mut self) -> Told {
-        let members = self.epochs.iter_mut().flat_map(|epoch| &mut epoch.members);
-        members.for_each(|member| member.signed = Some(1));
-        self
-    }
-
-    pub fn heard(&self) -> usize {
-        *self.heard.lock().expect("the blocks heard")
-    }
-}
-
-impl Epochs for Told {
-    fn members(&self) -> rt::Fut<'_, Result<Network, String>> {
-        let told = self.epochs.get(self.heard()).cloned();
-        Box::pin(async move { told.ok_or_else(|| "no epoch is told".to_owned()) })
-    }
-
+impl Blocks for Heard {
     fn blocks(&self) -> rt::BoxStream<'_, Result<(), String>> {
-        let left = self.epochs.len().saturating_sub(self.heard() + 1);
-        let hear = |_| {
-            *self.heard.lock().expect("the blocks heard") += 1;
-            Ok(())
-        };
-        Box::pin(futures::stream::iter(0..left).map(hear))
+        Box::pin(futures::stream::iter(0..self.0).map(|_| Ok(())))
     }
 }
 
-pub fn unhex(key: &str) -> Vec<u8> {
-    let digits: Vec<char> = key.chars().collect();
-    let byte = |pair: &[char]| {
-        u8::from_str_radix(&pair.iter().collect::<String>(), 16).expect("a hex key")
-    };
-    digits.chunks(2).map(byte).collect()
-}
-
-pub fn reach<'a>(client: &'a Client, host: &'a Fake, told: &'a Told) -> Reach<'a> {
+pub fn reach<'a>(client: &'a Client, host: &'a Fake, blocks: &'a Heard) -> Reach<'a> {
     Reach {
         node: Node {
             client,
@@ -218,25 +177,32 @@ pub fn reach<'a>(client: &'a Client, host: &'a Fake, told: &'a Told) -> Reach<'a
             signer: &Keyless,
             host,
         },
-        epochs: told,
+        blocks,
     }
 }
 
-pub const NODE_KEY: &str = "abcd";
 pub const NODE: &str = "/home/person/.ducktape/nodes/1a2b3c4d";
 
-pub fn standing(seat: Seat) -> Standing {
+pub fn ending() -> Chain {
+    Chain {
+        name: "ending".to_owned(),
+        founded: 1,
+        genesis: None,
+    }
+}
+
+pub fn standing(counted: Counted) -> Standing {
     Standing {
-        reached: Reached {
-            valset: "valset".to_owned(),
-            crosspond: Some("crosspond".to_owned()),
-            identity: "identity".to_owned(),
-            me: Some(5),
-        },
-        node_key: unhex(NODE_KEY),
-        seat,
+        counted,
         links: Ok(Vec::new()),
-        models: Ok(Vec::new()),
+    }
+}
+
+pub fn link(id: u64, name: &str) -> Link {
+    Link {
+        id,
+        name: name.to_owned(),
+        closed: false,
     }
 }
 
@@ -248,16 +214,33 @@ pub fn workspace_at(path: &str) -> Workspace {
     }
 }
 
-#[derive(Default)]
 pub struct Desk {
     pub workspaces: Vec<(Chain, Workspace)>,
     pub unsaid: Vec<(PathBuf, Phrase)>,
     pub places: Vec<Place>,
     pub unlisted: Option<Phrase>,
-    pub leave_refused: Option<Phrase>,
-    pub stop_refused: Option<Phrase>,
+    pub counted: Result<Counted, Why>,
+    pub leave_refused: Option<Why>,
+    /// What a node is taken off over that it stays for, whichever node it is.
+    pub node_stays: Vec<Over>,
     pub stays: Option<What>,
     pub done: Mutex<Vec<String>>,
+}
+
+impl Default for Desk {
+    fn default() -> Desk {
+        Desk {
+            workspaces: Vec::new(),
+            unsaid: Vec::new(),
+            places: Vec::new(),
+            unlisted: None,
+            counted: Ok(Counted::Out),
+            leave_refused: None,
+            node_stays: Vec::new(),
+            stays: None,
+            done: Mutex::default(),
+        }
+    }
 }
 
 impl Desk {
@@ -279,9 +262,9 @@ impl Desk {
 }
 
 impl Computer for Desk {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
+    fn workspace(&self, network: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
         let named = (self.workspaces.iter())
-            .find(|(held, _)| held == chain)
+            .find(|(held, _)| held == network)
             .map(|(_, workspace)| Found::Here(workspace.path.clone()));
         let unnamed = match self.unsaid.is_empty() {
             true => Found::Nowhere,
@@ -301,10 +284,6 @@ impl Computer for Desk {
         Box::pin(async move { sized.unwrap_or(unlisted) })
     }
 
-    fn node_key(&self, _: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
-        Box::pin(async { Ok(unhex(NODE_KEY)) })
-    }
-
     fn places(&self, _: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {
         let found = self.places.iter().cloned().map(Ok);
         let unlisted = self.unlisted.iter().cloned().map(Err);
@@ -312,16 +291,33 @@ impl Computer for Desk {
         Box::pin(async move { places })
     }
 
-    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
-        self.did(format!("leave {}", workspace.display()));
+    fn counted(&self, _: &Chain, _: Option<PathBuf>) -> rt::Fut<'static, Result<Counted, Why>> {
+        let counted = self.counted.clone();
+        Box::pin(async move { counted })
+    }
+
+    fn leave(&self, _: &Chain, node: Option<PathBuf>) -> rt::Fut<'static, Result<(), Why>> {
+        let by = node.map_or_else(|| "its halo".to_owned(), |node| node.display().to_string());
+        self.did(format!("leave by {by}"));
         let refused = self.leave_refused.clone();
         Box::pin(async move { refused.map_or(Ok(()), Err) })
     }
 
-    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
-        self.did(format!("stop {}", workspace.display()));
-        let refused = self.stop_refused.clone();
-        Box::pin(async move { refused.map_or(Ok(()), Err) })
+    fn take_off(
+        &self,
+        node: PathBuf,
+        over: Over,
+        tells: Tells,
+    ) -> rt::Fut<'static, Result<Ended, Why>> {
+        self.did(format!("take off {} over {over:?}", node.display()));
+        let stays = self.node_stays.contains(&over);
+        Box::pin(async move {
+            if stays {
+                return Err(Why::Logged);
+            }
+            let _ = tells.unbounded_send(Told::LetGo);
+            Ok(Ended::Done)
+        })
     }
 
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>> {

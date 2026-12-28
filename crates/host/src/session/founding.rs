@@ -13,9 +13,9 @@ use super::{
 use crate::backend::address_client;
 use crate::backend::founding::{founder_key, held_founder_key};
 use crate::contract::{Fetched, Release, Started};
+use crate::teardown::{Found, Over};
 use ducktape_founding::opening::{Arrival, Lookup, Opening};
 use ducktape_founding::{self as founding, Consent, Next, Said};
-use ducktape_teardown::Found;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use node_seal::channel::Asking;
 use noded_client::Signer;
@@ -448,8 +448,15 @@ impl Founding {
                         "이 앱은 이 컴퓨터의 노드를 제거할 수 없습니다.",
                     )
                 })?;
-                let removed = ducktape_teardown::unfounded(computer, workspace).await;
-                removed.map_err(|_| {
+                let taken_off = async {
+                    let Some(workspace) = workspace else {
+                        return Ok(());
+                    };
+                    let (tells, _) = futures::channel::mpsc::unbounded();
+                    let gone = computer.take_off(workspace, Over::Anything, tells).await;
+                    gone.map(|_| ())
+                };
+                taken_off.await.map_err(|_| {
                     phrase(
                         "This computer could not delete the node's folder.",
                         "이 컴퓨터에서 노드의 폴더를 지우지 못했습니다.",
@@ -461,7 +468,7 @@ impl Founding {
         self.call = Some(spawn_on_runtime(cx, removing, Self::removed));
     }
 
-    fn give_up(&mut self, chain: ducktape_teardown::Chain, record: Record, cx: &mut Context<Self>) {
+    fn give_up(&mut self, chain: crate::teardown::Chain, record: Record, cx: &mut Context<Self>) {
         self.giving_up = true;
         let founding = GivenUp {
             workspace: self.state.node.here(),
@@ -1612,9 +1619,9 @@ fn new_words() -> Option<Words> {
     None
 }
 
-fn chain_of(record: &Record) -> Option<ducktape_teardown::Chain> {
+fn chain_of(record: &Record) -> Option<crate::teardown::Chain> {
     let (name, founded) = record.consent.clone()?;
-    Some(ducktape_teardown::Chain {
+    Some(crate::teardown::Chain {
         name,
         founded,
         genesis: None,
@@ -1622,7 +1629,7 @@ fn chain_of(record: &Record) -> Option<ducktape_teardown::Chain> {
 }
 
 impl Record {
-    fn chain_to_locate(&self) -> Option<ducktape_teardown::Chain> {
+    fn chain_to_locate(&self) -> Option<crate::teardown::Chain> {
         if self.workspace.is_some() {
             return None;
         }

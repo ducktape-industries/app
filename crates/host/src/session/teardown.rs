@@ -1,19 +1,21 @@
 //! Ending a network here as one screen draws it: the plan read first, the person's confirm, then
-//! whatever step `ducktape_teardown`'s walk answers, until it is over or a step is refused. The order
+//! whatever step `crate::teardown`'s walk answers, until it is over or a step is refused. The order
 //! is the walk's alone; this entity only runs what it says and tells who opened it how it ended.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ducktape_locale::{Phrase, phrase};
-use ducktape_teardown::{self as teardown, Ended, Ending, Next, OnChain, State, Step, Walk, Why};
+use futures::StreamExt as _;
+use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use noded_client::Signer;
 
-use super::{Account, Chain, Session, spawn_on_runtime};
+use super::{Account, Session, on_runtime, spawn_on_runtime};
 use crate::backend::NetworkPlace;
 use crate::backend::founding::held_founder_key;
 use crate::backend::programs::Seat;
+use crate::teardown::{self, Ending, Next, State, Step, Walk, Why};
 
 /// Where the walk stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,10 +31,8 @@ pub enum Phase {
     Asking,
     /// A step on this computer runs to its end.
     Running,
-    /// The links wait for their requests to land; the steps after them wait for the links.
+    /// A step waits for others, whom the person may go on without; closing leaves it as asking does.
     Waiting,
-    /// The node left, and runs on until the epoch that counts on it closes.
-    HandingOver,
     /// Every step ended, or one was refused and the rest did not run.
     Ended,
 }
@@ -76,12 +76,10 @@ impl TeardownState {
             (Some(_), Some(Err(_))) => return Phase::Confirming,
             (Some(_), Some(Ok(walk))) => walk,
         };
-        let running = walk.rows.iter().find(|row| row.state == State::Running);
-        match (walk.next(), running.map(|row| &row.step)) {
+        match (walk.next(), walk.under_way()) {
             (Next::Confirm, _) => Phase::Confirming,
-            (Next::Wait, Some(Step::HandOver)) => Phase::HandingOver,
-            (Next::Wait, Some(step)) if step.on_the_network() => Phase::Asking,
-            (Next::Wait, None) => Phase::Waiting,
+            (Next::Wait, Some(row)) if matches!(row.state, State::Waits(_)) => Phase::Waiting,
+            (Next::Wait, Some(row)) if row.step.on_the_network() => Phase::Asking,
             (Next::Run(_) | Next::Wait, _) => Phase::Running,
             (Next::Refused | Next::Over, _) => Phase::Ended,
         }
@@ -152,7 +150,6 @@ pub struct Teardown {
     account: Entity<Account>,
     call: Option<Task<()>>,
     offering: Option<Task<()>>,
-    _chain: Subscription,
     _session: Subscription,
 }
 
@@ -160,12 +157,10 @@ impl EventEmitter<TeardownEvent> for Teardown {}
 
 impl Teardown {
     pub fn new(
-        chain: Entity<Chain>,
         account: Entity<Account>,
         session: &Entity<Session>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let heights = cx.observe(&chain, |this, _, cx| this.height_moved(cx));
         let in_hand = cx.observe(session, |this, session, cx| {
             this.in_hand_moved(&session, cx)
         });
@@ -176,7 +171,6 @@ impl Teardown {
             account,
             call: None,
             offering: None,
-            _chain: heights,
             _session: in_hand,
         }
     }
@@ -360,15 +354,25 @@ impl Teardown {
             self.let_go_of_the_key(cx);
         }
         let seat = self.seat.clone();
-        let job = async move {
+        let (tells, mut heard) = mpsc::unbounded();
+        let runs = on_runtime(async move {
             let reach = seat.as_ref().map(|seat| seat.reach());
             let reach = reach.as_ref().map_err(|why| (*why).clone());
-            teardown::run(&step, &walk, computer, reach).await
-        };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, ended, cx| {
-            this.call = None;
-            this.edit(|state| state.walked(|walk| walk.took(at, ended)), cx);
-            this.advance(cx);
+            teardown::run(&step, &walk, computer, reach, tells).await
+        });
+        self.call = Some(cx.spawn(async move |this, cx| {
+            let hears = async {
+                while let Some(told) = heard.next().await {
+                    let tells = |walk: &mut Walk| walk.told(at, told);
+                    let _ = this.update(cx, |this, cx| this.edit(|state| state.walked(tells), cx));
+                }
+            };
+            let (ended, ()) = futures::join!(runs, hears);
+            let _ = this.update(cx, |this, cx| {
+                this.call = None;
+                this.edit(|state| state.walked(|walk| walk.took(at, ended)), cx);
+                this.advance(cx);
+            });
         }));
     }
 
@@ -383,84 +387,25 @@ impl Teardown {
         }
     }
 
-    pub fn close_without_knowing(&mut self, link: u64, cx: &mut Context<Self>) {
+    /// Goes on without whom the step under way waits for.
+    pub fn go_on(&mut self, cx: &mut Context<Self>) {
         if self.state.phase() != Phase::Waiting {
             return;
         }
-        let (Some(reached), Ok(seat)) = (self.reached(), self.seat.clone()) else {
-            return;
-        };
-        let job = async move { teardown::close_link(&seat.node(), &reached, link).await };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, ended, cx| {
-            this.call = None;
-            this.edit(
-                |state| state.walked(|walk| walk.link_ended(link, ended)),
-                cx,
-            );
-            this.advance(cx);
-        }));
-    }
-
-    pub fn go_on_without_knowing(&mut self, cx: &mut Context<Self>) {
-        let walk = self.state.walk();
-        let passable = walk.is_some_and(|walk| walk.rows.iter().any(|row| walk.passable(row)));
-        if !passable {
-            return;
-        }
         self.call = None;
-        self.edit(|state| state.walked(Walk::pass_unknown), cx);
+        self.edit(|state| state.walked(Walk::go_on), cx);
         self.advance(cx);
     }
 
-    /// Deletes it on this computer now, whatever a step waits for or was refused for.
+    /// Goes on to deleting it on this computer without the step that holds it, whether that runs or was refused.
     pub fn delete_here(&mut self, cx: &mut Context<Self>) {
-        if !self.state.walk().is_some_and(Walk::insistable) {
+        let held = self.state.walk().and_then(Walk::insistable);
+        if held.is_none() {
             return;
         }
         self.call = None;
         self.edit(|state| state.walked(Walk::insist), cx);
         self.advance(cx);
-    }
-
-    fn height_moved(&mut self, cx: &mut Context<Self>) {
-        let waiting = self.state.phase() == Phase::Waiting;
-        let idle = self.call.is_none();
-        let rereads = waiting && idle;
-        if !rereads {
-            return;
-        }
-        let (Some(reached), Ok(seat)) = (self.reached(), self.seat.clone()) else {
-            return;
-        };
-        let links = self.state.walk().map(Walk::asked).unwrap_or_default();
-        let job = async move {
-            let node = seat.node();
-            let mut closed: Vec<(u64, Ended)> = Vec::new();
-            for (link, id) in links {
-                let landed = teardown::close_when_delivered(&node, &reached, link, &id).await;
-                if let Ok(Some(ended)) = landed {
-                    closed.push((link, ended));
-                }
-            }
-            closed
-        };
-        self.call = Some(spawn_on_runtime(cx, job, |this, closed, cx| {
-            this.call = None;
-            for (link, ended) in closed {
-                this.edit(
-                    |state| state.walked(|walk| walk.link_ended(link, ended)),
-                    cx,
-                );
-            }
-            this.advance(cx);
-        }));
-    }
-
-    fn reached(&self) -> Option<teardown::Reached> {
-        match &self.state.walk()?.plan.chain {
-            OnChain::Read(standing) => Some(standing.reached.clone()),
-            _ => None,
-        }
     }
 }
 

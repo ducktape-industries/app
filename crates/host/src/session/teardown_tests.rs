@@ -1,14 +1,15 @@
 use std::path::PathBuf;
 
-use ducktape_teardown::{
-    AccountKeys, Chain, Ended, Ending, Held, Link, Next, OnChain, Plan, Reached, Seat, Standing,
-    State, Untold, Walk, What, Workspace,
-};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
 use super::{Here, Phase, Teardown, TeardownState};
 use crate::contract::testing::{
-    computer_beside_a_silent_network, computer_for_test, computer_that_does_not_stop,
+    computer_beside_a_silent_network, computer_for_test, computer_still_deleting_its_node,
+    computer_that_keeps_its_node,
+};
+use crate::teardown::{
+    AccountKeys, Chain, Counted, Ended, Ending, Link, Next, OnChain, Plan, Standing, Step, Told,
+    Untold, Walk, Workspace,
 };
 
 const NODE: &str = "/home/p/.ducktape/nodes/1a2b3c4d";
@@ -23,6 +24,7 @@ fn ending() -> Chain {
 
 fn plan(chain: OnChain) -> Plan {
     Plan {
+        network: ending(),
         chain,
         account: AccountKeys::Unneeded,
         node: Some(Workspace {
@@ -35,26 +37,19 @@ fn plan(chain: OnChain) -> Plan {
     }
 }
 
-fn standing(seat: Seat) -> OnChain {
-    let links = match seat {
-        Seat::Alone => vec![Link {
-            id: 4,
-            name: "pond-house".to_owned(),
-            confirmed: true,
-        }],
-        _ => Vec::new(),
+fn standing(counted: Counted) -> OnChain {
+    let link = Link {
+        id: 4,
+        name: "pond-house".to_owned(),
+        closed: false,
+    };
+    let links = match counted {
+        Counted::Last => vec![link],
+        Counted::Out | Counted::In | Counted::Awaited => Vec::new(),
     };
     OnChain::Read(Standing {
-        reached: Reached {
-            valset: "valset".to_owned(),
-            crosspond: Some("crosspond".to_owned()),
-            identity: "identity".to_owned(),
-            me: Some(5),
-        },
-        node_key: vec![1],
-        seat,
+        counted,
         links: Ok(links),
-        models: Ok(Vec::new()),
     })
 }
 
@@ -66,13 +61,9 @@ fn planned(chain: OnChain) -> TeardownState {
     }
 }
 
-fn walked(state: &mut TeardownState, ended: State) {
+fn start(state: &mut TeardownState, at: usize) {
     state.walked(|walk| {
-        let Next::Run(at) = walk.next() else {
-            panic!("no step is next: {walk:?}");
-        };
-        walk.started(at);
-        walk.took(at, ended);
+        assert!(walk.started(at).is_some(), "{at} is not next: {walk:?}");
     });
 }
 
@@ -82,31 +73,26 @@ fn the_phase_is_read_off_the_walk() {
     assert_eq!(state.phase(), Phase::Closed);
     state.ends = Some(ending());
     assert_eq!(state.phase(), Phase::Reading);
-    state = planned(standing(Seat::Alone));
+    state = planned(standing(Counted::Last));
     assert_eq!(state.phase(), Phase::Confirming);
     state.walked(Walk::confirm);
-    walked(
-        &mut state,
-        State::Held(Held::Asked("teardown-5-4".to_owned())),
-    );
-    assert_eq!(state.phase(), Phase::Waiting);
-
-    state = planned(standing(Seat::Member));
-    state.walked(Walk::confirm);
-    let start = |state: &mut TeardownState, at| {
-        state.walked(|walk| {
-            walk.started(at);
-        })
-    };
     start(&mut state, 0);
     assert_eq!(state.phase(), Phase::Asking);
-    state.walked(|walk| walk.took(0, State::Ended(Ended::Done)));
+    state.walked(|walk| walk.told(0, Told::Waits(vec!["pond-house".to_owned()])));
+    assert_eq!(state.phase(), Phase::Waiting);
+
+    state = planned(standing(Counted::In));
+    state.walked(Walk::confirm);
+    start(&mut state, 0);
+    assert_eq!(state.phase(), Phase::Asking);
+    state.walked(|walk| walk.took(0, Ended::Done));
     start(&mut state, 1);
-    assert_eq!(state.phase(), Phase::HandingOver);
-    state.walked(|walk| walk.took(1, State::Ended(Ended::Done)));
-    start(&mut state, 2);
     assert_eq!(state.phase(), Phase::Running);
-    state.walked(|walk| walk.took(2, State::Ended(Ended::Refused("silent".into()))));
+    state.walked(|walk| walk.told(1, Told::Waits(Vec::new())));
+    assert_eq!(state.phase(), Phase::Waiting);
+    state.walked(|walk| walk.told(1, Told::LetGo));
+    assert_eq!(state.phase(), Phase::Running);
+    state.walked(|walk| walk.took(1, Ended::Refused("silent".into())));
     assert_eq!(state.phase(), Phase::Ended);
     assert!(!state.all_gone());
 }
@@ -137,19 +123,19 @@ fn the_sheet_names_the_plans_ending_and_before_it_what_this_computer_told() {
     let unreached = state.offered_for(&other, true);
     assert_eq!(unreached, Some(Ending::Node), "a node kept here is offered");
     assert_eq!(state.ending(), Ending::Keys);
-    state.walk = planned(standing(Seat::Member)).walk;
+    state.walk = planned(standing(Counted::In)).walk;
     assert_eq!(state.ending(), Ending::Member, "the plan tells it apart");
 }
 
 fn teardown(cx: &mut TestAppContext) -> Entity<Teardown> {
     let session = cx.update(super::super::tests::session);
-    let (chain, account, _) = session.read_with(cx, |session, _| session.parts());
-    cx.new(|cx| Teardown::new(chain, account, &session, cx))
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    cx.new(|cx| Teardown::new(account, &session, cx))
 }
 
 #[gpui_kit::test]
-fn a_node_that_did_not_stop_keeps_its_workspace(cx: &mut TestAppContext) {
-    let computer = computer_that_does_not_stop("still running");
+fn a_node_that_did_not_go_stays_and_ends_the_walk(cx: &mut TestAppContext) {
+    let computer = computer_that_keeps_its_node();
     let teardown = teardown(cx);
     teardown.update(cx, |teardown, cx| {
         teardown.seed(ending(), Walk::new(plan(OnChain::Unstarted)), cx);
@@ -160,7 +146,6 @@ fn a_node_that_did_not_stop_keeps_its_workspace(cx: &mut TestAppContext) {
     teardown.read_with(cx, |teardown, _| {
         let walk = teardown.get().walk().expect("a walk");
         assert_eq!(walk.next(), Next::Refused);
-        assert!(!walk.stopped());
     });
 }
 
@@ -175,7 +160,7 @@ fn a_leave_the_network_never_answers_does_not_keep_the_node_here(cx: &mut TestAp
     let computer = computer_beside_a_silent_network();
     let teardown = teardown(cx);
     teardown.update(cx, |teardown, cx| {
-        teardown.seed(ending(), Walk::new(plan(standing(Seat::Member))), cx);
+        teardown.seed(ending(), Walk::new(plan(standing(Counted::In))), cx);
         teardown.end(cx);
     });
     cx.run_until_parked();
@@ -183,13 +168,13 @@ fn a_leave_the_network_never_answers_does_not_keep_the_node_here(cx: &mut TestAp
     assert_eq!(phase, Phase::Asking);
     assert!(computer.removed().is_empty(), "deleted before the press");
     assert!(deleted_here(&teardown, cx));
-    let gone = vec![What::Workspace(PathBuf::from(NODE))];
+    let gone = vec![Step::Node(PathBuf::from(NODE))];
     assert_eq!(computer.removed(), gone);
 }
 
 #[gpui_kit::test]
-fn a_node_that_does_not_stop_goes_once_the_person_says_so(cx: &mut TestAppContext) {
-    let computer = computer_that_does_not_stop("still running");
+fn a_node_that_will_not_go_is_passed_once_the_person_says_so(cx: &mut TestAppContext) {
+    let computer = computer_that_keeps_its_node();
     let teardown = teardown(cx);
     teardown.update(cx, |teardown, cx| {
         teardown.seed(ending(), Walk::new(plan(OnChain::Unstarted)), cx);
@@ -197,24 +182,38 @@ fn a_node_that_does_not_stop_goes_once_the_person_says_so(cx: &mut TestAppContex
         teardown.end(cx);
     });
     cx.run_until_parked();
-    assert!(computer.removed().is_empty(), "deleted before the press");
+    let phase = teardown.read_with(cx, |teardown, _| teardown.get().phase());
+    assert_eq!(phase, Phase::Ended);
     assert!(deleted_here(&teardown, cx));
-    let gone = vec![What::Workspace(PathBuf::from(NODE))];
-    assert_eq!(computer.removed(), gone);
+    assert!(computer.removed().is_empty());
 }
 
 #[gpui_kit::test]
-fn a_node_that_stopped_goes_with_its_workspace(cx: &mut TestAppContext) {
-    let computer = computer_for_test(None, Vec::new());
+fn nothing_offers_a_way_past_a_node_while_this_computer_deletes_it(cx: &mut TestAppContext) {
+    computer_still_deleting_its_node();
     let teardown = teardown(cx);
     teardown.update(cx, |teardown, cx| {
-        teardown.seed(ending(), Walk::new(plan(OnChain::Unstarted)), cx);
+        teardown.seed(ending(), Walk::new(plan(standing(Counted::In))), cx);
         teardown.end(cx);
     });
     cx.run_until_parked();
-    assert_eq!(
-        computer.removed(),
-        vec![What::Workspace(PathBuf::from(NODE))]
-    );
+    teardown.read_with(cx, |teardown, _| {
+        assert_eq!(teardown.get().phase(), Phase::Running);
+        let walk = teardown.get().walk().expect("a walk");
+        assert_eq!(walk.insistable(), None);
+        assert!(walk.only_here());
+    });
+}
+
+#[gpui_kit::test]
+fn a_node_goes_once_the_network_let_its_computer_go(cx: &mut TestAppContext) {
+    let computer = computer_for_test(None, Vec::new());
+    let teardown = teardown(cx);
+    teardown.update(cx, |teardown, cx| {
+        teardown.seed(ending(), Walk::new(plan(standing(Counted::In))), cx);
+        teardown.end(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(computer.removed(), vec![Step::Node(PathBuf::from(NODE))]);
     assert!(teardown.read_with(cx, |teardown, _| teardown.get().all_gone()));
 }

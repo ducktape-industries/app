@@ -195,7 +195,6 @@ tempfile.workspace = true
 noded-client = { path = "../noded-client" }
 ducktape-reach = { path = "../reach", optional = true }
 ducktape-founding = { path = "../founding" }
-ducktape-teardown = { path = "../teardown" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
 # a verifier only, holding no key, so the host stays key-blind (tools/dep-gate.sh row 1)
 ed25519-dalek = "2.2"

@@ -1,16 +1,102 @@
-//! This computer's side of ending a network: the node workspace that holds it and its node, and the
-//! network's key folder and device key.
+//! This computer's side of ending a network: the node kept here for it and the halo the app runs, each asked and taken out
+//! by its own key through core's own library, the node taken off as `ducktape remove` takes it, and the network's key
+//! folder and device key, which are the app's.
 
 use std::path::{Path, PathBuf};
 
+use commonware_cryptography::ed25519::PrivateKey;
 use ducktape_host::locale::{Phrase, phrase};
-use ducktape_teardown::{Chain, Computer, Ended, Found, Place, What, Why, Workspace};
+use ducktape_host::teardown::{
+    Chain, Computer, Counted, Ended, Found, Over, Place, Tells, Told, What, Why, Workspace,
+};
+use node_client::Client;
+use node_home::removal::{self, Refused};
+use program_client::computer::Speaker;
 
-use super::local_node::{held, workspace_of};
+use super::halos::RUNS;
+use super::local_node::{held, is_written_in, workspace_of};
+
+const CLIENT: &str = "ducktape";
 
 pub(crate) struct ThisComputer;
 
 pub(crate) static THIS_COMPUTER: ThisComputer = ThisComputer;
+
+/// This computer as one network knows it: the node of it that is asked, by the key of what runs here, and every other key
+/// this computer acts with there.
+struct Known {
+    client: Client,
+    folder: PathBuf,
+    key: PrivateKey,
+    others: Vec<PrivateKey>,
+}
+
+impl Known {
+    /// By the node kept here for the network, else by the halo the app runs for it. `None` where neither has a key, so
+    /// nothing here can be of the network.
+    fn here(network: &Chain, node: Option<PathBuf>) -> Result<Option<Known>, Why> {
+        let own = super::halos::folder_of(&network.name, network.founded)?;
+        let halo = node_home::Workspace::at(&own);
+        let halo = match halo.identity() {
+            Ok(key) => Some(key),
+            Err(node_home::Error::NoKey(_)) => None,
+            Err(error) => return Err(error.to_string().into()),
+        };
+        let unread = |error: node_home::Error| Why::from(error.to_string());
+        let (at, folder, key, others) = match (node, halo) {
+            (Some(folder), halo) => {
+                let node = node_home::Workspace::at(&folder);
+                let at = format!("http://{}", node.http().map_err(unread)?);
+                let beside = node.halo_beside().map_err(unread)?;
+                let key = node.identity().map_err(unread)?;
+                (at, folder, key, beside.into_iter().chain(halo).collect())
+            }
+            (None, Some(key)) => {
+                let serving = RUNS.served_at(&own).ok_or(Why::HaloOff)?;
+                (serving.http, own, key, Vec::new())
+            }
+            (None, None) => return Ok(None),
+        };
+        Ok(Some(Known {
+            client: Client::new(at).asking_as(key.clone()),
+            folder,
+            key,
+            others,
+        }))
+    }
+
+    async fn counted(&self) -> Result<Counted, Why> {
+        let counted = removal::counted(&self.client, &self.key, &self.others).await;
+        Ok(match counted.map_err(|error| error.to_string())? {
+            removal::Counted::Out => Counted::Out,
+            removal::Counted::Last => Counted::Last,
+            removal::Counted::In => Counted::In,
+            removal::Counted::Awaited => Counted::Awaited,
+        })
+    }
+
+    async fn leaves(&self) -> Result<(), Why> {
+        let name = noded_client::wire::client();
+        let speaker = Speaker {
+            dir: &self.folder,
+            client: &self.client,
+            name: name.as_deref().unwrap_or(CLIENT),
+        };
+        let keys: Vec<&PrivateKey> = std::iter::once(&self.key).chain(&self.others).collect();
+        let Err(refused) = speaker.takes_out(&keys).await else {
+            return Ok(());
+        };
+        Err(match self.counted().await {
+            Ok(Counted::Last) => Why::LastNow,
+            _ => refused.to_string().into(),
+        })
+    }
+}
+
+async fn known(network: Chain, node: Option<PathBuf>) -> Result<Option<Known>, Why> {
+    let known = rt::task::blocking(move || Known::here(&network, node)).await;
+    known.map_err(|_| Why::from("reading this computer's keys did not finish"))?
+}
 
 impl Computer for ThisComputer {
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
@@ -24,15 +110,11 @@ impl Computer for ThisComputer {
             let frees = path.clone();
             let sizing = move || match stays {
                 true => 0,
-                false => bytes_in(&frees).unwrap_or_default(),
+                false => freed_in(&frees).unwrap_or_default(),
             };
             let bytes = rt::task::blocking(sizing).await.unwrap_or_default();
             Workspace { path, bytes, stays }
         })
-    }
-
-    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
-        Box::pin(async move { super::local_node::key_of(workspace).await })
     }
 
     fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {
@@ -77,42 +159,116 @@ impl Computer for ThisComputer {
         })
     }
 
-    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
-        Box::pin(async move { super::local_node::left(workspace).await })
+    fn counted(
+        &self,
+        network: &Chain,
+        node: Option<PathBuf>,
+    ) -> rt::Fut<'static, Result<Counted, Why>> {
+        let known = known(network.clone(), node);
+        Box::pin(async move {
+            match known.await? {
+                Some(known) => known.counted().await,
+                None => Ok(Counted::Out),
+            }
+        })
     }
 
-    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
-        Box::pin(async move { super::local_node::taken_off(workspace).await })
+    fn leave(&self, network: &Chain, node: Option<PathBuf>) -> rt::Fut<'static, Result<(), Why>> {
+        let known = known(network.clone(), node);
+        Box::pin(async move {
+            match known.await? {
+                Some(known) => known.leaves().await,
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn take_off(
+        &self,
+        node: PathBuf,
+        over: Over,
+        tells: Tells,
+    ) -> rt::Fut<'static, Result<Ended, Why>> {
+        Box::pin(async move {
+            let over = match over {
+                Over::Nothing => removal::Over::Nothing,
+                Over::ItsNetwork => removal::Over::ItsNetwork,
+                Over::Anything => removal::Over::Anything,
+            };
+            let awaits = || {
+                let _ = tells.unbounded_send(Told::Waits(Vec::new()));
+            };
+            let let_go = removal::let_go(&node_home::Workspace::at(&node), over, awaits).await;
+            let_go.map_err(kept_by)?;
+            let _ = tells.unbounded_send(Told::LetGo);
+            ducktape_host::session::node_removed(node.clone()).await?;
+            let ended = match super::local_node::stays(&node) {
+                true => match super::local_node::let_go(node.clone()).await? {
+                    true => Ended::Done,
+                    false => Ended::Gone,
+                },
+                false => gone_with_its_folder(&node).await?,
+            };
+            ducktape_host::session::node_forgotten(node);
+            Ok(ended)
+        })
     }
 
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>> {
         Box::pin(async move {
-            let workspace = match &what {
-                What::Workspace(path) | What::LetGo(path) => Some(path.clone()),
-                What::Keys(_) | What::DeviceKey(_) | What::Halo(_) => None,
-            };
-            let ended = rt::task::blocking(move || removed(what))
-                .await
-                .map_err(|_| "deleting did not finish".to_owned())??;
-            if let Some(workspace) = workspace {
-                ducktape_host::session::node_forgotten(workspace);
-            }
-            Ok(ended)
+            let ended = rt::task::blocking(move || removed(what)).await;
+            ended.map_err(|_| Why::from("deleting did not finish"))?
         })
     }
 }
 
-fn place(what: What) -> Place {
-    let path = match &what {
-        What::Workspace(path) | What::Keys(path) | What::Halo(path) => Some(path.clone()),
-        What::LetGo(_) | What::DeviceKey(_) => None,
+/// The node in a workspace the app made taken off as core takes it, and then the app's own mark there.
+async fn gone_with_its_folder(node: &Path) -> Result<Ended, Why> {
+    let anything = removal::Over::Anything;
+    let by_core = removal::remove(&node_home::Workspace::at(node), anything, || {}).await;
+    let had_a_node = match by_core {
+        Ok(_) => true,
+        Err(Refused::Nowhere(_)) => false,
+        Err(refused) => return Err(kept_by(refused)),
     };
-    let bytes = path.as_deref().and_then(bytes_in);
+    let folder = node.to_path_buf();
+    let rest = rt::task::blocking(move || emptied(&folder)).await;
+    let rest = rest.map_err(|_| Why::from("deleting did not finish"))??;
+    Ok(match (had_a_node, rest) {
+        (true, Ended::Gone) => Ended::Done,
+        (_, rest) => rest,
+    })
+}
+
+fn kept_by(refused: Refused) -> Why {
+    let logged = Why::from(refused.to_string());
+    match refused {
+        Refused::In => Why::LeavesFirst,
+        Refused::Last => Why::LastNow,
+        Refused::NotAllowed(_) => Why::NotAllowed,
+        Refused::Nowhere(_) | Refused::Unasked(_) | Refused::Failed(_) => logged,
+    }
+}
+
+fn place(what: What) -> Place {
+    let bytes = match &what {
+        What::Keys(path) => bytes_in(path),
+        What::Halo(path) => is_written_in(path).then(|| freed_in(path)).flatten(),
+        What::DeviceKey(_) => None,
+    };
     Place {
         what,
         present: bytes.is_some(),
         bytes: bytes.unwrap_or_default(),
     }
+}
+
+/// What emptying a workspace frees: all of it but the files that stay there.
+fn freed_in(workspace: &Path) -> Option<u64> {
+    let whole = bytes_in(workspace)?;
+    let stays = removal::stays(workspace).unwrap_or_default();
+    let stays: u64 = stays.iter().filter_map(|path| bytes_in(path)).sum();
+    Some(whole.saturating_sub(stays))
 }
 
 fn bytes_in(path: &Path) -> Option<u64> {
@@ -128,30 +284,36 @@ fn bytes_in(path: &Path) -> Option<u64> {
 }
 
 fn removed(what: What) -> Result<Ended, Why> {
-    let path = match what {
-        What::DeviceKey(keyring) => {
-            return Ok(match super::device_key::forget(&keyring)? {
-                true => Ended::Done,
-                false => Ended::Gone,
-            });
-        }
-        What::LetGo(path) => {
-            return Ok(match super::local_node::let_go(&path)? {
-                true => Ended::Done,
-                false => Ended::Gone,
-            });
-        }
+    match what {
+        What::DeviceKey(keyring) => Ok(match super::device_key::forget(&keyring)? {
+            true => Ended::Done,
+            false => Ended::Gone,
+        }),
         What::Halo(path) => {
-            super::halos::RUNS.stopped(&path);
-            path
+            RUNS.stopped(&path);
+            emptied(&path)
         }
-        What::Workspace(path) | What::Keys(path) => path,
-    };
-    match std::fs::remove_dir_all(&path) {
+        What::Keys(path) => deleted(&path),
+    }
+}
+
+/// What a node, a halo and the app wrote in a workspace the app made, deleted. A person may keep files of their own
+/// there, as in the folder a halo shows its programs, and those stay, as the sheet says.
+fn emptied(workspace: &Path) -> Result<Ended, Why> {
+    if !workspace.exists() {
+        return Ok(Ended::Gone);
+    }
+    super::local_node::unmarked(workspace)?;
+    removal::emptied(workspace).map_err(kept_by)?;
+    Ok(Ended::Done)
+}
+
+fn deleted(folder: &Path) -> Result<Ended, Why> {
+    match std::fs::remove_dir_all(folder) {
         Ok(()) => Ok(Ended::Done),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Ended::Gone),
         Err(error) => {
-            let why = Why::from(format!("{}: {error}", path.display()));
+            let why = Why::from(format!("{}: {error}", folder.display()));
             Err(match error.kind() {
                 std::io::ErrorKind::PermissionDenied => Why::NotAllowed,
                 _ => why,
@@ -176,5 +338,55 @@ mod tests {
         assert_eq!(removed(What::Keys(keys.clone())), Ok(Ended::Done));
         assert_eq!(removed(What::Keys(keys.clone())), Ok(Ended::Gone));
         assert!(!place(What::Keys(keys)).present);
+    }
+
+    #[test]
+    fn a_halos_workspace_goes_but_for_what_its_person_put_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |name: &str| {
+            let halo = dir.path().join(name);
+            std::fs::create_dir_all(halo.join("placed").join("egress")).unwrap();
+            std::fs::write(halo.join("identity.key"), b"").unwrap();
+            halo
+        };
+        let halo = made("alone");
+        assert_eq!(removed(What::Halo(halo.clone())), Ok(Ended::Done));
+        assert!(!halo.exists());
+        assert_eq!(removed(What::Halo(halo)), Ok(Ended::Gone));
+        let halo = made("shared");
+        let theirs = halo.join("outside").join("photos");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("pond.jpg"), b"duck").unwrap();
+        std::fs::write(halo.join("placed").join("egress").join("log"), b"it").unwrap();
+        assert_eq!(place(What::Halo(halo.clone())).bytes, 2);
+        assert_eq!(removed(What::Halo(halo.clone())), Ok(Ended::Done));
+        assert_eq!(std::fs::read(theirs.join("pond.jpg")).unwrap(), b"duck");
+        assert!(!halo.join("placed").exists());
+        assert!(!halo.join("identity.key").exists());
+        assert!(!place(What::Halo(halo)).present);
+    }
+
+    #[test]
+    fn a_node_its_network_did_not_let_go_is_never_told_as_let_go_and_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = dir.path().join("0badcafe");
+        let holds = node.join(node_home::names::DESCRIPTOR);
+        std::fs::create_dir(&node).unwrap();
+        std::fs::write(&holds, b"").unwrap();
+        let (tells, mut heard) = futures::channel::mpsc::unbounded();
+        let took = THIS_COMPUTER.take_off(node.clone(), Over::Nothing, tells);
+        assert_eq!(futures::executor::block_on(took), Err(Why::Logged));
+        assert!(heard.try_recv().is_err());
+        assert!(holds.exists());
+    }
+
+    #[test]
+    fn the_apps_mark_goes_with_the_node_it_was_set_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = dir.path().join("0badcafe");
+        std::fs::create_dir(&node).unwrap();
+        std::fs::write(node.join("key-untold"), b"").unwrap();
+        assert_eq!(emptied(&node), Ok(Ended::Done));
+        assert!(!node.exists());
     }
 }

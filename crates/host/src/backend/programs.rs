@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use ducktape_locale::{Phrase, phrase};
-use ducktape_teardown::Reach;
 use noded_client::Signer;
 use noded_client::hex::hex_encode;
 use noded_client::landing::{Landed, Landing, land};
@@ -13,6 +12,7 @@ use noded_client::wire::Layer;
 use serde_json::Value;
 
 use super::{NetworkSeat, RpcClient, blobs, views};
+use crate::teardown::Reach;
 
 /// A network the app acts on, through the key seated for it or the one that founded it.
 pub struct Seat {
@@ -47,7 +47,7 @@ impl Seat {
     pub fn reach(&self) -> Reach<'_> {
         Reach {
             node: self.node(),
-            epochs: &self.client,
+            blocks: &self.client,
         }
     }
 

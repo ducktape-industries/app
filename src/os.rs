@@ -282,10 +282,10 @@ impl OsServices for DesktopOs {
     }
 
     #[cfg(unix)]
-    fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
+    fn computer(&self) -> Option<&dyn ducktape_host::teardown::Computer> {
         let teardown = &crate::backend::teardown::THIS_COMPUTER;
         crate::backend::local_node::on_this_computer()
-            .map(|_| teardown as &dyn ducktape_teardown::Computer)
+            .map(|_| teardown as &dyn ducktape_host::teardown::Computer)
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

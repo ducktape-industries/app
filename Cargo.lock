@@ -3817,7 +3817,6 @@ dependencies = [
  "ducktape-publisher",
  "ducktape-push",
  "ducktape-rt",
- "ducktape-teardown",
  "ducktape-updater",
  "ducktape-wake",
  "flate2",
@@ -3836,6 +3835,7 @@ dependencies = [
  "ksni",
  "libc",
  "mach2 0.6.0",
+ "node-client",
  "node-home",
  "node-seal",
  "noded-client",
@@ -3844,6 +3844,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "objc2-user-notifications 0.2.2",
  "program",
+ "program-client",
  "programs-contract",
  "rand 0.8.8",
  "raw-window-handle",
@@ -3995,7 +3996,6 @@ dependencies = [
  "ducktape-publisher",
  "ducktape-reach",
  "ducktape-rt",
- "ducktape-teardown",
  "ducktape-voice-call",
  "ducktape-web",
  "ed25519-dalek",
@@ -4235,22 +4235,6 @@ dependencies = [
  "wasm-bindgen-test",
  "web-time",
  "webpki-roots 1.0.10",
-]
-
-[[package]]
-name = "ducktape-teardown"
-version = "0.1.0"
-dependencies = [
- "abi",
- "chat-contract",
- "conversations-contract",
- "ducktape-locale",
- "ducktape-rt",
- "futures",
- "halo-extension-model-contract",
- "noded-client",
- "serde_json",
- "tracing",
 ]
 
 [[package]]

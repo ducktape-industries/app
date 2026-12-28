@@ -96,6 +96,7 @@ pub mod soft_keyboard;
 pub mod spent;
 #[cfg(feature = "ui")]
 pub mod start;
+pub mod teardown;
 #[cfg(feature = "ui")]
 pub mod text_input;
 #[cfg(feature = "ui")]

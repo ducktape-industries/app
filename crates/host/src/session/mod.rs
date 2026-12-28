@@ -222,8 +222,8 @@ impl Net {
             cx.new(|cx| Session::new(chain, account, screen, network, roster, nodes, cx))
         };
         let teardown = {
-            let (chain, account, session) = (chain.clone(), account.clone(), session.clone());
-            cx.new(|cx| Teardown::new(chain, account, &session, cx))
+            let (account, session) = (account.clone(), session.clone());
+            cx.new(|cx| Teardown::new(account, &session, cx))
         };
         let founding = {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());

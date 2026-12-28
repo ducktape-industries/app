@@ -3,9 +3,9 @@ use super::{
     INSTALL, Link, NOT_YET, NodeAt, Progress, Record, Screen, SessionState, Stage, Unnamed,
     courses, install_steps, reach, unreached,
 };
+use crate::teardown::{Found, Step, What};
 use ducktape_founding::{Consent, FOUNDED_ALREADY, Heard};
 use ducktape_locale::{Phrase, Tongue, phrase};
-use ducktape_teardown::{Found, What};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::setup::{Choice, Input, InputKind};
 use noded_client::wire::{Setup, SetupAsk, Waiting};
@@ -173,8 +173,8 @@ struct Attaching {
 
 fn device(cx: &mut TestAppContext) -> Entity<Founding> {
     let session = cx.update(super::super::tests::session);
-    let (chain, account, screen) = session.read_with(cx, |session, _| session.parts());
-    let teardown = cx.new(|cx| super::Teardown::new(chain, account.clone(), &session, cx));
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let teardown = cx.new(|cx| super::Teardown::new(account.clone(), &session, cx));
     cx.new(|cx| {
         let reach = super::super::tests::still();
         let mut founding = Founding::new(screen, session, account, teardown, reach, cx);
@@ -1440,7 +1440,7 @@ fn a_node_with_a_founder_key_is_removed_only_once_the_person_confirmed_it(cx: &m
     assert!(computer.removed().is_empty(), "deleted before the confirm");
     teardown.update(cx, |teardown, cx| teardown.end(cx));
     cx.run_until_parked();
-    let removed = vec![What::Workspace("/nodes/a".into()), keys];
+    let removed = vec![Step::Node("/nodes/a".into()), Step::Place(keys)];
     assert_eq!(computer.removed(), removed);
     at.founding.read_with(cx, |founding, _| {
         assert!(founding.record.is_none());

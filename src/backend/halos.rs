@@ -170,7 +170,7 @@ impl Runs {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn served_at(&self, folder: &Path) -> Option<HaloServing> {
+    pub(crate) fn served_at(&self, folder: &Path) -> Option<HaloServing> {
         let folders = self.folders();
         let running = folders.get(folder)?.run.as_ref()?;
         running.serving.clone()

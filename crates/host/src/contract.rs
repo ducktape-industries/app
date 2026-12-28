@@ -206,7 +206,7 @@ pub trait OsServices: Send + Sync + 'static {
     }
     /// This computer's side of ending a network here: its node, the network's keys and the app's
     /// folders for it; `None`, the default, where it keeps no node (a phone, a browser).
-    fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
+    fn computer(&self) -> Option<&dyn crate::teardown::Computer> {
         None
     }
     /// This computer's halo of each network it is in, run while the app is open; `None`, the
@@ -1292,6 +1292,10 @@ pub fn os() -> &'static Arc<dyn OsServices> {
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     use super::*;
+    use crate::teardown::{
+        Chain, Computer, Counted, Ended, Found, Over, Place, Step, Tells, Told, What, Why,
+        Workspace,
+    };
     use ducktape_locale::phrase;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1990,22 +1994,34 @@ pub mod testing {
     }
 
     /// A computer whose node workspace, for every chain, is the one a test names, holding the
-    /// places it names and deleting each.
-    #[derive(Default)]
+    /// places it names, counted by the network as it names, and taking each off or away.
     pub struct TestComputer {
-        node: Option<ducktape_teardown::Workspace>,
-        places: Vec<ducktape_teardown::What>,
-        stop_refused: Option<Phrase>,
+        node: Option<Workspace>,
+        places: Vec<What>,
+        counted: Counted,
+        refused: bool,
         silent: bool,
-        removed: std::sync::Mutex<Vec<ducktape_teardown::What>>,
+        still_deleting: bool,
+        removed: std::sync::Mutex<Vec<Step>>,
+    }
+
+    impl Default for TestComputer {
+        fn default() -> TestComputer {
+            TestComputer {
+                node: None,
+                places: Vec::new(),
+                counted: Counted::Out,
+                refused: false,
+                silent: false,
+                still_deleting: false,
+                removed: std::sync::Mutex::default(),
+            }
+        }
     }
 
     /// This test thread's services answer `computer()` with one running `node` and holding
     /// `places` from now on.
-    pub fn computer_for_test(
-        node: Option<ducktape_teardown::Workspace>,
-        places: Vec<ducktape_teardown::What>,
-    ) -> &'static TestComputer {
+    pub fn computer_for_test(node: Option<Workspace>, places: Vec<What>) -> &'static TestComputer {
         serve(TestComputer {
             node,
             places,
@@ -2013,18 +2029,40 @@ pub mod testing {
         })
     }
 
-    /// As [`computer_for_test`], with a node that refuses to stop for `why`.
-    pub fn computer_that_does_not_stop(why: &str) -> &'static TestComputer {
+    /// As [`computer_for_test`], one the network counts as `counted`.
+    pub fn computer_counted(
+        counted: Counted,
+        node: Option<Workspace>,
+        places: Vec<What>,
+    ) -> &'static TestComputer {
         serve(TestComputer {
-            stop_refused: Some(Phrase::as_is(why.to_owned())),
+            node,
+            places,
+            counted,
             ..TestComputer::default()
         })
     }
 
-    /// As [`computer_for_test`], beside a network that never answers its node's leave.
+    /// As [`computer_for_test`], with a node that does not go off it.
+    pub fn computer_that_keeps_its_node() -> &'static TestComputer {
+        serve(TestComputer {
+            refused: true,
+            ..TestComputer::default()
+        })
+    }
+
+    /// As [`computer_for_test`], beside a network that never answers its leave.
     pub fn computer_beside_a_silent_network() -> &'static TestComputer {
         serve(TestComputer {
             silent: true,
+            ..TestComputer::default()
+        })
+    }
+
+    /// As [`computer_for_test`], one that never comes to the end of deleting its node.
+    pub fn computer_still_deleting_its_node() -> &'static TestComputer {
+        serve(TestComputer {
+            still_deleting: true,
             ..TestComputer::default()
         })
     }
@@ -2036,29 +2074,28 @@ pub mod testing {
     }
 
     impl TestComputer {
-        /// The places deleted so far, in the order they were.
-        pub fn removed(&self) -> Vec<ducktape_teardown::What> {
+        /// The nodes and places that went so far, in the order they did.
+        pub fn removed(&self) -> Vec<Step> {
             self.removed.lock().expect("the removed list").clone()
+        }
+
+        fn gone(&self, step: Step) -> rt::Fut<'static, Result<Ended, Why>> {
+            self.removed.lock().expect("the removed list").push(step);
+            Box::pin(std::future::ready(Ok(Ended::Done)))
         }
     }
 
-    impl ducktape_teardown::Computer for TestComputer {
-        fn workspace(
-            &self,
-            _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Result<ducktape_teardown::Found, Phrase>> {
+    impl Computer for TestComputer {
+        fn workspace(&self, _: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
             let found = match &self.node {
-                Some(node) => ducktape_teardown::Found::Here(node.path.clone()),
-                None => ducktape_teardown::Found::Nowhere,
+                Some(node) => Found::Here(node.path.clone()),
+                None => Found::Nowhere,
             };
             Box::pin(std::future::ready(Ok(found)))
         }
 
-        fn sized(
-            &self,
-            path: std::path::PathBuf,
-        ) -> rt::Fut<'static, ducktape_teardown::Workspace> {
-            let unnamed = ducktape_teardown::Workspace {
+        fn sized(&self, path: PathBuf) -> rt::Fut<'static, Workspace> {
+            let unnamed = Workspace {
                 path,
                 bytes: 0,
                 stays: false,
@@ -2067,16 +2104,9 @@ pub mod testing {
             Box::pin(std::future::ready(named.unwrap_or(unnamed)))
         }
 
-        fn node_key(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
-            Box::pin(std::future::ready(Ok(vec![1; 32])))
-        }
-
-        fn places(
-            &self,
-            _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Vec<Result<ducktape_teardown::Place, Phrase>>> {
+        fn places(&self, _: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {
             let places = self.places.iter().cloned().map(|what| {
-                Ok(ducktape_teardown::Place {
+                Ok(Place {
                     what,
                     present: true,
                     bytes: 0,
@@ -2085,31 +2115,41 @@ pub mod testing {
             Box::pin(std::future::ready(places.collect()))
         }
 
-        fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
+        fn counted(&self, _: &Chain, _: Option<PathBuf>) -> rt::Fut<'static, Result<Counted, Why>> {
+            Box::pin(std::future::ready(Ok(self.counted)))
+        }
+
+        fn leave(&self, _: &Chain, _: Option<PathBuf>) -> rt::Fut<'static, Result<(), Why>> {
             match self.silent {
                 true => Box::pin(std::future::pending()),
                 false => Box::pin(std::future::ready(Ok(()))),
             }
         }
 
-        fn stop_node(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
-            let refused = self.stop_refused.clone();
-            Box::pin(std::future::ready(refused.map_or(Ok(()), Err)))
+        fn take_off(
+            &self,
+            node: PathBuf,
+            _: Over,
+            tells: Tells,
+        ) -> rt::Fut<'static, Result<Ended, Why>> {
+            if self.refused {
+                return Box::pin(std::future::ready(Err(Why::Logged)));
+            }
+            let _ = tells.unbounded_send(Told::LetGo);
+            match self.still_deleting {
+                true => Box::pin(std::future::pending()),
+                false => self.gone(Step::Node(node)),
+            }
         }
 
-        fn remove(
-            &self,
-            what: ducktape_teardown::What,
-        ) -> rt::Fut<'static, Result<ducktape_teardown::Ended, ducktape_teardown::Why>> {
-            self.removed.lock().expect("the removed list").push(what);
-            Box::pin(std::future::ready(Ok(ducktape_teardown::Ended::Done)))
+        fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>> {
+            self.gone(Step::Place(what))
         }
     }
 
     impl OsServices for TestOs {
-        fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
-            let computer: &dyn ducktape_teardown::Computer =
-                TEST_COMPUTER.with(std::cell::Cell::get)?;
+        fn computer(&self) -> Option<&dyn Computer> {
+            let computer: &dyn Computer = TEST_COMPUTER.with(std::cell::Cell::get)?;
             Some(computer)
         }
 
