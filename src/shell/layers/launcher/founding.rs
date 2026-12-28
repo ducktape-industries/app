@@ -805,7 +805,7 @@ impl LauncherLayer {
         div()
             .flex()
             .flex_wrap()
-            .items_baseline()
+            .items_center()
             .justify_between()
             .gap_x(px(12.))
             .child(told)
@@ -1432,7 +1432,13 @@ mod tests {
         led.choosing[0].sent = Some("Claude".into());
         led.accept(heard(2, page(caught)));
         let shown = show(Stage::Attached(Box::new(led)), &app, &mut native);
+        let middle = |name: &str| {
+            let (top, bottom) = at(&shown, name);
+            (top + bottom) / 2.
+        };
         assert!(named(&shown, "Open the page again"), "{shown:?}");
+        let (caption, again) = (middle("Sign in there"), middle("Open the page again"));
+        assert!((caption - again).abs() < 1., "{shown:?}");
         assert!(!named(&shown, "Open the sign-in page"), "{shown:?}");
         assert!(!named(&shown, "Choose another way"), "{shown:?}");
     }

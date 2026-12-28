@@ -344,6 +344,15 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     find(&nodes, "Button", "Use a passkey");
     find(&nodes, "Button", "Use recovery words");
     find(&nodes, "Button", "Create with a passkey");
+    let middle = |role, name| {
+        let bounds = &find(&nodes, role, name)["bounds"];
+        (bounds[1].as_f64().unwrap() + bounds[3].as_f64().unwrap()) / 2.
+    };
+    let said = middle("Label", "Or use");
+    for way in ["Use a passkey", "Use recovery words"] {
+        let pressed = middle("Button", way);
+        assert!((said - pressed).abs() < 1., "{way} is off the line it ends");
+    }
 
     native.update(|_, cx| {
         entities.account.update(cx, |account, cx| {

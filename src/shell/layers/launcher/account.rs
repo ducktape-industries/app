@@ -160,7 +160,7 @@ impl LauncherLayer {
                     div()
                         .flex()
                         .flex_wrap()
-                        .items_baseline()
+                        .items_center()
                         .gap(px(5.))
                         .child(ink::note("join-or-use", say!(t, or_use), ink.muted))
                         .when(passkeys, |ways| {
