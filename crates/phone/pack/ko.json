@@ -399,6 +399,10 @@
     "Host {renders} renders · {inputs} inputs",
     "호스트 그리기 {renders}번 · 입력 {inputs}번"
   ],
+  "if_phone_is_on_nodes_wi_fi": [
+    "If this phone is on the node's own Wi-Fi, the last line below says why. Anywhere else, try another Wi-Fi or mobile data.",
+    "이 휴대폰이 노드와 같은 와이파이에 있다면 맨 아래 줄의 이유 때문입니다. 다른 곳이라면 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+  ],
   "images_source_source_decoded_decoded": [
     "Images {source} source · {decoded} decoded",
     "그림 원본 {source} · 디코딩 {decoded}"
@@ -671,6 +675,10 @@
     "Nodes",
     "노드"
   ],
+  "nodes_mac_is_blocking_devices": [
+    "The node's Mac is blocking devices at home",
+    "노드의 맥이 집 안의 다른 기기를 막고 있습니다"
+  ],
   "nodes_router_opened_no_way": [
     "The node's router opened no way in, and no link got through from the network this phone is on now. Try another Wi-Fi or mobile data.",
     "노드의 공유기가 문을 열어 주지 않았고, 이 휴대폰이 지금 쓰는 네트워크에서는 연결이 되지 않았습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
@@ -718,6 +726,10 @@
   "on_signed_in_computer_open": [
     "On a signed-in computer, open the account menu and choose Add a device…; on a signed-in phone, Settings › Add a device. Type this code there, and approve only if both screens show the same fingerprint.",
     "로그인된 컴퓨터에서는 계정 메뉴를 열고 기기 추가…를 고르고, 로그인된 휴대폰에서는 설정 › 기기 추가를 고르세요. 거기에 이 코드를 입력하고, 두 화면의 지문이 같을 때만 승인하세요."
+  ],
+  "on_that_mac_turn_on": [
+    "On that Mac, turn on Ducktape node in {page}.",
+    "그 맥의 {page}에서 Ducktape node를 켜 주세요."
   ],
   "on_this_phone_checks_everything": [
     "On: this phone checks everything itself. Off: it trusts this node.",

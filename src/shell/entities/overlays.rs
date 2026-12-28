@@ -403,6 +403,15 @@ impl Overlays {
         &self.open
     }
 
+    /// The person is back at the app, maybe from the OS's settings: the page that shows what those hold reads it again.
+    pub(crate) fn came_back(&self, cx: &mut Context<Self>) {
+        let shows_networks = self.open == Some(Overlay::Settings(SettingsPage::Networks));
+        let nodes = ducktape_host::session::LocalNodes::of(cx).filter(|_| shows_networks);
+        if let Some(nodes) = nodes {
+            nodes.update(cx, |nodes, cx| nodes.reread_what_the_os_lets(cx));
+        }
+    }
+
     /// Takes `open`; notifies when it moved. Anything opening forgets that
     /// the keys left the last menu.
     fn set(&mut self, open: Option<Overlay>, cx: &mut Context<Self>) {

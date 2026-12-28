@@ -440,8 +440,12 @@
     "제가 하고 있습니다"
   ],
   "if_local_network_is_off": [
-    "If Local Network is off for Ducktape, turn it on in {page}.",
-    "Ducktape의 로컬 네트워크 접근이 꺼져 있다면 {page}에서 켜 주세요."
+    "If Local Network is off for Ducktape, turn it on in {page}. If the node is on a Mac, Ducktape node has to be on there too.",
+    "Ducktape의 로컬 네트워크 접근이 꺼져 있다면 {page}에서 켜 주세요. 노드가 맥에 있다면 그 맥에서도 Ducktape node가 켜져 있어야 합니다."
+  ],
+  "if_node_is_on_mac": [
+    "If the node is on a Mac, turn on Ducktape node there in {page}. Otherwise this {device}'s network may not allow one.",
+    "노드가 맥에 있다면 그 맥의 {page}에서 Ducktape node를 켜 주세요. 아니라면 이 {device}의 네트워크가 직접 연결을 막고 있을 수 있습니다."
   ],
   "in_words_of_program_target": [
     "In the words of the program {target}",
@@ -1166,6 +1170,10 @@
   "system_refused_microphone": [
     "The system refused the microphone.",
     "시스템이 마이크 사용을 거부했습니다."
+  ],
+  "system_settings_privacy_security_local": [
+    "System Settings → Privacy & Security → Local Network",
+    "시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크"
   ],
   "teammates_yes_ducks": [
     "Teammates (yes, ducks)",

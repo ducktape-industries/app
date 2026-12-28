@@ -161,9 +161,10 @@ impl WindowRoot {
         let subscriptions = [
             // a switch to this window is timed to the frame that shows it
             // (`Windows` hears the activation too: the front, the hold)
-            cx.observe_window_activation(window, move |this: &mut Self, window, _| {
+            cx.observe_window_activation(window, move |this: &mut Self, window, cx| {
                 if window.is_window_active() {
                     this.start_switch();
+                    (this.overlays).update(cx, |overlays, cx| overlays.came_back(cx));
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)),

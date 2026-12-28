@@ -1,12 +1,12 @@
-//! How this phone reaches the node in use over a link of its own: two rows under that node on its
-//! network's page (`network`), the phone's end and the node's router, so a person sees which of the
-//! two keeps the link shut.
+//! How this phone reaches the node in use over a link of its own: rows under that node on its network's
+//! page (`network`), the phone's end, the node's router and a Mac that keeps the devices beside it out, so
+//! a person sees which of them keeps the link shut.
 
 use super::account;
 use super::look::Palette;
 use super::row::{Line, Row};
 use ducktape_host::backend::HeardDoor;
-use ducktape_host::contract::Door;
+use ducktape_host::contract::{Door, LOCAL_NETWORK_ON_A_MAC};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::Direct;
 use gpui_kit::{Div, Stateful};
@@ -34,9 +34,15 @@ pub(super) fn rows(
         .lines(said.map(|said| Line::new(said, ink)))
         .status();
     let mut rows = vec![link];
-    let far = door.and_then(|door| far_end(&door, last, t));
+    let far = door.as_ref().and_then(|door| far_end(door, last, t));
     rows.extend(far.map(|(title, said)| {
         Row::new("network/router", "icons/router.svg", title, palette)
+            .under(said)
+            .status()
+    }));
+    let beside = door.as_ref().and_then(|door| kept_from_beside(door, t));
+    rows.extend(beside.map(|(title, said)| {
+        Row::new("network/beside", "icons/laptop.svg", title, palette)
             .under(said)
             .status()
     }));
@@ -60,6 +66,9 @@ fn this_end(direct: &Direct, door: Option<&Door>, t: Tongue) -> (Words, Option<W
 }
 
 fn barred(door: Option<&Door>, t: Tongue) -> Words {
+    if door.is_some_and(|door| door.kept_from_beside) {
+        return say!(t, if_phone_is_on_nodes_wi_fi);
+    }
     match door.map(|door| (&door.router, door.port)) {
         Some((OnRouter::Open { .. }, _)) => say!(t, node_had_way_in_open),
         Some((OnRouter::Refused { .. } | OnRouter::Behind, _)) => {
@@ -79,6 +88,14 @@ fn far_end(door: &Door, last: Option<i64>, t: Tongue) -> Option<(Words, Words)> 
         None => advice(door, t),
     };
     Some((title, said))
+}
+
+/// What to allow on the node's computer so that a phone beside it links to it. It says when the phone is away too, and
+/// however long ago the node was heard: at home, where it matters, the phone may hear nothing.
+fn kept_from_beside(door: &Door, t: Tongue) -> Option<(Words, Words)> {
+    let title = say!(t, nodes_mac_is_blocking_devices);
+    let said = say!(t, on_that_mac_turn_on, page = LOCAL_NETWORK_ON_A_MAC);
+    door.kept_from_beside.then_some((title, said))
 }
 
 fn heard(at: i64, t: Tongue) -> Words {
@@ -118,6 +135,7 @@ mod tests {
         Door {
             port: 50_060,
             router,
+            kept_from_beside: false,
         }
     }
 
@@ -169,6 +187,19 @@ mod tests {
             let said = said(not);
             assert!(!said.contains("UDP"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_node_whose_mac_keeps_the_devices_at_home_out_says_where_that_is_allowed() {
+        let mut door = door(OnRouter::Open { port: 40_001 });
+        assert_eq!(kept_from_beside(&door, Tongue::ENGLISH), None);
+        let elsewhere = barred(Some(&door), Tongue::ENGLISH);
+        door.kept_from_beside = true;
+        let (_, said) = kept_from_beside(&door, Tongue::ENGLISH).unwrap();
+        assert!(said.to_string().contains("turn on Ducktape node"), "{said}");
+        let at_home = barred(Some(&door), Tongue::ENGLISH);
+        assert_ne!(at_home, elsewhere);
+        assert!(at_home.to_string().contains("below"), "{at_home}");
     }
 
     #[test]

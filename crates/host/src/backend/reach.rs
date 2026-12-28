@@ -13,6 +13,7 @@ use node_seal::reach::{Pass, Proof, VOUCHED};
 use tokio::sync::watch;
 
 use super::HeldAccess;
+use crate::contract::LOCAL_NETWORK_ON_A_MAC;
 
 struct Tended {
     pass: Pass,
@@ -201,12 +202,14 @@ pub fn unreached(reaching: &Reaching) -> Phrase {
     }
 }
 
-/// What may keep a direct link shut: this app's own permission where an address `inside` this
-/// device's network was dialed and the system asks for one, else either end's network.
+/// What may keep a direct link shut: where an address `inside` this device's network was dialed, a permission this
+/// device's system or a Mac the node is on asks its person for, else either end's network.
 fn shut(inside: bool) -> Phrase {
     let facts = crate::contract::os().facts();
-    match facts.local_network_page.filter(|_| inside) {
-        Some(page) => phrase!(if_local_network_is_off, page),
-        None => phrase!(this_device_s_network_or, device = facts.device_noun),
+    let device = facts.device_noun;
+    match (inside, facts.local_network_page) {
+        (true, Some(page)) => phrase!(if_local_network_is_off, page),
+        (true, None) => phrase!(if_node_is_on_mac, page = LOCAL_NETWORK_ON_A_MAC, device),
+        (false, _) => phrase!(this_device_s_network_or, device),
     }
 }

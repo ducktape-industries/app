@@ -1,10 +1,11 @@
 //! Settings › Networks' section for this computer's node of a network, run by the app or down and
-//! started outside it (its state, Stop, Restart or what brings it back, why it failed, and the port
-//! devices come in by from outside), and the switch that has the OS open the app at login.
+//! started outside it (its state, Stop, Restart or what brings it back, why it failed, the port
+//! devices come in by from outside, and where to allow the ones inside), and the switch that has the OS
+//! open the app at login.
 use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
-use ducktape_host::contract::Door;
+use ducktape_host::contract::{Door, LOCAL_NETWORK_ON_A_MAC};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{Down, LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
@@ -14,6 +15,9 @@ use std::path::{Path, PathBuf};
 
 const LOGIN: Phrase = crate::sentences::open_ducktape_at_login;
 const LOGIN_HINT: Phrase = crate::sentences::opens_ducktape_without_window_when;
+
+/// The page Local Network is on: macOS opens no address of that one's own.
+const PRIVACY_AND_SECURITY: &str = "x-apple.systempreferences:com.apple.preference.security";
 
 type Act = fn(&mut LocalNodes, PathBuf, &mut Context<LocalNodes>);
 type Offered = (Phrase, Act);
@@ -148,6 +152,8 @@ pub(super) fn section(
         sans(400, 13.).text_color(ink.muted).py(px(8.)).child(more)
     }));
     rows.extend(door.map(|door| way_in(door, ink, t)));
+    let is_kept_from_beside = door.is_some_and(|door| door.kept_from_beside);
+    rows.extend(is_kept_from_beside.then(|| kept_from_beside(ink, t)));
     div().flex().flex_col().children(rows)
 }
 
@@ -191,6 +197,44 @@ fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
                 .child(ink::status("settings/node/door", title)),
         )
         .children(details.into_iter().enumerate().map(line))
+}
+
+fn kept_from_beside(ink: &Ink, t: Tongue) -> Div {
+    let title = say!(t, macos_is_blocking_your_devices);
+    let allow = say!(t, turn_on_ducktape_node_in, page = LOCAL_NETWORK_ON_A_MAC);
+    let said = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(px(2.))
+        .child(
+            sans(500, 14.)
+                .text_color(ink.ink)
+                .child(ink::status("settings/node/beside", title)),
+        )
+        .child(
+            sans(400, 13.)
+                .text_color(ink.muted)
+                .child(ink::words("settings/node/allow", allow)),
+        );
+    let open = ink::button(
+        "settings/node/local-network",
+        say!(t, open_settings),
+        ink::Kind::Small,
+        |cx: &mut App| cx.open_url(PRIVACY_AND_SECURITY),
+        false,
+        ink,
+    );
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .py(px(12.))
+        .border_t_1()
+        .border_color(ink.line)
+        .child(said)
+        .child(open)
 }
 
 const STILL_REACHED: Phrase = crate::sentences::most_places_still_connect;

@@ -9,8 +9,9 @@
 
 use crate::backend::device_key::{NO_NETWORK, Prompt};
 use ducktape_host::contract::{
-    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, Minted,
-    NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
+    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, LOCAL_NETWORK_ON_A_MAC, Limits,
+    MintInvite, Minted, NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal,
+    SoftKeyboard,
 };
 use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::runtime::notify::{Click, Notice, OpensIn, Settings};
@@ -322,8 +323,7 @@ impl OsServices for DesktopOs {
             os_edits_touched_text: false,
             device_label: DEVICE_LABEL,
             device_noun: crate::sentences::computer,
-            local_network_page: cfg!(target_os = "macos")
-                .then_some(crate::sentences::system_settings_privacy_security_local),
+            local_network_page: cfg!(target_os = "macos").then_some(LOCAL_NETWORK_ON_A_MAC),
             floats: true,
             draws_the_title_bar: cfg!(target_os = "macos"),
             motion: ducktape_host::motion::POINTER,

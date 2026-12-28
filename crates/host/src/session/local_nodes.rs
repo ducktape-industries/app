@@ -639,6 +639,12 @@ impl LocalNodes {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_door(&mut self, workspace: PathBuf, door: Door, cx: &mut Context<Self>) {
+        self.doors.insert(workspace, door);
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub fn unseed(&mut self, workspace: &Path, cx: &mut Context<Self>) {
         self.networks.remove(workspace);
@@ -799,9 +805,15 @@ impl LocalNodes {
     }
 
     pub fn reread(&mut self, cx: &mut Context<Self>) {
-        self.read_login(cx);
         self.look(cx);
         self.give(cx);
+        self.reread_what_the_os_lets(cx);
+    }
+
+    /// Reads again what a person may have changed in the OS's own settings since: whether it opens the app at login, and
+    /// what each node says of its door.
+    pub fn reread_what_the_os_lets(&mut self, cx: &mut Context<Self>) {
+        self.read_login(cx);
         for workspace in self.runs.keys().cloned().collect::<Vec<_>>() {
             self.ask_door(workspace, false, cx);
         }
@@ -811,8 +823,10 @@ impl LocalNodes {
         let (Some(local), Some(NodeRun::Running { address, .. })) =
             (self.local, self.runs.get(&workspace))
         else {
-            self.doors.remove(&workspace);
             self.asking_doors.remove(&workspace);
+            if self.doors.remove(&workspace).is_some() {
+                cx.notify();
+            }
             return;
         };
         let asking = local.door(address.clone(), settled);

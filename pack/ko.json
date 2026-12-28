@@ -1531,6 +1531,10 @@
     "macOS didn't let this app ask for Touch ID or your password. If this Mac is locked, unlock it, then try again.",
     "macOS가 이 앱이 Touch ID나 암호를 묻지 못하게 했습니다. 이 Mac이 잠겨 있으면 잠금을 푼 뒤 다시 시도하세요."
   ],
+  "macos_is_blocking_your_devices": [
+    "macOS is blocking your other devices at home",
+    "macOS가 집 안의 다른 기기를 막고 있습니다"
+  ],
   "made_so_far": [
     "Made so far",
     "지금까지 만든 것"
@@ -2302,6 +2306,10 @@
   "open_program": [
     "Open a program",
     "프로그램 열기"
+  ],
+  "open_settings": [
+    "Open settings",
+    "설정 열기"
   ],
   "open_sign_in_page": [
     "Open the sign-in page",
@@ -3123,10 +3131,6 @@
     "The system holds this device's key and didn't hand it over.",
     "시스템이 이 기기의 키를 가지고 있지만 넘겨주지 않았습니다."
   ],
-  "system_settings_privacy_security_local": [
-    "System Settings → Privacy & Security → Local Network",
-    "시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크"
-  ],
   "systems_key_store_holds_more": [
     "The system's key store holds more than one {service} key for this network, so none is used. Remove the one this device doesn't use, then try again.",
     "시스템 키 저장소에 이 네트워크의 {service} 키가 둘 이상 있어 어느 것도 쓰지 않았습니다. 이 기기가 쓰지 않는 키를 지운 뒤 다시 시도하세요."
@@ -3466,6 +3470,10 @@
   "turn_off": [
     "Off",
     "끄기"
+  ],
+  "turn_on_ducktape_node_in": [
+    "Turn on Ducktape node in {page}, and they connect directly.",
+    "{page}에서 Ducktape node를 켜면 바로 연결됩니다."
   ],
   "turned_off_it_stops_network": [
     "Turned off, it stops the network; lost, it takes the network along.",

@@ -574,13 +574,20 @@ pub trait LocalNode: Send + Sync {
     fn door(&self, address: String, settled: bool) -> rt::Fut<'static, Option<Door>>;
 }
 
-/// A node's port that devices come in by from outside its network, and what became of its router's.
+/// Where a person lets a program reach their own network on a Mac: this one, or the one a node is on.
+pub const LOCAL_NETWORK_ON_A_MAC: Phrase = crate::sentences::system_settings_privacy_security_local;
+
+/// A node's port that devices come in by from outside its network, what became of its router's, and whether the
+/// devices inside are kept from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Door {
     /// The node's own, which a person can have the router forward.
     pub port: u16,
     /// What its router answered.
     pub router: noded_client::wire::OnRouter,
+    /// Its computer's system keeps it from the devices on that computer's own network, as macOS does
+    /// until the person there allows it.
+    pub kept_from_beside: bool,
 }
 
 impl Door {
@@ -589,6 +596,7 @@ impl Door {
         Some(Door {
             port: door.port,
             router: door.router.read()?,
+            kept_from_beside: door.kept_from_beside.0,
         })
     }
 }

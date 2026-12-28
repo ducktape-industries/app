@@ -45,7 +45,7 @@ pub fn note_door(url: &str, door: Option<&HaloDoor>, at: i64) {
 mod tests {
     use super::*;
     use crate::backend::NodeRecord;
-    use abi::open::Open;
+    use abi::open::{Later, Open};
     use noded_client::wire::OnRouter;
 
     #[test]
@@ -56,6 +56,7 @@ mod tests {
         let mut door = HaloDoor {
             port: 50_060,
             router: Open::of(&router),
+            kept_from_beside: Later(true),
         };
         let kept = NodeRecord {
             door: Some(HeardDoor::new(&door, 7)),
@@ -69,9 +70,17 @@ mod tests {
             heard.read(),
             Some(Door {
                 port: 50_060,
-                router
+                router: router.clone(),
+                kept_from_beside: true,
             })
         );
+        let said_before = abi::encode(&(50_060u16, Open::of(&router)));
+        let before = HeardDoor {
+            said: hex_encode(&said_before),
+            at: 7,
+        };
+        let read = before.read().unwrap();
+        assert_eq!((read.router, read.kept_from_beside), (router, false));
         door.router = Open::carried(vec![u8::MAX]);
         assert_eq!(HeardDoor::new(&door, 7).read(), None);
     }

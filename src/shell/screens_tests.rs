@@ -1183,6 +1183,49 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_node_macos_keeps_from_the_devices_at_home_shows_where_to_allow_it_until_it_is(
+    cx: &mut TestAppContext,
+) {
+    use super::layers::tests::{drawn, press};
+    use ducktape_host::contract::Door;
+    use ducktape_host::session::NodeRun;
+    const URL: &str = "http://127.0.0.1:53244";
+    const ALLOW: &str = "Open settings";
+    let (view, mut native) = testpond_page(URL, cx);
+    let nodes = entities(&view, &mut native).common.local_nodes.clone();
+    let says = |kept_from_beside: bool, native: &mut VisualTestContext| {
+        nodes.update(native, |nodes, cx| {
+            let run = NodeRun::Running {
+                address: URL.into(),
+                refused: None,
+            };
+            let door = Door {
+                port: 50_060,
+                router: noded_client::wire::OnRouter::Unneeded,
+                kept_from_beside,
+            };
+            nodes.seed("/nodes/9".into(), ("testpond-9".into(), 9), run, cx);
+            nodes.seed_door("/nodes/9".into(), door, cx);
+        });
+        native.update(draw);
+        drawn(native).iter().any(|(_, name, _)| name == ALLOW)
+    };
+    assert!(!says(false, &mut native));
+    assert!(says(true, &mut native));
+    press(ALLOW, &mut native);
+    let page = native.opened_url().unwrap();
+    assert!(page.ends_with("com.apple.preference.security"), "{page}");
+    native.deactivate_window();
+    activate(&mut native);
+    native.update(draw);
+    let still_says = drawn(&mut native).iter().any(|(_, name, _)| name == ALLOW);
+    assert!(
+        !still_says,
+        "the node, which is asked again, answers nothing here"
+    );
+}
+
+#[gpui_kit::test]
 fn a_failure_is_copied_whole_from_its_notice(cx: &mut TestAppContext) {
     use super::layers::tests::{press, toast};
     const SAID: &str = "Ducktape couldn't restart itself: Operation not permitted (os error 1).";

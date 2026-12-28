@@ -350,7 +350,9 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     let inside = Unmet::Undialed { inside: true };
     assert_eq!(of(&[Unmet::Unreached, Unmet::Unlinked]), Direct::Absent);
     assert_eq!(of(&[Unmet::Unlinked, outside]), Direct::Barred);
-    assert!(failed(&[outside, inside]).contains("Local Network"));
+    let at_home = failed(&[outside, inside]);
+    assert!(at_home.contains("Local Network"), "{at_home}");
+    assert!(at_home.contains("Ducktape node"), "{at_home}");
     assert!(failed(&[outside, Unmet::Declined]).contains("turned this device down"));
     assert!(failed(&[Unmet::Unreached]).contains("Could not reach meet.example:9100"));
 }
@@ -375,6 +377,7 @@ fn a_nodes_door_is_heard_as_its_link_opens_and_kept_while_it_is_gone(cx: &mut Te
         let door = HaloDoor {
             port: 50_060,
             router: abi::open::Open::of(&opened),
+            kept_from_beside: abi::open::Later(false),
         };
         async move { Ok(Some(door)) }.boxed_local()
     };

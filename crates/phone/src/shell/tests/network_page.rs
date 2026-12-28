@@ -343,6 +343,7 @@ fn the_node_in_use_says_how_this_phone_reaches_it_and_what_its_router_did(cx: &m
     const UNADDRESSED: &str = "https://ab.cd.invalid";
     const LINK: &str = "network/link";
     const ROUTER: &str = "network/router";
+    const BESIDE: &str = "network/beside";
     let (root, shared, cx) = on_north(cx);
     let node = RecentEndpoint {
         network: "north".into(),
@@ -359,6 +360,7 @@ fn the_node_in_use_says_how_this_phone_reaches_it_and_what_its_router_did(cx: &m
         let door = HaloDoor {
             port: 50_060,
             router: abi::open::Open::of(&router),
+            kept_from_beside: abi::open::Later(true),
         };
         async move { Ok(Some(door)) }.boxed_local()
     };
@@ -371,12 +373,12 @@ fn the_node_in_use_says_how_this_phone_reaches_it_and_what_its_router_did(cx: &m
         };
         (shared.session).update(cx, |session, cx| session.seed(state, cx));
         run_out(cx);
-        [LINK, ROUTER].map(|id| drawn(id, cx))
+        [LINK, ROUTER, BESIDE].map(|id| drawn(id, cx))
     };
     reached(UNADDRESSED, Some(Direct::Absent), cx);
     click(NORTHS, cx);
     let unheard = reached(UNADDRESSED, Some(Direct::Absent), cx);
-    assert_eq!((unheard, asked.get()), ([true, false], 0));
+    assert_eq!((unheard, asked.get()), ([true, false, false], 0));
     root.update(cx, |root, cx| root.back(cx));
     run_out(cx);
     reached(UNADDRESSED, Some(Direct::Open), cx);
@@ -384,12 +386,12 @@ fn the_node_in_use_says_how_this_phone_reaches_it_and_what_its_router_did(cx: &m
     until(cx, |cx| drawn(ROUTER, cx));
     assert_eq!(asked.get(), 1, "opening the page asks the node once");
     let gone = reached(UNADDRESSED, Some(Direct::Barred), cx);
-    assert_eq!(gone, [true, true], "what the node last said went with it");
+    assert_eq!(gone, [true; 3], "what the node last said went with it");
     let none = reached(UNADDRESSED, None, cx);
-    assert_eq!(none, [false, false], "a node reached by no link of its own");
+    assert_eq!(none, [false; 3], "a node reached by no link of its own");
     let answers_at_its_address = reached(NORTH, Some(Direct::Barred), cx);
-    assert_eq!(answers_at_its_address, [false, false]);
-    assert_eq!(reached(NORTH, Some(Direct::Open), cx), [true, false]);
+    assert_eq!(answers_at_its_address, [false; 3]);
+    assert_eq!(reached(NORTH, Some(Direct::Open), cx), [true, false, false]);
 }
 
 #[gpui_kit::test]

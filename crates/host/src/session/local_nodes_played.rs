@@ -439,6 +439,7 @@ fn a_running_node_says_what_became_of_its_routers_port_once_the_router_answered(
         let door = Door {
             port: 50060,
             router,
+            kept_from_beside: false,
         };
         Some(door)
     };
