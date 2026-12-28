@@ -1000,9 +1000,14 @@ The state names the event that leaves it, and no clock is one:
   (`Session::poll_now`), and reads again. In a pane it stands only where no
   other event brings its view (`Failure::asks_again_by_itself`).
 
-Only an answer about the thing itself is kept: that a node holds no such
-blob, that a module reads no such op. That a node or a runner could not
-answer is never kept (`Fetch::Unreachable`, `view_runner::Unanswered::Runner`).
+Only an answer about the thing itself is kept, which no later read finds
+otherwise: that a module reads no such op, that a program ships no such section.
+That a node or a runner could not answer is never kept (`Fetch::Unreachable`,
+`view_runner::Unanswered::Runner`), nor that a node does not hold a program's
+code yet, nor that what came of it was lost here. Each is told to whoever asked
+for that read, and the next read asks the node (`Components::prefetch`,
+`crates/host/src/backend/views/components.rs`). Code asked for together fails
+apart: only an answer the connection cut off fails what was still to come in it.
 
 A node heard again after a minute or more of silence, whatever ended the
 connection, has the views start over (`Session::answers`,

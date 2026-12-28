@@ -1,4 +1,5 @@
-//! Connection-owned program-section sources and their separately namespaced raw section cache.
+//! Connection-owned program-section sources and their separately namespaced raw section cache. An
+//! answer is kept in hand until the list is read again; a failure is its caller's alone, and the next read asks the node.
 use super::{RpcClient, VIEW_SECTION};
 use crate::backend::blobs::{self, Blob, Fetch, Incoming};
 use abi::BlobId;
@@ -13,7 +14,7 @@ pub struct Components {
     root: PathBuf,
     verified: bool,
     layouts: Mutex<BTreeMap<BlobId, SectionLayout>>,
-    reads: Mutex<BTreeMap<(BlobId, bool, Component), Read>>,
+    answers: Mutex<BTreeMap<(BlobId, bool, Component), Answer>>,
 }
 
 impl Components {
@@ -24,7 +25,7 @@ impl Components {
             root,
             verified,
             layouts: Mutex::new(BTreeMap::new()),
-            reads: Mutex::new(BTreeMap::new()),
+            answers: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -33,7 +34,10 @@ impl Components {
         network: &str,
         signer: &dyn noded_client::Signer,
     ) -> Result<(), Fetch> {
-        self.reads.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
         match self.verified {
             true => Ok(()),
             false => self.read_index(network, signer).await,
@@ -97,13 +101,7 @@ impl Components {
         if self.verified || held {
             return Ok(());
         }
-        self.forget_failed_reads();
         self.read_index(network, signer).await
-    }
-
-    fn forget_failed_reads(&self) {
-        let mut reads = self.reads.lock().unwrap_or_else(|p| p.into_inner());
-        reads.retain(|_, read| read.is_ok());
     }
 }
 
@@ -143,7 +141,10 @@ impl Component {
     }
 }
 
-pub type Read = Result<Option<(Blob, &'static str)>, Fetch>;
+pub type Read = Result<Answer, Fetch>;
+
+/// A part of a code and where it was read from, or that the code has none.
+type Answer = Option<(Blob, &'static str)>;
 
 /// How large a code is, and the view it carries: the one in its view section, or itself where it is a view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,19 +296,35 @@ impl Components {
         })
     }
 
-    pub async fn prefetch(&self, codes: &[(BlobId, bool)], kind: Component) {
+    pub async fn prefetch(
+        &self,
+        codes: &[(BlobId, bool)],
+        kind: Component,
+    ) -> BTreeMap<(BlobId, bool), Read> {
+        let mut reads = BTreeMap::new();
         self.read(
             codes,
             kind,
             |_| {},
-            |code, result| {
-                self.reads
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert((code.0, code.1, kind), result);
+            |code, read| {
+                if let Ok(answer) = &read {
+                    self.keep_answer((code.0, code.1, kind), answer.clone());
+                }
+                reads.insert(code, read);
             },
         )
         .await;
+        reads
+    }
+
+    fn kept_answer(&self, of: &(BlobId, bool, Component)) -> Option<Answer> {
+        let answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
+        answers.get(of).cloned()
+    }
+
+    fn keep_answer(&self, of: (BlobId, bool, Component), answer: Answer) {
+        let mut answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
+        answers.insert(of, answer);
     }
 
     pub async fn one(
@@ -317,23 +334,14 @@ impl Components {
         kind: Component,
         asking: impl FnMut(BlobId),
     ) -> Read {
-        let ready = self
-            .reads
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&(code, bare, kind))
-            .cloned();
-        if let Some(read) = ready {
-            return read;
+        if let Some(answer) = self.kept_answer(&(code, bare, kind)) {
+            return Ok(answer);
         }
         let mut read = Err(Fetch::NotHeld);
         self.read(&[(code, bare)], kind, asking, |_, result| read = result)
             .await;
-        if matches!(&read, Ok(Some(_))) {
-            self.reads
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert((code, bare, kind), read.clone());
+        if let Ok(Some(part)) = &read {
+            self.keep_answer((code, bare, kind), Some(part.clone()));
         }
         read
     }
@@ -349,15 +357,8 @@ impl Components {
         let mut ranges = Vec::new();
         let mut done = |code, result| each(code, result);
         for &(code, bare) in codes {
-            let ready = self
-                .reads
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .get(&(code, bare, kind))
-                .cloned()
-                .filter(Result::is_ok);
-            if let Some(read) = ready {
-                done((code, bare), read);
+            if let Some(answer) = self.kept_answer(&(code, bare, kind)) {
+                done((code, bare), Ok(answer));
                 continue;
             }
             let bare_entry_holds_none = bare && kind != Component::View;
@@ -486,14 +487,14 @@ async fn read_ranges(
             .await
             .map_err(blobs::fetch_error);
         for (range, so_far, landing, tell, _fetch) in planned {
-            let read = match &mut answer {
+            let arrived = match &mut answer {
                 Ok(stream) => arrived(stream, &range, so_far, landing).await,
-                Err(error) => Err(error.clone()),
+                Err(cut) => Err(cut.clone()),
             };
-            match &read {
-                Err(error) if *error != Fetch::NotHeld => answer = Err(error.clone()),
-                _ => {}
-            }
+            let read = arrived.unwrap_or_else(|cut| {
+                answer = Err(cut.clone());
+                Err(cut)
+            });
             let _ = tell.send(read.clone());
             each(range.code, read.map(|blob| Some((blob, "node"))));
         }
@@ -509,10 +510,10 @@ async fn arrived(
     range: &Range,
     so_far: u64,
     mut landing: Box<dyn Incoming>,
-) -> Result<Blob, Fetch> {
+) -> Result<blobs::Outcome, Fetch> {
     match stream.next_blob().await.map_err(blobs::fetch_error)? {
         Some(true) => {}
-        Some(false) => return Err(Fetch::NotHeld),
+        Some(false) => return Ok(Err(Fetch::NotHeld)),
         None => {
             return Err(Fetch::Unreadable(
                 "the component stream ended before its requested records".into(),
@@ -522,14 +523,17 @@ async fn arrived(
     let mut received = so_far;
     while let Some(piece) = stream.piece().await.map_err(blobs::fetch_error)? {
         received += piece.len() as u64;
-        landing = landing.write(piece).await.map_err(unread)?;
+        landing = match landing.write(piece).await {
+            Ok(landing) => landing,
+            Err(lost) => return Ok(Err(unread(lost))),
+        };
     }
     if received != range.len {
-        return Err(Fetch::Unreadable(
+        return Ok(Err(Fetch::Unreadable(
             "the component length differs from its section index".into(),
-        ));
+        )));
     }
-    landing.land().await.map_err(unread)
+    Ok(landing.land().await.map_err(unread))
 }
 
 #[cfg(test)]

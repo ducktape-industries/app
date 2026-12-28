@@ -1939,6 +1939,36 @@ fn a_program_never_opened_here_costs_its_face_and_an_opened_one_its_code_ahead()
 }
 
 #[test]
+fn try_again_asks_the_node_for_what_a_read_ahead_of_the_pane_did_not_bring() {
+    const PROGRAM: &str = "seat-tests-read-ahead-failed";
+    let packed = packed(PROGRAM, "Came", &[]);
+    let code = packed.entry.code;
+    let node = FakeNode::new(vec![packed.entry], Vec::new(), vec![packed.code]).by_section();
+    let network = node.network.clone();
+    let asked_of = lock(&network.connection).clone();
+    let components = asked_of.components.clone().unwrap();
+    handle().block_on(read_roster(asked_of, &network.roster, &network.seats));
+    let listed = lock(&network.seats)[&(PROGRAM, 0)].clone();
+    wait_for_seat(&listed, |seat| !seat.slot.loading());
+
+    node.cuts_ranges_off(true);
+    let view = crate::backend::views::Component::View;
+    let ahead = handle().block_on(components.prefetch(&[(code, false)], view));
+    assert!(ahead[&(code, false)].is_err());
+    let pane = mounted(&network, PROGRAM, 7605);
+    let settled = |seat: &Mounted| !matches!(seat.slot, Slot::Faced) && !seat.slot.loading();
+    wait_for_seat(&pane, settled);
+    let shown = landed(&lock(&pane));
+    assert!(shown.starts_with("failed"), "{shown}");
+
+    node.cuts_ranges_off(false);
+    retry(&network, PROGRAM, 7605);
+    wait_for_seat(&pane, settled);
+    let shown = landed(&lock(&pane));
+    assert!(shown.starts_with("compiled Came"), "{shown}");
+}
+
+#[test]
 fn a_pane_left_before_its_code_came_leaves_its_seat_listed() {
     let seat = Mounted::seat();
     let mut locked = lock(&seat);

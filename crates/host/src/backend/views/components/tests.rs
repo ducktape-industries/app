@@ -213,35 +213,68 @@ async fn a_codes_layout_outlives_an_index_without_it_and_goes_with_a_list_withou
 }
 
 #[tokio::test]
-async fn a_failed_bulk_read_is_shared_by_every_consumer_until_the_next_bulk_attempt() {
-    let (code, _, offset) = program();
-    let (node, client) = Served::serving(&[], ("unused", code), false).await;
-    let reader = Components::new(client, "failed-batch", false);
-    reader.layouts.lock().unwrap().insert(
-        code,
-        SectionLayout::Module(vec![programs::CodeSection {
-            name: VIEW_SECTION.into(),
-            offset,
-            len: 4,
-        }]),
-    );
-    reader
-        .prefetch(&[(code, false), (code, false)], Component::View)
-        .await;
+async fn what_a_read_ahead_did_not_bring_is_asked_of_the_node_by_the_next_read() {
+    let (code, bytes, offset) = program();
+    let (lacks_it, client) = Served::serving(&[], ("unused", code), false).await;
+    let mut reader = Components::new(client, "failed-read-ahead", false);
+    index(&reader, code, offset, 4);
+    let twice = [(code, false), (code, false)];
+    let ahead = reader.prefetch(&twice, Component::View).await;
+    let failed = ahead[&(code, false)].as_ref().err();
+    assert_eq!(failed, Some(&Fetch::NotHeld), "its caller is told");
+    let asked = [vec![(code, offset, 4)]];
+    assert_eq!(lacks_it.ranges.lock().unwrap().as_slice(), &asked);
+
+    let (holds_it, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
+    reader.client = client;
+    let read = reader.one(code, false, Component::View, |_| {}).await;
+    assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
+    let ahead = reader.prefetch(&twice, Component::View).await;
+    assert!(ahead[&(code, false)].is_ok());
     assert_eq!(
-        reader.one(code, false, Component::View, |_| {}).await.err(),
-        Some(Fetch::NotHeld)
+        holds_it.ranges.lock().unwrap().as_slice(),
+        &asked,
+        "what came is kept"
     );
-    assert_eq!(
-        reader.one(code, false, Component::View, |_| {}).await.err(),
-        Some(Fetch::NotHeld)
-    );
-    assert_eq!(
-        node.ranges.lock().unwrap().as_slice(),
-        &[vec![(code, offset, 4)]]
-    );
-    reader.prefetch(&[(code, false)], Component::View).await;
-    assert_eq!(node.ranges.lock().unwrap().len(), 2);
+}
+
+struct LostHere;
+
+impl Incoming for LostHere {
+    fn write(
+        self: Box<Self>,
+        _: bytes::Bytes,
+    ) -> rt::Fut<'static, std::io::Result<Box<dyn Incoming>>> {
+        Box::pin(async { Err(std::io::Error::other("this device lost it")) })
+    }
+
+    fn is_kept(&self) -> bool {
+        true
+    }
+
+    fn land(self: Box<Self>) -> rt::Fut<'static, std::io::Result<Blob>> {
+        unreachable!("it took nothing")
+    }
+}
+
+#[tokio::test]
+async fn a_section_this_device_lost_takes_none_that_comes_after_it_along() {
+    let (code, bytes, offset) = program();
+    let (_node, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
+    let reader = Components::new(client, "one-of-two-lost", false);
+    let section = CodeSection {
+        name: VIEW_SECTION.into(),
+        offset,
+        len: 4,
+    };
+    let range = reader.range(code, &section);
+    let both = [(code, offset, 4); 2];
+    let mut stream = reader.client.blob_ranges_stream(&both).await.unwrap();
+    let lost = arrived(&mut stream, &range, 0, Box::new(LostHere)).await;
+    assert!(matches!(lost, Ok(Err(Fetch::Unreadable(_)))));
+    let (so_far, landing) = blobs::store().resume(&range.path, range.len).await;
+    let next = arrived(&mut stream, &range, so_far, landing).await;
+    assert_eq!(&*next.unwrap().unwrap(), b"VIEW");
 }
 
 #[tokio::test]

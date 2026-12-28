@@ -48,8 +48,11 @@ fn a_view_is_read_for_a_notifier_only_where_its_lifted_manifest_names_one() {
     let read =
         super::super::roster::read_roster(node.asked_of.clone(), &network.roster, &network.seats);
     handle().block_on(read).unwrap();
+    let views = codes.map(|code| (code, false)).to_vec();
+    let ahead = handle().block_on(read_ahead(views, &node.asked_of));
     for code in &codes {
-        let found = handle().block_on(carried(code, false, &node.asked_of));
+        let found = carried(code, false, ahead.as_ref(), &node.asked_of);
+        let found = handle().block_on(found);
         assert!(found.unwrap().is_none());
     }
     assert!(!node.lengths_read_of(&codes[0]).contains(&quiet.view));

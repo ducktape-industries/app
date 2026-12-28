@@ -230,7 +230,10 @@ enum Held {
 
 impl Blob {
     pub(in crate::backend) fn mapped(path: &Path) -> std::io::Result<Self> {
-        let file = std::fs::File::open(path)?;
+        Self::of_file(&std::fs::File::open(path)?, path)
+    }
+
+    fn of_file(file: &std::fs::File, path: &Path) -> std::io::Result<Self> {
         if file.metadata()?.len() == 0 {
             return Ok(Vec::new().into());
         }
@@ -239,7 +242,7 @@ impl Blob {
         // (`blobs/store.rs`) writes each one whole under a name of its own
         // and renames it into place, and nothing writes it after. A rename
         // over it or a removal leaves the map whole.
-        let map = unsafe { memmap2::Mmap::map(&file) }?;
+        let map = unsafe { memmap2::Mmap::map(file) }?;
         Ok(Self {
             range: 0..map.len(),
             held: std::sync::Arc::new(Held::Mapped(map, path.to_owned())),

@@ -119,9 +119,10 @@ fn a_notifier_no_node_could_give_starts_at_the_next_block() {
         code: blob_id(&blob),
         params: Vec::new(),
     };
+    let code = entry.code;
     let listed = crate::backend::views::Program {
         name: program.into(),
-        code: entry.code,
+        code,
         bare: false,
     };
     let node = FakeNode::new(vec![entry], Vec::new(), vec![blob]).by_section();
@@ -141,6 +142,8 @@ fn a_notifier_no_node_could_give_starts_at_the_next_block() {
     node.cuts_ranges_off(true);
     starts(&[listed]);
     assert_eq!(network.notifiers.running(), [""; 0], "nothing runs for it");
+    let asked = node.lengths_read_of(&code).len();
+    assert_eq!(asked, 1, "a start asks once for what does not come");
     assert!(network.roster.due(5), "the next block asks for it again");
 
     node.cuts_ranges_off(false);

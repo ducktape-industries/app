@@ -251,22 +251,16 @@ async fn start(
     )>,
     asked_of: Connection,
 ) {
-    if let Some(components) = &asked_of.components {
-        let codes = programs
-            .iter()
-            .filter(|(_, _, _, stopped)| !*stopped.borrow())
-            .filter(|(_, code, ..)| view_may_notify(components, code))
-            .map(|(_, code, bare, _)| (*code, *bare))
-            .collect::<Vec<_>>();
-        components
-            .prefetch(&codes, crate::backend::views::Component::View)
-            .await;
-    }
+    let codes = (programs.iter())
+        .filter(|(.., stopped)| !*stopped.borrow())
+        .map(|(_, code, bare, _)| (*code, *bare))
+        .collect();
+    let ahead = read_ahead(codes, &asked_of).await;
     for (program, code, bare, stopped) in programs {
         if *stopped.borrow() {
             continue;
         }
-        let loaded = load(program, &code, bare, &asked_of);
+        let loaded = load(program, &code, bare, ahead.as_ref(), &asked_of);
         let Some(loaded) = until_stopped(stopped.clone(), loaded).await else {
             continue;
         };
@@ -297,6 +291,19 @@ async fn start(
     }
 }
 
+/// What each view a start read came to, by its code and whether that is the view itself.
+type ReadAhead = std::collections::BTreeMap<(abi::BlobId, bool), crate::backend::views::Read>;
+
+async fn read_ahead(codes: Vec<(abi::BlobId, bool)>, asked_of: &Connection) -> Option<ReadAhead> {
+    let components = asked_of.components.as_ref()?;
+    let may_notify = codes
+        .into_iter()
+        .filter(|(code, _)| view_may_notify(components, code))
+        .collect::<Vec<_>>();
+    let view = crate::backend::views::Component::View;
+    Some(components.prefetch(&may_notify, view).await)
+}
+
 /// The notifier `code` carries ([`carried`]), seated, nothing run in it: none when
 /// it carries none, or it does not load, which app.log says; why its code could not be
 /// read otherwise.
@@ -304,9 +311,10 @@ async fn load(
     program: &'static str,
     code: &abi::BlobId,
     bare: bool,
+    ahead: Option<&ReadAhead>,
     asked_of: &Connection,
 ) -> Result<Option<View>, crate::backend::blobs::Fetch> {
-    let Some(view) = carried(code, bare, asked_of).await? else {
+    let Some(view) = carried(code, bare, ahead, asked_of).await? else {
         return Ok(None);
     };
     if let Some(components) = &asked_of.components {
@@ -329,12 +337,12 @@ fn refused(program: &str, reason: &str) {
 async fn carried(
     code: &abi::BlobId,
     bare: bool,
+    ahead: Option<&ReadAhead>,
     asked_of: &Connection,
 ) -> Result<Option<crate::backend::blobs::Blob>, crate::backend::blobs::Fetch> {
-    use crate::backend::views::{Component, section, view_of};
-    let read = match (&asked_of.components, &asked_of.client) {
-        (Some(components), _) if !view_may_notify(components, code) => None,
-        (Some(components), _) => (components.one(*code, bare, Component::View, |_| {})).await?,
+    use crate::backend::views::{section, view_of};
+    let read = match (ahead, &asked_of.client) {
+        (Some(ahead), _) => (ahead.get(&(*code, bare)).cloned()).transpose()?.flatten(),
         (None, Some(client)) => view_of(client, code, bare, || {}).await?,
         (None, None) => None,
     };

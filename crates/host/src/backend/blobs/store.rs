@@ -7,7 +7,7 @@ use super::{Blob, PROGRAM};
 use bytes::Bytes;
 use ducktape_locale::{Told, phrase};
 use std::fs::File;
-use std::io::{Error, Result, Write as _};
+use std::io::{Error, Read as _, Result, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 
 const PROGRAMS: &str = "program";
@@ -153,7 +153,8 @@ impl FileLanding {
         let opened = || {
             std::fs::create_dir_all(to.parent().unwrap_or(&to))?;
             let mut options = File::options();
-            let file = options.create(true).append(true).open(&partial)?;
+            options.create(true).append(true).read(true);
+            let file = options.open(&partial)?;
             if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
                 return Ok(None);
             }
@@ -184,18 +185,17 @@ impl FileLanding {
     }
 
     fn took(mut self, piece: &[u8]) -> Result<Self> {
-        let (wrote, at) = match &mut self.coming {
-            Coming::Blob(file) => (file.write_all(piece), file.path().to_owned()),
-            Coming::Section(file, partial) => (file.write_all(piece), partial.clone()),
+        let mut file = match &mut self.coming {
+            Coming::Blob(file) => file.as_file(),
+            Coming::Section(file, _) => &*file,
             Coming::Held(bytes) => {
                 bytes.extend_from_slice(piece);
                 return Ok(self);
             }
         };
-        if let Err(error) = wrote {
+        if let Err(error) = file.write_all(piece) {
             not_kept(&error);
-            let mut bytes = std::fs::read(at)?;
-            bytes.truncate(self.written as usize);
+            let mut bytes = read_back_from_the_open_file(file, self.written)?;
             bytes.extend_from_slice(piece);
             self.coming = Coming::Held(bytes);
             return Ok(self);
@@ -205,10 +205,9 @@ impl FileLanding {
     }
 
     fn landed(self) -> Result<Blob> {
-        let to = self.to;
-        let placed = match self.coming {
+        let (file, placed) = match self.coming {
             Coming::Held(bytes) => return Ok(bytes.into()),
-            Coming::Blob(file) => placed(file, &to),
+            Coming::Blob(file) => placed(file, &self.to),
             Coming::Section(file, partial) => {
                 let whole = file.metadata()?.len();
                 if whole != self.written {
@@ -217,35 +216,36 @@ impl FileLanding {
                         "코드를 받는 동안 그 파일이 바뀌었습니다",
                     ))));
                 }
-                let moved = std::fs::rename(&partial, &to);
-                let held = || std::fs::read(&partial).or_else(|_| std::fs::read(&to));
-                moved.map_err(|error| (error, held()))
+                (file, std::fs::rename(&partial, &self.to))
             }
         };
-        match placed {
-            Ok(()) => Blob::mapped(&to),
-            Err((error, bytes)) => {
-                not_kept(&error);
-                Ok(bytes?.into())
-            }
-        }
+        let kept = placed.and_then(|()| Blob::of_file(&file, &self.to));
+        kept.or_else(|error| {
+            not_kept(&error);
+            Ok(read_back_from_the_open_file(&file, self.written)?.into())
+        })
     }
 }
 
-/// `file` moved to `to`, or why it was not and what it holds.
-fn placed(
-    file: tempfile::NamedTempFile,
-    to: &Path,
-) -> std::result::Result<(), (Error, Result<Vec<u8>>)> {
+fn read_back_from_the_open_file(mut file: &File, len: u64) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; len as usize];
+    file.rewind()?;
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn placed(file: tempfile::NamedTempFile, to: &Path) -> (File, Result<()>) {
     let listed = match is_a_program(file.path()) {
         true => list_as_a_program(to),
         false => Ok(()),
     };
     if let Err(error) = listed {
-        return Err((error, std::fs::read(file.path())));
+        return (file.into_file(), Err(error));
     }
-    let moved = file.persist(to).map(drop);
-    moved.map_err(|held| (held.error, std::fs::read(held.file.path())))
+    match file.persist(to) {
+        Ok(file) => (file, Ok(())),
+        Err(refused) => (refused.file.into_file(), Err(refused.error)),
+    }
 }
 
 fn not_kept(error: &Error) {
@@ -346,6 +346,22 @@ mod tests {
         let first = wrote(first, b"EW").await.land().await.unwrap();
         assert_eq!((&*first, &*second), (&b"VIEW"[..], &b"VIEW"[..]));
         assert_eq!(&*CacheFolder.read(&path).await.unwrap(), b"VIEW");
+    }
+
+    #[tokio::test]
+    async fn what_came_is_its_readers_though_the_cache_folder_goes_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let network = dir.path().join("network");
+        let path = network.join("program/view");
+        let (_, section) = CacheFolder.resume(&path, 4).await;
+        let blob = CacheFolder.begin(&path).await;
+        let (section, blob) = (wrote(section, b"VI").await, wrote(blob, b"VI").await);
+        std::fs::remove_dir_all(&network).unwrap();
+        for landing in [section, blob] {
+            let landed = wrote(landing, b"EW").await.land().await;
+            assert_eq!(&*landed.unwrap(), b"VIEW");
+        }
+        assert!(CacheFolder.read(&path).await.is_none());
     }
 
     #[tokio::test]
