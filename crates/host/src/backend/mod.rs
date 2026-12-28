@@ -97,7 +97,7 @@ pub use networks::{
 };
 pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]
-pub(crate) use networks::{note_face, note_picture, verified_in};
+pub(crate) use networks::{note_block_time, note_face, note_picture, verified_in};
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};
 #[cfg(any(test, feature = "test-support"))]
@@ -177,14 +177,22 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
             refusal::NODE_FAILED,
             format!("{status}: {}", noded_client::NOT_A_NODE),
         ),
-        Error::Unreachable(why) | Error::Offline(why) => {
-            view_wire::Error::new(refusal::RPC_CLIENT, why.of(Tongue::English).to_string())
-        }
-        Error::Transport(why) => view_wire::Error::new(
+        Error::Unreachable(why) | Error::Offline(why) => unreached(&why),
+        Error::Transport(why) => unanswered(
             refusal::NODE_FAILED,
-            format!("no answer came back: {}", why.of(Tongue::English)),
+            "The node's answer did not come back.",
+            &why,
         ),
     }
+}
+
+pub(crate) fn unreached(why: &Phrase) -> view_wire::Error {
+    unanswered(refusal::RPC_CLIENT, "The node could not be reached.", why)
+}
+
+fn unanswered(code: &str, said: &str, why: &Phrase) -> view_wire::Error {
+    tracing::debug!(target: "ducktape::app", why = %why.of(Tongue::English), "{said}");
+    view_wire::Error::new(code, said)
 }
 
 /// A sentence for a connection attempt that never reached a node at
@@ -230,4 +238,26 @@ pub fn unreadable_for_test(path: &Path) -> bool {
         );
     }
     refused
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refused;
+    use noded_client::Error;
+
+    #[test]
+    fn a_view_hears_that_no_node_answered_and_never_the_transports_own_words() {
+        const ADDRESS: &str = "http://127.0.0.1:18141/v1/status";
+        let its_own =
+            || noded_client::words::own(format!("error sending request for url ({ADDRESS})"));
+        let failed = [
+            Error::Unreachable(its_own()),
+            Error::Offline(its_own()),
+            Error::Transport(its_own()),
+        ];
+        for error in failed {
+            let said = refused(error).message;
+            assert!(!said.contains(ADDRESS), "{said}");
+        }
+    }
 }

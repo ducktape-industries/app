@@ -1160,6 +1160,22 @@ The state names the event that leaves it, and no clock is one:
   again, which asks for it again (`Roster::asks_at_the_next_block`), and so
   does a program's notifier (`Notifiers`,
   `crates/host/src/runtime/notifier.rs`), which nobody would see missing.
+- **The node answers.** A feed of a program's writes, of what a view watches or
+  of the heads ends only where the node itself refuses it. One that did not
+  open or was lost asks the node's status and is opened again once that is
+  answered, its view told to read again (`Client::misses_until_answered`,
+  `crates/noded-client/src/lib.rs`). Until then each question a view watches that
+  heard nothing yet is told that no node was reached, so the view says so and
+  does not load on; its watch goes on and brings the answer. One that holds an
+  answer keeps it (`Pushing::tell_the_unanswered`,
+  `crates/host/src/runtime/kernel/node/standing.rs`). Between two asks it waits
+  as a connection itself needs to (Time, below): the network's own block time,
+  which every client of one address knows once any of them heard it (`Session`,
+  `crates/noded-client/src/session.rs`). It is kept with the network
+  (`NetworkRecord::block_time_ms`), so an app that opens before its node is up,
+  or before this device is online, goes on by itself, the session's heads as
+  every view's feeds. Where no block time was ever kept, a view's feed waits
+  until the session's own ask is answered.
 - **The node lists its programs.** The app starts by the list it kept from the
   last visit, which may name code the node has let go of since. That is said to
   nobody: the view's stand-in stays until the node's own list, which is on its

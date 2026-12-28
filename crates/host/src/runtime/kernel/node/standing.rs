@@ -263,54 +263,75 @@ struct Pushing<'a> {
 
 impl Pushing<'_> {
     async fn run(&self) {
-        let mut block_time_ms = self.client.block_time();
         let mut away = false;
         loop {
-            let mut opened = false;
-            let lost = match self.opened(&mut away, &mut block_time_ms).await {
-                Ok(lost) => {
-                    opened = true;
-                    lost
-                }
+            let (lost, unopened) = match self.opened(&mut away).await {
+                Ok(lost) => (lost, None),
                 Err(error) if error.refused_by_the_node() => {
                     tracing::debug!(target: "ducktape::app", %error, program = self.program,
                         "changes stream not opened");
                     return self.end(refused(error));
                 }
-                Err(error) => error.to_string(),
+                Err(error) => (error.to_string(), Some(refused(error))),
             };
             if !std::mem::replace(&mut away, true) {
                 tracing::warn!(target: "ducktape::app", program = self.program, reason = lost,
                     "changes stream lost: it opens again once the node answers");
             }
-            match self.client.answering(block_time_ms, opened).await {
-                Ok(answered) => block_time_ms = Some(answered),
-                Err(error) => return self.end(refused(error)),
+            self.until_answered(unopened).await;
+        }
+    }
+
+    async fn until_answered(&self, unopened: Option<wire::Error>) {
+        use futures::StreamExt as _;
+        let opened = unopened.is_none();
+        let mut unreached = unopened;
+        let mut misses = std::pin::pin!(self.client.misses_until_answered(opened));
+        loop {
+            if let Some(refusal) = &unreached {
+                self.tell_the_unanswered(refusal);
+            }
+            tokio::select! {
+                missed = misses.next() => match missed {
+                    Some(error) => unreached = Some(refused(error)),
+                    None => return,
+                },
+                () = self.standings.moved.notified() => {}
             }
         }
     }
 
-    async fn opened(
-        &self,
-        away: &mut bool,
-        block_time_ms: &mut Option<u64>,
-    ) -> noded_client::Result<String> {
+    fn tell_the_unanswered(&self, refusal: &wire::Error) {
+        let unanswered: Vec<u32> = {
+            let table = lock(&self.standings.table);
+            let held = table.held.iter();
+            held.filter(|(_, standing)| standing.last.is_none())
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        let refused = unanswered
+            .into_iter()
+            .map(|id| (id, Watched::Refused(refusal.clone())));
+        self.deliver(None, refused);
+    }
+
+    async fn opened(&self, away: &mut bool) -> noded_client::Result<String> {
         let writes = self.hears.writes();
         match self.client.watch(self.program, writes).await {
             Ok((watching, pushed)) => {
-                self.reopened(away, block_time_ms).await;
+                self.reopened(away).await;
                 Ok(self.watched(&watching, pushed).await)
             }
             Err(noded_client::Error::Failed { status: 404, .. }) => {
                 let changes = self.client.changed_keys(self.program).await?;
-                self.reopened(away, block_time_ms).await;
+                self.reopened(away).await;
                 Ok(self.unwatched(changes).await)
             }
             Err(error) => Err(error),
         }
     }
 
-    async fn reopened(&self, away: &mut bool, block_time_ms: &mut Option<u64>) {
+    async fn reopened(&self, away: &mut bool) {
         if std::mem::take(away) {
             tracing::info!(target: "ducktape::app", program = self.program, "changes stream open again");
             let reread = Delivery {
@@ -319,14 +340,7 @@ impl Pushing<'_> {
             };
             lock(self.followers).send(reread);
         }
-        if block_time_ms.is_none() {
-            *block_time_ms = self
-                .client
-                .status()
-                .await
-                .ok()
-                .map(|status| status.block_time_ms);
-        }
+        self.client.learn_block_time().await;
     }
 
     async fn watched(

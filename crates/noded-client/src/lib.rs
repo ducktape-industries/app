@@ -234,7 +234,6 @@ pub type Refusals = std::sync::Arc<dyn Fn(&[u8]) + Send + Sync>;
 pub struct Client {
     base: String,
     newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
-    block_time: std::sync::Arc<std::sync::Mutex<Option<u64>>>,
     roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
     served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
     readers: Option<Readers>,
@@ -261,7 +260,6 @@ impl Client {
             session,
             base,
             newest: Default::default(),
-            block_time: Default::default(),
             roles: Default::default(),
             served: Default::default(),
             readers: None,
@@ -328,10 +326,9 @@ impl Client {
         let status: Status = answered(self.reads().get(&self.url(route::STATUS))).await?;
         self.heard(status.anchor());
         self.heard_roles(&status.roles);
-        *self
-            .block_time
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status.block_time_ms);
+        self.session
+            .block_time_ms
+            .send_replace(Some(status.block_time_ms));
         *self
             .network
             .lock()
@@ -379,10 +376,21 @@ impl Client {
     }
 
     pub fn block_time(&self) -> Option<u64> {
-        *self
-            .block_time
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *self.session.block_time_ms.borrow()
+    }
+
+    pub fn presume_block_time(&self, kept_ms: u64) {
+        self.session.block_time_ms.send_if_modified(|known| {
+            let nobody_said = known.is_none();
+            *known = known.or(Some(kept_ms));
+            nobody_said
+        });
+    }
+
+    pub async fn learn_block_time(&self) {
+        if self.block_time().is_none() {
+            let _ = self.status().await;
+        }
     }
 
     pub async fn bound(&self, role: &str) -> Result<String> {
@@ -772,17 +780,12 @@ impl Client {
         })))
     }
 
-    pub async fn answering(
-        &self,
-        block_time_ms: Option<u64>,
-        the_last_stream_opened: bool,
-    ) -> Result<u64> {
-        let mut tries =
-            std::pin::pin!(self.tries_until_answered(block_time_ms, the_last_stream_opened));
+    pub async fn answering(&self, the_last_stream_opened: bool) -> Result<()> {
+        let mut tries = std::pin::pin!(self.tries_until_answered(the_last_stream_opened));
         let mut missed = None;
         while let Some(tried) = tries.next().await {
             match tried {
-                Ok(answered) => return Ok(answered),
+                Ok(()) => return Ok(()),
                 Err(error) => {
                     tracing::debug!(target: "ducktape::app", %error, "status not answered");
                     missed = Some(error);
@@ -798,22 +801,34 @@ impl Client {
         Err(missed.unwrap_or_else(unasked))
     }
 
+    pub fn misses_until_answered(
+        &self,
+        the_last_stream_opened: bool,
+    ) -> impl Stream<Item = Error> + '_ {
+        let tries = self.tries_until_answered(the_last_stream_opened);
+        let misses = tries.filter_map(|tried| std::future::ready(tried.err()));
+        let any_client_was_answered = futures::stream::once(async move {
+            let mut block_time_ms = self.session.block_time_ms.subscribe();
+            let _ = block_time_ms.wait_for(Option::is_some).await;
+        });
+        misses.chain(any_client_was_answered.filter_map(|()| std::future::ready(None::<Error>)))
+    }
+
     pub fn tries_until_answered(
         &self,
-        block_time_ms: Option<u64>,
         the_last_stream_opened: bool,
-    ) -> impl Stream<Item = Result<u64>> + '_ {
+    ) -> impl Stream<Item = Result<()>> + '_ {
         let first = match the_last_stream_opened {
             true => None,
-            false => block_time_ms,
+            false => self.block_time(),
         };
         futures::stream::unfold(Some(first), move |pace: Option<Option<u64>>| async move {
             if let Some(ms) = pace? {
                 rt::time::sleep(Duration::from_millis(ms)).await;
             }
             match self.status().await {
-                Ok(status) => Some((Ok(status.block_time_ms), None)),
-                Err(error) => Some((Err(error), block_time_ms.map(Some))),
+                Ok(_) => Some((Ok(()), None)),
+                Err(error) => Some((Err(error), self.block_time().map(Some))),
             }
         })
     }

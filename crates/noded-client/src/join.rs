@@ -240,7 +240,6 @@ impl Network for Device<'_> {
         mut look: impl AsyncFnMut() -> Result<Option<T>, Fault<Failed>>,
     ) -> Result<T, Fault<Failed>> {
         let ended = |error: Error| Fault::Failed(Failed::Said(error.said()));
-        let mut block_time = self.client.block_time();
         loop {
             let opened = match self.client.heads_kept().await {
                 Ok(mut heads) => loop {
@@ -257,8 +256,7 @@ impl Network for Device<'_> {
                 Err(error) if error.refused_by_the_node() => return Err(ended(error)),
                 Err(_) => false,
             };
-            let answered = self.client.answering(block_time, opened).await;
-            block_time = Some(answered.map_err(ended)?);
+            self.client.answering(opened).await.map_err(ended)?;
         }
     }
 }

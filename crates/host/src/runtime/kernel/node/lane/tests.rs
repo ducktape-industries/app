@@ -5,7 +5,9 @@ use std::sync::mpsc::{Receiver, channel};
 
 use futures::{SinkExt as _, StreamExt as _};
 use noded_client::capabilities::{SESSION_FOLLOWS, SESSION_LANES};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
@@ -32,6 +34,32 @@ struct Carrier {
 type Telling = Arc<tokio::sync::Mutex<UnboundedReceiver<Option<noded::Told>>>>;
 
 fn carrier(named: &[&str]) -> Carrier {
+    carrier_up_after(named, std::future::ready)
+}
+
+fn carrier_up_once_its_status_was_missed(named: &[&str]) -> (Carrier, oneshot::Receiver<()>) {
+    let (tell, missed) = oneshot::channel();
+    let comes_up = |listener: TcpListener| async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let line = request_line(&stream).await;
+            drop(stream);
+            if line.contains(noded::route::STATUS) {
+                tell.send(()).unwrap();
+                return listener;
+            }
+        }
+    };
+    (carrier_up_after(named, comes_up), missed)
+}
+
+fn carrier_up_after<Up>(
+    named: &[&str],
+    comes_up: impl FnOnce(TcpListener) -> Up + Send + 'static,
+) -> Carrier
+where
+    Up: Future<Output = TcpListener> + Send + 'static,
+{
     let named = abi::encode(
         &named
             .iter()
@@ -51,7 +79,7 @@ fn carrier(named: &[&str]) -> Carrier {
     let (tells, telling) = unbounded_channel();
     let telling: Telling = Arc::new(tokio::sync::Mutex::new(telling));
     handle().spawn(async move {
-        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let listener = comes_up(TcpListener::from_std(listener).unwrap()).await;
         while let Ok((mut stream, _)) = listener.accept().await {
             let (named, heard, telling) = (named.clone(), heard.clone(), telling.clone());
             tokio::spawn(async move {
@@ -196,6 +224,18 @@ fn a_stream_that_breaks_beyond_the_node_is_over_and_one_whose_session_went_opens
     let cut = noded::Told::Cut("the far end is gone".into());
     carrier.tells.send(Some(cut)).unwrap();
     assert_eq!(refused_with(&view), refusal::LANE_BROKEN);
+}
+
+#[test]
+fn a_lane_asked_while_no_node_is_reached_opens_once_any_client_is_answered_there() {
+    let (carrier, missed) = carrier_up_once_its_status_was_missed(&CARRIES);
+    let view = following(&carrier, OWN);
+    let session = RpcClient::new(carrier.node.client.endpoint());
+    handle().block_on(async {
+        missed.await.expect("the lane asks whether its node is up");
+        session.status().await.expect("the node is up");
+    });
+    assert_eq!(drained(&view, 1), [heard(methods::LaneHeard::Opened)]);
 }
 
 #[test]

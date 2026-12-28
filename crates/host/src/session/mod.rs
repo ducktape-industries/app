@@ -573,7 +573,7 @@ pub mod tests {
         crate::backend::NodeStatus {
             network: "testkit".into(),
             time: 0,
-            block_time_ms: 0,
+            block_time_ms: 1000,
             epoch_length: 0,
             height,
             tip: [0; 32],

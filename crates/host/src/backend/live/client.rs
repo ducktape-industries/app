@@ -201,7 +201,7 @@ impl Client {
             if let Some(process) = leaving {
                 process.gone().await;
                 let the_last_stream_opened = true;
-                rpc.answering(rpc.block_time(), the_last_stream_opened)
+                rpc.answering(the_last_stream_opened)
                     .await
                     .map_err(unasked)?;
                 *lock(&self.0.leaving) = None;

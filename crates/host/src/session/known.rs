@@ -146,6 +146,10 @@ impl KnownState {
         (self.networks.iter()).find(|record| record.nodes.iter().any(|node| node.url == url))
     }
 
+    pub(super) fn block_time_at(&self, url: &str) -> Option<u64> {
+        self.record_at(url)?.block_time_ms
+    }
+
     pub fn door(&self, url: &str) -> Option<&backend::HeardDoor> {
         let nodes = &self.record_at(url)?.nodes;
         nodes.iter().find(|node| node.url == url)?.door.as_ref()
@@ -304,6 +308,15 @@ impl Known {
         backend::note_endpoint(entry, verify);
         self.reread(cx);
         verify.is_none_or(|on| self.state.verifies(&url) == on)
+    }
+
+    pub(super) fn note_block_time(&mut self, genesis: &[u8; 32], ms: u64, cx: &mut Context<Self>) {
+        let is_news =
+            (self.state.of_genesis(genesis)).is_some_and(|record| record.block_time_ms != Some(ms));
+        if is_news {
+            backend::note_block_time(genesis, ms);
+            self.reread(cx);
+        }
     }
 
     pub fn note_account(

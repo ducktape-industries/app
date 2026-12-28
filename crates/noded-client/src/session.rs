@@ -12,6 +12,7 @@ use ducktape_locale::{Both, Phrase, Tongue};
 use futures::channel::oneshot;
 use futures::future::{Either, FutureExt as _, Shared, WeakShared, select};
 use futures::{Stream, StreamExt as _};
+use tokio::sync::watch;
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
 use crate::net::{self, Duplex, Lost, Net};
@@ -23,6 +24,7 @@ use crate::{Client, Error, READ_CONNECT, READ_IDLE, Result, refusal, ws};
 pub(crate) struct Session {
     stands: Mutex<Stands>,
     lost: Arc<Lost>,
+    pub(crate) block_time_ms: watch::Sender<Option<u64>>,
     pub(crate) http: Net,
     pub(crate) reads: Net,
 }
@@ -78,6 +80,7 @@ impl Session {
         let lost = Arc::<Lost>::default();
         Arc::new(Session {
             stands: Mutex::default(),
+            block_time_ms: watch::Sender::new(None),
             http: net(None).told_by(&lost),
             reads: net(Some((READ_CONNECT, READ_IDLE))).told_by(&lost),
             lost,

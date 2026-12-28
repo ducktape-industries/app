@@ -1698,6 +1698,48 @@ fn a_network_whose_node_is_away_stands_on_the_account_last_named_there(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_node_away_as_the_app_opens_is_asked_at_the_block_time_its_network_last_said(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:46";
+    const LAST_SAID_MS: u64 = 400;
+    saved(SAVED, true, [0; 32]);
+    let opened = |answers: bool, cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(move |_| match answers {
+            true => Ok(NodeStatus {
+                block_time_ms: LAST_SAID_MS,
+                ..status(7)
+            }),
+            false => Err(noded_client::Error::Unreachable(own("the node is away"))),
+        });
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        cx.run_until_parked();
+        session
+    };
+    let _answered = opened(true, cx);
+    let away = opened(false, cx);
+    let (_, account, _) = away.read_with(cx, |session, _| session.parts());
+    let client = account.read_with(cx, |account, _| account.client());
+    assert_eq!(client.block_time(), Some(LAST_SAID_MS));
+}
+
+#[tokio::test]
+async fn a_session_goes_on_reaching_for_a_node_never_heard_whose_block_time_is_known() {
+    use futures::StreamExt as _;
+    const NOBODY: &str = "http://127.0.0.1:9/never-heard";
+    let client = crate::backend::rpc_client(NOBODY);
+    client.presume_block_time(1);
+    let mut heard = (Reach::nodes().heads)(NOBODY)();
+    for _ in 0..4 {
+        assert!(matches!(heard.next().await, Some(Err(_))));
+    }
+}
+
+#[gpui_kit::test]
 fn the_account_held_on_a_network_is_known_after_a_restart_until_it_is_deleted(
     cx: &mut TestAppContext,
 ) {

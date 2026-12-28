@@ -215,7 +215,6 @@ impl Landing {
 
 pub async fn land(client: &Client, signer: &dyn Signer, mut landing: Landing) -> Result<Landed> {
     use futures::StreamExt as _;
-    let mut block_time = client.block_time();
     loop {
         let opened = match client.heads_kept().await {
             Ok(mut heads) => {
@@ -233,10 +232,9 @@ pub async fn land(client: &Client, signer: &dyn Signer, mut landing: Landing) ->
             Err(error) if error.refused_by_the_node() => return landing.let_go(error),
             Err(_) => false,
         };
-        block_time = match client.answering(block_time, opened).await {
-            Ok(answered) => Some(answered),
-            Err(error) => return landing.let_go(error),
-        };
+        if let Err(error) = client.answering(opened).await {
+            return landing.let_go(error);
+        }
     }
 }
 

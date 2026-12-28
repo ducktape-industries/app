@@ -131,7 +131,6 @@ async fn followed(node: &Node, ask: methods::LaneFollow, items: &mut Items) -> O
         Ok(call) => call,
         Err(refused) => return Some(Err(refused)),
     };
-    let mut block_time_ms = node.client.block_time();
     loop {
         let said = match node.client.lane_said(&call).await {
             Ok(Some(said)) => Some(said),
@@ -147,10 +146,8 @@ async fn followed(node: &Node, ask: methods::LaneFollow, items: &mut Items) -> O
                 Told::LetGo => return None,
             }
         }
-        match node.client.answering(block_time_ms, opened).await {
-            Ok(answered) => block_time_ms = Some(answered),
-            Err(error) => return Some(Err(refused(error))),
-        }
+        let misses = node.client.misses_until_answered(opened);
+        misses.for_each(|_| std::future::ready(())).await;
     }
 }
 

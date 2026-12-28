@@ -233,6 +233,7 @@ fn counted_changes_node(
                 if line.contains(noded::route::CAPABILITIES) {
                     return answer(&mut stream, "404 Not Found", b"").await;
                 }
+                let heads = line.contains(noded::route::HEADS);
                 // anything but the socket (a `chain.heads` status read) is dropped
                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
                     return;
@@ -250,8 +251,11 @@ fn counted_changes_node(
                         writes: vec![(format!("row/{height}").into_bytes(), None)],
                         answers: Vec::new(),
                     };
-                    let sent =
-                        tokio_tungstenite::tungstenite::Message::Binary(abi::encode(&change));
+                    let news = match heads {
+                        true => abi::encode(&head_at(height)),
+                        false => abi::encode(&change),
+                    };
+                    let sent = tokio_tungstenite::tungstenite::Message::Binary(news);
                     socket.send(sent).await.unwrap();
                 }
                 while let Some(Ok(_)) = socket.next().await {}
@@ -355,6 +359,7 @@ fn flaky_changes_node() -> Flaky {
             tokio::spawn(async move {
                 let line = request_line(&stream).await;
                 let status = line.contains(noded::route::STATUS);
+                let heads = line.contains(noded::route::HEADS);
                 if !is_up.load(SeqCst) {
                     if status {
                         let _ = read_away.send(());
@@ -368,8 +373,8 @@ fn flaky_changes_node() -> Flaky {
                     };
                     return answer(&mut stream, "200 OK", &abi::encode(&status)).await;
                 }
-                let unserved = line.contains(noded::route::WATCH)
-                    || line.contains(noded::route::CAPABILITIES);
+                let unserved =
+                    line.contains(noded::route::WATCH) || line.contains(noded::route::CAPABILITIES);
                 if unserved {
                     return answer(&mut stream, "404 Not Found", b"").await;
                 }
@@ -392,7 +397,11 @@ fn flaky_changes_node() -> Flaky {
                                 root: abi::Root([0; 32]),
                                 writes: vec![(format!("row/{height}").into_bytes(), None)],
                             };
-                            let sent = tokio_tungstenite::tungstenite::Message::Binary(abi::encode(&change));
+                            let news = match heads {
+                                true => abi::encode(&head_at(height)),
+                                false => abi::encode(&change),
+                            };
+                            let sent = tokio_tungstenite::tungstenite::Message::Binary(news);
                             socket.send(sent).await.unwrap();
                         }
                         // the node goes away: its socket drops, unclosed
@@ -501,6 +510,58 @@ fn a_feed_whose_node_goes_away_opens_again_once_it_answers() {
     assert_eq!(flaky.opened.load(SeqCst), 2);
 }
 
+#[test]
+fn a_feed_first_asked_for_while_its_node_is_away_opens_once_any_client_is_answered_there() {
+    use std::sync::atomic::Ordering::SeqCst;
+    type Follows = fn(&mut View, Node);
+    let changes: Follows = |view, node| follow_changes(view, 1, node, "chat".into());
+    let heads: Follows = |view, node| follow_heads(view, 1, node);
+    let feeds = [
+        (changes, 1, None, change_item(None)),
+        (heads, 2, Some(7), head_item(7)),
+    ];
+    for (follows, asks_before_it_waits, block, told) in feeds {
+        let mut flaky = flaky_changes_node();
+        flaky.up.store(false, SeqCst);
+        let mut view = view();
+        follows(&mut view, flaky.node.clone());
+        let session = RpcClient::new(flaky.node.client.endpoint());
+        handle().block_on(async {
+            for _ in 0..asks_before_it_waits {
+                let asked = flaky.away_reads.recv().await;
+                asked.expect("the fake node is alive");
+            }
+            flaky.up.store(true, SeqCst);
+            session.status().await.expect("the node is up");
+        });
+        if let Some(height) = block {
+            flaky.blocks.send(height).unwrap();
+        }
+        assert_eq!(drained(&view, 1), [told]);
+    }
+}
+
+#[test]
+fn a_feed_whose_networks_block_time_was_kept_opens_by_itself_once_its_node_is_up() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut flaky = flaky_changes_node();
+    flaky.up.store(false, SeqCst);
+    flaky.node.client.presume_block_time(20);
+    let mut view = view();
+    follow_changes(&mut view, 1, flaky.node.clone(), "chat".into());
+    handle().block_on(async {
+        for _ in 0..2 {
+            let asked = flaky.away_reads.recv().await;
+            asked.expect("the fake node is alive");
+        }
+    });
+    let mut meanwhile = Vec::new();
+    view.replies.drain_into(&mut meanwhile);
+    assert_eq!(meanwhile, [], "nothing while the node is away");
+    flaky.up.store(true, SeqCst);
+    assert_eq!(drained(&view, 1), [change_item(None)]);
+}
+
 fn refused_as_a_node_does() -> Page {
     let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "this key reads nothing here");
     ("400 Bad Request", abi::encode(&refusal))
@@ -599,10 +660,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
         [item(None), item(Some(block))],
         "the follower is told to re-read, then hears the new node's block with the keys it wrote"
     );
-    assert!(
-        matches!(&heads[..], [wire::Event::Response { id: 3, result: Err(error), done: true }] if error.code == refusal::NODE_FAILED),
-        "{heads:?}"
-    );
+    assert_eq!(heads, [head_item_of(3, 7)], "heard from the new node");
     assert!(
         view.tasks.iter().any(|(id, _)| *id == 1),
         "the follower goes on under the new node"
@@ -637,10 +695,10 @@ pub(super) fn connection_to(view: &View, node: Node) -> crate::runtime::Connecti
     }
 }
 
-/// A request is ended once. A `chain.heads` the old node ended (it answers
-/// no status) and a reply already given, each still listed when the
+/// A request is ended once. A `chain.heads` the old node ended (it refuses
+/// its reader) and a reply already given, each still listed when the
 /// connect comes, stay ended: the heads is not opened again on the new
-/// node (which would end it a second time) and the reply is not refused
+/// node and the reply is not refused
 /// `stale_connection` after its answer. Before, a reconnect under load
 /// reopened a heads the old node had just ended, and the view heard two
 /// ends for one id. One request per view: a later spawn prunes a finished
@@ -665,11 +723,9 @@ fn a_reconnect_leaves_an_ended_request_ended() {
         assert_eq!(after, [], "and nothing came after");
     };
     ended_then_reconnected(&|view| {
-        let closing = fake_node(vec![
-            (noded::route::HEADS, Mode::Close),
-            (noded::route::STATUS, Mode::Close),
-        ]);
-        follow_heads(view, 3, closing.node)
+        let refusing = flaky_changes_node();
+        *refusing.instead.lock().unwrap() = Some(refused_as_a_node_does());
+        follow_heads(view, 3, refusing.node)
     });
     ended_then_reconnected(&|view| spawn_reply(view, 2, std::future::ready(Ok(vec![1]))));
 }
@@ -1321,7 +1377,9 @@ async fn an_upload_cut_with_nothing_held_answers_the_cut() {
         .await
         .unwrap_err();
     assert!(
-        refusal.message.starts_with("no answer came back"),
+        refusal
+            .message
+            .starts_with("The node's answer did not come back"),
         "{}",
         refusal.message
     );
@@ -1764,6 +1822,10 @@ fn head_at(height: u64) -> noded::Head {
 }
 
 fn head_item(height: u64) -> wire::Event {
+    head_item_of(1, height)
+}
+
+fn head_item_of(id: u64, height: u64) -> wire::Event {
     let head = head_at(height);
     let head = methods::Head {
         height: head.height,
@@ -1771,7 +1833,7 @@ fn head_item(height: u64) -> wire::Event {
         id: head.id,
     };
     wire::Event::Response {
-        id: 1,
+        id,
         result: Ok(wire::encode(&head)),
         done: false,
     }
@@ -2098,13 +2160,36 @@ fn at_ask(body: &[u8], id: u32) -> noded::Outcome {
 }
 
 fn watch_node(routed: bool) -> WatchNode {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let listens = async move { tokio::net::TcpListener::from_std(listener).unwrap() };
+    watch_node_at(address, routed, listens)
+}
+
+fn watch_node_not_up_yet() -> (WatchNode, tokio::sync::oneshot::Sender<()>) {
+    let refuses_until_it_listens = tokio::net::TcpSocket::new_v4().unwrap();
+    let any_port = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+    refuses_until_it_listens.bind(any_port).unwrap();
+    let address = refuses_until_it_listens.local_addr().unwrap();
+    let (comes_up, up) = tokio::sync::oneshot::channel();
+    let listens = async move {
+        up.await.unwrap();
+        refuses_until_it_listens.listen(64).unwrap()
+    };
+    (watch_node_at(address, true, listens), comes_up)
+}
+
+fn watch_node_at(
+    address: std::net::SocketAddr,
+    routed: bool,
+    listens: impl Future<Output = tokio::net::TcpListener> + Send + 'static,
+) -> WatchNode {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let network = super::super::super::roster::Network::new();
     let node = Node {
-        client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
+        client: RpcClient::new(format!("http://{address}")),
         network: "watch-network".into(),
         seat: Some(crate::backend::test_seat("watch-network")),
         on: super::super::super::roster::On::of(&network),
@@ -2116,7 +2201,7 @@ fn watch_node(routed: bool) -> WatchNode {
     let asked = Arc::new(AtomicUsize::new(0));
     let (cutting, counted) = (cut.clone(), asked.clone());
     handle().spawn(async move {
-        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let listener = listens.await;
         while let Ok((mut stream, _)) = listener.accept().await {
             let (saw, pushes, cutting, counted) = (
                 saw.clone(),
@@ -2535,6 +2620,33 @@ fn a_moved_answer_is_none_and_a_refused_rerun_leaves_the_watch_standing() {
         .send(pushed_block(9, &[], vec![(id, back)]))
         .unwrap();
     assert_eq!(one_drain(&view), [watch_item(1, Some(b"back"))]);
+}
+
+#[test]
+fn a_question_asked_while_no_node_is_reached_hears_so_and_its_answer_once_one_is() {
+    let (fake, comes_up) = watch_node_not_up_yet();
+    fake.node.client.presume_block_time(20);
+    let mut view = view();
+    on(&mut view, &fake);
+    let unreached = |id| {
+        let code = methods::refusal::RPC_CLIENT;
+        refusal_item(id, code, "The node could not be reached.", false)
+    };
+    watched(&mut view, 1, b"x");
+    assert_eq!(one_drain(&view), [unreached(1)]);
+    watched(&mut view, 2, b"y");
+    assert_eq!(
+        one_drain(&view),
+        [unreached(2)],
+        "asked while the feed waits already"
+    );
+    comes_up.send(()).unwrap();
+    assert_eq!(seen(&fake), Seen::Opened);
+    let answers = [1, 2].map(|id| {
+        let (standing, frame) = asked_of(&fake);
+        watch_item(id, Some(first(&frame.body.payload, standing)))
+    });
+    assert_eq!(drained(&view, 2), answers);
 }
 
 #[test]

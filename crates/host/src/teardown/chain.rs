@@ -34,9 +34,7 @@ impl Blocks for noded_client::Client {
             match heads.next().await {
                 Some(Ok(_)) => Ok(Some(((), Some(heads)))),
                 Some(Err(_)) | None => {
-                    self.answering(self.block_time(), true)
-                        .await
-                        .map_err(failed)?;
+                    self.answering(true).await.map_err(failed)?;
                     Ok(Some(((), None)))
                 }
             }

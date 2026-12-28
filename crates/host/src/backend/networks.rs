@@ -46,6 +46,7 @@ pub struct NetworkRecord {
     /// Its genesis block; none while no node of it answered, and then the record holds one node.
     #[serde(with = "digest")]
     pub genesis: Option<[u8; 32]>,
+    pub block_time_ms: Option<u64>,
     #[serde(with = "digest")]
     pub picture: Option<[u8; 32]>,
     /// This device's key holds an account there.
@@ -397,6 +398,16 @@ pub fn note_without_account(url: &str) {
     edit_networks(move |records| {
         for record in records.iter_mut().filter(|record| record.holds(&url)) {
             record.without_account = record.account.is_none();
+        }
+    });
+}
+
+pub(crate) fn note_block_time(genesis: &[u8; 32], ms: u64) {
+    let genesis = *genesis;
+    edit_networks(move |records| {
+        let known = (records.iter_mut()).find(|record| record.genesis == Some(genesis));
+        if let Some(record) = known {
+            record.block_time_ms = Some(ms);
         }
     });
 }

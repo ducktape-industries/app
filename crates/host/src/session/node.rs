@@ -777,26 +777,12 @@ impl Session {
             let (mut tell, heard) = futures::channel::mpsc::channel(0);
             let pump = async move {
                 use futures::SinkExt as _;
-                let mut block_time_ms = None;
                 loop {
-                    if block_time_ms.is_none() {
-                        block_time_ms = client
-                            .status()
-                            .await
-                            .ok()
-                            .map(|status| status.block_time_ms);
-                    }
+                    client.learn_block_time().await;
                     let mut opened = false;
                     let lost = match client.heads_kept().await {
                         Ok(mut heads) => {
                             opened = true;
-                            if block_time_ms.is_none() {
-                                block_time_ms = client
-                                    .status()
-                                    .await
-                                    .ok()
-                                    .map(|status| status.block_time_ms);
-                            }
                             while let Some(Ok(head)) = heads.next().await {
                                 if tell.send(Ok(head)).await.is_err() {
                                     return;
@@ -815,14 +801,10 @@ impl Session {
                     if ends {
                         return;
                     }
-                    let mut tries =
-                        std::pin::pin!(client.tries_until_answered(block_time_ms, opened));
+                    let mut tries = std::pin::pin!(client.tries_until_answered(opened));
                     loop {
                         match tries.next().await {
-                            Some(Ok(answered)) => {
-                                block_time_ms = Some(answered);
-                                break;
-                            }
+                            Some(Ok(())) => break,
                             Some(Err(missed)) => {
                                 let refused = missed.refused_by_the_node();
                                 let unheard = tell.send(Err(missed)).await.is_err();
@@ -1241,6 +1223,9 @@ impl Session {
         let network = saved.network.clone();
         let seat = self.keys.of(&chain, &network);
         let client = (self.reach.client)(&seat, origin);
+        if let Some(kept_ms) = self.known.read(cx).get().block_time_at(origin) {
+            client.presume_block_time(kept_ms);
+        }
         let kept = self.attempt_choice.is_none_or(|verified| {
             (self.known.clone()).update(cx, |known, cx| known.verify(&chain, origin, verified, cx))
         });
@@ -1643,6 +1628,9 @@ impl Session {
     fn apply_status(&mut self, status: &backend::NodeStatus, cx: &mut Context<Self>) {
         let height = i64::try_from(status.height).unwrap_or(-1);
         let now = notify::wall();
+        self.known.update(cx, |known, cx| {
+            known.note_block_time(&status.genesis, status.block_time_ms, cx)
+        });
         let status = status.clone();
         self.chain.update(cx, |chain, cx| {
             let block_seen = match height != chain.height {

@@ -923,27 +923,13 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
     let _dying = Dying::new(&followers, |refusal: wire::Error| {
         end(&followers, Err(refusal))
     });
-    let mut block_time_ms = client.block_time();
     let mut away = false;
     loop {
-        if block_time_ms.is_none() {
-            block_time_ms = client
-                .status()
-                .await
-                .ok()
-                .map(|status| status.block_time_ms);
-        }
+        client.learn_block_time().await;
         let mut opened = false;
         let lost = match client.heads_kept().await {
             Ok(mut heads) => {
                 (away, opened) = (false, true);
-                if block_time_ms.is_none() {
-                    block_time_ms = client
-                        .status()
-                        .await
-                        .ok()
-                        .map(|status| status.block_time_ms);
-                }
                 while let Some(Ok(head)) = heads.next().await {
                     tell_newest(&followers, head);
                 }
@@ -960,13 +946,8 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
             tracing::warn!(target: "ducktape::app", reason = lost,
                 "heads stream lost: it opens again once the node answers");
         }
-        match client.answering(block_time_ms, opened).await {
-            Ok(answered) => block_time_ms = Some(answered),
-            Err(error) => {
-                end(&followers, Err(refused(error)));
-                return;
-            }
-        }
+        let misses = client.misses_until_answered(opened);
+        misses.for_each(|_| std::future::ready(())).await;
     }
 }
 
@@ -2093,9 +2074,7 @@ fn held_or_refused<T>(read: Result<T, Fetch>) -> Result<Option<T>, wire::Error> 
     match read {
         Ok(read) => Ok(Some(read)),
         Err(Fetch::NotHeld) => Ok(None),
-        Err(unreached @ Fetch::Unreachable(_)) => {
-            Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()))
-        }
+        Err(Fetch::Unreachable(why)) => Err(backend::unreached(&why)),
         Err(error) => Err(host_fault(error)),
     }
 }
