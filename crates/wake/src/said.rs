@@ -1,6 +1,6 @@
 //! What a push says on this device, spelled for its shell: the notice, the ring or the end of either,
-//! its name in the OS's list, and its words. Where neither its letter nor its network gives the words, these
-//! are the app's.
+//! its name in the OS's list, and its words, which are its network's. The app's own say only what this device
+//! could not open or read, and that a notice was taken back.
 use ducktape_locale::{Tongue, Words};
 use notifications_contract::{Object, Said, Sealed, Source};
 use push_contract::Says;
@@ -103,15 +103,24 @@ impl Woken {
         }
     }
 
-    pub(crate) fn ring(network: &Network, change: u64, by: Option<&str>, voice: &Voice) -> Self {
-        let title = match by {
-            Some(by) => Words::as_is(by.to_owned()),
-            None => voice.tongue.says("Incoming call", "전화가 왔습니다"),
-        };
-        Woken {
-            title,
-            network: voice.called.clone().unwrap_or_default(),
-            ..Self::at(network, change, Kind::Ring, voice)
+    /// Who rings, else what the program that rings says of it, else the network it rings on.
+    pub(crate) fn ring(
+        network: &Network,
+        change: u64,
+        by: Option<&str>,
+        says: Option<&Says>,
+        voice: &Voice,
+    ) -> Self {
+        let ring = Self::at(network, change, Kind::Ring, voice);
+        let words = says.and_then(|says| says.words.read());
+        let title = by.map(str::to_owned).or(words.map(|words| words.title));
+        match title {
+            Some(title) => Woken {
+                title: Words::as_is(title),
+                network: voice.called.clone().unwrap_or_default(),
+                ..ring
+            },
+            None => ring,
         }
     }
 

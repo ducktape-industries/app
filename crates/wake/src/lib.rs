@@ -95,7 +95,10 @@ async fn said_alone(items: &dyn Items, heard: &Heard) -> Woken {
                 Some(says) => worded(items, network, *change, Some(says), voice).await,
                 None => Woken::unread(network, Some(*change), voice),
             },
-            What::Ring { by } => Woken::ring(network, *change, by.as_deref(), voice),
+            What::Ring { by } => {
+                let says = heard.says();
+                Woken::ring(network, *change, by.as_deref(), says.as_ref(), voice)
+            }
             What::Over { added } => Woken::over(network, *added, voice),
         },
         Opened::Unread => Woken::unread(network, None, voice),

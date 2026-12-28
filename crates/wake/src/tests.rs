@@ -382,8 +382,12 @@ fn carried(change: u64, what: What) -> String {
 
 /// Change 43's letter, that says what the notifications role answers of it and who said it.
 fn saying(told: &Open<Answered>, by: Option<SaidBy>) -> String {
+    saying_as(What::Notice, told, by)
+}
+
+fn saying_as(what: What, told: &Open<Answered>, by: Option<SaidBy>) -> String {
     let says = Says::of(told.read().unwrap()).unwrap();
-    let letter = letter(43, What::Notice).saying(Says { by, ..says });
+    let letter = letter(43, what).saying(Says { by, ..says });
     carried_to([19; 32], &Letter::Told(letter).written())
 }
 
@@ -441,21 +445,28 @@ fn words() -> Words {
 #[tokio::test]
 async fn a_ring_names_its_caller_and_an_end_what_it_ends_with_no_network_asked() {
     let items = enrolled_at("http://127.0.0.1:1").await;
-    let by = async |by: Option<&str>, languages| {
-        let ring = What::Ring {
-            by: by.map(str::to_owned),
-        };
-        opened(&items, &carried(43, ring), languages).await
+    let rings = |by: Option<&str>| What::Ring {
+        by: by.map(str::to_owned),
     };
-    let ring = by(Some("ada"), "en").await;
+    let ring = opened(&items, &carried(43, rings(Some("ada"))), "en").await;
     assert_eq!((ring.kind, ring.title.as_str()), (Kind::Ring, "ada"));
     assert_eq!(ring.id, "net#00000001/43");
-    assert_eq!(by(None, "fr,ko-KR").await.title, "전화가 왔습니다");
+    let says = told(true, Some(words()));
+    let titled = async |by: Option<&str>| {
+        let ring = saying_as(rings(by), &says, None);
+        opened(&items, &ring, "en").await.title.to_string()
+    };
+    assert_eq!(titled(Some("ada")).await, "ada");
+    assert_eq!(titled(None).await, "ada in #design", "its program words it");
     let end = opened(&items, &carried(51, What::Over { added: 43 }), "en").await;
     assert_eq!((end.kind, end.id), (Kind::Over, ring.id));
     let notice = opened(&items, &carried(43, What::Notice), "en").await;
     assert_eq!((notice.kind, notice.title.as_str()), (Kind::Unread, "net"));
-    assert!(!notice.body.is_empty());
+    let notice = opened(&items, &carried(43, What::Notice), "fr,ko-KR").await;
+    assert_eq!(
+        notice.body,
+        "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
+    );
 }
 
 fn located(chain: &str) -> serde_json::Value {
@@ -709,7 +720,7 @@ async fn a_push_names_its_network_once_and_only_where_the_app_tells_it_from_anot
     let of = |title: &str, network: &str| (title.to_owned(), network.to_owned());
     let notice = carried(43, What::Notice);
     assert_eq!(named(&notice).await, of("ada in #design", ""));
-    assert_eq!(named(&ring).await, of("Incoming call", ""));
+    assert_eq!(named(&ring).await, of("net", ""));
     assert_eq!(named(&unworded).await, of("net", ""));
 
     let several = BTreeMap::from([
@@ -718,7 +729,7 @@ async fn a_push_names_its_network_once_and_only_where_the_app_tells_it_from_anot
     ]);
     calls(&items, &several).await.unwrap();
     assert_eq!(named(&notice).await, of("ada in #design", "net-00000001"));
-    assert_eq!(named(&ring).await, of("Incoming call", "net-00000001"));
+    assert_eq!(named(&ring).await, of("net-00000001", ""));
     assert_eq!(named(&unworded).await, of("net-00000001", ""));
     assert_eq!(named(&over).await, of("net-00000001", ""));
     arrived(&items, CHAIN, 43).await.unwrap();
