@@ -366,6 +366,15 @@ pub mod tests {
 
     #[cfg(test)]
     pub(crate) async fn a_query_answered(node: &tokio::net::TcpListener, reply: &identity::Reply) {
+        a_query_answered_by(node, |_| abi::encode(reply)).await
+    }
+
+    /// One query of whoever asks `node`, answered by what `says` makes of the bytes that asked it.
+    #[cfg(test)]
+    pub(crate) async fn a_query_answered_by(
+        node: &tokio::net::TcpListener,
+        says: impl Fn(&[u8]) -> Vec<u8>,
+    ) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let (mut stream, _) = node.accept().await.unwrap();
         let mut head = Vec::new();
@@ -377,7 +386,7 @@ pub mod tests {
         let length = length.split("\r\n").next().unwrap().parse().unwrap();
         let mut asked = vec![0; length];
         stream.read_exact(&mut asked).await.unwrap();
-        let reply = abi::encode(&abi::encode(reply));
+        let reply = abi::encode(&says(&asked));
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             reply.len()

@@ -8,7 +8,8 @@
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
 use super::tests::{
-    Heads, a_query_answered, heads, notifies, session, session_of, source, status, still,
+    Heads, a_query_answered, a_query_answered_by, heads, notifies, session, session_of, source,
+    status, still,
 };
 use super::{
     Account, AccountState, AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent,
@@ -2008,6 +2009,70 @@ async fn an_identity_updated_under_the_account_step_is_asked_of_codes_again(
     written("programs");
     on_runtime(a_query_answered(&node, &identity::Reply::Asking(None))).await;
     assert_eq!(takes.next().await, Some(()), "it still offers no code");
+}
+
+fn on_no_account_where_people_come_by_invite(asked: &[u8]) -> Vec<u8> {
+    use abi::carrier::{Answer, PROGRAM, valset};
+    use abi::kernel::validators::QueryPolicy;
+    let of_the_carrier = |part: &[u8]| part == PROGRAM.as_bytes();
+    match asked.windows(PROGRAM.len()).any(of_the_carrier) {
+        true => {
+            let closed = valset::Answer::QueryPolicy(QueryPolicy::Closed);
+            abi::encode(&Answer::Valset(closed))
+        }
+        false => abi::encode(&identity::Reply::Number(None)),
+    }
+}
+
+#[gpui_kit::test]
+async fn the_account_step_comes_up_saying_that_people_come_by_invite(cx: &mut TestAppContext) {
+    use super::slice::on_runtime;
+    use commonware_cryptography::{Signer as _, ed25519};
+    use futures::StreamExt as _;
+    cx.executor().allow_parking();
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let origin = format!("http://{}", node.local_addr().unwrap());
+    let session = cx.update(session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let seat = account.update(cx, |account, _| {
+        account.seed_network(&origin, "session-test", "");
+        let client = account.client();
+        client.heard_roles(&abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]));
+        client.heard(noded_client::wire::Tip {
+            height: 7,
+            id: [3; 32],
+        });
+        account.seat().clone()
+    });
+    let key = ed25519::PrivateKey::from_seed(41);
+    seat.seat_key(std::sync::Arc::new(key)).await;
+    let opened = AccountState {
+        key: seat.key_seat(),
+        ..AccountState::default()
+    };
+    account.update(cx, |account, cx| account.seed(opened, None, None, cx));
+    screen.update(cx, |screen, cx| {
+        screen.set(Screen::Unlock { awaiting: true }, cx)
+    });
+    let (came_up, mut steps) = futures::channel::mpsc::unbounded();
+    let asks = account.clone();
+    let _observing = cx.update(|cx| {
+        cx.observe(&screen, move |screen, cx| {
+            if matches!(screen.read(cx).get(), Screen::Account { .. }) {
+                let _ = came_up.unbounded_send(asks.read(cx).get().uninvited);
+            }
+        })
+    });
+    account.update(cx, |account, cx| account.resolve(cx));
+    on_runtime(async move {
+        for _ in 0..3 {
+            a_query_answered_by(&node, on_no_account_where_people_come_by_invite).await;
+        }
+    })
+    .await;
+    let knew = steps.next().await;
+    assert_eq!(knew, Some(true), "it offered a name to a new account first");
 }
 
 fn written(program: &str) {

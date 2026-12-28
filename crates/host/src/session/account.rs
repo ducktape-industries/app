@@ -894,9 +894,6 @@ impl Account {
         visit.home_seat.key_seat() == backend::KeySeat::Open(visit.signer.clone())
     }
 
-    /// Asks the node which account the seated key belongs to; the answer
-    /// lands in [`Self::resolved`]. A failed ask keeps what the window
-    /// already shows: the next block asks again.
     /// `--live`: the key the process seated, on `network` at `client`;
     /// its account is resolved as after any sign-in.
     #[cfg(debug_assertions)]
@@ -928,6 +925,10 @@ impl Account {
         }
     }
 
+    /// Asks the node which account the seated key belongs to, and for a key on none what the network
+    /// takes from one: the account step comes up knowing both. The answer lands in
+    /// [`Self::resolved`]. A failed ask keeps what the window already shows: the next block asks
+    /// again.
     pub fn resolve(&mut self, cx: &mut Context<Self>) {
         if let Some(visit) = self.guest.clone() {
             return self.resolve_guest(visit, cx);
@@ -946,7 +947,18 @@ impl Account {
         );
         let chain = network.chain().to_owned();
         let last = self.last_account(cx);
-        let work = async move { backend::identity::holds(&client, &network, key, last).await };
+        let work = async move {
+            let held = backend::identity::holds(&client, &network, key, last).await?;
+            let told = match held {
+                Holds::Nothing => {
+                    let codes = backend::join::takes_codes(&client, &network);
+                    let uninvited = backend::identity::is_uninvited(&client, &network);
+                    Some(futures::join!(codes, uninvited))
+                }
+                _ => None,
+            };
+            Ok::<_, Phrase>((held, told))
+        };
         spawn_on_runtime(cx, work, move |this, result, cx| {
             let current = this.seat.chain() == chain
                 && node == this.node()
@@ -955,7 +967,7 @@ impl Account {
                 return;
             }
             match result {
-                Ok(Holds::Account(number, name, picture)) => {
+                Ok((Holds::Account(number, name, picture), _)) => {
                     this.resolved(&node, &signer, Some((number, name)), cx);
                     // One the network did not say leaves the last where it is.
                     if let Ok(picture) = picture {
@@ -963,8 +975,14 @@ impl Account {
                         cx.emit(AccountEvent::Pictured { chain, picture })
                     }
                 }
-                Ok(Holds::Nothing) => this.resolved(&node, &signer, None, cx),
-                Ok(Holds::Deleted) => this.deleted(&node, cx),
+                Ok((Holds::Nothing, told)) => {
+                    if let Some((codes, uninvited)) = told {
+                        this.codes_taken(codes, cx);
+                        this.invite_wanted(uninvited, cx);
+                    }
+                    this.resolved(&node, &signer, None, cx)
+                }
+                Ok((Holds::Deleted, _)) => this.deleted(&node, cx),
                 Err(error) => {
                     let why = Unanswered::Failed(error);
                     if this.unanswered.as_ref() != Some(&why) {
@@ -1082,16 +1100,10 @@ impl Account {
             },
             cx,
         );
-        match reader {
-            Some(reader) => {
-                self.read_askable(reader, cx);
-                self.move_key(reader, cx);
-                self.read_recovery_words(cx);
-            }
-            None => {
-                self.ask_codes(cx);
-                self.ask_invite(cx);
-            }
+        if let Some(reader) = reader {
+            self.read_askable(reader, cx);
+            self.move_key(reader, cx);
+            self.read_recovery_words(cx);
         }
         let due = std::mem::take(&mut self.recovery_key_due);
         if due {

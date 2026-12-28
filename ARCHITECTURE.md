@@ -279,7 +279,9 @@ programs and then moves the pin here.
   adding this device to one, signing in with a passkey) asks that and nothing
   else. An account is made there by invite alone, and the step that would ask
   for its name says so in place of it (`Account::uninvited`,
-  `crates/host/src/session/account.rs`).
+  `crates/host/src/session/account.rs`). What a network takes from a key on no
+  account is asked with whether it is on one (`Account::resolve`), so that step
+  comes up knowing it.
   The app reaches a node before its key opens, and before it has an account, so
   there what it asks is refused at first. No read asks again for itself: every
   client of a network tells whose key its node refused (`NetworkSeat::client`,
