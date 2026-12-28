@@ -1,7 +1,8 @@
 # ducktape-reach — how this device reaches a node from anywhere: per node, a halo on this device's
 # own halo key linked through the node's coordinators, and the way to the node's base (noded-client
 # `ways`) the client opens in this process, each stream crossing to the node on the `ducktape/halo`
-# lane, with no socket file. Unix only. The host links it with its `reach` feature.
+# lane, with no socket file; and per network, a halo linked to the other computers something is asked
+# of. Unix only. The host links it with its `reach` feature.
 
 [package]
 name = "ducktape-reach"

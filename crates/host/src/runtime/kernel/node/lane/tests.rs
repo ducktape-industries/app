@@ -337,3 +337,44 @@ fn newer_code_that_says_the_same_ends_the_wait_for_it() {
     carrier.reads_other(CODE, Some(""));
     assert_eq!(refused_with(&view), refusal::NOT_SHARED);
 }
+
+fn following_over_a_link_that_ends_after(carrier: &Carrier, said: Vec<LaneSaid>) -> View {
+    let mut view = view();
+    let node = carrier.node.clone();
+    let ask = methods::LaneFollow {
+        lane: OWN.into(),
+        node: FAR.to_vec(),
+        ask: ASK.to_vec(),
+    };
+    let said: Said = Box::pin(futures::stream::iter(said.into_iter().map(Ok)));
+    let link = std::sync::Mutex::new(Some(said));
+    let follows = Follow::Lane(ask.clone());
+    spawn_subscription(&mut view, 1, follows, move |mut items| async move {
+        let direct = |_| std::future::ready(link.lock().unwrap().take());
+        let last = followed(&node, ask, direct, &mut items).await;
+        items.end(last.expect("the view hears it to its end"));
+    });
+    view
+}
+
+#[test]
+fn a_stream_whose_own_link_ended_opens_again_through_the_node() {
+    let carrier = carrier(&CARRIES);
+    let view =
+        following_over_a_link_that_ends_after(&carrier, vec![LaneSaid::Bytes(b"sa".to_vec())]);
+    let opened = || heard(methods::LaneHeard::Opened);
+    let first = heard(methods::LaneHeard::Bytes(b"sa".to_vec()));
+    assert_eq!(drained(&view, 3), [opened(), first, opened()]);
+    assert_eq!(carrier.asked.recv().unwrap().lane, OWN);
+    carrier.tells.send(Some(noded::Told::Ended)).unwrap();
+    assert_eq!(drained(&view, 1), [heard(methods::LaneHeard::Finished)]);
+}
+
+#[test]
+fn a_stream_finished_over_this_devices_own_link_is_over_with_its_node_never_asked() {
+    let carrier = carrier(&CARRIES);
+    let view = following_over_a_link_that_ends_after(&carrier, vec![LaneSaid::Finished]);
+    let told = [methods::LaneHeard::Opened, methods::LaneHeard::Finished];
+    assert_eq!(drained(&view, 2), told.map(heard));
+    assert!(carrier.asked.try_recv().is_err());
+}

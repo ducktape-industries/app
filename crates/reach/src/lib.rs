@@ -1,9 +1,11 @@
-//! How this device reaches a node from anywhere: per node, a halo on this device's own halo key, asking
-//! the node's coordinators to introduce it until the link holds, and a way the client opens in this
-//! process, each stream of which crosses to the node on the `ducktape/halo` lane.
+//! How this device reaches a node from anywhere: a halo on its own key, introduced by the node's
+//! coordinators, and a way the client opens in this process, each stream of it crossing on the
+//! `ducktape/halo` lane; and the network's other computers, by a halo beside that one (`computers`).
 
 #[macro_use(phrase)]
 extern crate ducktape_locale as _;
+
+mod computers;
 
 use std::collections::HashMap;
 use std::io;
@@ -20,11 +22,15 @@ use ducktape_locale::Phrase;
 pub use halo::Unmet;
 use halo::{Class, Door, Halo, Lane, Seat, UNNUMBERED, Udp};
 use node_seal::reach::{Access, Coordinator};
-use noded_client::ways;
+use noded_client::wire::LaneCall;
 use noded_client::words::{Told, own, why};
+use noded_client::{LaneSaid, ways};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
+
+pub use computers::Proving;
+use computers::{Calling, Computers};
 
 const KEY: &str = "halo.key";
 const KEY_BYTES: usize = 32;
@@ -61,6 +67,7 @@ struct Bound {
 
 enum Asked {
     Reach(Box<Bound>, watch::Sender<Reaching>),
+    Call(String, Box<Calling>),
     Learn(Box<Node>),
     Again,
     Release(String),
@@ -96,7 +103,8 @@ impl Reach {
         std::thread::Builder::new()
             .name("reach".to_owned())
             .spawn(move || {
-                runtime::Runner::default().start(|context| reaching(context, identity, heard))
+                runtime::Runner::default()
+                    .start(|context| reaching(context, identity, heard, sockets))
             })?;
         Ok(Reach {
             key,
@@ -123,6 +131,7 @@ impl Reach {
             learned,
             again: Arc::default(),
             task: None,
+            computers: None,
         };
         let bound = Bound {
             known,
@@ -136,6 +145,23 @@ impl Reach {
             report.send_replace(Reaching::Unstarted(stopped()));
         }
         reported
+    }
+
+    pub async fn lane_said_over_its_own_link(
+        &self,
+        base: &str,
+        call: LaneCall,
+        proving: Proving,
+    ) -> Option<mpsc::Receiver<LaneSaid>> {
+        let (tells_if_linked, answered) = oneshot::channel();
+        let calling = Calling {
+            call,
+            proving,
+            tells_if_linked,
+        };
+        let asked = Asked::Call(base.to_owned(), Box::new(calling));
+        self.asked.send(asked).ok()?;
+        answered.await.ok()
     }
 
     /// What is new of a node reached now, its coordinators and this device's proofs: the link it is
@@ -190,6 +216,7 @@ struct Held {
     learned: watch::Sender<Node>,
     again: Arc<Notify>,
     task: Option<tokio::task::JoinHandle<()>>,
+    computers: Option<Computers>,
 }
 
 impl Drop for Held {
@@ -205,8 +232,10 @@ async fn reaching(
     context: runtime::Context,
     identity: PrivateKey,
     mut heard: mpsc::UnboundedReceiver<Asked>,
+    sockets: impl Fn() -> io::Result<Sockets> + Clone + Send + 'static,
 ) {
     let mut held: HashMap<String, Held> = HashMap::new();
+    let mut turn = 0_u64;
     while let Some(asked) = heard.recv().await {
         match asked {
             Asked::Reach(bound, report) => {
@@ -216,20 +245,54 @@ async fn reaching(
                     opened,
                     held: mut reached,
                 } = *bound;
-                held.remove(&reached.base);
+                let before = held.remove(&reached.base);
+                let computers = before.and_then(|mut before| before.computers.take());
+                reached.computers = computers.filter(|computers| computers.are_of(&known.borrow()));
                 let context = context.child("reach").with_attribute("node", named);
                 let (identity, again) = (identity.clone(), reached.again.clone());
-                let kept = kept(context, identity, known, opened, again, sockets, report);
+                let on = sockets.clone();
+                let kept = kept(context, identity, known, opened, again, on, report);
                 reached.task = Some(tokio::spawn(kept));
                 held.insert(reached.base.clone(), reached);
             }
+            Asked::Call(base, calling) => {
+                let Some(held) = held.get_mut(&base) else {
+                    continue;
+                };
+                let node = held.learned.borrow();
+                let is_the_node_itself = calling.call.node == node.access.node;
+                if is_the_node_itself {
+                    continue;
+                }
+                let have_a_socket = held
+                    .computers
+                    .as_ref()
+                    .is_some_and(Computers::have_a_socket);
+                if !have_a_socket {
+                    turn += 1;
+                    let context = context.child("computers").with_attribute("turn", turn);
+                    let halo = sockets().and_then(|on| halo_on(&context, &identity, on, None));
+                    held.computers = match halo {
+                        Ok(halo) => Some(Computers::over(halo, &node)),
+                        Err(error) => {
+                            tracing::warn!(%error, "this device links to no computer but its node");
+                            None
+                        }
+                    };
+                }
+                if let Some(computers) = &held.computers {
+                    computers.call(*calling, &node);
+                }
+            }
             Asked::Learn(node) => {
-                if let Some(held) = held.get(&node.base) {
+                if let Some(held) = held.get_mut(&node.base) {
+                    held.computers.take_if(|computers| !computers.are_of(&node));
                     held.learned.send_replace(*node);
                 }
             }
             Asked::Again => {
-                for held in held.values() {
+                for held in held.values_mut() {
+                    held.computers = None;
                     held.again.notify_one();
                 }
             }
@@ -255,11 +318,9 @@ fn sockets() -> io::Result<Sockets> {
     })
 }
 
-/// The one lane this device opens, by its name: a node tells the number it goes by there. A halo
-/// opens no lane its own table does not list.
-fn lane() -> Lane {
+fn lane_numbered_by_its_far_end(name: &str) -> Lane {
     Lane {
-        name: halo_lane::LANE.to_owned(),
+        name: name.to_owned(),
         id: UNNUMBERED,
         cap: Class::Client,
         enabled: true,
@@ -369,6 +430,18 @@ fn started(
         let said = phrase!(access_info_names_no_node);
         io::Error::new(io::ErrorKind::InvalidData, Told(said))
     })?;
+    let lanes = vec![lane_numbered_by_its_far_end(halo_lane::LANE)];
+    let halo = halo_on(context, identity, on, Some(lanes))?;
+    halo.peer([reached_where_coordinators_say(key.clone())]);
+    Ok((Arc::new(halo), key))
+}
+
+fn halo_on(
+    context: &runtime::Context,
+    identity: &PrivateKey,
+    on: Sockets,
+    lanes: Option<Vec<Lane>>,
+) -> io::Result<Halo> {
     let config = halo::Config {
         egress_bytes_per_sec: None,
         udp: on.udp,
@@ -377,16 +450,18 @@ fn started(
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
         admission: None,
-        lanes: Some(vec![lane()]),
+        lanes,
     };
-    let halo = Halo::start(context, identity.clone(), config).map_err(io::Error::other)?;
-    halo.peer([Seat {
-        key: key.clone(),
+    Halo::start(context, identity.clone(), config).map_err(io::Error::other)
+}
+
+fn reached_where_coordinators_say(key: PublicKey) -> Seat {
+    Seat {
+        key,
         halo: None,
         https: None,
         validator: false,
-    }]);
-    Ok((Arc::new(halo), key))
+    }
 }
 
 fn seats(coordinators: &[Coordinator]) -> Vec<Seat> {

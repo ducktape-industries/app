@@ -4,6 +4,12 @@
 //! records are.
 
 use ducktape_locale::Phrase;
+use futures::StreamExt as _;
+use noded_client::LaneSaid;
+use noded_client::hex::hex_encode;
+use noded_client::programs::{Host as _, Unanswered};
+use noded_client::wire::LaneCall;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -12,7 +18,8 @@ use ducktape_reach::{Node, Reach, Unmet};
 use node_seal::reach::{Pass, Proof, VOUCHED};
 use tokio::sync::watch;
 
-use super::HeldAccess;
+use super::programs::Seat;
+use super::{HeldAccess, NetworkSeat, RpcClient};
 use crate::contract::LOCAL_NETWORK_ON_A_MAC;
 
 struct Tended {
@@ -154,6 +161,35 @@ pub fn links_may_have_ended() {
 /// How far this device has come reaching the node at `url`; none while it holds no access info.
 pub fn reaching(url: &str) -> Option<watch::Receiver<Reaching>> {
     tended().get(url).map(|tended| tended.reaching.clone())
+}
+
+pub async fn lane_said_over_a_link_of_this_device(
+    client: &RpcClient,
+    seat: NetworkSeat,
+    call: LaneCall,
+) -> Option<rt::BoxStream<'static, noded_client::Result<LaneSaid>>> {
+    let url = client.endpoint();
+    let is_tended = tended().contains_key(url);
+    let reach = is_tended.then(reach).flatten()?;
+    let computer = <[u8; 32]>::try_from(call.node.as_slice()).ok()?;
+    let network = Seat::new(client.clone(), &seat);
+    let proving = async move {
+        let is_listed = lists_the_computer(&network.ok()?, &computer).await.ok()?;
+        let signer = seat.seated_signer().ok().filter(|_| is_listed)?;
+        vouched(&signer, &computer).await
+    };
+    let mut said = reach
+        .lane_said_over_its_own_link(url, call, Box::pin(proving))
+        .await?;
+    let said = futures::stream::poll_fn(move |cx| said.poll_recv(cx));
+    Some(Box::pin(said.map(Ok)))
+}
+
+async fn lists_the_computer(network: &Seat, computer: &[u8; 32]) -> Result<bool, Unanswered> {
+    const HALO: &str = "halo";
+    let query = json!({"node": {"key": hex_encode(computer)}});
+    let listed = network.ask(HALO, query).await?;
+    Ok(!listed["node"].is_null())
 }
 
 /// This device's proof for `node`'s halo: `signer`, the account key seated on its network, vouching

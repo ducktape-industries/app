@@ -45,6 +45,7 @@ identity crates/host/src/teardown/chain.rs The same: whether this key is its acc
 validators crates/host/src/teardown/chain.rs The same: whether the network ends with this computer.
 sessions crates/host/src/runtime/kernel/session.rs A live room is joined at the node that leads it, over a stream no op carries.
 halo crates/host/src/session/halo.rs A halo asks its owner on chain, and only the app knows that this one is the halo it started for them.
+halo crates/host/src/backend/reach.rs A link shows both ends' addresses, so the app opens one to a computer the network lists and to no other, whatever a view asks.
 validators crates/host/src/runtime/consent/words.rs A vote is asked with a card of its own.
 
 # Places a network fills with a program of its own choice.

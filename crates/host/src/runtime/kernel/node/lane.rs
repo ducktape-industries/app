@@ -1,11 +1,6 @@
-//! `lane.call`: one stream to a node on a lane under the asking view's own program, carried by the
-//! connected node (`/v1/lane/call`), and the bytes the far node wrote back.
-//!
-//! `lane.follow`: a stream that stays open on such a lane, or on one its program shares with other
-//! programs' views (`Faces::shares_lane`), heard on the node's session as its far end writes it. The ask
-//! goes signed for this lane and node alone (`program::lane_follow`), so the far end's program can judge who
-//! hears. Its way is the node's session, so it opens again as every subscription does: on the same node once
-//! that answers, on another at a reconnect ([`reconnected`]). One that breaks beyond the node is over.
+//! `lane.call`: one question to another node on a lane of the asking view's program, by the connected node alone.
+//! `lane.follow`: what a node goes on saying, the ask signed for its lane's program to judge, over this device's own
+//! link to it or on the connected node's session (ARCHITECTURE.md, What a computer says beside the chain).
 use ::program::lane_follow::{Followed, LANE_FOLLOW, statement};
 use futures::StreamExt as _;
 use noded_client::LaneSaid;
@@ -67,8 +62,17 @@ pub(super) fn open(view: &mut View, id: u64, node: Node, ask: methods::LaneFollo
     let program = view.program;
     let follows = Follow::Lane(ask.clone());
     spawn_subscription(view, id, follows, move |mut items| async move {
-        let last = match may_follow(&node, program, &ask.lane).await {
-            Ok(()) => followed(&node, ask, &mut items).await,
+        let node = &node;
+        let last = match may_follow(node, program, &ask.lane).await {
+            Ok(()) => {
+                followed(
+                    node,
+                    ask,
+                    |call| said_over_a_link_of_this_device(node, call),
+                    &mut items,
+                )
+                .await
+            }
             Err(refused) => Some(Err(refused)),
         };
         if let Some(last) = last {
@@ -125,14 +129,39 @@ async fn signed(node: &Node, ask: methods::LaneFollow) -> Result<noded::LaneCall
     })
 }
 
+type Said = rt::BoxStream<'static, noded_client::Result<LaneSaid>>;
+
+#[cfg(feature = "reach")]
+async fn said_over_a_link_of_this_device(node: &Node, call: noded::LaneCall) -> Option<Said> {
+    let seat = node.seat.clone()?;
+    backend::reach::lane_said_over_a_link_of_this_device(&node.client, seat, call).await
+}
+
+#[cfg(not(feature = "reach"))]
+async fn said_over_a_link_of_this_device(_: &Node, _: noded::LaneCall) -> Option<Said> {
+    None
+}
+
 /// Its last item, or none where the view has let it go.
-async fn followed(node: &Node, ask: methods::LaneFollow, items: &mut Items) -> Option<Answer> {
+async fn followed<Direct>(
+    node: &Node,
+    ask: methods::LaneFollow,
+    direct: impl Fn(noded::LaneCall) -> Direct,
+    items: &mut Items,
+) -> Option<Answer>
+where
+    Direct: Future<Output = Option<Said>>,
+{
     let call = match signed(node, ask).await {
         Ok(call) => call,
         Err(refused) => return Some(Err(refused)),
     };
     loop {
-        let said = match node.client.lane_said(&call).await {
+        let said = match direct(call.clone()).await {
+            Some(said) => Ok(Some(said)),
+            None => node.client.lane_said(&call).await,
+        };
+        let said = match said {
             Ok(Some(said)) => Some(said),
             Ok(None) => return Some(Err(uncarried())),
             Err(error) if is_of_the_way(&error) => None,
@@ -152,16 +181,13 @@ async fn followed(node: &Node, ask: methods::LaneFollow, items: &mut Items) -> O
 }
 
 enum Told {
-    /// The session went, and its node may have another.
+    /// The way it was heard on ended, and it may be heard on another.
     Lost,
     Last(Answer),
     LetGo,
 }
 
-async fn told(
-    mut said: rt::BoxStream<'static, noded_client::Result<LaneSaid>>,
-    items: &mut Items,
-) -> Told {
+async fn told(mut said: Said, items: &mut Items) -> Told {
     let item = |heard| methods::FollowLane::encode_reply(&heard);
     if !items.send(Ok(item(methods::LaneHeard::Opened))).await {
         return Told::LetGo;

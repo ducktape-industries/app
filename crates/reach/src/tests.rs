@@ -78,10 +78,10 @@ async fn a_way_whose_reach_has_stopped_opens_nothing() {
     assert_eq!(stopped.to_string(), "this device's reach has stopped");
 }
 
-const HALO: u16 = 9100;
+pub(crate) const HALO: u16 = 9100;
 const MEETING: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
 const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
-const AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 9);
+pub(crate) const AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 9);
 const SILENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
 const ELSEWHERE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 11);
 
@@ -115,19 +115,21 @@ fn behind(kind: Kind, public: Ipv4Addr, internet: &Internet) -> Udp {
     router.behind(HALO).unwrap().into()
 }
 
-fn bytes(key: &PrivateKey) -> [u8; 32] {
+pub(crate) fn bytes(key: &PrivateKey) -> [u8; 32] {
     key.public_key().as_ref().try_into().unwrap()
 }
 
 /// A node behind its router, linked to its coordinator, that answers every question put to it.
-struct Home {
+pub(crate) struct Home {
     invite: String,
-    member: Halo,
+    pub(crate) member: Halo,
     _coordinator: halo::Coordinator,
 }
 
-async fn home(context: &runtime::Context, internet: &Internet) -> Home {
-    let [meeting, node] = [1, 2].map(PrivateKey::from_seed);
+const NODE: u64 = 2;
+
+pub(crate) async fn home(context: &runtime::Context, internet: &Internet) -> Home {
+    let [meeting, node] = [1, NODE].map(PrivateKey::from_seed);
     let coordinator = halo::Coordinator::start(
         &context.child("meeting"),
         meeting.clone(),
@@ -144,6 +146,27 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
         sequence: 1,
     };
     let pass = Pass::inviting(access.sign(&node));
+    Home {
+        invite: pass.write(),
+        member: member(&context.child("node"), internet, &pass).await,
+        _coordinator: coordinator,
+    }
+}
+
+impl Home {
+    pub(crate) async fn restarts_its_node(
+        &mut self,
+        context: &runtime::Context,
+        internet: &Internet,
+    ) {
+        self.member.hang_up().await;
+        let pass = Pass::read(&self.invite).unwrap();
+        self.member = member(&context.child("restarted"), internet, &pass).await;
+    }
+}
+
+async fn member(context: &runtime::Context, internet: &Internet, pass: &Pass) -> Halo {
+    let node = PrivateKey::from_seed(NODE);
     let config = halo::Config {
         egress_bytes_per_sec: None,
         udp: behind(Kind::Cone, HOME, internet),
@@ -155,9 +178,12 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
             node: node.public_key(),
             invite: pass.invite_key().unwrap(),
         })),
-        lanes: Some(vec![Lane { id: 3, ..lane() }]),
+        lanes: Some(vec![Lane {
+            id: 3,
+            ..lane_numbered_by_its_far_end(halo_lane::LANE)
+        }]),
     };
-    let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
+    let member = Halo::start(context, node, config).unwrap();
     let Ok(asked) = member.plane().streams(halo_lane::LANE, WAITING) else {
         panic!("the lane is bound once");
     };
@@ -173,26 +199,19 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
             });
         }
     });
-    member.coordinate(seats(&pass.signed.access.coordinators));
-    member.linked(&meeting.public_key()).await;
-    held(&member, &meeting.public_key()).await;
-    Home {
-        invite: pass.write(),
-        member,
-        _coordinator: coordinator,
-    }
+    let coordinators = seats(&pass.signed.access.coordinators);
+    let meeting = coordinators[0].key.clone();
+    member.coordinate(coordinators);
+    member.linked(&meeting).await;
+    held(&member, &meeting).await;
+    member
 }
 
 /// Returns once `meeting` holds its end of `member`'s link: it has answered what `member` asked over
 /// it, for a key linked to nobody. Until then it tells a device that no such node is linked.
 async fn held(member: &Halo, meeting: &PublicKey) {
     let absent = PrivateKey::from_seed(ABSENT).public_key();
-    member.peer([Seat {
-        key: absent.clone(),
-        halo: None,
-        https: None,
-        validator: false,
-    }]);
+    member.peer([reached_where_coordinators_say(absent.clone())]);
     let answered = member.sought(&absent).await;
     assert_eq!(answered, Err(vec![(meeting.clone(), Unmet::Unlinked)]));
 }
@@ -209,7 +228,7 @@ fn linked(now: &Reaching) -> bool {
     *now == Reaching::Linked
 }
 
-fn invited(home: &Home) -> Node {
+pub(crate) fn invited(home: &Home) -> Node {
     let device = &PrivateKey::from_seed(DEVICE);
     let shown = Pass::read(&home.invite).unwrap();
     Node {
@@ -219,11 +238,11 @@ fn invited(home: &Home) -> Node {
     }
 }
 
-const DEVICE: u64 = 3;
+pub(crate) const DEVICE: u64 = 3;
 const ABSENT: u64 = 4;
 
 /// How many streams a node's own halo lane keeps waiting unless its owner says otherwise.
-const WAITING: usize = 64;
+pub(crate) const WAITING: usize = 64;
 
 fn away(
     context: &runtime::Context,

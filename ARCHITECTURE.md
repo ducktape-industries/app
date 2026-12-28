@@ -349,9 +349,11 @@ programs and then moves the pin here.
   same file) lets go of those connections alone (`Client::connects_anew`) and
   hears the heads anew. What its views follow stays as it stands, since the app
   is often gone for a moment and a follow that ends has its view read again.
-  Both ask each halo link whether it still carries (`links_may_have_ended`,
-  `crates/reach/src/lib.rs`). The session whose connection fails lets go of
-  those connections too, as it does at once where the network under it is gone.
+  Both ask each halo link to a node whether it still carries, and let go of
+  those to other computers, what was heard on them going on through the node
+  (`links_may_have_ended`, `crates/reach/src/lib.rs`). The session whose
+  connection fails lets go of those connections too, as it does at once where
+  the network under it is gone.
   Its `NODE_CONTRACT` names the contract this build was made against and gates
   nothing: the messages every client reads keep their layout, and a new shape
   is a new route or a capability the node advertises. So one release serves
@@ -398,16 +400,27 @@ programs and then moves the pin here.
   on saying on a halo lane with `lane.follow`
   (`crates/host/src/runtime/kernel/node/lane.rs`): the connected node opens the
   stream there and passes the bytes on over its session, reading none of them,
-  and the app knows neither the lane nor what is said on it. A view follows the
-  lanes of its own program, and another program's only where the manifest of
-  the code the network lists for it shares them (`shared_lanes`): that is asked
-  as the stream is, which waits for that code to be read, and not again while
-  the stream stands. The app signs the ask as the seated
-  account, in words good for that network, lane, node and ask alone
+  and the app knows neither the lane nor what is said on it. The app has a link
+  of its own to that computer sought meanwhile (`crates/reach/src/computers.rs`,
+  which alone knows which links hold), and what is asked once it holds goes over
+  it, past the node. The view asks one thing and is told nothing of the way. The
+  two ends of such a link learn each other's address, so the app seeks a
+  computer the network lists, and no other, and shows it the seated account's
+  word for this device. Both are asked for one link alone: once it ended, or
+  none opened, the next thing asked of that computer has the list read and the
+  word given anew, and a key seated anew ends the links of the one before. What
+  `lane.call` asks says nothing of who asks, which the node judges, so it goes
+  by the node alone. A browser has no halo, and hears all of it through the
+  node. A view follows the lanes of its own program, and another program's only
+  where the manifest of the code the network lists for it shares them
+  (`shared_lanes`): that is asked as the stream is, which waits for that code to
+  be read, and not again while the stream stands. The app signs the ask as the
+  seated account, in words good for that network, lane, node and ask alone
   (`program::lane_follow`), so whoever is handed them reads nothing else with
   them, and the lane's program judges who hears. A stream is no record: it opens
-  again with the way to the node, from its first byte, and what became of what
-  was said is the chain's to tell.
+  again from its first byte, once the node answers where the way to it went, and
+  at once where a link of this device's own ended, and what became of what was
+  said is the chain's to tell.
 - **When a write goes.** A network's outbox (`crates/host/src/runtime/kernel/node/outbox.rs`)
   signs a write on the newest head it heard and sends it as soon as it is held:
   it waits for no next head, and for no answer about the writes sent before it,
