@@ -10,6 +10,8 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+const KEPT_ARTIFACT: &str = "ducktape:canvas";
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Arrangement {
     pub(crate) windows: Vec<KeptWindow>,
@@ -314,13 +316,13 @@ impl KeptDesk {
         }
     }
 
-    pub(crate) fn layout(&self) -> Layout {
-        self.opened().0
+    pub(crate) fn layout(&self, chain: &str) -> Layout {
+        self.opened(chain).0
     }
 
-    /// The desk as it was left, and the visits made on it.
-    pub(crate) fn opened(&self) -> (Layout, Option<Kept>) {
-        let panes: Vec<Option<Pane>> = self.panes.iter().map(KeptPane::pane).collect();
+    /// The desk of `chain` as it was left, and the visits made on it.
+    pub(crate) fn opened(&self, chain: &str) -> (Layout, Option<Kept>) {
+        let panes: Vec<Option<Pane>> = self.panes.iter().map(|pane| pane.pane(chain)).collect();
         let focused = panes.iter().take(self.focused).flatten().count();
         let instance_of = |index: u64| {
             let pane = panes.get(usize::try_from(index).ok()?)?;
@@ -360,20 +362,38 @@ impl KeptPane {
         }
     }
 
-    /// None where no build makes what it held any more, or a desk holds it no more.
-    fn pane(&self) -> Option<Pane> {
-        let held = Pane::new(Content::read(&self.program)?);
-        let mut pane = Some(held).filter(Pane::pops_in)?;
-        pane.showing = self.showing.clone().filter(|showing| !showing.is_empty());
+    /// None where no build makes what it held any more, or a desk of `chain` holds it no more.
+    fn pane(&self, chain: &str) -> Option<Pane> {
+        let (held, showing) = self.held(chain)?;
+        let mut pane = Some(Pane::new(held)).filter(Pane::pops_in)?;
+        pane.showing = showing.filter(|showing| !showing.is_empty());
         pane.opened_for = self.item.clone().filter(|item| !item.is_empty());
         pane.text_size = self.text_size.and_then(TextSize::at);
         Some(pane)
+    }
+
+    /// What it held, and what that showed. An app from before a program's view drew an artifact kept
+    /// it by its link, in a pane of the app's own: it is the pane of the program the link names, and
+    /// none for a link of another network's, whose programs this desk does not hold, or for a blob,
+    /// which no view opens.
+    fn held(&self, chain: &str) -> Option<(Content, Option<String>)> {
+        let showing = self.showing.clone();
+        if self.program != KEPT_ARTIFACT {
+            return Some((Content::read(&self.program)?, showing));
+        }
+        let link = ducklink::Link::parse(&showing?).ok()?;
+        let has_a_view = link.program != abi::role::BLOBS;
+        let opens_here = has_a_view && link.chain.to_string() == chain;
+        let program = opens_here.then_some(&link.program)?;
+        Some((Content::read(program)?, Some(link.tail.join("/"))))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CHAIN: &str = "testkit#0a1b2c3d";
 
     #[test]
     fn a_kept_pane_no_build_makes_or_no_desk_holds_is_left_out() {
@@ -400,10 +420,36 @@ mod tests {
             shown: Vec::new(),
             visits: None,
         };
-        let layout = desk.layout();
+        let layout = desk.layout(CHAIN);
         let held: Vec<Content> = layout.panes.iter().map(|pane| pane.content).collect();
         assert_eq!(held, [Content::Help, "chat".into()]);
         assert_eq!(layout.focused(), 1);
+    }
+
+    #[test]
+    fn a_kept_artifact_opens_in_the_view_of_the_program_its_link_names() {
+        const PLAN: &str =
+            "duck://testkit-0a1b2c3d/@ducktape-industries/files/shared/the%20plan.html";
+        let artifact = |showing: Option<&str>| KeptPane {
+            program: KEPT_ARTIFACT.to_owned(),
+            frame: None,
+            z: 0,
+            by_hand: false,
+            showing: showing.map(str::to_owned),
+            item: None,
+            text_size: Some(21),
+        };
+        let kept = |showing| artifact(showing).pane(CHAIN);
+        let pane = kept(Some(PLAN)).expect("a pane");
+        assert_eq!(pane.program(), Some("ducktape-industries/files"));
+        assert_eq!(pane.showing.as_deref(), Some("shared/the plan.html"));
+        assert_eq!(pane.text_size.map(TextSize::points), Some(21));
+        assert!(kept(None).is_none(), "it named no page");
+        assert!(kept(Some("plan.html")).is_none());
+        let elsewhere = PLAN.replace("0a1b2c3d", "0a1b2c3e");
+        assert!(kept(Some(&elsewhere)).is_none(), "another network's file");
+        let blob = format!("duck://testkit-0a1b2c3d/blobs/{}", "00".repeat(32));
+        assert!(kept(Some(&blob)).is_none(), "no view opens it");
     }
 
     fn seen_of(layout: &Layout) -> Vec<(&str, Frame)> {
@@ -424,7 +470,7 @@ mod tests {
         layout.move_line(0, 600.);
         let kept = serde_json::to_string(&KeptDesk::of(&layout)).unwrap();
         let back: KeptDesk = serde_json::from_str(&kept).unwrap();
-        let mut back = back.layout();
+        let mut back = back.layout(CHAIN);
         assert_eq!(seen_of(&back), seen_of(&layout));
         assert_eq!(seen_of(&back).len(), 2);
         assert_eq!(back.front_pane().and_then(Pane::program), Some("chat"));
@@ -445,7 +491,7 @@ mod tests {
             {"program":"task","frame":null,"z":2,"by_hand":false,"showing":null}
         ],"focused":0,"filled":false,"desk":[1000,700]}"#;
         let before: KeptDesk = serde_json::from_str(before).unwrap();
-        let mut layout = before.layout();
+        let mut layout = before.layout(CHAIN);
         let whole = Frame {
             x: 0.,
             y: 0.,
@@ -497,10 +543,10 @@ mod tests {
         pane.text_size = Some(TextSize::of_points(Some(21)));
         let kept = KeptPane::of(&pane, None, 0);
         assert_eq!(serde_json::to_value(&kept).unwrap()["text_size"], 21);
-        assert_eq!(kept.pane().unwrap().text_size, pane.text_size);
+        assert_eq!(kept.pane(CHAIN).unwrap().text_size, pane.text_size);
         let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
         let before: KeptPane = serde_json::from_str(before).unwrap();
-        assert_eq!(before.pane().unwrap().text_size, None);
+        assert_eq!(before.pane(CHAIN).unwrap().text_size, None);
     }
 
     #[test]
@@ -513,13 +559,13 @@ mod tests {
         for (pane, item) in [(opened, "general"), (showing, "random")] {
             let kept = serde_json::to_string(&KeptPane::of(&pane, None, 0)).unwrap();
             let kept: KeptPane = serde_json::from_str(&kept).unwrap();
-            let back = kept.pane().unwrap();
+            let back = kept.pane(CHAIN).unwrap();
             assert!(back.holds("chat", item), "{item} is not held: {back:?}");
             assert_eq!(back.item, None, "its view has not said {item} yet");
         }
         let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
         let before: KeptPane = serde_json::from_str(before).unwrap();
-        assert_eq!(before.pane().unwrap().item(), None);
+        assert_eq!(before.pane(CHAIN).unwrap().item(), None);
     }
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {

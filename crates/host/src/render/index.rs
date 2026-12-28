@@ -374,16 +374,21 @@ impl Index {
         (self.is_layered(), self.has_a_sheet(), self.covers)
     }
 
-    /// Whether the page framed at `frame` stands anywhere but in the layer on top.
-    pub(super) fn covers_frame(&self, tree: &wire::Held, frame: &AuthoredPath) -> bool {
-        let layers = self.all(tree, Kind::Cover).into_iter().flat_map(|cover| {
+    /// Where the layer of `kind` that lies over all the others stands.
+    pub(super) fn on_top(&self, tree: &wire::Held, kind: Kind) -> Option<Vec<u32>> {
+        let layers = self.all(tree, kind).into_iter().flat_map(|cover| {
             let node = tree.node_at(&cover.at);
             let children = node.map_or(0, |node| node.children().len());
             let floating = (0..children)
                 .filter(move |child| node.is_some_and(|node| boundary::floats(node, *child)));
             floating.map(move |child| [cover.at.as_slice(), &[child as u32]].concat())
         });
-        let on_top = layers.max();
+        layers.max()
+    }
+
+    /// Whether the page framed at `frame` stands anywhere but in the layer on top.
+    pub(super) fn covers_frame(&self, tree: &wire::Held, frame: &AuthoredPath) -> bool {
+        let on_top = self.on_top(tree, Kind::Cover);
         let frames = self.all(tree, Kind::Embed);
         let stands = frames.iter().find(|embed| embed.path == *frame);
         (stands.zip(on_top)).is_some_and(|(embed, on_top)| !embed.at.starts_with(&on_top))

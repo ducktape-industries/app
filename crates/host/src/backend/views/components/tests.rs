@@ -197,9 +197,8 @@ async fn a_codes_layout_outlives_an_index_without_it_and_goes_with_a_list_withou
         }],
         roles: None,
         renames: Vec::new(),
-        serves_files: Vec::new(),
     };
-    reader.keep(listed, Vec::new()).await;
+    reader.keep(listed, Default::default()).await;
     assert_eq!(
         reader
             .one(code, false, Component::Schema, |_| {})
@@ -388,9 +387,8 @@ async fn a_list_kept_with_no_faces_this_app_reads_is_still_taken_up() {
         programs: Vec::new(),
         roles: None,
         renames: Vec::new(),
-        serves_files: Vec::new(),
     };
-    reader.keep(listed, Vec::new()).await;
+    reader.keep(listed, Default::default()).await;
     assert!(reader.recall().await.is_some());
     assert!(reader.recall_faces().await.is_empty());
     std::fs::write(reader.root.join("faces"), b"another app's record").unwrap();
@@ -413,14 +411,27 @@ async fn a_list_kept_before_ids_were_read_is_still_taken_up() {
         }],
         roles: None,
         renames: Vec::new(),
-        serves_files: vec![(code, false)],
     };
     let written_as = vec![(code, Some("acme/notes".to_owned()))];
-    reader.keep(listed.clone(), written_as.clone()).await;
-    assert_eq!(reader.recall().await, Some((listed.clone(), written_as)));
+    let of_codes = crate::backend::views::OfCodes {
+        written_as: written_as.clone(),
+        gives_contents: vec![(code, true)],
+    };
+    reader.keep(listed.clone(), of_codes.clone()).await;
+    assert_eq!(reader.recall().await, Some((listed.clone(), of_codes)));
 
     let layouts: Vec<(BlobId, SectionLayout)> = Vec::new();
-    let before = abi::encode(&(listed.clone(), layouts));
+    let files_or_not = vec![(code, false)];
+    let before = (listed.clone(), files_or_not, layouts);
+    let before_contents = abi::encode(&(before.clone(), written_as.clone()));
+    std::fs::write(reader.root.join("listed"), before_contents).unwrap();
+    let of_codes = crate::backend::views::OfCodes {
+        written_as,
+        gives_contents: Vec::new(),
+    };
+    assert_eq!(reader.recall().await, Some((listed.clone(), of_codes)));
+
+    let before = abi::encode(&before);
     std::fs::write(reader.root.join("listed"), before).unwrap();
-    assert_eq!(reader.recall().await, Some((listed, Vec::new())));
+    assert_eq!(reader.recall().await, Some((listed, Default::default())));
 }

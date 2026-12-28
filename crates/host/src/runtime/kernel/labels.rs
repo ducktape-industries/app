@@ -7,8 +7,6 @@ use serde_json::Value;
 use store::labels::{Answered, QUERY, page, query};
 
 use super::node::Node;
-use super::*;
-use crate::backend::views::Component;
 
 type Path = Vec<String>;
 
@@ -21,7 +19,7 @@ pub(super) async fn labels(
 ) -> BTreeMap<Path, String> {
     let program = node.roster().named(program);
     let mut called = BTreeMap::new();
-    let Some(interface) = interface(node, &program).await else {
+    let Ok(Some(interface)) = node.interface(&program).await else {
         return called;
     };
     let paths = Vec::from_iter(paths);
@@ -41,37 +39,12 @@ pub(super) async fn labels(
     called
 }
 
-/// How `program` is asked and how it answers, as the code that runs now carries it.
-async fn interface(node: &Node, program: &str) -> Option<Interface> {
-    let Some((code, false)) = node.roster().code(program) else {
-        return None;
-    };
-    let components = node.on.get()?.components()?;
-    (components
-        .indexed(&code, &node.network, &*node.signer())
-        .await)
-        .ok()?;
-    let read = components.one(code, false, Component::Schema, |_| {}).await;
-    let (section, _) = read.ok()??;
-    let read = rt::task::blocking(move || Interface::read(section.code().bytes).ok());
-    read.await.ok()?
-}
-
 async fn asked(
     node: &Node,
     program: &str,
     interface: &Interface,
     ask: &Value,
 ) -> Option<(Answered<String>, Value)> {
-    let signer = node.signer();
-    let answer = backend::signed_query(
-        &node.client,
-        backend::Layer::Confirmed,
-        &*signer,
-        &node.network,
-        program,
-        interface.encode_query(ask).ok()?,
-    );
-    let reply = interface.decode_reply(&answer.await.ok()?).ok()?;
+    let reply = node.asked(program, interface, ask).await.ok()??;
     page(QUERY, &reply)
 }

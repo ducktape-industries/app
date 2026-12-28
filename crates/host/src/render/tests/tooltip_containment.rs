@@ -177,15 +177,10 @@ fn a_link_pressed_in_a_tooltip_opens_and_the_press_is_the_views(cx: &mut gpui_ki
     let (mut native, tree) = shown(cx, card, true, 200.);
     let heard = Rc::new(RefCell::new(Vec::new()));
     let _opened = native.update(|_, cx| {
-        let (opened, artifact) = (heard.clone(), heard.clone());
-        [
-            cx.subscribe(&tree, move |_, link: &web::Opened, _| {
-                opened.borrow_mut().push(link.0.clone())
-            }),
-            cx.subscribe(&tree, move |_, link: &web::OpenArtifact, _| {
-                artifact.borrow_mut().push(link.0.clone())
-            }),
-        ]
+        let opened = heard.clone();
+        cx.subscribe(&tree, move |_, link: &web::Opened, _| {
+            opened.borrow_mut().push(link.0.clone())
+        })
     });
     native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
     native.simulate_click(point(px(20.), px(20.)), Default::default());

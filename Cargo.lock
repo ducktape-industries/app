@@ -3997,7 +3997,6 @@ dependencies = [
  "ducktape-voice-call",
  "ducktape-web",
  "ed25519-dalek",
- "files-contract",
  "flate2",
  "futures",
  "getrandom 0.4.3",
@@ -4958,22 +4957,6 @@ dependencies = [
  "libc",
  "thiserror 1.0.69",
  "winapi",
-]
-
-[[package]]
-name = "files-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=edd309062aa26054c1dc4fd2c69a3a7d77f603e9#edd309062aa26054c1dc4fd2c69a3a7d77f603e9"
-dependencies = [
- "abi",
- "blob",
- "borsh",
- "mls-groups",
- "program",
- "programs-contract",
- "store",
- "text-reads",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -14043,11 +14026,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "symbols"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=edd309062aa26054c1dc4fd2c69a3a7d77f603e9#edd309062aa26054c1dc4fd2c69a3a7d77f603e9"
-
-[[package]]
 name = "symphonia"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14401,20 +14379,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "text-reads"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=edd309062aa26054c1dc4fd2c69a3a7d77f603e9#edd309062aa26054c1dc4fd2c69a3a7d77f603e9"
-dependencies = [
- "aho-corasick",
- "borsh",
- "program",
- "serde",
- "serde_json",
- "store",
- "symbols",
 ]
 
 [[package]]

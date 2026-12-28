@@ -218,6 +218,7 @@ pub(crate) struct Seating {
     pub(crate) kind: WindowKind,
     pub(crate) net: Net,
     pub(crate) desk: Entity<Desk>,
+    pub(crate) overlays: Entity<Overlays>,
     pub(crate) sidebar: Entity<SidebarSlot>,
     pub(crate) covered: bool,
 }
@@ -229,6 +230,7 @@ impl Seating {
             kind: own.kind,
             net: own.net.clone(),
             desk: own.desk.clone(),
+            overlays: own.overlays.clone(),
             sidebar: own.sidebar.clone(),
             covered: false,
         }
@@ -2710,7 +2712,7 @@ impl Windows {
             .get()
             .panes
             .get(index)
-            .is_some_and(|pane| pane.pops_out())
+            .is_some_and(|pane| pane.is_view())
         {
             return None;
         }
@@ -3161,44 +3163,6 @@ impl Windows {
         let _timed = timed();
         let net = self.net_showing(Content::HaloLog, cx);
         self.own_window_seat(&net, Content::HaloLog, None, false, None, cx);
-    }
-
-    pub(crate) fn open_artifact(
-        &mut self,
-        on: &Net,
-        beside: Option<Entity<Desk>>,
-        link: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let _timed = timed();
-        if self.has_a_control_center(on, cx) {
-            return self.artifact_window(on, link, cx);
-        }
-        if let Some(desk) = beside.or_else(|| self.console_desk(on, cx)) {
-            desk.update(cx, |desk, cx| {
-                desk.open_beside(Content::Artifact, link.to_owned(), cx)
-            });
-        }
-    }
-
-    fn artifact_window(&mut self, on: &Net, link: &str, cx: &mut Context<Self>) {
-        let content = Content::Artifact;
-        let held = self.by_window.iter().find_map(|(key, own)| {
-            let panes = &own.desk.read(cx).get().panes;
-            let shows =
-                |pane: &Pane| pane.content == content && pane.showing.as_deref() == Some(link);
-            let popped = !self.is_console(*key) && own.net == *on;
-            (popped && panes.iter().any(shows)).then_some(*key)
-        });
-        if let Some(key) = held {
-            return self.raise(key, cx);
-        }
-        let mut pane = Pane::new(content);
-        pane.showing = Some(link.to_owned());
-        let key = self.open_at(on, WindowKind::View(content), None, None, cx);
-        self.by_window[&key]
-            .desk
-            .update(cx, |desk, cx| desk.popin(pane, Arrival::Front, cx));
     }
 
     /// Help asked for (⌘/, a menu): it greets a new account only until
@@ -4535,10 +4499,7 @@ impl Windows {
     }
 
     fn shows_apart(&self, kept: &Pane, cx: &App) -> bool {
-        let one_window_each = kept.content == Content::Artifact;
-        let same = |pane: &Pane| {
-            pane.content == kept.content && (!one_window_each || pane.showing == kept.showing)
-        };
+        let same = |pane: &Pane| pane.content == kept.content;
         self.by_window.iter().any(|(key, own)| {
             let apart = !self.is_console(*key) && own.net == *self.home();
             apart && own.desk.read(cx).get().panes.iter().any(same)
@@ -4805,7 +4766,7 @@ impl Windows {
         let is_loaded_again = tab.is_some_and(|tab| tab.is_loaded_again());
         for window in arrangement.windows {
             let placement = window.placement(&displays, primary.as_ref());
-            let (mut layout, visits) = window.desk.opened();
+            let (mut layout, visits) = window.desk.opened(&chain);
             let visits = visits.filter(|_| is_loaded_again);
             let key = match window.console {
                 true if form == Form::ControlCenter => {
@@ -4819,7 +4780,7 @@ impl Windows {
                 false => {
                     let alone = layout.panes.first().filter(|_| layout.panes.len() == 1);
                     let Some(content) = alone
-                        .filter(|pane| pane.pops_out() && !self.shows_apart(pane, cx))
+                        .filter(|pane| pane.is_view() && !self.shows_apart(pane, cx))
                         .map(|pane| pane.content)
                     else {
                         continue;
@@ -4888,7 +4849,7 @@ impl Windows {
                 };
                 let layout = match control_center {
                     true => Layout::default(),
-                    false => self.without_open_floats(net, window.desk.layout()),
+                    false => self.without_open_floats(net, window.desk.layout(chain)),
                 };
                 (seen, layout, window.on_top)
             });

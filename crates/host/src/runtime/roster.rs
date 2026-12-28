@@ -869,7 +869,7 @@ struct Bound {
     asked_of: Option<u64>,
     roles: Option<abi::Roles>,
     renames: Vec<(String, String)>,
-    serves_files: std::collections::HashMap<abi::BlobId, bool>,
+    gives_contents: std::collections::HashMap<abi::BlobId, bool>,
     /// The id each code says it was written as, `None` for one that says none.
     written_as: std::collections::HashMap<abi::BlobId, Option<String>>,
     due: Due,
@@ -1246,35 +1246,33 @@ impl Roster {
     fn kept(&self) -> crate::backend::views::Kept {
         let programs = self.lock().clone();
         let bound = self.bound();
-        let judged = |program: &crate::backend::views::Program| {
-            let serves = bound.serves_files.get(&program.code)?;
-            Some((program.code, *serves))
-        };
-        let serves_files = programs.iter().filter_map(judged).collect();
         crate::backend::views::Kept {
             roles: bound.roles.clone(),
             renames: bound.renames.clone(),
-            serves_files,
             programs,
         }
     }
 
-    /// The id each program listed was written as, by its code, as this device keeps it.
-    fn written_as(&self) -> crate::backend::views::WrittenAs {
+    /// What was read out of the code of each program listed, as this device keeps it.
+    fn of_codes(&self) -> crate::backend::views::OfCodes {
         let programs = self.lock().clone();
         let bound = self.bound();
-        let said = |program: crate::backend::views::Program| {
-            let written_as = bound.written_as.get(&program.code)?;
-            Some((program.code, written_as.clone()))
-        };
-        programs.into_iter().filter_map(said).collect()
+        let mut of_codes = crate::backend::views::OfCodes::default();
+        for code in programs.into_iter().map(|program| program.code) {
+            let written_as = bound.written_as.get(&code).cloned();
+            (of_codes.written_as).extend(written_as.map(|written_as| (code, written_as)));
+            let gives = bound.gives_contents.get(&code).copied();
+            (of_codes.gives_contents).extend(gives.map(|gives| (code, gives)));
+        }
+        of_codes
     }
 
-    pub fn serves_files(&self, program: &str) -> bool {
+    /// Whether `program` gives what stands at its own links.
+    pub fn gives_contents(&self, program: &str) -> bool {
         let Some((code, bare)) = self.code(program) else {
             return false;
         };
-        !bare && self.bound().serves_files.get(&code) == Some(&true)
+        !bare && self.bound().gives_contents.get(&code) == Some(&true)
     }
 
     /// The codes of `programs` that `is_known` holds nothing of yet, each once.
@@ -1303,8 +1301,8 @@ impl Roster {
             code,
             bare: false,
         });
-        let serves = crate::runtime::artifact::reads_files(section);
-        self.bound().serves_files.insert(code, serves);
+        let serves = crate::runtime::artifact::gives_contents(section);
+        self.bound().gives_contents.insert(code, serves);
     }
 
     /// The code `program` is listed at says it was written as `id`: a test's.
@@ -1642,13 +1640,13 @@ fn spawn_roster_read(
     spawned.is_ok()
 }
 
-async fn judge_files(
+async fn judge_contents(
     roster: &Roster,
     components: &crate::backend::views::Components,
     programs: &[crate::backend::views::Program],
 ) {
     let codes = roster.unread(programs, |bound, code| {
-        bound.serves_files.contains_key(code)
+        bound.gives_contents.contains_key(code)
     });
     let mut judged = Vec::new();
     components
@@ -1658,14 +1656,14 @@ async fn judge_files(
             |_| {},
             |(code, _), read| match read {
                 Ok(Some((section, _))) => {
-                    judged.push((code, crate::runtime::artifact::reads_files(&section)))
+                    judged.push((code, crate::runtime::artifact::gives_contents(&section)))
                 }
                 Ok(None) => judged.push((code, false)),
                 Err(_) => {}
             },
         )
         .await;
-    roster.bound().serves_files.extend(judged);
+    roster.bound().gives_contents.extend(judged);
 }
 
 /// Which id each of `programs` was written as, read once out of its code.
@@ -1736,7 +1734,7 @@ async fn list_recalled(asked_of: &Connection, roster: &Roster, registry: &Regist
     if !roster.lists_nothing_yet() {
         return;
     }
-    let Some((kept, written_as)) = components.recall().await else {
+    let Some((kept, of_codes)) = components.recall().await else {
         return;
     };
     let faces = components.recall_faces().await;
@@ -1744,8 +1742,8 @@ async fn list_recalled(asked_of: &Connection, roster: &Roster, registry: &Regist
         network.faces.recall(&asked_of.chain, faces);
     }
     let mut bound = roster.bound();
-    bound.serves_files.extend(kept.serves_files);
-    bound.written_as.extend(written_as);
+    bound.gives_contents.extend(of_codes.gives_contents);
+    bound.written_as.extend(of_codes.written_as);
     drop(bound);
     let answered = Answered {
         programs: kept.programs,
@@ -1797,7 +1795,7 @@ async fn programs_read(
             .refresh(&asked_of.network, &*asked_of.signer())
             .await;
         refreshed.map_err(|error| ("section_index_unreadable", error))?;
-        judge_files(roster, components, &programs).await;
+        judge_contents(roster, components, &programs).await;
         read_ids(roster, components, &programs).await;
     }
     let listed_before = roster.codes();
@@ -1833,7 +1831,7 @@ async fn programs_read(
     };
     super::seat::read_ahead(loads);
     if let Some(components) = &asked_of.components {
-        components.keep(roster.kept(), roster.written_as()).await;
+        components.keep(roster.kept(), roster.of_codes()).await;
         if newly_listed {
             if let Some(network) = asked_of.on.get() {
                 network.faces.keep(&asked_of);

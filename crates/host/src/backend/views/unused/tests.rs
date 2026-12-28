@@ -110,9 +110,8 @@ fn listed(on: &Components, codes: &[u8]) {
                     .collect(),
                 roles: None,
                 renames: Vec::new(),
-                serves_files: Vec::new(),
             },
-            Vec::new(),
+            Default::default(),
         ),
     );
 }

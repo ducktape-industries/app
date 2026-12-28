@@ -43,7 +43,6 @@ beside it, under the same window:
 | `renders.empty` | `EmptyPane`: an empty window's finder |
 | `renders.help` | `HelpPane` |
 | `renders.memory` | the Memory pane |
-| `renders.artifact` | the artifact pane |
 
 ### The cache rule
 

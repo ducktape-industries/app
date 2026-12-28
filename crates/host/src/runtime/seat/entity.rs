@@ -236,7 +236,6 @@ pub struct Seat {
     _tree_input_taken: Option<Subscription>,
     _tree_drawn: Option<Subscription>,
     _tree_opened: Option<Subscription>,
-    _tree_artifact: Option<Subscription>,
     _tree_drops: Option<Subscription>,
     _tree_framed: Option<Subscription>,
     _tree_revealed: Option<Subscription>,
@@ -416,7 +415,6 @@ impl Seat {
             _tree_input_taken: None,
             _tree_drawn: None,
             _tree_opened: None,
-            _tree_artifact: None,
             _tree_drops: None,
             _tree_framed: None,
             _tree_revealed: None,
@@ -917,7 +915,15 @@ impl Seat {
             return;
         }
         self.framed = framed;
+        if let Some(tree) = &self.tree {
+            let flows = self.flows();
+            tree.update(cx, |tree, _| tree.set_flows(flows));
+        }
         self.wake(cx);
+    }
+
+    fn flows(&self) -> bool {
+        self.framed.layout == wire::methods::FrameLayout::Flow
     }
 
     #[cfg(test)]
@@ -2641,6 +2647,7 @@ impl Seat {
         let placed = self.placed;
         let (row_ends, bar) = (self.row_ends.clone(), self.bar);
         let spotlight_rows = self.spotlight_rows.clone();
+        let flows = self.flows();
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
             tree.set_row_ends(row_ends, cx);
@@ -2649,6 +2656,7 @@ impl Seat {
             tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(placed.over_window, cx);
+            tree.set_flows(flows);
             tree.set_screen_past(placed.screen_past, cx);
             tree.set_home_bar(placed.home_bar, cx);
         });
@@ -2727,21 +2735,13 @@ impl Seat {
         self._tree_revealed = Some(cx.subscribe(
             &tree,
             |this, _, reveal: &crate::runtime::Reveal, cx| {
-                if this.framed.layout == wire::methods::FrameLayout::Flow {
+                if this.flows() {
                     cx.emit(crate::runtime::Turn(vec![Intent::Reveal(*reveal)]));
                 }
             },
         ));
         let shown = self.frames.shown();
         tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
-        self._tree_artifact = Some(cx.subscribe(
-            &tree,
-            |_, _, artifact: &crate::render::web::OpenArtifact, cx| {
-                cx.emit(crate::runtime::Turn(vec![Intent::OpenArtifact(
-                    artifact.0.clone(),
-                )]))
-            },
-        ));
         // the tree replaced closes its devices before the new one's open
         if let Some(old) = &self.tree {
             old.update(cx, |old, cx| old.release_media(cx));

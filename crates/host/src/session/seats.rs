@@ -65,8 +65,6 @@ pub enum SeatsEvent {
     OpenLinkFrom(&'static str, u64, String, u64),
     OpenWindow(&'static str, u64, String),
     OpenPane(&'static str, u64, String, bool),
-    /// From the pane (`program`, `instance`): an artifact to open in the Artifact window.
-    OpenArtifact(&'static str, u64, String),
     /// From the pane (`program`, `instance`): one of the host's places to
     /// bring up (`host.show`).
     Show(&'static str, u64, view_wire::methods::Place),
@@ -385,9 +383,6 @@ impl Seats {
             }
             Intent::OpenPaneInFront(link) => {
                 cx.emit(SeatsEvent::OpenPane(program, instance, link, true))
-            }
-            Intent::OpenArtifact(link) => {
-                cx.emit(SeatsEvent::OpenArtifact(program, instance, link))
             }
             Intent::Show(place) => cx.emit(SeatsEvent::Show(program, instance, place)),
             Intent::Float(float) => cx.emit(SeatsEvent::Float(instance, float)),

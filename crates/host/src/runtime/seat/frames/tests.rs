@@ -991,7 +991,6 @@ fn only_links_notices_failures_and_host_places_pass_up_from_a_frame() {
         Intent::OpenWindow("l".into()),
         Intent::OpenPaneBehind("l".into()),
         Intent::OpenPaneInFront("l".into()),
-        Intent::OpenArtifact("l".into()),
         Intent::Notified,
         Intent::Failed(ducktape_locale::Phrase::as_is("f")),
     ];

@@ -46,7 +46,6 @@ pub(crate) enum Content {
     Memory,
     Settings,
     HaloLog,
-    Artifact,
     View(&'static str),
 }
 
@@ -69,7 +68,6 @@ impl Content {
             Self::Memory => "ducktape:memory",
             Self::Settings => "ducktape:settings",
             Self::HaloLog => "ducktape:halo-log",
-            Self::Artifact => "ducktape:canvas",
             Self::View(program) => program,
         }
     }
@@ -82,7 +80,6 @@ impl Content {
             Self::Memory,
             Self::Settings,
             Self::HaloLog,
-            Self::Artifact,
         ];
         let named = own.into_iter().find(|content| content.word() == word);
         let is_a_view = || !word.starts_with(OWN);
@@ -93,12 +90,7 @@ impl Content {
     pub(crate) fn program(self) -> Option<&'static str> {
         match self {
             Self::View(program) => Some(program),
-            Self::Empty
-            | Self::Help
-            | Self::Memory
-            | Self::Settings
-            | Self::HaloLog
-            | Self::Artifact => None,
+            Self::Empty | Self::Help | Self::Memory | Self::Settings | Self::HaloLog => None,
         }
     }
 }
@@ -218,28 +210,14 @@ impl Pane {
         self.is_view() || self.is_empty()
     }
 
-    pub(crate) fn pops_out(&self) -> bool {
-        self.is_view() || self.content == Content::Artifact
-    }
-
     /// Whether the console's desk may hold it. Settings stands in windows of its own alone: the page
     /// it is on is the app's, open while such a window is, and no pane's.
     pub(crate) fn pops_in(&self) -> bool {
         self.content != Content::Settings
     }
 
-    pub(crate) fn links(&self) -> bool {
-        self.is_view() || (self.content == Content::Artifact && self.showing.is_some())
-    }
-
     pub(crate) fn link(&self, chain: &str) -> Option<String> {
-        let showing = self.showing.as_deref();
-        if self.content == Content::Artifact {
-            return showing
-                .filter(|address| !address.is_empty())
-                .map(str::to_owned);
-        }
-        ducktape_host::runtime::link_to(chain, self.program()?, showing)
+        ducktape_host::runtime::link_to(chain, self.program()?, self.showing.as_deref())
     }
 }
 
@@ -918,15 +896,6 @@ impl Layout {
         let index = index.min(self.panes.len());
         self.panes.insert(index, pane);
         self.focused = index;
-    }
-
-    pub(crate) fn open_beside(&mut self, content: impl Into<Content>, showing: String) {
-        let content = content.into();
-        match self.panes.iter().position(|pane| pane.content == content) {
-            Some(index) => _ = self.focus(index),
-            None => self.another(content),
-        };
-        self.panes[self.focused].showing = Some(showing);
     }
 
     /// `program` in a pane of its own, over the one with the keys or behind the one that asked. The person's

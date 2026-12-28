@@ -1,12 +1,16 @@
 //! The web pieces (`wire::Node::Web`, `Node::Artifact`) on this host. With feature `web` a piece is a
 //! `ducktape_web::Page`, kept from the frame that first has it to the one that no longer does; without it
-//! its address is a link, or a line says that the page shows only in the app.
+//! its address is a link, or a line says that the page shows only in the app. An artifact's page is as tall
+//! as what it holds, or takes the room its style gives it a share of and scrolls by itself; where the host
+//! draws no page, the shell frames one that takes its room (`framed_page`), and any other is a card. A card
+//! opens its link, or, for a blob, which no view opens, its page where it stands.
 
 use super::*;
 use crate::a11y::Control as _;
 use crate::haptics::Pressed as _;
 #[cfg(feature = "web")]
 use crate::runtime::revised::Revised;
+use gpui_kit::prelude::FluentBuilder as _;
 
 /// A CEF child process (this binary started with `--type=...`) runs CEF
 /// and exits here; the app's own process returns at once.
@@ -36,25 +40,21 @@ pub(crate) fn tree_owed(
 #[derive(Clone)]
 pub struct Opened(pub String);
 
-/// An artifact asked to open in the Artifact window: its page in a pane of its own.
-#[derive(Clone)]
-pub struct OpenArtifact(pub String);
-
 impl EventEmitter<Opened> for ViewTree {}
-impl EventEmitter<OpenArtifact> for ViewTree {}
 
-/// The pages of a tree's web pieces, by authored path.
+/// The pages of a tree's web pieces, by authored path: those the host draws, and those its shell frames;
+/// and the cards a press opened where they stand.
 #[derive(Default)]
 pub(super) struct Pages {
     #[cfg(feature = "web")]
     pages: HashMap<Key, Piece>,
     #[cfg(feature = "web")]
     commands: Revised<wire::WebCommand>,
-    #[cfg(feature = "web")]
+    framed: HashMap<Key, Entity<framed_page::FramedPage>>,
+    unfolded: std::collections::HashSet<Key>,
     out_of_sight: bool,
 }
 
-#[cfg(feature = "web")]
 type Key = (AuthoredPath, placed::Opens);
 
 /// One web piece's page and the routes what it hears goes to.
@@ -153,7 +153,10 @@ impl Pages {
             self.commands
                 .retain(|path| placed.has(path, &placed::Opens::Page(None)));
         }
-        let _ = placed;
+        self.framed
+            .retain(|(path, opens), _| placed.has(path, opens));
+        self.unfolded
+            .retain(|(path, opens)| placed.has(path, opens));
     }
 }
 
@@ -254,16 +257,27 @@ impl ViewTree {
         if !self.places(node) {
             return self.unplaced(id, *style);
         }
+        let key = (
+            self.authored_path.clone(),
+            placed::opens(node).expect("a web piece"),
+        );
+        let open = *open || self.webs.unfolded.contains(&key);
+        let style = self.style(*style);
+        let share = share_of_its_room(&style);
         let content = div()
-            .refine_style(&self.style(*style))
+            .refine_style(&style)
             .flex()
             .flex_col()
             .items_start()
-            .min_w_0();
+            .min_w_0()
+            .when_some(share, |content, share| content.h(gpui_kit::relative(share)));
+        if let Some(page) = share.and_then(|_| self.framed(link, open, &key, cx)) {
+            return content.child(page).into_any_element();
+        }
         #[cfg(feature = "web")]
         {
             let served = crate::runtime::artifact::serves(link) && ducktape_web::loads(link);
-            let piece = match *open && served {
+            let piece = match open && served {
                 true => self.page(node, link, None, true, window, cx),
                 false => None,
             };
@@ -275,6 +289,11 @@ impl ViewTree {
                     let height = height.map_or(window.viewport_size().height, |height| {
                         px(height as f32 * zoom)
                     });
+                    let page = unconfined::beside(page, cx);
+                    if share.is_some() {
+                        let page = div().size_full().bg(ground(cx)).child(page);
+                        return content.child(page).into_any_element();
+                    }
                     let palette = crate::theme::palette(cx);
                     let frame = div()
                         .w_full()
@@ -283,14 +302,53 @@ impl ViewTree {
                         .border_color(crate::theme::hsla(palette.border))
                         .rounded(px(design::radius::CARD as f32))
                         .bg(crate::theme::hsla(palette.surface))
-                        .child(div().w_full().h(height).child(unconfined::beside(page, cx)));
+                        .child(div().w_full().h(height).child(page));
                     return content.child(frame).into_any_element();
                 }
             }
         }
-        let _ = (window, open);
-        let card = artifact_card(id, link, self.author_of(&native_id(id)), cx);
+        let _ = window;
+        let its_card_opens_nothing = crate::contract::os().artifacts().is_none()
+            && (share.is_some() || crate::runtime::artifact::is_a_blob(link));
+        let shows_nowhere_else = open && its_card_opens_nothing;
+        if shows_nowhere_else {
+            return content.child(unopened(cx)).into_any_element();
+        }
+        let author = self.author_of(&native_id(id));
+        let card = artifact_card(id, link, author, self.flows, key, cx);
         content.child(card).into_any_element()
+    }
+
+    /// Opens the page of a card nothing else opens, where the card stands.
+    fn unfold(&mut self, key: Key, cx: &mut Context<Self>) {
+        self.touch(&key.0, cx);
+        self.webs.unfolded.insert(key);
+    }
+
+    /// The page the shell frames for an artifact that takes its room.
+    fn framed(
+        &mut self,
+        link: &str,
+        open: bool,
+        key: &Key,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let frames = crate::contract::os().artifact_frames()?;
+        let served = open && crate::runtime::artifact::serves(link);
+        if !served {
+            return None;
+        }
+        let page = match self.webs.framed.get(key) {
+            Some(page) => page.clone(),
+            None => {
+                let page = framed_page::FramedPage::open(link, frames, cx);
+                self.webs.framed.insert(key.clone(), page.clone());
+                self.hide_framed(cx);
+                page
+            }
+        };
+        let room = div().size_full().bg(ground(cx)).child(page);
+        Some(room.into_any_element())
     }
 
     #[cfg(feature = "web")]
@@ -326,12 +384,27 @@ impl ViewTree {
 
 impl ViewTree {
     pub(crate) fn set_web_in_sight(&mut self, in_sight: bool, cx: &mut gpui_kit::App) {
-        #[cfg(feature = "web")]
         if self.webs.out_of_sight == in_sight {
             self.webs.out_of_sight = !in_sight;
+            #[cfg(feature = "web")]
             self.hide_pages(cx);
+            self.hide_framed(cx);
         }
-        let _ = (in_sight, cx);
+    }
+
+    /// A page the shell frames lies above all the app draws, so it is out of sight while a layer of the view lies
+    /// over it.
+    pub(super) fn hide_framed(&self, cx: &mut gpui_kit::App) {
+        if self.webs.framed.is_empty() {
+            return;
+        }
+        let on_top = self.index.on_top(&self.tree, index::Kind::Layer);
+        for ((path, _), page) in &self.webs.framed {
+            let is_under = self.tree.at(path).zip(on_top.as_ref());
+            let is_under = is_under.is_some_and(|(at, on_top)| !at.starts_with(on_top));
+            let is_hidden = self.webs.out_of_sight | is_under;
+            page.update(cx, |page, _| page.set_hidden(is_hidden));
+        }
     }
 
     pub(crate) fn set_web_window(&self, window: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::App) {
@@ -500,13 +573,38 @@ fn ground(cx: &App) -> gpui_kit::Hsla {
     crate::theme::hsla(crate::theme::palette(cx).surface)
 }
 
-mod artifact_page;
 mod card;
+mod framed_page;
 #[cfg(feature = "web")]
 mod unconfined;
-pub use artifact_page::ArtifactPage;
 use card::artifact_card;
 pub(super) use card::link_card;
+
+/// What share of its room's height a piece takes, where its style says one.
+fn share_of_its_room(style: &gpui_kit::StyleRefinement) -> Option<f32> {
+    use gpui_kit::{DefiniteLength, Length};
+    let share = |height: Option<Length>| match height? {
+        Length::Definite(DefiniteLength::Fraction(share)) => Some(share),
+        _ => None,
+    };
+    share(style.size.height).or_else(|| share(style.min_size.height))
+}
+
+fn unopened(cx: &App) -> gpui_kit::Div {
+    let muted = crate::theme::hsla(crate::theme::palette(cx).muted);
+    div()
+        .size_full()
+        .bg(ground(cx))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(muted)
+        .child(crate::locale::says(
+            cx,
+            "This page could not be opened.",
+            "이 페이지를 열 수 없습니다.",
+        ))
+}
 
 fn opens_outside_the_app(url: &str, serves: &[String]) -> bool {
     serves.is_empty() & !url.starts_with("data:")
@@ -628,7 +726,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "web"))]
     fn holder(children: Vec<wire::Node>) -> wire::Node {
         wire::Node::Container(view_wire::ContainerNode {
             id: Some(wire::ElementIdWire::Name("root".into())),
@@ -773,6 +870,155 @@ mod tests {
             native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
             assert_eq!(heard.borrow().as_slice(), opens.as_slice());
         }
+    }
+
+    const PAGE: &str = "duck://testnet-0a1b2c3d/blobs/\
+        000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+    fn page_of(style: gpui_kit::Div) -> wire::Node {
+        artifact_of(style, true)
+    }
+
+    fn artifact_of(style: gpui_kit::Div, open: bool) -> wire::Node {
+        let mut style = style;
+        wire::Node::Artifact {
+            id: wire::ElementIdWire::Name("page".into()),
+            link: PAGE.into(),
+            style: crate::render::test_style(gpui_kit::Styled::style(&mut style).clone()),
+            open,
+        }
+    }
+
+    fn over_the_rest(child: wire::Node) -> wire::Node {
+        wire::Node::Deferred {
+            priority: 1,
+            content: Box::new(wire::Node::Anchored {
+                anchor: wire::Anchor::TopLeft,
+                fit: wire::AnchoredFitMode::SnapToWindow,
+                position: Some([0., 0.]),
+                position_mode: wire::AnchoredPositionMode::Window,
+                offset: None,
+                children: vec![child],
+            }),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_framed_page_lies_over_the_room_it_takes_and_out_of_sight_under_a_layer(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::px;
+        let frames = crate::contract::testing::TestFrames::kept();
+        cx.update(gpui_kit::init);
+        let room = |children: Vec<wire::Node>| {
+            let mut node = holder(children);
+            if let wire::Node::Container(node) = &mut node {
+                node.style = crate::render::test_style(div().size_full().style().clone());
+            }
+            node
+        };
+        let page = || page_of(div().w_full().min_h_full());
+        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(room(vec![page()]))
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut lies = |node: Option<wire::Node>| {
+            native.update(|window, cx| {
+                if let Some(node) = node {
+                    tree.update(cx, |tree, cx| tree.replace(node, &[], cx));
+                }
+                crate::render::draw_frame(window, cx);
+            });
+            native.run_until_parked();
+            let (address, at) = frames.last().expect("a frame of the shell's");
+            assert_eq!(address, PAGE);
+            at.map(|at| at.bounds)
+        };
+        let whole = Some([0., 0., 400., 300.]);
+        assert_eq!(lies(None), whole);
+        let menu = over_the_rest(holder(Vec::new()));
+        assert_eq!(
+            lies(Some(room(vec![page(), menu]))),
+            None,
+            "it hid the menu"
+        );
+        assert_eq!(lies(Some(room(vec![page()]))), whole);
+        let closed = || artifact_of(div().w_full().min_h_full(), false);
+        assert_eq!(
+            lies(Some(room(vec![closed()]))),
+            None,
+            "it stayed over the card"
+        );
+        let menu = over_the_rest(holder(Vec::new()));
+        assert_eq!(lies(Some(room(vec![closed(), menu]))), None);
+        assert_eq!(
+            lies(Some(room(vec![closed()]))),
+            None,
+            "it came back as the menu went"
+        );
+        assert_eq!(lies(Some(room(vec![page()]))), whole);
+        assert_eq!(
+            lies(Some(room(vec![page_of(div().w_full())]))),
+            None,
+            "it takes no room"
+        );
+        assert_eq!(lies(Some(room(vec![page()]))), whole);
+        let sized = page_of(div().w(px(200.)).h_full());
+        let mut dialog = holder(vec![sized]);
+        if let wire::Node::Container(node) = &mut dialog {
+            node.style = crate::render::test_style(div().h(px(120.)).style().clone());
+        }
+        let in_a_layer = lies(Some(room(vec![over_the_rest(dialog)])));
+        assert_eq!(in_a_layer, Some([0., 0., 200., 120.]));
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.set_web_in_sight(false, cx)));
+        assert_eq!(frames.last().unwrap().1, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_card_no_view_opens_opens_its_page_where_it_stands(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::px;
+        let frames = crate::contract::testing::TestFrames::kept();
+        cx.update(gpui_kit::init);
+        let closed = artifact_of(div().w_full().min_h_full(), false);
+        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(closed)
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _opened = native.update(|_, cx| {
+            let heard = heard.clone();
+            cx.subscribe(&tree, move |_, opened: &Opened, _| {
+                heard.borrow_mut().push(opened.0.clone())
+            })
+        });
+        native.update(crate::render::draw_frame);
+        assert!(frames.last().is_none(), "a card until it is pressed");
+        native.simulate_click(gpui_kit::point(px(20.), px(20.)), Default::default());
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+        assert!(heard.borrow().is_empty(), "a link no view opens");
+        let (address, at) = frames.last().expect("its page");
+        assert_eq!(address, PAGE);
+        assert!(at.is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_page_that_takes_no_room_is_not_framed(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::px;
+        let frames = crate::contract::testing::TestFrames::kept();
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(holder(vec![page_of(div().w_full())]))
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+        assert!(
+            frames.last().is_none(),
+            "a frame nobody can scroll to its foot"
+        );
     }
 
     #[cfg(feature = "web")]

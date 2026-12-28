@@ -1258,6 +1258,47 @@ fn a_views_deferred_draw_stays_under_a_dialog(cx: &mut TestAppContext) {
     }
 }
 
+/// Where the shell frames an artifact's page itself (a browser), the page lies above all the app draws.
+#[gpui_kit::test]
+fn a_framed_page_goes_out_of_sight_while_a_dialog_stands_over_its_window(cx: &mut TestAppContext) {
+    use gpui_kit::Styled as _;
+    use view_wire as wire;
+    const FRAMING: &str = "root-framing-view";
+    const PAGE: &str = "duck://testnet-0a1b2c3d/blobs/\
+        000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let frames = ducktape_host::contract::testing::TestFrames::kept();
+    let (app, _, view, mut native) = console(cx);
+    let page = wire::Node::Artifact {
+        id: wire::ElementIdWire::Name("page".into()),
+        link: PAGE.into(),
+        style: crate::render::test_style(gpui_kit::div().size_full().style().clone()),
+        open: true,
+    };
+    crate::runtime::seat_drawing_for_test(&app.net.network, FRAMING, 400, page);
+    crate::runtime::declare_for_test(
+        &app.net.network,
+        FRAMING,
+        &[wire::methods::Capability::Artifact],
+    );
+    set_motion(&app, false, &mut native);
+    pane(&view, PaneMessage::Select(FRAMING), &mut native);
+    let mut is_in_sight = |over: Option<Overlay>| {
+        super::tests::show(&view, over, &mut native);
+        for _ in 0..4 {
+            frame(&mut native);
+        }
+        let (address, lies) = frames.last().expect("the shell framed the page");
+        assert_eq!(address, PAGE);
+        lies.is_some()
+    };
+    assert!(is_in_sight(None));
+    assert!(
+        !is_in_sight(Some(Overlay::Spotlight)),
+        "it hid the launcher"
+    );
+    assert!(is_in_sight(None));
+}
+
 #[gpui_kit::test]
 fn a_dialogs_scrim_over_a_views_tooltip_source_closes_the_tooltip(cx: &mut TestAppContext) {
     use gpui_kit::Styled as _;

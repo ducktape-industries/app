@@ -79,7 +79,6 @@ notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev 
 model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "halo-extension-model-contract" }
 crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "crosspond-contract" }
 sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "sessions-contract" }
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "files-contract" }
 harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "harness-contract" }
 access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "access-contract" }
 blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "edd309062aa26054c1dc4fd2c69a3a7d77f603e9", package = "blobs-contract" }

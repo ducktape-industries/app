@@ -14,6 +14,7 @@ use view_wire::methods::Method as _;
 pub mod artifact;
 mod catalog;
 mod door;
+mod interface;
 mod lane;
 mod link;
 mod processing;

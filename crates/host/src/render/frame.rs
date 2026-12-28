@@ -135,6 +135,7 @@ impl ViewTree {
         self.settles_no_scroller_let_go();
         let let_go = self.holding.take_if(|holding| !holding.lasts(&now));
         self.webs.retain(&self.placed);
+        self.hide_framed(cx);
         self.media.retain(&self.placed);
         self.videos.retain(&self.placed);
         self.sounds.retain(&self.placed);

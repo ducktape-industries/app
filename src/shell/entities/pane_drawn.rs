@@ -73,9 +73,7 @@ pub(crate) struct StripDrawn {
     pub(crate) content: Content,
     pub(crate) label: Words,
     pub(crate) is_view: bool,
-    pub(crate) pops_out: bool,
     pub(crate) pops_in: bool,
-    pub(crate) links: bool,
     pub(crate) asking: bool,
     pub(crate) dark: bool,
     pub(crate) headless: bool,
@@ -109,7 +107,6 @@ pub(crate) struct PaneSources {
 pub(crate) struct PaneSlices {
     pub(crate) pane: Entity<Derived<PaneDrawn>>,
     pub(crate) strip: Entity<Derived<StripDrawn>>,
-    pub(crate) showing: Entity<Derived<Option<String>>>,
 }
 
 /// One window's panes' slices, by pane instance.
@@ -136,7 +133,6 @@ impl Panes {
         let made = PaneSlices {
             pane: self.sources.pane(instance, cx),
             strip: self.sources.strip(instance, cx),
-            showing: self.sources.showing(instance, cx),
         };
         self.slices.insert(instance, made.clone());
         made
@@ -250,9 +246,7 @@ impl PaneSources {
             content: pane.content,
             label,
             is_view: pane.is_view(),
-            pops_out: pane.pops_out(),
             pops_in: pane.pops_in() && !headless,
-            links: pane.links(),
             asking: self.asks(pane, reads),
             dark: prefs.dark(),
             headless,
@@ -268,21 +262,6 @@ impl PaneSources {
         cx.new(|cx| {
             let read = self.clone();
             Derived::new(move |reads| read.pane_drawn(instance, reads), cx)
-        })
-    }
-
-    fn showing(&self, instance: u64, cx: &mut App) -> Entity<Derived<Option<String>>> {
-        let desk = self.desk.clone();
-        cx.new(|cx| {
-            Derived::new(
-                move |reads| {
-                    let layout = reads.read(&desk).get();
-                    (layout.panes.iter())
-                        .find(|pane| pane.instance == instance)
-                        .and_then(|pane| pane.showing.clone())
-                },
-                cx,
-            )
         })
     }
 

@@ -207,7 +207,7 @@ impl OsServices for WebOs {
     }
 
     fn artifacts(&self) -> Option<&dyn Artifacts> {
-        (self.shell == Shell::Phone).then_some(&artifacts::WebArtifacts as &dyn Artifacts)
+        Some(&artifacts::WebArtifacts)
     }
 
     fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {

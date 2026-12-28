@@ -143,22 +143,31 @@ pages and artifacts in place. A download a web page starts (never an artifact) s
 foot of the page, and is shown in Finder once saved. Chromium’s normal GPU selection is enabled; the
 embedded page still reaches GPUI through an off-screen pixel buffer.
 
-Artifacts start as one keyboard-accessible card with a document icon,
-filename and the source program. Opening a desktop card reveals its fenced
-page in place; iOS opens the existing full-screen sheet. Ordinary web nodes
-remain inline. A build without the web view, such as the one a browser runs, draws a web node as
-a link to its address; a page its view wrote itself or serves opens nowhere else, so there a line
-says that the app shows it (`crates/host/src/render/web.rs`). An artifact is a page from `duck://`: a file, a blob, or a file inside a
+An artifact is an HTML page at a `duck://` address, and the program that keeps it shows it: a card in a
+message names the file and its program, and its press opens the link in that program's own view, which places
+the page (`Node::Artifact`). A page whose style gives it a share of its room (`h_full`, `min_h_full`) takes
+that room and scrolls by itself; any other is as tall as what it holds. The app keeps what only it can do:
+it confines the page and hands it the bytes. A browser's shell frames a page that takes its room, and a phone
+opens a page over the whole screen; there, and where a page in a browser takes no room, the piece is the card.
+No program's view opens a blob, so a blob's card opens its page itself: over the whole window where the shell has
+a sheet for one, and where the card stands where it has none.
+Ordinary web nodes remain inline. A build without the web view, such as the one a browser runs, draws a web
+node as a link to its address; a page its view wrote itself or serves opens nowhere else, so there a line
+says that the app shows it (`crates/host/src/render/web.rs`).
+
+What a page's address names is a file, a blob, or a file inside a
 zip a file holds, read where it lies (`duck://<chain>/files/<path>/site.zip/index.html`,
 and a link ending in a folder, `site.zip/`, reads that folder's `index.html`), so a
-site exported as a zip runs as posted. No program name is built in: a file is read
-through the program the link names, which serves files when its code's
-`ducktape.schema` section declares, at the same tags and in the same shapes, the
-queries the host asks (`Stat`, `List`) and the replies it reads (`Stat`, `Listing`),
-judged once per code as the roster is read (`runtime::artifact::reads_files`); a blob
+site exported as a zip runs as posted. No program and no program's types are built in: the host asks the
+program the link names which blobs hold what stands there, by the query `link_contents`
+(programs `crates/sdk/store/src/contents.rs`) and through the interface that program's code carries, then reads
+those blobs, each checked by its own id. A program gives its links' contents when its code declares that query,
+judged once per code as the roster is read (`runtime::artifact::gives_contents`). A files program from before it
+is read by its own `stat` and `read` (`runtime/kernel/node/artifact/older.rs`), so an app that updates itself
+loses no page of a network that has not updated its programs. A blob
 is read through the program the network binds to its blobs role. Where an artifact's own page answers
-anything but 200 (its file removed, a zip with no such member), the room keeps
-its launcher card in place, and the page comes back when its file does.
+anything but 200 (its file removed, a zip with no such member), its room says that it could not be opened, as a
+blob says wherever it stands, or its card stays where it takes no room, and the page comes back when its file does.
 
 **macOS (Apple silicon).** Needs `jq`. The archive is `Ducktape.app`, with
 CEF's framework and its helper apps in `Contents/Frameworks/`, all

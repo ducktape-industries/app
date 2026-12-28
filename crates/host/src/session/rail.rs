@@ -269,7 +269,7 @@ impl Rail {
     fn named(&self) -> Named<'_> {
         Named {
             conversations: self.roster.named(conversations::PROGRAM),
-            serves_files: Box::new(|program| self.roster.serves_files(program)),
+            gives_contents: Box::new(|program| self.roster.gives_contents(program)),
         }
     }
 
@@ -469,7 +469,7 @@ struct Read {
 
 struct Named<'r> {
     conversations: String,
-    serves_files: Box<dyn Fn(&str) -> bool + 'r>,
+    gives_contents: Box<dyn Fn(&str) -> bool + 'r>,
 }
 
 fn elsewhere(parsed: &Link, here: &str) -> Option<Opening> {
@@ -490,7 +490,7 @@ fn waits_for_views(parsed: &Link, read: Read, lists: impl Fn(&str) -> bool, name
         _ if !read.rows => true,
         Link::Chain(link) => {
             let a_manifest_picks_its_view =
-                link.program == named.conversations || (named.serves_files)(&link.program);
+                link.program == named.conversations || (named.gives_contents)(&link.program);
             let may_yet_be_listed = !read.a_node_listed_them && !lists(&link.program);
             may_yet_be_listed || (a_manifest_picks_its_view && !read.manifests)
         }
@@ -551,7 +551,7 @@ fn opening(
         notice,
     };
     let file = match &parsed {
-        Link::Chain(link) if (named.serves_files)(&link.program) => Some(link.tail.join("/")),
+        Link::Chain(link) if (named.gives_contents)(&link.program) => Some(link.tail.join("/")),
         _ => None,
     };
     let path = file
@@ -623,6 +623,8 @@ mod tests {
         }
     }
     use gpui_kit::{AppContext as _, TestAppContext};
+
+    const FILES: &str = "ducktape-industries/files";
 
     fn view(program: &'static str, door: Door) -> RailRow {
         RailRow {
@@ -698,7 +700,7 @@ mod tests {
     fn named() -> Named<'static> {
         Named {
             conversations: conversations::PROGRAM.to_owned(),
-            serves_files: Box::new(|program| program == files::PROGRAM),
+            gives_contents: Box::new(|program| program == FILES),
         }
     }
 
@@ -938,7 +940,7 @@ mod tests {
         assert!(waits(&conversation, unread));
         assert!(waits(&conversation, rows_only));
         assert!(!waits(&conversation, all));
-        assert!(waits(&to(here, files::PROGRAM), rows_only));
+        assert!(waits(&to(here, FILES), rows_only));
         assert!(waits(&to(here, "chat"), unread));
         assert!(!waits(&to(here, "chat"), rows_only));
         assert!(!waits(&to(here, "chat"), kept));
@@ -946,7 +948,7 @@ mod tests {
         assert!(!waits(&to(here, "added-since"), all));
         let renamed = Named {
             conversations: conversations::PROGRAM.to_owned(),
-            serves_files: Box::new(|program| program == "renamed-files"),
+            gives_contents: Box::new(|program| program == "renamed-files"),
         };
         let renamed_files = to(here, "renamed-files");
         assert!(waits_for_views(&renamed_files, rows_only, lists, &renamed));
@@ -1020,7 +1022,7 @@ mod tests {
             let network = crate::runtime::Network::new();
             cx.new(|cx| Rail::new(network, listed, changes, &session, cx))
         };
-        for program in ["chat", "only-there", files::PROGRAM] {
+        for program in ["chat", "only-there", FILES] {
             let link = ducklink::mint(there, program, &["a"]).unwrap();
             for listed in [&[][..], &["chat"][..]] {
                 let rail = reading(here, Roster::listing(listed), cx);
@@ -1037,11 +1039,11 @@ mod tests {
     #[test]
     fn a_files_link_opens_in_the_view_that_opens_its_extension() {
         let here = "testkit#0a1b2c3d";
-        let lists = |program: &str| program == files::PROGRAM;
+        let lists = |program: &str| program == FILES;
         let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
         let opening = |parsed, lists, opener| super::opening(parsed, lists, opener, &named());
         let files = |chain: &str, tail: &[&str]| {
-            let minted = ducklink::mint(chain, files::PROGRAM, tail).unwrap();
+            let minted = ducklink::mint(chain, FILES, tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
         };
         assert_eq!(
@@ -1059,7 +1061,7 @@ mod tests {
         assert_eq!(
             opening(files(here, &["shared", "notes.md"]), lists, opener),
             Opening::Seat {
-                program: files::PROGRAM,
+                program: FILES,
                 route: Some("shared/notes.md".into()),
                 notice: None
             }
@@ -1076,7 +1078,7 @@ mod tests {
         let roster = Roster::listing(&[CANVAS]);
         roster.declares_for_test(
             RENAMED,
-            &crate::runtime::artifact::files_declared_for_test(),
+            &crate::runtime::artifact::contents_declared_for_test(),
         );
         roster.renamed(vec![("files".to_owned(), RENAMED.to_owned())]);
         let network = crate::runtime::Network::new();

@@ -261,15 +261,6 @@ impl Desk {
         self.moved(|layout| layout.another(content), cx);
     }
 
-    pub(crate) fn open_beside(
-        &mut self,
-        content: impl Into<Content>,
-        showing: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.moved(|layout| layout.open_beside(content, showing), cx);
-    }
-
     pub(crate) fn open_new(
         &mut self,
         program: &'static str,

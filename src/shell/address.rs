@@ -1,5 +1,5 @@
-//! A window's address: what it shows, written so that any host opens it again, a view's or an
-//! artifact's pane by its `duck://` link and the app's own windows by a `ducktape:` address.
+//! A window's address: what it shows, written so that any host opens it again, a view's pane by its
+//! `duck://` link and the app's own windows by a `ducktape:` address.
 use crate::shell::entities::{Overlay, Popover, SettingsPage};
 use std::fmt;
 
@@ -9,7 +9,7 @@ pub const ADDRESS_SCHEME: &str = "ducktape:";
 /// What a window shows, as any host opens it again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Address {
-    /// A view's or an artifact's pane, by its link.
+    /// A view's pane, by its link.
     Link(String),
     /// A network's console, by its chain; the one in front with none.
     Desk(Option<String>),

@@ -19,7 +19,6 @@ pub(in crate::shell) fn label(
         Content::Empty => t.says("Empty tab", "빈 탭"),
         Content::Help => t.says("Help", "도움말"),
         Content::Memory => t.says("Memory", "메모리"),
-        Content::Artifact => t.says("Artifact", "아티팩트"),
         Content::Settings => t.says("Settings", "설정"),
         Content::HaloLog => t.says("Halo log", "halo 로그"),
         Content::View(program) => Words::as_is(screens::program_name(rail, program)),
@@ -35,7 +34,6 @@ pub(in crate::shell) fn icon(
         Content::Empty => "icons/search.svg",
         Content::Help => "icons/book-open.svg",
         Content::Memory => "icons/memory-stick.svg",
-        Content::Artifact => "icons/frame.svg",
         Content::Settings => "icons/settings.svg",
         Content::HaloLog => "icons/square-terminal.svg",
         Content::View(program) => {

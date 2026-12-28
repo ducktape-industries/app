@@ -451,8 +451,8 @@ which panes the desks hold.
 
 Several networks are open at once, so nothing pressed in a window is ever
 asked of the network in front. Each press carries its own network (`on`): a
-view's link comes through that network's `Seats`, the chrome, the bell, an
-artifact and the tray hold the `Net` they draw. The one in front stands in
+view's link comes through that network's `Seats`, the chrome, the bell and
+the tray hold the `Net` they draw. The one in front stands in
 only where no window was pressed: the command line, a launch's links. The
 key pressed for Spotlight carries its window the same way: `Windows` opens
 it over that window, whatever the window shows, and closes it there on a

@@ -207,8 +207,6 @@ push-contract.workspace = true
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 view-runner = { path = "../view-runner" }
-# an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files.workspace = true
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
 harness.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

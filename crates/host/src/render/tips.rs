@@ -15,7 +15,7 @@ pub(super) struct Tip {
 struct Drawing {
     content: Arc<wire::Node>,
     tree: Entity<ViewTree>,
-    _said: [Subscription; 5],
+    _said: [Subscription; 4],
 }
 
 impl Tip {
@@ -103,7 +103,6 @@ impl ViewTree {
             _said: [
                 Self::says_what::<wire::Event>(&tree, cx),
                 Self::says_what::<web::Opened>(&tree, cx),
-                Self::says_what::<web::OpenArtifact>(&tree, cx),
                 Self::says_what::<Dropped>(&tree, cx),
                 Self::says_what::<InputTaken>(&tree, cx),
             ],

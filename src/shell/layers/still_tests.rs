@@ -263,27 +263,23 @@ fn the_updaters_word_draws_the_updates_page_alone(cx: &mut TestAppContext) {
     assert_eq!(rest(), before, "the page's words drew a cached layer");
 }
 
-/// A view waking beside an artifact or a pane of Settings draws neither.
+/// A view waking beside a pane of Settings leaves it as it is.
 #[gpui_kit::test]
-fn a_view_waking_draws_no_artifact_and_no_settings_beside_it(cx: &mut TestAppContext) {
+fn a_view_waking_draws_no_settings_beside_it(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = desk(DrawnLayout::Sidebar, cx);
     let other = instance_of(&view, OTHER, &mut native);
-    for (beside, over) in [
-        (layout::Content::Artifact, VIEW),
-        (layout::Content::Settings, OTHER),
-    ] {
-        let under_it = layout::Landing {
-            at: Some(instance_of(&view, over, &mut native)),
-            side: Some(layout::Side::Bottom),
-            ..layout::Landing::default()
-        };
-        pane(&view, PaneMessage::Another(beside), &mut native);
-        let front = native.update(|_, cx| view.read(cx).layout(cx).focused());
-        pane(&view, PaneMessage::Put(front, under_it), &mut native);
-    }
+    let under_it = layout::Landing {
+        at: Some(other),
+        side: Some(layout::Side::Bottom),
+        ..layout::Landing::default()
+    };
+    let settings = PaneMessage::Another(layout::Content::Settings);
+    pane(&view, settings, &mut native);
+    let front = native.update(|_, cx| view.read(cx).layout(cx).focused());
+    pane(&view, PaneMessage::Put(front, under_it), &mut native);
     settle(&mut native);
-    let drawn = || counts(key, &["renders.artifact", "renders.overlays"]);
+    let drawn = || counts(key, &["renders.overlays"]);
     let (before, tree) = (drawn(), tree_renders(OTHER));
     assert!(before.iter().all(|drawn| *drawn > 0), "{before:?}");
     for _ in 0..3 {

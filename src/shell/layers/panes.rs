@@ -35,7 +35,7 @@ use super::super::ink::{self, Copies, Ink};
 use super::super::shortcuts::{self, Does};
 use super::super::{PaneMessage, WindowKey, WindowKind, WindowRoot, layout, pane_drag, theme};
 use super::carried::Page;
-use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
+use super::{EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
 use crate::runtime::{Seat, Standin};
@@ -272,7 +272,7 @@ impl PaneLayer {
                 .or_insert_with(|| (cx.focus_handle(), None))
                 .0
                 .clone();
-            let (app, key, kind, desk) = (self.app.clone(), self.key, self.kind, self.desk.clone());
+            let (app, key, kind) = (self.app.clone(), self.key, self.kind);
             let (help, dark) = (self.help.clone(), self.dark.clone());
             let desk_window = self.window.clone();
             let menus = (self.overlays.clone(), self.menu.clone());
@@ -306,18 +306,6 @@ impl PaneLayer {
                     (None, Content::HaloLog) => {
                         Body::HaloLog(cx.new(|cx| HaloLogPane::new(&app, &dark, window, cx)))
                     }
-                    (None, Content::Artifact) => Body::Artifact(cx.new(|cx| {
-                        ArtifactPane::new(
-                            &app,
-                            &desk,
-                            &slices.showing,
-                            &dark,
-                            key,
-                            instance,
-                            window,
-                            cx,
-                        )
-                    })),
                     (None, Content::Empty) => Body::Empty(cx.new(|cx| {
                         EmptyPane::window(
                             &app,
@@ -637,16 +625,14 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
     }
 }
 
-/// What a pane shows: its seat's tree or standin, the app's own Help, an
-/// artifact, Settings, or an empty window's finder, each a cached view of its
-/// own; or debug mode's Memory window, uncached, so it reads on every frame
-/// the window draws.
+/// What a pane shows: its seat's tree or standin, the app's own Help, Settings,
+/// or an empty window's finder, each a cached view of its own; or debug mode's
+/// Memory window, uncached, so it reads on every frame the window draws.
 enum Body {
     Seat(Observed<Seat>),
     Empty(Entity<EmptyPane>),
     Help(Entity<HelpPane>),
     Memory(Entity<MemoryPane>),
-    Artifact(Entity<super::ArtifactPane>),
     Settings(Entity<OverlayLayer>),
     HaloLog(Entity<HaloLogPane>),
     /// A view pane whose seat is not there yet: nothing, until `Seats` says.
@@ -696,9 +682,6 @@ impl PaneView {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Body::Memory(memory) => AnyView::from(memory.clone()).into_any_element(),
-            Body::Artifact(artifact) => AnyView::from(artifact.clone())
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element(),
             Body::HaloLog(log) => AnyView::from(log.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
@@ -861,7 +844,7 @@ impl PaneAction {
                 (Self::Close, shown.tabs.is_empty()),
             ],
             false => [
-                (Self::CopyLink, shown.links),
+                (Self::CopyLink, shown.is_view),
                 (Self::PopIn, shown.pops_in),
                 (Self::Close, true),
             ],
@@ -871,10 +854,10 @@ impl PaneAction {
     /// The rows of `More`.
     fn listed(shown: &StripDrawn) -> Vec<Self> {
         Self::those([
-            (Self::CopyLink, shown.links),
+            (Self::CopyLink, shown.is_view),
             (Self::Another, true),
             (Self::Alone, shown.alone == Some(false)),
-            (Self::PopOut, shown.pops_out),
+            (Self::PopOut, shown.is_view),
             (Self::CloseTabs, !shown.tabs.is_empty()),
         ])
     }
@@ -1103,7 +1086,7 @@ impl Strip {
             on_desk,
             ..
         } = shown;
-        let copies = (shown.links).then(|| Copies::of(&"copy-link".into(), window, cx));
+        let copies = (shown.is_view).then(|| Copies::of(&"copy-link".into(), window, cx));
         let buttons = PaneAction::of(&shown).into_iter();
         let buttons: Vec<_> = buttons
             .map(|action| match action {

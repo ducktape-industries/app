@@ -64,6 +64,9 @@ impl DeskSeats {
         for seating in windows.read(cx).seatings() {
             self.follow(&seating.desk, &mut followed, cx);
             self.follow(&seating.sidebar, &mut followed, cx);
+            if pages_lie_over_the_window() {
+                self.follow(&seating.overlays, &mut followed, cx);
+            }
         }
         self.followed = followed;
         let held = self.nets.read(cx).held();
@@ -135,6 +138,7 @@ impl DeskSeats {
             (layouts, windows.handles().clone(), windows.front(), nets)
         };
         let mut slotted = BTreeMap::new();
+        let mut under_an_overlay: Vec<(Entity<Seats>, u64, bool)> = Vec::new();
         let mut wanted: Vec<(Entity<Seats>, BTreeMap<u64, Place>)> = nets
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
@@ -146,6 +150,7 @@ impl DeskSeats {
             };
             let window = handles.get(&key).copied();
             let in_front = front == Some(key) && !seating.covered;
+            let is_under = seating.overlays.read(cx).get().is_some();
             let views = layout
                 .panes
                 .iter()
@@ -163,6 +168,7 @@ impl DeskSeats {
                     ..*placed
                 };
                 places.insert(pane.instance, (program, window, placed));
+                under_an_overlay.push((seats.clone(), pane.instance, is_under));
             }
             if let Some(sidebar) = sidebar {
                 let window = window.map(|window| (window, sidebar.body, in_front));
@@ -188,6 +194,14 @@ impl DeskSeats {
         for (seats, places) in wanted {
             seats.update(cx, |seats, cx| seats.place(places, cx));
         }
+        if pages_lie_over_the_window() {
+            for (seats, instance, is_under) in under_an_overlay {
+                let seat = seats.read(cx).seat(instance);
+                if let Some(seat) = seat {
+                    seat.update(cx, |seat, cx| seat.set_web_covered(is_under, cx));
+                }
+            }
+        }
     }
 
     fn turning_from(&mut self, windows: &Entity<Windows>, instance: u64, cx: &App) {
@@ -210,7 +224,6 @@ impl DeskSeats {
             | SeatsEvent::OpenLinkFrom(_, instance, ..)
             | SeatsEvent::OpenWindow(_, instance, _)
             | SeatsEvent::OpenPane(_, instance, ..)
-            | SeatsEvent::OpenArtifact(_, instance, _)
             | SeatsEvent::Show(_, instance, _)
                 if is_covered(&windows, *instance, cx) => {}
             SeatsEvent::Title(instance, title) => {
@@ -302,12 +315,6 @@ impl DeskSeats {
                     windows.open_link_pane(&on, link, Some((program, *instance)), *in_front, cx)
                 });
             }
-            SeatsEvent::OpenArtifact(_, instance, link) => {
-                let beside = holding(&windows, *instance, cx);
-                windows.update(cx, |windows, cx| {
-                    windows.open_artifact(&on, beside, link, cx)
-                });
-            }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 windows.update(cx, |windows, cx| windows.show_account_of(&on, cx));
             }
@@ -384,6 +391,12 @@ fn tell_opened(windows: &Entity<Windows>, instance: u64, before: Named, cx: &mut
 fn is_covered(windows: &Entity<Windows>, instance: u64, cx: &App) -> bool {
     (windows.read(cx).seatings().iter())
         .any(|seating| seating.covered && seating.holds(instance, cx))
+}
+
+/// The shell frames an artifact's page itself, above all this app draws, so one has to go out of sight
+/// for a menu or the launcher to be seen over it.
+fn pages_lie_over_the_window() -> bool {
+    ducktape_host::contract::os().artifact_frames().is_some()
 }
 
 fn holding(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Entity<Desk>> {

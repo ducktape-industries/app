@@ -237,8 +237,8 @@ on one screen writes one as its battery moves, and the time the app was ended in
 
 ## The artifact sheet
 
-On iOS an artifact piece (a page attachment, drawn as its link line where the host has no web view) opens full screen
-in WebKit: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact.rs`, the host's `contract::Artifacts`.
+On iOS an artifact piece is a card, in a message as in the view of the program that keeps the page, and its press opens
+the page full screen in WebKit, since a hand needs the whole screen for one: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact.rs`, the host's `contract::Artifacts`.
 - Every `duck://` request is the host's read (`runtime::artifact`), answered with `crates/artifact-fence`'s policy and
   `no-store`; `duck` is the only scheme registered, and the data store is the sheet's own and not kept.
 - The fence's content rule list, compiled once a launch, is on the web view before its first load; a list that does

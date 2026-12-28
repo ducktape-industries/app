@@ -1,7 +1,6 @@
 //! The layers one OS window stacks: each a view of its own over the
 //! shell's entities, cached where it can be.
 
-mod artifact_pane;
 mod carried;
 mod chrome;
 #[cfg(test)]
@@ -26,7 +25,6 @@ mod teardown;
 pub(super) mod tests;
 mod toast;
 
-pub(super) use artifact_pane::ArtifactPane;
 pub(super) use carried::CarriedLayer;
 pub(super) use chrome::{
     BAR, Chrome, Inset, NETWORK_RAIL, SIDEBAR, chrome_inset, sidebar_width_of, tab_label,

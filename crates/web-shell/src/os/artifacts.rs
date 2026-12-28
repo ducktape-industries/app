@@ -2,7 +2,7 @@
 //! artifact's own network pairs with it (`/v1/artifact`), over its pane (`ArtifactFrames`) or full screen on a touch screen (`Artifacts`); the page
 //! answers its every read from the node, and a page the node does not pair shows why in the frame.
 
-use ducktape_host::contract::{ArtifactFrame, ArtifactFrames, Artifacts};
+use ducktape_host::contract::{ArtifactFrame, ArtifactFrames, Artifacts, FramedAt};
 use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 use noded_client::wire::Artifact;
 use std::cell::RefCell;
@@ -29,7 +29,8 @@ impl ArtifactFrames for WebArtifacts {
             .expect("a page has a document");
         let body = document.body().expect("a page has a body");
         let frame = Frame::open(address, &body);
-        frame.set(&[("position", "fixed"), ("display", "none")]);
+        frame.set(&[("position", "fixed")]);
+        frame.place(None);
         Box::new(frame)
     }
 }
@@ -162,10 +163,13 @@ impl Frame {
 }
 
 impl ArtifactFrame for Frame {
-    fn place(&self, bounds: Option<[f32; 4]>) {
-        let Some([x, y, width, height]) = bounds else {
-            return self.set(&[("display", "none")]);
+    /// Out of sight it is still laid out, since a browser forgets how far a frame that is not was scrolled.
+    fn place(&self, at: Option<FramedAt>) {
+        let Some(at) = at else {
+            return self.set(&[("visibility", "hidden")]);
         };
+        let [x, y, width, height] = at.bounds;
+        let cut = cut_to(at);
         let (x, y, width, height) = (
             format!("{x}px"),
             format!("{y}px"),
@@ -173,11 +177,12 @@ impl ArtifactFrame for Frame {
             format!("{height}px"),
         );
         self.set(&[
-            ("display", "block"),
+            ("visibility", "visible"),
             ("left", &x),
             ("top", &y),
             ("width", &width),
             ("height", &height),
+            ("clip-path", &cut),
         ]);
     }
 
@@ -188,6 +193,16 @@ impl ArtifactFrame for Frame {
             let _ = port.post_message(&message);
         }
     }
+}
+
+/// What is cut off of a page seen in part, side by side as CSS writes them: the top, the right, the bottom, the left.
+fn cut_to(FramedAt { bounds, within }: FramedAt) -> String {
+    let [x, y, width, height] = bounds;
+    let [seen_x, seen_y, seen_width, seen_height] = within;
+    let (top, left) = (seen_y - y, seen_x - x);
+    let right = width - left - seen_width;
+    let bottom = height - top - seen_height;
+    format!("inset({top}px {right}px {bottom}px {left}px)")
 }
 
 impl Drop for Frame {
@@ -302,8 +317,11 @@ impl Drop for Sheet {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOT_ANNOUNCED, NOT_PAIRED, paired};
+    use super::{ArtifactFrame, Frame, FramedAt, NOT_ANNOUNCED, NOT_PAIRED, cut_to, paired};
     use noded_client::wire::Artifact;
+    use wasm_bindgen::JsCast as _;
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen_futures::JsFuture;
     use wasm_bindgen_test::wasm_bindgen_test;
 
     fn announced(pages: &[&str]) -> Option<Artifact> {
@@ -311,6 +329,54 @@ mod tests {
             origin: "https://artifact.pond.example".into(),
             pages: pages.iter().map(|page| (*page).to_owned()).collect(),
         })
+    }
+
+    async fn holding(html: &str) -> Frame {
+        let document = crate::node::page().document().expect("a document");
+        let frame = document.create_element("iframe").expect("an iframe");
+        let frame: web_sys::HtmlIFrameElement = frame.unchecked_into();
+        frame.set_attribute("srcdoc", html).expect("its page");
+        let loads = js_sys::Promise::new(&mut |loaded, _| frame.set_onload(Some(&loaded)));
+        let body = document.body().expect("a body");
+        body.append_child(&frame).expect("framed");
+        JsFuture::from(loads).await.expect("loaded");
+        Frame {
+            frame,
+            port: Default::default(),
+            _loaded: Closure::new(|| {}),
+            _answers: Closure::new(|_| {}),
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_page_back_in_sight_is_where_it_was_scrolled_to() {
+        let bounds = [0., 0., 300., 200.];
+        let at = FramedAt {
+            bounds,
+            within: bounds,
+        };
+        let page = holding("<div style=\"height:2000px\"></div>").await;
+        page.place(Some(at));
+        let window = page.frame.content_window().expect("its window");
+        window.scroll_to_with_x_and_y(0., 400.);
+        page.place(None);
+        let is_laid_out = page.frame.offset_height() > 0;
+        page.place(Some(at));
+        assert_eq!(window.page_y_offset(), Ok(400.));
+        assert!(is_laid_out);
+    }
+
+    #[wasm_bindgen_test]
+    fn a_page_seen_in_part_is_cut_to_that_part() {
+        let bounds = [100., 50., 400., 300.];
+        let whole = FramedAt {
+            bounds,
+            within: bounds,
+        };
+        assert_eq!(cut_to(whole), "inset(0px 0px 0px 0px)");
+        let within = [110., 80., 300., 200.];
+        let part = FramedAt { bounds, within };
+        assert_eq!(cut_to(part), "inset(30px 90px 70px 10px)");
     }
 
     #[wasm_bindgen_test]

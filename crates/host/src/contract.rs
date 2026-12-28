@@ -757,10 +757,19 @@ pub trait ArtifactFrames: Send + Sync {
     fn open(&self, address: &str) -> Box<dyn ArtifactFrame>;
 }
 
+/// Where a framed page is, each `[x, y, width, height]` of the window in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FramedAt {
+    /// The room it takes.
+    pub bounds: [f32; 4],
+    /// What of it is seen: the rest is scrolled or cut off where it stands.
+    pub within: [f32; 4],
+}
+
 /// One artifact page a shell frames.
 pub trait ArtifactFrame {
-    /// Shows it over `[x, y, width, height]` of the window, in logical pixels, or hides it with `None`.
-    fn place(&self, bounds: Option<[f32; 4]>);
+    /// Shows it there, or hides it with `None`; shown again, it is where it was scrolled to.
+    fn place(&self, at: Option<FramedAt>);
     /// Loads its page again.
     fn reload(&self);
 }
@@ -1835,6 +1844,48 @@ pub mod testing {
         static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
         static TEST_CARDS: std::cell::Cell<Option<&'static TestCards>> = const { std::cell::Cell::new(None) };
         static TEST_TAB: std::cell::Cell<Option<&'static TestTab>> = const { std::cell::Cell::new(None) };
+        static TEST_FRAMES: std::cell::Cell<Option<&'static TestFrames>> = const { std::cell::Cell::new(None) };
+    }
+
+    type Lies = Arc<std::sync::Mutex<Option<FramedAt>>>;
+
+    /// A test's shell that frames an artifact's page itself, as a browser's does.
+    #[derive(Default)]
+    pub struct TestFrames(std::sync::Mutex<Vec<(String, Lies)>>);
+
+    impl TestFrames {
+        /// Gives this test thread's OS such frames.
+        pub fn kept() -> &'static TestFrames {
+            let frames: &'static TestFrames = Box::leak(Box::default());
+            TEST_FRAMES.set(Some(frames));
+            frames
+        }
+
+        /// Where the page framed last lies, `None` where it is out of sight; and its address.
+        pub fn last(&self) -> Option<(String, Option<FramedAt>)> {
+            let frames = self.0.lock().expect("the frames");
+            let (address, lies) = frames.last()?;
+            Some((address.clone(), *lies.lock().expect("where it lies")))
+        }
+    }
+
+    impl ArtifactFrames for TestFrames {
+        fn open(&self, address: &str) -> Box<dyn ArtifactFrame> {
+            let lies = Lies::default();
+            let mut frames = self.0.lock().expect("the frames");
+            frames.push((address.to_owned(), lies.clone()));
+            Box::new(TestFrame(lies))
+        }
+    }
+
+    struct TestFrame(Lies);
+
+    impl ArtifactFrame for TestFrame {
+        fn place(&self, at: Option<FramedAt>) {
+            *self.0.lock().expect("where it lies") = at;
+        }
+
+        fn reload(&self) {}
     }
 
     /// A test's browser tab: what the app told it, in order.
@@ -2070,6 +2121,11 @@ pub mod testing {
         fn tab_history(&self) -> Option<&dyn TabHistory> {
             let tab: &dyn TabHistory = TEST_TAB.with(std::cell::Cell::get)?;
             Some(tab)
+        }
+
+        fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {
+            let frames: &dyn ArtifactFrames = TEST_FRAMES.with(std::cell::Cell::get)?;
+            Some(frames)
         }
 
         fn dirs(&self) -> &Dirs {

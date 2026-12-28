@@ -2551,9 +2551,9 @@ impl Root {
                 self.publish_window(cx);
                 cx.notify();
             }
-            SeatsEvent::OpenLink(_, _, link)
-            | SeatsEvent::OpenWindow(_, _, link)
-            | SeatsEvent::OpenArtifact(_, _, link) => self.open_link(link, cx),
+            SeatsEvent::OpenLink(_, _, link) | SeatsEvent::OpenWindow(_, _, link) => {
+                self.open_link(link, cx)
+            }
             SeatsEvent::OpenLinkFrom(_, _, link, origin) => {
                 self.open_link_as(link, Opens::ForALook(*origin), cx)
             }

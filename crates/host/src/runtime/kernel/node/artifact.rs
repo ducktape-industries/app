@@ -1,11 +1,15 @@
-//! Artifacts on this host: what a page's `duck://` address answers (`read`, a range `range`),
-//! read-only from the connected node, a folder's entries a page at a time (`list`),
-//! and the follower that tells a page its file changed (`follow`).
+//! Artifacts on this host: what a page's `duck://` address answers (`read`, a range `range`), read-only from the
+//! connected node by whichever program the address names (`contents`), and the follower that tells a page its file
+//! changed (`follow`).
 use super::*;
 use crate::runtime::roster::{Reached, reconnected};
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use futures::channel::mpsc;
 use noded_client::Asked;
+
+mod contents;
+mod older;
+use contents::Held;
 
 pub struct Read {
     pub status: u16,
@@ -31,8 +35,8 @@ struct Located {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Source {
-    File(String),
-    Member { zip_path: String, member: String },
+    File(Vec<String>),
+    Member { zip: Vec<String>, member: String },
     Blob(abi::BlobId),
 }
 
@@ -41,17 +45,21 @@ type Archive = zip::ZipArchive<std::io::Cursor<std::sync::Arc<[u8]>>>;
 impl Source {
     fn name(&self) -> String {
         match self {
-            Source::File(path) | Source::Member { zip_path: path, .. } => path.clone(),
+            Source::File(path) | Source::Member { zip: path, .. } => spelled(path),
             Source::Blob(id) => abi::hex(id.digest()),
         }
     }
+}
+
+fn spelled(path: &[String]) -> String {
+    format!("/{}", path.join("/"))
 }
 
 /// `unread` moves when a read of the file its pages show reached no node, for the followers of those pages.
 #[derive(Default)]
 struct Shown {
     pages: usize,
-    unpacked: Option<(abi::BlobId, Archive)>,
+    unpacked: Option<(Vec<u8>, Archive)>,
     unread: tokio::sync::watch::Sender<()>,
 }
 
@@ -91,13 +99,13 @@ fn showing(key: ShownKey) -> Showing {
 pub fn hold(address: &str) -> Option<Showing> {
     let Located {
         chain,
-        source: Source::Member { zip_path, .. },
+        source: Source::Member { zip, .. },
         ..
     } = source(address)?
     else {
         return None;
     };
-    Some(showing((chain.to_string(), zip_path)))
+    Some(showing((chain.to_string(), spelled(&zip))))
 }
 
 fn unread_of(key: ShownKey) -> (Showing, tokio::sync::watch::Receiver<()>) {
@@ -115,15 +123,15 @@ fn tell_followers(key: &ShownKey) -> bool {
     (shown().get(key)).is_some_and(|page| page.unread.send(()).is_ok())
 }
 
-fn unpacked(key: &ShownKey, file: &abi::BlobId) -> Option<Archive> {
+fn unpacked(key: &ShownKey, version: &[u8]) -> Option<Archive> {
     let shown = shown();
     let (at, archive) = shown.get(key)?.unpacked.as_ref()?;
-    (at == file).then(|| archive.clone())
+    (at == version).then(|| archive.clone())
 }
 
-fn keep(key: &ShownKey, file: abi::BlobId, archive: &Archive) {
+fn keep(key: &ShownKey, version: Vec<u8>, archive: &Archive) {
     if let Some(entry) = shown().get_mut(key) {
-        entry.unpacked = Some((file, archive.clone()));
+        entry.unpacked = Some((version, archive.clone()));
     }
 }
 
@@ -142,8 +150,8 @@ fn located(address: &str, roster: &crate::runtime::Roster) -> Option<Located> {
     let program = roster.named(&link.program);
     let read = reads_as(roster, &program);
     let source = match (read, link.tail.as_slice()) {
-        (Some(ArtifactKind::File), tail) if !tail.is_empty() => in_files(tail, folder.is_some())?,
-        (Some(ArtifactKind::Blob), [hex]) if folder.is_none() => {
+        (Some(Reads::ByLink), tail) if !tail.is_empty() => at_link(tail, folder.is_some())?,
+        (Some(Reads::Blob), [hex]) if folder.is_none() => {
             let digest = noded_client::hex::hex_decode(hex).ok()?;
             Source::Blob(abi::BlobId::Sha256(digest.try_into().ok()?))
         }
@@ -156,31 +164,31 @@ fn located(address: &str, roster: &crate::runtime::Roster) -> Option<Located> {
     })
 }
 
-fn in_files(tail: &[String], folder: bool) -> Option<Source> {
-    let path = |segments: &[String]| format!("/{}", segments.join("/"));
+fn at_link(tail: &[String], folder: bool) -> Option<Source> {
     let zipped = tail
         .iter()
         .position(|segment| segment.to_ascii_lowercase().ends_with(".zip"));
     let Some(at) = zipped else {
-        return (!folder).then(|| Source::File(path(tail)));
+        return (!folder).then(|| Source::File(tail.to_vec()));
     };
-    let (zip_path, inside) = tail.split_at(at + 1);
+    let (zip, inside) = tail.split_at(at + 1);
     let named = inside.join("/");
     let member = match (folder, inside.is_empty()) {
-        (false, true) => return Some(Source::File(path(tail))),
+        (false, true) => return Some(Source::File(tail.to_vec())),
         (false, false) => named,
         (true, true) => "index.html".to_owned(),
         (true, false) => format!("{named}/index.html"),
     };
     Some(Source::Member {
-        zip_path: path(zip_path),
+        zip: zip.to_vec(),
         member,
     })
 }
 
+/// How what stands at a program's links is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ArtifactKind {
-    File,
+enum Reads {
+    ByLink,
     Blob,
 }
 
@@ -197,67 +205,53 @@ fn roster_on(chain: &ducklink::ChainId) -> crate::runtime::Roster {
         .unwrap_or_default()
 }
 
-fn reads_as(roster: &crate::runtime::Roster, program: &str) -> Option<ArtifactKind> {
+fn reads_as(roster: &crate::runtime::Roster, program: &str) -> Option<Reads> {
     let program = roster.current(program);
     let blobs = roster
         .roles()
         .and_then(|roles| roles.bound(abi::role::BLOBS).ok().cloned())
         .unwrap_or_else(|| "blobs".to_owned());
-    let files = roster.serves_files(&program);
+    let by_link = roster.gives_contents(&program);
     let blobs = program == roster.current(&blobs);
-    match (files, blobs) {
-        (true, _) => Some(ArtifactKind::File),
-        (_, true) => Some(ArtifactKind::Blob),
+    match (by_link, blobs) {
+        (true, _) => Some(Reads::ByLink),
+        (_, true) => Some(Reads::Blob),
         _ => None,
     }
 }
 
-const FILES_ASKED: &[&str] = &["Stat", "List"];
-
-const FILES_ANSWERED: &[&str] = &["Stat", "Listing"];
-
-pub fn reads_files(section: &[u8]) -> bool {
-    use program::schema::diff::{Change, Direction, agrees};
-    let Ok(declared) = abi::decode::<borsh::schema::BorshSchemaContainer>(section) else {
-        return false;
-    };
-    let Some(roots) = program::schema::roots(&declared) else {
-        return false;
-    };
-    let asked = borsh::schema::BorshSchemaContainer::for_type::<files::Query>();
-    let answered = borsh::schema::BorshSchemaContainer::for_type::<files::Reply>();
-    let sent = agrees(
-        &asked,
-        asked.declaration(),
-        &declared,
-        roots.query,
-        FILES_ASKED,
-        Direction::Sends,
-    );
-    let read = agrees(
-        &answered,
-        answered.declaration(),
-        &declared,
-        roots.reply,
-        FILES_ANSWERED,
-        Direction::Reads,
-    );
-    sent.iter()
-        .chain(&read)
-        .all(|difference| difference.change != Change::Breaking)
+/// Whether the program whose interface is `section` gives what stands at its own links.
+pub fn gives_contents(section: &[u8]) -> bool {
+    borsh_json::Interface::read(section).is_ok_and(|interface| contents::is_given_by(&interface))
 }
 
+/// The interface of a program that gives what stands at its links, and nothing else.
 #[cfg(any(test, feature = "test-support"))]
-pub fn files_declared_for_test() -> Vec<u8> {
-    abi::encode(&abi::section::schema::interface::<
-        u8,
-        files::Query,
-        files::Reply,
-    >("files", &[], &[]))
+pub fn contents_declared_for_test() -> Vec<u8> {
+    #[allow(dead_code)]
+    #[derive(borsh::BorshSchema)]
+    enum Query {
+        LinkContents(store::contents::LinkContents),
+    }
+    #[allow(dead_code)]
+    #[derive(borsh::BorshSchema)]
+    enum Reply {
+        LinkContents(Option<store::contents::LinkedContents>),
+    }
+    abi::encode(&abi::section::schema::interface::<u8, Query, Reply>(
+        "contents",
+        &[],
+        &[],
+    ))
 }
 
 pub fn serves(address: &str) -> bool {
     source(address).is_some()
+}
+
+/// Whether what stands at `address` is a blob. No view opens one: its address says neither what it is nor whose.
+pub fn is_a_blob(address: &str) -> bool {
+    source(address).is_some_and(|located| matches!(located.source, Source::Blob(_)))
 }
 
 fn said(status: u16, words: Phrase) -> Read {
@@ -319,13 +313,6 @@ impl NoNode {
             NoNode::NotOn(status, why) => said(status, why),
         }
     }
-
-    fn said(self) -> Phrase {
-        match self {
-            NoNode::Unreached(_) => UNREACHED.into(),
-            NoNode::NotOn(_, why) => why,
-        }
-    }
 }
 
 fn on_network(chain: &ducklink::ChainId) -> Result<Node, NoNode> {
@@ -372,19 +359,6 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, NoNode> {
             ))
         }
     }
-}
-
-async fn ask(node: &Node, program: &str, query: files::Query) -> Result<files::Reply, Asked> {
-    let answer = (node.client)
-        .query(
-            crate::backend::Layer::Confirmed,
-            &*node.signer(),
-            node.network.as_bytes(),
-            program,
-            abi::encode(&query),
-        )
-        .await?;
-    abi::decode(&answer).map_err(|refusal| Asked::Node(noded_client::Error::Decode(refusal)))
 }
 
 fn failed(asked: Asked) -> Read {
@@ -449,13 +423,6 @@ fn no_file(path: &str) -> Read {
     )
 }
 
-fn misanswered(node_said: &str) -> Phrase {
-    phrase(
-        format!("Files answered {node_said} in a shape this app does not read."),
-        format!("Files가 {node_said}에 이 앱이 읽지 못하는 형태로 답했습니다."),
-    )
-}
-
 fn not_read(id: &abi::BlobId) -> Read {
     let id = abi::hex(id.digest());
     said(
@@ -481,176 +448,59 @@ where
     }
 }
 
-async fn object_of<Asking>(
-    ask: &impl Fn(files::Query) -> Asking,
-    path: &str,
-) -> Result<abi::BlobId, Read>
-where
-    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
-{
-    let stat = files::Query::Stat {
-        path: path.to_owned(),
-        at: None,
-    };
-    match ask(stat).await {
-        Ok(files::Reply::Stat { entry, .. }) => match entry.map(|entry| entry.node) {
-            Some(files::Node::File { file, .. }) => Ok(file),
-            Some(_) => Err(said(
-                404,
-                phrase(
-                    format!("{path} is a folder."),
-                    format!("{path}은(는) 폴더입니다."),
-                ),
-            )),
-            None => Err(no_file(path)),
-        },
-        Ok(_) => Err(said(502, misanswered("Stat"))),
-        Err(asked) => Err(failed(asked)),
-    }
-}
-
-struct Piece {
-    chunk: abi::BlobId,
-    within: u64,
-    take: u64,
-}
-
-fn pieces(object: &files::FileObj, offset: u64, len: u64) -> Result<Vec<Piece>, Read> {
-    let end = offset.saturating_add(len).min(object.size);
-    let mut pieces = Vec::new();
-    let mut at = offset;
-    while at < end {
-        let index = at / files::CHUNK_SIZE;
-        let within = at % files::CHUNK_SIZE;
-        let take = (end - at).min(files::CHUNK_SIZE - within);
-        let held = usize::try_from(index).ok();
-        let Some(chunk) = held.and_then(|index| object.chunks.get(index).copied()) else {
-            let lacks = phrase(
-                format!("The file lacks chunk {index}."),
-                format!("파일에 조각 {index}이(가) 없습니다."),
-            );
-            return Err(said(502, lacks));
-        };
-        pieces.push(Piece {
-            chunk,
-            within,
-            take,
-        });
-        at += take;
-    }
-    Ok(pieces)
-}
-
-async fn object_bytes<Kepting>(
-    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
-    file: abi::BlobId,
-    offset: u64,
-    len: u64,
-) -> Result<(u64, Vec<u8>), Read>
-where
-    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
-{
-    let object = one(blobs, file).await?;
-    let object: files::FileObj = abi::decode(&object[..]).map_err(|refusal| {
-        let id = abi::hex(file.digest());
-        said(
-            502,
-            phrase(
-                format!("File object {id} does not read: {}", refusal.sentence),
-                format!("파일 객체 {id}을(를) 읽지 못했습니다: {}", refusal.sentence),
-            ),
-        )
-    })?;
-    let pieces = pieces(&object, offset, len)?;
-    let spanned: std::collections::BTreeSet<_> = pieces.iter().map(|piece| piece.chunk).collect();
-    let chunks: std::collections::BTreeMap<_, _> =
-        (blobs(spanned.into_iter().collect()).await.into_iter()).collect();
-    let mut body = Vec::new();
-    for piece in pieces {
-        let chunk = match chunks.get(&piece.chunk) {
-            Some(Ok(chunk)) => chunk,
-            Some(Err(fetch)) => return Err(unread(&piece.chunk, fetch)),
-            None => return Err(not_read(&piece.chunk)),
-        };
-        let span = usize::try_from(piece.within)
-            .ok()
-            .zip(usize::try_from(piece.within + piece.take).ok());
-        let Some(bytes) = span.and_then(|(from, to)| chunk.get(from..to)) else {
-            let id = abi::hex(piece.chunk.digest());
-            return Err(said(
-                502,
-                phrase(
-                    format!("Blob {id} is shorter than its file says."),
-                    format!("블롭 {id}이(가) 파일에 적힌 길이보다 짧습니다."),
-                ),
-            ));
-        };
-        body.extend_from_slice(bytes);
-    }
-    Ok((object.size, body))
-}
-
-async fn file_read<Asking, Kepting>(
-    ask: &impl Fn(files::Query) -> Asking,
-    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
-    path: &str,
+/// What stands at `path`, whole: `held` answers a range of what its program keeps there.
+async fn file_read<Holding>(
+    held: &impl Fn(Vec<String>, u64, u64) -> Holding,
+    path: &[String],
 ) -> Read
 where
-    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
-    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
+    Holding: std::future::Future<Output = Result<Option<Held>, Read>>,
 {
-    let read = match object_of(ask, path).await {
-        Ok(file) => object_bytes(blobs, file, 0, u64::MAX).await,
-        Err(read) => Err(read),
-    };
-    match read {
-        Ok((_, body)) => Read {
+    let at = spelled(path);
+    match held(path.to_vec(), 0, u64::MAX).await {
+        Ok(Some(held)) => Read {
             status: 200,
-            mime: mime(path).to_owned(),
-            body,
+            mime: mime(&at).to_owned(),
+            body: held.bytes,
             location: None,
             unreached: false,
         },
+        Ok(None) => no_file(&at),
         Err(read) => read,
     }
 }
 
-async fn member_read<Asking, Kepting>(
-    ask: &impl Fn(files::Query) -> Asking,
-    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
+async fn member_read<Holding>(
+    held: &impl Fn(Vec<String>, u64, u64) -> Holding,
     key: ShownKey,
+    zip: &[String],
     member: &str,
     most: u64,
 ) -> Read
 where
-    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
-    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
+    Holding: std::future::Future<Output = Result<Option<Held>, Read>>,
 {
-    let zip_path = key.1.clone();
-    let stat = files::Query::Stat {
-        path: zip_path.clone(),
-        at: None,
+    let zip_path = spelled(zip);
+    let version = match held(zip.to_vec(), 0, 0).await {
+        Ok(Some(there)) => there.version,
+        Ok(None) => {
+            let inside = member.split('/').map(str::to_owned);
+            let in_a_folder_so_named = Vec::from_iter(zip.iter().cloned().chain(inside));
+            return file_read(held, &in_a_folder_so_named).await;
+        }
+        Err(read) => return read,
     };
-    let entry = match ask(stat).await {
-        Ok(files::Reply::Stat { entry, .. }) => entry,
-        Ok(_) => return said(502, misanswered("Stat")),
-        Err(asked) => return failed(asked),
-    };
-    let file = match entry.map(|entry| entry.node) {
-        Some(files::Node::File { file, .. }) => file,
-        Some(_) => return file_read(ask, blobs, &format!("{zip_path}/{member}")).await,
-        None => return no_file(&zip_path),
-    };
-    let archive = match unpacked(&key, &file) {
+    let archive = match unpacked(&key, &version) {
         Some(archive) => archive,
         None => {
-            let unpacking = match object_bytes(blobs, file, 0, u64::MAX).await {
-                Ok((_, bytes)) => unpack(bytes, &zip_path),
+            let there = match held(zip.to_vec(), 0, u64::MAX).await {
+                Ok(Some(there)) => there,
+                Ok(None) => return no_file(&zip_path),
                 Err(read) => return read,
             };
-            match unpacking {
+            match unpack(there.bytes, &zip_path) {
                 Ok(archive) => {
-                    keep(&key, file, &archive);
+                    keep(&key, there.version, &archive);
                     archive
                 }
                 Err(read) => return read,
@@ -803,14 +653,16 @@ async fn read_now(
         Err(none) => return none.read(),
     };
     let (node, program) = (&node, program.as_str());
-    let asking = move |query: files::Query| ask(node, program, query);
+    let held = move |path: Vec<String>, offset, len| async move {
+        contents::held(node, program, &path, offset, len).await
+    };
     let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
     match source {
-        Source::File(path) => file_read(&asking, &blobs, path).await,
-        Source::Member { zip_path, member } => {
+        Source::File(path) => file_read(&held, path).await,
+        Source::Member { zip, member } => {
             let most = crate::backend::view_bytes();
-            let key = (chain.to_string(), zip_path.clone());
-            member_read(&asking, &blobs, key, member, most).await
+            let key = (chain.to_string(), spelled(zip));
+            member_read(&held, key, zip, member, most).await
         }
         Source::Blob(id) => match one(&blobs, *id).await {
             Ok(body) => {
@@ -869,147 +721,26 @@ pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
         Ok(node) => node,
         Err(none) => return sliced(none.read(), 0, u64::MAX),
     };
-    let (node, program) = (&node, program.as_str());
-    let asking = move |query: files::Query| ask(node, program, query);
-    let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
-    ranged(&asking, &blobs, &path, offset, limit).await
+    let read = contents::held(&node, &program, &path, offset, limit).await;
+    ranged(read, &path, offset)
 }
 
-async fn ranged<Asking, Kepting>(
-    ask: &impl Fn(files::Query) -> Asking,
-    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
-    path: &str,
-    offset: u64,
-    limit: u64,
-) -> Ranged
-where
-    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
-    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
-{
-    let read = match object_of(ask, path).await {
-        Ok(file) => object_bytes(blobs, file, offset, limit).await,
-        Err(read) => Err(read),
-    };
+fn ranged(read: Result<Option<Held>, Read>, path: &[String], offset: u64) -> Ranged {
+    let at = spelled(path);
     match read {
-        Ok((size, body)) => {
-            let end = offset.min(size) + body.len() as u64;
+        Ok(Some(held)) => {
+            let end = offset.min(held.size) + held.bytes.len() as u64;
             Ranged {
                 status: 200,
-                mime: mime(path).to_owned(),
-                total: Some(size),
-                body,
-                next: (end < size).then_some(end),
+                mime: mime(&at).to_owned(),
+                total: Some(held.size),
+                body: held.bytes,
+                next: (end < held.size).then_some(end),
             }
         }
+        Ok(None) => sliced(no_file(&at), 0, u64::MAX),
         Err(read) => sliced(read, 0, u64::MAX),
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub link: String,
-    pub name: String,
-    pub folder: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listed {
-    pub entries: Vec<Entry>,
-    pub next: Option<Vec<u8>>,
-}
-
-pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Phrase> {
-    let Ok(link) = ducklink::Link::parse(&folder) else {
-        return Err(phrase(
-            format!("{folder} is not a ducktape link."),
-            format!("{folder}은(는) ducktape 링크가 아닙니다."),
-        ));
-    };
-    let roster = roster_on(&link.chain);
-    let program = roster.named(&link.program);
-    let in_files = reads_as(&roster, &program) == Some(ArtifactKind::File);
-    if !in_files {
-        return Err(phrase(
-            format!("{folder} names no folder of files."),
-            format!("{folder}은(는) 파일 폴더의 주소가 아닙니다."),
-        ));
-    }
-    let node = on_network(&link.chain).map_err(NoNode::said)?;
-    let query = files::Query::List {
-        path: format!("/{}", link.tail.join("/")),
-        at: None,
-        page: files::PageRequest { after, limit: None },
-    };
-    match ask(&node, &program, query).await {
-        Ok(files::Reply::Listing { entries, .. }) => Ok(Listed {
-            entries: entries
-                .items
-                .into_iter()
-                .filter_map(|entry| entry_in(&link, entry))
-                .collect(),
-            next: entries.next,
-        }),
-        Ok(_) => Err(misanswered("List")),
-        Err(asked) => Err(asked.said()),
-    }
-}
-
-fn entry_in(folder: &ducklink::Link, entry: files::EntryInfo) -> Option<Entry> {
-    let tail: Vec<String> = entry
-        .path
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let name = tail.last()?.clone();
-    let link = ducklink::Link::new(folder.chain.clone(), &folder.program, tail).ok()?;
-    Some(Entry {
-        link: link.to_string(),
-        name,
-        folder: matches!(entry.node, files::Node::Dir { .. }),
-    })
-}
-
-pub fn folder(address: &str) -> Option<String> {
-    let Located { chain, source, .. } = source(address)?;
-    let path = match source {
-        Source::File(path) => path,
-        Source::Member { zip_path, .. } => zip_path,
-        Source::Blob(_) => return None,
-    };
-    let written = address.split(['?', '#']).next().unwrap_or_default();
-    let link = ducklink::Link::parse(written.trim_end_matches('/')).ok()?;
-    let mut tail: Vec<String> = path
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_owned)
-        .collect();
-    tail.pop()?;
-    ducklink::Link::new(chain, &link.program, tail)
-        .ok()
-        .map(|folder| folder.to_string())
-}
-
-pub fn spawn_list(
-    folder: String,
-    after: Option<Vec<u8>>,
-    answer: impl FnOnce(Result<Listed, Phrase>) + Send + 'static,
-) {
-    rt::task::spawn(async move { answer(list(folder, after).await) });
-}
-
-async fn file_at(node: &Node, program: &str, path: &str) -> Result<Option<abi::BlobId>, Asked> {
-    let query = files::Query::Stat {
-        path: path.to_owned(),
-        at: None,
-    };
-    let files::Reply::Stat { entry, .. } = ask(node, program, query).await? else {
-        return Ok(None);
-    };
-    Ok(entry.and_then(|entry| match entry.node {
-        files::Node::File { file, .. } => Some(file),
-        _ => None,
-    }))
 }
 
 pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)> {
@@ -1019,17 +750,17 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
         source,
     } = source(address)?;
     let reached = network_of(&chain)?.reached.subscribe();
-    let path = source.name();
-    let never_written = match source {
-        Source::Blob(id) => Some(id),
-        Source::File(_) | Source::Member { .. } => None,
+    let (shown, unread) = unread_of((chain.to_string(), source.name()));
+    let (path, never_written) = match source {
+        Source::Blob(id) => (Vec::new(), Some(id.digest().to_vec())),
+        Source::File(path) | Source::Member { zip: path, .. } => (path, None),
     };
-    let (shown, unread) = unread_of((chain.to_string(), path.clone()));
+    let is_never_written = never_written.is_some();
     let (changed, heard) = mpsc::unbounded();
     let chain = std::sync::Arc::new(chain);
     let (joined, feed) = (chain.clone(), program.clone());
     let join = move || {
-        if never_written.is_some() {
+        if is_never_written {
             return None;
         }
         let node = on_network(&joined).ok()?;
@@ -1041,18 +772,20 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
             },
         )))
     };
-    let stat = move || {
+    let version = move || {
         let (chain, program, path) = (chain.clone(), program.clone(), path.clone());
+        let never_written = never_written.clone();
         async move {
             if never_written.is_some() {
                 return Some(never_written);
             }
             let node = on_network(&chain).ok()?;
-            file_at(&node, &program, &path).await.ok()
+            let there = contents::held(&node, &program, &path, 0, 0).await;
+            Some(there.ok()?.map(|there| there.version))
         }
     };
     let front = super::super::in_front();
-    let watching = watched(front, reached, unread, join, stat, changed);
+    let watching = watched(front, reached, unread, join, version, changed);
     let task = rt::task::spawn(async move {
         let _shown = shown;
         watching.await
@@ -1060,21 +793,21 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
     Some((Following(task), heard))
 }
 
-/// Tells `changed` each time `stat` answers a file other than the last one it answered, or the page's own read reached
-/// no node (`unread`). A `stat` that could not ask (`None`) says nothing; it asks again and joins its feed again once
+/// Tells `changed` each time `version` answers another than the last one it answered, or the page's own read reached no
+/// node (`unread`). A `version` that could not ask (`None`) says nothing; it asks again and joins its feed again once
 /// that is [`askable`] or the app is in front.
-async fn watched<Writes, Stat>(
+async fn watched<Writes, Version>(
     mut front: tokio::sync::watch::Receiver<bool>,
     mut reached: tokio::sync::watch::Receiver<Reached>,
     mut unread: tokio::sync::watch::Receiver<()>,
     mut join: impl FnMut() -> Option<Writes>,
-    mut stat: impl FnMut() -> Stat,
+    mut version: impl FnMut() -> Version,
     changed: mpsc::UnboundedSender<()>,
 ) where
     Writes: futures::Stream<Item = ()> + Unpin,
-    Stat: std::future::Future<Output = Option<Option<abi::BlobId>>>,
+    Version: std::future::Future<Output = Option<Option<Vec<u8>>>>,
 {
-    let mut shown = stat().await;
+    let mut shown = version().await;
     loop {
         while !*front.borrow_and_update() {
             if front.changed().await.is_err() {
@@ -1084,9 +817,11 @@ async fn watched<Writes, Stat>(
         let at = *reached.borrow_and_update();
         let mut writes = join();
         loop {
-            let answered = stat().await;
+            let answered = version().await;
+            let is_unanswered = answered.is_none();
             if let Some(now) = answered {
-                let another = shown.replace(now) != Some(now);
+                let another = shown.as_ref() != Some(&now);
+                shown = Some(now);
                 let its_read_failed = unread.has_changed().unwrap_or(false);
                 unread.borrow_and_update();
                 let loads_again = another || its_read_failed;
@@ -1096,7 +831,7 @@ async fn watched<Writes, Stat>(
             }
             tokio::select! {
                 () = written(&mut writes) => {}
-                there = askable(&mut reached, at, answered.is_none(), unread.clone()) => match there {
+                there = askable(&mut reached, at, is_unanswered, unread.clone()) => match there {
                     true => break,
                     false => return,
                 },
@@ -1147,12 +882,12 @@ mod tests {
 
     type Feeds = mpsc::UnboundedReceiver<tokio::sync::mpsc::UnboundedSender<()>>;
 
-    /// A followed file: `file` is what a stat answers, `None` where the node can't be asked.
+    /// A followed file: `file` is the version its program answers, `None` where the node can't be asked.
     struct Followed {
         front: tokio::sync::watch::Sender<bool>,
         reached: tokio::sync::watch::Sender<Reached>,
         unread: tokio::sync::watch::Sender<()>,
-        file: std::sync::Arc<Mutex<Option<Option<abi::BlobId>>>>,
+        file: std::sync::Arc<Mutex<Option<Option<Vec<u8>>>>>,
         joined: Feeds,
         heard: mpsc::UnboundedReceiver<()>,
         watching: tokio::task::JoinHandle<()>,
@@ -1168,11 +903,11 @@ mod tests {
         }
     }
 
-    fn version(version: u8) -> Option<Option<abi::BlobId>> {
-        Some(Some(abi::BlobId::Sha256([version; 32])))
+    fn version(version: u8) -> Option<Option<Vec<u8>>> {
+        Some(Some(vec![version]))
     }
 
-    fn followed(file: Option<Option<abi::BlobId>>) -> Followed {
+    fn followed(file: Option<Option<Vec<u8>>>) -> Followed {
         let (front, in_front) = tokio::sync::watch::channel(true);
         let (reached, again) = tokio::sync::watch::channel(Reached::default());
         let (unread, failed) = tokio::sync::watch::channel(());
@@ -1188,9 +923,9 @@ mod tests {
             })))
         };
         let read = file.clone();
-        let stat = move || std::future::ready(*read.lock().unwrap());
+        let version = move || std::future::ready(read.lock().unwrap().clone());
         let (changed, heard) = mpsc::unbounded();
-        let watching = tokio::spawn(watched(in_front, again, failed, join, stat, changed));
+        let watching = tokio::spawn(watched(in_front, again, failed, join, version, changed));
         Followed {
             front,
             reached,
@@ -1288,7 +1023,7 @@ mod tests {
         let mut unanswered = Box::pin(askable(&mut seen, at, true, failed.subscribe()));
         assert!(futures::poll!(&mut unanswered).is_pending());
         block();
-        assert!(unanswered.await, "its stat reached no node");
+        assert!(unanswered.await, "its question reached no node");
         reached.send_modify(|reached| reached.rev += 1);
         assert!(askable(&mut seen, at, false, failed.subscribe()).await);
         drop(reached);
@@ -1324,49 +1059,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod list_tests {
-    use super::*;
-
-    fn info(path: &str, node: files::Node) -> files::EntryInfo {
-        files::EntryInfo {
-            path: path.to_owned(),
-            node,
-            meta: Default::default(),
-        }
-    }
-
-    #[test]
-    fn an_entry_is_named_and_linked_on_its_folders_chain_and_program() {
-        let folder = ducklink::Link::parse("duck://duckpond-725bcad1/files/shared/design").unwrap();
-        let dir = files::Node::Dir {
-            entries: 3,
-            tree: abi::BlobId::Sha256([0; 32]),
-        };
-        let file = files::Node::File {
-            exec: false,
-            file: abi::BlobId::Sha256([0; 32]),
-            size: 10,
-        };
-        assert_eq!(
-            entry_in(&folder, info("/shared/design/app", dir)),
-            Some(Entry {
-                link: "duck://duckpond-725bcad1/files/shared/design/app".into(),
-                name: "app".into(),
-                folder: true,
-            })
-        );
-        assert_eq!(
-            entry_in(&folder, info("/shared/design/chat.html", file)),
-            Some(Entry {
-                link: "duck://duckpond-725bcad1/files/shared/design/chat.html".into(),
-                name: "chat.html".into(),
-                folder: false,
-            })
-        );
-    }
-}
-
-#[cfg(test)]
 mod zip_tests {
     use super::*;
     use std::io::Write as _;
@@ -1395,74 +1087,47 @@ mod zip_tests {
         bytes
     }
 
-    const OBJECT: abi::BlobId = abi::BlobId::Sha256([6; 32]);
-
-    fn stat_of(
-        size: u64,
-    ) -> impl Fn(files::Query) -> std::future::Ready<Result<files::Reply, Asked>> {
-        move |query: files::Query| {
-            std::future::ready(match query {
-                files::Query::Stat { path, .. } => Ok(files::Reply::Stat {
-                    snapshot: Some(abi::BlobId::Sha256([5; 32])),
-                    entry: Some(files::EntryInfo {
-                        path,
-                        node: files::Node::File {
-                            file: OBJECT,
-                            size,
-                            exec: false,
-                        },
-                        meta: Default::default(),
-                    }),
-                }),
-                query => {
-                    panic!("a file's bytes are read by their blobs, never by files: {query:?}")
-                }
-            })
+    /// A program that keeps `bytes` at `path` and nothing beside, and how often it was read past its version.
+    fn keeps(
+        path: &str,
+        bytes: Vec<u8>,
+        reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl Fn(Vec<String>, u64, u64) -> std::future::Ready<Result<Option<Held>, Read>> {
+        let kept = path.to_owned();
+        move |path, offset, len| {
+            if spelled(&path) != kept {
+                return std::future::ready(Ok(None));
+            }
+            if len > 0 {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+            let rest = bytes.iter().skip(offset as usize);
+            std::future::ready(Ok(Some(Held {
+                version: vec![6],
+                size: bytes.len() as u64,
+                bytes: rest.take(len.min(1 << 20) as usize).copied().collect(),
+            })))
         }
     }
 
-    fn blobs_of(
-        chunks: Vec<Vec<u8>>,
-        reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    ) -> impl Fn(Vec<abi::BlobId>) -> std::future::Ready<Vec<(abi::BlobId, Kept)>> {
-        let ids: Vec<_> = (0..chunks.len())
-            .map(|at| abi::BlobId::Sha256([7 + at as u8; 32]))
-            .collect();
-        let object = files::FileObj {
-            size: chunks.iter().map(|chunk| chunk.len() as u64).sum(),
-            chunks: ids.clone(),
-            meta: Default::default(),
-        };
-        let held: std::collections::BTreeMap<_, _> = (ids.into_iter().zip(chunks))
-            .chain([(OBJECT, abi::encode(&object))])
-            .collect();
-        move |asked: Vec<abi::BlobId>| {
-            if asked.contains(&OBJECT) {
-                reads.fetch_add(1, Ordering::SeqCst);
-            }
-            let read = asked.into_iter().map(|id| {
-                let kept = held.get(&id).cloned().map(Into::into);
-                (id, kept.ok_or(crate::backend::blobs::Fetch::NotHeld))
-            });
-            std::future::ready(read.collect())
-        }
+    fn path(at: &str) -> Vec<String> {
+        at.split('/').skip(1).map(str::to_owned).collect()
     }
 
     #[tokio::test]
-    async fn a_file_is_read_by_its_blobs_and_a_range_is_sliced_across_its_chunks() {
-        let chunk = files::CHUNK_SIZE;
-        let size = chunk + 10;
-        let chunks = vec![vec![1; chunk as usize], vec![2; 10]];
-        let (ask, blobs) = (stat_of(size), blobs_of(chunks, std::sync::Arc::default()));
-        let read = ranged(&ask, &blobs, "/shared/plan.png", chunk - 3, 6).await;
+    async fn a_file_is_read_whole_and_a_range_says_where_the_next_starts() {
+        let plan = path("/shared/plan.png");
+        let held = keeps("/shared/plan.png", vec![3; 10], std::sync::Arc::default());
+        let read = ranged(held(plan.clone(), 2, 6).await, &plan, 2);
         assert_eq!(
             (read.status, read.body, read.total, read.next),
-            (200, vec![1, 1, 1, 2, 2, 2], Some(size), Some(chunk + 3))
+            (200, vec![3; 6], Some(10), Some(8))
         );
-        let last = ranged(&ask, &blobs, "/shared/plan.png", size - 4, 100).await;
-        assert_eq!((last.body, last.next), (vec![2; 4], None));
-        let whole = file_read(&ask, &blobs, "/shared/plan.png").await;
-        assert_eq!((whole.status, whole.body.len() as u64), (200, size));
+        let last = ranged(held(plan.clone(), 6, 100).await, &plan, 6);
+        assert_eq!((last.body, last.next), (vec![3; 4], None));
+        let whole = file_read(&held, &plan).await;
+        assert_eq!((whole.status, whole.body.len()), (200, 10));
+        assert_eq!(whole.mime, "image/png");
     }
 
     #[test]
@@ -1490,12 +1155,10 @@ mod zip_tests {
     async fn a_shown_zip_is_read_whole_once_for_every_member_it_serves() {
         let key = ("zip-reads".to_owned(), "/shared/site.zip".to_owned());
         let reads = std::sync::Arc::default();
-        let zip = site();
-        let ask = stat_of(zip.len() as u64);
-        let blobs = blobs_of(vec![zip], std::sync::Arc::clone(&reads));
+        let held = keeps(&key.1, site(), std::sync::Arc::clone(&reads));
         let _shown = showing(key.clone());
         for member in ["index.html", "assets/app.js", "docs/index.html"] {
-            let read = member_read(&ask, &blobs, key.clone(), member, u64::MAX).await;
+            let read = member_read(&held, key.clone(), &path(&key.1), member, u64::MAX).await;
             assert_eq!(read.status, 200, "{member}");
         }
         assert_eq!(
@@ -1506,28 +1169,17 @@ mod zip_tests {
     }
 
     #[tokio::test]
-    async fn a_removed_zip_or_file_answers_404() {
-        let ask = |query: files::Query| {
-            std::future::ready(match query {
-                files::Query::Stat { .. } => Ok(files::Reply::Stat {
-                    snapshot: Some(abi::BlobId::Sha256([5; 32])),
-                    entry: None,
-                }),
-                query => panic!("unexpected files query: {query:?}"),
-            })
-        };
-        let blobs = |ids: Vec<abi::BlobId>| -> std::future::Ready<Vec<(abi::BlobId, Kept)>> {
-            panic!("no file is there to read: {ids:?}")
-        };
+    async fn a_removed_zip_or_file_answers_404_and_a_folder_named_as_a_zip_its_file() {
         let key = ("zip-removed".to_owned(), "/shared/site.zip".to_owned());
+        let inside = "/shared/site.zip/docs/index.html";
+        let held = keeps(inside, b"docs".to_vec(), std::sync::Arc::default());
+        let zip = path(&key.1);
+        let there = member_read(&held, key.clone(), &zip, "docs/index.html", u64::MAX).await;
+        assert_eq!((there.status, there.body), (200, b"docs".to_vec()));
+        let gone = member_read(&held, key, &zip, "index.html", u64::MAX).await;
+        assert_eq!(gone.status, 404);
         assert_eq!(
-            member_read(&ask, &blobs, key, "index.html", u64::MAX)
-                .await
-                .status,
-            404
-        );
-        assert_eq!(
-            file_read(&ask, &blobs, "/shared/plan.html").await.status,
+            file_read(&held, &path("/shared/plan.html")).await.status,
             404
         );
     }
@@ -1559,13 +1211,13 @@ mod zip_tests {
 
     #[test]
     fn a_link_inside_a_zip_names_its_member_and_a_folder_its_index() {
-        let member = |zip_path: &str, member: &str| {
+        let member = |zip: &str, member: &str| {
             Some(Source::Member {
-                zip_path: zip_path.into(),
+                zip: path(zip),
                 member: member.into(),
             })
         };
-        let file = |path: &str| Some(Source::File(path.into()));
+        let file = |at: &str| Some(Source::File(path(at)));
         let on = |path: &str| format!("{FILES}/{path}");
         for (address, read) in [
             (
@@ -1640,8 +1292,8 @@ mod zip_tests {
         let Ok(archive) = unpack(site(), &key.1) else {
             panic!("the site did not read as a zip");
         };
-        let first = || abi::BlobId::Sha256([1; 32]);
-        let second = || abi::BlobId::Sha256([2; 32]);
+        let first = || vec![1];
+        let second = || vec![2];
         keep(&key, first(), &archive);
         assert!(
             unpacked(&key, &first()).is_none(),
@@ -1752,17 +1404,14 @@ mod files_tests {
         ))
     }
 
-    fn files() -> Vec<u8> {
-        files_declared_for_test()
-    }
-
     pub(super) fn duckpond() -> crate::runtime::Roster {
         let roster = crate::runtime::Roster::default();
         roster.renamed(vec![
             ("files".into(), "ducktape-industries/files".into()),
             ("chat".into(), "ducktape-industries/chat".into()),
         ]);
-        roster.declares_for_test("ducktape-industries/files", &files());
+        let files = contents_declared_for_test();
+        roster.declares_for_test("ducktape-industries/files", &files);
         roster.declares_for_test("ducktape-industries/chat", &declared::<Rooms, Answers>());
         roster.declares_for_test("blobs", b"no schema");
         roster.bind(Some(abi::Roles::from_iter([(abi::role::BLOBS, "blobs")])));
@@ -1779,7 +1428,8 @@ mod files_tests {
     }
 
     fn file(program: &str, path: &str) -> Option<(String, Source)> {
-        Some((program.to_owned(), Source::File(path.to_owned())))
+        let path = path.split('/').skip(1).map(str::to_owned);
+        Some((program.to_owned(), Source::File(path.collect())))
     }
 
     fn read(address: &str, roster: &crate::runtime::Roster) -> Option<(String, Source)> {
@@ -1787,13 +1437,11 @@ mod files_tests {
     }
 
     #[test]
-    fn a_program_serves_files_when_its_code_declares_what_a_file_link_asks_and_reads() {
-        assert!(reads_files(&files()));
-        assert!(reads_files(DACHSHUND_FILES));
-        assert!(!reads_files(&declared::<Rooms, Answers>()));
-        assert!(!reads_files(&declared::<files::Query, Answers>()));
-        assert!(!reads_files(&declared::<Rooms, files::Reply>()));
-        assert!(!reads_files(b"no schema"));
+    fn a_program_gives_contents_when_its_code_answers_what_stands_at_a_link_or_did_as_files() {
+        assert!(gives_contents(&contents_declared_for_test()));
+        assert!(gives_contents(DACHSHUND_FILES));
+        assert!(!gives_contents(&declared::<Rooms, Answers>()));
+        assert!(!gives_contents(b"no schema"));
     }
 
     #[test]
@@ -1843,7 +1491,7 @@ mod files_tests {
     }
 
     #[test]
-    fn a_program_named_files_whose_code_declares_no_files_reads_no_file_links() {
+    fn a_program_named_files_whose_code_gives_no_contents_reads_no_file_links() {
         let roster = crate::runtime::Roster::default();
         roster.declares_for_test("files", &declared::<Rooms, Answers>());
         assert_eq!(

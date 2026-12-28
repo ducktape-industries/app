@@ -17,18 +17,26 @@ pub struct Kept {
     pub programs: Vec<Program>,
     pub roles: Option<abi::Roles>,
     pub renames: Vec<(String, String)>,
-    pub serves_files: Vec<(BlobId, bool)>,
 }
 
-/// The id each code says it was written as, `None` for one that says none.
-pub type WrittenAs = Vec<(BlobId, Option<String>)>;
+/// What the app read out of the code of each program listed, so that it reads each once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OfCodes {
+    /// The id each says it was written as, `None` for one that says none.
+    pub written_as: Vec<(BlobId, Option<String>)>,
+    /// Whether each gives what stands at its program's links.
+    pub gives_contents: Vec<(BlobId, bool)>,
+}
 
+/// What is `Later` is empty in a record an app from before it kept.
 #[derive(BorshSerialize, BorshDeserialize)]
 struct Record {
     listed: Kept,
+    /// What an app before `gives_contents` kept in its place.
+    retired: Vec<(BlobId, bool)>,
     layouts: Vec<(BlobId, SectionLayout)>,
-    /// None in a record an app before it kept.
-    written_as: Later<WrittenAs>,
+    written_as: Later<Vec<(BlobId, Option<String>)>>,
+    gives_contents: Later<Vec<(BlobId, bool)>>,
 }
 
 /// Each program's name and its view's manifest, none for one that ships no view.
@@ -57,11 +65,13 @@ pub(super) fn listed_in(root: &Path) -> Option<Kept> {
 }
 
 impl Components {
-    pub async fn keep(&self, listed: Kept, written_as: WrittenAs) {
+    pub async fn keep(&self, listed: Kept, of_codes: OfCodes) {
         let record = Record {
             layouts: self.only_layouts_of(&listed.programs),
             listed,
-            written_as: Later(written_as),
+            retired: Vec::new(),
+            written_as: Later(of_codes.written_as),
+            gives_contents: Later(of_codes.gives_contents),
         };
         let path = self.root().join(LISTED);
         let written = rt::task::blocking_on(move || write(&path, &record));
@@ -79,16 +89,22 @@ impl Components {
         }));
     }
 
-    pub async fn recall(&self) -> Option<(Kept, WrittenAs)> {
+    pub async fn recall(&self) -> Option<(Kept, OfCodes)> {
         let root = self.root().to_owned();
         let record = blobs::blocking(move || Ok(record_in(&root)));
         let Record {
             listed,
+            retired: _,
             layouts,
             written_as: Later(written_as),
+            gives_contents: Later(gives_contents),
         } = record.await.ok().flatten()?;
         self.take_layouts(layouts);
-        Some((listed, written_as))
+        let of_codes = OfCodes {
+            written_as,
+            gives_contents,
+        };
+        Some((listed, of_codes))
     }
 
     pub async fn recall_faces(&self) -> Faces {

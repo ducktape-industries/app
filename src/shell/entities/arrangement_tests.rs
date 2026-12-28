@@ -292,7 +292,7 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
         "an empty window is not kept"
     );
     let programs = |index: usize| -> Vec<&'static str> {
-        let layout = read.windows[index].desk.layout();
+        let layout = read.windows[index].desk.layout("testkit#0a1b2c3d");
         (layout.panes.iter())
             .map(|pane| pane.content.word())
             .collect()
@@ -501,13 +501,12 @@ fn a_pop_out_closed_after_its_console_comes_back_with_it(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn a_console_opened_again_opens_no_second_artifact_window_or_float(cx: &mut TestAppContext) {
-    use crate::ui::layout::Content;
+fn a_console_opened_again_opens_no_second_window_or_float(cx: &mut TestAppContext) {
     let (app, console) = launched("apart-stays#31313131", cx);
     seeded(&app, console, cx);
     let desk = desk_of(&app, console, cx);
     let floats = desk.update(cx, |desk, cx| {
-        desk.another(Content::Artifact, cx);
+        desk.another("task", cx);
         desk.another("files", cx);
         desk.get().panes[2].instance
     });
@@ -520,13 +519,13 @@ fn a_console_opened_again_opens_no_second_artifact_window_or_float(cx: &mut Test
         .update(cx, |windows, cx| {
             windows.pop_out(console, 1, None, None, cx)
         })
-        .expect("the artifact in a window of its own");
+        .expect("the tasks in a window of its own");
     cx.run_until_parked();
     let kept = shape(&app, console, cx);
     assert_eq!(kept.0.len(), 1, "chat alone is left on the desk");
     close(&app, console, cx);
     let apart = keys(&app, cx);
-    assert_eq!(apart.len(), 2, "the artifact and the float stay open");
+    assert_eq!(apart.len(), 2, "the tasks and the float stay open");
     let console = launched_again(&app, cx);
     let opened = keys(&app, cx);
     assert_eq!(opened.len(), 3, "one opened twice: {opened:?}");

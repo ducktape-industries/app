@@ -4187,12 +4187,6 @@ fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
         ducklink::Link::parse(&review).expect("it parses").tail,
         ["forge:web:3", "42"]
     );
-    let artifact = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
-    assert_eq!(
-        link_of(Content::Artifact, Some(artifact)).as_deref(),
-        Some(artifact)
-    );
-    assert_eq!(link_of(Content::Artifact, None), None);
     assert_eq!(link_of(Content::Empty, Some("x")), None);
 }
 

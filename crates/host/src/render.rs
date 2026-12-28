@@ -511,6 +511,8 @@ pub struct ViewTree {
     overlay_base: Option<anchored::Base>,
     popup_shown: Option<anchored::Shown>,
     over_window: bool,
+    /// Whether the view stands in a frame as tall as what it holds, in the flow of another's content.
+    flows: bool,
     tip: Option<tips::Tip>,
     places: boundary::Places,
     owners: Vec<std::rc::Weak<std::cell::RefCell<boundary::Owned>>>,
@@ -676,6 +678,7 @@ impl ViewTree {
             overlay_base: None,
             popup_shown: None,
             over_window: false,
+            flows: false,
             tip: None,
             places: Default::default(),
             owners: Vec::new(),
@@ -704,6 +707,10 @@ impl ViewTree {
             self.over_window = over_window;
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_flows(&mut self, flows: bool) {
+        self.flows = flows;
     }
 
     pub(crate) fn set_trace_frame(&mut self, revision: u64) {
