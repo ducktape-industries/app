@@ -535,6 +535,7 @@ class Mirror(unittest.TestCase):
         self.assertNotIn('id="app-stable"', text, "a channel the mirror does not answer is left out")
         self.assertIn('<h2 id="app">The app</h2>', text)
         self.assertNotIn('<h2 id="node">', text, "no node release answers, so no node heading")
+        self.assertRegex(text, r'<meta property="og:image" content="https://[^"{]+/cards/duck\.jpg">', "a pasted link to the page shows the publisher's picture")
         for entry in release:
             argv = entry["argv"]
             cache = argv[argv.index("--cache-control") + 1]

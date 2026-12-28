@@ -11,4 +11,5 @@ pub const AUTH_PAGE: &str = env!("PUBLISHER_AUTH_PAGE");
 /// The web address of a `duck://` link, which a phone opens in the app.
 pub const LINKS: &str = concat!(env!("PUBLISHER_SITE"), "/link/");
 pub const PRIVACY_POLICY: &str = concat!(env!("PUBLISHER_SITE"), "/privacy/");
+pub const CARD_PICTURE: &str = concat!(env!("PUBLISHER_SITE"), "/cards/duck.jpg");
 pub const APPLE_TEAM: &str = env!("PUBLISHER_APPLE_TEAM");

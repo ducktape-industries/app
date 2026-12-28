@@ -1,6 +1,6 @@
 //! The page document's own words and look, for the time no shell draws: the loading's name and a stop's frame in each
-//! language the shell speaks, and the design tokens as the page's CSS, filled into `www/index.html` as it is packed; and
-//! the policy an artifact is served under, filled into its worker and packed as a file of its own for the node to send.
+//! language the shell speaks, the design tokens as the page's CSS and the picture a pasted link to the page shows, filled into
+//! `www/index.html` as it is packed; and the policy an artifact is served under, filled into its worker and packed as a file of its own.
 
 pub struct Words {
     pub loading: &'static str,
@@ -40,6 +40,7 @@ pub const KOREAN: Words = Words {
 
 const TOKENS: &str = "/* tokens */";
 const WORDS: &str = "/* words */";
+const CARD_PICTURE: &str = "/* card picture */";
 const POLICY: &str = "/* policy */";
 
 pub fn words_for(languages: &[String]) -> &'static Words {
@@ -58,6 +59,7 @@ fn index(template: &str) -> String {
     template
         .replacen(TOKENS, &tokens(), 1)
         .replacen(WORDS, &words(), 1)
+        .replacen(CARD_PICTURE, publisher::CARD_PICTURE, 1)
 }
 
 /// A file of the packed page that is written rather than copied, by its path in the page.
@@ -142,6 +144,17 @@ mod tests {
         }
         assert!(page.contains(super::KOREAN.loading));
         assert!(page.contains(super::ENGLISH.reload));
+    }
+
+    #[test]
+    fn a_pasted_link_to_the_page_shows_the_publishers_picture() {
+        let page = super::packed("index.html").unwrap();
+        let picture = format!(
+            "<meta property=\"og:image\" content=\"{}\" />",
+            publisher::CARD_PICTURE
+        );
+        assert!(page.contains(&picture), "{picture} is not on the page");
+        assert!(publisher::CARD_PICTURE.starts_with("https://"));
     }
 
     #[test]

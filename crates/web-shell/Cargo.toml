@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 # the policy an artifact is served under
 ducktape-artifact-fence.workspace = true
 design.workspace = true
+publisher = { package = "ducktape-publisher", path = "../publisher" }
 view-wire.workspace = true
 serde_json.workspace = true
 

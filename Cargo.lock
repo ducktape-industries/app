@@ -4383,6 +4383,7 @@ dependencies = [
  "ducktape-host",
  "ducktape-host-web",
  "ducktape-phone",
+ "ducktape-publisher",
  "ducktape-push",
  "ducktape-rt",
  "ducktape-web-store",

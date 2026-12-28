@@ -119,6 +119,15 @@ PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>All builds · {host}</title>
+<meta property="og:site_name" content="Ducktape">
+<meta property="og:type" content="website">
+<meta property="og:title" content="All builds · {host}">
+<meta property="og:description" content="The newest build of the Ducktape app and of its node, on each channel.">
+<meta property="og:image" content="{site}/cards/duck.jpg">
+<meta property="og:image:alt" content="A white duck hangs on a black wall, held there by one strip of blue tape.">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="600">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{site}/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
