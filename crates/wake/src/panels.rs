@@ -14,7 +14,7 @@ use noded_client::hex::hex_encode;
 use notifications_contract::{Panel, PanelAbout, PanelMark, PanelPress, PanelRoom, PanelRow};
 use serde::{Deserialize, Serialize};
 
-use crate::pieces::{Drawer, Look, Sketch, in_tongue, seconds};
+use crate::pieces::{Drawer, Look, Sketches, drawn, in_tongue, seconds, sketched};
 use crate::read::{self, Who};
 use crate::said::linked;
 use crate::talks::Told;
@@ -269,8 +269,7 @@ struct Read {
     program: String,
     panel: Panel,
     rows: Vec<PanelRow>,
-    /// One at most for a frame.
-    drawn: BTreeMap<&'static str, Sketch>,
+    looks: Sketches,
 }
 
 async fn made(
@@ -283,15 +282,11 @@ async fn made(
     let panels = read::panels(client, network, rows).await?.into_iter();
     let read = panels.filter_map(|(program, panel)| {
         let panel = panel.read()?;
-        let mut drawn = BTreeMap::new();
-        for sketch in panel.drawn.0.iter().filter_map(Sketch::of) {
-            drawn.entry(sketch.frame).or_insert(sketch);
-        }
         Some(Read {
             program: program.to_string(),
             rows: panel.rows.iter().filter_map(|row| row.read()).collect(),
+            looks: sketched(&panel.drawn.0),
             panel,
-            drawn,
         })
     });
     let read: Vec<Read> = read.collect();
@@ -299,7 +294,7 @@ async fn made(
     let mut pictures = BTreeSet::new();
     for panel in &read {
         accounts.extend(panel.rows.iter().filter_map(|row| row.who));
-        for sketch in panel.drawn.values() {
+        for sketch in panel.looks.values() {
             sketch.shows(&mut accounts, &mut pictures);
         }
     }
@@ -308,13 +303,13 @@ async fn made(
     let shown = read.into_iter().map(|read| {
         let program = read.program.clone();
         let by = Drawer {
-            network,
+            chain: &network.chain,
             program: &program,
             tongue,
             faces: &faces,
             pictures: &pictures,
         };
-        shown(read, &by)
+        shown(network, read, &by)
     });
     Ok(shown.collect())
 }
@@ -333,7 +328,7 @@ pub(crate) async fn faces(
     join_all(faces).await.into_iter().flatten().collect()
 }
 
-async fn files(
+pub(crate) async fn files(
     client: &Client,
     folder: &Path,
     pictures: BTreeSet<Vec<BlobId>>,
@@ -354,14 +349,14 @@ pub(crate) async fn face(client: &Client, folder: &Path, who: Who) -> Face {
     }
 }
 
-fn shown(read: Read, by: &Drawer<'_>) -> Shown {
+fn shown(network: &Network, read: Read, by: &Drawer<'_>) -> Shown {
     let Read {
         program,
         panel,
         rows,
-        drawn,
+        looks,
     } = read;
-    let network = by.network;
+    let chain = by.chain;
     let asks = panel.progress.0;
     let row = |row: PanelRow| {
         let followed = asks.zip(row.link.as_deref());
@@ -372,37 +367,34 @@ fn shown(read: Read, by: &Drawer<'_>) -> Shown {
             follows: followed.map_or_else(String::new, |(asks, link)| {
                 followed::named(network, asks, link)
             }),
-            link: linked(network, row.link.as_deref()),
+            link: linked(chain, row.link.as_deref()),
             aside: match row.more.0 {
                 0 => String::new(),
                 more => format!("+{more}"),
             },
             line: row.line.0,
             at: row.at.0.map(seconds),
-            press: (row.press.0).map(|press| pressed(network, by.program, press)),
+            press: (row.press.0).map(|press| pressed(chain, by.program, press)),
         }
     };
     Shown {
-        id: format!("{}/{program}/{}", network.chain, panel.name),
+        id: format!("{chain}/{program}/{}", panel.name),
         about: panel.about.0.map_or("", used).into(),
         network: network.network.clone(),
         title: in_tongue(by.tongue, panel.title, &panel.titles.0),
         room: roomed(panel.room).into(),
         count: panel.count.unwrap_or_default(),
-        link: linked(network, panel.link.as_deref()),
+        link: linked(chain, panel.link.as_deref()),
         earlier: false,
         rows: rows.into_iter().map(row).collect(),
-        drawn: drawn
-            .into_iter()
-            .filter_map(|(frame, sketch)| Some((frame.into(), sketch.drawn(by)?)))
-            .collect(),
+        drawn: drawn(looks, by),
     }
 }
 
-pub(crate) fn pressed(network: &Network, program: &str, press: PanelPress) -> Press {
+pub(crate) fn pressed(chain: &str, program: &str, press: PanelPress) -> Press {
     Press {
         says: press.says,
-        chain: network.chain.clone(),
+        chain: chain.to_owned(),
         program: program.to_owned(),
         op: hex_encode(&press.op),
     }

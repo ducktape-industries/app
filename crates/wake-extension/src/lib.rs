@@ -66,8 +66,9 @@ fn glance(
 }
 
 #[cfg(any(target_vendor = "apple", test))]
-fn followed(items: &dyn Items, folder: &str, named: &str) -> Option<CString> {
-    said(&waited(wake::followed(items, Path::new(folder), named))??)
+fn followed(items: &dyn Items, folder: &str, named: &str, languages: &str) -> Option<CString> {
+    let now = wake::followed(items, Path::new(folder), named, languages);
+    said(&waited(now)??)
 }
 
 #[cfg(any(target_vendor = "apple", test))]
@@ -154,16 +155,23 @@ pub mod apple {
     }
 
     /// # Safety
-    /// `folder` and `named` are NUL-terminated strings alive for the call.
+    /// `folder`, `named` and `languages` are NUL-terminated strings alive for the call.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn ducktape_wake_followed(
         folder: *const c_char,
         named: *const c_char,
+        languages: *const c_char,
     ) -> *mut c_char {
         // SAFETY: the caller's contract above.
-        let (folder, named) = unsafe { (CStr::from_ptr(folder), CStr::from_ptr(named)) };
-        let (folder, named) = (folder.to_string_lossy(), named.to_string_lossy());
-        super::followed(&KEPT, &folder, &named).map_or(null_mut(), CString::into_raw)
+        let asked = unsafe {
+            [
+                CStr::from_ptr(folder),
+                CStr::from_ptr(named),
+                CStr::from_ptr(languages),
+            ]
+        };
+        let [folder, named, languages] = asked.map(CStr::to_string_lossy);
+        super::followed(&KEPT, &folder, &named, &languages).map_or(null_mut(), CString::into_raw)
     }
 
     /// # Safety
@@ -225,7 +233,10 @@ mod tests {
                 serde_json::json!({ "joined": "no", "panels": [], "uses": [] })
             );
         }
-        assert_eq!(followed(&kept, "", "net#00000001 33 25 @org/task/7"), None);
+        assert_eq!(
+            followed(&kept, "", "net#00000001 33 25 @org/task/7", "ko"),
+            None
+        );
     }
 
     #[test]
@@ -238,29 +249,27 @@ mod tests {
             "title": "출시 노트 쓰기",
             "stages": ["읽기", "초안"],
             "who": { "account": 21, "name": "tech", "agent": true },
+            "tongue": "ko",
         });
         let drawn = card(&kept.to_string(), 1, "").unwrap();
         let drawn: serde_json::Value = serde_json::from_slice(drawn.as_bytes()).unwrap();
         let link = drawn["link"].as_str().unwrap();
         assert!(link.starts_with("duck://"), "{link}");
-        let now = serde_json::json!({
-            "title": "출시 노트 쓰기",
-            "line": "",
-            "who": { "account": 21, "name": "tech", "agent": true },
-            "stages": [
-                { "name": "읽기", "icon": "", "reached": true },
-                { "name": "초안", "icon": "", "reached": true },
-            ],
-            "count": "2/2",
-            "share": 0.75,
-            "color": "",
-            "lit": "",
-            "icon": "",
-            "since": null,
-            "over": "",
-            "link": link,
+        let frames = drawn["drawn"].as_object().unwrap().keys();
+        let frames: Vec<&str> = frames.map(String::as_str).collect();
+        let every = ["card", "medium", "sign", "small", "strip", "tail"];
+        assert_eq!(frames, every);
+        let sign = serde_json::json!({
+            "ground": null,
+            "piece": { "is": "face", "who": { "name": "tech", "picture": "", "agent": true }, "side": 22 },
         });
-        assert_eq!(drawn, now);
+        assert_eq!(drawn["drawn"]["sign"], sign);
+        let tail = serde_json::json!({
+            "is": "words",
+            "text": "2/2",
+            "style": { "size": 14, "bold": true, "ink": { "tone": "accent", "own": null }, "lines": 1 },
+        });
+        assert_eq!(drawn["drawn"]["tail"]["piece"], tail);
         assert_eq!(card("{}", 1, ""), None);
     }
 

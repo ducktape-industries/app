@@ -20,7 +20,7 @@ mod talks;
 #[cfg(test)]
 mod tests;
 
-pub use card::{Card, Doer, Drawn, DrawnStage, drawn, face};
+pub use card::{Card, Doer, Drawn, drawn, face};
 pub use followed::{Followed, followed};
 pub use kept::{
     Change, Items, Network, OneByOne, Sealing, Store, calls, enrolled, item_of, keep, received,

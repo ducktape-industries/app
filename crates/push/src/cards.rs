@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use abi::open::Open;
+use abi::open::{Later, Open};
 use ducktape_host::contract::{CardOf, CardRefused, os};
 use ducktape_host::locale::{Both, Phrase, phrase};
 use noded_client::hex::hex_encode;
@@ -143,7 +143,8 @@ async fn put_up(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Settled<
     }
     let (who, face) = drawn_by(&row, progress.who).await;
     let seed = hex_encode(&rand::random::<[u8; 32]>());
-    let card = Card::of((&of.chain, &of.address), asks, seed, &progress, who);
+    let tongue = wake::tongue(&*device.items(), "").await;
+    let card = Card::of((&of.chain, &of.address), asks, seed, &progress, who, tongue);
     let shown = shown(&card, &progress)?;
     let most = said(&card, &Open::carried(vec![0; WORDS as usize]))?.len();
     let up = cards.raise(card, shown, most, face).await;
@@ -190,7 +191,7 @@ fn said(card: &Card, progress: &Open<Progress>) -> Settled<String> {
 }
 
 fn shown(card: &Card, progress: &Progress) -> Settled<Shown> {
-    let words = Open::of(&progress.clone().within(WORDS as usize));
+    let words = Open::of(&progress.clone().within(WORDS as usize, true));
     Ok(Shown {
         at: progress.at,
         words: said(card, &words)?,
@@ -280,6 +281,7 @@ impl Asking<'_> {
                     words: Reads::new(delivery::Pending::from_seed(seed).recipient()),
                     token,
                     room: WORDS,
+                    draws: Later(true),
                 });
                 let plain = abi::encode(&(program, Open::of(&enrollment)));
                 enrollment.seal(program, &seeds(&seed, &plain))

@@ -1,5 +1,5 @@
-//! A panel's own look, as its program drew it (`notifications-contract`'s `PanelDrawn`), spelled for a shell
-//! that draws it: every piece by its name, its words in the language the app speaks, its faces and pictures
+//! A look a program drew (the store crate's `drawn`), of a panel, a card or one thing, spelled for a shell that
+//! draws it: every piece by its name, its words in the language the app speaks, its faces and pictures
 //! as files. A piece this build has no name for is left out with all it holds, and so is whatever stands
 //! deeper or after more pieces than the contract lets a drawing have.
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use abi::BlobId;
 use abi::open::Open;
 use ducktape_locale::Tongue;
-use notifications_contract::{
+use serde::{Deserialize, Serialize};
+use store::drawn::{
     DEEPEST, MOST, PanelAt, PanelDrawn, PanelFrame, PanelGraph, PanelInk, PanelPiece, PanelStyle,
     PanelTime, PanelTone, PanelTongue, PanelWay,
 };
-use serde::{Deserialize, Serialize};
+use store::progress::{Progress, look};
 
-use crate::Network;
 use crate::panels::{Face, Faces, Press, pressed};
 use crate::said::linked;
 
@@ -64,7 +64,7 @@ pub enum Piece {
     /// In seconds.
     Time {
         at: f64,
-        counts: bool,
+        how: String,
         style: Style,
     },
     Face {
@@ -115,13 +115,40 @@ pub(crate) struct Read {
 
 /// A drawing read, and the frame it is for.
 pub(crate) struct Sketch {
-    pub(crate) frame: &'static str,
+    frame: &'static str,
     ground: Option<PanelInk>,
     piece: Read,
 }
 
+/// By the frame each is for, one at most.
+pub(crate) type Sketches = BTreeMap<&'static str, Sketch>;
+
+/// The first of `drawn` for each frame.
+pub(crate) fn sketched<'a>(drawn: impl IntoIterator<Item = &'a Open<PanelDrawn>>) -> Sketches {
+    let mut sketches = Sketches::new();
+    for sketch in drawn.into_iter().filter_map(Sketch::of) {
+        sketches.entry(sketch.frame).or_insert(sketch);
+    }
+    sketches
+}
+
+/// How a thing that moves looks: as its program drew it, and in each frame it drew none for as is usual. `name` is
+/// that of the one who does it.
+pub(crate) fn moving(progress: &Progress, name: Option<&str>) -> Sketches {
+    let usual = look(progress, name);
+    let own = progress.drawn.0.iter().flatten();
+    sketched(own.chain(&usual))
+}
+
+pub(crate) fn drawn(sketches: Sketches, by: &Drawer<'_>) -> BTreeMap<String, Look> {
+    let looks = sketches.into_iter();
+    looks
+        .filter_map(|(frame, sketch)| Some((frame.to_owned(), sketch.drawn(by)?)))
+        .collect()
+}
+
 impl Sketch {
-    pub(crate) fn of(drawn: &Open<PanelDrawn>) -> Option<Sketch> {
+    fn of(drawn: &Open<PanelDrawn>) -> Option<Sketch> {
         let drawn = drawn.read()?;
         let frame = match drawn.frame {
             PanelFrame::Small => "small",
@@ -130,6 +157,9 @@ impl Sketch {
             PanelFrame::Circle => "circle",
             PanelFrame::Strip => "strip",
             PanelFrame::Line => "line",
+            PanelFrame::Card => "card",
+            PanelFrame::Sign => "sign",
+            PanelFrame::Tail => "tail",
             PanelFrame::Other(_) => return None,
         };
         Some(Sketch {
@@ -143,7 +173,7 @@ impl Sketch {
         self.piece.shows(accounts, pictures);
     }
 
-    pub(crate) fn drawn(self, by: &Drawer<'_>) -> Option<Look> {
+    fn drawn(self, by: &Drawer<'_>) -> Option<Look> {
         Some(Look {
             ground: self.ground.map(ink),
             piece: self.piece.drawn(by)?,
@@ -209,7 +239,12 @@ impl Read {
             },
             PanelPiece::Time { at, how, style } => Piece::Time {
                 at: seconds(at),
-                counts: how == PanelTime::Counts,
+                how: match how {
+                    PanelTime::Counts => "counts",
+                    PanelTime::Runs => "runs",
+                    PanelTime::Said | PanelTime::Other(_) => "said",
+                }
+                .into(),
                 style: styled(style),
             },
             PanelPiece::Face { account, side } => Piece::Face {
@@ -256,11 +291,11 @@ impl Read {
             PanelPiece::Space => Piece::Space,
             PanelPiece::Fits(_) => Piece::Fits { of: of.collect() },
             PanelPiece::Press { press, .. } => Piece::Press {
-                press: pressed(by.network, by.program, press),
+                press: pressed(by.chain, by.program, press),
                 of: Box::new(of.next()?),
             },
             PanelPiece::Opens { link, .. } => Piece::Opens {
-                link: linked(by.network, Some(&link)),
+                link: linked(by.chain, Some(&link)),
                 of: Box::new(of.next()?),
             },
         })
@@ -269,7 +304,7 @@ impl Read {
 
 /// What a drawing is spelled with: whose it is, and what was read of whom and what it shows.
 pub(crate) struct Drawer<'a> {
-    pub(crate) network: &'a Network,
+    pub(crate) chain: &'a str,
     pub(crate) program: &'a str,
     pub(crate) tongue: Tongue,
     pub(crate) faces: &'a Faces,

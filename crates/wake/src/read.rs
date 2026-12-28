@@ -222,8 +222,8 @@ pub async fn links(network: &Network, ring: u64) -> Result<Links, Phrase> {
     let words = words.ok_or(SILENT)?;
     let words = words.read().ok_or(UNREAD)?;
     Ok(Links {
-        answer: linked(network, words.link.as_deref()),
-        leave: linked(network, words.leave.as_deref()),
+        answer: linked(&network.chain, words.link.as_deref()),
+        leave: linked(&network.chain, words.leave.as_deref()),
     })
 }
 

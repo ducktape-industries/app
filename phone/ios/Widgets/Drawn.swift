@@ -1,9 +1,9 @@
 import SwiftUI
 import WidgetKit
 
-/// A panel in the look its own program gives it (`notifications-contract`'s `PanelDrawn`, as `crates/wake` reads it): a
-/// tree of a few pieces, each drawn here as the system draws it, so a program gives a widget its look with no build of
-/// the app.
+/// A look a program drew of a panel, a card or one thing (the store crate's `PanelDrawn`, as `crates/wake` reads it): a
+/// tree of a few pieces, each drawn here as the system draws it, so a program changes what stands outside the app with
+/// no build of it.
 struct Drawn: Decodable {
   let ground: Ink?
   let piece: Piece
@@ -41,7 +41,7 @@ struct Drawn: Decodable {
   indirect enum Piece: Decodable {
     case group(Group)
     case words(String, Style)
-    case time(Double, counts: Bool, Style)
+    case time(Double, how: String, Style)
     case face(Glance.Who, CGFloat)
     case picture(String, CGFloat, round: CGFloat)
     case bar(Double, Ink, thick: CGFloat)
@@ -67,7 +67,7 @@ struct Drawn: Decodable {
 
 extension Drawn.Piece {
   private enum Key: CodingKey {
-    case `is`, text, style, at, counts, who, side, picture, round, part, ink, thick, of, values, line, press, link
+    case `is`, text, style, at, how, who, side, picture, round, part, ink, thick, of, values, line, press, link
   }
 
   init(from decoder: Decoder) throws {
@@ -76,7 +76,7 @@ extension Drawn.Piece {
     switch try value(.is) as String {
     case "group": self = .group(try Drawn.Group(from: decoder))
     case "words": self = .words(try value(.text), try value(.style))
-    case "time": self = .time(try value(.at), counts: try value(.counts), try value(.style))
+    case "time": self = .time(try value(.at), how: try value(.how), try value(.style))
     case "face": self = .face(try value(.who), try value(.side))
     case "picture": self = .picture(try value(.picture), try value(.side), round: try value(.round))
     case "bar": self = .bar(try value(.part), try value(.ink), thick: try value(.thick))
@@ -103,7 +103,7 @@ struct DrawnPanel: View {
     } else {
       PieceView(piece: drawn.piece, opens: size == .medium || size == .large)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .dynamicTypeSize(...(size.isLocked ? .large : .accessibility2))
         .overlay(alignment: .bottomTrailing) {
           if earlier {
             Image(systemName: "wifi.slash").grown(11).foregroundStyle(.secondary).accessibilityLabel(Text("Last read earlier"))
@@ -114,7 +114,7 @@ struct DrawnPanel: View {
 }
 
 extension Drawn.Piece {
-  fileprivate var words: String {
+  var words: String {
     switch self {
     case .words(let text, _): text
     case .time(let at, _, _): Moment.said(at)
@@ -127,7 +127,6 @@ extension Drawn.Piece {
 }
 
 /// One piece with all it holds. A small widget has one press in all beside its buttons, so nothing in it opens by itself.
-@available(iOS 17.0, *)
 struct PieceView: View {
   let piece: Drawn.Piece
   let opens: Bool
@@ -136,7 +135,9 @@ struct PieceView: View {
     switch piece {
     case .group(let group): GroupView(group: group, opens: opens)
     case .words(let text, let style): Text(text).styled(style).privacySensitive()
-    case .time(let at, let counts, let style): time(at, counts).styled(style).monospacedDigit()
+    case .time(let at, how: "runs", let style): Clock(at, style)
+    case .time(let at, how: "counts", let style): Text(Date(timeIntervalSince1970: at), style: .relative).styled(style).monospacedDigit()
+    case .time(let at, _, let style): Text(Moment.said(at)).styled(style).monospacedDigit()
     case .face(let who, let side): Face(who: who, side: side)
     case .picture(let name, let side, let round):
       if let picture = Pictured.image(name, side: Int(side) * 3) {
@@ -160,13 +161,25 @@ struct PieceView: View {
       }
     }
   }
+}
 
-  private func time(_ at: Double, _ counts: Bool) -> Text {
-    counts ? Text(Date(timeIntervalSince1970: at), style: .relative) : Text(Moment.said(at))
+/// A clock that runs, in the room it takes, for it would ask for all there is.
+private struct Clock: View {
+  private let since: Date
+  private let style: Drawn.Style
+  @ScaledMetric private var room: CGFloat
+
+  init(_ at: Double, _ style: Drawn.Style) {
+    since = Date(timeIntervalSince1970: at)
+    self.style = style
+    _room = ScaledMetric(wrappedValue: style.size * 4, relativeTo: .body)
+  }
+
+  var body: some View {
+    Text(since, style: .timer).monospacedDigit().styled(style).multilineTextAlignment(.trailing).frame(maxWidth: room)
   }
 }
 
-@available(iOS 17.0, *)
 private struct GroupView: View {
   let group: Drawn.Group
   let opens: Bool
@@ -278,7 +291,6 @@ private struct GraphView: View {
   }
 }
 
-@available(iOS 17.0, *)
 extension Text {
   fileprivate func styled(_ style: Drawn.Style) -> some View {
     grown(style.size, style.bold ? .semibold : .regular)

@@ -480,7 +480,7 @@ async fn one_thing_is_read_on_by_its_row_once_no_panel_shows_it() {
     let named = glance.panels[0].rows[0].follows.clone();
     node.shows([]);
 
-    let read = async |named: &str| followed(&items, folder.path(), named).await;
+    let read = async |named: &str| followed(&items, folder.path(), named, "en").await;
     assert_eq!(read(&named).await, None, "its program has nothing of it");
     let stage = |name: &str| StageMark {
         name: name.into(),
@@ -495,22 +495,57 @@ async fn one_thing_is_read_on_by_its_row_once_no_panel_shows_it() {
         at: 1,
         running: None,
         over: None,
+        drawn: Grown(None),
     });
     let now = read(&named).await.unwrap();
-    let said = [&now.drawn.title, &now.drawn.line, &now.drawn.link];
     let link = "duck://net-00000001/@org/work/7";
-    assert_eq!(said, ["Write the release notes", "reading", link]);
-    let reached: Vec<bool> = now.drawn.stages.iter().map(|stage| stage.reached).collect();
-    assert_eq!(reached, [true, true]);
-    assert_eq!(now.face.as_ref().unwrap().name, "ada");
+    assert_eq!(
+        (now.title.as_str(), now.link.as_str()),
+        ("Write the release notes", link)
+    );
+    let small = format!("{:?}", now.drawn["small"].piece);
+    for shows in ["Write the release notes", "\"ada\"", "2/2", "draft"] {
+        assert!(small.contains(shows), "{shows}: {small}");
+    }
     assert!(!now.earlier);
+
+    let own = PanelDrawn::of(
+        PanelFrame::Small,
+        PanelPiece::Press {
+            press: PanelPress {
+                says: "Stop".into(),
+                op: vec![7],
+            },
+            of: Open::from(PanelPiece::Space),
+        },
+    );
+    let moved = node.moved.lock().unwrap().take();
+    *node.moved.lock().unwrap() = moved.map(|moved| Progress {
+        drawn: Grown(Some(vec![own])),
+        ..moved
+    });
+    let now = read(&named).await.unwrap();
+    let pressed = Piece::Press {
+        press: Press {
+            says: "Stop".into(),
+            chain: CHAIN.into(),
+            program: "org/work".into(),
+            op: "07".into(),
+        },
+        of: Box::new(Piece::Space),
+    };
+    assert_eq!(now.drawn["small"].piece, pressed);
+    assert!(
+        now.drawn.contains_key("medium"),
+        "one it drew nothing for is as usual"
+    );
 
     let elsewhere = named.replace(CHAIN, "gone#00000002");
     assert_eq!(read(&elsewhere).await, None);
     node.goes_down();
     let last = read(&named).await.unwrap();
     assert!(last.earlier);
-    assert_eq!((last.drawn, last.face), (now.drawn, now.face));
+    assert_eq!(last.drawn, now.drawn);
     let another = Network {
         account: 19,
         ..row(&node.url)

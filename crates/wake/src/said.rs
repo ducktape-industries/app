@@ -200,7 +200,7 @@ impl Woken {
             group: place.map_or_else(String::new, |place| format!("{program}/{place}")),
             title: Words::as_is(words.title.clone()),
             body: Words::as_is(words.body.clone()),
-            link: linked(network, words.link.as_deref()),
+            link: linked(&network.chain, words.link.as_deref()),
             ..self
         }
     }
@@ -214,7 +214,7 @@ pub(crate) fn sealed(says: &Says) -> Option<(Sealed, u64, String)> {
     Some((said.sealed.0?, said.by?, item))
 }
 
-pub(crate) fn linked(network: &Network, path: Option<&str>) -> String {
-    path.and_then(|path| ducklink::on_chain(&network.chain, path))
+pub(crate) fn linked(chain: &str, path: Option<&str>) -> String {
+    path.and_then(|path| ducklink::on_chain(chain, path))
         .unwrap_or_default()
 }

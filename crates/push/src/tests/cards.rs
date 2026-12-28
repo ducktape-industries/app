@@ -1,6 +1,6 @@
 //! The cards of this device's lock screen, against an OS that keeps each it is handed and a network that moves them.
 use super::*;
-use abi::open::Open;
+use abi::open::{Later, Open};
 use ducktape_host::contract::{CardOf, CardRefused, os};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,6 +113,7 @@ fn progress(at: u32) -> Progress {
         at,
         running: None,
         over: None,
+        drawn: Later(None),
     }
 }
 

@@ -27,9 +27,3 @@
 "Yours to do" = "내가 할 일";
 "Done" = "끝남";
 "Last read earlier" = "전에 읽은 내용";
-/* a card of the lock screen, once its thing is over */
-"%@ finished it" = "%@님이 다 끝냈습니다";
-"Over" = "끝";
-/* how far along the thing is, as VoiceOver says it */
-"Stage %lld of %lld" = "%2$lld단계 중 %1$lld단계";
-"Then %@" = "다음: %@";

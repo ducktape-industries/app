@@ -233,16 +233,19 @@ extension Glance.Press {
   }
 }
 
-/// A button that looks like what it holds; what it holds alone where no press is sent.
-@available(iOS 17.0, *)
+/// A button that looks like what it holds; what it holds alone where no press is sent, as before iOS 17.
 struct Pressed<Label: View>: View {
   let press: Glance.Press
   @ViewBuilder let label: () -> Label
 
   var body: some View {
     #if os(iOS)
-      Button(intent: PressIntent(says: press.says, chain: press.chain, program: press.program, op: press.op), label: label)
-        .buttonStyle(.plain)
+      if #available(iOS 17.0, *) {
+        Button(intent: PressIntent(says: press.says, chain: press.chain, program: press.program, op: press.op), label: label)
+          .buttonStyle(.plain)
+      } else {
+        label()
+      }
     #else
       label()
     #endif
@@ -312,14 +315,27 @@ struct DoneMark: View {
   }
 }
 
+private struct FaceKey: EnvironmentKey {
+  static let defaultValue: UIImage? = nil
+}
+
+extension EnvironmentValues {
+  /// The picture of the one face shown, where it comes with what is drawn and not as a file.
+  var face: UIImage? {
+    get { self[FaceKey.self] }
+    set { self[FaceKey.self] = newValue }
+  }
+}
+
 /// Someone's face, or the first letter of their name where the phone keeps no picture of them.
 struct Face: View {
   let who: Glance.Who
   let side: CGFloat
+  @Environment(\.face) private var face
 
   var body: some View {
     ZStack {
-      if let picture = Pictured.image(who.picture, side: Int(side) * 3) {
+      if let picture = face ?? Pictured.image(who.picture, side: Int(side) * 3) {
         Image(uiImage: picture).resizable().scaledToFill()
       } else {
         who.agent ? Color.agentSoft : Color(.secondarySystemFill)

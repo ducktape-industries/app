@@ -27,9 +27,3 @@
 "Yours to do" = "Yours to do";
 "Done" = "Done";
 "Last read earlier" = "Last read earlier";
-/* a card of the lock screen, once its thing is over */
-"%@ finished it" = "%@ finished it";
-"Over" = "Over";
-/* how far along the thing is, as VoiceOver says it */
-"Stage %lld of %lld" = "Stage %lld of %lld";
-"Then %@" = "Then %@";

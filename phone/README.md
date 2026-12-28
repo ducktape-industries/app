@@ -112,7 +112,7 @@ reader key in them, which reads as the account and signs nothing for it:
   - "At a glance" shows one panel, whichever program made it. Its person picks it in the widget's own settings; a pick
     whose panel is not there shows nothing, never another panel in its place.
   - "One thing" keeps to one task or whatever else a program says the progress of, picked from the rows of any panel, and
-    asks that program how far along it is (`wake::followed`) after the row has left its panel too.
+    asks that program how far along it is and how it looks (`wake::followed`) after the row has left its panel too.
   - A panel is drawn here in rows, or as its program drew it for that size (`Panel::drawn`): `Drawn.swift` draws each piece
     `wake`'s `pieces.rs` spells. A list made of several panels is always rows.
   - What is unread is known on the device alone, since what a person read is sealed for their own devices. The app keeps
@@ -136,7 +136,9 @@ reader key in them, which reads as the account and signs nothing for it:
   (`host.card`), never by a network. ActivityKit's own list is what is up, and all this app needs of a card again is in
   its attributes (`wake::Card`), so nothing else here keeps which there are. The network that has the thing moves it by
   pushes sealed to a key the card alone carries: Apple and the relay read the stage's number and no words, and a phone
-  that opens none still shows the stages the card was put up with. The extension draws it from what the card carries
+  that opens none still shows the stages the card was put up with. How it looks is its program's, which comes with each
+  move (the store crate's `drawn`, frames `Card`, `Sign` and `Tail`), or the usual look of a thing that moves
+  (`store::progress::look`), so no build of this app changes it. The extension draws that from what the card carries
   alone, for iOS opens no keychain while it draws one. `push::cards` keeps the network's rows to the OS's list each time
   the registrar looks: a card the person took off is taken off there, and one a push missed is redrawn or ended.
 

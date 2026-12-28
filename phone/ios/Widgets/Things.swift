@@ -2,6 +2,19 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
+/// How far along one thing is (`crates/wake`'s `Followed`), as its program draws it for each size.
+struct Followed: Decodable {
+  let title, link: String
+  let drawn: [String: Drawn]
+  /// Its network did not answer, and this is what it said last.
+  let earlier: Bool
+
+  /// The thing a row's `follows` names, as it stands now; none once there is nothing of it.
+  static func now(_ thing: String) async -> Followed? {
+    await Aside.run { ducktape_wake_followed(Pictured.folder.path, thing, Glance.languages).flatMap(Glance.said) }
+  }
+}
+
 /// One thing a person keeps an eye on, such as a task: picked in the widget's own settings from the rows of any panel that
 /// say how far along they are, and shown on after it left that panel.
 @available(iOS 17.0, *)
@@ -94,8 +107,10 @@ struct ThingView: View {
   let entry: ThingEntry
 
   var body: some View {
-    if let followed = entry.followed {
-      FollowedView(followed: followed, size: entry.size)
+    if let followed = entry.followed, let drawn = followed.drawn[entry.size.rawValue] {
+      DrawnPanel(drawn: drawn, size: entry.size, earlier: followed.earlier)
+        .containerBackground(drawn.ground?.color ?? Color(.systemBackground), for: .widget)
+        .widgetURL(URL(string: followed.link))
     } else {
       Nothing(joined: entry.joined, picked: entry.picked).containerBackground(Color(.systemBackground), for: .widget)
     }

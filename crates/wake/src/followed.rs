@@ -1,21 +1,26 @@
 //! One thing of a network a reader keeps to, such as a task: how far along it is now, asked of its own
-//! program, and as last read while its network does not answer.
+//! program and as that program draws it, and as last read while its network does not answer.
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use abi::open::Open;
+use ducktape_locale::Tongue;
+use noded_client::Client;
 use noded_client::hex::hex_encode;
 use serde::{Deserialize, Serialize};
 use store::progress::{Progress, ProgressAsk};
 
-use crate::card::{Drawn, told};
-use crate::panels::{Face, faces, keep_in, kept_in};
-use crate::{Items, Network, enrolled, read};
+use crate::panels::{faces, files, keep_in, kept_in};
+use crate::pieces::{Drawer, Look, drawn, moving};
+use crate::said::linked;
+use crate::{Items, Network, enrolled, read, tongue};
 
-#[derive(Debug, PartialEq, Serialize)]
+/// A shell's folder holds these as an older build wrote them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Followed {
-    #[serde(flatten)]
-    pub drawn: Drawn,
-    pub face: Option<Face>,
+    pub title: String,
+    pub link: String,
+    /// By the frame each is for.
+    pub drawn: BTreeMap<String, Look>,
     /// Its network did not answer, and this is what it said last.
     pub earlier: bool,
 }
@@ -47,16 +52,14 @@ impl Thing<'_> {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Last {
-    /// As its program answered it.
-    progress: Vec<u8>,
-    face: Option<Face>,
-}
-
 /// How far along the thing `named` (`Row::follows`) is; none once its program says nothing of it, or where this device
-/// is on that network no more.
-pub async fn followed(items: &dyn Items, folder: &Path, named: &str) -> Option<Followed> {
+/// is on that network no more. `languages` as in `opened`.
+pub async fn followed(
+    items: &dyn Items,
+    folder: &Path,
+    named: &str,
+    languages: &str,
+) -> Option<Followed> {
     let thing = Thing::of(named)?;
     let networks = enrolled(items).await.ok()?;
     let network = networks.iter().find(|kept| kept.chain == thing.chain)?;
@@ -64,27 +67,52 @@ pub async fn followed(items: &dyn Items, folder: &Path, named: &str) -> Option<F
     let file = folder.join(format!("{}.thing", name_of(&whose)));
     let client = read::client(network);
     let asked = read::progress(&client, network, &thing.asks, thing.address).await;
-    let (last, earlier) = match asked {
-        Ok(progress) => {
-            let progress = progress?;
-            let who = progress.who.into_iter().collect();
-            let faces = faces(&client, network, folder, who).await;
-            let last = Last {
-                progress: abi::encode(&Open::of(&progress)),
-                face: faces.into_values().next(),
-            };
-            keep_in(folder, &file, &last);
-            (last, false)
-        }
-        Err(_) => (kept_in::<Last>(&file)?, true),
+    let Ok(progress) = asked else {
+        let last: Followed = kept_in(&file)?;
+        return Some(Followed {
+            earlier: true,
+            ..last
+        });
     };
-    let progress: Progress = abi::decode::<Open<Progress>>(&last.progress).ok()?.read()?;
-    let link = ducklink::on_chain(thing.chain, thing.address).unwrap_or_default();
-    Some(Followed {
-        drawn: told(progress, None, link),
-        face: last.face,
-        earlier,
-    })
+    let spoken = tongue(items, languages).await;
+    let now = shown(&client, network, folder, spoken, (thing.address, progress?)).await;
+    keep_in(folder, &file, &now);
+    Some(now)
+}
+
+async fn shown(
+    client: &Client,
+    network: &Network,
+    folder: &Path,
+    tongue: Tongue,
+    (address, progress): (&str, Progress),
+) -> Followed {
+    let who = progress.who.into_iter().collect();
+    let mut known = faces(client, network, folder, who).await;
+    let who = progress.who.and_then(|who| known.get(&who));
+    let looks = moving(&progress, who.map(|who| who.name.as_str()));
+    let (mut accounts, mut pictures) = (BTreeSet::new(), BTreeSet::new());
+    for sketch in looks.values() {
+        sketch.shows(&mut accounts, &mut pictures);
+    }
+    accounts.retain(|account| !known.contains_key(account));
+    let others = faces(client, network, folder, accounts);
+    let (others, pictures) = futures::join!(others, files(client, folder, pictures));
+    known.extend(others);
+    let program = ducklink::parts(address).map(|(program, _)| program);
+    let by = Drawer {
+        chain: &network.chain,
+        program: &program.unwrap_or_default(),
+        tongue,
+        faces: &known,
+        pictures: &pictures,
+    };
+    Followed {
+        title: progress.title,
+        link: linked(&network.chain, Some(address)),
+        drawn: drawn(looks, &by),
+        earlier: false,
+    }
 }
 
 fn name_of(named: &str) -> String {

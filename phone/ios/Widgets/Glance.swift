@@ -65,6 +65,9 @@ struct Glance: Decodable {
   /// What all the networks have for one use, as one panel, its `id` the use's name.
   let uses: [Panel]
 
+  /// The reader's, as Rust takes them: tags, comma apart, the first choice first.
+  static var languages: String { Locale.preferredLanguages.joined(separator: ",") }
+
   static var kept: Glance { read(asking: nil) }
 
   /// With the network `chain` asked now, or every one.
@@ -72,7 +75,6 @@ struct Glance: Decodable {
 
   fileprivate static func read(asking chain: String?) -> Glance {
     let unread = Glance(joined: .unread, panels: [], uses: [])
-    let languages = Locale.preferredLanguages.joined(separator: ",")
     guard let text = ducktape_wake_glance(Pictured.folder.path, chain, rows, languages) else { return unread }
     return said(text) ?? unread
   }
