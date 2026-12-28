@@ -26,7 +26,7 @@ use crate::contract;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use noded_client::identity::Missed;
-use noded_client::join::{Joining, Request, Unjoined};
+use noded_client::join::{self, Joining, Landed, Request, Unjoined};
 use view_wire::methods::Haptic;
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
@@ -1508,18 +1508,32 @@ impl Account {
         }));
     }
 
-    pub fn link_asked(&mut self, asked: Result<Joining, Unjoined>, cx: &mut Context<Self>) {
+    pub fn link_asked(&mut self, asked: Result<Landed, Unjoined>, cx: &mut Context<Self>) {
         let _timed = timed();
         match asked {
-            Ok(joining) => {
-                self.link_request = Some(joining.request());
-                let code = joining.code();
-                self.edit(|state| state.link = Linking::Waiting(code, None), cx);
-                self.link_wait(joining, cx);
+            Ok(landed) => {
+                self.link_request = Some(landed.request());
+                let (client, network) = (self.client(), self.seat.clone());
+                let work = async move { backend::join::found(&client, &network, landed).await };
+                self.link = Some(spawn_on_runtime(cx, work, |this, found, cx| {
+                    this.link_found(found, cx)
+                }));
             }
             Err(Unjoined::BeforeCodes) => {
                 self.codes_taken(Err(Unjoined::BeforeCodes), cx);
                 self.end_link(cx);
+            }
+            Err(why) => self.link_ended(why, cx),
+        }
+    }
+
+    pub fn link_found(&mut self, found: Result<Joining, Unjoined>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        match found {
+            Ok(joining) => {
+                let code = joining.code().to_string();
+                self.edit(|state| state.link = Linking::Waiting(code, None), cx);
+                self.link_wait(joining, cx);
             }
             Err(why) => self.link_ended(why, cx),
         }
@@ -1537,7 +1551,7 @@ impl Account {
         let _timed = timed();
         match next {
             Ok(Next::Again(joining, why)) => {
-                let code = joining.code();
+                let code = joining.code().to_string();
                 self.edit(|state| state.link = Linking::Waiting(code, Some(why)), cx);
                 self.link_wait(joining, cx);
             }
@@ -1587,7 +1601,7 @@ impl Account {
         let work = async move { backend::join::stop_asking(&client, &network, request).await };
         spawn_on_runtime(cx, work, |_, stopped, _| {
             if let Err(why) = stopped {
-                let why = why.said();
+                let why = join::said(&why);
                 let why = why.of(Tongue::English);
                 tracing::info!(target: "ducktape::app", %why, "the request to join still stands");
             }

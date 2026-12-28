@@ -1,12 +1,14 @@
 //! Getting this device's key onto an account from another device, and letting another device's in:
-//! `noded_client::join` signed by the seated key, using up the invite the device came to the node by.
+//! core's join (`noded_client::join`) signed by the seated key, which uses up the invite the device
+//! came to the node by.
 
-use ducktape_locale::Phrase;
 use identity::{Consent, Op};
 use noded_client::Signer;
-use noded_client::join::{self, Heard, Joining, Request, Unjoined};
+use noded_client::join::{
+    self, Device, Failed, Fault, Joining, Landed, Network as _, Request, Unjoined,
+};
 
-use super::identity::submit_seated;
+use super::identity::settled_seated;
 use super::{NetworkSeat, RpcClient};
 
 /// What became of this device's request since its code was last drawn.
@@ -18,12 +20,22 @@ pub enum Next {
 }
 
 pub async fn takes_codes(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Unjoined> {
-    join::takes_codes(client, seat.network(), &*seat.query_signer()).await
+    join::takes_codes(&device(client, seat, &*seat.query_signer())).await
 }
 
-pub async fn ask_to_join(client: &RpcClient, seat: &NetworkSeat) -> Result<Joining, Unjoined> {
+/// The request stands on the network from here on: whoever holds it takes it back unless it ends in a join.
+pub async fn ask_to_join(client: &RpcClient, seat: &NetworkSeat) -> Result<Landed, Unjoined> {
     let key = seated(seat)?;
-    join::ask_to_join(client, seat.network(), &key).await
+    Landed::ask(&device(client, seat, &key)).await
+}
+
+pub async fn found(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    landed: Landed,
+) -> Result<Joining, Unjoined> {
+    let key = seated(seat)?;
+    landed.found(&device(client, seat, &key)).await
 }
 
 pub async fn next(
@@ -32,32 +44,40 @@ pub async fn next(
     mut joining: Joining,
 ) -> Result<Next, Unjoined> {
     let key = seated(seat)?;
-    loop {
-        match joining.heard(client, seat.network(), &key).await? {
-            Heard::Consent(consent) => {
-                let account = consent.account;
-                if let Err(why) = add_key(client, seat, consent).await {
-                    return Ok(Next::Again(joining, Unjoined::Refused(account, why)));
-                }
-            }
-            Heard::Unopened => return Ok(Next::Again(joining, Unjoined::Unopened)),
-            Heard::Joined(number, name) => return Ok(Next::Joined(number, name)),
-        }
+    let device = device(client, seat, &key);
+    let next = joining.next(&device, |consent| add_key(client, seat, consent));
+    Ok(match next.await? {
+        join::Next::Again(why) => Next::Again(joining, why),
+        join::Next::Joined(holder) => Next::Joined(holder.account, holder.name),
+    })
+}
+
+fn device<'a>(client: &'a RpcClient, seat: &'a NetworkSeat, signer: &'a dyn Signer) -> Device<'a> {
+    Device {
+        client,
+        network: seat.network(),
+        signer,
     }
 }
 
 fn seated(seat: &NetworkSeat) -> Result<impl Signer + use<>, Unjoined> {
     seat.seated_signer()
-        .map_err(|refusal| Unjoined::Failed(refusal.0))
+        .map_err(|refusal| join::failed(refusal.0))
 }
 
-async fn add_key(client: &RpcClient, seat: &NetworkSeat, consent: Consent) -> Result<(), Phrase> {
+async fn add_key(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    consent: Consent,
+) -> Result<(), Fault<Failed>> {
+    let scheme = seat.seated_scheme();
     let add = Op::AddKey {
-        scheme: seat.seated_scheme().map_err(|refusal| refusal.0)?,
+        scheme: scheme.map_err(|refusal| Fault::Failed(Failed::Said(refusal.0)))?,
         label: Some(crate::contract::os().facts().device_label.into()),
         consent,
     };
-    submit_seated(client, seat, &add).await.map(drop)
+    settled_seated(client, seat, &add).await?;
+    Ok(())
 }
 
 pub async fn stop_asking(
@@ -66,7 +86,7 @@ pub async fn stop_asking(
     request: u64,
 ) -> Result<(), Unjoined> {
     let key = seated(seat)?;
-    join::stop_asking(client, seat.network(), request, &key).await
+    Ok(device(client, seat, &key).stop_asking(request).await?)
 }
 
 pub async fn find_request(
@@ -74,7 +94,7 @@ pub async fn find_request(
     seat: &NetworkSeat,
     code: &str,
 ) -> Result<Request, Unjoined> {
-    join::find_request(client, seat.network(), code, &*seat.query_signer()).await
+    Request::find(&device(client, seat, &*seat.query_signer()), code).await
 }
 
 /// This device (seated, on `account`) consents to `request`'s key joining.
@@ -85,7 +105,7 @@ pub async fn approve(
     request: &Request,
 ) -> Result<(), Unjoined> {
     let key = seated(seat)?;
-    join::approve(client, seat.network(), account, request, &key).await
+    request.approve(&device(client, seat, &key), account).await
 }
 
 pub async fn let_in(
@@ -95,5 +115,7 @@ pub async fn let_in(
     request: &Request,
 ) -> Result<(), Unjoined> {
     let signer = seat.query_signer();
-    join::let_in(client, seat.network(), account, request, &*signer).await
+    request
+        .let_in(&device(client, seat, &*signer), account)
+        .await
 }

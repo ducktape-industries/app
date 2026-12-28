@@ -560,7 +560,7 @@ A list drawn as tall as its rows stands so from the first frame it is in, and as
 
 ## Dependency line
 
-Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone. `[patch.crates-io]` takes core's copies of the published crates it patches at the same rev. `quinn-proto` alone is pinned to a later one, where core first had it; it joins the others once their rev holds it. Nothing else is taken from that rev, so no crate of core's is built twice.
+Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone. `[patch.crates-io]` takes core's copies of the published crates it patches at the same rev.
 The app uses GPUI through crates.io patches and direct path dependencies in `vendor/`.
 
 Programs takes core's crates at the core rev it pins, so the two revs move together: a programs commit, and the core commit that programs commit pins. With one spelling of each address, `Cargo.lock` then holds each crate once.
@@ -756,8 +756,8 @@ address itself which node answers there, past the way through its coordinators: 
 unless it is this node, since the URL a node is known by outlives a tunnel or a name. For the halo the app runs itself
 (`HaloAt::Computer`) the host reads its own run: `None` before it serves, once it ended, and on a
 phone or in a browser. That halo serves at the same port at every start, the one its workspace's
-`node.toml` keeps from the first: an agent product's settings and a tunnel hold the address, so
-the app names no port of its own. `host.methods` advertises the method. A node's own key, which
+`node.toml` keeps from the first (a free one for a run that finds another program there): an agent
+product's settings and a tunnel hold the address, so the app names no port of its own. `host.methods` advertises the method. A node's own key, which
 `chain.status` carries, is not its halo's.
 
 ## What an offered core is built from

@@ -940,7 +940,10 @@ impl Join {
         let t = Tongue::of(cx);
         let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
-        let told = account.link.why().map(|why| why.said().of(t).clone());
+        let told = account
+            .link
+            .why()
+            .map(|why| noded_client::join::said(why).of(t).clone());
         let ended = matches!(account.link, Linking::Ended(..));
         let waiting = match account.link {
             Linking::Asking => t.says("Getting a code…", "코드를 받는 중…"),
@@ -1599,8 +1602,8 @@ pub(super) mod tests {
         assert_eq!(shown(cx), Some(Step::Code));
         let first = shared.account.update(cx, |account, cx| {
             let joining = joining();
-            let code = joining.code();
-            account.link_asked(Ok(joining), cx);
+            let code = joining.code().to_string();
+            account.link_found(Ok(joining), cx);
             assert_eq!(account.get().link, Linking::Waiting(code.clone(), None));
             account.link_heard(Err(Unjoined::Full), cx);
             code
@@ -1741,7 +1744,7 @@ pub(super) mod tests {
         press(cx, "join/add-phone");
 
         shared.account.update(cx, |account, cx| {
-            account.link_asked(Ok(joining()), cx);
+            account.link_found(Ok(joining()), cx);
             account.link_heard(Err(Unjoined::Gone), cx);
         });
         cx.run_until_parked();

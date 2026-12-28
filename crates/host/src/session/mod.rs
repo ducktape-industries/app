@@ -399,14 +399,14 @@ pub mod tests {
         })
     }
 
-    fn asked(key: Vec<u8>) -> (noded_client::join::Asker, identity::Asking) {
+    fn asked(key: Vec<u8>) -> (noded_client::join::Asker, noded_client::join::Asking) {
         let scheme = abi::Scheme::Ed25519;
         let asker = noded_client::join::Asker::new(noded_client::join::NewKey {
             network: b"testkit".to_vec(),
             scheme,
             key: key.clone(),
         });
-        let asking = identity::Asking {
+        let asking = noded_client::join::Asking {
             request: 5,
             key,
             scheme,
@@ -424,7 +424,7 @@ pub mod tests {
     }
 
     pub fn joining() -> noded_client::join::Joining {
-        let asked_at = identity::Asked {
+        let asked_at = noded_client::join::Asked {
             request: 5,
             place: 5,
         };

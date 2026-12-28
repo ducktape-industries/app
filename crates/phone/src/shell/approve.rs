@@ -74,7 +74,10 @@ pub fn content(
 ) -> Div {
     let t = Tongue::of(cx);
     let busy = account.busy;
-    let problem = account.approve.why().map(|why| why.said().of(t).clone());
+    let problem = account
+        .approve
+        .why()
+        .map(|why| noded_client::join::said(why).of(t).clone());
     let said = |words: Words| {
         palette
             .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())

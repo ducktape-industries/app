@@ -12,7 +12,7 @@ use ducktape_host::locale::{Both, Phrase, Words, phrase};
 use ducktape_teardown::Found;
 use ducktape_updater::node::{NodeBinary, node_binary};
 use ducktape_updater::{Refusal, Sha, TrustedKeys};
-use node_home::{End, Keeping, Phase};
+use node_home::{End, Keeping, Phase, Place};
 use noded_client::hex::hex_decode;
 use noded_client::words::{because, failed_at, own};
 
@@ -102,7 +102,7 @@ impl LocalNode for Released {
     fn apart(&self) -> rt::Fut<'static, Vec<Result<Apart, Phrase>>> {
         Box::pin(async move {
             let reading = rt::task::blocking(|| match ducktape_home::root() {
-                Ok(home) => apart_in(&home, node_home::service::node_workspaces()),
+                Ok(home) => apart_in(&home, run_by_their_folder()),
                 Err(why) => vec![Err(no_home(why))],
             });
             let unread = phrase(
@@ -283,6 +283,14 @@ fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The workspaces of the nodes the service manager keeps, but for one whose key is kept elsewhere: its folder alone
+/// does not run it.
+fn run_by_their_folder() -> Result<Vec<PathBuf>, String> {
+    let registered = node_home::service::registered()?.into_iter();
+    let whole = registered.filter(|kept| kept.keys.is_none());
+    Ok(whole.map(|kept| kept.workspace).collect())
+}
+
 /// The node in `workspace`, where it holds a network, its own key and an address: the one it last answered at, which a
 /// flag may have named over its settings, else the one its settings name.
 fn apart(workspace: PathBuf) -> Result<Option<Apart>, Phrase> {
@@ -294,7 +302,7 @@ fn apart(workspace: PathBuf) -> Result<Option<Apart>, Phrase> {
     let unread = |error: node_home::Error| failed_at(workspace.display(), error);
     let named = match node.http() {
         Ok(answered) => Some(answered),
-        Err(_) => node.settings().map_err(unread)?.http,
+        Err(_) => node.settings().map_err(unread)?.http.map(Place::at),
     };
     let Some(at) = named else {
         return Ok(None);
@@ -1073,7 +1081,7 @@ mod tests {
         let home = folder.path();
         failed_in(home);
         let node = node_home::Workspace::at(home);
-        let kept = || node.settings().unwrap().http;
+        let kept = || node.settings().unwrap().http.map(Place::at);
         for named in ["127.0.0.1:8545", "127.0.0.1:0", AT] {
             std::fs::write(node.settings_file(), format!("http = \"{named}\"\n")).unwrap();
             assert_eq!(read_in(home, &[]), [down_in(home, REFUSES)], "{named}");
@@ -1097,7 +1105,8 @@ mod tests {
                 link(&home, workspace).unwrap();
             }
             let node = node_home::Workspace::at(workspace);
-            assert_eq!(node.settings().unwrap().http, Some(AT.parse().unwrap()));
+            let kept = node.settings().unwrap().http.map(Place::at);
+            assert_eq!(kept, Some(AT.parse().unwrap()));
             assert!(!is_made_in(&home, workspace));
         }
         assert_eq!(read_in(&home, &[&elsewhere]), Vec::new());

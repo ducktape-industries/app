@@ -4573,7 +4573,7 @@ mod tests {
             let approve = approve_state(&shared, cx).approve;
             approve
                 .why()
-                .map_or_else(String::new, |why| english(why.said()))
+                .map_or_else(String::new, |why| english(noded_client::join::said(why)))
         };
         seed_found(&shared, None, false, cx);
         click("tab/account", cx);

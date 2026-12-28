@@ -18,7 +18,7 @@ use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use halo_node::Reach;
 use halo_node::process::{self, Bootstrap, Ended, RunBy};
-use node_home::{Holder, Settings, Workspace};
+use node_home::{Holder, Place, Settings, Workspace};
 use node_seal::reach::Proof;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::Layer;
@@ -342,7 +342,7 @@ fn proven_by(vouch: Vouch) -> halo_node::Vouch {
 
 fn flags() -> Settings {
     Settings {
-        halo: Some(([0, 0, 0, 0], 0).into()),
+        halo: Some(Place::Only(([0, 0, 0, 0], 0).into())),
         ..Settings::default()
     }
 }
@@ -576,7 +576,12 @@ mod tests {
     fn a_halo_takes_the_address_of_its_first_start_at_every_later_one() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace::at(dir.path());
-        let started = || node_home::settle_sockets(&workspace, &flags()).unwrap().0;
+        let started = || {
+            node_home::settle_sockets(&workspace, &flags())
+                .unwrap()
+                .0
+                .at()
+        };
         let first = started();
         assert!(first.ip().is_loopback());
         assert_ne!(first.port(), 0);

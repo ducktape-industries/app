@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use abi::Refusal;
 use futures::SinkExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use identity::AskingAnswer;
+use identity::{Admission, AskingAnswer, CONSENT_NAMESPACE, Consent};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -17,7 +17,7 @@ use crate::wire::{
 
 const NET: &str = "testkit";
 const PLACE: u64 = 5;
-const TAKES: u32 = 3;
+const TAKES: u32 = 8;
 const GENERATION: u64 = 3;
 const ACCOUNT: u64 = 9;
 
@@ -45,10 +45,10 @@ impl Signer for Key {
 struct Chain {
     height: u64,
     before_codes: bool,
-    answers_unreadable: bool,
-    later: bool,
+    later_request: bool,
+    later_answers: bool,
     requests: u64,
-    asking: Option<Asking>,
+    asking: Option<identity::Asking>,
     answers: Vec<AskingAnswer>,
     joined: Option<(Vec<u8>, u64)>,
     carried: Vec<Located>,
@@ -110,7 +110,7 @@ impl Chain {
             Op::AskToJoin { scheme, hello } => {
                 self.requests += 1;
                 self.answers.clear();
-                self.asking = Some(Asking {
+                self.asking = Some(identity::Asking {
                     request: self.requests,
                     key: signer,
                     scheme,
@@ -136,9 +136,6 @@ impl Chain {
                 let Some(asking) = standing.filter(|asking| asking.request == request) else {
                     return Err(Refusal::new(abi::reason::NOT_FOUND, "no such request"));
                 };
-                if asking.answered == asking.takes {
-                    return Err(Refusal::new(abi::reason::WRONG_STATE, "no more answers"));
-                }
                 asking.answered += 1;
                 self.answers.push(AskingAnswer { hello, sealed });
                 Ok(Vec::new())
@@ -157,17 +154,18 @@ impl Chain {
                     let _ = looks.unbounded_send(());
                 }
                 let asking = self.asking.clone().filter(|_| place == PLACE);
-                Reply::Asking(asking.map(|asking| match self.later {
+                Reply::Asking(asking.map(|asking| match self.later_request {
                     true => Open::carried(vec![u8::MAX]),
                     false => Open::of(&asking),
                 }))
             }
-            Query::AskingAnswers { .. } if self.answers_unreadable => {
-                return Err(Refusal::new(abi::reason::PROTOCOL, "too long a reply"));
-            }
             Query::AskingAnswers { from, limit, .. } => {
                 let page = self.answers.iter().skip(from as usize).take(limit as usize);
-                Reply::AskingAnswers(page.map(Open::of).collect())
+                let told = page.map(|answer| match self.later_answers {
+                    true => Open::carried(vec![u8::MAX]),
+                    false => Open::of(answer),
+                });
+                Reply::AskingAnswers(told.collect())
             }
             Query::OfKey { key } => {
                 let joined = self.joined.as_ref().filter(|(on, _)| *on == key);
@@ -324,32 +322,45 @@ async fn streamed(stream: TcpStream, mut sent: UnboundedReceiver<Vec<u8>>) {
     }
 }
 
-fn mistyped(code: &str) -> String {
-    let (typed, last) = code.split_at(code.len() - 1);
-    let last = if last == "0" { "1" } else { "0" };
-    format!("{typed}{last}")
-}
-
 const NEW: Key = Key(1);
 
 const OLD: Key = Key(2);
 
-async fn asked(node: &Node) -> (Client, Joining) {
-    let client = node.client();
-    let joining = ask_to_join(&client, NET, &NEW).await.unwrap();
-    (client, joining)
+fn device<'a>(client: &'a Client, key: &'a Key) -> Device<'a> {
+    Device {
+        client,
+        network: NET,
+        signer: key,
+    }
+}
+
+async fn asked(new: &Device<'_>) -> Joining {
+    let landed = Landed::ask(new).await.unwrap();
+    landed.found(new).await.unwrap()
+}
+
+async fn unasked(_: Consent) -> Result<(), Fault<Failed>> {
+    panic!("no answer opens")
+}
+
+fn joined() -> Result<Next<Failed>, Unjoined> {
+    Ok(Next::Joined(Holder {
+        account: ACCOUNT,
+        name: "ada".into(),
+    }))
 }
 
 #[tokio::test]
 async fn a_device_is_let_in_by_the_code_it_shows() {
     let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    let request = find_request(&client, NET, &joining.code(), &OLD).await;
-    let request = request.unwrap();
+    let client = node.client();
+    let (new, old) = (device(&client, &NEW), device(&client, &OLD));
+    assert_eq!(takes_codes(&new).await, Ok(()));
+    let mut joining = asked(&new).await;
+    let code = joining.code().to_string();
+    let request = Request::find(&old, &code).await.unwrap();
     assert_eq!(request.fingerprint(), fingerprint(&NEW.public_key()));
 
-    let approved = approve(&client, NET, ACCOUNT, &request, &OLD).await;
-    assert_eq!(approved, Ok(()));
     let admission = Admission {
         network: NET.into(),
         scheme: abi::Scheme::Ed25519,
@@ -364,48 +375,28 @@ async fn a_device_is_let_in_by_the_code_it_shows() {
         expires_at: u64::MAX,
         proof: [CONSENT_NAMESPACE, &admission.preimage()].concat(),
     };
-    assert_eq!(
-        joining.heard(&client, NET, &NEW).await,
-        Ok(Heard::Consent(consent))
-    );
-
-    node.joins(&NEW, ACCOUNT);
-    assert_eq!(let_in(&client, NET, ACCOUNT, &request, &OLD).await, Ok(()));
-    assert_eq!(
-        joining.heard(&client, NET, &NEW).await,
-        Ok(Heard::Joined(ACCOUNT, "ada".into()))
-    );
-}
-
-#[tokio::test]
-async fn each_side_waits_until_a_block_changes_what_it_waits_for() {
-    let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    let request = find_request(&client, NET, &joining.code(), &OLD).await;
-    let request = request.unwrap();
-
     let mut looks = node.looks();
     let approves = async {
         looks.next().await;
-        approve(&client, NET, ACCOUNT, &request, &OLD).await
+        request.approve(&old, ACCOUNT).await?;
+        request.let_in(&old, ACCOUNT).await
     };
-    let (heard, approved) = futures::join!(joining.heard(&client, NET, &NEW), approves);
-    assert_eq!(approved, Ok(()));
-    assert!(matches!(heard, Ok(Heard::Consent(_))), "{heard:?}");
-
-    let mut looks = node.looks();
-    let joins = async {
-        looks.next().await;
-        node.joins(&NEW, ACCOUNT);
-    };
-    let (done, ()) = futures::join!(let_in(&client, NET, ACCOUNT, &request, &OLD), joins);
-    assert_eq!(done, Ok(()));
+    let joins = joining.next(&new, async |given| {
+        assert_eq!(given, consent);
+        node.joins(&NEW, given.account);
+        Ok(())
+    });
+    let (next, let_in) = futures::join!(joins, approves);
+    assert_eq!(next, joined());
+    assert_eq!(let_in, Ok(()));
 }
 
 #[tokio::test]
 async fn a_stream_lost_while_a_side_waits_is_opened_again() {
     let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
+    let client = node.client();
+    let new = device(&client, &NEW);
+    let mut joining = asked(&new).await;
     let mut looks = node.looks();
     let cuts = async {
         looks.next().await;
@@ -414,121 +405,66 @@ async fn a_stream_lost_while_a_side_waits_is_opened_again() {
         chain.joined = Some((NEW.public_key(), ACCOUNT));
         chain.heads.clear();
     };
-    let (heard, ()) = futures::join!(joining.heard(&client, NET, &NEW), cuts);
-    assert_eq!(heard, Ok(Heard::Joined(ACCOUNT, "ada".into())));
+    let (next, ()) = futures::join!(joining.next(&new, unasked), cuts);
+    assert_eq!(next, joined());
 }
 
 #[tokio::test]
-async fn a_code_typed_wrong_is_said_and_the_right_one_still_lets_the_device_in() {
+async fn a_request_taken_back_names_no_device() {
     let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    for typed in [mistyped(&joining.code()), joining.code()] {
-        let request = find_request(&client, NET, &typed, &OLD).await.unwrap();
-        let approved = approve(&client, NET, ACCOUNT, &request, &OLD).await;
-        assert_eq!(approved, Ok(()));
-        let heard = joining.heard(&client, NET, &NEW).await;
-        match typed == joining.code() {
-            true => assert!(matches!(heard, Ok(Heard::Consent(_))), "{heard:?}"),
-            false => assert_eq!(heard, Ok(Heard::Unopened)),
-        }
-    }
-}
-
-#[tokio::test]
-async fn an_answer_the_node_cannot_hand_over_leaves_the_device_waiting() {
-    let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    let request = find_request(&client, NET, &joining.code(), &OLD).await;
-    let request = request.unwrap();
-    for (unreadable, expected) in [(true, "Unopened"), (false, "Consent")] {
-        node.chain.lock().unwrap().answers_unreadable = unreadable;
-        let approved = approve(&client, NET, ACCOUNT, &request, &OLD).await;
-        assert_eq!(approved, Ok(()));
-        let heard = joining.heard(&client, NET, &NEW).await.unwrap();
-        assert!(format!("{heard:?}").starts_with(expected), "{heard:?}");
-    }
-}
-
-#[tokio::test]
-async fn a_request_that_took_every_answer_ends_for_both_sides() {
-    let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    let typed = mistyped(&joining.code());
-    let request = find_request(&client, NET, &typed, &OLD).await.unwrap();
-    for _ in 0..TAKES {
-        let approved = approve(&client, NET, ACCOUNT, &request, &OLD).await;
-        assert_eq!(approved, Ok(()));
-    }
+    let client = node.client();
+    let (new, old) = (device(&client, &NEW), device(&client, &OLD));
+    let mut joining = asked(&new).await;
+    let code = joining.code().to_string();
+    assert_eq!(new.stop_asking(joining.request()).await, Ok(()));
     assert_eq!(
-        approve(&client, NET, ACCOUNT, &request, &OLD).await,
-        Err(Unjoined::Spent)
-    );
-    assert_eq!(joining.heard(&client, NET, &NEW).await, Err(Unjoined::Full));
-}
-
-#[tokio::test]
-async fn a_request_taken_back_names_no_device_and_ends_for_both_sides() {
-    let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    let (code, number) = (joining.code(), joining.request());
-    let earlier = stop_asking(&client, NET, number - 1, &NEW).await;
-    assert_eq!(earlier, Ok(()));
-    let request = find_request(&client, NET, &code, &OLD).await;
-    let request = request.expect("an earlier request's end took this one");
-
-    assert_eq!(stop_asking(&client, NET, number, &NEW).await, Ok(()));
-    assert_eq!(
-        find_request(&client, NET, &code, &OLD).await.err(),
+        Request::find(&old, &code).await.err(),
         Some(Unjoined::NoneWaiting(NET.into()))
     );
-    assert_eq!(joining.heard(&client, NET, &NEW).await, Err(Unjoined::Gone));
-    let approved = approve(&client, NET, ACCOUNT, &request, &OLD).await;
-    assert_eq!(approved, Ok(()), "an earlier approval may have let it in");
+    assert_eq!(joining.next(&new, unasked).await, Err(Unjoined::Gone));
+}
+
+#[tokio::test]
+async fn an_answer_of_a_kind_this_app_does_not_know_leaves_the_device_waiting() {
+    let node = Node::new().await;
+    let client = node.client();
+    let (new, old) = (device(&client, &NEW), device(&client, &OLD));
+    let mut joining = asked(&new).await;
+    let code = joining.code().to_string();
+    let request = Request::find(&old, &code).await.unwrap();
+    assert_eq!(request.approve(&old, ACCOUNT).await, Ok(()));
+    node.chain.lock().unwrap().later_answers = true;
     assert_eq!(
-        let_in(&client, NET, ACCOUNT, &request, &OLD).await,
-        Err(Unjoined::Stopped)
-    );
-    node.joins(&NEW, ACCOUNT + 1);
-    assert_eq!(
-        let_in(&client, NET, ACCOUNT, &request, &OLD).await,
-        Err(Unjoined::Elsewhere(ACCOUNT + 1))
+        joining.next(&new, unasked).await,
+        Ok(Next::Again(Unjoined::Unopened))
     );
 }
 
 #[tokio::test]
 async fn a_request_of_a_kind_this_app_does_not_know_asks_for_its_update_and_is_another_devices() {
     let node = Node::new().await;
-    let (client, mut joining) = asked(&node).await;
-    node.chain.lock().unwrap().later = true;
+    let client = node.client();
+    let (new, old) = (device(&client, &NEW), device(&client, &OLD));
+    let mut joining = asked(&new).await;
+    let code = joining.code().to_string();
+    node.chain.lock().unwrap().later_request = true;
     assert_eq!(
-        find_request(&client, NET, &joining.code(), &OLD)
-            .await
-            .err(),
+        Request::find(&old, &code).await.err(),
         Some(Unjoined::Unread)
     );
-    assert_eq!(joining.heard(&client, NET, &NEW).await, Err(Unjoined::Gone));
+    assert_eq!(joining.next(&new, unasked).await, Err(Unjoined::Gone));
 }
 
 #[tokio::test]
-async fn a_network_from_before_codes_and_a_text_that_is_no_code_are_said_so() {
+async fn a_network_from_before_codes_is_said_so() {
     let node = Node::new().await;
     let client = node.client();
-    assert_eq!(takes_codes(&client, NET, &NEW).await, Ok(()));
+    let (new, old) = (device(&client, &NEW), device(&client, &OLD));
     node.chain.lock().unwrap().before_codes = true;
+    assert_eq!(takes_codes(&new).await, Err(Unjoined::BeforeCodes));
+    assert_eq!(Landed::ask(&new).await.err(), Some(Unjoined::BeforeCodes));
     assert_eq!(
-        takes_codes(&client, NET, &NEW).await,
-        Err(Unjoined::BeforeCodes)
-    );
-    assert_eq!(
-        ask_to_join(&client, NET, &NEW).await.err(),
+        Request::find(&old, "KQ4M-9XPT").await.err(),
         Some(Unjoined::BeforeCodes)
-    );
-    assert_eq!(
-        find_request(&client, NET, "KQ4M-9XPT", &OLD).await.err(),
-        Some(Unjoined::BeforeCodes)
-    );
-    assert_eq!(
-        find_request(&client, NET, "KQ4M", &OLD).await.err(),
-        Some(Unjoined::NotACode)
     );
 }

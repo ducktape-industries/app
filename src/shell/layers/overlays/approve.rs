@@ -8,6 +8,7 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{DialogShown, Overlay};
 use ducktape_host::session::Approving;
 use gpui_kit::*;
+use noded_client::join::said;
 
 const TALL: f32 = 300.;
 
@@ -19,7 +20,7 @@ impl OverlayLayer {
             return div().into_any_element();
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let failed = (account.approve.why()).map(|why| why.said().of(t).clone());
+        let failed = (account.approve.why()).map(|why| said(why).of(t).clone());
         let error = failed
             .clone()
             .map(|error| alert("approve-error", error, &ink));

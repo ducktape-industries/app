@@ -14,7 +14,7 @@ use ducktape_host::session::tests::{join_request, joining};
 use ducktape_host::session::{Approving, Linking, Standing};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 use noded_client::identity::Missed;
-use noded_client::join::Unjoined;
+use noded_client::join::{Unjoined, failed};
 
 const EMPTY: &str = Content::Empty.word();
 const HELP: &str = Content::Help.word();
@@ -777,7 +777,7 @@ fn an_approval_waits_for_the_new_device_and_a_code_typed_wrong_is_typed_again(
     let (account, _) = desk(cx);
     account.update(cx, |account, cx| {
         let print = seed_found(account, cx);
-        let why = Unjoined::Failed(Phrase::as_is("no"));
+        let why = failed(Phrase::as_is("no"));
         account.approve_sent(7, Err(why.clone()), cx);
         assert_eq!(
             account.get().approve,
@@ -818,8 +818,8 @@ fn a_code_that_ended_stays_until_the_person_asks_for_another(cx: &mut TestAppCon
         assert_eq!(account.get().link, Linking::Asking);
 
         let first = joining();
-        let code = first.code();
-        account.link_asked(Ok(first), cx);
+        let code = first.code().to_string();
+        account.link_found(Ok(first), cx);
         assert_eq!(account.get().link, Linking::Waiting(code.clone(), None));
 
         account.link_heard(Err(Unjoined::Full), cx);
@@ -827,9 +827,14 @@ fn a_code_that_ended_stays_until_the_person_asks_for_another(cx: &mut TestAppCon
 
         account.link_again(cx);
         assert_eq!(account.get().link, Linking::Asking);
-        account.link_asked(Err(Unjoined::Failed(Phrase::as_is("no"))), cx);
+        account.link_asked(Err(failed(Phrase::as_is("no"))), cx);
         assert_eq!(account.get().link.code(), "");
         assert!(matches!(account.get().link, Linking::Ended(..)));
+
+        account.link_again(cx);
+        account.link_found(Err(Unjoined::Misplaced), cx);
+        let unshown = Linking::Ended(String::new(), Unjoined::Misplaced);
+        assert_eq!(account.get().link, unshown);
 
         account.link_cancel(cx);
         assert_eq!(account.get().link, Linking::Off);
@@ -853,7 +858,7 @@ fn a_network_from_before_codes_is_waited_on_for_none(cx: &mut TestAppContext) {
     assert_eq!(shown(&screen, cx), "Account");
     assert!(told(cx));
 
-    let unanswered = Unjoined::Failed(Phrase::as_is("no answer"));
+    let unanswered = failed(Phrase::as_is("no answer"));
     account.update(cx, |account, cx| account.codes_taken(Err(unanswered), cx));
     assert!(told(cx), "a node that did not answer changed its mind");
     account.update(cx, |account, cx| account.codes_taken(Ok(()), cx));

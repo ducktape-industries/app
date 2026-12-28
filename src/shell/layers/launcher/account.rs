@@ -11,6 +11,7 @@ use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::{Linking, Uninvited};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use noded_client::join::said;
 
 const LINK_WAITING: Both<&str> = Both::new(
     "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four.",
@@ -406,7 +407,7 @@ impl LauncherLayer {
                 .gap(px(16.))
                 .children(
                     (account.link.why())
-                        .map(|why| alert("link-error", why.said().of(t).clone(), &ink)),
+                        .map(|why| alert("link-error", said(why).of(t).clone(), &ink)),
                 )
                 .children(ended.then(|| {
                     div().flex().child(button(
