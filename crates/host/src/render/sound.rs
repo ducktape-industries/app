@@ -3,6 +3,8 @@
 //! frame that no longer does; a build without it says so.
 
 use super::*;
+#[cfg(feature = "av")]
+use crate::locale::Tongue;
 
 #[derive(Default)]
 pub(super) struct Sounds {
@@ -134,7 +136,7 @@ fn opens(
             async move {
                 match read {
                     Some(read) => read.await,
-                    None => Err(av::READS_NO_FILES.into()),
+                    None => Err(av::READS_NO_FILES),
                 }
             }
         })

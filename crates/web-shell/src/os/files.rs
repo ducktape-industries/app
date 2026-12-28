@@ -1,7 +1,7 @@
 //! The browser's file dialogs: a pick through a hidden file input answering handles over each `File`, read a slice
 //! at a time from its stream, and a keep folding its parts into one `Blob` that a download link hands the person.
 use ducktape_host::contract::{Files, KeepDone, Parts, PickDone, Picked, Unkeep};
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use futures::channel::oneshot;
 use futures::future::Either;
 use futures::{FutureExt as _, StreamExt as _};
@@ -274,10 +274,7 @@ impl Files for WebFiles {
                         .map(|file| Box::new(WebPicked::held(file)) as Box<dyn Picked>)
                         .ok_or_else(|| {
                             let name = path.file_name().unwrap_or_default().to_string_lossy();
-                            phrase(
-                                format!("{name} could not be opened. Add it again."),
-                                format!("{name}을(를) 열지 못했습니다. 다시 추가하세요."),
-                            )
+                            phrase!(name_could_not_be_opened, name)
                         })
                 })
                 .collect(),

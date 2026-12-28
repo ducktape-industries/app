@@ -45,7 +45,7 @@ pub(super) fn raise(view: &mut View, id: u64, payload: &[u8]) -> bool {
                 CardRefused::NotAllowed(why) => (refusal::CONSENT_REFUSED, why),
                 CardRefused::Failed(why) => (refusal::HOST_FAULT, why),
             };
-            wire::Error::new(code, why.of(tongue).to_string())
+            wire::Error::new(code, why.said(tongue).to_string())
         })?;
         done()
     });

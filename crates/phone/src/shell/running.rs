@@ -115,13 +115,13 @@ pub fn controls(root: WeakEntity<Root>) -> RowEnds {
         let (id, name, icon, act): (_, _, _, fn(&mut Root, &mut Context<Root>)) = match end {
             RowEnd::Back => (
                 "title-row/back",
-                t.says("Back", "뒤로"),
+                say!(t, back),
                 "icons/arrow-left.svg",
                 Root::back,
             ),
             RowEnd::More => (
                 "title-row/more",
-                t.says("More", "더 보기"),
+                say!(t, more),
                 "icons/ellipsis.svg",
                 Root::more,
             ),

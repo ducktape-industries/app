@@ -1,9 +1,38 @@
 //! What no type here holds, read out of the sources: gpui's own calls draw and name an element with any `&str`,
 //! `as_is` and `io::Error::other` take any text, and a page's script answers Rust with any string. None gives a
 //! sentence in one language, and an error's own words are never the whole of what a reader gets. Nor do words hold
-//! `··`: the app's face has no room beside that dot, so several are drawn as one bar.
+//! `··`: the app's face has no room beside that dot, so several are drawn as one bar. Every sentence stands in a pack,
+//! in each language the app brings, and is said by code that ships. A network words only those that stand under
+//! `a_network_may_word` in `pack/en.json`: none that allows, deletes, leaves, stops, installs or signs, or says who or
+//! what asks for it.
 
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// The screens still written in place in English and Korean ([`crate::Tongue::says`]), each until it leaves the app.
+const IN_PLACE: [&str; 2] = ["src/shell/help.rs", "src/shell/layers/chrome/menus.rs"];
+
+/// What draws a dialog, a sheet or a bar that waits for an answer.
+const ASKS: [&str; 5] = [
+    "Role::Dialog",
+    "Role::AlertDialog",
+    "sheet::title(",
+    "t: Tongue,\n) -> Sheet {",
+    "asks.borrow_mut().answer(",
+];
+/// What says a yes in the app's own words alone: a [`crate::Tongue::asking`], or a card said in each language the app
+/// brings.
+const IN_ITS_OWN_WORDS: [&str; 2] = [".asking()", "consent::card("];
+/// The dialogs and sheets that ask for no yes: a menu, a list, a page, an address to type.
+const ASKS_FOR_NO_YES: [&str; 7] = [
+    "crates/host/src/render/accessibility.rs",
+    "crates/phone/src/shell/networks.rs",
+    "crates/phone/src/shell/sheet.rs",
+    "src/shell/layers/chrome.rs",
+    "src/shell/layers/chrome/bell.rs",
+    "src/shell/layers/overlays/settings.rs",
+    "src/shell/layers/overlays/spotlight.rs",
+];
 
 const CALLS: [&str; 5] = [
     ".child(",
@@ -75,25 +104,49 @@ fn written(literal: &str, between: fn(char) -> bool) -> usize {
         .count()
 }
 
-fn shipped(source: &str) -> &str {
-    let tests = ["#[cfg(test)]", "#[cfg(all(test,"]
-        .iter()
-        .flat_map(|gate| source.match_indices(gate).map(|(at, _)| at))
-        .filter(|at| {
-            let gated = source[*at..].lines().nth(1);
-            gated.is_some_and(|line| line.contains("mod ") && line.ends_with('{'))
-        })
-        .min();
-    tests.map_or(source, |at| &source[..at])
+/// `source` in the parts its tests leave.
+fn shipped(source: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = source;
+    while let Some((before, after)) = beside_tests(rest) {
+        parts.push(before);
+        rest = after;
+    }
+    parts.push(rest);
+    parts
+}
+
+/// What stands before and after the first item that is built for tests alone, a module of them or one function.
+fn beside_tests(source: &str) -> Option<(&str, &str)> {
+    let gates = ["#[cfg(test)]", "#[cfg(all(test,", "#[cfg(any(test,"].iter();
+    let gated = gates.flat_map(|gate| source.match_indices(gate).map(|(at, _)| at));
+    let at = gated
+        .filter(|at| source[..*at].is_empty() || source[..*at].ends_with('\n'))
+        .min()?;
+    let is_above = |line: &str| {
+        let above = ["#[", ")]", "//", "    "];
+        above.iter().any(|starts| line.starts_with(starts))
+    };
+    let mut end = at;
+    for line in source[at..].split_inclusive('\n') {
+        end += line.len();
+        if !is_above(line) {
+            let opens = line.trim_end().ends_with('{');
+            let closes = source[end..].find("\n}").filter(|_| opens);
+            end += closes.map_or(0, |closes| closes + 2);
+            break;
+        }
+    }
+    Some((&source[..at], &source[end..]))
 }
 
 fn given<'a>(source: &'a str, call: &str, bare: fn(&str) -> bool) -> Vec<&'a str> {
-    let drawn = shipped(source);
-    drawn
-        .match_indices(call)
-        .filter_map(|(at, _)| literal(&drawn[at + call.len()..]))
-        .filter(|literal| bare(literal))
-        .collect()
+    let in_part = |drawn: &'a str| {
+        let calls = drawn.match_indices(call);
+        calls.filter_map(move |(at, _)| literal(&drawn[at + call.len()..]))
+    };
+    let literals = shipped(source).into_iter().flat_map(in_part);
+    literals.filter(|literal| bare(literal)).collect()
 }
 
 fn drawn_bare(source: &str) -> Vec<&str> {
@@ -112,7 +165,8 @@ fn refused(source: &str) -> Vec<&str> {
 }
 
 fn lifted(source: &str) -> Vec<&str> {
-    let whole = |given: &&str| shipped(source).contains(*given);
+    let parts = shipped(source);
+    let whole = |given: &&str| parts.iter().any(|part| part.contains(*given));
     LIFTED.into_iter().filter(whole).collect()
 }
 
@@ -126,18 +180,47 @@ fn scripted(source: &str) -> Vec<&str> {
 }
 
 fn run_together(source: &str) -> Vec<&str> {
-    let code = shipped(source)
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("//"));
+    let lines = shipped(source).into_iter().flat_map(str::lines);
+    let code = lines.filter(|line| !line.trim_start().starts_with("//"));
     code.filter(|line| line.contains("··")).collect()
 }
 
+fn written_in_korean(source: &str) -> Vec<&str> {
+    let of_a_language = |line: &&str| line.contains("as_is(\"한국어\")");
+    let lines = shipped(source).into_iter().flat_map(str::lines);
+    lines
+        .filter(|line| line.chars().any(|c| ('가'..='힣').contains(&c)))
+        .filter(|line| !of_a_language(line))
+        .collect()
+}
+
+fn here(folder: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)
+}
+
+fn pack(speaker: &str, file: &str) -> Option<String> {
+    std::fs::read_to_string(here(speaker).join("../pack").join(file)).ok()
+}
+
+fn sources(speaker: &str) -> Vec<(PathBuf, String)> {
+    let mut read = Vec::new();
+    walk(&[speaker], "rs", |path, source| {
+        read.push((path.to_owned(), source));
+    });
+    read
+}
+
 fn found_in(roots: &[&str], kind: &str, bare: fn(&str) -> Vec<&str>) -> Vec<String> {
-    let mut folders: Vec<_> = roots
-        .iter()
-        .map(|root| Path::new(env!("CARGO_MANIFEST_DIR")).join(root))
-        .collect();
     let mut found = Vec::new();
+    walk(roots, kind, |path, source| {
+        let said = bare(&source).into_iter();
+        found.extend(said.map(|said| format!("{}: {said}", path.display())));
+    });
+    found
+}
+
+fn walk(roots: &[&str], kind: &str, mut read: impl FnMut(&Path, String)) {
+    let mut folders: Vec<_> = roots.iter().map(|root| here(root)).collect();
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
@@ -151,13 +234,10 @@ fn found_in(roots: &[&str], kind: &str, bare: fn(&str) -> Vec<&str>) -> Vec<Stri
                 continue;
             }
             if path.extension().is_some_and(|ext| ext == kind) {
-                let source = std::fs::read_to_string(&path).unwrap();
-                let said = bare(&source).into_iter();
-                found.extend(said.map(|said| format!("{}: {said}", path.display())));
+                read(&path, std::fs::read_to_string(&path).unwrap());
             }
         }
     }
-    found
 }
 
 #[test]
@@ -173,10 +253,12 @@ fn words_in_one_language_are_told_from_marks_names_and_numbers() {
         ".child(\"\\u{2726}\")",
         ".child(\"Ducktape\")",
         ".child(format!(\"{major}.{minor}\"))",
-        ".child(t.says(\"Try again\", \"다시 시도\"))",
-        "#[cfg(test)]\nmod tests {\n.child(\"Try again\")",
+        ".child(say!(t, try_again))",
+        "#[cfg(test)]\nmod tests {\n.child(\"Try again\")\n}\n",
     ] {
         assert!(drawn_bare(marked).is_empty(), "{marked}");
+        let after = format!("{marked}\n.child(\"Close\")");
+        assert_eq!(drawn_bare(&after), ["Close"], "{marked}");
     }
 }
 
@@ -210,12 +292,12 @@ fn no_sentence_of_the_apps_is_passed_as_no_word_of_its() {
 }
 
 #[test]
-fn an_error_the_app_makes_says_why_in_both_languages() {
+fn an_error_the_app_makes_says_why_in_the_readers_language() {
     assert_eq!(
         refused("Err(Error::other(\"the browser gave no lock\"))"),
         ["the browser gave no lock"]
     );
-    assert!(refused("Err(Error::other(Told(phrase(\"No lock.\", \"잠금 없음\"))))").is_empty());
+    assert!(refused("Err(Error::other(Told(phrase!(no_lock))))").is_empty());
     let found = found_in(&SPEAKERS, "rs", refused);
     assert!(found.is_empty(), "{found:#?}");
 }
@@ -226,7 +308,7 @@ fn no_error_is_all_a_reader_gets() {
         lifted("ask().map_err(Phrase::as_is)?"),
         ["map_err(Phrase::as_is)"]
     );
-    let said = "phrase(format!(\"It failed: {error}\"), format!(\"실패했습니다: {error}\"))";
+    let said = "phrase!(it_failed, error)";
     assert!(lifted(said).is_empty());
     let found = found_in(&SPEAKERS, "rs", lifted);
     assert!(found.is_empty(), "{found:#?}");
@@ -255,4 +337,121 @@ fn a_pages_script_answers_with_a_code_and_never_a_sentence() {
     }
     let found = found_in(&SPEAKERS, "js", scripted);
     assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn only_a_screen_on_its_way_out_says_korean_in_its_code() {
+    assert_eq!(written_in_korean("t.says(\"Now\", \"방금\")").len(), 1);
+    assert!(written_in_korean("(Words::as_is(\"한국어\"), Some(\"ko\"))").is_empty());
+    let mut found = BTreeSet::new();
+    walk(&SPEAKERS, "rs", |path, source| {
+        if !written_in_korean(&source).is_empty() {
+            found.insert(path.canonicalize().unwrap());
+        }
+    });
+    let root = here("../..").canonicalize().unwrap();
+    let in_place: BTreeSet<PathBuf> = IN_PLACE.iter().map(|file| root.join(file)).collect();
+    assert_eq!(found, in_place);
+}
+
+#[test]
+fn every_pack_says_each_sentence_in_every_language_the_app_brings() {
+    for speaker in SPEAKERS {
+        let Some(english) = english(speaker) else {
+            continue;
+        };
+        let names: BTreeSet<_> = english
+            .into_values()
+            .flat_map(BTreeMap::into_keys)
+            .collect();
+        for tag in crate::BRINGS.into_iter().filter(|tag| *tag != "en") {
+            let said = pack(speaker, &format!("{tag}.json"));
+            let said = said.unwrap_or_else(|| panic!("{speaker} says nothing in {tag}"));
+            let said: BTreeMap<String, serde_json::Value> = serde_json::from_str(&said).unwrap();
+            assert!(said.keys().eq(&names), "{speaker} in {tag}");
+        }
+        let brought = std::fs::read_dir(here(speaker).join("../pack")).unwrap();
+        let tags = brought.filter_map(|file| {
+            let file = file.unwrap().file_name().into_string().unwrap();
+            file.strip_suffix(".json").map(str::to_owned)
+        });
+        let tags: BTreeSet<String> = tags.collect();
+        assert_eq!(tags, crate::BRINGS.map(str::to_owned).into(), "{speaker}");
+    }
+    let held = SPEAKERS.map(|speaker| here(speaker).join("../pack").canonicalize().ok());
+    for folder in std::fs::read_dir(here("..")).unwrap() {
+        let Ok(pack) = folder.unwrap().path().join("pack").canonicalize() else {
+            continue;
+        };
+        assert!(held.contains(&Some(pack.clone())), "{}", pack.display());
+    }
+}
+
+fn in_code(source: &str) -> BTreeSet<&str> {
+    let is_between = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
+    let parts = shipped(source).into_iter();
+    parts.flat_map(|part| part.split(is_between)).collect()
+}
+
+/// A pack's English: its sentences by name, under whether a network may word them.
+fn english(speaker: &str) -> Option<BTreeMap<String, BTreeMap<String, String>>> {
+    let said = pack(speaker, "en.json")?;
+    Some(serde_json::from_str(&said).unwrap())
+}
+
+fn opened(speaker: &str) -> BTreeSet<String> {
+    let mut english = english(speaker).unwrap_or_default();
+    let open = english.remove("a_network_may_word").unwrap_or_default();
+    open.into_keys().collect()
+}
+
+#[test]
+fn what_asks_for_a_yes_says_it_in_the_apps_own_words() {
+    let mut found = BTreeSet::new();
+    walk(&SPEAKERS, "rs", |path, source| {
+        let shipped = shipped(&source).concat();
+        let holds = |calls: &[&str]| calls.iter().any(|call| shipped.contains(call));
+        if holds(&ASKS) && !holds(&IN_ITS_OWN_WORDS) {
+            found.insert(path.canonicalize().unwrap());
+        }
+    });
+    let root = here("../..").canonicalize().unwrap();
+    let ask_nothing = ASKS_FOR_NO_YES.iter().map(|file| root.join(file));
+    assert_eq!(found, ask_nothing.collect());
+}
+
+#[test]
+fn the_networks_are_asked_for_the_packs_that_open_a_sentence() {
+    let open = SPEAKERS
+        .into_iter()
+        .filter(|speaker| !opened(speaker).is_empty());
+    let named = open.map(|speaker| {
+        let manifest = std::fs::read_to_string(here(speaker).join("../Cargo.toml")).unwrap();
+        let (_, package) = manifest.split_once("[package]").unwrap();
+        literal(package.split_once("name =").unwrap().1)
+            .unwrap()
+            .to_owned()
+    });
+    let named: BTreeSet<String> = named.collect();
+    assert_eq!(named, crate::OPEN_IN.map(str::to_owned).into());
+    assert!(opened("../../src").contains(crate::OWN_NAME));
+}
+
+#[test]
+fn every_sentence_is_said_by_code_that_ships() {
+    let mut unsaid = Vec::new();
+    for speaker in SPEAKERS {
+        let Some(english) = english(speaker) else {
+            continue;
+        };
+        let names = english.into_values().flat_map(BTreeMap::into_keys);
+        let sources = sources(speaker);
+        let said: BTreeSet<&str> = sources
+            .iter()
+            .flat_map(|(_, source)| in_code(source))
+            .collect();
+        let silent = names.filter(|name| !said.contains(&**name));
+        unsaid.extend(silent.map(|name| format!("{speaker}: {name}")));
+    }
+    assert!(unsaid.is_empty(), "{unsaid:#?}");
 }

@@ -17,3 +17,6 @@ noded-client = { path = "../noded-client" }
 futures.workspace = true
 noded-client = { path = "../noded-client", features = ["keyscheme"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+
+[build-dependencies]
+sentences.workspace = true

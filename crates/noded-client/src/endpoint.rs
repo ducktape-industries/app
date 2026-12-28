@@ -1,11 +1,8 @@
 //! Node addresses: what an endpoint is (an http(s) origin, nothing more).
 
-use ducktape_locale::Both;
+use ducktape_locale::Phrase;
 
-pub const ENDPOINT_REFUSAL: Both<&str> = Both::new(
-    "A node address is a host and an optional port (127.0.0.1:8844), with http:// or https:// in front if you like, and nothing else.",
-    "노드 주소는 호스트와 선택적인 포트(127.0.0.1:8844)입니다. 앞에 http://나 https://를 붙일 수 있고, 다른 것은 넣을 수 없습니다.",
-);
+pub const ENDPOINT_REFUSAL: Phrase = crate::sentences::node_address_is_host_and;
 
 /// What access info copied from an earlier app begins with: no address does.
 const ACCESS_MARK: &str = "🦆";

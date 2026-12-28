@@ -22,6 +22,9 @@
 //!
 //! Nothing here names a user program; the host decides what runs.
 
+#[macro_use(phrase, say)]
+extern crate ducktape_locale as _;
+
 pub mod assets;
 #[cfg(not(target_arch = "wasm32"))]
 mod device;
@@ -36,3 +39,5 @@ pub use ducktape_artifact_fence::{
     CONTENT_SECURITY_POLICY as artifact_content_security_policy,
     webkit_content_rules as artifact_content_rules,
 };
+
+ducktape_locale::sentences!();

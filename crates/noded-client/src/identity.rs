@@ -2,7 +2,7 @@
 //! read an account, ask which account a key holds, build the admission a
 //! consent signs, submit an op. [`join`](crate::join) builds on it.
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
 
@@ -92,10 +92,7 @@ pub async fn account_by_number(
 ) -> Result<identity::Account, Phrase> {
     match ask(client, network, Query::Get { number }, signer).await? {
         Reply::Account(Some(account)) => Ok(account),
-        _ => Err(phrase(
-            format!("This names an account {network} does not have."),
-            format!("{network}에 없는 계정입니다."),
-        )),
+        _ => Err(phrase!(this_names_account_network_does, network)),
     }
 }
 
@@ -174,10 +171,7 @@ pub async fn picture(
     };
     match shown.and_then(|face| face.read()) {
         Some(face) => Ok(face.avatar),
-        None => Err(phrase(
-            format!("identity on {network} did not say how it shows account {number}"),
-            format!("{network}의 identity가 계정 {number}의 모습을 알려 주지 않았습니다"),
-        )),
+        None => Err(phrase!(identity_on_network_did_not, network, number)),
     }
 }
 
@@ -243,10 +237,7 @@ pub async fn holds(
     match told {
         Reply::Account(Some(account)) if account.revoked() => Ok(Holds::Deleted),
         Reply::Account(_) => Ok(Holds::Nothing),
-        _ => Err(phrase(
-            format!("identity on {network} answered Get with another reply"),
-            format!("{network}의 identity가 Get에 다른 답을 보냈습니다"),
-        )),
+        _ => Err(phrase!(identity_on_network_answered_get, network)),
     }
 }
 
@@ -431,10 +422,7 @@ async fn chain_time(client: &Client) -> Result<u64, Phrase> {
     let mut heads = (client.heads_kept().await).map_err(|error| error.said())?;
     match heads.next().await {
         Some(head) => head.map(|head| head.time).map_err(|error| error.said()),
-        None => Err(phrase(
-            "the node closed the connection before it named a block",
-            "노드가 블록을 알리기 전에 연결을 닫았습니다.",
-        )),
+        None => Err(phrase!(node_closed_connection_before_it)),
     }
 }
 
@@ -566,17 +554,11 @@ pub async fn settled(
             match located.tx.receipt.map(|receipt| receipt.outcome) {
                 Some(abi::Outcome::Applied { output }) => Ok(output),
                 Some(abi::Outcome::Rejected(refusal)) => Err(Unlanded::Refused(refusal)),
-                None => Err(Unlanded::Unknown(phrase(
-                    "A block carried the op, but its node keeps no receipt.",
-                    "블록에는 실렸지만 노드가 그 결과를 갖고 있지 않습니다.",
-                ))),
+                None => Err(Unlanded::Unknown(phrase!(block_carried_op_but_its))),
             }
         }
         Landed::Refused { refusal, .. } => Err(Unlanded::Refused(refusal)),
-        Landed::Unknown { .. } => Err(Unlanded::Unknown(phrase(
-            "The network's answer went missing, so this may already be done. Look before you try it again.",
-            "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요.",
-        ))),
+        Landed::Unknown { .. } => Err(Unlanded::Unknown(phrase!(networks_answer_went_missing_so))),
         Landed::Unsigned(unsigned) => Err(Unlanded::Unsent(unsigned.0)),
     }
 }
@@ -591,10 +573,7 @@ pub async fn submit(client: &Client, frame: Vec<u8>) -> Result<Vec<u8>, Missed> 
 
 pub fn rejected(refusal: abi::Refusal) -> Phrase {
     if refusal.reason == abi::reason::ALREADY_EXISTS {
-        return phrase(
-            "This device's key already belongs to an account. Unlock it instead.",
-            "이 기기의 키는 이미 계정에 속해 있습니다. 대신 잠금을 해제하세요.",
-        );
+        return phrase!(this_devices_key_already_belongs);
     }
     words::refused(&refusal.sentence)
 }
@@ -603,7 +582,6 @@ pub fn rejected(refusal: abi::Refusal) -> Phrase {
 mod tests {
     use super::*;
     use crate::{FixedSigner, SignError};
-    use ducktape_locale::Tongue;
 
     async fn node_answering_with_status_and_content_type(
         status: &'static str,
@@ -1066,7 +1044,7 @@ mod tests {
     }
 
     fn locked() -> Phrase {
-        phrase("The key is locked.", "키가 잠겨 있습니다.")
+        Phrase::as_is("The key is locked.")
     }
 
     #[tokio::test]
@@ -1125,7 +1103,7 @@ mod tests {
         let taken = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "reworded upstream");
         assert!(
             rejected(taken)
-                .of(Tongue::English)
+                .english()
                 .starts_with("This device's key already belongs")
         );
         let expired = abi::Refusal::new(abi::reason::UNAUTHORIZED, "the invite has expired");

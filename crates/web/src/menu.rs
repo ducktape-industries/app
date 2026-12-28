@@ -16,7 +16,7 @@ use cef::{
     ImplRunContextMenuCallback as _, MenuItemType, MenuModel, RunContextMenuCallback,
     WrapContextMenuHandler,
 };
-use ducktape_locale::{Both, Tongue};
+use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, DismissEvent, Entity, Focusable as _,
@@ -26,18 +26,18 @@ use gpui_kit::{
 
 use crate::page::{Page, Shared};
 
-const RELOAD: Both<&'static str> = Both::new("Reload", "새로 고침");
+const RELOAD: Phrase = crate::sentences::reload;
 
 /// The commands kept, each in the app's own words: CEF names them in one language.
-const KEPT: [(cef::sys::cef_menu_id_t, Both<&'static str>); 8] = [
-    (MENU_ID_BACK, Both::new("Back", "뒤로")),
-    (MENU_ID_FORWARD, Both::new("Forward", "앞으로")),
+const KEPT: [(cef::sys::cef_menu_id_t, Phrase); 8] = [
+    (MENU_ID_BACK, crate::sentences::back),
+    (MENU_ID_FORWARD, crate::sentences::forward),
     (MENU_ID_RELOAD, RELOAD),
-    (MENU_ID_PRINT, Both::new("Print…", "인쇄…")),
-    (MENU_ID_CUT, Both::new("Cut", "잘라내기")),
-    (MENU_ID_COPY, Both::new("Copy", "복사")),
-    (MENU_ID_PASTE, Both::new("Paste", "붙여넣기")),
-    (MENU_ID_SELECT_ALL, Both::new("Select all", "모두 선택")),
+    (MENU_ID_PRINT, crate::sentences::print),
+    (MENU_ID_CUT, crate::sentences::cut),
+    (MENU_ID_COPY, crate::sentences::copy),
+    (MENU_ID_PASTE, crate::sentences::paste),
+    (MENU_ID_SELECT_ALL, crate::sentences::select_all),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -45,7 +45,7 @@ enum Row {
     Separator,
     Command {
         id: c_int,
-        label: Both<&'static str>,
+        label: Phrase,
         enabled: bool,
     },
     Reload,
@@ -62,7 +62,7 @@ fn rows(model: &[Entry], link: &str) -> Vec<Row> {
     let word = |id: c_int| {
         (KEPT.iter())
             .find(|(kept, _)| *kept as c_int == id)
-            .map(|(_, word)| *word)
+            .map(|(_, word)| word.clone())
     };
     let reload = !model
         .iter()
@@ -183,12 +183,10 @@ pub(crate) fn open(
                     }))
                 }
                 Row::CopyLink(link) => menu.item(
-                    PopupMenuItem::new(t.says("Copy link address", "링크 주소 복사")).on_click(
-                        move |_, _, cx| {
-                            cx.write_to_clipboard_async(ClipboardItem::new_string(link.clone()))
-                                .detach();
-                        },
-                    ),
+                    PopupMenuItem::new(say!(t, copy_link_address)).on_click(move |_, _, cx| {
+                        cx.write_to_clipboard_async(ClipboardItem::new_string(link.clone()))
+                            .detach();
+                    }),
                 ),
             };
         }
@@ -253,7 +251,7 @@ cef::wrap_context_menu_handler! {
 mod tests {
     use super::{Entry, Row, rows};
     use cef::sys::cef_menu_id_t::*;
-    use ducktape_locale::{Both, Tongue};
+    use ducktape_locale::{Tongue, Words};
     use std::os::raw::c_int;
 
     fn command(id: cef::sys::cef_menu_id_t) -> Entry {
@@ -270,9 +268,9 @@ mod tests {
             command(MENU_ID_VIEW_SOURCE),
         ];
         let shown = rows(&page, "https://example.com/");
-        let label = |id: cef::sys::cef_menu_id_t, english, korean| Row::Command {
+        let label = |id: cef::sys::cef_menu_id_t, label| Row::Command {
             id: id as c_int,
-            label: Both::new(english, korean),
+            label,
             enabled: true,
         };
         assert_eq!(
@@ -280,11 +278,11 @@ mod tests {
             [
                 Row::CopyLink("https://example.com/".into()),
                 Row::Separator,
-                label(MENU_ID_BACK, "Back", "뒤로"),
-                label(MENU_ID_FORWARD, "Forward", "앞으로"),
+                label(MENU_ID_BACK, phrase!(back)),
+                label(MENU_ID_FORWARD, phrase!(forward)),
                 Row::Reload,
                 Row::Separator,
-                label(MENU_ID_PRINT, "Print…", "인쇄…"),
+                label(MENU_ID_PRINT, phrase!(print)),
             ]
         );
         let field = [
@@ -304,9 +302,9 @@ mod tests {
         let labels: Vec<_> = shown
             .iter()
             .map(|row| match row {
-                Row::Command { label, .. } => *label.of(Tongue::Korean),
-                Row::Separator => "-",
-                _ => "?",
+                Row::Command { label, .. } => label.said(Tongue::brought("ko")),
+                Row::Separator => Words::as_is("-"),
+                _ => Words::as_is("?"),
             })
             .collect();
         assert_eq!(labels, ["잘라내기", "복사", "붙여넣기", "-", "모두 선택"]);

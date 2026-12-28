@@ -889,58 +889,28 @@ impl PaneAction {
             Self::Another => (
                 "another",
                 match content {
-                    Content::Empty => t.says("Open another empty tab", "빈 탭 하나 더 열기"),
-                    _ => t.says(
-                        format!("Open another {label} in a new tab"),
-                        format!("새 탭에 {label} 하나 더 열기"),
-                    ),
+                    Content::Empty => say!(t, open_another_empty_tab),
+                    _ => say!(t, open_another_in_a_new_tab, label),
                 },
                 IconName::Plus,
             ),
-            Self::Alone => (
-                "alone",
-                t.says("Show only this window", "이 창만 보기"),
-                IconName::Maximize,
-            ),
-            Self::Split => (
-                "split",
-                t.says("Show the split again", "나눠 보기로 돌아가기"),
-                IconName::Minimize,
-            ),
+            Self::Alone => ("alone", say!(t, show_only_this_window), IconName::Maximize),
+            Self::Split => ("split", say!(t, show_split_again), IconName::Minimize),
             Self::PopOut => (
                 "popout",
-                t.says("Move to a new window", "새 창으로 떼어 내기"),
+                say!(t, move_to_new_window),
                 IconName::SquareArrowOutUpRight,
             ),
             Self::PopIn => (
                 "popin",
-                t.says(
-                    format!("Move {label} to the main window"),
-                    format!("{label}을(를) 기본 창으로 옮기기"),
-                ),
+                say!(t, move_label_to_main_window, label),
                 IconName::ArrowDownLeft,
             ),
-            Self::Close => (
-                "close",
-                t.says(format!("Close {window}"), format!("{window} 닫기")),
-                IconName::X,
-            ),
-            Self::CloseTabs => (
-                "close-tabs",
-                t.says("Close all tabs", "탭 모두 닫기"),
-                IconName::X,
-            ),
-            Self::CopyLink => (
-                "copy-link",
-                t.says("Copy link", "링크 복사"),
-                IconName::Link,
-            ),
-            Self::Back => ("back", t.says("Back", "뒤로"), IconName::ArrowLeft),
-            Self::More => (
-                "more",
-                t.says(format!("{window} menu"), format!("{window} 메뉴")),
-                IconName::Ellipsis,
-            ),
+            Self::Close => ("close", say!(t, close_window, window), IconName::X),
+            Self::CloseTabs => ("close-tabs", say!(t, close_all_tabs), IconName::X),
+            Self::CopyLink => ("copy-link", say!(t, copy_link), IconName::Link),
+            Self::Back => ("back", say!(t, back), IconName::ArrowLeft),
+            Self::More => ("more", say!(t, menu_of_window, window), IconName::Ellipsis),
         }
     }
 }
@@ -1217,10 +1187,7 @@ impl Strip {
         };
         bar(
             format!("notify-ask/{at}"),
-            Tongue::of(cx).says(
-                format!("{name} wants to show desktop notifications"),
-                format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
-            ),
+            say!(Tongue::of(cx), name_wants_to_show_desktop, name),
             ink,
         )
         .child(
@@ -1235,16 +1202,13 @@ impl Strip {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .child(
-                    sans(500, 14.)
-                        .text_color(ink.ink)
-                        .child(Tongue::of(cx).says(
-                            format!("{name} wants to show desktop notifications"),
-                            format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
-                        )),
-                ),
+                .child(sans(500, 14.).text_color(ink.ink).child(say!(
+                    Tongue::of(cx),
+                    name_wants_to_show_desktop,
+                    name
+                ))),
         )
-        .child(button("allow", t.says("Allow", "허용"), true, {
+        .child(button("allow", say!(t, allow), true, {
             let notifications = notifications.clone();
             Box::new(move |cx| {
                 super::super::entities::permission(
@@ -1258,7 +1222,7 @@ impl Strip {
         }))
         .child(button(
             "not-now",
-            t.says("Not now", "나중에"),
+            say!(t, not_now),
             false,
             Box::new(move |cx| {
                 notifications.update(cx, |notifications, cx| notifications.not_now(program, cx))
@@ -1282,8 +1246,8 @@ fn name_the_window(front: &StripDrawn, window: &mut Window) {
 
 fn window_name(label: &str, content: Content, t: Tongue) -> Words {
     match content {
-        Content::Empty => t.says("empty window", "빈 창"),
-        _ => t.says(format!("{label} window"), format!("{label} 창")),
+        Content::Empty => say!(t, empty_window),
+        _ => say!(t, label_window, label),
     }
 }
 

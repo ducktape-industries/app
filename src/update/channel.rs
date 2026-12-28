@@ -10,7 +10,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_updater::layout::Channel;
 use ducktape_updater::{
     Command, Event, Handover, Phase, Platform, Refusal as ManifestRefusal, RefusedRelease,
@@ -444,7 +444,7 @@ impl Updater {
     }
 
     pub(super) fn shown(&self) -> Shown {
-        Shown::of(&self.reading(), Tongue::English)
+        Shown::of(&self.reading(), Tongue::ENGLISH)
     }
 
     async fn next(&mut self) -> Heard {
@@ -725,21 +725,15 @@ impl Updater {
         let (tag, title, body) = match said {
             Said::Ready(display) => (
                 READY,
-                phrase(
-                    format!("Ducktape {display} is ready."),
-                    format!("Ducktape {display} 준비가 끝났습니다."),
-                ),
-                phrase("Restart to update.", "다시 시작하면 업데이트됩니다."),
+                phrase!(ducktape_display_is_ready, display),
+                phrase!(restart_and_it_is_updated),
             ),
             Said::Installed(version) => {
                 self.withdraw();
                 (
                     INSTALLED,
-                    phrase(
-                        format!("Ducktape {version} is installed."),
-                        format!("Ducktape {version}을(를) 설치했습니다."),
-                    ),
-                    phrase("It runs from now on.", "이제부터 이 버전으로 실행됩니다."),
+                    phrase!(ducktape_version_is_installed, version),
+                    phrase!(it_runs_from_now_on),
                 )
             }
             Said::Withdrawn => return self.withdraw(),
@@ -834,8 +828,8 @@ enum Said<'a> {
 fn raise(tag: &str, title: &Phrase, body: &Phrase) {
     let t = crate::os::tongue();
     let notice = crate::runtime::notify::Notice {
-        title: title.of(t).to_string(),
-        body: body.of(t).to_string(),
+        title: title.said(t).to_string(),
+        body: body.said(t).to_string(),
         tag: format!("{HOST}/{tag}"),
         ..Default::default()
     };
@@ -1069,18 +1063,9 @@ pub(crate) fn updates(t: Tongue) -> Updates {
 
 fn stopped_words(reason: &str, t: Tongue) -> Words {
     match reason {
-        "install_root_not_writable" => t.says(
-            "Updates are stopped: this account cannot write to the folder Ducktape is in. Move Ducktape to a folder of yours, such as Applications in your home folder, and open it from there",
-            "업데이트가 멈춰 있습니다. 이 계정은 Ducktape가 있는 폴더에 쓸 수 없습니다. 홈 폴더의 응용 프로그램처럼 쓸 수 있는 폴더로 옮겨 거기서 여십시오",
-        ),
-        "another_release_installed" => t.says(
-            "Another version was installed while this one ran: open Ducktape again to use it",
-            "실행하는 동안 다른 버전이 설치됐습니다. Ducktape를 다시 열면 그 버전이 됩니다",
-        ),
-        reason => t.says(
-            format!("Updates are stopped until Ducktape is opened again ({reason})"),
-            format!("Ducktape를 다시 열 때까지 업데이트가 멈춰 있습니다({reason})"),
-        ),
+        "install_root_not_writable" => say!(t, updates_are_stopped_this_account),
+        "another_release_installed" => say!(t, another_version_was_installed_while),
+        reason => say!(t, updates_are_stopped_until_ducktape, reason),
     }
 }
 
@@ -1136,10 +1121,7 @@ fn progress(reading: &Reading, t: Tongue) -> Option<Progress> {
     Some(Progress {
         have,
         size,
-        said: t.says(
-            format!("{} of {}", bytes(have), bytes(size)),
-            format!("{} 중 {}", bytes(size), bytes(have)),
-        ),
+        said: say!(t, have_of_size, have = bytes(have), size = bytes(size)),
     })
 }
 
@@ -1153,17 +1135,10 @@ fn bytes(size: u64) -> String {
     format!("{size} bytes")
 }
 
-fn title(channel: Channel) -> &'static str {
+fn title(channel: Channel, t: Tongue) -> Words {
     match channel {
-        Channel::Stable => "Stable",
-        Channel::Development => "Development",
-    }
-}
-
-fn title_in(channel: Channel, t: Tongue) -> Words {
-    match channel {
-        Channel::Stable => t.says(title(channel), "안정"),
-        Channel::Development => t.says(title(channel), "개발"),
+        Channel::Stable => say!(t, stable),
+        Channel::Development => say!(t, development),
     }
 }
 
@@ -1171,43 +1146,22 @@ fn refused_words(refused: &RefusedRelease, t: Tongue) -> Words {
     let RefusedRelease {
         display, reason, ..
     } = refused;
-    t.says(
-        format!("{display} was not installed ({reason}): this one keeps running"),
-        format!("{display}을(를) 설치하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다"),
-    )
+    say!(t, display_was_not_installed_reason, display, reason)
 }
 
 fn status(reading: &Reading, t: Tongue) -> Words {
     if let Some(UpdateBanner::NotSaved { reason }) = &reading.banner {
-        return t.says(
-            format!("The update could not be saved ({reason}): this version keeps running"),
-            format!("업데이트를 저장하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다"),
-        );
+        return say!(t, update_could_not_be_saved, reason);
     }
     match &reading.phase {
         Phase::Staged(staged) => {
-            return t.says(
-                format!(
-                    "{} is ready: it takes over at the next start",
-                    staged.display
-                ),
-                format!(
-                    "{}이(가) 준비됐습니다. 다음에 시작할 때 바뀝니다",
-                    staged.display
-                ),
-            );
+            return say!(t, display_is_ready_it_takes, display = staged.display);
         }
         Phase::Downloading(downloading) => {
             let display = &downloading.display;
             return match reading.checking {
-                true => t.says(
-                    format!("Downloading {display}"),
-                    format!("{display} 내려받는 중"),
-                ),
-                false => t.says(
-                    format!("{display} came down in part: the next check goes on with it"),
-                    format!("{display}을(를) 받다가 멈췄습니다. 다음에 확인할 때 이어서 받습니다"),
-                ),
+                true => say!(t, downloading_display, display),
+                false => say!(t, display_came_down_in_part, display),
             };
         }
         _ => {}
@@ -1217,16 +1171,10 @@ fn status(reading: &Reading, t: Tongue) -> Words {
             true => rolled_back.failed.short(),
             false => rolled_back.display.clone(),
         };
-        return t.says(
-            format!("Went back from {failed}: it never came up"),
-            format!("{failed}에서 되돌렸습니다. 끝내 시작되지 않았습니다"),
-        );
+        return say!(t, went_back_from_failed_it, failed);
     }
     if reading.switching {
-        return t.says(
-            format!("Checking {}", title(reading.channel)),
-            format!("{} 확인하는 중", title_in(reading.channel, t)),
-        );
+        return say!(t, checking_channel, channel = title(reading.channel, t));
     }
     let refused = match (&reading.banner, &reading.phase) {
         (Some(UpdateBanner::ReleaseRefused(refused)), _) => Some(refused),
@@ -1238,37 +1186,26 @@ fn status(reading: &Reading, t: Tongue) -> Words {
     }
     match &reading.banner {
         None | Some(UpdateBanner::NotSaved { .. } | UpdateBanner::ReleaseRefused(_)) => {
-            t.says("Not checked yet", "아직 확인하지 않았습니다")
+            say!(t, not_checked_yet)
         }
         Some(UpdateBanner::UpToDate | UpdateBanner::Ready { .. }) => {
-            t.says("Up to date", "최신 버전입니다")
+            say!(t, up_to_date)
         }
-        Some(UpdateBanner::Available { display, .. }) => t.says(
-            format!("{display} is available: it is not installed"),
-            format!("{display}을(를) 받을 수 있습니다. 아직 설치하지 않았습니다"),
+        Some(UpdateBanner::Available { display, .. }) => {
+            say!(t, display_is_available_it_is, display)
+        }
+        Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer)) => say!(
+            t,
+            channel_has_nothing_newer,
+            channel = title(reading.channel, t)
         ),
-        Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer)) => t.says(
-            format!(
-                "{} has nothing newer than this version yet: this one stays until it does",
-                title(reading.channel)
-            ),
-            format!(
-                "{} 채널에 아직 이 버전보다 새 것이 없습니다. 나올 때까지 이 버전을 씁니다",
-                title_in(reading.channel, t)
-            ),
-        ),
-        Some(UpdateBanner::Refused(refusal)) => t.says(
-            format!("Last check refused: {refusal}"),
-            format!("마지막 확인이 거절됐습니다: {refusal}"),
-        ),
-        Some(UpdateBanner::DownloadFailed { reason, .. }) => t.says(
-            format!("Download failed: {reason}"),
-            format!("내려받지 못했습니다: {reason}"),
-        ),
-        Some(UpdateBanner::VerifyRefused { reason, .. }) => t.says(
-            format!("Verification refused: {reason}"),
-            format!("검증이 거절됐습니다: {reason}"),
-        ),
+        Some(UpdateBanner::Refused(refusal)) => say!(t, last_check_refused_refusal, refusal),
+        Some(UpdateBanner::DownloadFailed { reason, .. }) => {
+            say!(t, download_failed_reason, reason)
+        }
+        Some(UpdateBanner::VerifyRefused { reason, .. }) => {
+            say!(t, verification_refused_reason, reason)
+        }
     }
 }
 
@@ -1279,17 +1216,12 @@ fn last_check(reading: &Reading, t: Tongue) -> Option<Words> {
     }
     let Checked { at, answered } = reading.checked?;
     Some(match answered {
-        true => t.says(
-            format!("checked at {}", clock(at)),
-            format!("{}에 확인함", clock(at)),
-        ),
-        false => t.says(
-            format!("{} did not answer at {}", title(reading.channel), clock(at)),
-            format!(
-                "{}이(가) {}에 응답하지 않음",
-                title_in(reading.channel, t),
-                clock(at)
-            ),
+        true => say!(t, checked_at_at, at = clock(at)),
+        false => say!(
+            t,
+            channel_did_not_answer,
+            channel = title(reading.channel, t),
+            at = clock(at)
         ),
     })
 }

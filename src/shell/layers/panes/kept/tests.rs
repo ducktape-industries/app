@@ -46,7 +46,7 @@ fn last_tab_seen(
         let rows = app.rail.read(cx).rows();
         let label = |&program: &&'static str| {
             let content = layout::Content::View(program);
-            crate::shell::panes::label(rows, content, Tongue::English).to_string()
+            crate::shell::panes::label(rows, content, Tongue::ENGLISH).to_string()
         };
         programs.iter().map(label).collect()
     });

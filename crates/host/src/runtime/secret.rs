@@ -135,10 +135,7 @@ pub(super) fn refused(why: KeyRefusal) -> wire::Error {
         KeyRefusal::NoStore(_) => refusal::NO_SECRET_STORE,
         KeyRefusal::Denied(_) | KeyRefusal::Broken(_) => refusal::SECRET_STORE_REFUSED,
     };
-    let said = why
-        .sentence()
-        .of(ducktape_locale::Tongue::English)
-        .to_string();
+    let said = why.sentence().english().to_string();
     wire::Error::new(code, said)
 }
 

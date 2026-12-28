@@ -8,7 +8,7 @@ use ducktape_host::backend::recovery::typed::Sheet;
 use ducktape_host::word_places::{self, PLACE_IDS, PlacesEvent, WordPlaces};
 use gpui_kit::base::input::Backspace;
 
-const RECOVERY_WORDS: Both<&'static str> = Both::new("Recovery words", "복구 단어");
+const RECOVERY_WORDS: Phrase = crate::sentences::recovery_words;
 
 pub(super) struct Fields {
     places: Entity<WordPlaces>,
@@ -92,7 +92,7 @@ impl Join {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let title = Tongue::of(cx).says("Use recovery words", "복구 단어 사용");
+        let title = say!(Tongue::of(cx), use_recovery_words);
         Row::new("join/recover", "icons/key-round.svg", title, palette)
             .opens()
             .on_press(cx.listener(|this, _, _, cx| {
@@ -115,7 +115,7 @@ impl Join {
         let places = self.recovery.places.read(cx);
         let sheet = places.sheet(window, cx);
         let unsent = (!account.error.is_empty()).then(|| account.error.clone());
-        let problem = sheet.problem().or(unsent).map(|said| said.of(t).clone());
+        let problem = sheet.problem().or(unsent).map(|said| said.said(t));
         let (above_the_keys, under_the_words) = match sheet.keys {
             Some(_) => (Some(self.over_the_keys(&sheet, problem, palette, cx)), None),
             None => (
@@ -127,14 +127,14 @@ impl Join {
         let mut add = button(
             "join/recover-submit",
             match (retype, busy) {
-                (Some(Retype::OpenMessages), true) => t.says("Setting up…", "설정하는 중…"),
+                (Some(Retype::OpenMessages), true) => say!(t, setting_up),
                 (Some(Retype::OpenMessages), false) => {
-                    t.says("Open messages too", "메시지도 열 수 있게 하기")
+                    say!(t, open_messages_too)
                 }
-                (Some(Retype::Move), true) => t.says("Registering…", "등록하는 중…"),
-                (Some(Retype::Move), false) => t.says("Register again", "다시 등록"),
-                (None, true) => t.says("Adding…", "추가하는 중…"),
-                (None, false) => t.says("Add this device", "이 기기 추가"),
+                (Some(Retype::Move), true) => say!(t, registering),
+                (Some(Retype::Move), false) => say!(t, register_again),
+                (None, true) => say!(t, adding),
+                (None, false) => say!(t, add_this_device),
             },
             Kind::Primary,
             None,
@@ -146,7 +146,7 @@ impl Join {
         }
         let other_paper = button(
             "join/recover-other-paper",
-            places.other_paper().of(t).clone(),
+            places.other_paper().said(t),
             Kind::Quiet,
             None,
             false,
@@ -169,7 +169,7 @@ impl Join {
             .child(
                 palette
                     .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                    .says("join/how", places.asks(retype).of(t).clone()),
+                    .says("join/how", places.asks(retype).said(t)),
             );
         let form = div()
             .p(px(look::GUTTER))
@@ -222,9 +222,7 @@ impl Join {
                 focused: is_typed_in,
                 required: true,
                 private: true,
-                under: problem.map_or(Under::Nothing, |said| {
-                    Under::RefusedOnThePage(said.of(t).clone())
-                }),
+                under: problem.map_or(Under::Nothing, |said| Under::RefusedOnThePage(said.said(t))),
             };
             let ink = match field.under {
                 Under::RefusedOnThePage(_) => palette.danger(),
@@ -342,8 +340,7 @@ impl Join {
             .phrase()
             .map(|phrase| words_grid(phrase, palette, t));
         let error = &account.get().error;
-        let refused =
-            (!error.is_empty()).then(|| notice("join/problem", error.of(t).clone(), palette));
+        let refused = (!error.is_empty()).then(|| notice("join/problem", error.said(t), palette));
         let asked = div()
             .p(px(look::GUTTER))
             .flex()
@@ -361,7 +358,7 @@ impl Join {
             );
         let body = match words {
             Some(words) => {
-                let done = t.says("Done", "완료");
+                let done = say!(t, done);
                 let done = button(
                     "join/phrase-done",
                     done,
@@ -376,7 +373,7 @@ impl Join {
                 asked.child(words).child(done.w_full())
             }
             None => {
-                let show = t.says("Show recovery words", "복구 단어 보기");
+                let show = say!(t, show_recovery_words);
                 let show = button(
                     "join/phrase-show",
                     show,
@@ -390,7 +387,7 @@ impl Join {
                         .account
                         .update(cx, |account, cx| account.recovery_words_show(cx))
                 }));
-                let later = t.says("Not now", "나중에");
+                let later = say!(t, not_now);
                 let later = button(
                     "join/phrase-cancel",
                     later,

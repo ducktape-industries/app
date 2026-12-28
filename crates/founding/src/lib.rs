@@ -1,6 +1,9 @@
 //! The app's side of founding a network: the setup channel a founding node answers under its setup
 //! code, and what the app does for each thing the founding waits on.
 
+#[macro_use(phrase)]
+extern crate ducktape_locale as _;
+
 pub mod flow;
 mod next;
 pub mod opening;
@@ -22,3 +25,5 @@ mod tests {
         assert_eq!(hex(&[0, 15, 16, 255]), "000f10ff");
     }
 }
+
+ducktape_locale::sentences!();

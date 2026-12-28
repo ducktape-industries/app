@@ -2,7 +2,7 @@
 //! [`KeySeats`] alone under its chain, and the frames an open key signs. Every write a view
 //! submits is signed here — a view never sees a private key or a password.
 
-use ducktape_locale::{Both, Phrase, Tongue};
+use ducktape_locale::Phrase;
 use futures::future::Either;
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
@@ -48,7 +48,7 @@ pub enum Unopened {
 impl Unopened {
     pub fn said(&self) -> Phrase {
         match self {
-            Self::Unasked => UNASKED.into(),
+            Self::Unasked => UNASKED,
             Self::Device(why) | Self::Node(Missed::Unanswered(why) | Missed::Otherwise(why)) => {
                 why.clone()
             }
@@ -146,26 +146,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-const LOCKED: Both<&str> = Both::new(
-    "This device's key is locked. Unlock it first.",
-    "이 기기의 키가 잠겨 있습니다. 먼저 잠금을 해제하세요.",
-);
+const LOCKED: Phrase = crate::sentences::this_devices_key_is_locked;
 
-const UNASKED: Both<&str> = Both::new(
-    "This network's key asks you before it opens. Open the network to answer.",
-    "이 네트워크의 키는 열기 전에 확인을 받습니다. 네트워크를 열어 확인하세요.",
-);
+const UNASKED: Phrase = crate::sentences::this_networks_key_asks_you;
 
 fn locked_seat() -> SignError {
-    SignError(LOCKED.into())
+    SignError(LOCKED)
 }
 
 /// Why a seat signed nothing, as a view hears it: by its code, beside the sentence in English.
 pub fn unsigned(refusal: SignError) -> Error {
-    Error::new(
-        refusal::SESSION_LOCKED,
-        refusal.0.of(Tongue::English).to_string(),
-    )
+    Error::new(refusal::SESSION_LOCKED, refusal.0.english().to_string())
 }
 
 impl KeySeats {

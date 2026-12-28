@@ -16,7 +16,7 @@ use super::{
     SessionState, Typed,
 };
 use crate::backend::NodeStatus;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::{Entity, Subscription, TestAppContext};
 use noded_client::words::own;
 use std::cell::{Cell, RefCell};
@@ -216,7 +216,7 @@ const UNADDRESSED: &str = "https://ab.ab.invalid";
 
 #[cfg(feature = "reach")]
 fn said(heard: &RefCell<Vec<SessionEvent>>) -> String {
-    not_reached(heard).of(Tongue::English).to_string()
+    not_reached(heard).english().to_string()
 }
 
 #[cfg(feature = "reach")]
@@ -249,7 +249,7 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     let waiting = missed(true, &Reaching::Seeking, cx);
     assert!(waiting.contains(promise), "{waiting}");
     assert!(!waiting.contains("invalid"), "{waiting}");
-    let korean = not_reached(&heard).of(Tongue::Korean).to_string();
+    let korean = not_reached(&heard).said(Tongue::brought("ko")).to_string();
     assert!(
         korean.starts_with("이 노드에서 아직 응답이 없습니다."),
         "{korean}"
@@ -293,7 +293,7 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
         Direct::of(&Reaching::Unmet(steps.iter().map(at).collect()))
     };
     let failed = |steps: &[Unmet]| match of(steps) {
-        Direct::Failed(why) => why.of(Tongue::English).to_string(),
+        Direct::Failed(why) => why.english().to_string(),
         other => panic!("{steps:?} is {other:?}"),
     };
     let outside = Unmet::Undialed { inside: false };
@@ -389,7 +389,7 @@ fn an_attempt_kept_from_the_local_network_goes_on_by_itself_once_its_way_opens(
     cx.run_until_parked();
     session.update(cx, |session, cx| session.reach_moves(&shut, cx));
     let said = state(&session, cx).unreached;
-    assert!(said.of(Tongue::English).contains("Local Network"));
+    assert!(said.english().contains("Local Network"));
     assert_eq!(asked.get(), 1);
     session.update(cx, |session, cx| session.reach_moves(&Reaching::Linked, cx));
     cx.run_until_parked();
@@ -545,7 +545,7 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     assert!(!failed.connected && !failed.connecting);
     assert_eq!(asked.get(), 1);
     assert_eq!(
-        *failed.error.of(Tongue::English),
+        failed.error.english(),
         "Nothing answered at 127.0.0.1:1. Check the address, and that the node is up and \
          reachable from this computer's network."
     );
@@ -557,7 +557,7 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     let refused = state(&session, cx);
     assert_eq!(
         refused.endpoint_error,
-        noded_client::endpoint::ENDPOINT_REFUSAL.into()
+        noded_client::endpoint::ENDPOINT_REFUSAL
     );
     assert!(!refused.connecting, "a refused address was tried");
 }
@@ -583,7 +583,7 @@ fn a_connect_out_reaches_for_the_address_it_was_started_with(cx: &mut TestAppCon
     cx.run_until_parked();
     let failed = state(&session, cx);
     assert!(failed.reaching.is_empty(), "no attempt is out");
-    let error = failed.error.of(Tongue::Korean);
+    let error = failed.error.said(Tongue::brought("ko"));
     assert!(
         error.contains("127.0.0.1:1") && !error.contains("127.0.0.1:19"),
         "the failure named an address that was not tried: {error}"
@@ -736,7 +736,7 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
     assert!(
         matches!(
             &heard.borrow()[..],
-            [SessionEvent::Reaching, SessionEvent::NotReached { origin, said }] if origin == OTHER && said.of(Tongue::English).contains("127.0.0.1:2.")
+            [SessionEvent::Reaching, SessionEvent::NotReached { origin, said }] if origin == OTHER && said.english().contains("127.0.0.1:2.")
         ),
         "{:?}",
         heard.borrow()
@@ -974,7 +974,7 @@ fn a_deleted_account_leaves_its_network_and_says_so(cx: &mut TestAppContext) {
     assert!(left.signer_key().is_empty() && left.account.is_none());
     let said = said.borrow();
     assert!(
-        matches!(&said[..], [super::AccountEvent::Done(words), super::AccountEvent::Deleted] if words.of(Tongue::English).as_str().contains("deleted")),
+        matches!(&said[..], [super::AccountEvent::Done(words), super::AccountEvent::Deleted] if words.english().as_str().contains("deleted")),
         "{said:?}"
     );
 }
@@ -1381,10 +1381,7 @@ fn a_saved_node_that_answers_another_genesis_of_its_chain_id_is_not_taken_up(
     let refused = state(&session, cx);
     assert!(!refused.connected, "{refused:?}");
     assert!(
-        refused
-            .error
-            .of(Tongue::English)
-            .contains("another network"),
+        refused.error.english().contains("another network"),
         "{refused:?}"
     );
     assert_eq!(crate::backend::networks(), known);
@@ -2273,7 +2270,7 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
     cx.run_until_parked();
     assert_eq!(
         state(&session, cx).link,
-        Link::Disconnected(phrase("it stopped answering", "응답이 멈췄습니다")),
+        Link::Disconnected(phrase!(it_stopped_answering)),
         "a socket that ended is not reached for again until Retry"
     );
     assert_eq!(asked.get(), 0, "the loss asked a status");
@@ -2362,9 +2359,8 @@ fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mu
     cx.run_until_parked();
     assert_eq!(
         state(&session, cx).link,
-        Link::Disconnected(phrase(
-            "The network refused: this network reads for its members alone",
-            "네트워크가 거절했습니다: this network reads for its members alone",
+        Link::Disconnected(noded_client::words::refused(
+            "this network reads for its members alone"
         ))
     );
     heads.send(8);
@@ -2376,7 +2372,7 @@ fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mu
     cx.run_until_parked();
     let offline = state(&session, cx).link;
     assert_eq!(offline, Link::Offline, "it is reached for again");
-    let why = phrase("this device is offline", "이 기기가 오프라인입니다");
+    let why = phrase!(this_device_is_offline);
     assert_eq!(offline.lost(), Some(why));
     assert!(
         state(&session, cx).connected,
@@ -2386,7 +2382,7 @@ fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mu
     cx.run_until_parked();
     assert_eq!(
         state(&session, cx).link,
-        Link::Disconnected(phrase("this device is offline", "이 기기가 오프라인입니다")),
+        Link::Disconnected(phrase!(this_device_is_offline)),
         "its end lost why"
     );
 }

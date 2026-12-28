@@ -3,7 +3,7 @@
 //! its packet and never by its turn.
 use std::sync::Arc;
 
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 use rusty_vp9::{BitReader, Error, Vp9Decoder, parse_uncompressed_header};
 
 use super::bytes::Blocks;
@@ -12,23 +12,14 @@ use super::paint::{Colour, Matrix};
 use crate::codec::{Marked, Yuv};
 use crate::feed::in_english;
 
-const DAMAGED: Both<&str> = Both::new(
-    "a part of its file is damaged",
-    "파일의 일부가 손상되었습니다",
-);
+const DAMAGED: Phrase = crate::sentences::part_of_its_file_is;
 
 fn undecoded(why: String) -> Phrase {
-    phrase(
-        format!("a picture in it could not be decoded: {why}"),
-        format!("화면을 풀지 못했습니다: {why}"),
-    )
+    phrase!(picture_in_it_could_not, why)
 }
 
 fn no_decoder(why: String) -> Phrase {
-    phrase(
-        format!("Cisco's OpenH264, which decodes its pictures, can't be used: {why}"),
-        format!("화면을 푸는 Cisco의 OpenH264를 쓸 수 없습니다: {why}"),
-    )
+    phrase!(ciscos_openh264_which_decodes_its, why)
 }
 
 /// How far a step got.
@@ -188,7 +179,7 @@ impl Decoder {
                     };
                     let sampled = (frame.bit_depth, frame.subsampling_x, frame.subsampling_y);
                     let (8, 1, 1) = sampled else {
-                        return Err(UNDECODED.into());
+                        return Err(UNDECODED);
                     };
                     let yuv = Yuv {
                         width: frame.width as usize,

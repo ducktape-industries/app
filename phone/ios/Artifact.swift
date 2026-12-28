@@ -159,7 +159,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
-    back.setTitle(Spoken.says("Back", "뒤로"), for: .normal)
+    back.setTitle(Spoken.says("back"), for: .normal)
     back.setImage(UIImage(systemName: "chevron.backward"), for: .normal)
     back.addAction(UIAction { [weak self] _ in self?.close {} }, for: .touchUpInside)
     back.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
@@ -189,8 +189,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
       switch result {
       case .success(let rules): self?.open(rules)
       case .failure(let error): self?.failed(
-          Spoken.says("This page's fence did not compile: ", "이 페이지의 보호 규칙을 준비하지 못했습니다: ")
-            + error.localizedDescription)
+          Spoken.says("this_pages_fence_did_not_compile") + " " + error.localizedDescription)
       }
     }
   }
@@ -310,9 +309,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard finished, !revived else {
       failed(
-        Spoken.says(
-          "iOS stopped this page, most likely because it needed more memory than the phone allows.",
-          "iOS가 이 페이지를 멈췄습니다. 휴대폰이 허용하는 것보다 메모리가 더 필요했을 가능성이 큽니다."))
+        Spoken.says("ios_stopped_this_page"))
       return
     }
     revived = true

@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn an_age_stands_until_its_words_are_due_to_change() {
-        let said = |age| ago(age, ducktape_host::locale::Tongue::English);
+        let said = |age| ago(age, ducktape_host::locale::Tongue::ENGLISH);
         for age in [1, 59, 60, 61, 3_599, 3_600, 7_300, 86_400, 200_000] {
             let stands = ago_stands_for(age);
             assert_eq!(said(age), said(age + stands - 1), "{age}: too long");
@@ -752,13 +752,13 @@ mod tests {
         assert_eq!(comma_grouped_count(1_000_000), "1,000,000");
         assert_eq!(short_hex(&"ab".repeat(32)), "abababab…abab");
         assert_eq!(short_hex("0102"), "0102");
-        assert_eq!(founding_timestamp_as_day(0, Tongue::English), "1 Jan 1970");
+        assert_eq!(founding_timestamp_as_day(0, Tongue::ENGLISH), "1 Jan 1970");
         assert_eq!(
-            founding_timestamp_as_day(1_790_121_600, Tongue::English),
+            founding_timestamp_as_day(1_790_121_600, Tongue::ENGLISH),
             "23 Sep 2026"
         );
         assert_eq!(
-            founding_timestamp_as_day(1_790_121_600_000, Tongue::English),
+            founding_timestamp_as_day(1_790_121_600_000, Tongue::ENGLISH),
             "23 Sep 2026"
         );
     }
@@ -803,12 +803,12 @@ mod tests {
             (Fact::ChainFounded, "23 Sep 2026"),
         ];
         let expected = expected.map(|(fact, value)| (fact, value.to_owned()));
-        let facts = told(node_facts(&node(), 0, true, Tongue::English));
+        let facts = told(node_facts(&node(), 0, true, Tongue::ENGLISH));
         assert_eq!(facts, expected);
-        let korean = told(node_facts(&node(), 0, true, Tongue::Korean));
+        let korean = told(node_facts(&node(), 0, true, Tongue::brought("ko")));
         assert_eq!(korean[1], (Fact::LastBlock, "방금".to_owned()));
         assert_eq!(korean[2], (Fact::BlockTime, "1.0초".to_owned()));
-        assert_eq!(Fact::Height.said(Tongue::Korean), "높이");
+        assert_eq!(Fact::Height.said(Tongue::brought("ko")), "높이");
         let closed = crate::backend::NodeStatus {
             height: 4351,
             epoch: 68,
@@ -819,20 +819,20 @@ mod tests {
 
     #[test]
     fn a_node_not_answering_says_when_it_was_last_heard() {
-        let facts = told(node_facts(&node(), 38, false, Tongue::English));
+        let facts = told(node_facts(&node(), 38, false, Tongue::ENGLISH));
         assert!(facts.iter().all(|(fact, _)| *fact != Fact::LastBlock));
         assert_eq!(
-            last_heard(4295, 38, Tongue::English),
+            last_heard(4295, 38, Tongue::ENGLISH),
             "Last heard at block 4,295, 38s ago. The numbers below are what it said then."
         );
         assert_eq!(
-            told(node_facts(&node(), 13, true, Tongue::English))[1].1,
+            told(node_facts(&node(), 13, true, Tongue::ENGLISH))[1].1,
             "13s ago"
         );
         assert!(
-            last_heard(4295, 150, Tongue::English)
+            last_heard(4295, 150, Tongue::ENGLISH)
                 .starts_with("Last heard at block 4,295, 2m ago.")
         );
-        assert_eq!(ago(-1, Tongue::English), "0s");
+        assert_eq!(ago(-1, Tongue::ENGLISH), "0s");
     }
 }

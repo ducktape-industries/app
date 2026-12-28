@@ -14,9 +14,9 @@ pub(super) enum Phase {
 impl Phase {
     pub(super) fn name(self, t: Tongue) -> Words {
         match self {
-            Self::Names => t.says("Names", "이름"),
-            Self::Making => t.says("Making", "만들기"),
-            Self::Desk => t.says("Desk", "데스크"),
+            Self::Names => say!(t, names),
+            Self::Making => say!(t, making),
+            Self::Desk => say!(t, desk),
         }
     }
 
@@ -74,7 +74,7 @@ fn says(headline: Words, lead: Option<Words>) -> Said {
 }
 
 pub(super) fn unmade(state: &FoundingState, t: Tongue) -> Option<Said> {
-    let nothing = || t.says("Founding stopped", "네트워크 만들기가 멈췄습니다");
+    let nothing = || say!(t, founding_stopped);
     let yet = |steps: &[Step]| {
         let failed = steps.iter().rev();
         let mut failed = failed.filter(|step| step.progress == Progress::Failed);
@@ -84,10 +84,10 @@ pub(super) fn unmade(state: &FoundingState, t: Tongue) -> Option<Said> {
     let lost = !state.error.is_empty();
     match &state.stage {
         Stage::Closed | Stage::Names => None,
-        Stage::Installing(steps) => lost.then(|| says(yet(steps.of(t)), None)),
+        Stage::Installing(steps) => lost.then(|| says(yet(steps.said(t)), None)),
         Stage::Attached(attached) => {
             if attached.stopped.is_some() {
-                let quiet = t.says("The node doesn’t answer", "노드가 답하지 않습니다");
+                let quiet = say!(t, node_doesnt_answer);
                 return Some(says(quiet, None));
             }
             let steps = attached.heard.iter().flat_map(|heard| &heard.progress);
@@ -97,10 +97,7 @@ pub(super) fn unmade(state: &FoundingState, t: Tongue) -> Option<Said> {
             }
             match state.stage.waiting() {
                 Some(Waiting::Stopped { .. }) => {
-                    let made = t.says(
-                        "The network is already made. Try again, or open the desk first.",
-                        "네트워크는 이미 만들어졌습니다. 다시 시도하거나, 데스크부터 열어도 됩니다.",
-                    );
+                    let made = say!(t, network_is_already_made_try);
                     Some(says(yet(&steps), Some(made)))
                 }
                 Some(Waiting::Failed(_)) => Some(says(yet(&steps), None)),
@@ -109,10 +106,7 @@ pub(super) fn unmade(state: &FoundingState, t: Tongue) -> Option<Said> {
             }
         }
         Stage::Opening(opening) => {
-            let shut = t.says(
-                "The desk hasn’t opened yet",
-                "데스크를 아직 열지 못했습니다",
-            );
+            let shut = say!(t, desk_hasnt_opened_yet);
             (lost | opening.stopped.is_some()).then(|| says(shut, None))
         }
     }
@@ -125,17 +119,17 @@ pub(super) struct Wait {
 }
 
 pub(super) fn wait(state: &FoundingState, t: Tongue) -> Wait {
-    let making = || t.says("Making your network", "네트워크를 만들고 있습니다");
+    let making = || say!(t, making_your_network);
     let begun = |now: Option<Words>| Wait {
         said: says(making(), None),
-        now: now.unwrap_or_else(|| t.says("Making the network", "네트워크를 만드는 중")),
+        now: now.unwrap_or_else(|| say!(t, making_network)),
     };
     match &state.stage {
         Stage::Closed | Stage::Names => begun(None),
-        Stage::Installing(steps) => begun(running(steps.of(t))),
+        Stage::Installing(steps) => begun(running(steps.said(t))),
         Stage::Attached(attached) => {
             let Some(heard) = &attached.heard else {
-                let reaching = t.says("Connecting to the node", "노드에 연결하는 중");
+                let reaching = say!(t, connecting_to_node);
                 return begun(Some(reaching));
             };
             let Some(stage) = staged(&heard.progress) else {
@@ -153,7 +147,7 @@ pub(super) fn wait(state: &FoundingState, t: Tongue) -> Wait {
             let opening = opening.map(|stage| Words::as_is(stage.title.clone()));
             Wait {
                 said: says(opening.unwrap_or_else(making), None),
-                now: t.says("Opening the desk", "데스크를 여는 중"),
+                now: say!(t, opening_desk),
             }
         }
     }
@@ -209,8 +203,8 @@ pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made<'_>> {
         Stage::Opening(opening) => (true, Some(&opening.steps)),
     };
     let computer = match here {
-        true => t.says("This computer", "이 컴퓨터"),
-        false => t.says("Another computer", "다른 컴퓨터"),
+        true => say!(t, this_computer),
+        false => say!(t, another_computer),
     };
     let parts = steps.into_iter().flatten().flat_map(|step| &step.parts);
     let done = parts.filter(|part| part.progress == Progress::Done);
@@ -225,14 +219,14 @@ pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made<'_>> {
 mod tests {
     use super::{Made, Phase, Said, Wait, made, shown, unmade, wait};
     use super::{asks_names, in_the_last_stage};
-    use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+    use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
     use ducktape_host::session::{
         Attached, Founded, FoundingState, Heard, Input, InputKind, Part, Progress, Stage, Step,
         Waiting,
     };
     use ducktape_host::teardown::Found;
 
-    const T: Tongue = Tongue::English;
+    const T: Tongue = Tongue::ENGLISH;
 
     fn step(title: &str, caption: &str, progress: Progress) -> Step {
         Step {
@@ -257,7 +251,7 @@ mod tests {
     }
 
     fn attached(progress: Vec<Step>, waiting: Waiting) -> Stage {
-        Stage::Attached(Attached {
+        Stage::Attached(Box::new(Attached {
             endpoint: "http://127.0.0.1:8844".into(),
             network: Some("pond".into()),
             heard: Some(Heard {
@@ -267,7 +261,7 @@ mod tests {
                 waiting,
             }),
             ..Attached::default()
-        })
+        }))
     }
 
     fn on(stage: Stage) -> FoundingState {
@@ -294,7 +288,7 @@ mod tests {
     }
 
     fn installing(steps: Vec<Step>) -> Stage {
-        Stage::Installing(Both::new(steps.clone(), steps))
+        Stage::Installing(InEach::made(|_| steps.clone()))
     }
 
     fn stopped() -> Waiting {
@@ -339,7 +333,7 @@ mod tests {
         assert_eq!(now(own("", Not)), making("Downloading ducktape"));
         assert_eq!(now(own("43%", Not)), making("Downloading ducktape · 43%"));
         assert_eq!(now(own("100%", Running)), making("Starting the node"));
-        let reaching = Stage::Attached(Attached::default());
+        let reaching = Stage::Attached(Box::default());
         assert_eq!(now(reaching), making("Connecting to the node"));
         let fetching = vec![step("This release's programs", "3 of 9", Running)];
         let fetching = now(attached(fetching, Waiting::Working));
@@ -409,13 +403,13 @@ mod tests {
             stopped: Some(Phrase::as_is("the node went away")),
             ..Attached::default()
         };
-        let gone = unmade(&on(Stage::Attached(gone)), T);
+        let gone = unmade(&on(Stage::Attached(Box::new(gone))), T);
         assert_eq!(gone, Some(said("The node doesn’t answer", None)));
 
-        let refused = Stage::Attached(Attached {
+        let refused = Stage::Attached(Box::new(Attached {
             refused: Some(Phrase::as_is("Update the app or node.")),
             ..Attached::default()
-        });
+        }));
         let refused = unmade(&on(refused), T);
         assert_eq!(
             refused,
@@ -448,7 +442,7 @@ mod tests {
     fn a_card_stands_for_each_thing_that_is_there_and_for_nothing_else() {
         use Progress::{Done, Failed, Running, Waiting as Not};
         assert!(made(&on(Stage::Names), T).is_empty());
-        let mut waiting = on(Stage::Attached(Attached::default()));
+        let mut waiting = on(Stage::Attached(Box::default()));
         assert!(made(&waiting, T).is_empty(), "nobody answered there yet");
         waiting.node = Found::Here("/nodes/a".into());
         assert_eq!(

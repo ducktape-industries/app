@@ -5,7 +5,6 @@
 use super::Root;
 use ducktape_host::backend::app_log::Launches;
 use ducktape_host::contract::{KeepDone, Unkeep};
-use ducktape_host::locale::phrase;
 use gpui_kit::Context;
 use rt::time::{SystemTime, UNIX_EPOCH};
 use std::fs::File;
@@ -56,10 +55,7 @@ impl Root {
         self.shares_log = false;
         cx.notify();
         if let Some(error) = wrong {
-            let said = phrase(
-                format!("The log was not shared: {error}"),
-                format!("로그를 공유하지 못했습니다: {error}"),
-            );
+            let said = phrase!(log_was_not_shared_error, error);
             self.refused(said, cx);
         }
     }
@@ -121,7 +117,7 @@ fn removed(folder: &Path) {
 }
 
 fn name(phone: &str, seconds: u64) -> String {
-    let day = ducktape_host::runtime::day(seconds, ducktape_host::locale::Tongue::English);
+    let day = ducktape_host::runtime::day(seconds, ducktape_host::locale::Tongue::ENGLISH);
     let minute = seconds % 86_400 / 60;
     format!(
         "ducktape-{}-{}-{:02}{:02}Z.log",

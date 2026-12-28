@@ -2,7 +2,7 @@
 //! row and writes it in one transaction, which IndexedDB runs one at a time across tabs. What a tab reads at once is its
 //! mirror: the rows as they last landed, in this tab or told by another, under its own changes still on their way.
 
-use ducktape_host::locale::{Both, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_web_store::idb;
 use js_sys::{Array, Uint8Array};
 use noded_client::fs::{Answer, Bytes, Change, Disk, beside, made};
@@ -19,10 +19,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{BroadcastChannel, IdbObjectStore, IdbTransactionMode, MessageEvent};
 
 const CHANNEL: &str = "ducktape-disk";
-const NOT_BYTES: Both<&str> = Both::new(
-    "what this browser keeps under this name is not a file's bytes",
-    "이 브라우저가 이 이름으로 보관한 것은 파일 내용이 아닙니다",
-);
+const NOT_BYTES: Phrase = crate::sentences::what_this_browser_keeps_under;
 
 pub struct WebDisk {
     mirror: Arc<Mutex<Mirror>>,
@@ -145,7 +142,7 @@ impl Mirror {
     fn read(&self, path: &Path) -> Result<Bytes> {
         let landed = |path: &Path| match self.landed.get(path) {
             Some(Some(bytes)) => Ok(Some(bytes.clone())),
-            Some(None) => Err(Error::other(Told(NOT_BYTES.into()))),
+            Some(None) => Err(Error::other(Told(NOT_BYTES))),
             None => Ok(None),
         };
         let mut over: HashMap<PathBuf, Bytes> = HashMap::new();
@@ -192,10 +189,9 @@ impl Disk for WebDisk {
         Box::pin(async move {
             let turn = ducktape_web_store::turns::taken(&name).await;
             let turn = turn.map_err(|error| {
-                Error::other(Told(super::faulted(
-                    "this browser gave no lock across its tabs",
-                    "이 브라우저가 여러 탭에 걸친 잠금을 내주지 않았습니다",
-                    &error,
+                Error::other(Told(phrase!(
+                    browser_gave_no_lock,
+                    why = super::said(&error)
                 )))
             })?;
             Ok(Box::new(turn) as Box<dyn Send>)
@@ -209,12 +205,7 @@ fn locked(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
 
 fn ended<T: 'static>(told: oneshot::Receiver<Result<T>>) -> Answer<T> {
     Box::pin(async move {
-        let unended = || {
-            Error::other(Told(phrase(
-                "the page ended before its file was kept",
-                "파일을 저장하기 전에 페이지가 끝났습니다",
-            )))
-        };
+        let unended = || Error::other(Told(phrase!(page_ended_before_its_file)));
         told.await.unwrap_or_else(|_| Err(unended()))
     })
 }
@@ -271,10 +262,7 @@ fn appended(kept: Bytes, more: &[u8]) -> Vec<u8> {
 
 fn name_of(path: &Path) -> Result<&str> {
     let unnamed = || {
-        let said = phrase(
-            "a kept file's path is not UTF-8",
-            "저장할 파일의 경로가 UTF-8이 아닙니다",
-        );
+        let said = phrase!(kept_files_path_is_not);
         Error::new(ErrorKind::InvalidInput, Told(said))
     };
     path.to_str().ok_or_else(unnamed)
@@ -296,7 +284,7 @@ async fn kept_now(path: &Path) -> Result<Bytes> {
 fn bytes_of(found: Option<JsValue>) -> Result<Bytes> {
     match found.map(row_of) {
         Some(Some(bytes)) => Ok(Some(bytes)),
-        Some(None) => Err(Error::other(Told(NOT_BYTES.into()))),
+        Some(None) => Err(Error::other(Told(NOT_BYTES))),
         None => Ok(None),
     }
 }

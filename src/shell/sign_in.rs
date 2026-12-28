@@ -6,7 +6,6 @@
 
 use super::entities::{Account, Secret, spawn_on_runtime};
 use crate::backend;
-use ducktape_host::locale::phrase;
 use gpui_kit::Context;
 
 pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<Account>) {
@@ -15,13 +14,7 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
         return;
     }
     if password.is_empty() {
-        return account.fail(
-            phrase(
-                "Type this key's password first.",
-                "먼저 이 키의 비밀번호를 입력하세요.",
-            ),
-            cx,
-        );
+        return account.fail(phrase!(type_this_keys_password_first), cx);
     }
     let password = Secret::new(password);
     let keyring = account.keyring().to_owned();
@@ -29,12 +22,7 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
         let opened =
             tokio::task::spawn_blocking(move || backend::open_password_locked(&keyring, &password))
                 .await
-                .unwrap_or_else(|_| {
-                    Err(phrase(
-                        "Opening this device's key did not finish.",
-                        "이 기기의 키를 여는 일이 끝나지 않았습니다.",
-                    ))
-                });
+                .unwrap_or(Err(phrase!(opening_this_devices_key_did_not)));
         match opened {
             Ok(key) => (Ok(Some(key)), Ok(())),
             Err(error) => (Ok(None), Err(error)),

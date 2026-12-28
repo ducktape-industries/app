@@ -8,7 +8,7 @@
 //!
 //! The few V4L2 structs are our own, checked against `linux/videodev2.h`
 //! by size (the ioctl numbers below carry it): no bindgen, no libclang.
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use std::ffi::CString;
 use std::fs;
 use std::io;
@@ -166,20 +166,11 @@ pub(crate) fn settings_page(_: crate::Kind) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
+pub(crate) fn allow(kind: crate::Kind) -> Phrase {
     match kind {
-        crate::Kind::Camera => Both::new(
-            "Check the device's permissions (or your desktop's camera portal), then try again.",
-            "카메라 권한(또는 데스크톱의 카메라 설정)을 확인한 뒤 다시 시도하세요.",
-        ),
-        crate::Kind::Microphone => Both::new(
-            "Check the device's permissions (or your desktop's sound settings), then try again.",
-            "마이크 권한(또는 데스크톱의 소리 설정)을 확인한 뒤 다시 시도하세요.",
-        ),
-        crate::Kind::Screen => Both::new(
-            "Allow screen sharing in your desktop's settings, then try again.",
-            "데스크톱 설정에서 화면 공유를 허용한 뒤 다시 시도하세요.",
-        ),
+        crate::Kind::Camera => crate::sentences::check_devices_permissions_or_your,
+        crate::Kind::Microphone => crate::sentences::check_devices_permissions_or_your_desktops,
+        crate::Kind::Screen => crate::sentences::allow_screen_sharing_in_your,
     }
 }
 
@@ -192,7 +183,7 @@ pub(crate) fn camera_allowed() -> bool {
 }
 
 pub(crate) fn audio_kind(device: &Device, input: bool) -> AudioKind {
-    let name = device.name.of(Tongue::English).to_lowercase();
+    let name = device.name.english().to_lowercase();
     if name.contains("headset") || name.contains("headphone") {
         AudioKind::Headphones
     } else if !input && (name.contains("hdmi") || name.contains("displayport")) {
@@ -390,12 +381,7 @@ pub(crate) fn open(node: &str) -> Result<Camera, Status> {
             Err(_) => {}
         }
     }
-    let mode = choose(&agreed).ok_or_else(|| {
-        Status::Failed(phrase(
-            "The camera sends neither YUYV nor MJPEG pictures.",
-            "카메라가 YUYV나 MJPEG 영상을 보내지 않습니다.",
-        ))
-    })?;
+    let mode = choose(&agreed).ok_or(Status::Failed(phrase!(camera_sends_neither_yuyv_nor)))?;
     let mode = match agreed.last() == Some(&mode) {
         true => mode,
         false => agree(&fd, mode.fourcc, mode.width, mode.height).map_err(fail)?,
@@ -408,10 +394,7 @@ pub(crate) fn open(node: &str) -> Result<Camera, Status> {
     };
     ioctl(&fd, VIDIOC_REQBUFS, &mut request).map_err(fail)?;
     if request.count == 0 {
-        return Err(Status::Failed(phrase(
-            "The camera gave no room for its pictures.",
-            "카메라가 영상을 담을 버퍼를 주지 않았습니다.",
-        )));
+        return Err(Status::Failed(phrase!(camera_gave_no_room_for)));
     }
     let mut buffers = Vec::new();
     for index in 0..request.count {
@@ -639,23 +622,27 @@ mod tests {
         ]);
         let rows: Vec<_> = listed
             .iter()
-            .map(|c| {
-                (
-                    c.device.id.as_str(),
-                    c.device.name.of(Tongue::English).as_str(),
-                    c.device.default,
-                    c.facing,
-                )
-            })
+            .map(|c| (c.device.id.as_str(), c.device.default, c.facing))
             .collect();
         assert_eq!(
             rows,
             [
-                ("usb-1#0", "Integrated Camera", true, Facing::Front),
-                ("usb-2#0", "IR Camera", false, Facing::External),
-                ("usb-3#0", "Locked Camera", false, Facing::External),
-                ("video42", "Test Camera", false, Facing::External),
-                ("video43", "video43", false, Facing::External),
+                ("usb-1#0", true, Facing::Front),
+                ("usb-2#0", false, Facing::External),
+                ("usb-3#0", false, Facing::External),
+                ("video42", false, Facing::External),
+                ("video43", false, Facing::External),
+            ]
+        );
+        let names: Vec<_> = listed.iter().map(|c| c.device.name.english()).collect();
+        assert_eq!(
+            names,
+            [
+                "Integrated Camera",
+                "IR Camera",
+                "Locked Camera",
+                "Test Camera",
+                "video43",
             ]
         );
     }

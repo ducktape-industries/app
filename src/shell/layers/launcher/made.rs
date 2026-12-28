@@ -50,7 +50,7 @@ pub(super) fn taped(made: &[Made], ink: &Ink, t: Tongue) -> Option<AnyElement> {
     });
     let cards = div()
         .id("made")
-        .control(Role::Group, t.says("Made so far", "지금까지 만든 것"))
+        .control(Role::Group, say!(t, made_so_far))
         .absolute()
         .inset_0()
         .overflow_hidden()

@@ -69,7 +69,7 @@ impl Notices {
     pub(in crate::shell) fn passing(&self, cx: &App) -> Option<Div> {
         let drawn = self.drawn.read(cx).get();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
-        (!drawn.passing.is_empty()).then(|| passing(drawn.passing.of(Tongue::of(cx)).clone(), &ink))
+        (!drawn.passing.is_empty()).then(|| passing(drawn.passing.said(Tongue::of(cx)), &ink))
     }
 }
 
@@ -162,14 +162,9 @@ impl Standing {
             }))
         });
         let failed = (!standing.is_empty()).then(|| {
-            let standing = standing.of(t).clone();
-            let copy = copy_button(
-                "toast-copy",
-                t.says("Copy", "복사"),
-                standing.to_string(),
-                &ink,
-            )
-            .named(t.says("Copy this notice", "이 알림 복사"));
+            let standing = standing.said(t);
+            let copy = copy_button("toast-copy", say!(t, copy), standing.to_string(), &ink)
+                .named(say!(t, copy_this_notice));
             let of_this_notice = SharedString::from(standing.to_string());
             crate::a11y::live(
                 row("toast"),
@@ -181,7 +176,7 @@ impl Standing {
             .child(div().id(of_this_notice).flex_none().child(copy))
             .child(button(
                 "toast-dismiss",
-                t.says("Dismiss", "닫기"),
+                say!(t, dismiss),
                 Kind::Small,
                 {
                     let toast = self.toast.clone();

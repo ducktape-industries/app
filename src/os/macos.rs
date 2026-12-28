@@ -143,12 +143,12 @@ fn buttons(centre: &UNUserNotificationCenter) {
     unsafe {
         let answer = UNNotificationAction::actionWithIdentifier_title_options(
             &NSString::from_str(ANSWER),
-            &NSString::from_str(&t.says("Answer", "받기")),
+            &NSString::from_str(&say!(t, answer)),
             UNNotificationActionOptions::UNNotificationActionOptionForeground,
         );
         let decline = UNNotificationAction::actionWithIdentifier_title_options(
             &NSString::from_str(DECLINE),
-            &NSString::from_str(&t.says("Decline", "거절")),
+            &NSString::from_str(&say!(t, decline)),
             UNNotificationActionOptions::UNNotificationActionOptionDestructive,
         );
         let category = |id: &str, actions: Vec<Retained<UNNotificationAction>>| {

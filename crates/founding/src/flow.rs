@@ -1,6 +1,6 @@
 //! Founding navigation. A setup answer is the node's state, not an app-side copy of its progress.
 
-use ducktape_locale::{Both, Phrase, Tongue};
+use ducktape_locale::{InEach, Phrase, Tongue};
 use noded_client::wire::setup::{Choice, Input, InputKind, LATER, Progress, Step};
 use noded_client::wire::{Setup, Waiting, Watching};
 
@@ -21,8 +21,8 @@ pub enum Stage {
     #[default]
     Closed,
     Names,
-    Installing(Both<Vec<Step>>),
-    Attached(Attached),
+    Installing(InEach<Vec<Step>>),
+    Attached(Box<Attached>),
     Opening(Founded),
 }
 
@@ -176,7 +176,10 @@ impl Stage {
             Self::Closed => return actions,
             Self::Names => return vec![Back],
             Self::Installing(steps) => {
-                if (steps.of(Tongue::English).iter()).any(|step| step.progress == Progress::Failed)
+                if steps
+                    .said(Tongue::ENGLISH)
+                    .iter()
+                    .any(|step| step.progress == Progress::Failed)
                 {
                     actions.push(TryAgain);
                 }
@@ -266,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_remote_stop_offers_a_retry_and_the_desk_but_never_uninstall() {
-        let stage = Stage::Attached(Attached {
+        let stage = Stage::Attached(Box::new(Attached {
             endpoint: "https://other".into(),
             network: Some("pond".into()),
             heard: Some(heard(
@@ -278,7 +281,7 @@ mod tests {
                 },
             )),
             ..Attached::default()
-        });
+        }));
         use Course::*;
         assert_eq!(
             stage.courses(false, false),

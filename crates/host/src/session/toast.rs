@@ -173,7 +173,7 @@ impl Toast {
     fn gives_time(&mut self, cx: &mut Context<Self>) {
         let counts = !self.standing.is_empty() && self.may_be_read(cx);
         self.read = counts.then(|| {
-            let time = time_to_read(self.standing.of(Tongue::of(cx)));
+            let time = time_to_read(&self.standing.said(Tongue::of(cx)));
             after(time, Self::dismiss, cx)
         });
     }

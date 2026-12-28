@@ -3,7 +3,7 @@
 
 use ducktape_host::backend::passkey::{Answer, Touch, refusal};
 use ducktape_host::contract::Passkeys;
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use futures::channel::oneshot;
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use std::cell::RefCell;
@@ -42,37 +42,25 @@ impl Passkeys for WebPasskeys {
 }
 
 fn address_of(auth_page: &str) -> Result<web_sys::Url, Phrase> {
-    web_sys::Url::new(auth_page).map_err(|_| {
-        phrase(
-            format!("{auth_page} isn't an address passkeys can use."),
-            format!("{auth_page}은(는) 패스키를 쓸 수 있는 주소가 아닙니다."),
-        )
-    })
+    web_sys::Url::new(auth_page)
+        .map_err(|_| phrase!(auth_page_isnt_address_passkeys_can, auth_page))
 }
 
 fn this_origin() -> Result<String, Phrase> {
-    crate::node::page().location().origin().map_err(|_| {
-        phrase(
-            "This page has no origin for the passkey to answer.",
-            "이 페이지에는 패스키가 응답할 origin이 없습니다.",
-        )
-    })
+    crate::node::page()
+        .location()
+        .origin()
+        .map_err(|_| phrase!(this_page_has_no_origin))
 }
 
 async fn listed_on(list: &str, auth_host: &str, origin: &str) -> Result<(), Phrase> {
     let listed = origins_on(list).await.map_err(|error| {
         web_sys::console::error_2(&format!("{list} was not read").into(), &error);
-        phrase(
-            format!("Passkeys can't be used now: {auth_host} didn't answer."),
-            format!("지금은 패스키를 쓸 수 없습니다. {auth_host}에서 응답이 없습니다."),
-        )
+        phrase!(passkeys_cant_be_used_now, auth_host)
     })?;
     match listed.iter().any(|listed| listed == origin) {
         true => Ok(()),
-        false => Err(phrase(
-            "Passkeys don't work at this address. They do in the desktop app.",
-            "이 주소에서는 패스키를 쓸 수 없습니다. 데스크톱 앱에서는 쓸 수 있습니다.",
-        )),
+        false => Err(phrase!(passkeys_dont_work_at_this)),
     }
 }
 
@@ -205,12 +193,10 @@ fn auth_window(url: &str) -> Result<web_sys::Window, Phrase> {
         .with(|held| held.borrow().clone())
         .filter(|window| !window.closed().unwrap_or(true));
     if let Some(window) = open {
-        window.location().set_href(url).map_err(|_| {
-            phrase(
-                "The passkey window didn't move on. Try again.",
-                "패스키 창이 다음으로 넘어가지 않았습니다. 다시 시도하세요.",
-            )
-        })?;
+        window
+            .location()
+            .set_href(url)
+            .map_err(|_| phrase!(passkey_window_didnt_move_on))?;
         return Ok(window);
     }
     let opened = crate::node::page()
@@ -221,12 +207,7 @@ fn auth_window(url: &str) -> Result<web_sys::Window, Phrase> {
         )
         .ok()
         .flatten()
-        .ok_or_else(|| {
-            phrase(
-                "The browser blocked the passkey window. Allow pop-ups for this page and try again.",
-                "브라우저가 패스키 창을 막았습니다. 이 페이지의 팝업을 허용한 뒤 다시 시도하세요.",
-            )
-        })?;
+        .ok_or(phrase!(browser_blocked_passkey_window_allow))?;
     AUTH_WINDOW.with(|held| held.replace(Some(opened.clone())));
     Ok(opened)
 }
@@ -291,12 +272,7 @@ impl Hearing {
         for (event, hears) in hearing.listeners() {
             crate::node::page()
                 .add_event_listener_with_callback(event, hears)
-                .map_err(|_| {
-                    phrase(
-                        "This page can't hear the passkey window.",
-                        "이 페이지가 패스키 창의 응답을 들을 수 없습니다.",
-                    )
-                })?;
+                .map_err(|_| phrase!(this_page_cant_hear_passkey))?;
         }
         Ok(hearing)
     }
@@ -311,12 +287,7 @@ impl Hearing {
     async fn answer(mut self) -> Result<Answer, Phrase> {
         let heard = (&mut self.heard).await;
         drop(self);
-        let heard = heard.map_err(|_| {
-            phrase(
-                "The passkey window stopped answering. Try again.",
-                "패스키 창이 응답을 멈췄습니다. 다시 시도하세요.",
-            )
-        })?;
+        let heard = heard.map_err(|_| phrase!(passkey_window_stopped_answering_try))?;
         match heard {
             Heard::Answer(json) => Answer::of_page(&json),
             Heard::Closed => Err(refusal("AbortError")),

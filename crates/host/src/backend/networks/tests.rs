@@ -133,7 +133,7 @@ fn a_network_with_the_chain_id_of_a_known_one_is_refused_and_never_kept() {
     assert_eq!(chain_named("home", &twin), chain_named("home", &A));
     reach("http://a", "home", A);
     let refused = block_on(keyring_of("home".into(), 1, twin)).unwrap_err();
-    let refused = refused.of(Tongue::English);
+    let refused = refused.english();
     assert!(refused.contains("home#01010101"), "{refused}");
     let before = networks();
     note_endpoint(node("http://twin", "home", Some(twin)), None);

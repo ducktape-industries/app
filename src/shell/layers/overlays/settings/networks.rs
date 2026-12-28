@@ -11,7 +11,7 @@ use crate::shell::ink::{self, Ink, capitals, sans, words};
 use crate::shell::layers::sheet::{Answers, forgetting};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use ducktape_host::teardown::{Chain, Ending};
@@ -20,18 +20,9 @@ use gpui_kit::*;
 use noded_client::endpoint::has_address;
 use std::rc::Rc;
 
-const INTRO: Both<&str> = Both::new(
-    "The networks this computer has joined. Choose one to see its nodes and settings.",
-    "이 컴퓨터가 참여한 네트워크입니다. 하나를 고르면 그 네트워크의 노드와 설정을 봅니다.",
-);
-const NONE_YET: Both<&str> = Both::new(
-    "This computer has joined no network yet.",
-    "이 컴퓨터가 참여한 네트워크가 아직 없습니다.",
-);
-const VERIFY_HINT: Both<&str> = Both::new(
-    "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.",
-    "켜면 Ducktape가 모든 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 노드를 믿고 노드가 보여 주는 것만 불러옵니다.",
-);
+const INTRO: Phrase = crate::sentences::networks_this_computer_has_joined;
+const NONE_YET: Phrase = crate::sentences::this_computer_has_joined_no;
+const VERIFY_HINT: Phrase = crate::sentences::on_ducktape_downloads_every_program;
 
 #[derive(Clone)]
 struct Acts {
@@ -105,7 +96,7 @@ impl OverlayLayer {
         });
         let add = div().pt(px(16.)).child(ink::button(
             "settings/add-network",
-            t.says("Add a network…", "네트워크 추가…"),
+            say!(t, add_network_dots),
             ink::Kind::Secondary,
             acts.of(NetworkAction::Add),
             false,
@@ -116,7 +107,7 @@ impl OverlayLayer {
                 .flex()
                 .flex_col()
                 .pt(px(8.))
-                .child(eyebrow(t.says("Every network", "모든 네트워크"), ink))
+                .child(eyebrow(say!(t, every_network), ink))
                 .child(login)
         });
         let intro = match states.networks.is_empty() {
@@ -127,7 +118,7 @@ impl OverlayLayer {
             .pb(px(16.))
             .border_b_1()
             .border_color(ink.line);
-        [heading(t.says("Networks", "네트워크"), ink), intro]
+        [heading(say!(t, networks), ink), intro]
             .into_iter()
             .chain(node::unlisted(&states.nodes, ink, t))
             .chain(node::unnamed(&states.nodes, ink, t))
@@ -153,18 +144,12 @@ impl OverlayLayer {
             crate::a11y::keyboard(
                 ink::reaching(sans(500, 13.))
                     .id("settings/networks/back")
-                    .control(
-                        Role::Button,
-                        t.says("Back to Networks", "네트워크 목록으로"),
-                    )
+                    .control(Role::Button, say!(t, back_to_networks_list))
                     .cursor_pointer()
                     .text_color(ink.muted)
                     .hover(move |style| style.text_color(hover))
                     .on_click(move |_, _, cx| Overlays::show_network(&overlays, None, cx))
-                    .child(
-                        crate::a11y::said_otherwise(div())
-                            .child(t.says("‹ Networks", "‹ 네트워크")),
-                    ),
+                    .child(crate::a11y::said_otherwise(div()).child(say!(t, back_to_networks))),
                 ink.ink,
             )
         };
@@ -175,10 +160,7 @@ impl OverlayLayer {
             Some(ink::button_named(
                 SharedString::from(format!("settings/apart/{url}")),
                 OpensIn::NewWindow.said(t),
-                t.says(
-                    format!("Open in a new window: {}", network.name),
-                    format!("{}을(를) 새 창으로 열기", network.name),
-                ),
+                say!(t, open_in_new_window_name, name = network.name),
                 ink::Kind::Small,
                 acts.of(action.clone()),
                 ink,
@@ -250,7 +232,7 @@ impl OverlayLayer {
             .nodes
             .iter()
             .map(|node| node_row(network, node, acts, ink, t));
-        let nodes = section(t.says("Nodes", "노드"), nodes, ink);
+        let nodes = section(say!(t, nodes), nodes, ink);
         let here = (states.nodes.of_network)
             .get(&(network.name.clone(), network.founded))
             .map(|(workspace, run)| {
@@ -264,10 +246,10 @@ impl OverlayLayer {
         });
         let checking = verify.map(|to| {
             let flip = Rc::new(acts.of(NetworkAction::Verify(to)));
-            let verify = t.says("Verify everything", "모두 직접 확인");
+            let verify = say!(t, verify_everything);
             let switch = self.switch("settings/verification", verify.clone(), !to, flip, ink);
             let row = setting(verify, VERIFY_HINT.said(t), switch, ink);
-            section(t.says("Checking", "확인"), [row], ink)
+            section(say!(t, checking_the_network), [row], ink)
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
             let windows = self.app.windows.clone();
@@ -320,7 +302,7 @@ impl OverlayLayer {
         let forget = may_forget.then(|| self.forget(network, acts, ink, t));
         let end = ending.map(|ending| self.end(ending, chain, network, ink, t));
         let rows: Vec<_> = forget.into_iter().chain(end).collect();
-        (!rows.is_empty()).then(|| section(t.says("Leave", "떠나기"), rows, ink))
+        (!rows.is_empty()).then(|| section(say!(t, leave), rows, ink))
     }
 
     fn forget(&self, network: &KnownNetwork, acts: &Acts, ink: &Ink, t: Tongue) -> Div {
@@ -329,8 +311,8 @@ impl OverlayLayer {
         let label = network.label();
         let button = ink::drawn(
             SharedString::from(format!("settings/leave/{}", network.node())).into(),
-            t.says("Forget…", "잊기…"),
-            t.says(format!("Forget {label}"), format!("{label} 잊기")),
+            say!(t, forget),
+            say!(t, forget_label, label),
             ink::Kind::Small,
             move |_, _, cx| {
                 let forgets = Forgets::of(&place, windows.read(cx), cx);
@@ -339,11 +321,8 @@ impl OverlayLayer {
             ink::Press::Ready,
             ink,
         );
-        let title = t.says("Forget this network", "이 네트워크 잊기");
-        let hint = t.says(
-            "Takes it off this computer. The network, your account and this computer's key stay.",
-            "이 컴퓨터의 목록에서 지웁니다. 네트워크와 내 계정, 이 컴퓨터의 키는 그대로입니다.",
-        );
+        let title = say!(t, forget_this_network);
+        let hint = say!(t, takes_it_off_this_computer);
         setting(title, hint, button, ink)
     }
 
@@ -406,10 +385,7 @@ fn listed(
     let label = network.label();
     let host = network.node_in_use().host().to_owned();
     let through = match runs_here {
-        true => t.says(
-            format!("Node on this computer · {host}"),
-            format!("이 컴퓨터의 노드 · {host}"),
-        ),
+        true => say!(t, node_on_this_computer_host, host),
         false => Words::as_is(host),
     };
     let open: Rc<dyn Fn(&mut App)> = {
@@ -418,7 +394,7 @@ fn listed(
     };
     let key = network.node().to_owned();
     let told = match network.current() {
-        true => t.says(format!("Current · {through}"), format!("현재 · {through}")),
+        true => say!(t, current_through, through),
         false => through.clone(),
     };
     let named = {
@@ -426,10 +402,7 @@ fn listed(
         crate::a11y::keyboard(
             div()
                 .id(SharedString::from(format!("settings/network/{key}")))
-                .control(
-                    Role::Button,
-                    t.says(format!("Open {label}"), format!("{label} 열기")),
-                )
+                .control(Role::Button, say!(t, open_label, label))
                 .aria_description(told)
                 .flex_1()
                 .min_w_0()
@@ -489,19 +462,13 @@ fn node_row(
         let (id, name, label) = match &action {
             NetworkAction::Switch(url) => (
                 format!("settings/use/{url}"),
-                t.says(
-                    format!("Use {}", node.named()),
-                    format!("{} 사용", node.named()),
-                ),
-                t.says("Use", "사용"),
+                say!(t, use_node, node = node.named()),
+                say!(t, use_),
             ),
             _ => (
                 format!("settings/forget/{}", node.url),
-                t.says(
-                    format!("Forget {}", node.named()),
-                    format!("{} 잊기", node.named()),
-                ),
-                t.says("Forget", "잊기"),
+                say!(t, forget_node, node = node.named()),
+                say!(t, forget_now),
             ),
         };
         ink::button_named(
@@ -513,7 +480,7 @@ fn node_row(
             ink,
         )
     });
-    let in_use = in_use.then(|| t.says("In use", "사용 중"));
+    let in_use = in_use.then(|| say!(t, in_use));
     let id = format!("settings/node/{}", node.url);
     let host = Words::as_is(node.host().to_owned());
     let named = match has_address(&node.url) {
@@ -550,7 +517,7 @@ fn name(size: f32, weight: u16, ink: &Ink) -> Div {
 }
 
 fn titled(name: impl IntoElement, current: bool, ink: &Ink, t: Tongue) -> Div {
-    let current = current.then(|| words("settings/network/current", t.says("Current", "현재")));
+    let current = current.then(|| words("settings/network/current", say!(t, current)));
     ink::marked(name, current, ink)
 }
 

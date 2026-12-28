@@ -20,15 +20,15 @@ pub(super) fn to_mode(to: SpotlightMode, spotlight: &Entity<Spotlight>, cx: &mut
 
 fn mode_said(mode: SpotlightMode, t: Tongue) -> Words {
     match mode {
-        SpotlightMode::Search => t.says("Search mode", "검색 모드"),
-        SpotlightMode::Ask => t.says("Ask mode", "묻기 모드"),
+        SpotlightMode::Search => say!(t, search_mode),
+        SpotlightMode::Ask => say!(t, ask_mode),
     }
 }
 
 /// The agent an ask goes to, as the chip's name and the field's description say it.
 pub(super) fn sends_to(ask: &AskDrawn, t: Tongue) -> Words {
     let words = ask.chip(t);
-    t.says(format!("Agent: {words}"), format!("에이전트: {words}"))
+    say!(t, agent_asked, words)
 }
 
 /// The Search | Ask switch beside the field.
@@ -74,7 +74,7 @@ pub(super) fn mode_switch(
     };
     div()
         .id("spotlight/mode")
-        .control(Role::Group, t.says("Mode", "모드"))
+        .control(Role::Group, say!(t, mode))
         .when(tab_switches, |switch| {
             switch.aria_keyshortcuts(Cap::Tab.said())
         })
@@ -86,14 +86,10 @@ pub(super) fn mode_switch(
         .border_color(ink.line)
         .child(side(
             "spotlight/search-mode",
-            t.says("Search", "검색"),
+            say!(t, search),
             SpotlightMode::Search,
         ))
-        .child(side(
-            "spotlight/ask-mode",
-            t.says("Ask", "묻기"),
-            SpotlightMode::Ask,
-        ))
+        .child(side("spotlight/ask-mode", say!(t, ask), SpotlightMode::Ask))
 }
 
 /// What stands in front of an agent's row.
@@ -116,18 +112,18 @@ pub(super) fn foot(
 ) -> Div {
     if choosing {
         let verbs = vec![
-            (t.says("Choose", "고르기"), vec![Cap::Enter]),
-            (t.says("Close", "닫기"), vec![Cap::Escape]),
+            (say!(t, choose), vec![Cap::Enter]),
+            (say!(t, close), vec![Cap::Escape]),
         ];
         return footer(ink, picked_on, verbs);
     }
     let sends = match ask.agent() {
-        Some(_) => t.says("Ask", "묻기"),
-        None => t.says("Choose agent", "에이전트 선택"),
+        Some(_) => say!(t, ask),
+        None => say!(t, choose_agent),
     };
     let mut verbs = vec![(sends, vec![Cap::Enter])];
     if tab_switches {
-        verbs.push((t.says("Search", "검색"), vec![Cap::Tab]));
+        verbs.push((say!(t, search), vec![Cap::Tab]));
     }
     let on = ask.network();
     footer(ink, Some((on.label.clone(), on.connected)), verbs)
@@ -144,7 +140,7 @@ impl OverlayLayer {
     ) -> Stateful<Div> {
         div()
             .id("spotlight/answers")
-            .control(Role::Group, t.says("Who answers", "답하는 에이전트"))
+            .control(Role::Group, say!(t, who_answers))
             .aria_keyshortcuts("Down")
             .flex()
             .flex_none()

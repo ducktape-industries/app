@@ -19,22 +19,23 @@ use ducktape_host::contract::{
     KeyStorage, Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices,
     Passkeys, Preload, Secrets, TabHistory, Videos,
 };
-use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
+use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::memory::{Figure, OsMemory};
 use ducktape_web_store::{idb, turns::UNGRANTED};
 use std::path::PathBuf;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast as _, JsValue};
 
+static SPOKEN: Spoken = Spoken::new();
+
 thread_local! {
-    static TONGUE: std::cell::Cell<Tongue> = const { std::cell::Cell::new(Tongue::English) };
     static TOUCH_FIRST: Option<web_sys::MediaQueryList> =
         (crate::node::page().match_media("(pointer: coarse)")).ok().flatten();
 }
 
 /// The language the shell speaks, for what the page says in elements of its own.
 pub(crate) fn tongue() -> Tongue {
-    TONGUE.get()
+    SPOKEN.now()
 }
 
 pub struct WebOs {
@@ -78,34 +79,19 @@ fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
         .expect("32 random bytes decode")
 }
 
-/// One of the document's sentences, as the shell says it once it runs.
-pub(crate) fn both(sentence: fn(&crate::document::Words) -> &'static str) -> Phrase {
-    phrase(
-        sentence(&crate::document::ENGLISH),
-        sentence(&crate::document::KOREAN),
-    )
-}
-
 /// Why the browser refused: in the shell's words where it has them, else in the browser's own.
 pub(crate) fn said(error: &JsValue) -> Phrase {
     match idb::name_of(error).as_str() {
-        _ if idb::is_full(error) => both(|words| words.full),
-        idb::OUTDATED => both(|words| words.outdated),
-        UNGRANTED => phrase(
-            "the browser ended a lock it did not grant",
-            "브라우저가 내주지 않은 잠금을 끝냈습니다",
-        ),
+        _ if idb::is_full(error) => phrase!(browser_has_no_storage_left),
+        idb::OUTDATED => phrase!(newer_ducktape_is_open),
+        UNGRANTED => phrase!(browser_ended_lock_it_did),
         _ => Phrase::as_is(ducktape_web_store::said(error)),
     }
 }
 
 /// [`said`], to a log.
 pub(crate) fn logged(error: &JsValue) -> String {
-    said(error).of(Tongue::English).to_string()
-}
-
-fn faulted(english: &str, korean: &str, error: &JsValue) -> Phrase {
-    noded_client::words::because(english, korean, &said(error))
+    said(error).english().to_string()
 }
 
 pub(crate) fn touch_is_the_primary_pointer() -> bool {
@@ -114,15 +100,8 @@ pub(crate) fn touch_is_the_primary_pointer() -> bool {
 
 impl WebOs {
     fn chain_of(&self, keyring: &str) -> Result<String, KeyRefusal> {
-        noded_client::keyring::chain(&self.disk, &self.dirs.remotes, keyring).map_err(|error| {
-            KeyRefusal::Broken(Phrase::each(|t| {
-                let error = error.of(t);
-                t.says(
-                    format!("This browser can't tell which network its key is for: {error}"),
-                    format!("이 브라우저가 어느 네트워크의 키인지 알 수 없습니다: {error}"),
-                )
-            }))
-        })
+        noded_client::keyring::chain(&self.disk, &self.dirs.remotes, keyring)
+            .map_err(|error| KeyRefusal::Broken(phrase!(this_browser_cant_tell_which, error)))
     }
 }
 
@@ -261,12 +240,12 @@ impl OsServices for WebOs {
     }
 
     fn speaks(&self, tongue: Tongue) {
-        TONGUE.set(tongue);
+        SPOKEN.tell(tongue);
         let root = crate::node::page()
             .document()
             .and_then(|document| document.document_element());
         if let Some(root) = root {
-            let _ = root.set_attribute("lang", tongue.tag());
+            let _ = root.set_attribute("lang", tongue.language());
         }
         crate::reader::speak();
     }
@@ -281,7 +260,7 @@ impl OsServices for WebOs {
             touch_first: touch_is_the_primary_pointer(),
             os_edits_touched_text: false,
             device_label: "Browser",
-            device_noun: Both::new("browser", "브라우저"),
+            device_noun: crate::sentences::browser,
             local_network_page: None,
             floats: false,
             motion: ducktape_host::motion::IOS,
@@ -344,14 +323,17 @@ mod tests {
     fn a_full_browser_and_a_newer_tab_are_said_in_the_shells_words() {
         let named = |name| web_sys::DomException::new_with_message_and_name("commit", name);
         let full = said(&named("QuotaExceededError").unwrap());
-        assert_eq!(full.of(Tongue::Korean), crate::document::KOREAN.full);
+        assert_eq!(
+            full.said(Tongue::brought("ko")),
+            "이 브라우저에 Ducktape가 쓸 저장 공간이 남아 있지 않습니다."
+        );
         let outdated = said(&idb::outdated());
         assert_eq!(
-            outdated.of(Tongue::Korean),
-            crate::document::KOREAN.outdated
+            outdated.said(Tongue::brought("ko")),
+            "다른 탭에 더 새로운 Ducktape가 열려 있습니다. 이 탭을 새로 고치면 이어집니다."
         );
         let ungranted = said(&named(UNGRANTED).unwrap());
-        assert_ne!(ungranted.of(Tongue::Korean), "commit");
+        assert_ne!(ungranted.said(Tongue::brought("ko")), "commit");
     }
 
     #[wasm_bindgen_test]

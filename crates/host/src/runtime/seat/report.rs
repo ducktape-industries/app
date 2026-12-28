@@ -20,14 +20,11 @@ impl Progress {
 
     pub(super) fn said(&self, t: Tongue) -> Words {
         match self {
-            Self::Ready => t.says("Submit ticket", "오류 신고"),
-            Self::Confirming => t.says("Send", "보내기"),
-            Self::Sending => t.says("Sending…", "보내는 중…"),
-            Self::Reported(place) => t.says(
-                format!("Reported to {place}"),
-                format!("신고했습니다: {place}"),
-            ),
-            Self::Failed(_) => t.says("Retry ticket", "다시 신고"),
+            Self::Ready => say!(t, submit_ticket),
+            Self::Confirming => say!(t, send),
+            Self::Sending => say!(t, sending),
+            Self::Reported(place) => say!(t, reported_to_place, place),
+            Self::Failed(_) => say!(t, retry_ticket),
         }
     }
 }
@@ -37,10 +34,7 @@ impl From<SlotEnd> for Progress {
         match end {
             SlotEnd::Done { place, .. } => Self::Reported(place),
             SlotEnd::Refused(why) => Self::Failed(Phrase::as_is(why)),
-            SlotEnd::InDoubt => Self::Failed(ducktape_locale::phrase(
-                "No answer came back. Send it again: it is never posted twice.",
-                "응답이 돌아오지 않았습니다. 다시 보내 주세요. 두 번 올라가지 않습니다.",
-            )),
+            SlotEnd::InDoubt => Self::Failed(phrase!(no_answer_came_back_send)),
         }
     }
 }

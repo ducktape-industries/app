@@ -1,0 +1,10 @@
+{
+  "a_network_may_word": {
+    "access_info_names_no_node": "access info names no node key",
+    "at_holds_no_halo_key": "{at} holds no halo key",
+    "no_link_to_node_opened": "no link to the node opened over halo",
+    "no_stream_opened_over_link": "no stream opened over the link to the node: {why}",
+    "this_devices_reach_has_stopped": "this device's reach has stopped"
+  },
+  "no_network_may_word": {}
+}

@@ -441,9 +441,9 @@ mod tests {
 
     #[test]
     fn only_separate_windows_switch_networks_by_name_and_list_their_programs_in_the_column() {
-        let headless = chrome_words(DrawnLayout::Headless, Tongue::English);
-        let bar = chrome_words(DrawnLayout::Bar, Tongue::English);
-        let sidebar = chrome_words(DrawnLayout::Sidebar, Tongue::English);
+        let headless = chrome_words(DrawnLayout::Headless, Tongue::ENGLISH);
+        let bar = chrome_words(DrawnLayout::Bar, Tongue::ENGLISH);
+        let sidebar = chrome_words(DrawnLayout::Sidebar, Tongue::ENGLISH);
         assert!(headless.line.contains("name, to switch networks"));
         assert!(headless.line.contains(sidebar.line.as_str()));
         assert!(headless.line.contains("Open Ducktape"));
@@ -458,19 +458,19 @@ mod tests {
 
     #[test]
     fn search_is_told_with_ask_only_where_an_agent_can_be_asked() {
-        let told = |asks| spotlight_words(Some("K"), asks, Tongue::English);
+        let told = |asks| spotlight_words(Some("K"), asks, Tongue::ENGLISH);
         assert!(told(Some(Some("E"))).contains("or E, switches it to Ask"));
         assert!(told(Some(None)).contains("Tab there switches it to Ask"));
         assert!(!told(None).contains("Ask"));
         assert!(told(None).contains("K searches programs"));
-        let keyless = spotlight_words(None, None, Tongue::English);
+        let keyless = spotlight_words(None, None, Tongue::ENGLISH);
         assert!(keyless.contains("Search finds programs"));
     }
 
     #[test]
     fn the_sidebar_is_told_by_the_sidebar_programs_sections() {
-        let lists = crate::shell::layouts::shows(DrawnLayout::Sidebar, Tongue::English);
-        let line = chrome_words(DrawnLayout::Sidebar, Tongue::English).line;
+        let lists = crate::shell::layouts::shows(DrawnLayout::Sidebar, Tongue::ENGLISH);
+        let line = chrome_words(DrawnLayout::Sidebar, Tongue::ENGLISH).line;
         for section in ["Desk", "Workspace", "Resources"] {
             assert!(lists.contains(section));
             assert!(line.contains(section));

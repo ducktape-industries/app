@@ -6,7 +6,7 @@ use super::super::layers::tests::{line, open_now, pane, pop_out};
 use super::super::{PaneMessage, WindowKey, WindowKind};
 use super::*;
 use crate::runtime::consent;
-use ducktape_host::locale::{Both, Words};
+use ducktape_host::locale::{InEach, Words};
 use gpui_kit::{Pixels, Role};
 use view_wire::methods::SlotAskable;
 
@@ -462,10 +462,10 @@ fn ask(
 }
 
 /// A card whose first line is `said`.
-fn saying(said: &str) -> Both<consent::Card> {
-    Both::each(|t| consent::Card {
+fn saying(said: &str) -> InEach<consent::Card> {
+    InEach::made(|_| consent::Card {
         head: Words::as_is(said.to_owned()),
-        verb: t.says("Approve", "승인"),
+        verb: Words::as_is("Approve"),
         ..Default::default()
     })
 }
@@ -866,10 +866,10 @@ fn approve_stays_on_screen_under_a_long_description(cx: &mut TestAppContext) {
         value: Words::as_is("x".repeat(150)),
         mono: false,
     };
-    let words = Both::each(|t| consent::Card {
+    let words = InEach::made(|_| consent::Card {
         head: Words::as_is("chat asks to change your account"),
         facts: (0..6).map(field).collect(),
-        verb: t.says("Approve", "승인"),
+        verb: Words::as_is("Approve"),
         ..Default::default()
     });
     let _told = consent::queue("chat", 0, words).expect("queued");
@@ -905,10 +905,10 @@ fn colour_where_the_cards_scrollbar_rests(native: &mut VisualTestContext) -> gpu
 fn words_longer_than_the_window_leaves_room_for_show_a_scrollbar(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
-    let words = Both::each(|t| consent::Card {
+    let words = InEach::made(|_| consent::Card {
         head: Words::as_is("Let Huddle use your microphone?"),
         body: Words::as_is("Allow it once and it can use the microphone. ".repeat(12)),
-        verb: t.says("Allow", "허용"),
+        verb: Words::as_is("Allow"),
         ..Default::default()
     });
     let _told = consent::queue("huddle", 0, words).expect("queued");
@@ -989,7 +989,7 @@ fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
 }
 
 /// scout stops for good, as identity says it and `chat` asks it.
-fn stops() -> Both<consent::Card> {
+fn stops() -> InEach<consent::Card> {
     use describe::{Value, say};
     let signing = consent::Signing {
         program: "chat".into(),

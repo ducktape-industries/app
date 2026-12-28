@@ -2,15 +2,12 @@
 //! the host's own `host-secret:` and what it is for. One instance of the app at a time carries a secret to the name
 //! it has now (`carry`) or changes one from what it holds (`change`).
 
-use ducktape_locale::Both;
-use noded_client::words::{because, why};
+use ducktape_locale::Phrase;
+use noded_client::words::why;
 
 use crate::contract::{KeyRefusal, Secrets};
 
-const NO_STORE: Both<&str> = Both::new(
-    "This device has no key store, so it keeps no secret.",
-    "이 기기에는 키 저장소가 없어 비밀 값을 보관하지 못합니다.",
-);
+const NO_STORE: Phrase = crate::sentences::this_device_has_no_key;
 const TURN: &str = "secrets.turn";
 
 /// Whose a secret is: the network, the key seated there and the program whose view keeps it.
@@ -110,11 +107,7 @@ async fn turn() -> Result<Box<dyn Send>, KeyRefusal> {
     let os = crate::contract::os();
     let turn = os.disk().hold(&os.dirs().config.join(TURN)).await;
     turn.map_err(|error| {
-        KeyRefusal::Denied(because(
-            "This device could not change a secret",
-            "이 기기에서 비밀 값을 바꾸지 못했습니다",
-            &why(&error),
-        ))
+        KeyRefusal::Denied(phrase!(this_device_could_not_change, why = why(&error)))
     })
 }
 
@@ -131,7 +124,7 @@ async fn keep_in(
 }
 
 fn held(store: Option<&dyn Secrets>) -> Result<&dyn Secrets, KeyRefusal> {
-    store.ok_or_else(|| KeyRefusal::NoStore(NO_STORE.into()))
+    store.ok_or(KeyRefusal::NoStore(NO_STORE))
 }
 
 #[cfg(test)]

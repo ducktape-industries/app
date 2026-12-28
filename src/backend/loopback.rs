@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::{TcpListener, TcpStream};
 
 use ducktape_host::backend::passkey::Answer;
-use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
+use ducktape_host::locale::{Phrase, Tongue};
 
 pub(super) struct Listener {
     listener: TcpListener,
@@ -41,10 +41,7 @@ impl Listener {
             tokio::select! {
                 accepted = self.listener.accept() => {
                     let (stream, _) = accepted
-                        .map_err(|error| phrase(
-                            format!("Lost the browser's connection: {error}"),
-                            format!("브라우저와의 연결이 끊겼습니다: {error}"),
-                        ))?;
+                        .map_err(|error| phrase!(lost_browsers_connection_error, error))?;
                     reading.spawn(callback.clone().answer(stream));
                 }
                 Some(joined) = reading.join_next() => {
@@ -62,29 +59,23 @@ struct Callback {
 }
 
 struct LastPage {
-    title: Both<&'static str>,
-    what: Both<&'static str>,
+    title: Phrase,
+    what: Phrase,
 }
 
 impl LastPage {
     const DONE: LastPage = LastPage {
-        title: Both::new("Done", "완료"),
-        what: Both::new(
-            "Go back to Ducktape. If there is another step, it shows you where.",
-            "Ducktape로 돌아가세요. 다음 단계가 있으면 거기서 안내합니다.",
-        ),
+        title: crate::sentences::done,
+        what: crate::sentences::go_back_to_ducktape_if,
     };
     const FAILED: LastPage = LastPage {
-        title: Both::new("That didn't finish", "끝내지 못했습니다"),
-        what: Both::new(
-            "Ducktape has the details. Go back to it to try again.",
-            "자세한 내용은 Ducktape에 있습니다. 돌아가서 다시 시도하세요.",
-        ),
+        title: crate::sentences::that_didnt_finish,
+        what: crate::sentences::ducktape_has_details_go_back,
     };
 
     fn html(&self, t: Tongue) -> String {
-        let (title, what) = (self.title.of(t), self.what.of(t));
-        let (lang, passkey) = (t.tag(), t.says("Passkey", "패스키"));
+        let (title, what) = (self.title.said(t), self.what.said(t));
+        let (lang, passkey) = (t.language(), say!(t, passkey));
         format!(
             "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\">\
              <meta name=\"viewport\" content=\"width=device-width\">\

@@ -16,7 +16,6 @@ use super::store::{self, File, Whose};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
 use super::{Props, View};
 use crate::contract::{self, Lent};
-use crate::locale::Tongue;
 
 const NAMES: Names = Names {
     device_secret: "seal/device",
@@ -155,9 +154,9 @@ impl Store for Disk {
             reader,
         };
         contract::os().lend(lent).await.map_err(|refused| {
-            let error = refused.of(Tongue::English);
+            let error = refused.english();
             tracing::warn!(target: "ducktape::app", reason = "mls_reader_not_lent", %error, "the device did not keep what a view's member lent, or did not take it back");
-            fault(error)
+            fault(&error)
         })
     }
 

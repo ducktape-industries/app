@@ -259,7 +259,7 @@ fn a_microphone_refused_in_a_call_leaves_its_person_there_muted(cx: &mut gpui_ki
     assert!(muted, "muted until the answer");
     call.answers(false);
     assert_eq!(call.sends(), Some((track, true)));
-    let refused = devices::not_allowed(device).of(Tongue::English).to_string();
+    let refused = devices::not_allowed(device).english().to_string();
     assert_eq!(call.failed(), Some(refused));
     call.places(false);
     assert!(!call.is_asked(), "asked again by itself");
@@ -273,7 +273,7 @@ fn a_microphone_refused_in_a_call_leaves_its_person_there_muted(cx: &mut gpui_ki
     devices::grants().remove(call.asker.view());
     call.drawn();
     assert_eq!(call.sends(), Some((track, true)));
-    let taken_back = devices::taken_back(device).of(Tongue::English).to_string();
+    let taken_back = devices::taken_back(device).english().to_string();
     assert_eq!(call.failed(), Some(taken_back));
     assert!(!call.is_asked());
 }
@@ -552,40 +552,40 @@ fn heard_live() -> Standing {
 fn what_is_wrong_with_the_speaker_is_said_while_it_holds_and_never_as_the_voices_own() {
     let mut standing = heard_live();
     standing.heard(News::Speaking(true));
-    assert!(standing.played(Tongue::English).speaking);
+    assert!(standing.played(Tongue::ENGLISH).speaking);
     let speaker = |status, instead| News::Speaker(voice::Speaker { status, instead });
     standing.heard(speaker(Status::Starting, true));
-    let told = standing.played(Tongue::English);
+    let told = standing.played(Tongue::ENGLISH);
     assert!(!told.speaker_problem.is_empty(), "from the first moment");
     assert!(!told.speaking, "nothing sounds yet");
     standing.heard(speaker(Status::Live, true));
-    let elsewhere = standing.played(Tongue::English);
+    let elsewhere = standing.played(Tongue::ENGLISH);
     assert_eq!(elsewhere.speaker_problem, told.speaker_problem);
     assert!(elsewhere.speaking);
     standing.heard(speaker(Status::NoDevice, true));
-    let told = standing.played(Tongue::English);
+    let told = standing.played(Tongue::ENGLISH);
     assert_eq!(told.speaker_problem, "No speaker found.");
     assert_eq!(told.status, wire::MediaStatus::Live, "the voice arrives");
     assert_eq!(told.detail, "");
     standing.heard(speaker(Status::Live, false));
-    assert_eq!(standing.played(Tongue::English).speaker_problem, "");
+    assert_eq!(standing.played(Tongue::ENGLISH).speaker_problem, "");
 }
 
 #[test]
 fn what_a_call_says_is_said_in_the_readers_language() {
     let mut standing = heard_live();
-    standing.heard(News::Detail(LESS_PICTURE.into()));
+    standing.heard(News::Detail(LESS_PICTURE));
     assert_eq!(
-        standing.played(Tongue::Korean).detail,
+        standing.played(Tongue::brought("ko")).detail,
         "화질을 낮춰 보내는 중"
     );
-    standing.heard(News::Unsupported(unsent(VOICE, "no encoder")));
+    standing.heard(News::Unsupported(unsent(&VOICE, "no encoder")));
     assert_eq!(
-        standing.played(Tongue::Korean).detail,
+        standing.played(Tongue::brought("ko")).detail,
         "음성을 보내지 못했습니다: no encoder"
     );
     assert_eq!(
-        standing.played(Tongue::English).detail,
+        standing.played(Tongue::ENGLISH).detail,
         "no voice sent: no encoder"
     );
 }
@@ -596,11 +596,11 @@ fn a_voice_whose_track_came_back_is_no_longer_gone_before_it_is_heard() {
     let code = "publisher_gone".into();
     standing.heard(News::Track(TrackHeard::Ended { code }));
     assert_eq!(
-        standing.played(Tongue::English).status,
+        standing.played(Tongue::ENGLISH).status,
         wire::MediaStatus::Gone
     );
     standing.heard(News::Track(TrackHeard::Up { subscribers: 0 }));
-    let told = standing.played(Tongue::English);
+    let told = standing.played(Tongue::ENGLISH);
     assert_eq!(told.status, wire::MediaStatus::Starting);
     assert_eq!(told.detail, "");
 }

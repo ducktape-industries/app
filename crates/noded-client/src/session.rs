@@ -8,7 +8,7 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use ducktape_locale::{Both, Phrase, Tongue};
+use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use futures::future::{Either, FutureExt as _, Shared, WeakShared, select};
 use futures::{Stream, StreamExt as _};
@@ -119,7 +119,7 @@ impl Session {
             }
             stands.opening(client)
         };
-        let closed = || Error::Transport(CLOSED.into());
+        let closed = || Error::Transport(CLOSED);
         let opened = opening.await;
         match opened.unwrap_or_else(|oneshot::Canceled| Err(closed()))? {
             Opened::Stands => {
@@ -192,7 +192,7 @@ async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follo
     let asking = async {
         while let Some(ask) = poll_fn(|cx| follows.poll_ask(cx)).await {
             if node.unbounded_send(ask).is_err() {
-                return loss.told(&follows, CLOSED.into());
+                return loss.told(&follows, CLOSED);
             }
         }
     };
@@ -206,7 +206,7 @@ async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follo
                     }
                     return loss.told(&follows, why(error));
                 }
-                None => return loss.told(&follows, CLOSED.into()),
+                None => return loss.told(&follows, CLOSED),
             }
         }
     };
@@ -215,8 +215,8 @@ async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follo
     }
 }
 
-const CLOSED: Both<&str> = Both::new("the node closed the session", "노드가 연결을 닫았습니다");
-const FINISHED: Both<&str> = Both::new("the node ended the follow", "노드가 따라가기를 끝냈습니다");
+const CLOSED: Phrase = crate::sentences::node_closed_session;
+const FINISHED: Phrase = crate::sentences::node_ended_follow;
 
 fn why(error: Error) -> Phrase {
     match error {
@@ -226,23 +226,23 @@ fn why(error: Error) -> Phrase {
 }
 
 /// Why this side says the session ended. `Follows` hands its readers one text, so what was said is kept here
-/// in both languages, and a reader told that text gets it; what the node said stays in the node's words.
+/// as a sentence, and a reader told that text gets it; what the node said stays in the node's words.
 #[derive(Clone, Default)]
 pub(crate) struct Loss(Arc<OnceLock<Phrase>>);
 
 impl Loss {
     fn told(&self, follows: &Follows, why: Phrase) {
-        follows.lost(self.0.get_or_init(|| why).of(Tongue::English));
+        follows.lost(&self.0.get_or_init(|| why).english());
     }
 
     pub(crate) fn ended(&self, ended: Ended) -> Error {
         let said = |told: &str| {
             let said = self.0.get()?;
-            (said.of(Tongue::English).as_str() == told).then(|| said.clone())
+            (said.english().as_str() == told).then(|| said.clone())
         };
         match ended {
             Ended::Refused { status, body } => refusal(status, true, &body),
-            Ended::Finished => Error::Transport(FINISHED.into()),
+            Ended::Finished => Error::Transport(FINISHED),
             Ended::Cut(why) => Error::Transport(own(why)),
             Ended::Lost(why) => Error::Transport(said(&why).unwrap_or_else(|| own(why))),
         }

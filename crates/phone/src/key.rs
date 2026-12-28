@@ -16,7 +16,7 @@ use ios as store;
 use ducktape_host::contract::KeyLevel;
 #[cfg(target_os = "ios")]
 use ducktape_host::contract::KeyStorage;
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 
 /// What went wrong asking the key store, as a sentence.
 pub type KeyResult<T> = Result<T, Phrase>;
@@ -145,10 +145,7 @@ pub(crate) fn held(keyring: &str, kind: ducktape_host::contract::KeyKind) -> Key
 
 #[cfg(target_os = "ios")]
 fn unfinished() -> noded_client::SignError {
-    noded_client::SignError(phrase(
-        "the key store's work did not finish",
-        "키 저장소가 작업을 마치지 못했습니다.",
-    ))
+    noded_client::SignError(phrase!(key_stores_work_did_not))
 }
 
 /// Where the key for `keyring` is kept, in the store's words.
@@ -164,10 +161,7 @@ pub fn storage(keyring: &str, kind: ducktape_host::contract::KeyKind) -> KeyResu
 
 /// The app's own sentence over what the key store said.
 pub fn refused(said: &str) -> Phrase {
-    phrase(
-        format!("The key store refused: {said}"),
-        format!("키 저장소가 거부했습니다: {said}"),
-    )
+    phrase!(key_store_refused, why = said)
 }
 
 /// A store's level word as the host names it. The Swift store answers
@@ -177,14 +171,7 @@ pub fn level_of(word: &str) -> KeyResult<KeyLevel> {
     match word {
         "secure-enclave" => Ok(KeyLevel::SecureEnclave),
         "keychain" => Ok(KeyLevel::Keychain),
-        other => Err(phrase(
-            format!(
-                "The key store names where this key is kept as `{other}`, which this app does not read yet."
-            ),
-            format!(
-                "키 저장소가 이 키의 보관 위치를 `{other}`로 알렸는데, 이 앱은 아직 그 값을 읽지 못합니다."
-            ),
-        )),
+        other => Err(phrase!(key_store_names_where_this, other)),
     }
 }
 
@@ -309,7 +296,7 @@ mod tests {
             assert_eq!(level_of(word), Ok(level));
         }
         let unread = level_of("secure").unwrap_err();
-        assert!(unread.of(Tongue::Korean).contains("`secure`"));
+        assert!(unread.said(Tongue::brought("ko")).contains("`secure`"));
     }
 
     #[test]

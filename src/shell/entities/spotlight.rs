@@ -11,7 +11,7 @@ use crate::shell::screens;
 use crate::shell::shortcuts::{Does, Toward};
 use crate::ui::layout::{Layout, Side};
 use ::words::Fit;
-use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::pages;
 use ducktape_host::session::NetworkAction;
 use gpui_kit::Context;
@@ -150,12 +150,12 @@ impl Spotlight {
     }
 }
 
-const PROGRAM: Both<&str> = Both::new("Program", "프로그램");
-const NETWORK: Both<&str> = Both::new("Network", "네트워크");
-const COMMAND: Both<&str> = Both::new("Command", "명령");
-const NOT_CONNECTED: Both<&str> = Both::new("not connected", "연결 안 됨");
-const SETTINGS: Both<&str> = Both::new("Settings", "설정");
-const AGENT: Both<&str> = Both::new("Agent", "에이전트");
+const PROGRAM: Phrase = crate::sentences::program;
+const NETWORK: Phrase = crate::sentences::network;
+const COMMAND: Phrase = crate::sentences::command;
+const NOT_CONNECTED: Phrase = crate::sentences::not_connected_in_text;
+const SETTINGS: Phrase = crate::sentences::settings;
+const AGENT: Phrase = crate::sentences::agent;
 
 /// A network Spotlight lists, in the order Settings › Networks lists them: its name, the node a
 /// pick of it reaches, and what it offers once the app holds it connected.
@@ -411,7 +411,7 @@ pub(crate) fn listed(
                 .filter(|listed| listed.door != crate::runtime::Door::LinksOnly)
         };
         rows.extend(views().map(|listed| SpotRow {
-            kind: PROGRAM.into(),
+            kind: PROGRAM,
             title: Words::as_is(listed.label.clone()),
             meta: Words::as_is(listed.group.clone().unwrap_or_default()),
             spot: Spot::Open(listed.program),
@@ -486,7 +486,7 @@ pub(crate) fn listed(
         };
         let spot = Spot::Network(NetworkAction::Switch(network.node.clone()));
         rows.push(row(
-            NETWORK.into(),
+            NETWORK,
             Words::as_is(network.label.clone()),
             meta,
             spot,
@@ -494,28 +494,28 @@ pub(crate) fn listed(
         ));
     }
     rows.push(row(
-        COMMAND.into(),
-        t.says("Help", "도움말"),
-        t.says("keys and the desk", "키와 데스크"),
+        COMMAND,
+        say!(t, help),
+        say!(t, keys_and_desk),
         Spot::Help,
         None,
     ));
     rows.push(row(
-        COMMAND.into(),
-        t.says("Ducktape settings", "Ducktape 설정"),
-        t.says("theme, networks", "테마, 네트워크"),
+        COMMAND,
+        say!(t, ducktape_settings),
+        say!(t, theme_networks),
         Spot::Settings,
         None,
     ));
     rows.extend(SettingsPage::EVERY.iter().map(|page| {
         let (name, beside) = (page.name().said(t), page.beside().said(t));
-        row(SETTINGS.into(), name, beside, Spot::Page(*page), None)
+        row(SETTINGS, name, beside, Spot::Page(*page), None)
     }));
     if headless {
         rows.push(row(
-            COMMAND.into(),
-            t.says("Notifications", "알림"),
-            t.says("needs you, unread", "확인할 것, 읽지 않음"),
+            COMMAND,
+            say!(t, notifications),
+            say!(t, needs_you_unread),
             Spot::Notifications,
             None,
         ));
@@ -524,8 +524,8 @@ pub(crate) fn listed(
         if headless {
             let spot = Spot::Account;
             rows.push(row(
-                COMMAND.into(),
-                t.says("Account", "계정"),
+                COMMAND,
+                say!(t, account),
                 Words::default(),
                 spot,
                 Some(named.clone()),
@@ -533,9 +533,9 @@ pub(crate) fn listed(
         }
         if reached.without_an_account {
             let spot = Spot::CreateAccount;
-            let title = t.says("Create account", "계정 만들기");
+            let title = say!(t, create_account);
             rows.push(row(
-                COMMAND.into(),
+                COMMAND,
                 title,
                 Words::default(),
                 spot,
@@ -545,7 +545,7 @@ pub(crate) fn listed(
         let has_an_account = reached.keyed & !reached.without_an_account;
         if has_an_account {
             rows.push(row(
-                COMMAND.into(),
+                COMMAND,
                 pages::RECOVERY_WORDS.name.said(t),
                 pages::RECOVERY_WORDS.beside.said(t),
                 Spot::RecoveryWords,
@@ -555,9 +555,9 @@ pub(crate) fn listed(
     }
     if reached.iter().any(|(_, reached)| reached.keyed) {
         rows.push(row(
-            COMMAND.into(),
-            t.says("Lock", "잠그기"),
-            t.says("this device's key", "이 기기의 키"),
+            COMMAND,
+            say!(t, lock),
+            say!(t, this_devices_key_in_text),
             Spot::Lock,
             None,
         ));
@@ -565,58 +565,52 @@ pub(crate) fn listed(
     if let Some(Arranges { alone }) = desk {
         let alone = alone.map(|alone| {
             let title = match alone {
-                false => t.says("Show only this window", "이 창만 보기"),
-                true => t.says("Show the split again", "나눠 보기로 돌아가기"),
+                false => say!(t, show_only_this_window),
+                true => say!(t, show_split_again),
             };
-            let meta = t.says("this desk", "이 데스크");
+            let meta = say!(t, this_desk);
             (title, meta, Spot::Alone(alone))
         });
         let sides = Side::EVERY.map(|side| {
-            let meta = t.says("split this desk", "이 데스크 나누기");
+            let meta = say!(t, split_this_desk);
             let carried = Does::To(Toward::Carry, side).name();
             (carried.said(t), meta, Spot::Side(side))
         });
         for (title, meta, spot) in alone.into_iter().chain(sides) {
-            rows.push(row(COMMAND.into(), title, meta, spot, None));
+            rows.push(row(COMMAND, title, meta, spot, None));
         }
     }
     if let Some((key, on)) = on_top {
         let state = match on {
-            true => t.says("on", "켜짐"),
-            false => t.says("off", "꺼짐"),
+            true => say!(t, on_in_text),
+            false => say!(t, off_in_text),
         };
         rows.push(row(
-            COMMAND.into(),
-            t.says("Keep on top", "항상 위에"),
-            t.says(format!("this window, {state}"), format!("이 창, {state}")),
+            COMMAND,
+            say!(t, keep_on_top),
+            say!(t, this_window_state, state),
             Spot::KeepOnTop(key),
             None,
         ));
     }
     for (title, mode) in [
+        (say!(t, light_appearance), crate::backend::Appearance::Light),
+        (say!(t, dark_appearance), crate::backend::Appearance::Dark),
         (
-            t.says("Light appearance", "밝은 모양"),
-            crate::backend::Appearance::Light,
-        ),
-        (
-            t.says("Dark appearance", "어두운 모양"),
-            crate::backend::Appearance::Dark,
-        ),
-        (
-            t.says("Match the system's appearance", "시스템 모양 따르기"),
+            say!(t, match_systems_appearance),
             crate::backend::Appearance::System,
         ),
     ] {
         let spot = Spot::Appearance(mode);
-        rows.push(row(COMMAND.into(), title, Words::default(), spot, None));
+        rows.push(row(COMMAND, title, Words::default(), spot, None));
     }
     for action in ducktape_host::session::SWITCHER_TAIL {
         let title = match action {
-            NetworkAction::Manage => t.says("Manage networks…", "네트워크 관리…"),
-            _ => t.says("Add a network…", "네트워크 추가…"),
+            NetworkAction::Manage => say!(t, manage_networks),
+            _ => say!(t, add_network_dots),
         };
         let spot = Spot::Network(action);
-        rows.push(row(COMMAND.into(), title, Words::default(), spot, None));
+        rows.push(row(COMMAND, title, Words::default(), spot, None));
     }
     OnOffer {
         networks: offered,
@@ -881,13 +875,13 @@ impl AskDrawn {
     pub(crate) fn chip(&self, t: Tongue) -> Words {
         let network = self.network();
         let Some(chosen) = network.chosen() else {
-            return t.says("Choose agent", "에이전트 선택");
+            return say!(t, choose_agent);
         };
         let named = (network.agents.as_ref())
             .and_then(|read| read.as_ref().ok())
             .and_then(|agents| agents.iter().find(|agent| agent.account == chosen))
             .map(|agent| Words::as_is(agent.name.clone()))
-            .unwrap_or_else(|| t.says(format!("account {chosen}"), format!("계정 {chosen}")));
+            .unwrap_or_else(|| say!(t, account_chosen, chosen));
         Words::as_is(format!("{named} \u{b7} {}", network.label))
     }
 
@@ -899,7 +893,7 @@ impl AskDrawn {
         });
         let row = |network: &AskNetwork, agent: &SlotAskee| {
             let mut row = SpotRow {
-                kind: AGENT.into(),
+                kind: AGENT,
                 title: Words::as_is(agent.name.clone()),
                 meta: Words::default(),
                 spot: Spot::Agent(agent.account),
@@ -911,7 +905,7 @@ impl AskDrawn {
                 }),
             };
             if to.as_ref() == Some(&row.picked()) {
-                row.meta = t.says("Ask sends here", "여기로 보냄");
+                row.meta = say!(t, ask_sends_here);
             }
             row
         };
@@ -938,7 +932,7 @@ mod tests {
 
     fn row(title: &str, meta: &str, spot: Spot) -> SpotRow {
         SpotRow {
-            kind: COMMAND.into(),
+            kind: COMMAND,
             title: Words::as_is(title.to_owned()),
             meta: Words::as_is(meta.to_owned()),
             spot,
@@ -1038,10 +1032,10 @@ mod tests {
             network("acme", Some(reached("acme-chain", &acme[..], true, true))),
             network("zeta", None),
         ];
-        let offered = listed(&networks, Tongue::English, false, None, None);
+        let offered = listed(&networks, Tongue::ENGLISH, false, None, None);
         let rows: Vec<SpotRow> = offered.rows().collect();
         let programs: Vec<_> = (rows.iter())
-            .filter(|row| row.kind == PROGRAM.into())
+            .filter(|row| row.kind == PROGRAM)
             .cloned()
             .collect();
         assert_eq!(
@@ -1054,7 +1048,7 @@ mod tests {
             "a view still coming, a program with none and a view with no door of its own stay out"
         );
         let networks_rows: Vec<_> = (rows.iter())
-            .filter(|row| row.kind == NETWORK.into())
+            .filter(|row| row.kind == NETWORK)
             .map(|row| (row.title.as_str(), row.meta.as_str(), row.network.is_none()))
             .collect();
         assert_eq!(
@@ -1066,7 +1060,7 @@ mod tests {
             ]
         );
         let commands: Vec<_> = (rows.iter())
-            .filter(|row| row.kind == COMMAND.into())
+            .filter(|row| row.kind == COMMAND)
             .cloned()
             .collect();
         let count = |title: &str| commands.iter().filter(|row| row.title == title).count();
@@ -1104,7 +1098,7 @@ mod tests {
             node: "https://duckpond.example".into(),
             reached: None,
         }];
-        let offered = listed(&networks, Tongue::English, true, None, None);
+        let offered = listed(&networks, Tongue::ENGLISH, true, None, None);
         let rows: Vec<SpotRow> = offered.rows().collect();
         assert!(rows.iter().all(|row| row.network.is_none()));
         assert!(
@@ -1271,11 +1265,11 @@ mod ask_tests {
     fn the_chip_names_the_network_asked_on_last_then_the_first() {
         let drawn = AskDrawn::of(two(), None, &asked_on(&["b", "a"])).unwrap();
         assert_eq!(drawn.at, 1);
-        assert_eq!(drawn.chip(Tongue::English), "ops \u{b7} b net");
+        assert_eq!(drawn.chip(Tongue::ENGLISH), "ops \u{b7} b net");
         assert_eq!(drawn.agent(), Some(("b".into(), 5)));
         let drawn = AskDrawn::of(two(), None, &SpotlightRecent::default()).unwrap();
         assert_eq!(drawn.at, 0);
-        assert_eq!(drawn.chip(Tongue::English), "tech \u{b7} a net");
+        assert_eq!(drawn.chip(Tongue::ENGLISH), "tech \u{b7} a net");
         assert_eq!(drawn.agent(), Some(("a".into(), 21)));
     }
 
@@ -1296,7 +1290,7 @@ mod ask_tests {
             ..network("c", &[], None)
         });
         let drawn = AskDrawn::of(networks, None, &SpotlightRecent::default()).unwrap();
-        let listed = drawn.listed(&SpotlightState::default(), Tongue::English);
+        let listed = drawn.listed(&SpotlightState::default(), Tongue::ENGLISH);
         let said = |on: &AskableOn| -> Vec<(Spot, String)> {
             let rows = (on.agents.iter()).flat_map(|read| read.as_ref().expect("read"));
             rows.map(|row| (row.spot.clone(), row.meta.to_string()))

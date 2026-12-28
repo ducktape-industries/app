@@ -173,6 +173,7 @@ objc2-avf-audio = { version = "0.3", default-features = false, features = ["std"
 
 # a call's libopus, compiled from `opus/` (`build.rs`)
 [build-dependencies]
+sentences.workspace = true
 cc = { version = "1.4", optional = true }
 
 [dev-dependencies]

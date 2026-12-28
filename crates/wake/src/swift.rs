@@ -5,7 +5,7 @@
 #![allow(unsafe_code, reason = "the C ABI to the Swift store")]
 
 use crate::Store;
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::ffi::{CStr, CString, c_char, c_void};
 
 pub type Get = unsafe extern "C" fn(*const c_char, *mut *mut u8, *mut usize) -> *mut c_char;
@@ -57,10 +57,7 @@ fn c_string(name: &str) -> Result<CString, Phrase> {
 }
 
 fn refused(why: &str) -> Phrase {
-    phrase(
-        format!("this device's store refused: {why}"),
-        format!("이 기기의 저장소가 거부했습니다: {why}"),
-    )
+    phrase!(this_devices_store_refused_why, why)
 }
 
 fn said(error: *mut c_char) -> Result<(), Phrase> {

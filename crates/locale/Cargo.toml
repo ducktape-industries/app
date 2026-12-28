@@ -4,7 +4,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish = false
-description = "The languages the app speaks, and its own words, which exist in every one of them"
+description = "The languages the app speaks, and what its sentences say in the one its reader wants"
 
 [features]
 # words as gpui draws and names them; without it, a crate with no window says its words all the same
@@ -12,7 +12,9 @@ ui = ["dep:gpui-kit"]
 
 [dependencies]
 gpui-kit = { version = "=1.1.0", optional = true, default-features = false, features = ["gpui-pre"] }
+design.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 view-wire.workspace = true

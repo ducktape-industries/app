@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use cpal::traits::{DeviceTrait as _, StreamTrait as _};
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 
 use crate::backend::{self, StreamEvent};
 use crate::feed::{Lease, Status, in_english, speaker_problem};
@@ -106,9 +106,9 @@ fn opened(
         cpal::SampleFormat::I32 => typed!(i32),
         cpal::SampleFormat::U16 => typed!(u16),
         other => {
-            return Err(Status::Failed(phrase(
-                format!("The speaker takes only {other} sound, which the app does not make."),
-                format!("스피커가 앱이 만들지 못하는 {other} 형식의 소리만 받습니다."),
+            return Err(Status::Failed(phrase!(
+                speaker_takes_only_other_sound,
+                other
             )));
         }
     }

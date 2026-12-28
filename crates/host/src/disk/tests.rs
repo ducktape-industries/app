@@ -1,5 +1,4 @@
 use super::*;
-use ducktape_locale::phrase;
 use futures::executor::block_on;
 use noded_client::words::{Told, own};
 
@@ -98,7 +97,7 @@ fn a_full_device_is_told_apart_from_what_it_says() {
     assert_eq!(Why::from(&full), Why::Full);
     let other = std::io::Error::other("no");
     assert_eq!(Why::from(&other), Why::Said(own("no")));
-    let said = phrase("The files are elsewhere.", "파일이 다른 곳에 있습니다.");
+    let said = Phrase::as_is("The files are elsewhere.");
     let told = std::io::Error::other(Told(said.clone()));
     assert_eq!(Why::from(&told), Why::Said(said), "said in one language");
 }

@@ -33,7 +33,7 @@ impl LauncherLayer {
             Down::Starting(_) | Down::Renewing(_) | Down::Stopped => Vec::new(),
         };
         let its_steps = (!steps.is_empty()).then(|| {
-            let label = t.says("Getting the node back", "노드를 다시 켜는 중");
+            let label = say!(t, getting_node_back);
             progress(label, &steps, ink, t)
         });
         let form = div()
@@ -52,7 +52,7 @@ impl LauncherLayer {
             caption: self.node_caption(cx),
             now: None,
             footer: self.back_to_networks(None, next(down, t), press, t),
-            label: t.says("Node", "노드"),
+            label: say!(t, node),
             headline,
             lead: Some(not_about_the_key(down, how, t)),
             body: vec![form.into_any_element()],
@@ -71,7 +71,7 @@ impl LauncherLayer {
             caption: self.node_caption(cx),
             now: None,
             footer: self.back_to_networks(self.browse(ink, cx), None, press, t),
-            label: t.says("Node", "노드"),
+            label: say!(t, node),
             headline,
             lead: Some(next),
             body: Vec::new(),
@@ -82,7 +82,7 @@ impl LauncherLayer {
         let t = Tongue::of(cx);
         let again = ink::button(
             "unlock",
-            t.says("Try again", "다시 시도"),
+            say!(t, try_again),
             Kind::Primary,
             self.with_field(&self.fields.password, crate::shell::sign_in::unlock),
             Press::busy(self.account.read(cx).get().busy),
@@ -93,16 +93,10 @@ impl LauncherLayer {
             caption: self.node_caption(cx),
             now: None,
             footer: self.back_to_networks(self.browse(ink, cx), None, Some(again), t),
-            label: t.says("Node", "노드"),
-            headline: t.says(
-                format!("{network} didn't say which key is yours"),
-                format!("{network}에서 어느 키가 내 것인지 답하지 않았습니다"),
-            ),
-            lead: Some(t.says(
-                "This device has your key. The node refused to say which account it belongs to.",
-                "키는 이 기기에 있습니다. 노드가 그 키의 계정을 답하지 않았습니다.",
-            )),
-            body: vec![alert("unlock-error", why.of(t).clone(), ink)],
+            label: say!(t, node),
+            headline: say!(t, network_didnt_say_which_key, network),
+            lead: Some(say!(t, this_device_has_your_key)),
+            body: vec![alert("unlock-error", why.said(t), ink)],
         }
     }
 
@@ -111,7 +105,7 @@ impl LauncherLayer {
         is_offered.then(|| {
             link_running(
                 "browse",
-                Tongue::of(cx).says("Read without a key", "키 없이 읽기"),
+                say!(Tongue::of(cx), read_without_key),
                 self.on_account(Account::browse_without_key),
                 true,
                 ink,
@@ -129,7 +123,7 @@ impl LauncherLayer {
         Footer {
             back: Some((
                 "disconnect",
-                t.says("Networks", "네트워크"),
+                say!(t, networks),
                 Box::new(self.leaves(WayBack::Networks)),
             )),
             links: Vec::from_iter(link),
@@ -143,34 +137,25 @@ fn not_about_the_key(down: &Down, how: Words, t: Tongue) -> Words {
     match down {
         Down::Failed(Failure { renewed: None, .. })
         | Down::Apart(Outside { untaken: None, .. }) => {
-            let not_the_key = t.says("This isn't about your key.", "키 문제가 아닙니다.");
+            let not_the_key = say!(t, this_isnt_about_your_key);
             Words::joined([not_the_key, how], " ")
         }
         Down::Failed(_) | Down::Apart(_) | Down::Stopped => how,
-        Down::Starting(_) | Down::Renewing(_) => t.says(
-            "Your key and everything on the network stay as they are.",
-            "키와 네트워크에 있는 것은 그대로입니다.",
-        ),
+        Down::Starting(_) | Down::Renewing(_) => say!(t, your_key_and_everything_on),
     }
 }
 
 fn next(down: &Down, t: Tongue) -> Option<Words> {
     match down {
         Down::Failed(Failure { renewed: None, .. })
-        | Down::Apart(Outside { untaken: None, .. }) => Some(t.says(
-            "Gets the newest node and starts it.",
-            "최신 노드를 받아 켭니다.",
-        )),
+        | Down::Apart(Outside { untaken: None, .. }) => Some(say!(t, gets_newest_node_and_starts)),
         Down::Failed(_) | Down::Apart(_) | Down::Stopped => None,
-        Down::Starting(_) | Down::Renewing(_) => Some(t.says(
-            "This screen moves on by itself.",
-            "이 화면은 저절로 넘어갑니다.",
-        )),
+        Down::Starting(_) | Down::Renewing(_) => Some(say!(t, this_screen_moves_on_by)),
     }
 }
 
 fn told(said: Option<&Phrase>, more: Vec<Words>, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
-    let said = said.map(|said| alert("node-said", said.of(t).clone(), ink));
+    let said = said.map(|said| alert("node-said", said.said(t), ink));
     let more = (more.into_iter().enumerate()).map(|(nth, words)| {
         let id = SharedString::from(format!("node-more/{nth}"));
         note(id, words, ink.muted).into_any_element()
@@ -180,12 +165,12 @@ fn told(said: Option<&Phrase>, more: Vec<Words>, ink: &Ink, t: Tongue) -> Vec<An
 
 fn steps_back(network: &str, down: &Down, t: Tongue) -> Vec<Step> {
     let get = |progress, percent: Words| {
-        let title = t.says("Get the newest node", "최신 노드 받기");
+        let title = say!(t, get_newest_node);
         row(title, percent, progress)
     };
-    let start = |progress| row(t.says("Start it", "노드 켜기"), Words::as_is(""), progress);
+    let start = |progress| row(say!(t, start_it), Words::as_is(""), progress);
     let open = || {
-        let title = t.says(format!("Open {network}"), format!("{network} 열기"));
+        let title = say!(t, open_network, network);
         row(title, Words::as_is(""), Progress::Waiting)
     };
     match down {
@@ -198,7 +183,7 @@ fn steps_back(network: &str, down: &Down, t: Tongue) -> Vec<Step> {
         Down::Starting(Some(renewed)) => {
             let get = match renewed {
                 Ok(()) => get(Progress::Done, Words::as_is("")),
-                Err(why) => get(Progress::Failed, why.of(t).clone()),
+                Err(why) => get(Progress::Failed, why.said(t)),
             };
             vec![get, start(Progress::Running), open()]
         }
@@ -211,7 +196,7 @@ mod tests {
     use super::{Down, Phrase, Progress, Tongue, steps_back};
 
     fn marks(down: &Down) -> Vec<Progress> {
-        let steps = steps_back("home-net", down, Tongue::English);
+        let steps = steps_back("home-net", down, Tongue::ENGLISH);
         steps.iter().map(|step| step.progress).collect()
     }
 

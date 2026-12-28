@@ -7,10 +7,9 @@ use super::{
     Account, AccountEvent, Arrived, Chain, Founding, KeySettled, LocalNodes, Toast, on_runtime,
 };
 use crate::disk::{Unkept, Why};
-use crate::locale::{Phrase, phrase};
+use crate::locale::Phrase;
 use crate::runtime::notify::{CenterHandle, Entry, FOUNDER_KEY, NODE_KEY, ONLY_KEY, wall};
 use gpui_kit::{App, Context, Entity};
-use noded_client::words::because;
 use std::path::Path;
 use tokio::sync::watch;
 
@@ -206,74 +205,40 @@ pub(super) fn follow_nodes(nodes: &Entity<LocalNodes>, center: CenterHandle, cx:
 
 fn not_kept(why: &Why) -> [Phrase; 2] {
     let why = match why {
-        Why::Full => phrase(
-            "it has no storage left for Ducktape.",
-            "Ducktape가 쓸 저장 공간이 남아 있지 않습니다.",
-        ),
+        Why::Full => phrase!(it_has_no_storage_left),
         Why::Said(said) => said.clone(),
     };
     [
-        phrase(
-            "Your changes aren't being saved on this device.",
-            "바꾼 내용이 이 기기에 저장되지 않고 있습니다.",
-        ),
-        because(
-            "Until this is fixed, what you change may be gone the next time you open Ducktape",
-            "해결될 때까지 바꾸는 내용은 다음에 열 때 사라질 수 있습니다",
-            &why,
-        ),
+        phrase!(your_changes_arent_being_saved),
+        phrase!(until_this_is_fixed_what, why),
     ]
 }
 
 fn may_clear(network: &str) -> [Phrase; 2] {
     [
-        phrase(
-            format!("Your {network} account has only this browser's key."),
-            format!("{network} 계정의 키가 이 브라우저에만 있습니다."),
-        ),
-        phrase(
-            "The browser may clear it, and nobody can bring it back. Open this notice to write down recovery words.",
-            "브라우저가 이 키를 지울 수 있고, 지워지면 아무도 되찾아 줄 수 없습니다. 이 알림을 누르면 복구 단어를 만들 수 있습니다.",
-        ),
+        phrase!(your_network_account_has_only, network),
+        phrase!(browser_may_clear_it_and),
     ]
 }
 
 fn only_here(network: &str) -> [Phrase; 2] {
     [
-        phrase(
-            format!("The key of your {network} account is on this device alone."),
-            format!("{network} 계정의 키가 이 기기에만 있습니다."),
-        ),
-        phrase(
-            "Lose the device, and the account is gone. Open this notice to write down recovery words.",
-            "기기를 잃으면 계정도 사라집니다. 이 알림을 누르면 복구 단어를 적을 수 있습니다.",
-        ),
+        phrase!(key_of_your_network_account, network),
+        phrase!(lose_device_and_account_is),
     ]
 }
 
 fn only_this_computer(network: &str) -> [Phrase; 2] {
     [
-        phrase(
-            format!("The key of your {network} account is on this computer alone."),
-            format!("{network} 계정의 키가 이 컴퓨터에만 있습니다."),
-        ),
-        phrase(
-            "It may not come along to a new computer or back from a backup. Open this notice to write down recovery words.",
-            "새 컴퓨터로 옮기거나 백업에서 되살릴 때 따라오지 않을 수 있습니다. 이 알림을 누르면 복구 단어를 적을 수 있습니다.",
-        ),
+        phrase!(key_of_your_network_account_is, network),
+        phrase!(it_may_not_come_along),
     ]
 }
 
 fn worth_a_copy(network: &str) -> [Phrase; 2] {
     [
-        phrase(
-            format!("Another computer joined {network}. Save a copy of the node’s key."),
-            format!("{network}에 컴퓨터가 한 대 늘었습니다. 노드 키의 사본을 저장해 두세요."),
-        ),
-        phrase(
-            "With the copy, the computers that remain can carry the network on, even if the one it started on is lost.",
-            "처음 만든 컴퓨터를 잃어도, 사본이 있으면 남은 컴퓨터에서 네트워크를 이어 갈 수 있습니다.",
-        ),
+        phrase!(another_computer_joined_network_save, network),
+        phrase!(with_copy_computers_that_remain),
     ]
 }
 

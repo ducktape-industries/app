@@ -163,7 +163,7 @@ impl File {
             }
             match moved {
                 Moved::Starved => came(&mut blocks, inbox.next()?)?,
-                Moved::Over => return Err(Halt::Failed(UNDECODED.into())),
+                Moved::Over => return Err(Halt::Failed(UNDECODED)),
                 Moved::On | Moved::Full => {}
             }
         }

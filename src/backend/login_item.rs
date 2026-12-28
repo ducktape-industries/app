@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::LoginItem;
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use noded_client::words::failed_at;
 
 use crate::shell::AT_LOGIN;
@@ -19,12 +19,7 @@ impl LoginItem for AtLogin {
             let entry = entry_path()?;
             rt::task::blocking(move || registered_at(&entry))
                 .await
-                .map_err(|_| {
-                    phrase(
-                        "reading the login item did not finish",
-                        "로그인 항목 읽기를 마치지 못했습니다.",
-                    )
-                })?
+                .map_err(|_| phrase!(reading_login_item_did_not))?
         })
     }
 
@@ -34,33 +29,19 @@ impl LoginItem for AtLogin {
             let launch = launch()?;
             rt::task::blocking(move || registered_as(&entry, &launch, open_at_login))
                 .await
-                .map_err(|_| {
-                    phrase(
-                        "writing the login item did not finish",
-                        "로그인 항목 쓰기를 마치지 못했습니다.",
-                    )
-                })?
+                .map_err(|_| phrase!(writing_login_item_did_not))?
         })
     }
 }
 
 fn home() -> Result<PathBuf, Phrase> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    home.map(PathBuf::from).ok_or_else(|| {
-        phrase(
-            "the login item goes under $HOME, which is not set",
-            "로그인 항목은 $HOME 아래에 두는데, $HOME이 설정되어 있지 않습니다.",
-        )
-    })
+    home.map(PathBuf::from)
+        .ok_or(phrase!(login_item_goes_under_home))
 }
 
 fn launch() -> Result<Vec<String>, Phrase> {
-    let exe = std::env::current_exe().map_err(|error| {
-        phrase(
-            format!("Where the app itself is could not be read: {error}"),
-            format!("앱이 있는 위치를 읽지 못했습니다: {error}"),
-        )
-    })?;
+    let exe = std::env::current_exe().map_err(|error| phrase!(where_app_itself_is_could, error))?;
     Ok(launched_as(&exe))
 }
 
@@ -235,7 +216,7 @@ fn enabled() -> Result<(), Phrase> {
 pub(crate) fn carry_over() {
     let carried = earlier_carried_over().and_then(|()| current_refreshed());
     if let Err(error) = carried {
-        let error = error.of(ducktape_host::locale::Tongue::English);
+        let error = error.english();
         tracing::warn!(target: "ducktape::app", event = "login_item_not_carried_over", %error, "the earlier release's login item stays as it was");
     }
 }

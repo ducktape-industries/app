@@ -3,7 +3,7 @@
 //! through `Handed` to the subscription the pane holds when it is asked, never handed again.
 use super::handed::{self, Handed, Pane};
 use super::*;
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,14 +73,8 @@ fn acts() -> std::sync::MutexGuard<'static, Acts> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-const NOT_OFFERED: Both<&str> = Both::new(
-    "this act is no longer offered",
-    "더는 할 수 없는 동작입니다",
-);
-const NOT_TAKING: Both<&str> = Both::new(
-    "the screen that offered this act is not taking runs now",
-    "이 동작을 내놓은 화면이 지금은 요청을 받지 않습니다",
-);
+const NOT_OFFERED: Phrase = crate::sentences::this_act_is_no_longer;
+const NOT_TAKING: Phrase = crate::sentences::screen_that_offered_this_act;
 const NO_PANE: &str = "only the view of a pane on a screen offers and runs acts";
 
 fn pane(chain: &str, instance: u64) -> Option<Pane> {
@@ -131,17 +125,14 @@ pub fn run(
     let pane = (chain.to_owned(), instance);
     let mut acts = acts();
     let Some(offer) = offer_of(&acts, &pane, key) else {
-        return Err(Ran::Refused(NOT_OFFERED.into()));
+        return Err(Ran::Refused(NOT_OFFERED));
     };
     let wants = offer.inputs.len();
     if values.len() != wants {
-        return Err(Ran::Refused(phrase(
-            format!("this act takes {wants} values, in order"),
-            format!("값 {wants}개를 순서대로 받는 동작입니다"),
-        )));
+        return Err(Ran::Refused(phrase!(this_act_takes_wants_values, wants)));
     }
     if !acts.runs.hears(&pane) {
-        return Err(Ran::Refused(NOT_TAKING.into()));
+        return Err(Ran::Refused(NOT_TAKING));
     }
     let run = handed::next();
     let answered = acts.runs.owe(run, chain, Run { key, values });
@@ -452,7 +443,10 @@ mod tests {
     fn a_run_that_cannot_be_handed_or_names_no_offered_act_is_refused_at_once() {
         let chain = "acts-refused-net";
         offer(from(301, chain, 1), whole(vec![act(1, "Star", 0)]));
-        let korean = |why: &Phrase| why.of(ducktape_locale::Tongue::Korean).contains("니다");
+        let korean = |why: &Phrase| {
+            why.said(ducktape_locale::Tongue::brought("ko"))
+                .contains("니다")
+        };
         let refused =
             |answer: Result<_, Ran>| matches!(answer, Err(Ran::Refused(why)) if korean(&why));
         assert!(

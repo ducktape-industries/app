@@ -66,7 +66,7 @@ impl Card {
             title: first.title,
             stages: first.stages.into_iter().map(|stage| stage.name).collect(),
             who,
-            tongue: tongue.tag().to_owned(),
+            tongue: tongue.language().to_owned(),
         }
     }
 
@@ -154,6 +154,13 @@ mod tests {
         reply: 25,
     };
 
+    fn in_korean(text: &str) -> Vec<PanelTongue> {
+        vec![PanelTongue {
+            tag: "ko".into(),
+            text: text.into(),
+        }]
+    }
+
     fn progress(at: u32) -> Progress {
         let stage = |name: &str, icon: Option<&str>, color| StageMark {
             name: name.into(),
@@ -188,7 +195,7 @@ mod tests {
             hex_encode(&SEED),
             progress,
             Some(doer),
-            Tongue::Korean,
+            Tongue::brought("ko"),
         );
         assert_eq!((card.asks(), card.seed()), (ASKS, Some(SEED)));
         serde_json::to_string(&card).unwrap()
@@ -244,11 +251,7 @@ mod tests {
         let link = ducklink::on_chain("net#00000001", "@org/task/7").unwrap();
         assert_eq!(now.link, link);
 
-        let own = PanelPiece::said(
-            "Being drawn",
-            PanelTongue::korean("그리는 중"),
-            PanelStyle::sized(14),
-        );
+        let own = PanelPiece::said("Being drawn", in_korean("그리는 중"), PanelStyle::sized(14));
         let own = Progress {
             drawn: Later(Some(vec![PanelDrawn::of(PanelFrame::Card, own)])),
             ..progress(1)

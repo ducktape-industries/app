@@ -104,7 +104,7 @@ fn unasked(program: &str, fetch: &crate::backend::blobs::Fetch) -> Read {
     match fetch {
         crate::backend::blobs::Fetch::Unreachable(why) => unreached(format!(
             "how {program} is asked did not read: {}",
-            why.of(Tongue::English)
+            why.english()
         )),
         fetch => said(502, fetch.said()),
     }
@@ -112,23 +112,11 @@ fn unasked(program: &str, fetch: &crate::backend::blobs::Fetch) -> Read {
 
 fn too_short(id: &abi::BlobId) -> Read {
     let id = abi::hex(id.digest());
-    said(
-        502,
-        phrase(
-            format!("Blob {id} is shorter than its file says."),
-            format!("블롭 {id}이(가) 파일에 적힌 길이보다 짧습니다."),
-        ),
-    )
+    said(502, phrase!(blob_id_is_shorter_than, id))
 }
 
 pub(super) fn misanswered(program: &str) -> Read {
-    said(
-        502,
-        phrase(
-            format!("{program} answered this address in a shape this app does not read."),
-            format!("{program}이(가) 이 주소에 대해 이 앱이 읽지 못하는 형태로 답했습니다."),
-        ),
-    )
+    said(502, phrase!(program_answered_this_address_in, program))
 }
 
 #[cfg(test)]

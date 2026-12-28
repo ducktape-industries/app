@@ -1,7 +1,7 @@
 //! macOS: the display, window or app the person picks in the system's sharing picker (macOS 14 on;
 //! before it the main display) through a ScreenCaptureKit stream of ours, at most SCREEN_FPS a
 //! second at its size in points, and when asked the Mac's sound, none of ours; Gone when it stops.
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -431,10 +431,7 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
             _picking: picking,
         }),
         Ok(Some(why)) => Err(Status::Failed(why)),
-        Err(_) => Err(Status::Failed(phrase(
-            "The screen share stopped before it started.",
-            "화면 공유가 시작되기 전에 멈췄습니다.",
-        ))),
+        Err(_) => Err(Status::Failed(phrase!(screen_share_stopped_before_it))),
     }
 }
 

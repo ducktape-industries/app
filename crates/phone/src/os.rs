@@ -10,6 +10,8 @@
 #[cfg(any(target_os = "ios", test))]
 mod keeps;
 #[cfg(any(target_os = "ios", test))]
+mod launcher;
+#[cfg(any(target_os = "ios", test))]
 mod sheets;
 /// iOS: the launcher's C entry ([`ios::ffi`]); gpui_platform_ios answers the rest.
 #[cfg(target_os = "ios")]
@@ -115,6 +117,8 @@ use ducktape_host::contract::{
 };
 use ducktape_host::contract::{Dirs, Inbound, Signal};
 use ducktape_host::locale::Phrase;
+#[cfg(not(target_arch = "wasm32"))]
+use ducktape_host::locale::{Spoken, Tongue};
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::motion;
 use ducktape_host::runtime::notify::Notice;
@@ -229,7 +233,15 @@ static IN_HAND: Mutex<String> = Mutex::new(String::new());
 
 static IN_FRONT: AtomicBool = AtomicBool::new(true);
 #[cfg(not(target_arch = "wasm32"))]
-static KOREAN: AtomicBool = AtomicBool::new(false);
+static SPOKEN: Spoken = Spoken::new();
+
+/// The language the app speaks, for what the OS half and the launcher say.
+#[cfg(not(target_arch = "wasm32"))]
+fn tell(tongue: Tongue) {
+    SPOKEN.tell(tongue);
+    #[cfg(target_os = "ios")]
+    ios::ffi::speaks(&launcher::words(tongue));
+}
 
 pub(crate) fn hold_chain(chain: &str) {
     let mut held = IN_HAND.lock().unwrap_or_else(PoisonError::into_inner);
@@ -662,13 +674,9 @@ impl PhoneOs {
             touch_first: true,
             os_edits_touched_text: cfg!(target_os = "ios"),
             device_label: "Phone",
-            device_noun: ducktape_host::locale::Both::new("phone", "휴대폰"),
-            local_network_page: cfg!(target_os = "ios").then_some(
-                ducktape_host::locale::Both::new(
-                    "Settings \u{2192} Privacy & Security \u{2192} Local Network",
-                    "설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 로컬 네트워크",
-                ),
-            ),
+            device_noun: crate::sentences::phone,
+            local_network_page: cfg!(target_os = "ios")
+                .then_some(crate::sentences::settings_privacy_security_local_network),
             floats: false,
             motion: motion::IOS,
             os_asks_notices: true,
@@ -884,12 +892,9 @@ pub(crate) fn on_key_store<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
 ) -> rt::Fut<'static, Result<T, KeyRefusal>> {
     Box::pin(async move {
-        rt::task::blocking(work).await.unwrap_or_else(|_| {
-            Err(KeyRefusal::Broken(ducktape_host::locale::phrase(
-                "the key store's work did not finish",
-                "키 저장소가 작업을 마치지 못했습니다.",
-            )))
-        })
+        rt::task::blocking(work)
+            .await
+            .unwrap_or(Err(KeyRefusal::Broken(phrase!(key_stores_work_did_not))))
     })
 }
 
@@ -944,9 +949,7 @@ impl OsServices for PhoneOs {
         #[cfg(not(target_os = "ios"))]
         {
             let _ = keyring;
-            Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
-                NO_STORE.into(),
-            ))))
+            Box::pin(std::future::ready(Err(KeyRefusal::NoStore(NO_STORE))))
         }
     }
 
@@ -962,9 +965,7 @@ impl OsServices for PhoneOs {
         #[cfg(not(target_os = "ios"))]
         {
             let _ = keyring;
-            Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
-                NO_STORE.into(),
-            ))))
+            Box::pin(std::future::ready(Err(KeyRefusal::NoStore(NO_STORE))))
         }
     }
 
@@ -976,7 +977,7 @@ impl OsServices for PhoneOs {
         #[cfg(not(target_os = "ios"))]
         {
             let _ = (keyring, kind);
-            Err(KeyRefusal::NoStore(NO_STORE.into()))
+            Err(KeyRefusal::NoStore(NO_STORE))
         }
     }
 
@@ -1105,18 +1106,12 @@ impl OsServices for PhoneOs {
         }
     }
 
-    fn speaks(&self, tongue: ducktape_host::locale::Tongue) {
-        let korean = tongue == ducktape_host::locale::Tongue::Korean;
-        KOREAN.store(korean, Ordering::Relaxed);
-        #[cfg(target_os = "ios")]
-        ios::ffi::speaks(korean);
+    fn speaks(&self, tongue: Tongue) {
+        tell(tongue);
     }
 
-    fn tongue(&self) -> ducktape_host::locale::Tongue {
-        match KOREAN.load(Ordering::Relaxed) {
-            true => ducktape_host::locale::Tongue::Korean,
-            false => ducktape_host::locale::Tongue::English,
-        }
+    fn tongue(&self) -> Tongue {
+        SPOKEN.now()
     }
 
     fn facts(&self) -> OsFacts {
@@ -1167,10 +1162,7 @@ pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
 }
 
 #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
-const NO_STORE: ducktape_host::locale::Both<&'static str> = ducktape_host::locale::Both::new(
-    "This build runs on no phone, so it has no key store.",
-    "이 빌드는 휴대폰에서 도는 것이 아니라 키 저장소가 없습니다.",
-);
+const NO_STORE: Phrase = crate::sentences::this_build_runs_on_no;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(

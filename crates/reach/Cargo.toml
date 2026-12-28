@@ -28,3 +28,6 @@ halo = { workspace = true, features = ["sim"] }
 quinn = { version = "0.11", default-features = false }
 tempfile.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+
+[build-dependencies]
+sentences.workspace = true

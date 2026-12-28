@@ -9,7 +9,7 @@
 use super::*;
 use crate::profile::Start;
 use ducktape_host::contract::OsServices;
-use ducktape_host::locale::{Phrase, Words};
+use ducktape_host::locale::Phrase;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use gpui_kit::AsyncApp;
@@ -147,11 +147,7 @@ fn booted(
     })
     .detach();
     if let Some(error) = profile.unbound() {
-        let said = noded_client::words::because(
-            "A second launch of Ducktape can't hand over to this one",
-            "두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다",
-            error,
-        );
+        let said = phrase!(second_launch_of_ducktape_cant, why = error);
         let said = tried_again_at_start(&said);
         entities
             .toast
@@ -165,11 +161,7 @@ fn booted(
         crate::gateway::serve(listener, crate::gateway::grants_file(&config), gateway_asks)
     });
     if let Err(error) = gateway {
-        let said = noded_client::words::because(
-            "Sessions outside the app can't reach it",
-            "앱 밖의 세션이 앱에 닿지 못합니다",
-            &error,
-        );
+        let said = phrase!(sessions_outside_app_cant_reach, why = error);
         let said = tried_again_at_start(&said);
         entities
             .toast
@@ -286,7 +278,7 @@ fn booted(
             };
             let keep = super::kept_restore;
             let english_chords = |cx: &gpui_kit::App| {
-                let said = chords(ducktape_host::locale::Tongue::English, cx).into_iter();
+                let said = chords(ducktape_host::locale::Tongue::ENGLISH, cx).into_iter();
                 said.map(|(name, chord)| (String::from(name), chord))
                     .collect()
             };
@@ -322,13 +314,7 @@ fn booted(
 
 /// `said`, of what is only tried as the app starts, with how to have it tried again.
 fn tried_again_at_start(said: &Phrase) -> Phrase {
-    Phrase::each(|t| {
-        let again = t.says(
-            "Quit Ducktape and open it again to retry.",
-            "Ducktape를 종료했다가 다시 열면 다시 시도합니다.",
-        );
-        Words::joined([said.of(t).clone(), again], ". ")
-    })
+    Phrase::joined([said.clone(), phrase!(quit_ducktape_and_open_it)], ". ")
 }
 
 /// With perf on: gpui's first present as the `first_present` mark, read

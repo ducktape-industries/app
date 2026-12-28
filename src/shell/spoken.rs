@@ -28,8 +28,8 @@ pub(super) fn say(said: Words, cx: &mut App) {
 pub(super) fn copy(copies: &Copies, text: String, cx: &mut App) {
     copies.copy(text, cx, |written, cx| {
         let said = match written {
-            Ok(()) => ducktape_host::locale::says(cx, "Copied", "복사됨"),
-            Err(why) => why.of(Tongue::of(cx)).clone(),
+            Ok(()) => say!(Tongue::of(cx), copied),
+            Err(why) => why.said(Tongue::of(cx)),
         };
         say(said, cx)
     });

@@ -118,7 +118,7 @@ pub(super) fn whole(network: &KnownNetwork, palette: Palette, cx: &App) -> Optio
             .at("network/notifications/wrong".to_owned()),
         None => Line::new(notices.says(t), palette.muted()),
     };
-    let title = t.says("Notifications", "알림");
+    let title = say!(t, notifications);
     let row = Row::new("network/notifications", "icons/bell.svg", title, palette).lines([said]);
     Some(row.words())
 }

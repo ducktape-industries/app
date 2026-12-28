@@ -4,7 +4,7 @@ use commonware_cryptography::ed25519::PrivateKey;
 use node_seal::reach::{Access, Coordinator};
 
 use super::*;
-use crate::locale::{Phrase, phrase};
+use crate::locale::Phrase;
 
 const URL: &str = "https://home.example";
 
@@ -81,7 +81,7 @@ fn a_node_with_no_address_is_shown_by_its_networks_name() {
     let known = crate::session::KnownState::reached(vec![node.clone()]);
     assert_eq!(known.named(&node.url), Phrase::as_is("home"));
     let unknown = known.named(&reached_only(&[8; 32]));
-    assert_eq!(unknown, phrase("the node", "이 노드"));
+    assert_eq!(unknown, phrase!(node));
     assert_eq!(known.named(URL), Phrase::as_is(URL));
 }
 

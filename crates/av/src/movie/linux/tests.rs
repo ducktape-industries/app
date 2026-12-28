@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 
 use super::bytes::Blocks;
 use super::film::{Film, Track, UNDECODED};
@@ -315,7 +315,7 @@ fn a_file_that_lists_more_than_it_could_hold_is_refused() {
 
     for (bytes, said) in [(table, "its pictures"), (fragment, "a fragment")] {
         let why = film(bytes.leak()).err().unwrap();
-        let why = why.of(Tongue::English).to_string();
+        let why = why.english().to_string();
         assert!(why.ends_with(said), "{why}");
     }
 }
@@ -428,18 +428,18 @@ fn a_film_goes_on_without_the_speaker() {
 #[test]
 fn a_file_that_can_not_be_played_says_why() {
     let why = |bytes| film(bytes).err().unwrap();
-    assert_eq!(why(DEEP), UNDECODED.into());
+    assert_eq!(why(DEEP), UNDECODED);
     let begun = (&FLAT[..32], "no moov");
     for (bytes, said) in [begun, (&b"not a film at all"[..], "a box's size")] {
         let why = why(bytes);
-        let why = why.of(Tongue::English).to_string();
+        let why = why.english().to_string();
         assert!(why.ends_with(said), "{why}");
     }
 
-    let refusal = phrase("The network is out of reach.", "네트워크에 닿지 않습니다.");
+    let refusal = Phrase::as_is("The network is out of reach.");
     let answers = [
         (Err(refusal.clone()), refusal),
-        (Ok(()), super::bytes::CUT_SHORT.into()),
+        (Ok(()), super::bytes::CUT_SHORT),
     ];
     for (answer, why) in answers {
         let asked = asked(FLAT);
@@ -488,7 +488,7 @@ fn a_player_says_why_it_failed() {
     player.pause();
     player.play().unwrap();
     told.recv().unwrap();
-    assert_eq!(player.failure(), Some(super::unread(&UNDECODED.into())));
+    assert_eq!(player.failure(), Some(super::unread(&UNDECODED)));
     assert!(player.poster().is_none());
     assert!(!player.ended());
 }

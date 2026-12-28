@@ -70,8 +70,9 @@ the store make a key or delete one; anything else refuses that one ask, changes 
 ## The launcher's own words
 
 What the launcher says itself, with no Rust screen up (a ring's notice and its buttons, a page's bar, a saved picture's
-answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice and
-`Spoken` (`ios/App.swift`) keeps it. A push is worded in it with the app closed, the `Wake` extension's included: the
+answer), is in the language the app speaks, out of the phone crate's pack like every word of the app's
+(`crates/phone/src/os/launcher.rs`): Rust hands the sentences over as the app starts and at each choice, and `Spoken`
+(`ios/App.swift`) says each by its name. A push is worded in it with the app closed, the `Wake` extension's included: the
 registrar keeps it where the push handlers read (`wake::speaks`). The `Broadcast` and `Widgets` extensions follow the
 phone's own language, and so do the system's permission prompts, whose sentences are
 `ios/Localized/<language>.lproj/InfoPlist.strings`.

@@ -10,7 +10,7 @@ use crate::words::{Told, own, told};
 use crate::{Error, Result, refusal};
 use async_compression::tokio::bufread::BrotliDecoder;
 use bytes::{Bytes, BytesMut};
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _, TryStreamExt as _};
 use hyper_util::client::legacy::Client as WayClient;
@@ -418,14 +418,7 @@ async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route
         (AtTheAddress::TheNode, false) => Route::Address,
         (AtTheAddress::Nothing, false) => Route::Undecided,
         (AtTheAddress::AnythingElse, false) => {
-            return Err(Error::Unreachable(phrase(
-                format!(
-                    "what answers at {base} is not the node, and no other way to the node opened"
-                ),
-                format!(
-                    "{base}에서 응답한 것은 이 노드가 아니고, 노드로 가는 다른 길도 열리지 않았습니다"
-                ),
-            )));
+            return Err(Error::Unreachable(phrase!(what_answers_at_base_is, base)));
         }
     };
     way.held.took(route);
@@ -437,12 +430,7 @@ const TCP_KEEPALIVE_IDLE_AND_INTERVAL: Duration = Duration::from_secs(45);
 async fn reached(uri: &Uri) -> Result<tokio::net::TcpStream> {
     let host = uri
         .host()
-        .ok_or_else(|| {
-            Error::Transport(phrase(
-                format!("{uri} names no host"),
-                format!("{uri}에 호스트가 없습니다"),
-            ))
-        })?
+        .ok_or_else(|| Error::Transport(phrase!(uri_names_no_host, uri)))?
         .trim_start_matches('[')
         .trim_end_matches(']');
     let default_port = match uri.scheme_str() {
@@ -533,9 +521,9 @@ impl Answer {
             None => Box::pin(pieces.map_err(Error::from)),
             Some(coding) if coding == CODING => Box::pin(decoded(pieces)),
             Some(coding) => {
-                let unread = Err(Error::Transport(phrase(
-                    format!("the answer came in {coding:?}, a coding nobody asked for"),
-                    format!("요청하지 않은 인코딩({coding:?})으로 답이 왔습니다"),
+                let unread = Err(Error::Transport(phrase!(
+                    answer_came_in_coding_coding,
+                    coding = format_args!("{:?}", coding)
                 )));
                 Box::pin(futures::stream::once(std::future::ready(unread)))
             }
@@ -573,7 +561,7 @@ impl From<reqwest::Error> for Error {
 }
 
 fn late() -> Phrase {
-    phrase("it did not answer in time", "제때 응답하지 않았습니다")
+    phrase!(it_did_not_answer_in)
 }
 
 fn too_late() -> io::Error {

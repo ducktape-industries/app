@@ -24,12 +24,15 @@
 //!   `host.show` brings up for a refused device, which the shell opens.
 
 use super::*;
+#[cfg(not(feature = "av"))]
+use crate::locale::Words;
 #[cfg(feature = "av")]
 use crate::runtime::devices::{self, Device};
 #[cfg(feature = "av")]
 use crate::runtime::revised::Revised;
 #[cfg(feature = "av")]
-use ducktape_locale::{Both, Phrase};
+use ducktape_locale::Phrase;
+use ducktape_locale::Tongue;
 #[cfg(feature = "av")]
 use std::collections::BTreeSet;
 #[cfg(feature = "av")]
@@ -169,7 +172,7 @@ pub async fn sound(
     while let Some(chunk) = chunks.next().await {
         bytes.extend(chunk);
     }
-    let unread = |why: Phrase| fault(why.of(Tongue::English).to_string());
+    let unread = |why: Phrase| fault(why.english().to_string());
     let mut sound = ducktape_av::Sound::open(&name, std::io::Cursor::new(bytes)).map_err(unread)?;
     let mut samples = Vec::new();
     while let Some(more) = sound.next_samples().map_err(unread)? {
@@ -191,7 +194,7 @@ pub async fn sound(
         let fault = |error| wire::Error::new(refusal::HOST_FAULT, error);
         let read = ChunksRead::of(futures::StreamExt::map(chunks, Ok));
         let sound = ducktape_av::Sound::open(&name, read)
-            .map_err(|why| fault(why.of(Tongue::English).to_string()))?;
+            .map_err(|why| fault(why.english().to_string()))?;
         ducktape_av::play_sound_file(None, sound, stopping)
             .map(|()| Vec::new())
             .map_err(fault)
@@ -250,16 +253,13 @@ async fn blocking(
 }
 
 #[cfg(feature = "av")]
-pub(super) const READS_NO_FILES: Both<&str> = Both::new(
-    "This window reads no files.",
-    "이 창에서는 파일을 읽지 못합니다.",
-);
+pub(super) const READS_NO_FILES: Phrase = crate::sentences::this_window_reads_no_files;
 
 #[cfg(feature = "av")]
 fn device(found: ducktape_av::Device, t: Tongue) -> (String, String, bool) {
     (
         found.id,
-        crate::runtime::shown_title(found.name.of(t)),
+        crate::runtime::shown_title(&found.name.said(t)),
         found.default,
     )
 }
@@ -366,10 +366,10 @@ impl Opened {
 }
 
 #[cfg(feature = "av")]
-fn failed(why: Both<&'static str>, t: Tongue) -> wire::MediaState {
+fn failed(why: Phrase, t: Tongue) -> wire::MediaState {
     wire::MediaState {
         status: wire::MediaStatus::Failed,
-        detail: why.of(t).to_string(),
+        detail: why.said(t).to_string(),
         ..Default::default()
     }
 }
@@ -586,7 +586,7 @@ impl Media {
         path: &AuthoredPath,
         kind: ducktape_av::Kind,
         device: &Option<String>,
-    ) -> Option<Both<&'static str>> {
+    ) -> Option<Phrase> {
         let open_elsewhere = self.pieces.iter().any(|(at, piece)| {
             at != path
                 && piece.opened.kind() == kind
@@ -599,15 +599,9 @@ impl Media {
             .is_some_and(|piece| piece.opened.holds_a_device());
         let screen_not_asked_for = kind == ducktape_av::Kind::Screen && !self.pressed && !open_here;
         if screen_not_asked_for {
-            Some(Both::new(
-                "A screen is shared only when you press to share it.",
-                "화면은 직접 공유 버튼을 눌렀을 때만 공유됩니다.",
-            ))
+            Some(crate::sentences::screen_is_shared_only_when)
         } else if open_elsewhere {
-            Some(Both::new(
-                "This screen is already using this device somewhere else.",
-                "이 화면의 다른 곳에서 이미 이 장치를 쓰고 있습니다.",
-            ))
+            Some(crate::sentences::this_screen_is_already_using)
         } else {
             None
         }
@@ -663,16 +657,7 @@ impl ViewTree {
         #[cfg(feature = "av")]
         let element = element.children(self.drawn_picture(cx));
         #[cfg(not(feature = "av"))]
-        let element = {
-            placeholder(
-                element,
-                crate::locale::says(
-                    cx,
-                    "This build has no camera",
-                    "이 앱에는 카메라 기능이 없습니다",
-                ),
-            )
-        };
+        let element = { placeholder(element, say!(Tongue::of(cx), this_build_has_no_camera)) };
         element.into_any_element()
     }
 
@@ -690,16 +675,7 @@ impl ViewTree {
         #[cfg(feature = "av")]
         let element = element.children(self.drawn_picture(cx));
         #[cfg(not(feature = "av"))]
-        let element = {
-            placeholder(
-                element,
-                crate::locale::says(
-                    cx,
-                    "This build shares no screen",
-                    "이 앱에서는 화면을 공유할 수 없습니다",
-                ),
-            )
-        };
+        let element = { placeholder(element, say!(Tongue::of(cx), this_build_shares_no_screen)) };
         element.into_any_element()
     }
 
@@ -728,14 +704,7 @@ impl ViewTree {
         #[cfg(not(feature = "av"))]
         let element = {
             let _ = window;
-            placeholder(
-                element,
-                crate::locale::says(
-                    cx,
-                    "This build has no microphone",
-                    "이 앱에는 마이크 기능이 없습니다",
-                ),
-            )
+            placeholder(element, say!(Tongue::of(cx), this_build_has_no_microphone))
         };
         element.into_any_element()
     }
@@ -841,7 +810,7 @@ impl ViewTree {
     fn not_allowed(
         &mut self,
         paths: &[AuthoredPath],
-        why: fn(Device) -> Both<&'static str>,
+        why: fn(Device) -> Phrase,
         cx: &mut Context<Self>,
     ) {
         for path in paths {
@@ -914,7 +883,7 @@ impl ViewTree {
         path: &AuthoredPath,
         source: Source,
         on_state: Option<u32>,
-        refusal: Option<Both<&'static str>>,
+        refusal: Option<Phrase>,
         make: impl FnOnce(&mut Context<Self>) -> Opened,
         cx: &mut Context<Self>,
     ) {
@@ -1264,25 +1233,27 @@ pub(super) fn told(
             opens_settings = ducktape_av::settings_page(kind).is_some();
             (
                 wire::MediaStatus::Denied,
-                ducktape_av::allow(kind).of(t).to_string(),
+                ducktape_av::allow(kind).said(t).to_string(),
             )
         }
         Status::Busy => (wire::MediaStatus::Busy, String::new()),
-        Status::Gone(why) | Status::Paused(why) => (wire::MediaStatus::Gone, why.of(t).to_string()),
+        Status::Gone(why) | Status::Paused(why) => {
+            (wire::MediaStatus::Gone, why.said(t).to_string())
+        }
         Status::NoDevice => match kind {
             ducktape_av::Kind::Screen => (wire::MediaStatus::Unsupported, String::new()),
             _ => (wire::MediaStatus::NoDevice, String::new()),
         },
-        Status::Failed(why) => (wire::MediaStatus::Failed, why.of(t).to_string()),
+        Status::Failed(why) => (wire::MediaStatus::Failed, why.said(t).to_string()),
     };
     let detail = wire_line(&detail);
     let speaker_problem = match &state.playback {
-        Playback::Failed(why) => wire_line(why.of(t)),
+        Playback::Failed(why) => wire_line(&why.said(t)),
         Playback::Idle | Playback::Recording | Playback::Playing => String::new(),
     };
     wire::MediaState {
         status,
-        device: crate::runtime::shown_title(state.device.of(t)),
+        device: crate::runtime::shown_title(&state.device.said(t)),
         playback: match &state.playback {
             Playback::Idle | Playback::Failed(_) => wire::Playback::Idle,
             Playback::Recording => wire::Playback::Recording,
@@ -1588,12 +1559,12 @@ mod tests {
         let view = asker.view().clone();
         let camera = |id: &str, on_state| vec![camera_on(id, Some("no-such"), Some(on_state))];
         let (tree, mut native, heard) = drawn_for(asker, camera("one", 1), cx);
-        let told = |wanted: u32, why: Both<&'static str>| {
+        let told = |wanted: u32, why: Phrase| {
             heard.borrow().iter().any(|event| {
                 matches!(event, wire::Event::Media { handler, state }
                     if *handler == wanted
                         && state.status == wire::MediaStatus::Failed
-                        && state.detail == *why.of(Tongue::English))
+                        && state.detail == *why.english())
             })
         };
         answered(false, &mut native);
@@ -1954,7 +1925,7 @@ mod tests {
     #[cfg(feature = "av")]
     #[test]
     fn a_device_state_is_told_in_the_wires_words() {
-        use ducktape_locale::{Phrase, phrase};
+        use ducktape_locale::Phrase;
 
         let state = told(
             &ducktape_av::State {
@@ -1970,7 +1941,7 @@ mod tests {
                 ..Default::default()
             },
             ducktape_av::Kind::Microphone,
-            Tongue::English,
+            Tongue::ENGLISH,
         );
         assert_eq!(state.status, wire::MediaStatus::Failed);
         assert!(state.detail.len() <= 200 && !state.detail.contains('\n'));
@@ -1984,7 +1955,7 @@ mod tests {
                 ..Default::default()
             },
             ducktape_av::Kind::Camera,
-            Tongue::English,
+            Tongue::ENGLISH,
         );
         assert_eq!(denied.status, wire::MediaStatus::Denied);
         assert_eq!(
@@ -1993,48 +1964,50 @@ mod tests {
         );
         assert_eq!(
             denied.detail,
-            *ducktape_av::allow(ducktape_av::Kind::Camera).of(Tongue::English)
+            *ducktape_av::allow(ducktape_av::Kind::Camera).english()
         );
         assert!(denied.detail.len() <= 200 && denied.detail.ends_with("then try again."));
         let gone = |t| {
             told(
                 &ducktape_av::State {
-                    status: ducktape_av::Status::Gone(phrase(
-                        "A call took the microphone.",
-                        "통화가 마이크를 가져갔습니다.",
-                    )),
+                    status: ducktape_av::Status::Gone(crate::sentences::microphone_is_gone),
                     ..Default::default()
                 },
                 ducktape_av::Kind::Microphone,
                 t,
             )
         };
-        assert_eq!(gone(Tongue::Korean).detail, "통화가 마이크를 가져갔습니다.");
-        let gone = gone(Tongue::English);
+        assert_eq!(
+            gone(Tongue::brought("ko")).detail,
+            "마이크 연결이 끊어졌습니다."
+        );
+        let gone = gone(Tongue::ENGLISH);
         assert_eq!(gone.status, wire::MediaStatus::Gone);
-        assert_eq!(gone.detail, "A call took the microphone.");
+        assert_eq!(gone.detail, "The microphone is gone.");
         let paused = told(
             &ducktape_av::State {
                 status: ducktape_av::Status::Paused(Phrase::as_is("The phone cools down.")),
                 ..Default::default()
             },
             ducktape_av::Kind::Camera,
-            Tongue::English,
+            Tongue::ENGLISH,
         );
         assert_eq!(paused.status, wire::MediaStatus::Gone);
         assert_eq!(paused.detail, "The phone cools down.");
         let unheard = told(
             &ducktape_av::State {
-                playback: ducktape_av::Playback::Failed(phrase(
-                    "The speaker went away.",
-                    "스피커가 없어졌습니다.",
-                )),
+                playback: ducktape_av::Playback::Failed(
+                    crate::sentences::that_speaker_isnt_there_now,
+                ),
                 ..Default::default()
             },
             ducktape_av::Kind::Microphone,
-            Tongue::Korean,
+            Tongue::brought("ko"),
         );
         assert_eq!(unheard.playback, wire::Playback::Idle);
-        assert_eq!(unheard.speaker_problem, "스피커가 없어졌습니다.");
+        assert_eq!(
+            unheard.speaker_problem,
+            "그 스피커가 지금 연결되어 있지 않습니다."
+        );
     }
 }

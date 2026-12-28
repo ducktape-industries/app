@@ -1,9 +1,8 @@
 //! This browser's device key, kept in IndexedDB's `keys` store under the network's key directory: an ML-DSA-65 seed
 //! sealed by a WebCrypto key that can't be extracted. The Ed25519 pair an earlier build kept is read, never made.
 
-use super::faulted;
 use ducktape_host::contract::KeyRefusal;
-use ducktape_host::locale::{Both, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_web_store::idb;
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
 use std::cell::RefCell;
@@ -16,14 +15,8 @@ use web_sys::{Crypto, CryptoKey, CryptoKeyPair, SubtleCrypto};
 
 const ALGORITHM: &str = "Ed25519";
 
-const NOT_KEPT: Both<&'static str> = Both::new(
-    "This browser's key store did not keep the key it was given.",
-    "이 브라우저의 키 저장소가 받은 키를 보관하지 않았습니다.",
-);
-const NOT_OPEN: Both<&'static str> = Both::new(
-    "This browser's key isn't open.",
-    "이 브라우저의 키가 열려 있지 않습니다.",
-);
+const NOT_KEPT: Phrase = crate::sentences::this_browsers_key_store_did;
+const NOT_OPEN: Phrase = crate::sentences::this_browsers_key_isnt_open;
 
 thread_local! {
     static PRIVATE_HALVES: RefCell<HashMap<String, CryptoKey>> = RefCell::new(HashMap::new());
@@ -52,11 +45,7 @@ async fn seated(
     pair: CryptoKeyPair,
 ) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
     let public = public_half(&pair).await.map_err(|error| {
-        KeyRefusal::Broken(faulted(
-            "This browser's key has no public half it can read",
-            "이 브라우저의 키에서 공개 키를 읽지 못했습니다",
-            &error,
-        ))
+        KeyRefusal::Broken(phrase!(key_has_no_public_half, why = super::said(&error)))
     })?;
     PRIVATE_HALVES.with(|halves| {
         halves
@@ -87,18 +76,16 @@ fn subtle() -> Result<SubtleCrypto, JsValue> {
 
 /// What did not work, and under it what the browser said of it, in its own words.
 fn store_refused(error: JsValue) -> KeyRefusal {
-    KeyRefusal::Denied(faulted(
-        "This browser's key store refused",
-        "이 브라우저의 키 저장소가 거부했습니다",
-        &error,
+    KeyRefusal::Denied(phrase!(
+        browsers_key_store_refused,
+        why = super::said(&error)
     ))
 }
 
 fn sign_refused(error: JsValue) -> noded_client::SignError {
-    noded_client::SignError(faulted(
-        "This browser's key did not sign",
-        "이 브라우저의 키로 서명하지 못했습니다",
-        &error,
+    noded_client::SignError(phrase!(
+        browsers_key_did_not_sign,
+        why = super::said(&error)
     ))
 }
 
@@ -120,7 +107,7 @@ impl noded_client::Signer for BrowserKey {
             Uint8Array::from(commonware_utils::union_unique(namespace, message).as_slice());
         let private = PRIVATE_HALVES.with(|halves| halves.borrow().get(&self.keyring).cloned());
         Box::pin(async move {
-            let private = private.ok_or_else(|| noded_client::SignError(NOT_OPEN.into()))?;
+            let private = private.ok_or(noded_client::SignError(NOT_OPEN))?;
             let signing = subtle()
                 .and_then(|subtle| {
                     subtle.sign_with_str_and_buffer_source(ALGORITHM, &private, &signed)
@@ -130,9 +117,9 @@ impl noded_client::Signer for BrowserKey {
             let signature = Uint8Array::new(&signature).to_vec();
             match signature.len() {
                 64 => Ok(signature),
-                length => Err(noded_client::SignError(phrase(
-                    format!("The browser signed {length} bytes, not 64."),
-                    format!("브라우저의 서명이 64바이트가 아니라 {length}바이트입니다."),
+                length => Err(noded_client::SignError(phrase!(
+                    browser_signed_length_bytes_not,
+                    length
                 ))),
             }
         })
@@ -194,10 +181,9 @@ pub async fn made(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, KeyRef
         }
     };
     let seed = opened_with(&seal, &sealed).await.map_err(|error| {
-        KeyRefusal::Broken(faulted(
-            "This browser's key would not open",
-            "이 브라우저의 키를 열지 못했습니다",
-            &error,
+        KeyRefusal::Broken(phrase!(
+            browsers_key_would_not_open,
+            why = super::said(&error)
         ))
     })?;
     let public = mldsa::SigningKey::from_seed(&seed).public_key();
@@ -216,7 +202,7 @@ fn seed_name(keyring: &str) -> String {
 async fn kept_first(name: &str, value: &JsValue) -> Result<JsValue, KeyRefusal> {
     let kept = idb::first(idb::KEYS, name, value).await;
     kept.map_err(store_refused)?
-        .ok_or_else(|| KeyRefusal::Broken(NOT_KEPT.into()))
+        .ok_or(KeyRefusal::Broken(NOT_KEPT))
 }
 
 fn seal_params(iv: Option<&[u8]>) -> Result<Object, JsValue> {
@@ -268,10 +254,9 @@ async fn opened_with(
 }
 
 fn no_seal(error: JsValue) -> KeyRefusal {
-    KeyRefusal::NoStore(faulted(
-        "This browser can't seal a key in WebCrypto, so it can't keep one to sign in with",
-        "이 브라우저는 WebCrypto로 키를 봉인할 수 없어, 로그인에 쓸 키를 보관할 수 없습니다",
-        &error,
+    KeyRefusal::NoStore(phrase!(
+        browser_cannot_seal_a_key,
+        why = super::said(&error)
     ))
 }
 
@@ -291,7 +276,7 @@ impl noded_client::Signer for MovedKey {
     ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
         let seal = SEALS.with(|seals| seals.borrow().get(&self.keyring).cloned());
         Box::pin(async move {
-            let seal = seal.ok_or_else(|| noded_client::SignError(NOT_OPEN.into()))?;
+            let seal = seal.ok_or(noded_client::SignError(NOT_OPEN))?;
             let signing = BINDINGS.with(|bindings| {
                 sign_apart(
                     bindings,

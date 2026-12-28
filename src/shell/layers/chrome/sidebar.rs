@@ -40,8 +40,7 @@ impl Chrome {
             .id("sidebar")
             .control(
                 Role::Navigation,
-                ducktape_host::locale::Tongue::of(cx)
-                    .says("Networks and programs", "네트워크와 프로그램"),
+                say!(ducktape_host::locale::Tongue::of(cx), networks_and_programs),
             )
             .size_full()
             .flex()

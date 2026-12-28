@@ -30,12 +30,12 @@ pub struct Faces {
 }
 
 /// What the figures are printed with, in the reader's language.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Words {
-    pub names: &'static [&'static str],
-    pub talk: &'static [&'static str],
-    pub loads: &'static [&'static str],
-    pub code: &'static [&'static str],
+    pub names: Vec<String>,
+    pub talk: Vec<String>,
+    pub loads: Vec<String>,
+    pub code: Vec<String>,
 }
 
 /// How a kind is set: its size, whether it is bold, how far its lines are apart, and whether its letters are cut out of ink.
@@ -123,7 +123,7 @@ fn put(sheet: &mut [u8], letter: &Letter, [x, y]: [i32; 2]) {
 
 /// Sets a sheet of `kind` in the words of a figure, `size` screen points high: how much ink there is at each point.
 fn sheet(
-    words: &[&str],
+    words: &[String],
     kind: u8,
     size: f32,
     hands: [&'static [u8]; 2],
@@ -151,7 +151,7 @@ fn sheet(
         let base = (y + line / 2. + size * 0.36).round() as i32;
         let mut x = pick() * -80.;
         while x < SIDE as f32 {
-            let word = words[(pick() * words.len() as f32) as usize % words.len()];
+            let word = &words[(pick() * words.len() as f32) as usize % words.len()];
             for letter in word.chars() {
                 let found = (hands.iter().enumerate()).find_map(|(i, hand)| {
                     let hand = hand.as_ref()?;
@@ -198,10 +198,10 @@ pub fn sheets(
         room, faces, words, ..
     } = setting;
     let (words, size) = match figure {
-        Figure::Roll | Figure::Pay => (words.names, 5.6),
-        Figure::Pond => (words.talk, 5.6),
-        Figure::Track => (words.loads, 6.0),
-        Figure::Engine => (words.code, 5.2),
+        Figure::Roll | Figure::Pay => (&words.names, 5.6),
+        Figure::Pond => (&words.talk, 5.6),
+        Figure::Track => (&words.loads, 6.0),
+        Figure::Engine => (&words.code, 5.2),
     };
     let own_bold = setting.korean && figure != Figure::Engine;
     let size = (size * room.scale).max(LEAST);

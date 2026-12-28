@@ -37,9 +37,9 @@ impl Permission {
 
     pub fn said(self, t: ducktape_locale::Tongue) -> ducktape_locale::Words {
         match self {
-            Self::Allow => t.says("Allow", "허용"),
-            Self::Silent => t.says("Silent", "조용히"),
-            Self::Block => t.says("Block", "차단"),
+            Self::Allow => say!(t, allow),
+            Self::Silent => say!(t, silent),
+            Self::Block => say!(t, block),
         }
     }
 
@@ -84,8 +84,8 @@ impl OpensIn {
     /// What every button, menu and setting that opens a network there says.
     pub fn said(self, t: ducktape_locale::Tongue) -> ducktape_locale::Words {
         match self {
-            Self::ThisWindow => t.says("Open in this window", "지금 창에서 열기"),
-            Self::NewWindow => t.says("Open in a new window", "새 창으로 열기"),
+            Self::ThisWindow => say!(t, open_in_this_window),
+            Self::NewWindow => say!(t, open_in_new_window),
         }
     }
 }

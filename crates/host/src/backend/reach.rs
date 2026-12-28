@@ -3,14 +3,13 @@
 //! access info is held, and how far each has come. A test's nodes are its own thread's, as its
 //! records are.
 
-use ducktape_locale::{Phrase, Tongue, Words, phrase};
+use ducktape_locale::Phrase;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 pub use ducktape_reach::Reaching;
 use ducktape_reach::{Node, Reach, Unmet};
 use node_seal::reach::{Pass, Proof, VOUCHED};
-use noded_client::words::because;
 use tokio::sync::watch;
 
 use super::HeldAccess;
@@ -184,66 +183,30 @@ pub async fn vouched_for(
 pub fn unreached(reaching: &Reaching) -> Phrase {
     match reaching {
         Reaching::Seeking | Reaching::Linked => Phrase::default(),
-        Reaching::Unstarted(why) => because(
-            "This device could not start reaching nodes from anywhere",
-            "이 기기가 어디서나 노드에 연결하는 기능을 시작하지 못했습니다",
-            why,
-        ),
-        Reaching::Unmet(steps) if steps.is_empty() => phrase(
-            "This network names no server that leads a device to its computers, so no invite brings \
-             one in yet. Someone who is in it has to have one named, and then make a new invite.",
-            "이 네트워크에는 기기를 데려올 서버가 아직 정해져 있지 않아 초대로 들어올 수 없습니다. \
-             이미 들어와 있는 사람이 서버를 정하고 초대를 새로 만들어야 합니다.",
-        ),
-        Reaching::Unmet(steps) => Phrase::each(|tongue| {
+        Reaching::Unstarted(why) => phrase!(this_device_could_not_start, why),
+        Reaching::Unmet(steps) if steps.is_empty() => phrase!(this_network_names_no_server),
+        Reaching::Unmet(steps) => {
             let declined = steps.iter().find(|(_, unmet)| *unmet == Unmet::Declined);
             let telling = declined.map_or(steps.as_slice(), std::slice::from_ref);
             let said = telling.iter().map(|(at, unmet)| match unmet {
-                Unmet::Unreached => tongue.says(
-                    format!("Could not reach {at}."),
-                    format!("{at}에 연결하지 못했습니다."),
-                ),
-                Unmet::Unlinked => tongue.says(
-                    format!("{at} answered, but this node's key is not linked to it now."),
-                    format!("{at}이(가) 응답했지만 지금 이 노드의 키가 연결돼 있지 않습니다."),
-                ),
-                Unmet::Declined => tongue.says(
-                    "The node turned this device down. An invite that was already used or withdrawn \
-                     no longer opens it: make a new one on a device that is signed in there.",
-                    "노드가 이 기기를 받지 않았습니다. 이미 쓰였거나 철회된 초대로는 연결할 수 없습니다. \
-                     그곳에 로그인된 기기에서 새 초대를 만들어 주세요.",
-                ),
+                Unmet::Unreached => phrase!(could_not_reach_at, at),
+                Unmet::Unlinked => phrase!(at_answered_but_this_nodes, at),
+                Unmet::Declined => phrase!(node_turned_this_device_down),
                 Unmet::Undialed { inside } => {
-                    let why = shut(*inside, tongue);
-                    tongue.says(
-                        format!("{at} introduced this device, but no direct link opened. {why}"),
-                        format!(
-                            "{at}이(가) 이 기기를 소개했지만 직접 연결이 열리지 않았습니다. {why}"
-                        ),
-                    )
+                    phrase!(at_introduced_this_device_but, at, why = shut(*inside))
                 }
             });
-            Words::joined(said, " ")
-        }),
+            Phrase::joined(said, " ")
+        }
     }
 }
 
 /// What may keep a direct link shut: this app's own permission where an address `inside` this
 /// device's network was dialed and the system asks for one, else either end's network.
-fn shut(inside: bool, tongue: Tongue) -> Words {
+fn shut(inside: bool) -> Phrase {
     let facts = crate::contract::os().facts();
-    let device = facts.device_noun.of(tongue);
-    let asked = facts.local_network_page.filter(|_| inside);
-    match asked.as_ref().map(|page| page.of(tongue)) {
-        Some(page) => tongue.says(
-            format!("If Local Network is off for Ducktape, turn it on in {page}."),
-            format!("Ducktape의 로컬 네트워크 접근이 꺼져 있다면 {page}에서 켜 주세요."),
-        ),
-        None => tongue.says(
-            format!("This {device}'s network or the node's may not allow one."),
-            format!(
-                "이 {device}의 네트워크나 노드의 네트워크가 직접 연결을 막고 있을 수 있습니다."
-            ),
-        ),
+    match facts.local_network_page.filter(|_| inside) {
+        Some(page) => phrase!(if_local_network_is_off, page),
+        None => phrase!(this_device_s_network_or, device = facts.device_noun),
     }
 }

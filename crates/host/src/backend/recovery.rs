@@ -4,7 +4,7 @@
 
 use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::ed25519;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, phrase};
 use std::collections::BTreeMap;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, RecoveryKey, Reply};
@@ -38,10 +38,7 @@ pub fn not_a_recovery_phrase(phrase: &str) -> Phrase {
 }
 
 fn no_key() -> Phrase {
-    phrase(
-        "Those words make no key.",
-        "이 단어로는 키를 만들 수 없습니다.",
-    )
+    phrase!(those_words_make_no_key)
 }
 
 /// The keys one phrase holds: the ML-DSA-65 key it makes now, the ed25519 key it made before, and the one that opens
@@ -116,12 +113,7 @@ async fn device_account(client: &RpcClient, seat: &NetworkSeat) -> Result<(Vec<u
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
     let account = account_of(client, seat, device.clone())
         .await?
-        .ok_or_else(|| {
-            phrase(
-                "This device's key holds no account yet.",
-                "이 기기의 키에는 아직 계정이 없습니다.",
-            )
-        })?;
+        .ok_or(phrase!(this_devices_key_holds_no))?;
     Ok((device, account))
 }
 
@@ -169,7 +161,7 @@ async fn change_shown(slot: &str, change: impl FnOnce(&mut Vec<Zeroizing<String>
 
 fn unkept(refused: KeyRefusal) {
     let why = refused.sentence();
-    let why = why.of(Tongue::English);
+    let why = why.english();
     tracing::info!(target: "ducktape::app", %why, "recovery words shown here are known to this run alone");
 }
 
@@ -222,10 +214,7 @@ async fn add_recovery_key(
     let device = device_account(client, seat).await;
     let (device, on) = device.map_err(Unlanded::Unsent)?;
     if on != account {
-        return Err(Unlanded::Unsent(ducktape_locale::phrase(
-            "This device is on another account now.",
-            "이 기기는 이제 다른 계정에 있습니다.",
-        )));
+        return Err(Unlanded::Unsent(phrase!(this_device_is_on_another_account)));
     }
     let seated = Seated::read(client, seat, &words).await;
     let seated = seated.map_err(Unlanded::Unsent)?;
@@ -241,10 +230,7 @@ pub async fn retype_recovery_key(
     let (device, account) = device_account(client, seat).await?;
     let seated = Seated::read(client, seat, &words).await?;
     if !seated.on(account) {
-        return Err(ducktape_locale::phrase(
-            "Those aren't this account's recovery words.",
-            "이 계정의 복구 단어가 아닙니다.",
-        ));
+        return Err(phrase!(those_arent_this_accounts_recovery));
     }
     settle(client, seat, (device, account), &words, seated)
         .await
@@ -403,19 +389,13 @@ pub async fn join_with_recovery_key(
         (Some(account), _) => (&words.moved, account),
         (None, Some(account)) => (&words.classical, account),
         (None, None) => {
-            return Err(ducktape_locale::phrase(
-                format!("No account on {network} has those recovery words."),
-                format!("{network}에 이 복구 단어를 쓰는 계정이 없습니다."),
-            ));
+            return Err(phrase!(no_account_on_network_has, network));
         }
     };
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
     let on = account_of(client, seat, device.clone()).await?;
     if on.is_some_and(|on| on != account) {
-        return Err(ducktape_locale::phrase(
-            format!("This device is on another account on {network} already."),
-            format!("이 기기는 이미 {network}의 다른 계정에 있습니다."),
-        ));
+        return Err(phrase!(this_device_is_on_another, network));
     }
     let seals = recovery_seals(client, network, recovery.public_key(), recovery).await?;
     let opened = words.opens.open(seat.chain(), account, &seals);
@@ -435,8 +415,7 @@ pub async fn join_with_recovery_key(
         }
     }
     if let Err(error) = settle(client, seat, (device, account), &words, seated).await {
-        let error = error.said();
-        let error = error.of(Tongue::English);
+        let error = error.said().english();
         tracing::info!(target: "ducktape::app", %error, "the recovery key typed opens no later messages yet");
     }
     Ok(named(client, seat, account).await)
@@ -512,7 +491,7 @@ async fn keep_opened(
         match secrets::keep(&slot(chain, signer, program), Some(abi::encode(keys))).await {
             Ok(()) => {}
             Err(KeyRefusal::NoStore(why)) => {
-                let why = why.of(Tongue::English);
+                let why = why.english();
                 tracing::info!(target: "ducktape::app", %why, "old messages stay closed here");
                 return Ok(());
             }
@@ -526,7 +505,7 @@ async fn forget_opened(chain: &str, signer: &str, opened: &BTreeMap<String, Vec<
     for program in opened.keys() {
         if let Err(refused) = secrets::keep(&slot(chain, signer, program), None).await {
             let why = refused.sentence();
-            let why = why.of(Tongue::English);
+            let why = why.english();
             tracing::info!(target: "ducktape::app", %why, "opened keys of a refused join stay");
         }
     }
@@ -637,10 +616,7 @@ mod tests {
         );
         block_on(forget_opened(keeps, "aa01", &opened));
         assert_eq!(secrets_kept().get(&named), None);
-        let full = phrase(
-            "This browser has no room left.",
-            "이 브라우저에 남은 공간이 없습니다.",
-        );
+        let full = Phrase::as_is("This browser has no room left.");
         refuse_secrets(
             &slot(refuses, "aa01", "chat"),
             KeyRefusal::Denied(full.clone()),

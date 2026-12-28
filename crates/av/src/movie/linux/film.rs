@@ -4,7 +4,7 @@
 //! time line, which its edit lists place; a packet shown before 0 is decoded for those after it and not shown.
 use std::ops::Range;
 
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 use h264_reader::avcc::AvcDecoderConfigurationRecord;
 use h264_reader::nal::sps::{ChromaFormat, FrameMbsFlags, SeqParameterSet};
 use h264_reader::nal::{Nal as _, RefNal};
@@ -16,16 +16,10 @@ use mp4parse::{
 use super::boxes::{Boxed, Entry, Fragments, tables};
 use super::paint::{Colour, Matrix, Turn};
 
-pub(super) const UNDECODED: Both<&str> = Both::new(
-    "this app can't decode the format its pictures are in",
-    "이 앱은 이 동영상의 화면 형식을 풀지 못합니다",
-);
+pub(super) const UNDECODED: Phrase = crate::sentences::this_app_cant_decode_format;
 
 fn unlisted(why: &str) -> Phrase {
-    phrase(
-        format!("this app can't read its file as an mp4: {why}"),
-        format!("파일을 mp4로 읽을 수 없습니다: {why}"),
-    )
+    phrase!(this_app_cant_read_its, why)
 }
 
 pub(super) struct Film {

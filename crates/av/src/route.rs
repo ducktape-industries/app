@@ -4,15 +4,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ducktape_locale::{Both, Phrase};
+use ducktape_locale::Phrase;
 
 use crate::choice::Pick;
 use crate::feed::{Status, speaker_problem};
 
-const INSTEAD: Both<&str> = Both::new(
-    "On the system's speaker: the one you picked isn't there.",
-    "고르신 스피커가 없어 시스템 스피커로 듣고 있습니다.",
-);
+const INSTEAD: Phrase = crate::sentences::on_systems_speaker_one_you;
 
 /// What a capture hears of the microphone.
 pub enum Captured<'a> {
@@ -34,7 +31,7 @@ impl Speaker {
     /// What is wrong with it, in a line, for as long as it holds; empty while nothing is.
     pub fn problem(&self) -> Phrase {
         match &self.status {
-            Status::Starting | Status::Live if self.instead => INSTEAD.into(),
+            Status::Starting | Status::Live if self.instead => INSTEAD,
             status => speaker_problem(status),
         }
     }
@@ -309,7 +306,6 @@ fn ended(status: &Status) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_locale::Tongue;
     use std::cell::RefCell;
 
     #[derive(Default)]
@@ -375,7 +371,7 @@ mod tests {
             self.say(format!(
                 "speaker {:?}: {}",
                 speaker.status,
-                speaker.problem().of(Tongue::English)
+                speaker.problem().english()
             ));
         }
     }
@@ -436,14 +432,14 @@ mod tests {
         assert_eq!(
             told(&mut route, &on, news),
             [
-                format!("speaker Starting: {}", INSTEAD.of(Tongue::English)),
+                format!("speaker Starting: {}", INSTEAD.english()),
                 "opens speaker None".into()
             ]
         );
         let news = live(&on);
         assert_eq!(
             told(&mut route, &on, news),
-            [format!("speaker Live: {}", INSTEAD.of(Tongue::English))]
+            [format!("speaker Live: {}", INSTEAD.english())]
         );
         on.listed = vec!["headset"];
         assert_eq!(
@@ -467,7 +463,7 @@ mod tests {
         assert_eq!(
             told(&mut route, &on, news),
             [
-                format!("speaker Starting: {}", INSTEAD.of(Tongue::English)),
+                format!("speaker Starting: {}", INSTEAD.english()),
                 "opens speaker None".into()
             ],
             "nothing came since"
@@ -517,7 +513,7 @@ mod tests {
         assert_eq!(
             told(&mut route, &on, news),
             [
-                format!("speaker Starting: {}", INSTEAD.of(Tongue::English)),
+                format!("speaker Starting: {}", INSTEAD.english()),
                 "opens speaker None".into()
             ],
             "with no change since, the system's own is taken"

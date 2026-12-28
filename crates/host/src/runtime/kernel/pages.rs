@@ -1,24 +1,21 @@
 //! `host.pages`: the app's own pages, named in the person's language by the shell that has them, for a
 //! view to list and have shown (`host.show`).
 use super::*;
-use crate::locale::{Both, Tongue};
+use crate::locale::{Phrase, Tongue};
 use methods::{HostPage, HostPages};
 
 /// A page of the app's own: the key a view shows it by, its name, and the words that find it beside that.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Named {
     pub key: &'static str,
-    pub name: Both<&'static str>,
-    pub beside: Both<&'static str>,
+    pub name: Phrase,
+    pub beside: Phrase,
 }
 
 pub const RECOVERY_WORDS: Named = Named {
     key: "recovery-words",
-    name: Both::new("Make recovery words", "복구 단어 만들기"),
-    beside: Both::new(
-        "a recovery key, for when no other device is at hand",
-        "다른 기기가 없을 때 쓰는 복구 키",
-    ),
+    name: crate::sentences::make_recovery_words,
+    beside: crate::sentences::recovery_key_for_when_no,
 };
 
 type Watch = tokio::sync::watch::Sender<HostPages>;

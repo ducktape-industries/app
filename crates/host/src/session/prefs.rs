@@ -10,7 +10,7 @@ use crate::backend::{self, Appearance, Chosen, Layout};
 use crate::haptics::Haptics;
 use crate::runtime::notify;
 use design::look::Contrast;
-use ducktape_locale::Both;
+use ducktape_locale::Phrase;
 use gpui_kit::{App, Context, Entity};
 use view_wire::methods::{Choice, Choices};
 
@@ -58,12 +58,9 @@ pub struct Prefs {
 
 const MIB: u64 = 1 << 20;
 
-pub const VIEW_MEMORY_REFUSED: Both<&str> = Both::new(
-    "A whole number of MiB, more than 0.",
-    "0보다 큰 MiB 단위의 정수를 입력하세요.",
-);
+pub const VIEW_MEMORY_REFUSED: Phrase = crate::sentences::whole_number_of_mib_more;
 
-pub fn view_bytes_typed(typed: &str) -> Result<Option<u64>, Both<&'static str>> {
+pub fn view_bytes_typed(typed: &str) -> Result<Option<u64>, Phrase> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Ok(None);
@@ -87,12 +84,9 @@ const DYNAMIC_TYPE_DEFAULT: u64 = 17;
 /// 28: iOS's first accessibility size.
 const DYNAMIC_TYPE_STACKED: u64 = 28;
 
-pub const TEXT_SIZE_REFUSED: Both<&str> = Both::new(
-    "A whole number from 14 to 53.",
-    "14부터 53까지의 정수를 입력하세요.",
-);
+pub const TEXT_SIZE_REFUSED: Phrase = crate::sentences::whole_number_from_14_to;
 
-pub fn text_size_typed(typed: &str) -> Result<TextSize, Both<&'static str>> {
+pub fn text_size_typed(typed: &str) -> Result<TextSize, Phrase> {
     let points = typed.trim().parse::<u64>().ok();
     points.and_then(TextSize::at).ok_or(TEXT_SIZE_REFUSED)
 }
@@ -574,7 +568,7 @@ mod tests {
             let typed = text_size_typed(refused);
             assert_eq!(typed, Err(TEXT_SIZE_REFUSED), "{refused}");
         }
-        for tongue in [Tongue::English, Tongue::Korean] {
+        for tongue in [Tongue::ENGLISH, Tongue::brought("ko")] {
             let said = TEXT_SIZE_REFUSED.said(tongue).to_string();
             let says_both =
                 said.contains(&smallest.to_string()) && said.contains(&largest.to_string());
@@ -651,7 +645,7 @@ mod tests {
         assert_eq!(language(cx).as_deref(), Some("en"));
         assert_eq!(Prefs::load().language.as_deref(), Some("en"), "and kept");
         let tongue = cx.update(|cx| ducktape_locale::Tongue::of(cx));
-        assert_eq!(tongue, ducktape_locale::Tongue::English);
+        assert_eq!(tongue, ducktape_locale::Tongue::ENGLISH);
 
         prefs.update(cx, |prefs, cx| prefs.set_language(None, cx));
         assert_eq!(

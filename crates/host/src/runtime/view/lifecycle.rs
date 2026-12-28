@@ -1,6 +1,6 @@
 use super::*;
 use crate::contract::Entries;
-use ducktape_locale::{Phrase, Tongue, Words, phrase};
+use ducktape_locale::Phrase;
 use noded_client::words;
 use std::sync::atomic::{AtomicBool, Ordering};
 use view_wire::methods::Method as _;
@@ -98,19 +98,13 @@ impl View {
             Some(_) => None,
             None => {
                 let Some(client) = asked_of.client.as_ref() else {
-                    let why = phrase(
-                        "not connected to a node yet",
-                        "아직 노드에 연결되지 않았습니다",
-                    );
-                    logged(None, "Failed", why.of(Tongue::English));
+                    let why = phrase!(not_connected_to_node_yet);
+                    logged(None, "Failed", &why.english());
                     return Err(before_any_candidate(Failure::Unreachable(why)));
                 };
                 let Some((blob, bare)) = code else {
-                    let why = phrase(
-                        format!("this network's roster does not list {program}"),
-                        format!("이 네트워크의 목록에 {program}이(가) 없습니다"),
-                    );
-                    logged(None, "Failed", why.of(Tongue::English));
+                    let why = phrase!(this_networks_roster_does_not, program);
+                    logged(None, "Failed", &why.english());
                     return Err(before_any_candidate(Failure::NotListed(why)));
                 };
                 Some((client, blob, bare))
@@ -285,10 +279,7 @@ impl View {
                 _ => {
                     return Err(Unloaded {
                         hash: None,
-                        failure: Failure::Refused(phrase(
-                            "the seat moved on before its view started",
-                            "화면이 시작되기 전에 자리가 다른 화면으로 넘어갔습니다",
-                        )),
+                        failure: Failure::Refused(phrase!(seat_moved_on_before_its)),
                     });
                 }
             }
@@ -388,12 +379,7 @@ impl View {
         };
         crate::runtime::seat::unless(mounted, moved_on, fresh)
             .await
-            .unwrap_or_else(|| {
-                Err(Failure::Refused(phrase(
-                    "the seat moved on",
-                    "자리가 다른 화면으로 넘어갔습니다",
-                )))
-            })
+            .unwrap_or(Err(Failure::Refused(phrase!(seat_moved_on))))
     }
 
     pub async fn revived(mounted: &Arc<Mutex<Mounted>>, alive: &Arc<()>) -> Result<Self, Failure> {
@@ -627,13 +613,10 @@ impl View {
                         false
                     }
                     Ok(Restored::Died(death)) => {
-                        return Err(Failure::Refused(phrase(
-                            format!(
-                                "{shown}: the replacement's instance died before it took the state up ({death}); its replacement waits"
-                            ),
-                            format!(
-                                "{shown}: 새 버전이 이전 상태를 이어받기 전에 멈췄습니다({death}). 다음에 다시 바꿉니다"
-                            ),
+                        return Err(Failure::Refused(phrase!(
+                            shown_replacements_instance_died_before,
+                            shown,
+                            death
                         )));
                     }
                     Err(trap) => {
@@ -791,22 +774,23 @@ impl View {
         ran.map_err(|reason| self.failure(reason))
     }
 
-    /// Why the view stopped, as its seat shows it: one built against
-    /// another wire than this app's says so beside the reason.
+    /// Why the view stopped, as its seat shows it. A view of another wire level than this app's has
+    /// both levels beside the reason, and only one of a later level stopped for its version: the wire
+    /// only grows, so this app reads every earlier view.
     pub fn failure(&self, reason: Phrase) -> Failure {
         let vm_dump = self.debug_dump();
-        let stopped = |reason| super::super::seat::Stopped { reason, vm_dump };
+        let stopped = |reason| Box::new(super::super::seat::Stopped { reason, vm_dump });
         if self.past_memory {
-            return Failure::Trapped(stopped(phrase(
-                reason.of(Tongue::English).clone(),
-                "이 화면이 이 기기의 프로그램 메모리 설정을 넘었습니다",
-            )));
+            tracing::error!(target: "ducktape::host", program = self.program, reason = %reason.english(), "a view passed its memory");
+            return Failure::Trapped(stopped(phrase!(view_passed_its_memory)));
         }
-        match foreign_wire(&self.listing.wire) {
-            Some(wire) => Failure::Wire(stopped(Phrase::each(|t| {
-                Words::as_is(format!("{} ({})", reason.of(t), wire.of(t)))
-            }))),
-            None => Failure::Trapped(stopped(reason)),
+        let reason = match foreign_wire(&self.listing.wire) {
+            Some(wire) => phrase!(reason_and_its_wire, reason, wire),
+            None => reason,
+        };
+        match level(&self.listing.wire) > wire::WIRE_LEVEL {
+            true => Failure::Wire(stopped(reason)),
+            false => Failure::Trapped(stopped(reason)),
         }
     }
 
@@ -1018,10 +1002,7 @@ impl View {
                 return Err(words::own(format!("{shown}: {fault}")));
             }
             if self.tree.now().is_none() {
-                return Err(phrase(
-                    format!("{shown}: the replacement did not publish a complete tree"),
-                    format!("{shown}: 새 버전이 화면 전체를 그리지 않았습니다"),
-                ));
+                return Err(phrase!(shown_replacement_did_not_publish, shown));
             }
             requests.append(&mut self.frame.requests);
             cancels.append(&mut self.frame.cancels);
@@ -1098,13 +1079,8 @@ impl View {
         let bytes = code.bytes;
         // refused here, a manifest `manifest_of` would read as empty never
         // reaches a seat
-        let (manifest, unknown) =
-            view_wire::manifest::read_manifest_noting(bytes).ok_or_else(|| {
-                Failure::Refused(phrase(
-                    format!("{shown}: the view's manifest cannot be read"),
-                    format!("{shown}: 화면의 매니페스트를 읽지 못했습니다"),
-                ))
-            })?;
+        let (manifest, unknown) = view_wire::manifest::read_manifest_noting(bytes)
+            .ok_or_else(|| Failure::Refused(phrase!(shown_views_manifest_cannot_be, shown)))?;
         if !unknown.is_empty() {
             // a later build's capability grants nothing here: the view runs
             // without it, and its methods answer `unknown_request`
@@ -1113,7 +1089,7 @@ impl View {
         }
         if let Some(wire) = foreign_wire(&manifest.wire_id) {
             // run all the same: what fails names the wire and the node
-            let wire = wire.of(Tongue::English);
+            let wire = wire.english();
             tracing::warn!(target: "ducktape::app", reason = "view_wire_differs", "{shown}: {wire}");
         }
         let prepared = runner
@@ -1179,10 +1155,7 @@ impl View {
             Ok(Landed::Seated(running)) => running,
             Ok(other) => return Err(words::own(format!("{shown}: {}", unexpected(other)))),
             Err(_) => {
-                return Err(phrase(
-                    format!("{shown}: the runner stopped before it seated the view"),
-                    format!("{shown}: 화면을 띄우기 전에 실행기가 멈췄습니다"),
-                ));
+                return Err(phrase!(shown_runner_stopped_before_it, shown));
             }
         };
         Ok(Self {
@@ -1502,7 +1475,7 @@ fn now<T>(call: impl std::future::Future<Output = Result<T, Phrase>>) -> Result<
     use futures::FutureExt as _;
     call.now_or_never()
         .ok_or("the runner did not answer at once")?
-        .map_err(|why| why.of(Tongue::English).to_string())
+        .map_err(|why| why.english().to_string())
 }
 
 /// What a call answered that is not its answer, as the sentence it fails

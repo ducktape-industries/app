@@ -118,7 +118,7 @@ pub async fn glance(
     let networks = match enrolled(items).await {
         Ok(networks) => networks,
         Err(error) => {
-            let error = error.of(Tongue::English);
+            let error = error.english();
             tracing::warn!(target: "ducktape::wake", %error, "the networks to read panels of are not read");
             return Glance {
                 joined: Joined::Unread,
@@ -155,9 +155,9 @@ pub async fn glance(
     let panels: Vec<Shown> = panels.concat();
     let rows = usize::from(rows);
     let uses = [
-        (ASKS, tongue.says("Waiting for you", "답할 일"), &panels),
-        (UNREAD, tongue.says("Unread", "안 읽은 대화"), &unread),
-        (WORK, tongue.says("Agents", "에이전트"), &panels),
+        (ASKS, say!(tongue, waiting_for_you), &panels),
+        (UNREAD, say!(tongue, unread), &unread),
+        (WORK, say!(tongue, agents), &panels),
     ];
     let uses = uses.into_iter();
     let uses = uses.filter_map(|(about, title, panels)| as_one(about, title, panels, rows));
@@ -256,7 +256,7 @@ async fn panels(
             panels
         }
         Err(error) => {
-            let error = error.of(Tongue::English);
+            let error = error.english();
             tracing::info!(target: "ducktape::wake", %error, "a network's panels were not read");
             let mut panels = kept(folder, network);
             panels.iter_mut().for_each(|panel| panel.earlier = true);

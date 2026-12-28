@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::fs::{Answer, Disk};
 use crate::words;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 
 const FOUNDED: &str = "network-founded";
 const GENESIS: &str = "network-genesis";
@@ -37,10 +37,7 @@ pub async fn bind(
     }
     let dir = own_dir(network, genesis)?;
     if owner(disk, remotes, &dir)?.is_some() {
-        return Err(phrase(
-            format!("Another network's keys are in {dir} on this device."),
-            format!("이 기기의 {dir} 폴더에 다른 네트워크의 키가 있습니다."),
-        ));
+        return Err(phrase!(another_networks_keys_are_in, dir));
     }
     drop(claim(disk, &remotes.join(&dir).join(GENESIS), name));
     Ok(dir)
@@ -110,10 +107,7 @@ pub fn chain(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<String, Phras
     }
     let founded = founding_time(disk, remotes, dir)?.ok_or_else(|| {
         let mark = remotes.join(dir).join(FOUNDED);
-        phrase(
-            format!("{} is not there.", mark.display()),
-            format!("{} 파일이 없습니다.", mark.display()),
-        )
+        phrase!(mark_is_not_there, mark = mark.display())
     })?;
     Ok(format!("{dir}+{founded}"))
 }
@@ -158,18 +152,7 @@ fn marked<T>(
     mark: &Path,
     parse: impl FnOnce(&str) -> Result<T, String>,
 ) -> Result<Option<T>, Phrase> {
-    let damaged = |why: Phrase| {
-        let mark = mark.display();
-        let (english, korean) = (why.of(Tongue::English), why.of(Tongue::Korean));
-        phrase(
-            format!(
-                "This device can't tell which network the keys in this folder belong to: {mark} is damaged ({english})."
-            ),
-            format!(
-                "이 폴더의 키가 어느 네트워크의 것인지 알 수 없습니다. {mark} 파일이 손상됐습니다({korean})."
-            ),
-        )
-    };
+    let damaged = |why: Phrase| phrase!(keys_folder_is_damaged, mark = mark.display(), why);
     let Some(bytes) = disk
         .read(mark)
         .map_err(|error| damaged(words::why(&error)))?
@@ -200,10 +183,7 @@ fn dir_name(network: &str) -> Result<String, Phrase> {
         .collect();
     let unnamed = name.is_empty() || name.chars().all(|c| c == '.');
     if unnamed {
-        return Err(phrase(
-            "The node named no network.",
-            "노드가 네트워크 이름을 알려 주지 않았습니다.",
-        ));
+        return Err(phrase!(node_named_no_network));
     }
     Ok(name)
 }
@@ -347,7 +327,7 @@ mod tests {
             let mark = remotes.path().join("home").join(file);
             std::fs::write(&mark, damaged).unwrap();
             let refused = block_on(bind(&Native, remotes.path(), "home", 100, &A)).unwrap_err();
-            let refused = refused.of(ducktape_locale::Tongue::English);
+            let refused = refused.english();
             assert!(refused.contains(file), "{refused}");
             assert_eq!(std::fs::read_to_string(&mark).unwrap(), damaged);
         }

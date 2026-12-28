@@ -5,21 +5,18 @@ use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::contract::Door;
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{Down, LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
 use noded_client::endpoint::host_of;
 use noded_client::wire::OnRouter;
 use std::path::{Path, PathBuf};
 
-const LOGIN: Both<&str> = Both::new("Open Ducktape at login", "로그인할 때 Ducktape 열기");
-const LOGIN_HINT: Both<&str> = Both::new(
-    "Opens Ducktape without a window when you log in, so a node that stopped while it was closed runs again.",
-    "로그인하면 창 없이 Ducktape를 열어, 앱이 닫혀 있는 동안 멈춘 노드가 다시 돌아가게 합니다.",
-);
+const LOGIN: Phrase = crate::sentences::open_ducktape_at_login;
+const LOGIN_HINT: Phrase = crate::sentences::opens_ducktape_without_window_when;
 
 type Act = fn(&mut LocalNodes, PathBuf, &mut Context<LocalNodes>);
-type Offered = (Both<&'static str>, Act);
+type Offered = (Phrase, Act);
 
 pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div> {
     ducktape_host::contract::os().login_item()?;
@@ -34,10 +31,7 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
     let unread = match &shown.login {
         Some(Err(why)) => Some(ink::undone(
             "settings/login/refused",
-            t.says(
-                format!("Not done: {}", why.of(t)),
-                format!("하지 못했습니다: {}", why.of(t)),
-            ),
+            say!(t, not_done_because, why = why.said(t)),
             ink.danger,
         )),
         _ => None,
@@ -47,28 +41,19 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
 }
 
 pub(super) fn unlisted(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div> {
-    let why = shown.unlisted.as_ref()?.of(t);
-    let said = t.says(
-        format!("This computer's nodes can't be read: {why}"),
-        format!("이 컴퓨터의 노드를 읽지 못했습니다: {why}"),
-    );
+    let why = shown.unlisted.as_ref()?.said(t);
+    let said = say!(t, this_computers_nodes_cant_be, why);
     Some(ink::note("settings/node/unlisted", said, ink.danger).py(px(8.)))
 }
 
 pub(super) fn unnamed(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Vec<Div> {
     let ungiven = shown.ungiven.as_ref().map(|why| {
-        let why = why.of(t);
-        t.says(
-            format!("A ducktape of its own could not be fetched: {why}. Opening Networks again tries once more."),
-            format!("전용 ducktape를 받지 못했습니다: {why}. 네트워크 설정을 다시 열면 한 번 더 받습니다."),
-        )
+        let why = why.said(t);
+        say!(t, ducktape_of_its_own_could, why)
     });
     let unnamed = shown.unnamed.iter().map(|(workspace, why)| {
-        let (at, why) = (workspace.display(), why.of(t));
-        let said = t.says(
-            format!("The network of the node in {at} isn't known: {why}"),
-            format!("{at}의 노드가 어느 네트워크의 것인지 알 수 없습니다: {why}"),
-        );
+        let (at, why) = (workspace.display(), why.said(t));
+        let said = say!(t, network_of_node_in_at, at, why);
         let bring_back = shown.down.get(workspace).and_then(bring_back);
         let press = bring_back.map(|offered| button(workspace, offered, ink, t));
         (said, press)
@@ -141,20 +126,14 @@ pub(super) fn section(
         .border_color(ink.line)
         .child(said)
         .children(actions(workspace, run, down, ink, t));
-    let mut rows = vec![
-        eyebrow(t.says("This computer's node", "이 컴퓨터의 노드"), ink),
-        line,
-    ];
+    let mut rows = vec![eyebrow(say!(t, this_computers_node), ink), line];
     if let NodeRun::Running {
         refused: Some(why), ..
     } = run
     {
         rows.push(ink::undone(
             "settings/node/refused",
-            t.says(
-                format!("Not stopped: {}", why.of(t)),
-                format!("멈추지 못했습니다: {}", why.of(t)),
-            ),
+            say!(t, not_stopped_because, why = why.said(t)),
             ink.danger,
         ));
     }
@@ -174,10 +153,7 @@ pub(super) fn section(
 
 fn answers_at(address: &str, ink: &Ink, t: Tongue) -> Div {
     let host = host_of(address);
-    let name = t.says(
-        format!("Copy the address of this computer's node, {host}"),
-        format!("이 컴퓨터의 노드 주소 {host} 복사"),
-    );
+    let name = say!(t, copy_address_of_this_computers, host);
     let host = Words::as_is(host.to_owned());
     sans(400, 13.)
         .text_color(ink.muted)
@@ -185,10 +161,11 @@ fn answers_at(address: &str, ink: &Ink, t: Tongue) -> Div {
         .flex()
         .items_baseline()
         .gap(px(6.))
-        .child(div().flex_none().child(ink::words(
-            "settings/node/detail",
-            t.says("Answers at", "주소"),
-        )))
+        .child(
+            div()
+                .flex_none()
+                .child(ink::words("settings/node/detail", say!(t, answers_at))),
+        )
         .child(ink::copyable("settings/node/address", host, address.to_owned(), ink).named(name))
 }
 
@@ -216,74 +193,36 @@ fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
         .children(details.into_iter().enumerate().map(line))
 }
 
-const STILL_REACHED: Both<&str> =
-    Both::new("Most places still connect.", "대개는 그래도 이어집니다.");
+const STILL_REACHED: Phrase = crate::sentences::most_places_still_connect;
 
 fn said_of(door: &Door, t: Tongue) -> (Words, Vec<Words>) {
     let port = door.port;
     let still = STILL_REACHED.said(t);
-    let by_hand = t.says(
-        format!(
-            "Where one doesn't, forward UDP {port} to this computer in your router's settings."
-        ),
-        format!(
-            "이어지지 않는 곳이 있으면 공유기 설정에서 UDP {port}번을 이 컴퓨터로 보내 주세요."
-        ),
-    );
+    let by_hand = say!(t, where_one_doesnt_forward_udp, port);
     match &door.router {
         OnRouter::Open { port } => (
-            t.says(
-                "Your router opened a way in from outside",
-                "공유기가 밖에서 들어오는 문을 열었습니다",
-            ),
-            vec![t.says(
-                format!("Your devices outside come straight in at UDP {port}. A device this node doesn't know gets nothing."),
-                format!("밖에 있는 내 기기가 UDP {port}번으로 바로 들어옵니다. 모르는 기기는 아무것도 받지 못합니다."),
-            )],
+            say!(t, your_router_opened_way_in),
+            vec![say!(t, your_devices_outside_come_straight, port)],
         ),
-        OnRouter::Asking => (
-            t.says(
-                "Asking your router for a way in",
-                "공유기에 문을 열어 달라고 묻는 중",
-            ),
-            Vec::new(),
-        ),
+        OnRouter::Asking => (say!(t, asking_your_router_for_way), Vec::new()),
         OnRouter::Unneeded => (
-            t.says(
-                "Open to the outside by itself",
-                "밖에서 바로 들어올 수 있습니다",
-            ),
-            vec![t.says(
-                format!("This computer has an internet address of its own, so no router is asked. A firewall has to let UDP {port} in."),
-                format!("이 컴퓨터는 자기 인터넷 주소가 있어 공유기에 묻지 않습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."),
-            )],
+            say!(t, open_to_outside_by_itself),
+            vec![say!(t, this_computer_has_internet_address, port)],
         ),
         OnRouter::Refused { why } => (
-            t.says(
-                "Your router opened no way in",
-                "공유기가 문을 열어 주지 않았습니다",
-            ),
+            say!(t, your_router_opened_no_way),
             vec![
                 Words::joined([still, by_hand], " "),
-                t.says(format!("Reason: {why}"), format!("이유: {why}")),
+                say!(t, reason_why, why),
             ],
         ),
         OnRouter::Behind => (
-            t.says(
-                "Another router stands before yours",
-                "공유기 앞에 공유기가 하나 더 있습니다",
-            ),
-            vec![t.says(
-                format!("It belongs to your building or carrier, so yours can open no way in. {still}"),
-                format!("건물이나 통신사의 것이라, 내 공유기로는 밖에서 들어오는 문을 열 수 없습니다. {still}"),
-            )],
+            say!(t, another_router_stands_before_yours),
+            vec![say!(t, it_belongs_to_your_building, still)],
         ),
         OnRouter::Unasked => (
-            t.says("Your router isn't asked", "공유기에 묻지 않습니다"),
-            vec![t.says(
-                format!("node.toml says router_port = false. {still} {by_hand}"),
-                format!("node.toml에 router_port = false로 적혀 있습니다. {still} {by_hand}"),
-            )],
+            say!(t, your_router_isnt_asked),
+            vec![say!(t, node_toml_says_router_port_false, still, by_hand)],
         ),
     }
 }
@@ -291,42 +230,32 @@ fn said_of(door: &Door, t: Tongue) -> (Words, Vec<Words>) {
 fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
     let plain = |said: Words, color: Hsla| (said, None, color);
     match run {
-        NodeRun::Starting => plain(t.says("Starting", "시작하는 중"), ink.muted),
+        NodeRun::Starting => plain(say!(t, starting), ink.muted),
         NodeRun::Renewing(percent) | NodeRun::TakingOver { percent, .. } => (
-            t.says("Updating", "새 버전으로 바꾸는 중"),
-            Some(t.says(
-                format!("Getting the newest node: {percent}%."),
-                format!("최신 노드를 받는 중: {percent}%."),
-            )),
+            say!(t, updating),
+            Some(say!(t, getting_newest_node_percent, percent)),
             ink.muted,
         ),
-        NodeRun::Running { .. } => plain(t.says("Running", "실행 중"), ink.ink),
+        NodeRun::Running { .. } => plain(say!(t, running), ink.ink),
         NodeRun::Stopping {
             why: StopWhy::Restart,
             ..
-        } => plain(t.says("Restarting", "다시 시작하는 중"), ink.muted),
-        NodeRun::Stopping { .. } => plain(t.says("Stopping", "멈추는 중"), ink.muted),
+        } => plain(say!(t, restarting), ink.muted),
+        NodeRun::Stopping { .. } => plain(say!(t, stopping), ink.muted),
         NodeRun::Stopped => (
-            t.says("Stopped by you", "내가 멈춤"),
-            Some(t.says(
-                "It stays stopped until you start it.",
-                "다시 시작할 때까지 멈춰 있습니다.",
-            )),
+            say!(t, stopped_by_you),
+            Some(say!(t, it_stays_stopped_until_you)),
             ink.ink,
         ),
         NodeRun::Apart(outside) => {
-            let said = outside.said.as_ref().map(|said| said.of(t).clone());
+            let said = outside.said.as_ref().map(|said| said.said(t));
             let color = match said {
                 Some(_) => ink.danger,
                 None => ink.ink,
             };
-            (t.says("Not running", "꺼짐"), said, color)
+            (say!(t, not_running), said, color)
         }
-        NodeRun::Failed { said, .. } => (
-            t.says("Failed", "실패"),
-            Some(said.of(t).clone()),
-            ink.danger,
-        ),
+        NodeRun::Failed { said, .. } => (say!(t, failed), Some(said.said(t)), ink.danger),
     }
 }
 
@@ -344,11 +273,8 @@ fn actions(
 ) -> Vec<AnyElement> {
     let offered: Vec<Offered> = match run {
         NodeRun::Running { .. } => vec![
-            (Both::new("Stop", "멈춤"), LocalNodes::stop as Act),
-            (
-                Both::new("Restart", "다시 시작"),
-                LocalNodes::restart as Act,
-            ),
+            (crate::sentences::stop, LocalNodes::stop as Act),
+            (crate::sentences::restart, LocalNodes::restart as Act),
         ],
         NodeRun::Starting
         | NodeRun::Stopping { .. }
@@ -367,7 +293,7 @@ fn button(workspace: &Path, (label, act): Offered, ink: &Ink, t: Tongue) -> AnyE
     let workspace = workspace.to_path_buf();
     let id = SharedString::from(format!(
         "settings/node/{}/{}",
-        label.of(Tongue::English),
+        label.english(),
         workspace.display()
     ));
     let press = sent(move |nodes, cx| act(nodes, workspace.clone(), cx));

@@ -155,7 +155,7 @@ struct Chunks {
 impl ducktape_av::MovieBytes for Chunks {
     fn length(&self, answer: Box<dyn FnOnce(Result<u64, ducktape_locale::Phrase>) + Send>) {
         let Some(reader) = &self.reader else {
-            return answer(Err(super::av::READS_NO_FILES.into()));
+            return answer(Err(super::av::READS_NO_FILES));
         };
         if let Some(length) = self.length {
             return answer(Ok(length));
@@ -175,7 +175,7 @@ impl ducktape_av::MovieBytes for Chunks {
         end: ducktape_av::MovieEnd,
     ) -> Box<dyn Send> {
         let Some(reader) = &self.reader else {
-            end(Err(super::av::READS_NO_FILES.into()));
+            end(Err(super::av::READS_NO_FILES));
             return Box::new(());
         };
         let stop = offset.saturating_add(len);

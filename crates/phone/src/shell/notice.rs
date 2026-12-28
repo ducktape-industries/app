@@ -7,7 +7,7 @@ use super::look::{self, Palette};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::copies;
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Tongue, Words, phrase};
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::session::Toast;
 use gpui_kit::{
@@ -34,7 +34,7 @@ pub(super) fn copy(text: String, toast: &Entity<Toast>, cx: &mut App) {
         toast.update(cx, |toast, cx| match written {
             Ok(()) => {
                 toast.mended(COPY, cx);
-                toast.done(phrase("Copied", "복사됨"), cx);
+                toast.done(phrase!(copied), cx);
             }
             Err(why) => toast.failing(COPY, why, cx),
         })
@@ -65,7 +65,7 @@ fn words(said: &Words, safe: &Edges<Pixels>, width: Pixels, palette: Palette) ->
 fn cross(palette: Palette, t: Tongue, cx: &mut Context<Root>) -> Stateful<Div> {
     let cross = div()
         .id("notice/dismiss")
-        .control(Role::Button, t.says("Dismiss", "닫기"))
+        .control(Role::Button, say!(t, dismiss))
         .debug_selector(|| "notice/dismiss".to_owned())
         .size(px(look::HIT))
         .flex()
@@ -98,10 +98,10 @@ impl Root {
         let slide = motion::idiom().sheet;
         let shown = motion::follow(&mut self.drawn_notice, said, (slide, slide), window, cx)?;
         let t = Tongue::of(cx);
-        let said = shown.what.of(t);
+        let said = shown.what.said(t);
         let width = window.viewport_size().width;
         let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-        let tall = words(said, safe, width, palette)
+        let tall = words(&said, safe, width, palette)
             .into_any_element()
             .layout_as_root(room, window, cx)
             .height;
@@ -115,7 +115,7 @@ impl Root {
             .left_0()
             .w(width)
             .h(tall)
-            .child(words(said, safe, width, palette))
+            .child(words(&said, safe, width, palette))
             .child(
                 div()
                     .absolute()
@@ -157,7 +157,7 @@ impl Root {
         let said = (!said.is_empty()).then_some(said);
         let fades = (motion::TOAST_IN, motion::TOAST_OUT);
         let shown = motion::follow(&mut self.drawn_passing, said, fades, window, cx)?;
-        let said = shown.what.of(Tongue::of(cx)).clone();
+        let said = shown.what.said(Tongue::of(cx));
         let words = a11y::live(
             div().id("notice/passing"),
             Role::Status,

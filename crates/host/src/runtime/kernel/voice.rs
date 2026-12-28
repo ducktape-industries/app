@@ -350,7 +350,7 @@ async fn microphone_allowed(
         true => taken_back(Device::Microphone),
         false => not_allowed(Device::Microphone),
     };
-    let problem = why.of(t).to_string();
+    let problem = why.said(t).to_string();
     let _ = trouble.send(methods::VoiceItem::Microphone { problem });
 }
 
@@ -522,7 +522,7 @@ mod tests {
             asker.clone(),
             mic,
             trouble,
-            Tongue::English,
+            Tongue::ENGLISH,
         ));
         assert_eq!(permitting.as_mut().now_or_never(), None);
         assert!(changes.try_recv().is_err(), "no word before the person's");
@@ -533,9 +533,7 @@ mod tests {
         crate::runtime::devices::grants().remove(asker.view());
         assert_eq!(permitting.now_or_never(), Some(()));
         assert!(matches!(changes.try_recv(), Ok(Mic::Allowed(false))));
-        let problem = taken_back(Device::Microphone)
-            .of(Tongue::English)
-            .to_string();
+        let problem = taken_back(Device::Microphone).english().to_string();
         assert_eq!(
             troubles.try_recv(),
             Ok(methods::VoiceItem::Microphone { problem })

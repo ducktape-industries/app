@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cef::{ImplBrowser as _, ImplBrowserHost as _, ImplFrame as _};
-use ducktape_locale::{Phrase, Tongue, Words, phrase};
+use ducktape_locale::{Phrase, Tongue, Words};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -409,10 +409,10 @@ impl Shared {
 fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) -> AnyElement {
     let t = Tongue::of(cx);
     let shows_in = match cfg!(target_os = "macos") {
-        true => t.says("Show in Finder", "Finder에서 보기"),
-        false => t.says("Show in folder", "폴더에서 보기"),
+        true => say!(t, show_in_finder),
+        false => say!(t, show_in_folder),
     };
-    let dismisses = t.says("Dismiss", "닫기");
+    let dismisses = say!(t, dismiss);
     let colors = cx.theme().colors;
     let rows = rows.iter().map(|row| {
         let id = u64::from(row.id);
@@ -858,22 +858,9 @@ impl Page {
     pub fn notice(&self) -> Option<Phrase> {
         let (url, refusal) = self.shared.refused.borrow().clone()?;
         Some(match refusal {
-            Refusal::Private => phrase(
-                format!(
-                    "An artifact reaches no address of this machine or a private network; not {url}"
-                ),
-                format!("아티팩트는 이 컴퓨터나 사설 네트워크의 주소에 접속할 수 없습니다: {url}"),
-            ),
-            Refusal::Unclicked => phrase(
-                format!(
-                    "An artifact opens another address only when you click a link to it; not {url}"
-                ),
-                format!("아티팩트는 링크를 눌렀을 때만 다른 주소를 엽니다: {url}"),
-            ),
-            Refusal::Unloadable => phrase(
-                format!("Only http, https and duck pages open here; not {url}"),
-                format!("여기서는 http, https, duck 페이지만 열립니다: {url}"),
-            ),
+            Refusal::Private => phrase!(artifact_reaches_no_address_of, url),
+            Refusal::Unclicked => phrase!(artifact_opens_another_address_only, url),
+            Refusal::Unloadable => phrase!(only_http_https_and_duck, url),
         })
     }
 
@@ -1150,7 +1137,7 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         false => state.title,
     };
     let colors = cx.theme().colors;
-    let closes = Tongue::of(cx).says("Close", "닫기");
+    let closes = say!(Tongue::of(cx), close);
     let close = div()
         .id("web-opened-close")
         .role(Role::Button)
@@ -1210,7 +1197,7 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
 }
 
 fn ask_bar(asked: Words, cx: &mut Context<Page>) -> AnyElement {
-    let t = Tongue::of(cx);
+    let t = Tongue::of(cx).asking();
     let colors = cx.theme().colors;
     let answer = |id: &'static str, label: Words, allowed: bool| {
         div()
@@ -1231,8 +1218,8 @@ fn ask_bar(asked: Words, cx: &mut Context<Page>) -> AnyElement {
             }))
             .child(label)
     };
-    let block = answer("web-ask-block", t.says("Block", "차단"), false);
-    let allow = answer("web-ask-allow", t.says("Allow", "허용"), true);
+    let block = answer("web-ask-block", say!(t, block), false);
+    let allow = answer("web-ask-allow", say!(t, allow), true);
     div()
         .id("web-ask")
         .role(Role::Status)
@@ -1368,7 +1355,7 @@ impl Render for Page {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(reason.of(Tongue::of(cx)).clone())
+                .child(reason.said(Tongue::of(cx)))
                 .into_any_element();
         }
         // the newest frames in; the ones they replace out of the atlas
@@ -1397,11 +1384,11 @@ impl Render for Page {
         let popup = self.popup_shown.clone().zip(self.shared.popup_rect.get());
         let t = Tongue::of(cx);
         let colors = cx.theme().colors;
-        let notice = self.notice().map(|notice| notice.of(t).clone());
+        let notice = self.notice().map(|notice| notice.said(t));
         let title = self.shared.state.borrow().title.clone();
         let downloads = self.shared.downloads.borrow().rows().to_vec();
         let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
-        let asked = self.shared.asks.borrow().shown(t);
+        let asked = self.shared.asks.borrow().shown(t.asking());
         let ask_bar = asked.map(|asked| ask_bar(asked, cx));
         // the context menu sits beside the page, not in it: the page's node
         // lists only the page's own tree to assistive technology, and keys

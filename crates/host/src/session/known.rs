@@ -1,17 +1,19 @@
 //! The networks this device knows, one owner for the app: a record per chain (`backend::networks`) in the order they
 //! stand on the rail, as prefs.json keeps them, and the pictures worn there as they are shown (`Wearer`). Every write of
-//! them reaches `Known`, whichever thread made it, and every list of networks reads it.
+//! them reaches `Known`, whichever thread made it, and every list of networks reads it. It keeps what each network says
+//! for the app's own sentences too, and the app speaks with the first on the rail that has the reader's language.
 
 use super::SessionState;
 use crate::backend;
-use crate::locale::{Both, Phrase, Tongue};
+use crate::locale::{self, Phrase, Tongue};
 use crate::render::{FACE_SIDES, KeptPicture, LOGO_SIDES, Worn};
 use crate::runtime::{Network, pictures};
 use gpui_kit::{App, Context, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use view_wire::methods::NetworkWords;
 
-const UNNAMED: Both<&str> = Both::new("the node", "이 노드");
+const UNNAMED: Phrase = crate::sentences::node;
 
 /// Whose picture this device keeps, by the genesis of a network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -129,7 +131,7 @@ impl KnownState {
         (self.node(url))
             .map(|node| node.network)
             .filter(|network| !network.is_empty())
-            .map_or_else(|| UNNAMED.into(), Phrase::as_is)
+            .map_or_else(|| UNNAMED, Phrase::as_is)
     }
 
     /// The account this device last held on the network of the node at `url`.
@@ -205,6 +207,8 @@ pub struct Known {
     moves: u64,
     recalled: BTreeMap<Wearer, Task<()>>,
     coming: BTreeMap<Wearer, Coming>,
+    words: backend::NetworksWords,
+    spoken: Option<Arc<NetworkWords>>,
 }
 
 fn drawn(
@@ -224,7 +228,7 @@ fn drawn(
                 target: "ducktape::app",
                 reason = "kept_picture_unread",
                 ?wearer,
-                error = %why.of(Tongue::English),
+                error = %why.english(),
                 "the picture of a network or an account did not read or decode"
             );
         };
@@ -243,6 +247,7 @@ impl Known {
             }
         })
         .detach();
+        cx.observe_global::<locale::Languages>(Self::speak).detach();
         let moves = backend::network_moves::count();
         let state = KnownState::load();
         tend_reach(&state);
@@ -252,7 +257,10 @@ impl Known {
             moves,
             recalled: BTreeMap::new(),
             coming: BTreeMap::new(),
+            words: backend::NetworksWords::load(),
+            spoken: None,
         };
+        known.speak(cx);
         for (wearer, kept) in unread {
             match kept {
                 Some(digest) => known.recall(wearer, digest, pictures::kept_picture(digest), cx),
@@ -469,6 +477,35 @@ impl Known {
         cx.notify();
     }
 
+    /// The network of `genesis` has `words` now for the app's own sentences.
+    pub fn says(&mut self, genesis: &[u8; 32], words: NetworkWords, cx: &mut Context<Self>) {
+        if self.state.of_genesis(genesis).is_some() {
+            self.words.note(genesis, words);
+            self.speak(cx);
+            cx.notify();
+        }
+    }
+
+    /// The languages a reader may choose beside those the app brings, each by its tag and its own name.
+    pub fn languages(&self) -> Vec<(String, String)> {
+        self.words.languages(&self.state.networks)
+    }
+
+    /// The app speaks with the words of the network that has them in the language its reader wants most.
+    fn speak(&mut self, cx: &mut Context<Self>) {
+        let first = {
+            let languages = locale::languages(cx);
+            let wanted = Tongue::wanted(&languages);
+            self.words.first_wanted(&self.state.networks, wanted)
+        };
+        let stands = first.as_ref().map(Arc::as_ptr) == self.spoken.as_ref().map(Arc::as_ptr);
+        if !stands {
+            let said = first.as_ref().and_then(|words| words.said.as_ref());
+            locale::network_says(said, cx);
+            self.spoken = first;
+        }
+    }
+
     /// The records as they stand, when they moved since they were read.
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         let moves = backend::network_moves::count();
@@ -495,6 +532,8 @@ impl Known {
         }
         if next != self.state {
             self.state = next;
+            self.words.keep(&self.state.networks);
+            self.speak(cx);
             cx.notify();
         }
     }
@@ -519,6 +558,7 @@ mod tests {
     use super::*;
     use futures::channel::oneshot;
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use view_wire::methods::{NetworkLine, NetworkSaid, NumbersWritten};
 
     const NETWORK: [u8; 32] = [1; 32];
     const LOGO: Wearer = Wearer::Network(NETWORK);
@@ -534,17 +574,22 @@ mod tests {
         }
     }
 
-    fn known(cx: &mut TestAppContext) -> Entity<Known> {
-        let state = KnownState::reached(vec![backend::RecentEndpoint {
+    fn state() -> KnownState {
+        KnownState::reached(vec![backend::RecentEndpoint {
             url: NODE.into(),
             genesis: Some(NETWORK),
             ..backend::RecentEndpoint::default()
-        }]);
+        }])
+    }
+
+    fn known(cx: &mut TestAppContext) -> Entity<Known> {
         cx.new(|_| Known {
-            state,
+            state: state(),
             moves: backend::network_moves::count(),
             recalled: BTreeMap::new(),
             coming: BTreeMap::new(),
+            words: backend::NetworksWords::default(),
+            spoken: None,
         })
     }
 
@@ -602,6 +647,44 @@ mod tests {
             kept.send(Ok(SQUARE.to_vec())).unwrap();
             assert_eq!(worn(&known, cx), said.map_or(Worn::Nothing, logo));
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_language_chosen_later_is_spoken_in_the_words_a_network_left_here(cx: &mut TestAppContext) {
+        let dutch = NetworkWords {
+            languages: Vec::new(),
+            said: Some(NetworkSaid {
+                language: "nl".into(),
+                numbers: NumbersWritten {
+                    plurals: String::new(),
+                    between: ".".into(),
+                    zero: "0".into(),
+                    last: 3,
+                    others: 3,
+                    least: 1,
+                },
+                lines: vec![NetworkLine {
+                    of: "ducktape-host".into(),
+                    name: "it_stopped_answering".into(),
+                    english: "it stopped answering".into(),
+                    line: "het antwoordt niet meer".into(),
+                }],
+            }),
+        };
+        let known = cx.new(Known::load);
+        let reached = state();
+        known.update(cx, |known, cx| {
+            known.seed(reached, cx);
+            known.says(&NETWORK, dutch, cx);
+        });
+        let spoken = |cx: &mut TestAppContext, language: &str| {
+            cx.update(|cx| locale::choose(Some(language), cx));
+            cx.run_until_parked();
+            cx.update(|cx| say!(Tongue::of(cx), it_stopped_answering))
+        };
+        assert_eq!(spoken(cx, "en"), "it stopped answering");
+        assert_eq!(spoken(cx, "nl-BE"), "het antwoordt niet meer");
+        assert_eq!(spoken(cx, "en"), "it stopped answering");
     }
 
     #[gpui_kit::test]

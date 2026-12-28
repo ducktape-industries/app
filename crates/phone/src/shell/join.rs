@@ -11,7 +11,7 @@ use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{READS_ACCESS, has_address};
 use ducktape_host::contract::Keyboard;
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
 use ducktape_host::session::{
@@ -67,19 +67,16 @@ pub fn step(screen: Screen) -> Option<Step> {
     }
 }
 
-const PASSKEY_WAITING: Both<&'static str> = Both::new(
-    "Your browser asks for your passkey twice. If it is on another device, choose that device when it asks.",
-    "브라우저가 패스키를 두 번 묻습니다. 패스키가 다른 기기에 있으면 물을 때 그 기기를 고르세요.",
-);
+const PASSKEY_WAITING: Phrase = crate::sentences::your_browser_asks_for_your;
 
 pub(super) fn reaching(host: &str, t: Tongue) -> Words {
-    t.says(format!("Reaching {host}…"), format!("{host}에 닿는 중…"))
+    say!(t, reaching_host, host)
 }
 
-const EXAMPLE: Both<&'static str> = Both::new("node.example.com", "node.example.com");
-const NAME_IT: Both<&'static str> = Both::new("Name the new account", "새 계정의 이름");
-const ADD_A_DEVICE: Both<&'static str> = Both::new("Add a device", "기기 추가");
-pub(super) const SCAN: Both<&'static str> = Both::new("Scan an invite QR", "초대 QR 찍기");
+const EXAMPLE: Phrase = crate::sentences::node_example_com;
+const NAME_IT: Phrase = crate::sentences::name_new_account;
+const ADD_A_DEVICE: Phrase = crate::sentences::add_device;
+pub(super) const SCAN: Phrase = crate::sentences::scan_invite_qr;
 
 pub(super) fn host_of(origin: &str) -> &str {
     origin
@@ -419,7 +416,7 @@ impl Join {
             false if self.unlocking(cx) & self.problem(cx).is_none() => &session.connected_rpc,
             false => return None,
         };
-        Some(host_of(known.named(node).of(Tongue::of(cx))).to_owned())
+        Some(host_of(&known.named(node).said(Tongue::of(cx))).to_owned())
     }
 
     /// The node reached with no address asked for: the one this phone opens with, or a link's. Its
@@ -464,7 +461,7 @@ impl Join {
         let t = Tongue::of(cx);
         button(
             "join/cancel",
-            t.says("Cancel", "취소"),
+            say!(t, cancel),
             Kind::Quiet,
             None,
             false,
@@ -478,36 +475,18 @@ impl Join {
         let t = Tongue::of(cx);
         let session = self.shared.session.read(cx).get().clone();
         let switching = self.switching(cx);
-        let problem = self.problem(cx).map(|said| said.of(t).clone());
+        let problem = self.problem(cx).map(|said| said.said(t));
         let known = self.shared.known.read(cx).get().clone();
         let reaching = self.reached(cx);
         let focused = self.node.read(cx).focus_handle(cx).is_focused(window);
         let (title, said) = match switching {
             true => (
                 None,
-                t.says(
-                    format!(
-                        "This phone stays on {} until the switch is done. If you have an account on \
-                         the other network, approve this phone next from a device that is signed in. \
-                         If not, some networks let you make one, and others need an invite.",
-                        session.network
-                    ),
-                    format!(
-                        "전환이 끝날 때까지 이 휴대폰은 {}에 그대로 있습니다. 다른 네트워크에 계정이 있으면, \
-                         다음 화면에서 로그인된 다른 기기로 이 휴대폰을 승인하세요. 없으면 바로 만들 수 있는 곳도 \
-                         있고, 초대를 받아야 하는 곳도 있습니다.",
-                        session.network
-                    ),
-                ),
+                say!(t, this_phone_stays_on_network, network = session.network),
             ),
             false => (
-                Some(t.says("Join a network", "네트워크 참여")),
-                t.says(
-                    "Already have an account there? Approve this phone next from a device that is \
-                     signed in. If not, some networks let you make one, and others need an invite.",
-                    "그 네트워크에 계정이 있으면, 다음 화면에서 로그인된 다른 기기로 이 휴대폰을 승인하세요. \
-                     없으면 바로 만들 수 있는 곳도 있고, 초대를 받아야 하는 곳도 있습니다.",
-                ),
+                Some(say!(t, join_network)),
+                say!(t, already_have_account_there_approve),
             ),
         };
         let mut top = div()
@@ -516,12 +495,14 @@ impl Join {
             .flex_col()
             .gap(px(look::gap::LG))
             .children(title.map(|title| {
-                palette.text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                palette
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
                     .mt(px(look::gap::XL))
                     .heads("join/title", 1, title)
             }))
             .child(
-                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .says("join/about", said),
             )
             .children(READS_ACCESS.then(|| {
@@ -541,7 +522,7 @@ impl Join {
                     input: &self.node,
                     keys: url_keyboard(),
                     id: "join/node",
-                    label: t.says("Node address or access info", "노드 주소 또는 접속 정보"),
+                    label: say!(t, node_address_or_access_info),
                     placeholder: Some(EXAMPLE.said(t)),
                     mono: true,
                     focused,
@@ -549,10 +530,7 @@ impl Join {
                     private: false,
                     under: match problem {
                         Some(problem) => Under::Refused(problem),
-                        None => Under::Hint(t.says(
-                            "A domain, or a host and a port, with http:// or https:// in front if you like.",
-                            "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다.",
-                        )),
+                        None => Under::Hint(say!(t, domain_or_host_and_port)),
                     },
                 }
                 .drawn(palette, cx)
@@ -560,7 +538,7 @@ impl Join {
             );
         let label = match &reaching {
             Some(host) => self::reaching(host, t),
-            None => t.says("Continue", "계속"),
+            None => say!(t, continue_),
         };
         let busy = reaching.is_some();
         let mut connect = button("join/connect", label, Kind::Primary, None, busy, palette);
@@ -571,11 +549,8 @@ impl Join {
         let typed = self.node.read(cx).value();
         let at_a_node = noded_client::endpoint::endpoint_origin(&typed).is_some();
         let settable = at_a_node && !busy;
-        let verify = t.says("Verify everything", "모두 직접 확인");
-        let trusts = t.says(
-            "On: this phone checks everything itself. Off: it trusts this node.",
-            "켜면 이 휴대폰이 모두 직접 확인합니다. 끄면 이 노드를 믿습니다.",
-        );
+        let verify = say!(t, verify_everything);
+        let trusts = say!(t, on_this_phone_checks_everything);
         let switch = div()
             .id("join/verification")
             .control(Role::Switch, verify.clone())
@@ -624,7 +599,7 @@ impl Join {
             top =
                 top.child((div().flex().justify_center()).child(self.stops_reaching(palette, cx)));
         }
-        let mut body = look::scrolls("join", t.says("Join a network", "네트워크 참여"), palette)
+        let mut body = look::scrolls("join", say!(t, join_network), palette)
             .flex_grow(1.)
             .track_scroll(&self.scroll)
             .child(top);
@@ -643,7 +618,7 @@ impl Join {
                     .child(
                         palette
                             .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
-                            .heads("join/recents", 2, t.says("Recent", "최근")),
+                            .heads("join/recents", 2, say!(t, recent)),
                     ),
             );
         }
@@ -676,16 +651,13 @@ impl Join {
         };
         let title = Words::as_is(title);
         let caption = has_address(&node.url).then(|| Words::as_is(node.url.clone()));
-        let current = (network.current()).then(|| t.says("Current", "현재"));
+        let current = (network.current()).then(|| say!(t, current));
         let named = network::key(network);
         let forget = div()
             .id(SharedString::from(format!("join/forget/{at}")))
             .control(
                 Role::Button,
-                t.says(
-                    format!("Forget {}", network.label()),
-                    format!("{} 잊기", network.label()),
-                ),
+                say!(t, forget_network, network = network.label()),
             )
             .debug_selector(move || format!("join/forget/{at}"))
             .size(px(look::HIT))
@@ -770,27 +742,25 @@ impl Join {
         let before_codes = account.told_before_codes(t);
         let uninvited = account.uninvited(t);
         let header = header(session, palette, cx);
-        let joining = t.says(
-            format!("Already have an account on {}?", session.network),
-            format!("{}에 이미 계정이 있나요?", session.network),
+        let joining = say!(
+            t,
+            already_have_account_on_network,
+            network = session.network
         );
         let (title, form) = match uninvited {
             Some(uninvited) => (uninvited.title.clone(), self.uninvited(uninvited, cx)),
             None => {
-                let title = t.says("Create an account", "계정 만들기");
+                let title = say!(t, create_an_account);
                 (title.clone(), self.new_account(title, window, cx))
             }
         };
         let use_a_passkey = passkeys.then(|| {
-            let title = t.says("Use a passkey", "패스키 사용");
+            let title = say!(t, use_passkey);
             Row::new("join/passkey", "icons/key-round.svg", title, palette)
                 .opens()
                 .on_press(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
         });
-        let from_another = t.says(
-            "Add this phone from another device",
-            "다른 기기에서 이 휴대폰 추가",
-        );
+        let from_another = say!(t, add_this_phone_from_another);
         let add = Row::new(
             "join/add-phone",
             "icons/smartphone.svg",
@@ -838,11 +808,11 @@ impl Join {
         let palette = look::palette(cx);
         let t = Tongue::of(cx);
         let error = &self.shared.account.read(cx).get().error;
-        let problem = (!error.is_empty()).then(|| error.of(t).clone());
+        let problem = (!error.is_empty()).then(|| error.said(t));
         let open = uninvited.opens_here.then(|| {
             button(
                 "join/open-invite",
-                t.says("Open an invite", "초대 열기"),
+                say!(t, open_invite),
                 Kind::Primary,
                 None,
                 false,
@@ -881,7 +851,7 @@ impl Join {
         let creating = busy && !passkey_waiting;
         let passkeys = self.shared.account.read(cx).offers_passkeys();
         let told = self.shared.account.read(cx).told_before_a_new_account(t);
-        let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
+        let problem = (!account.error.is_empty()).then(|| account.error.said(t));
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
         let (plain, with_passkey) = match passkey_first {
             true => (Kind::Small, Kind::Primary),
@@ -890,9 +860,9 @@ impl Join {
         let mut create = button(
             "join/create",
             match (creating, passkey_first) {
-                (true, _) => t.says("Creating…", "만드는 중…"),
-                (false, true) => t.says("Create without a passkey", "패스키 없이 만들기"),
-                (false, false) => t.says("Create account", "계정 만들기"),
+                (true, _) => say!(t, creating),
+                (false, true) => say!(t, create_without_passkey),
+                (false, false) => say!(t, create_account),
             },
             plain,
             None,
@@ -904,7 +874,7 @@ impl Join {
         }
         let mut passkey_create = button(
             "join/passkey-create",
-            t.says("Create with a passkey", "패스키로 만들기"),
+            say!(t, create_with_passkey),
             with_passkey,
             Some("icons/key-round.svg"),
             Stands::while_busy(passkey_waiting, busy),
@@ -932,21 +902,16 @@ impl Join {
                     .heads("join/title", 1, title),
             )
             .child(
-                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).says(
-                    "join/about",
-                    t.says(
-                        "Your key isn't linked to an account yet. An account gives you a name \
-                         others see.",
-                        "이 키에는 아직 계정이 없습니다. 계정을 만들면 다른 사람에게 보일 이름이 생깁니다.",
-                    ),
-                ),
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says("join/about", say!(t, your_key_isnt_linked_to)),
             )
             .child(
                 Field {
                     input: &self.name,
                     keys: Keyboard::default(),
                     id: "join/name",
-                    label: t.says("Account name", "계정 이름"),
+                    label: say!(t, account_name),
                     placeholder: Some(NAME_IT.said(t)),
                     mono: false,
                     focused,
@@ -959,7 +924,8 @@ impl Join {
             )
             .children(problem.map(|problem| notice("join/problem", problem, palette)))
             .children(told.map(|told| {
-                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .id("join/told")
                     .debug_selector(|| "join/told".into())
                     .control(Role::Note, told.clone())
@@ -992,7 +958,7 @@ impl Join {
                 .child(
                     button(
                         "join/passkey-cancel",
-                        t.says("Cancel", "취소"),
+                        say!(t, cancel),
                         Kind::Quiet,
                         None,
                         false,
@@ -1011,11 +977,11 @@ impl Join {
         let told = account
             .link
             .why()
-            .map(|why| noded_client::join::said(why).of(t).clone());
+            .map(|why| noded_client::join::said(why).said(t));
         let ended = matches!(account.link, Linking::Ended(..));
         let waiting = match account.link {
-            Linking::Asking => t.says("Getting a code…", "코드를 받는 중…"),
-            _ => t.says("Waiting for approval…", "승인을 기다리는 중…"),
+            Linking::Asking => say!(t, getting_code),
+            _ => say!(t, waiting_for_approval),
         };
         let code = match account.link.code() {
             "" => None,
@@ -1025,26 +991,21 @@ impl Join {
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();
         let header = header(session, palette, cx);
-        let said = t.says(
-            "On a signed-in computer, open the account menu and choose Add a device…; on \
-             a signed-in phone, Settings › Add a device. Type this code there, and approve \
-             only if both screens show the same fingerprint.",
-            "로그인된 컴퓨터에서는 계정 메뉴를 열고 기기 추가…를 고르고, 로그인된 휴대폰에서는 \
-             설정 › 기기 추가를 고르세요. 거기에 이 코드를 입력하고, 두 화면의 지문이 같을 때만 승인하세요.",
-        );
+        let said = say!(t, on_signed_in_computer_open);
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::MEDIUM),
             ..HighlightStyle::default()
         };
+        let choice = ADD_A_DEVICE.said(t);
         let named: Vec<_> = said
-            .match_indices(*ADD_A_DEVICE.of(t))
+            .match_indices(&*choice)
             .map(|(at, named)| (at..at + named.len(), bold))
             .collect();
         let words = StyledText::new(said.clone()).with_highlights(named);
         let copy = code.clone().filter(|_| !ended).map(|code| {
             button(
                 "join/copy",
-                t.says("Copy", "복사"),
+                say!(t, copy),
                 Kind::Small,
                 Some("icons/copy.svg"),
                 false,
@@ -1069,7 +1030,7 @@ impl Join {
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .child("…"),
         };
-        let fingerprint_named = t.says("Key fingerprint", "키 지문");
+        let fingerprint_named = say!(t, key_fingerprint);
         let fingerprint = div()
             .id("join/fingerprint")
             .label(Words::joined(
@@ -1100,10 +1061,7 @@ impl Join {
                 palette
                     .text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
                     .font_family(ducktape_host::fonts::FAMILY_MONO)
-                    .says(
-                        "join/code/title",
-                        t.says("THIS PHONE’S CODE", "이 휴대폰의 코드"),
-                    ),
+                    .says("join/code/title", say!(t, this_phones_code)),
             )
             .child(
                 look::apart(div(), palette)
@@ -1115,10 +1073,7 @@ impl Join {
         if ended {
             boxed = boxed.opacity(0.5);
         }
-        let title = t.says(
-            "Approve this phone from another device",
-            "다른 기기에서 이 휴대폰 승인",
-        );
+        let title = say!(t, approve_this_phone_from_another);
         let mut body = div()
             .flex_grow(1.)
             .flex_shrink_0()
@@ -1145,7 +1100,7 @@ impl Join {
             true => body.child(
                 button(
                     "join/new-code",
-                    t.says("New code", "새 코드"),
+                    say!(t, new_code),
                     Kind::Primary,
                     None,
                     false,
@@ -1178,7 +1133,7 @@ impl Join {
                     div().flex().justify_center().child(
                         button(
                             "join/new-code",
-                            t.says("New code", "새 코드"),
+                            say!(t, new_code),
                             Kind::Quiet,
                             None,
                             false,
@@ -1437,7 +1392,6 @@ pub(super) mod tests {
     use crate::shell::tests::phone_window;
     use ducktape_host::contract::SoftKeyboard;
     use ducktape_host::contract::testing::keyboards_asked_for_test;
-    use ducktape_host::locale::phrase;
     use ducktape_host::session::tests::joining;
     use gpui_kit::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext};
     use noded_client::join::Unjoined;
@@ -1671,7 +1625,7 @@ pub(super) mod tests {
 
         press(cx, "join/create");
         assert_eq!(
-            *account(cx).error.of(Tongue::English),
+            account(cx).error.english(),
             "Type the name others will see first."
         );
         assert_eq!(shown(cx), Some(Step::Name));
@@ -1763,10 +1717,7 @@ pub(super) mod tests {
         cx: &mut TestAppContext,
     ) {
         use ducktape_host::contract::testing::passkeys_for_test;
-        passkeys_for_test(Some(Err(phrase(
-            "Not at this address.",
-            "이 주소에서는 안 됩니다.",
-        ))));
+        passkeys_for_test(Some(Err(Phrase::as_is("Not at this address."))));
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
@@ -1783,7 +1734,7 @@ pub(super) mod tests {
     #[gpui_kit::test]
     fn a_passkey_is_offered_where_it_works_and_said_not_to_work_elsewhere(cx: &mut TestAppContext) {
         use ducktape_host::contract::testing::{keeps_keys_for_test, passkeys_for_test};
-        let elsewhere = phrase("Not at this address.", "이 주소에서는 안 됩니다.");
+        let elsewhere = Phrase::as_is("Not at this address.");
         keeps_keys_for_test(Some(false));
         passkeys_for_test(Some(Err(elsewhere)));
         let (join, shared, cx) = on_the_account_step(cx);
@@ -1793,7 +1744,7 @@ pub(super) mod tests {
         };
         let told = |cx: &mut VisualTestContext| {
             (shared.account).read_with(cx, |account, _| {
-                account.told_before_a_new_account(Tongue::English)
+                account.told_before_a_new_account(Tongue::ENGLISH)
             })
         };
         until(cx, |cx| drawn(cx) == [false, false, true]);
@@ -1900,7 +1851,7 @@ pub(super) mod tests {
         let copied = shared
             .toast
             .read_with(cx, |toast, _| toast.passing().clone());
-        assert_eq!(*copied.of(Tongue::English), "Copied", "a copy says nothing");
+        assert_eq!(copied.english(), "Copied", "a copy says nothing");
 
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();

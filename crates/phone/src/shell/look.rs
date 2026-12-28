@@ -202,7 +202,7 @@ pub fn header(
 ) -> Div {
     bar(palette).child(hit(
         id,
-        t.says("Back", "뒤로"),
+        say!(t, back),
         "icons/arrow-left.svg",
         back,
         palette,

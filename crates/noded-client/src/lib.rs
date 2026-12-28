@@ -12,6 +12,9 @@
 //! never leaves the phone's key store. The sentences the flows answer are
 //! product copy both apps show.
 
+#[macro_use(phrase)]
+extern crate ducktape_locale as _;
+
 pub mod capabilities;
 pub mod endpoint;
 pub mod form;
@@ -41,7 +44,7 @@ pub use session::LaneSaid;
 use abi::{BlobId, Refusal};
 use borsh::{BorshDeserialize, BorshSerialize};
 use bytes::Bytes;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, phrase};
 use futures::{Stream, StreamExt as _};
 use std::time::Duration;
 
@@ -137,7 +140,7 @@ impl std::fmt::Display for Error {
             Error::Failed { status, sentence } => write!(f, "node answered {status}: {sentence}"),
             Error::NotANode { status } => write!(f, "node answered {status}: {NOT_A_NODE}"),
             Error::Unreachable(why) | Error::Transport(why) | Error::Offline(why) => {
-                f.write_str(why.of(Tongue::English))
+                f.write_str(&why.english())
             }
         }
     }
@@ -149,20 +152,12 @@ impl Error {
         match self {
             Error::Refused(refusal) => words::refused(&refusal.sentence),
             Error::Decode(refusal) => words::unread(&refusal.sentence),
-            Error::NotANode { .. } => phrase(
-                "What answered is not a ducktape node. Check the address.",
-                "응답한 것이 ducktape 노드가 아닙니다. 주소를 확인하세요.",
-            ),
-            Error::Failed { status, sentence } => phrase(
-                format!("The node answered {status}: {sentence}"),
-                format!("노드가 {status}(으)로 답했습니다: {sentence}"),
-            ),
+            Error::NotANode { .. } => phrase!(what_answered_is_not_ducktape),
+            Error::Failed { status, sentence } => {
+                phrase!(node_answered_status_sentence, status, sentence)
+            }
             Error::Unreachable(why) | Error::Offline(why) => words::unreached(why),
-            Error::Transport(why) => words::because(
-                "The node's answer did not come back",
-                "노드의 답이 돌아오지 않았습니다",
-                why,
-            ),
+            Error::Transport(why) => phrase!(nodes_answer_did_not_come, why),
         }
     }
 
@@ -206,7 +201,7 @@ impl Asked {
 
     /// Why nothing was answered, to a log.
     pub fn logged(self) -> String {
-        self.said().of(Tongue::English).to_string()
+        self.said().english().to_string()
     }
 }
 
@@ -738,7 +733,7 @@ impl Client {
     pub async fn live_line(&self, unsent: usize) -> Result<(net::Socket, net::Settled)> {
         let url = self.live_url();
         let opening = self.http().socket(&url, None, None, Some(unsent));
-        let silent = |_| Error::Transport(phrase("it stayed silent", "응답이 없습니다"));
+        let silent = |_| Error::Transport(phrase!(it_stayed_silent));
         (tokio::time::timeout(live_wire::IDLE, opening).await).map_err(silent)?
     }
 
@@ -792,12 +787,7 @@ impl Client {
                 }
             }
         }
-        let unasked = || {
-            Error::Transport(phrase(
-                "no status was asked",
-                "노드의 상태를 묻지 않았습니다",
-            ))
-        };
+        let unasked = || Error::Transport(phrase!(no_status_was_asked));
         Err(missed.unwrap_or_else(unasked))
     }
 
@@ -1736,7 +1726,7 @@ mod tests {
         let Err(Error::Transport(why)) = read else {
             panic!("{read:?}");
         };
-        let sentence = why.of(Tongue::English);
+        let sentence = why.english();
         let step = "error decoding response body: ";
         assert!(sentence.starts_with(step), "{sentence}");
         assert!(sentence.len() > step.len(), "{sentence}");
@@ -2040,3 +2030,5 @@ mod tests {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod range_tests;
+
+ducktape_locale::sentences!();

@@ -1,25 +1,20 @@
 //! Invites to the network, which the Account view's Invites pane asks for: the validator node this computer runs of it
 //! signs them with its key.
 
-use ducktape_host::locale::{Both, Phrase};
+use ducktape_host::locale::Phrase;
 use view_wire::methods::refusal;
 
 use super::{RpcClient, refused};
 
-const NONE_HERE: Both<&str> = Both::new(
-    "Only the machine running this node can mint its invites.",
-    "이 노드를 실행하는 컴퓨터에서만 초대장을 만들 수 있습니다.",
-);
+const NONE_HERE: Phrase = crate::sentences::only_machine_running_this_node;
 
 pub(crate) async fn mint(client: &RpcClient, ttl_days: u64) -> Result<String, view_wire::Error> {
     let status = client.status().await.map_err(refused)?;
     let unsupported = |said: Phrase| {
-        let said = said.of(crate::os::tongue()).to_string();
+        let said = said.said(crate::os::tongue()).to_string();
         view_wire::Error::new(refusal::INVITE_UNSUPPORTED, said)
     };
     let network = (status.network, status.time);
     let signed = super::local_node::invite(client, &network, ttl_days.saturating_mul(24)).await;
-    signed
-        .map_err(unsupported)?
-        .ok_or_else(|| unsupported(NONE_HERE.into()))
+    signed.map_err(unsupported)?.ok_or(unsupported(NONE_HERE))
 }

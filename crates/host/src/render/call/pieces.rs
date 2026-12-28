@@ -8,7 +8,7 @@ use gpui_kit::{EntityId, Task};
 use ducktape_av::choice::Named;
 use ducktape_av::voice::{self, Captured, Played};
 use ducktape_av::{Loudness, MicFeed, SOUND_FRAME, Status};
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::{Phrase, Tongue};
 use view_wire::methods::LiveTrack;
 
 use super::super::placed::{Opens, Placed};
@@ -21,34 +21,22 @@ use crate::runtime::{
 };
 
 pub(super) const VOICE_BITRATE: u32 = 32_000;
-const LESS_PICTURE: Both<&str> = Both::new("sending less picture", "화질을 낮춰 보내는 중");
-const NO_NETWORK: Both<&str> = Both::new(
-    "This window is on no network, so it plays no one.",
-    "이 창은 네트워크에 연결되어 있지 않아 다른 사람의 영상과 음성이 나오지 않습니다.",
-);
-pub(super) const PICTURE: Both<&str> = Both::new("picture", "영상을");
-const VOICE: Both<&str> = Both::new("voice", "음성을");
-const SOUND: Both<&str> = Both::new("sound", "소리를");
+const LESS_PICTURE: Phrase = crate::sentences::sending_less_picture;
+const NO_NETWORK: Phrase = crate::sentences::this_window_is_on_no;
+pub(super) const PICTURE: Phrase = crate::sentences::picture;
+const VOICE: Phrase = crate::sentences::voice;
+const SOUND: Phrase = crate::sentences::sound;
 
-pub(super) fn unsent(sends: Both<&str>, why: &str) -> Phrase {
-    phrase(
-        format!("no {} sent: {why}", sends.of(Tongue::English)),
-        format!("{} 보내지 못했습니다: {why}", sends.of(Tongue::Korean)),
-    )
+pub(super) fn unsent(sends: &Phrase, why: &str) -> Phrase {
+    phrase!(no_sends_sent_why, sends, why)
 }
 
 pub(super) fn no_picture_shown(why: &str) -> Phrase {
-    phrase(
-        format!("no picture shown: {why}"),
-        format!("영상을 보여 주지 못했습니다: {why}"),
-    )
+    phrase!(no_picture_shown_why, why)
 }
 
 pub(super) fn a_newer_app_sent_it() -> Phrase {
-    phrase(
-        "no picture shown: a newer app sent it",
-        "더 새로운 앱에서 보낸 영상이라 보여 주지 못했습니다",
-    )
+    phrase!(no_picture_shown_newer_app)
 }
 
 /// What a running piece says of itself.
@@ -81,7 +69,7 @@ impl Teller {
 
     pub(super) fn say_ladder(&self, ladder: &Ladder) {
         self.say(News::Detail(match ladder.lowered() {
-            true => LESS_PICTURE.into(),
+            true => LESS_PICTURE,
             false => Phrase::default(),
         }));
     }
@@ -128,15 +116,15 @@ impl Standing {
         state.audio = self.sound.clone();
         state.track = self.track.clone();
         if !self.detail.is_empty() {
-            state.detail = self.detail.of(t).to_string();
+            state.detail = self.detail.said(t).to_string();
         }
         if let Some(why) = &self.unsupported {
             state.status = wire::MediaStatus::Unsupported;
-            state.detail = why.of(t).to_string();
+            state.detail = why.said(t).to_string();
         }
         if let Some(why) = &self.unsent {
             state.status = wire::MediaStatus::Failed;
-            state.detail = why.of(t).to_string();
+            state.detail = why.said(t).to_string();
         }
     }
 
@@ -148,7 +136,7 @@ impl Standing {
         };
         let mut state = av::told(&device, ducktape_av::Kind::Camera, t);
         self.adorn(&mut state, t);
-        state.speaker_problem = wire_line(self.speaker.problem().of(t));
+        state.speaker_problem = wire_line(&self.speaker.problem().said(t));
         let sounds = state.status == wire::MediaStatus::Live && self.speaker.status == Status::Live;
         state.speaking = self.speaking && sounds;
         state
@@ -574,7 +562,7 @@ impl ViewTree {
         };
         teller.say(News::Status(Status::Starting));
         let Some(live) = &self.supplies.live else {
-            teller.say(News::Status(Status::Failed(NO_NETWORK.into())));
+            teller.say(News::Status(Status::Failed(NO_NETWORK)));
             return remote;
         };
         let says = teller.clone();
@@ -671,10 +659,7 @@ impl ViewTree {
 }
 
 fn no_voice_played(why: &str) -> Phrase {
-    phrase(
-        format!("no voice played: {why}"),
-        format!("음성을 재생하지 못했습니다: {why}"),
-    )
+    phrase!(no_voice_played_why, why)
 }
 
 /// What woke a task that publishes.
@@ -701,13 +686,9 @@ pub(super) async fn woke<T>(
     }
 }
 
-fn voice_out(
-    publication: &HostPublication,
-    teller: &Teller,
-    sends: Both<&'static str>,
-) -> Option<VoiceOut> {
-    VoiceOut::new(publication.objects(), teller, sends)
-        .map_err(|why| teller.say(News::Unsent(unsent(sends, &why))))
+fn voice_out(publication: &HostPublication, teller: &Teller, sends: Phrase) -> Option<VoiceOut> {
+    VoiceOut::new(publication.objects(), teller, sends.clone())
+        .map_err(|why| teller.say(News::Unsent(unsent(&sends, &why))))
         .ok()
 }
 

@@ -1,6 +1,10 @@
 //! How this device reaches a node from anywhere: per node, a halo on this device's own halo key, asking
 //! the node's coordinators to introduce it until the link holds, and a way the client opens in this
 //! process, each stream of which crosses to the node on the `ducktape/halo` lane.
+
+#[macro_use(phrase)]
+extern crate ducktape_locale as _;
+
 use std::collections::HashMap;
 use std::io;
 use std::net::Ipv4Addr;
@@ -12,12 +16,12 @@ use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::Signer as _;
 use commonware_cryptography::ed25519::{PrivateKey, PublicKey};
 use commonware_runtime::{Runner as _, Supervisor as _, tokio as runtime};
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 pub use halo::Unmet;
 use halo::{Class, Door, Halo, Lane, Seat, UNNUMBERED, Udp};
 use node_seal::reach::{Access, Coordinator};
 use noded_client::ways;
-use noded_client::words::{Told, because, own, why};
+use noded_client::words::{Told, own, why};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -151,10 +155,7 @@ impl Reach {
 }
 
 fn stopped() -> Phrase {
-    phrase(
-        "this device's reach has stopped",
-        "이 기기의 연결 기능이 멈췄습니다",
-    )
+    phrase!(this_devices_reach_has_stopped)
 }
 
 fn identity(path: &Path) -> io::Result<PrivateKey> {
@@ -178,10 +179,7 @@ fn made(path: &Path) -> io::Result<PrivateKey> {
 fn read(path: &Path, seed: &[u8]) -> io::Result<PrivateKey> {
     PrivateKey::decode(Copying(seed)).map_err(|_| {
         let at = path.display();
-        let said = phrase(
-            format!("{at} holds no halo key"),
-            format!("{at}에 halo 키가 없습니다"),
-        );
+        let said = phrase!(at_holds_no_halo_key, at);
         io::Error::new(io::ErrorKind::InvalidData, Told(said))
     })
 }
@@ -368,10 +366,7 @@ fn started(
     on: Sockets,
 ) -> io::Result<Started> {
     let key = PublicKey::decode(Copying(node.access.node.as_slice())).map_err(|_| {
-        let said = phrase(
-            "access info names no node key",
-            "접속 정보에 노드 키가 없습니다",
-        );
+        let said = phrase!(access_info_names_no_node);
         io::Error::new(io::ErrorKind::InvalidData, Told(said))
     })?;
     let config = halo::Config {
@@ -581,18 +576,11 @@ async fn carried(
 }
 
 fn unlinked() -> Phrase {
-    phrase(
-        "no link to the node opened over halo",
-        "halo로 노드에 연결하지 못했습니다",
-    )
+    phrase!(no_link_to_node_opened)
 }
 
 fn untaken(why: &Phrase) -> Phrase {
-    because(
-        "no stream opened over the link to the node",
-        "노드와 이어진 연결에서 통로가 열리지 않았습니다",
-        why,
-    )
+    phrase!(no_stream_opened_over_link, why)
 }
 
 async fn piped<L: AsyncRead + AsyncWrite + Unpin, S: AsyncRead + AsyncWrite>(
@@ -607,3 +595,5 @@ async fn piped<L: AsyncRead + AsyncWrite + Unpin, S: AsyncRead + AsyncWrite>(
 
 #[cfg(test)]
 mod tests;
+
+ducktape_locale::sentences!();

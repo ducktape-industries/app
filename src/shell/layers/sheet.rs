@@ -3,11 +3,11 @@
 
 use super::super::entities::{Forgets, Windows};
 use super::super::ink::*;
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{ForgetAsk, KnownNetwork, NetworkAction, Session};
 use gpui_kit::*;
 
-const COMPUTER: Both<&str> = Both::new("computer", "컴퓨터");
+const COMPUTER: Phrase = crate::sentences::computer;
 
 pub(super) struct Sheet {
     pub(super) title: Words,
@@ -71,7 +71,7 @@ pub(super) fn forgetting(
     ink: &Ink,
     t: Tongue,
 ) -> Sheet {
-    let leaves = forgets == Forgets::Leaving;
+    let (leaves, t) = (forgets == Forgets::Leaving, t.asking());
     let ForgetAsk {
         title,
         said,
@@ -98,7 +98,7 @@ pub(super) fn forgetting(
     );
     let cancel = button(
         "forget-cancel",
-        t.says("Cancel", "취소"),
+        say!(t, cancel),
         Kind::Secondary,
         kept,
         false,

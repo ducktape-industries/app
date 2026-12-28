@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use mls_keys::mls_member::kept;
 use noded_client::fs::atomic_write;
 use rand::RngCore as _;
@@ -224,16 +224,11 @@ pub(super) fn forget(path: PathBuf, former: Former) {
 async fn key(name: &str) -> Result<Option<Key>, KeyRefusal> {
     let kept = crate::secrets::read(name).await?;
     let key = kept.map(Key::try_from).transpose();
-    key.map_err(|_| {
-        KeyRefusal::Broken(phrase(
-            "The key kept for closed panes is not a key.",
-            "닫은 창을 위해 보관한 키가 올바른 키가 아닙니다.",
-        ))
-    })
+    key.map_err(|_| KeyRefusal::Broken(phrase!(key_kept_for_closed_panes)))
 }
 
 fn for_the_log(refusal: &KeyRefusal) -> String {
-    refusal.sentence().of(Tongue::English).to_string()
+    refusal.sentence().english().to_string()
 }
 
 pub(super) async fn key_or_new(name: &str) -> Result<Key, KeyRefusal> {

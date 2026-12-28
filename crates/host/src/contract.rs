@@ -38,7 +38,7 @@ use crate::motion;
 #[cfg(feature = "ui")]
 use crate::runtime::notify::Opened;
 use crate::runtime::notify::{Click, Notice};
-use ducktape_locale::{Both, Phrase, Tongue};
+use ducktape_locale::{Phrase, Tongue};
 #[cfg(feature = "ui")]
 use gpui_kit::{AppLifecyclePhase, Bounds, Pixels, Window, WindowInsets};
 use std::path::PathBuf;
@@ -1010,7 +1010,7 @@ pub enum NewWindow {
 }
 
 /// Constants per OS.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct OsFacts {
     /// Whether a view's key claims, and every `secondary` key the host
     /// reads (`render::key_os`), take the Command key as the primary
@@ -1029,10 +1029,10 @@ pub struct OsFacts {
     pub device_label: &'static str,
     /// What the person calls this device in a sentence ("this phone's
     /// network"): "phone", "computer".
-    pub device_noun: Both<&'static str>,
+    pub device_noun: Phrase,
     /// Where the person lets this app reach their own network, where the
     /// system asks for that (iOS, macOS): its settings page, by its path.
-    pub local_network_page: Option<Both<&'static str>>,
+    pub local_network_page: Option<Phrase>,
     /// A view's pane can leave for a window of its own (`host.float`):
     /// the desktop's. A phone shows one full-screen window, and its views
     /// are refused `host.float`, `host.unfloat` and `host.placement` as
@@ -1305,7 +1305,6 @@ pub mod testing {
         Chain, Computer, Counted, Ended, Found, Over, Place, Step, Tells, Told, What, Why,
         Workspace,
     };
-    use ducktape_locale::phrase;
     use noded_client::fs::{self, Disk, Native};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1669,7 +1668,7 @@ pub mod testing {
     }
 
     fn dismissed() -> KeyRefusal {
-        KeyRefusal::Denied(phrase("dismissed", "취소됨"))
+        KeyRefusal::Denied(phrase!(dismissed))
     }
 
     /// The test host's login item, which opens nothing.
@@ -2317,7 +2316,7 @@ pub mod testing {
 
         fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
             if lent.chain == LENDS_NOTHING {
-                let locked = phrase("The phone is locked.", "휴대폰이 잠겨 있습니다.");
+                let locked = Phrase::as_is("The phone is locked.");
                 return Box::pin(std::future::ready(Err(locked)));
             }
             LENT.lock().expect("what was lent").push(lent);
@@ -2367,7 +2366,7 @@ pub mod testing {
         }
 
         fn tongue(&self) -> Tongue {
-            Tongue::English
+            Tongue::ENGLISH
         }
 
         fn facts(&self) -> OsFacts {
@@ -2376,11 +2375,8 @@ pub mod testing {
                 touch_first: TOUCH_FIRST.get(),
                 os_edits_touched_text: OS_EDITS_TOUCHED_TEXT.get(),
                 device_label: "Test",
-                device_noun: Both::new("computer", "컴퓨터"),
-                local_network_page: Some(Both::new(
-                    "Settings > Local Network",
-                    "설정 > 로컬 네트워크",
-                )),
+                device_noun: crate::sentences::computer,
+                local_network_page: Some(Phrase::as_is("Settings > Local Network")),
                 floats: FLOATS.get(),
                 motion: MOTION.get(),
                 os_asks_notices: false,

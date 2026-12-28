@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use commonware_cryptography::ed25519::PrivateKey;
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_host::teardown::{
     Chain, Computer, Counted, Ended, Found, Over, Place, Tells, Told, What, Why, Workspace,
 };
@@ -159,10 +159,7 @@ impl Computer for ThisComputer {
                 }
                 places
             });
-            let unread = phrase(
-                "reading this network's folders did not finish",
-                "이 네트워크의 폴더 읽기를 마치지 못했습니다.",
-            );
+            let unread = phrase!(reading_this_networks_folders_did);
             looked.await.unwrap_or_else(|_| vec![Err(unread)])
         })
     }

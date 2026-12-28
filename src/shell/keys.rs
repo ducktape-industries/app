@@ -262,57 +262,54 @@ pub(crate) fn menus(on_top: bool, cx: &mut App) {
 }
 
 fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
-    let go = Menu::new(t.says("Go to Window", "다른 창으로 가기")).items([
-        MenuItem::action(t.says("On the Left", "왼쪽 창"), GoToSide(Side::Left)),
-        MenuItem::action(t.says("On the Right", "오른쪽 창"), GoToSide(Side::Right)),
-        MenuItem::action(t.says("Above", "위쪽 창"), GoToSide(Side::Top)),
-        MenuItem::action(t.says("Below", "아래쪽 창"), GoToSide(Side::Bottom)),
+    let go = Menu::new(say!(t, go_to_window)).items([
+        MenuItem::action(say!(t, on_left), GoToSide(Side::Left)),
+        MenuItem::action(say!(t, on_right), GoToSide(Side::Right)),
+        MenuItem::action(say!(t, above), GoToSide(Side::Top)),
+        MenuItem::action(say!(t, below), GoToSide(Side::Bottom)),
     ]);
-    let carry = Menu::new(t.says("Move This Window", "이 창 옮기기")).items([
-        MenuItem::action(t.says("Left", "왼쪽으로"), CarryToSide(Side::Left)),
-        MenuItem::action(t.says("Right", "오른쪽으로"), CarryToSide(Side::Right)),
-        MenuItem::action(t.says("Up", "위로"), CarryToSide(Side::Top)),
-        MenuItem::action(t.says("Down", "아래로"), CarryToSide(Side::Bottom)),
+    let carry = Menu::new(say!(t, move_this_window)).items([
+        MenuItem::action(say!(t, left), CarryToSide(Side::Left)),
+        MenuItem::action(say!(t, right), CarryToSide(Side::Right)),
+        MenuItem::action(say!(t, up), CarryToSide(Side::Top)),
+        MenuItem::action(say!(t, down), CarryToSide(Side::Bottom)),
     ]);
-    let size = Menu::new(t.says("Move the Line Beside It", "창 사이의 선 옮기기")).items([
-        MenuItem::action(t.says("Left", "왼쪽으로"), SizeToSide(Side::Left)),
-        MenuItem::action(t.says("Right", "오른쪽으로"), SizeToSide(Side::Right)),
-        MenuItem::action(t.says("Up", "위로"), SizeToSide(Side::Top)),
-        MenuItem::action(t.says("Down", "아래로"), SizeToSide(Side::Bottom)),
+    let size = Menu::new(say!(t, move_line_beside_it)).items([
+        MenuItem::action(say!(t, left), SizeToSide(Side::Left)),
+        MenuItem::action(say!(t, right), SizeToSide(Side::Right)),
+        MenuItem::action(say!(t, up), SizeToSide(Side::Top)),
+        MenuItem::action(say!(t, down), SizeToSide(Side::Bottom)),
     ]);
     vec![
         Menu::new("Ducktape").items([
-            MenuItem::action(t.says("Settings…", "설정…"), OpenSettings),
+            MenuItem::action(say!(t, settings_dots), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action(t.says("Quit Ducktape", "Ducktape 종료"), Quit),
+            MenuItem::action(say!(t, quit_ducktape), Quit),
         ]),
-        Menu::new(t.says("View", "보기")).items([
-            MenuItem::action(t.says("Search", "검색"), ToggleSpotlight),
-            MenuItem::action(t.says("Ask an Agent", "에이전트에게 묻기"), AskSpotlight),
+        Menu::new(say!(t, view)).items([
+            MenuItem::action(say!(t, search), ToggleSpotlight),
+            MenuItem::action(say!(t, ask_agent_in_menu), AskSpotlight),
             MenuItem::separator(),
-            MenuItem::action(t.says("Larger Text", "글자 크게"), TextLarger),
-            MenuItem::action(t.says("Smaller Text", "글자 작게"), TextSmaller),
-            MenuItem::action(t.says("Default Text Size", "기본 글자 크기"), TextReset),
+            MenuItem::action(say!(t, larger_text_in_menu), TextLarger),
+            MenuItem::action(say!(t, smaller_text_in_menu), TextSmaller),
+            MenuItem::action(say!(t, default_text_size), TextReset),
         ]),
-        Menu::new(t.says("Window", "윈도우")).windows().items([
-            MenuItem::action(t.says("New Tab", "새 탭"), NewWindow),
-            MenuItem::action(t.says("Close", "닫기"), CloseWindow),
+        Menu::new(say!(t, window)).windows().items([
+            MenuItem::action(say!(t, new_tab_in_menu), NewWindow),
+            MenuItem::action(say!(t, close), CloseWindow),
             MenuItem::separator(),
-            MenuItem::action(t.says("Show Only This Window", "이 창만 보기"), PaneAlone),
+            MenuItem::action(say!(t, show_only_this_window_in_menu), PaneAlone),
             MenuItem::submenu(go),
             MenuItem::submenu(carry),
             MenuItem::submenu(size),
-            MenuItem::action(t.says("Keep on Top", "항상 위에"), KeepOnTop).checked(on_top),
+            MenuItem::action(say!(t, keep_on_top_in_menu), KeepOnTop).checked(on_top),
             MenuItem::separator(),
-            MenuItem::action(t.says("Next Tab", "다음 탭"), NextTab),
-            MenuItem::action(t.says("Previous Tab", "이전 탭"), PreviousTab),
-            MenuItem::action(t.says("Next Window", "다음 윈도우"), CycleForward),
-            MenuItem::action(t.says("Previous Window", "이전 윈도우"), CycleBack),
+            MenuItem::action(say!(t, next_tab_in_menu), NextTab),
+            MenuItem::action(say!(t, previous_tab_in_menu), PreviousTab),
+            MenuItem::action(say!(t, next_window_in_menu), CycleForward),
+            MenuItem::action(say!(t, previous_window_in_menu), CycleBack),
         ]),
-        Menu::new(t.says("Help", "도움말")).items([MenuItem::action(
-            t.says("Ducktape Help", "Ducktape 도움말"),
-            OpenHelp,
-        )]),
+        Menu::new(say!(t, help)).items([MenuItem::action(say!(t, ducktape_help), OpenHelp)]),
     ]
 }
 
@@ -333,7 +330,7 @@ impl WindowRoot {
             .update(cx, |desk, cx| desk.set_text_size(instance, size, cx));
         let points = size.unwrap_or(every_window).points();
         let t = ducktape_host::locale::Tongue::of(cx);
-        let said = t.says(format!("Text size {points}"), format!("글자 크기 {points}"));
+        let said = say!(t, text_size_points, points);
         super::spoken::say(said, cx);
     }
 
@@ -981,7 +978,7 @@ mod tests {
     #[test]
     fn the_window_menus_keep_on_top_is_checked_as_asked() {
         let checked = |on_top| {
-            menu_bar(on_top, ducktape_host::locale::Tongue::English)
+            menu_bar(on_top, ducktape_host::locale::Tongue::ENGLISH)
                 .into_iter()
                 .find(|menu| menu.name.as_ref() == "Window")
                 .expect("a Window menu")
@@ -1001,7 +998,7 @@ mod tests {
     #[test]
     fn the_window_menu_lists_the_windows_in_every_language() {
         use ducktape_host::locale::Tongue;
-        for t in [Tongue::English, Tongue::Korean] {
+        for t in [Tongue::ENGLISH, Tongue::brought("ko")] {
             let listing = menu_bar(false, t).into_iter().filter(|menu| menu.windows);
             assert_eq!(listing.count(), 1);
         }

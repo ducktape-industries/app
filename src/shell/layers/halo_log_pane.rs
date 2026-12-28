@@ -8,7 +8,7 @@ use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
 use crate::clock::{day_and_second, local_day, second_of_day};
 use ducktape_host::contract::{HaloLine, HaloLog, HaloLogLine};
-use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::Halo;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -41,10 +41,7 @@ impl HaloLogPane {
     ) -> Self {
         let log = match ducktape_host::contract::os().halos() {
             Some(halos) => halos.log(),
-            None => Err(phrase(
-                "No halo runs on this computer.",
-                "이 컴퓨터에서는 halo가 돌지 않습니다.",
-            )),
+            None => Err(phrase!(no_halo_runs_on_this)),
         };
         Self::of(app.net.halo.clone(), dark, log, window, cx)
     }
@@ -84,10 +81,7 @@ impl Open {
         let t = Tongue::of(cx);
         let reader = cx.new(|cx| Reader::new(log.clone(), px(LINE), window, cx));
         let search = NativeInput::new(
-            t.says(
-                "Find in the lines: words, epoch=5167, halo::light",
-                "줄에서 찾기: 말, epoch=5167, halo::light",
-            ),
+            say!(t, find_in_lines_words_epoch),
             false,
             HaloLogPane::typed,
             |_, _| {},
@@ -130,10 +124,7 @@ impl Render for HaloLogPane {
             Err(why) => page.items_center().justify_center().child(
                 ink::note(
                     "halo-log/unopened",
-                    t.says(
-                        format!("The log could not be opened: {}", why.of(t)),
-                        format!("로그를 열지 못했습니다: {}", why.of(t)),
-                    ),
+                    say!(t, log_could_not_be_opened, why = why.said(t)),
                     ink.muted,
                 )
                 .max_w(px(480.))
@@ -152,7 +143,7 @@ impl HaloLogPane {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let find = t.says("Find in the log", "로그에서 찾기");
+        let find = say!(t, find_in_log);
         let search = open.search.input(
             "halo-log/find",
             TextField {
@@ -167,13 +158,13 @@ impl HaloLogPane {
         let focused = open.search.focused(window, cx);
         let least = open.reader.read(cx).asked().least;
         let levels = [
-            (Least::Any, "halo-log/any", t.says("All", "전체")),
+            (Least::Any, "halo-log/any", say!(t, all)),
             (
                 Least::Warnings,
                 "halo-log/warnings",
-                t.says("Warnings and errors", "경고 이상"),
+                say!(t, warnings_and_errors),
             ),
-            (Least::Errors, "halo-log/errors", t.says("Errors", "오류만")),
+            (Least::Errors, "halo-log/errors", say!(t, errors)),
         ];
         let levels = levels.map(|(to, id, said)| {
             let on = to == least;
@@ -205,7 +196,7 @@ impl HaloLogPane {
         });
         let levels = div()
             .id("halo-log/levels")
-            .control(Role::RadioGroup, t.says("Level", "수준"))
+            .control(Role::RadioGroup, say!(t, level))
             .flex()
             .flex_none()
             .border_1()
@@ -214,7 +205,7 @@ impl HaloLogPane {
         let seen = open.reader.clone();
         let copy = ink::copy_button_of(
             "halo-log/copy-seen",
-            t.says("Copy these lines", "보이는 줄 복사"),
+            say!(t, copy_these_lines),
             move |cx| {
                 let lines = seen.read(cx).seen().map(written);
                 lines.collect::<Vec<_>>().join("\n")
@@ -272,7 +263,7 @@ fn lines(reader: &Entity<Reader>, ink: &Ink, t: Tongue, cx: &App) -> impl IntoEl
     crate::a11y::keyboard(
         div()
             .id("halo-log/lines")
-            .control(Role::Log, t.says("Halo log", "halo 로그")),
+            .control(Role::Log, say!(t, halo_log)),
         ink.ink,
     )
     .on_key_down(move |event, _, cx| {
@@ -382,10 +373,10 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
     let own = |name: Words, value: String| (name, value);
     let when = format!("{} {}", local_day(line.at), second_of_day(line.at));
     let told = [
-        own(t.says("Said", "말"), line.message.clone()),
-        own(t.says("Time", "시각"), when),
-        own(t.says("Level", "수준"), line.level.to_string()),
-        own(t.says("Module", "모듈"), line.target.clone()),
+        own(say!(t, said), line.message.clone()),
+        own(say!(t, time), when),
+        own(say!(t, level), line.level.to_string()),
+        own(say!(t, module), line.target.clone()),
     ];
     let named =
         (line.fields.iter()).map(|(name, value)| own(Words::as_is(name.clone()), value.clone()));
@@ -408,7 +399,7 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
             )
     });
     let (around, place) = (reader.clone(), *place);
-    let around_said = t.says("Show the lines around it", "앞뒤 줄 보기");
+    let around_said = say!(t, show_lines_around_it);
     let copied: HaloLine = line.clone();
     let acts = div()
         .flex()
@@ -424,7 +415,7 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
         ))
         .child(ink::copy_button_of(
             "halo-log/copy-line",
-            t.says("Copy line", "줄 복사"),
+            say!(t, copy_line),
             move |_| written(&copied),
             ink,
         ));

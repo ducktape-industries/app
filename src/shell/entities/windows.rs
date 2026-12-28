@@ -24,7 +24,7 @@ use crate::ui::layout::{self, Content, Layout, Pane};
 use ducktape_host::backend::NetworkPlace;
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::{Arrival, Kept};
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList, Until, pages, slot};
 use ducktape_host::session::slot_feed::has_no_sidebar;
@@ -210,17 +210,11 @@ struct HeldLink {
 }
 
 fn not_kept_here(chain: &str) -> Phrase {
-    phrase(
-        format!("{chain} is not a network this device keeps."),
-        format!("{chain}은(는) 이 기기에 있는 네트워크가 아닙니다."),
-    )
+    phrase!(chain_is_not_network_this, chain)
 }
 
 fn sign_in_first(home: &str) -> Phrase {
-    phrase(
-        format!("Sign in to {home} first."),
-        format!("먼저 {home}에 로그인하세요."),
-    )
+    phrase!(sign_in_to_home_first, home)
 }
 
 #[derive(Clone)]
@@ -587,13 +581,7 @@ impl Windows {
         }
         let origin = self.common.known.read(cx).get().named(&there.origin);
         let chain = &there.chain;
-        let elsewhere = Phrase::each(|tongue| {
-            let origin = origin.of(tongue);
-            tongue.says(
-                format!("{origin} is a node of {chain}, not of this network."),
-                format!("{origin}은(는) 이 네트워크가 아니라 {chain}의 노드입니다."),
-            )
-        });
+        let elsewhere = phrase!(origin_is_node_of_chain, origin, chain);
         self.unreached(elsewhere, cx);
     }
 
@@ -1723,10 +1711,7 @@ impl Windows {
     ) {
         tracing::error!(target: "ducktape::app", reason = "native_window_open_failed", %error, "window could not be opened");
         self.opening.remove(&key);
-        let said = phrase(
-            format!("The window could not be opened: {error}"),
-            format!("창을 열지 못했습니다: {error}"),
-        );
+        let said = phrase!(window_could_not_be_opened, error);
         session.update(cx, |session, cx| session.note_error(said, cx));
         self.pop_in(key, cx);
         self.closed(key, cx);
@@ -3030,10 +3015,7 @@ impl Windows {
                 .get(&key)
                 .map(|own| own.net.session.read(cx).get().network.clone())
                 .unwrap_or_default();
-            let said = phrase(
-                format!("This window is on {network}, not the console's network, so it stays out."),
-                format!("이 창은 기본 창과 다른 네트워크({network})의 것이라 따로 둡니다."),
-            );
+            let said = phrase!(this_window_is_on_network, network);
             return self.refused(said, cx);
         }
         if self.send_home(key, cx) {
@@ -3535,23 +3517,11 @@ impl Windows {
         }
         let label = &chain.label;
         if !on.rail.read(cx).lists(program) {
-            return self.refused(
-                phrase(
-                    format!("That link is to {label}, not this network."),
-                    format!("이 링크는 이 네트워크가 아니라 {label}의 것입니다."),
-                ),
-                cx,
-            );
+            return self.refused(phrase!(that_link_is_to_label, label), cx);
         }
         let name = crate::shell::screens::program_name(on.rail.read(cx).rows(), program);
         self.seat_opens(on, crate::runtime::intern(program), None, opens, cx);
-        self.refused(
-            phrase(
-                format!("That link is to {label}, not this network; opened {name}."),
-                format!("이 링크는 이 네트워크가 아니라 {label}의 것이라 {name}만 열었습니다."),
-            ),
-            cx,
-        );
+        self.refused(phrase!(that_link_is_to_label_not, label, name), cx);
     }
 
     fn visit_as_guest(
@@ -3741,10 +3711,7 @@ impl Windows {
             let copied = copying.await;
             let _ = this.update(cx, |this, cx| match copied {
                 Ok(true) => {
-                    let saved = phrase(
-                        "A copy of the node's key is saved.",
-                        "노드 키의 사본을 저장했습니다.",
-                    );
+                    let saved = phrase!(copy_of_nodes_key_is);
                     let toast = &this.common.toast;
                     toast.update(cx, |toast, cx| toast.done(saved, cx));
                 }

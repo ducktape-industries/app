@@ -57,7 +57,7 @@ impl LauncherLayer {
                 actions: sheet.verbs,
                 ..Footer::default()
             },
-            label: t.says("Network", "네트워크"),
+            label: say!(t, network),
             headline: sheet.title,
             lead: Some(sheet.lead),
             body: sheet.body,
@@ -75,7 +75,7 @@ impl LauncherLayer {
             return asked;
         }
         let reaching = known.named(&session.reaching);
-        let reaching = reaching.of(t);
+        let reaching = reaching.said(t);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
@@ -83,11 +83,11 @@ impl LauncherLayer {
         let note = [&session.endpoint_error, &session.unreached, &session.error]
             .into_iter()
             .find(|note| !note.is_empty())
-            .map(|note| note.of(t).clone());
+            .map(|note| note.said(t));
         let input = self.fields.endpoint.input(
             "endpoint",
             TextField {
-                label: t.says("Node address or access info", "노드 주소 또는 접속 정보"),
+                label: say!(t, node_address_or_access_info),
                 hint: None,
                 private: false,
                 error: note.clone(),
@@ -100,14 +100,8 @@ impl LauncherLayer {
             (Some(note), _) => Some(alert("connect-error", note.clone(), &ink)),
             (None, true) => {
                 let steps = [row(
-                    t.says(
-                        format!("Reaching {}", reaching),
-                        format!("{}에 닿는 중", reaching),
-                    ),
-                    t.says(
-                        "Waiting for the node to answer",
-                        "노드의 응답을 기다리는 중",
-                    ),
+                    say!(t, reaching_reaching, reaching),
+                    say!(t, waiting_for_node_to_answer),
                     Progress::Running,
                 )];
                 Some(
@@ -115,10 +109,7 @@ impl LauncherLayer {
                         div().id("connect-status"),
                         Role::Status,
                         accesskit::Live::Polite,
-                        t.says(
-                            format!("Reaching {}…", reaching),
-                            format!("{}에 닿는 중…", reaching),
-                        ),
+                        say!(t, reaching_dots, reaching),
                     )
                     .children(step_rows(&steps, &ink, t))
                     .into_any_element(),
@@ -128,7 +119,7 @@ impl LauncherLayer {
         };
         let form = field(
             "endpoint-label",
-            t.says("Node address or access info", "노드 주소 또는 접속 정보"),
+            say!(t, node_address_or_access_info),
             field_box(input, focused, note.is_some(), 44., &ink)
                 .font_family(theme::FAMILY_MONO)
                 .into_any_element(),
@@ -194,10 +185,7 @@ impl LauncherLayer {
                 .id(SharedString::from(format!("forget/{}", entry.url)))
                 .control(
                     Role::Button,
-                    t.says(
-                        format!("Forget {}", network.label()),
-                        format!("{} 잊기", network.label()),
-                    ),
+                    say!(t, forget_network, network = network.label()),
                 )
                 .cursor_pointer()
                 .flex_shrink_0()
@@ -227,7 +215,7 @@ impl LauncherLayer {
                 .flex()
                 .flex_col()
                 .child(
-                    tag("recent-title", t.says("Recent", "최근"), &ink)
+                    tag("recent-title", say!(t, recent), &ink)
                         .pb(px(8.))
                         .border_b_1()
                         .border_color(ink.line),
@@ -236,15 +224,9 @@ impl LauncherLayer {
                 .into_any_element()
         });
         let set_up = match self.founding.read(cx).entry() {
-            Entry::New => t.says("Set up a new node", "새 노드 설정"),
-            Entry::GoOn(None) => t.says(
-                "Go on founding your network",
-                "만들던 네트워크 이어서 만들기",
-            ),
-            Entry::GoOn(Some(network)) => t.says(
-                format!("Go on founding {network}"),
-                format!("{network} 이어서 만들기"),
-            ),
+            Entry::New => say!(t, set_up_new_node),
+            Entry::GoOn(None) => say!(t, go_on_founding_your_network),
+            Entry::GoOn(Some(network)) => say!(t, go_on_founding_network, network),
         };
         let set_up = closing(
             [ink::link_running(
@@ -258,14 +240,14 @@ impl LauncherLayer {
         )
         .into_any_element();
         let caption = match known.networks.is_empty() {
-            true => t.says("No network yet.", "아직 네트워크가 없습니다."),
-            false => t.says("A node, drawn in characters.", "글자로 그린 노드."),
+            true => say!(t, no_network_yet),
+            false => say!(t, node_drawn_in_characters),
         };
         let connect = ink::button(
             "connect",
             match session.connecting {
-                true => t.says("Connecting", "연결하는 중"),
-                false => t.says("Connect", "연결"),
+                true => say!(t, connecting),
+                false => say!(t, connect),
             },
             Kind::Primary,
             {
@@ -281,15 +263,13 @@ impl LauncherLayer {
                 caption,
                 now: None,
                 footer: Footer {
-                    nudge: session
-                        .connecting
-                        .then(|| t.says("Moves on by itself when the node answers.", "노드가 응답하면 저절로 넘어갑니다.")),
+                    nudge: session.connecting.then(|| say!(t, moves_on_by_itself_when)),
                     actions: vec![connect],
                     ..Footer::default()
                 },
-                label: t.says("Network", "네트워크"),
-                headline: t.says("Connect to a network", "네트워크에 연결"),
-                lead: Some(t.says("Any node on it will do. The node serves the programs you use and keeps your account.", "그 네트워크의 노드라면 어느 것이든 됩니다. 노드가 내가 쓰는 프로그램을 제공하고 내 계정을 지킵니다.")),
+                label: say!(t, network),
+                headline: say!(t, connect_to_network),
+                lead: Some(say!(t, any_node_on_it_will)),
                 body: std::iter::once(form.into_any_element())
                     .chain(recent)
                     .chain(std::iter::once(set_up))

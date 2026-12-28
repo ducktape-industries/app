@@ -413,11 +413,11 @@ async fn a_lost_session_says_why_in_both_languages_and_a_nodes_own_words_stay_as
             other => panic!("{other:?}"),
         }
     }
-    let closed = read(|follows, loss| loss.told(follows, CLOSED.into())).await;
-    assert_eq!(closed, Phrase::from(CLOSED));
+    let closed = read(|follows, loss| loss.told(follows, CLOSED)).await;
+    assert_eq!(closed, CLOSED);
     let stopped = |follows: &Follows, loss: &Loss| {
         follows.lost("the node stopped");
-        loss.told(follows, CLOSED.into());
+        loss.told(follows, CLOSED);
     };
     assert_eq!(read(stopped).await, own("the node stopped"));
 }

@@ -60,14 +60,15 @@ impl Fitting {
             [red, green, blue]
         };
         let colors = says::colors(self.dark);
+        let tongue = says::in_print(self.tongue);
         Setting {
             room: self.room,
             dark: self.dark,
             page: bytes(colors.page),
             ink: bytes(colors.ink),
             faces: crate::fonts::INTRO,
-            words: says::printed(self.tongue),
-            korean: self.tongue == Tongue::Korean,
+            words: says::printed(tongue),
+            korean: tongue == Tongue::brought("ko"),
             quiet: self.quiet,
         }
     }

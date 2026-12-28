@@ -4,6 +4,10 @@
 #![cfg(any(feature = "cef", feature = "native"))]
 
 #[cfg(feature = "cef")]
+#[macro_use(phrase, say)]
+extern crate ducktape_locale as _;
+
+#[cfg(feature = "cef")]
 mod a11y;
 #[cfg(feature = "cef")]
 mod asks;
@@ -96,7 +100,7 @@ fn dark() -> Option<bool> {
 }
 
 #[cfg(feature = "cef")]
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 #[cfg(feature = "cef")]
 use futures::StreamExt as _;
 #[cfg(feature = "cef")]
@@ -338,10 +342,7 @@ pub(crate) fn refused() -> Option<Phrase> {
     ENGINE.with_borrow(|engine| match &engine.status {
         Status::Refused(reason) => Some(reason.clone()),
         #[cfg(target_os = "linux")]
-        Status::Down => Some(phrase(
-            "The web view has shut down.",
-            "웹 보기가 종료되었습니다.",
-        )),
+        Status::Down => Some(phrase!(web_view_has_shut_down)),
         _ => None,
     })
 }
@@ -354,19 +355,13 @@ fn initialize(root: &Path) -> Result<Option<PathBuf>, Phrase> {
     let sandbox = true;
     #[cfg(target_os = "macos")]
     if !mac::load() {
-        return Err(phrase(
-            "The web view's framework is not beside the app.",
-            "웹 보기에 필요한 프레임워크가 앱 옆에 없습니다.",
-        ));
+        return Err(phrase!(web_views_framework_is_not));
     }
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let _ = std::fs::create_dir_all(root);
     if !handlers::initialize(sandbox, root) {
         let code = cef::get_exit_code();
-        return Err(phrase(
-            format!("The web view did not start (CEF exit code {code})."),
-            format!("웹 보기를 시작하지 못했습니다(CEF 종료 코드 {code})."),
-        ));
+        return Err(phrase!(web_view_did_not_start, code));
     }
     Ok(owed(sandbox, root.join(READ_UNCONFINED)))
 }
@@ -750,3 +745,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "cef")]
+ducktape_locale::sentences!();

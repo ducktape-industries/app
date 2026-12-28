@@ -2,57 +2,21 @@
 //! language the shell speaks, the design tokens as the page's CSS and the picture a pasted link to the page shows, filled into
 //! `www/index.html` as it is packed; and the policy an artifact is served under, filled into its worker and packed as a file of its own.
 
-pub struct Words {
-    pub loading: &'static str,
-    pub stopped: &'static str,
-    pub reload: &'static str,
-    pub kept: &'static str,
-    pub unread: &'static str,
-    pub again: &'static str,
-    pub held: &'static str,
-    pub outdated: &'static str,
-    pub full: &'static str,
-}
-
-pub const ENGLISH: Words = Words {
-    loading: "Loading Ducktape",
-    stopped: "The page stopped:",
-    reload: "Reload to start again.",
-    kept: "What you keep here is still here, your key included.",
-    unread: "This browser could not read it just now, so Ducktape did not open.",
-    again: "Reload",
-    held: "Ducktape is updating. Close its other tabs to go on.",
-    outdated: "A newer Ducktape is open in another tab. Reload this one to go on.",
-    full: "This browser has no storage left for Ducktape.",
-};
-
-pub const KOREAN: Words = Words {
-    loading: "Ducktape를 불러오는 중",
-    stopped: "페이지가 멈추었습니다:",
-    reload: "새로 고침하면 다시 시작합니다.",
-    kept: "저장된 내용과 키는 그대로 있습니다.",
-    unread: "이 브라우저가 지금 그 내용을 읽지 못해 Ducktape를 열지 않았습니다.",
-    again: "새로 고침",
-    held: "Ducktape를 업데이트하고 있습니다. 열려 있는 다른 Ducktape 탭을 닫으면 이어집니다.",
-    outdated: "다른 탭에 더 새로운 Ducktape가 열려 있습니다. 이 탭을 새로 고치면 이어집니다.",
-    full: "이 브라우저에 Ducktape가 쓸 저장 공간이 남아 있지 않습니다.",
-};
+use ducktape_locale::{BRINGS, Tongue};
 
 const TOKENS: &str = "/* tokens */";
 const WORDS: &str = "/* words */";
 const CARD_PICTURE: &str = "/* card picture */";
 const POLICY: &str = "/* policy */";
 
-pub fn words_for(languages: &[String]) -> &'static Words {
-    match view_wire::locale::pick(languages, "en", &["ko"]) {
-        "ko" => &KOREAN,
-        _ => &ENGLISH,
-    }
-}
-
+/// What the page says once it stopped, to a reader of `languages`.
 pub fn stop_note(languages: &[String], said: &str) -> String {
-    let words = words_for(languages);
-    format!("{} {said}\n{}", words.stopped, words.reload)
+    let t = Tongue::among(languages);
+    format!(
+        "{} {said}\n{}",
+        say!(t, page_stopped),
+        say!(t, reload_to_start_again)
+    )
 }
 
 fn index(template: &str) -> String {
@@ -68,8 +32,31 @@ pub fn packed(path: &str) -> Option<String> {
         "index.html" => Some(index(include_str!("../www/index.html"))),
         "artifact/sw.js" => Some(worker(include_str!("../www/artifact/sw.js"))),
         "artifact/policy" => Some(ducktape_artifact_fence::origin_policy()),
+        #[cfg(not(target_family = "wasm"))]
+        "sentences.json" => Some(sentences()),
         _ => None,
     }
+}
+
+/// Each sentence of the app a network may word, in English, by its crate and its name: what a language is written from.
+#[cfg(not(target_family = "wasm"))]
+fn sentences() -> String {
+    use std::collections::BTreeMap;
+
+    let crates = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+    let open = ducktape_locale::OPEN_IN.map(|of| {
+        let folder = match of.strip_prefix("ducktape-") {
+            Some("app") => crates.join(".."),
+            named => crates.join(named.unwrap_or(of)),
+        };
+        let said = std::fs::read_to_string(folder.join("pack/en.json"));
+        let said = said.expect("a pack of the app's reads");
+        let said: BTreeMap<String, BTreeMap<String, String>> =
+            serde_json::from_str(&said).expect("a pack is JSON");
+        (of, said["a_network_may_word"].clone())
+    });
+    let open: BTreeMap<_, _> = open.into();
+    serde_json::to_string_pretty(&open).expect("sentences write as JSON")
 }
 
 fn worker(template: &str) -> String {
@@ -111,14 +98,17 @@ fn colours(palette: &design::Palette) -> String {
 }
 
 fn words() -> String {
-    let said = |words: &Words| {
-        serde_json::json!({
-            "loading": words.loading,
-            "stopped": words.stopped,
-            "reload": words.reload,
-        })
+    let said = |tag: &str| {
+        let t = Tongue::brought(tag);
+        let said = serde_json::json!({
+            "loading": say!(t, loading_ducktape),
+            "stopped": say!(t, page_stopped),
+            "reload": say!(t, reload_to_start_again),
+        });
+        (tag.to_owned(), said)
     };
-    serde_json::json!({ "en": said(&ENGLISH), "ko": said(&KOREAN) }).to_string()
+    let each: serde_json::Map<_, _> = BRINGS.map(said).into_iter().collect();
+    serde_json::Value::Object(each).to_string()
 }
 
 #[cfg(test)]
@@ -142,8 +132,19 @@ mod tests {
                 "{background} is not on the page"
             );
         }
-        assert!(page.contains(super::KOREAN.loading));
-        assert!(page.contains(super::ENGLISH.reload));
+        assert!(page.contains(r#""ko":{"loading":"Ducktape를 불러오는 중""#));
+        assert!(page.contains(r#""reload":"Reload to start again.""#));
+    }
+
+    #[test]
+    fn a_translator_reads_each_sentence_a_network_may_word_and_no_other() {
+        let sentences = super::packed("sentences.json").unwrap();
+        let sentences: serde_json::Value = serde_json::from_str(&sentences).unwrap();
+        for of in ducktape_locale::OPEN_IN {
+            assert_ne!(sentences[of].as_object().map(|said| said.len()), Some(0));
+        }
+        assert_eq!(sentences["ducktape-app"]["this_language"], "English");
+        assert!(sentences["ducktape-app"].get("approve").is_none());
     }
 
     #[test]
@@ -163,23 +164,6 @@ mod tests {
         let worker = super::packed("artifact/sw.js").unwrap();
         assert!(worker.contains(&format!("const POLICY = \"{policy}\";")));
         assert!(!worker.contains(super::POLICY));
-    }
-
-    #[test]
-    fn the_page_speaks_korean_to_a_korean_browser_and_english_otherwise() {
-        assert_eq!(
-            super::words_for(&tags(&["ko-KR", "en"])).loading,
-            super::KOREAN.loading
-        );
-        assert_eq!(
-            super::words_for(&tags(&["en-US", "ko"])).loading,
-            super::ENGLISH.loading
-        );
-        assert_eq!(
-            super::words_for(&tags(&["fr"])).loading,
-            super::ENGLISH.loading
-        );
-        assert_eq!(super::words_for(&[]).loading, super::ENGLISH.loading);
     }
 
     #[test]

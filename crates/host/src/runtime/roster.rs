@@ -5,7 +5,7 @@ use super::faces::{Face, Faces};
 use super::names::Names;
 use super::*;
 use crate::shortcuts::Hears;
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 
 /// What every view is handed: its session, whether a node has said which account its key holds, and which
 /// programs the network runs under another id, which each view is told as its own program sees it.
@@ -94,7 +94,7 @@ pub fn key_props(key: Option<&crate::backend::KeySeat>, t: ducktape_locale::Tong
         KeySeat::Open(public) => KeyState::Open(public.clone()),
         KeySeat::Password => KeyState::Password,
         KeySeat::Locked => KeyState::Locked,
-        KeySeat::Failed(why) => KeyState::Failed(why.said().of(t).to_string()),
+        KeySeat::Failed(why) => KeyState::Failed(why.said().said(t).to_string()),
     })
 }
 
@@ -651,9 +651,8 @@ impl Network {
             (None, Some(client)) => {
                 crate::backend::views::view_of(&client, &code, bare, || {}).await
             }
-            (None, None) => Err(crate::backend::blobs::Fetch::Unreachable(phrase(
-                "not connected to a node yet",
-                "아직 노드에 연결되지 않았습니다",
+            (None, None) => Err(crate::backend::blobs::Fetch::Unreachable(phrase!(
+                not_connected_to_node_yet
             ))),
         }
     }
@@ -771,10 +770,7 @@ pub async fn visit(
     let (home, home_seat) = home;
     let Some((link, peer)) = open_link(&home, &home_seat, to).await? else {
         let home_network = home_seat.network();
-        return Err(phrase(
-            format!("{home_network} has no open link to that network."),
-            format!("{home_network}에는 그 네트워크로 열린 링크가 없습니다."),
-        ));
+        return Err(phrase!(home_network_has_no_open_link, home_network));
     };
     Ok(Guest {
         home_seat,
@@ -1475,8 +1471,8 @@ pub enum Note {
 impl Note {
     pub fn said(self, t: ducktape_locale::Tongue) -> ducktape_locale::Words {
         match self {
-            Note::Loading => t.says("Loading", "불러오는 중"),
-            Note::Failed => t.says("Failed", "실패"),
+            Note::Loading => say!(t, loading),
+            Note::Failed => say!(t, failed),
         }
     }
 }
@@ -1696,20 +1692,14 @@ fn spawn_roster_read(
             }
         });
         if read.catch_unwind().await.is_err() {
-            let stopped = Failure::Refused(phrase(
-                "the read of the network's programs stopped",
-                "네트워크의 프로그램을 읽다가 멈췄습니다",
-            ));
+            let stopped = Failure::Refused(phrase!(read_of_networks_programs_stopped));
             network.notifiers.unlisted(&asked_of, &stopped);
             network.roster.read_failed(&network.seats, stopped);
         }
         then();
     });
     if let Err(error) = &spawned {
-        let failure = Failure::Refused(phrase(
-            format!("no thread to read the programs on: {error}"),
-            format!("프로그램을 읽을 스레드를 만들지 못했습니다: {error}"),
-        ));
+        let failure = Failure::Refused(phrase!(no_thread_to_read_programs, error));
         on.notifiers.unlisted(&left, &failure);
         on.roster.read_failed(&on.seats, failure);
         tracing::warn!(

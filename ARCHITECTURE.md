@@ -67,7 +67,8 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
 
 A view built at another wire level runs all the same: each side reads what
 the other appended, and the host sends a view only the events its level
-reads. The wire's scenarios (`view_wire::scenario`, programs
+reads. Only a view of a later level that stops is said to be made for a newer
+app: one of an earlier level is read whole, so its fault is its own. The wire's scenarios (`view_wire::scenario`, programs
 `crates/sdk/view-wire/scenarios/`) are the contract both halves replay;
 `src/shell/entities/windows_tests/scenarios.rs` replays every scenario up to
 this host's level. A change of behaviour adds a scenario at a new level in
@@ -835,19 +836,55 @@ The reader's languages are one global, `ducktape_host::locale::Languages`,
 which only `locale::choose` sets: the language chosen in Settings, else the
 OS's. A view is told them, as it is told the look and the size of its room, by
 its seat's turn alone, so each global a turn reads for its view wakes the seat
-as it moves (`Seat::on`), else a view at rest keeps the old one. The app's own
-words are typed in `crates/locale`. A label, a notice or a
-sheet takes `Words`, and `t.says(english, korean)` makes them, so words in one
-language do not compile. `Words::as_is` marks text that is no word of the
-app's: a name, a number, an answer someone else wrote. A state, an error or a
-notice made before anyone reads it holds a `Phrase`, both languages together,
-and the layer that draws it takes one with `of(t)`, so it follows a language
-chosen later. What no type can hold, the unit tests in `crates/locale/src/bare.rs`
-read out of the sources: gpui's own calls take any text, and so do `as_is` and
+as it moves (`Seat::on`), else a view at rest keeps the old one. Han characters
+are drawn with the faces of the first of them that writes in Han or Hangul
+(`fonts::draw_for`), since one character differs from language to language.
+
+The app's own sentences are data. Each crate that says something keeps its own in
+its `pack/`, a file a language, English and Korean, and its build script
+(programs' `crates/sdk/sentences`) gives code each by its name: `phrase!(left,
+by)` is the sentence before anyone reads it, `say!(t, left, by)` what it says to
+one reader, with its values and their names checked as it compiles. A label, a
+notice or a sheet takes `Words`, a state or an error a `Phrase`, and the layer
+that draws it says it (`said(t)`), so it follows a language chosen later. A
+sentence is whole: none is joined from parts, for no two languages join them
+alike. A count is one in the English already, `{n, number}` or a plural, for
+another language may have more forms of a word than English. `Words::as_is` marks
+text that is no word of the app's: a name, a number, an answer someone else wrote.
+What no type can hold, the unit tests in `crates/locale/src/bare.rs` read out of
+the sources and the packs: gpui's own calls take any text, and so do `as_is` and
 `io::Error::other`, and none is given a sentence in one language or an error
-whole. A page's script (`crates/av/src/**/*.js`) answers with a code or the
-browser's own words, never a sentence, and the Rust that called it words the
-code.
+whole; every pack says the same sentences in every language the app brings, and
+code that ships says each. A page's script (`crates/av/src/**/*.js`) answers with
+a code or the browser's own words, never a sentence, and the Rust that called it
+words the code.
+
+A language of the app's is added by its files alone, `pack/<tag>.json` in every crate that
+has a pack: which languages the app brings is read from the files of its own
+(`crates/locale/build.rs`), and Settings lists each by the name it has for itself
+(`this_language`). It comes to everyone with the app's next update.
+
+A network may have a language the app does not bring, for itself, with no update of the app.
+The view in a network's profile role hears which languages the reader wants before
+any the app brings (`host.words_wanted`) and hands over what its network says for
+the app's sentences (`host.network_words`, `runtime/kernel/worn.rs`), and the app
+knows no program by it. `Known` keeps it for each network, in `words.json`
+(`backend/words.rs`), until the network is left. The app speaks with one network at
+a time, the first on the rail that has the language wanted most, so its menus keep
+their words from network to network and with none reached; Settings offers every
+language some network has. `ducktape_locale::network` holds the lines being said and
+checks each itself: a line is said only for a sentence the app has in the very
+English it was put for, whose values it fits, and which stands under
+`a_network_may_word` in its crate's `pack/en.json`. The rest stand under
+`no_network_may_word`, and the build refuses a sentence under neither. None that
+allows, deletes, leaves, stops, installs or signs, or says who or what asks for
+it, is open: with it one network could word the button that acts on another.
+What asks for a yes speaks `Tongue::asking`, the app's own words alone, down to
+its Close: a consent card is drawn from words made in each language the app
+brings, and `crates/locale/src/bare.rs` refuses a dialog, a sheet or a bar that
+asks in another tongue, unless it names it among those that ask for no yes.
+The app's own English and Korean are never reworded. `/app/sentences.json` of the
+web app lists what is open.
 
 A layer that draws takes `Tongue::of(cx)`, and a derived slice
 `locale::read(reads)`, which derives again when the language moves. Where the
@@ -861,11 +898,11 @@ views' members lent (`OsServices::lend`). Views hear the same languages as the v
 `Event::Locale`. Code decides on a state or an id, never on what it says.
 
 A fault's own words (an OS error, a node's answer, what a parser met, a trap)
-stay as they came, inside or under a sentence the app says in both languages:
+stay as they came, inside or under a sentence of the app's own:
 `noded_client::Error::said` and `noded_client::words` hold those for a node, a
 network and a file, and `ducktape_av::Status::failed` takes a system's error as
-an error, never as a string. What the app itself refuses is in both languages
-inside that sentence too, so an error that can carry it holds a `Phrase`:
+an error, never as a string. What the app itself refuses is a sentence of its
+pack inside that sentence too, so an error that can carry it holds a `Phrase`:
 `words::own` takes a system's words in, and an `io::Error` carries the app's as
 `ducktape_locale::Told` (`words::Told`), through a sound's decoder as through a
 file. Where a system's player hands back one language, the film keeps why its

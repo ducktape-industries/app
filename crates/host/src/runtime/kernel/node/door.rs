@@ -29,6 +29,7 @@ async fn at_the_node(client: &RpcClient) -> Result<Option<methods::HaloDoor>, wi
     Ok(Some(methods::HaloDoor {
         address: stands.then(|| client.endpoint().to_owned()),
         halo,
+        ends_with_app: Some(false),
     }))
 }
 
@@ -43,6 +44,7 @@ async fn here(client: &RpcClient) -> Result<Option<methods::HaloDoor>, wire::Err
         Ok(methods::HaloDoor {
             address: Some(serving.http),
             halo: Some(halo),
+            ends_with_app: Some(true),
         })
     });
     door.transpose()

@@ -131,7 +131,7 @@ impl Entry {
     /// Its title and body as `t` reads them: a program's as it wrote them.
     pub fn said(&self, t: Tongue) -> (Words, Words) {
         match &self.own {
-            Some((title, body)) => (title.of(t).clone(), body.of(t).clone()),
+            Some((title, body)) => (title.said(t), body.said(t)),
             None => (
                 Words::as_is(self.title.clone()),
                 Words::as_is(self.body.clone()),
@@ -691,8 +691,8 @@ impl Center {
             id,
             program: HOST.to_owned(),
             view: "Ducktape".to_owned(),
-            title: title.of(Tongue::English).to_string(),
-            body: body.of(Tongue::English).to_string(),
+            title: title.english().to_string(),
+            body: body.english().to_string(),
             tag: tag.to_owned(),
             link: String::new(),
             at: wall,

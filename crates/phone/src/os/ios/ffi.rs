@@ -91,6 +91,7 @@
 use crate::os::keeps::KEEPS;
 use ducktape_host::contract::{KeepDone, Unkeep};
 use ducktape_host::files::CopiesDone;
+use ducktape_host::locale::Tongue;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
@@ -160,13 +161,16 @@ pub(crate) fn keep(path: &Path, done: KeepDone) -> Unkeep {
 }
 
 unsafe extern "C" {
-    fn ducktape_phone_speaks(korean: u8);
+    fn ducktape_phone_speaks(words: *const c_char);
 }
 
-/// The language the shell speaks, for the launcher's own words (its pickers, its pages).
-pub(crate) fn speaks(korean: bool) {
-    // SAFETY: a Swift `@_cdecl` entry taking a byte, any thread (it hands on to the main queue).
-    unsafe { ducktape_phone_speaks(u8::from(korean)) }
+/// The launcher's own words (its pickers, its pages) in the language the app speaks (`launcher::words`).
+pub(crate) fn speaks(words: &str) {
+    let Ok(words) = CString::new(words) else {
+        return;
+    };
+    // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the call (it copies it), any thread.
+    unsafe { ducktape_phone_speaks(words.as_ptr()) }
 }
 
 /// The launcher's answer to the pick `ticket`: `paths` a JSON array of the
@@ -318,6 +322,7 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
     };
     let (documents, caches) = (documents.map(PathBuf::from), caches.map(PathBuf::from));
     crate::os::install_log(caches.as_deref());
+    crate::os::tell(Tongue::among(ducktape_host::locale::of_reader(None)));
     let (Some(documents), Some(caches)) = (documents, caches) else {
         tracing::error!(target: "ducktape::phone", "the launcher passed no app container");
         std::process::abort();

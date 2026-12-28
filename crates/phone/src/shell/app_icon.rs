@@ -6,7 +6,7 @@ use super::look::{self, Palette, Spoken as _};
 use crate::os::{app_icon, wear_app_icon};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Both, Tongue, phrase};
+use ducktape_host::locale::{Phrase, Tongue};
 use gpui_kit::{
     Context, Div, FocusHandle, FontWeight, Image, ImageFormat, InteractiveElement as _,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, img,
@@ -17,26 +17,26 @@ use std::sync::{Arc, LazyLock};
 /// An icon set of `phone/ios/Assets.xcassets`, and how Settings shows it.
 pub(super) struct AppIcon {
     pub set: &'static str,
-    name: Both<&'static str>,
+    name: Phrase,
     picture: &'static [u8],
 }
 
 macro_rules! icons {
-    ($($set:literal $english:literal $korean:literal,)*) => {
+    ($($set:literal $name:ident,)*) => {
         &[$(AppIcon {
             set: $set,
-            name: Both::new($english, $korean),
+            name: crate::sentences::$name,
             picture: include_bytes!(concat!("../../../../assets/app-icons/", $set, ".png")),
         }),*]
     };
 }
 
 pub(super) const ICONS: &[AppIcon] = icons![
-    "AppIcon" "Duck" "오리",
-    "Kiwi" "Kiwi" "키위새",
-    "Penguin" "Penguin" "펭귄",
-    "Dachshund" "Dachshund" "닥스훈트",
-    "Badger" "Badger" "오소리",
+    "AppIcon" duck,
+    "Kiwi" kiwi,
+    "Penguin" penguin,
+    "Dachshund" dachshund,
+    "Badger" badger,
 ];
 
 static PICTURES: LazyLock<Vec<Arc<Image>>> = LazyLock::new(|| {
@@ -52,7 +52,7 @@ const FRAME: f32 = HOME_SCREEN_SIDE + 4. * RING;
 pub(super) fn picker(stop: &FocusHandle, palette: Palette, cx: &mut Context<Root>) -> Option<Div> {
     let worn = app_icon()?;
     let t = Tongue::of(cx);
-    let title = t.says("App icon", "앱 아이콘");
+    let title = say!(t, app_icon);
     let worn_at = ICONS.iter().position(|icon| icon.set == worn);
     let stop_at = worn_at.unwrap_or_default();
     let choices = ICONS.iter().zip(&*PICTURES).enumerate();
@@ -146,10 +146,7 @@ impl Root {
     fn icon_answered(&mut self, answer: Result<(), String>, cx: &mut Context<Self>) {
         cx.notify();
         if let Err(why) = answer {
-            let said = phrase(
-                format!("The app's icon was not changed: {why}"),
-                format!("앱 아이콘을 바꾸지 못했습니다: {why}"),
-            );
+            let said = phrase!(apps_icon_was_not_changed, why);
             self.refused(said, cx);
         }
     }

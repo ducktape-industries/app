@@ -141,7 +141,7 @@ fn taken(write: Write) -> kernel::Answer {
         Ok(()) => return kernel::done(),
         Err(refusal) => crate::copies::why(&refusal),
     };
-    let why = refusal.of(crate::locale::Tongue::English);
+    let why = refusal.english();
     Err(picker::fault(why.to_string()))
 }
 

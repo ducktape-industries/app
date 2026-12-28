@@ -1,0 +1,54 @@
+{
+  "agents": [
+    "Agents",
+    "에이전트"
+  ],
+  "network_answered_notice_in_shape": [
+    "the network answered a notice in a shape this app does not read",
+    "네트워크가 이 앱이 읽지 못하는 형태로 알림에 답했습니다"
+  ],
+  "network_says_nothing_of_this": [
+    "the network says nothing of this ring",
+    "네트워크에 이 전화에 대한 정보가 없습니다"
+  ],
+  "networks_node_has_not_come": [
+    "the network's node has not come to this notice yet",
+    "네트워크의 노드가 아직 이 알림까지 따라오지 못했습니다"
+  ],
+  "new_notice_open_ducktape_to": [
+    "A new notice. Open Ducktape to read it.",
+    "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
+  ],
+  "notice_came_that_this_device": [
+    "A notice came that this device could not open. Open Ducktape to see it.",
+    "이 기기에서 열지 못한 알림이 왔습니다. Ducktape를 열어 확인하세요."
+  ],
+  "notice_was_taken_back": [
+    "A notice was taken back.",
+    "알림 하나가 취소되었습니다."
+  ],
+  "this_devices_store_made_no": [
+    "this device's store made no change it was asked for",
+    "이 기기의 저장소가 요청한 변경을 하지 않았습니다"
+  ],
+  "this_devices_store_refused_why": [
+    "this device's store refused: {why}",
+    "이 기기의 저장소가 거부했습니다: {why}"
+  ],
+  "this_notice_takes_no_answer": [
+    "this notice takes no answer any more",
+    "이 알림에는 더 이상 답장할 수 없습니다"
+  ],
+  "unread": [
+    "Unread",
+    "안 읽은 대화"
+  ],
+  "waiting_for_you": [
+    "Waiting for you",
+    "답할 일"
+  ],
+  "what_this_device_keeps_for": [
+    "what this device keeps for pushes could not be written: {error}",
+    "이 기기가 푸시를 위해 보관하는 정보를 쓰지 못했습니다: {error}"
+  ]
+}

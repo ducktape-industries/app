@@ -14,7 +14,7 @@
 
 use crate::shell::entities::Entities;
 use ducktape_host::contract::Lent;
-use ducktape_host::locale::{Phrase, Tongue};
+use ducktape_host::locale::Phrase;
 use gpui_kit::{App, Entity};
 use push::{Address, Allowed, Device, Kept, Kind, Registrar, RelayAt, Woken};
 use std::ffi::{CStr, CString, c_void};
@@ -178,7 +178,7 @@ impl Mac {
         // SAFETY: the two keep `wake::swift`'s contract, and the library stays loaded.
         let kept = unsafe { Swift::new(get, set) };
         kept.get("push-networks")
-            .map_err(|refused| refused.of(Tongue::English).to_string())?;
+            .map_err(|refused| refused.english().to_string())?;
         let items = Shown {
             kept,
             // SAFETY: takes nothing, on any thread.
@@ -194,7 +194,7 @@ impl Mac {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_host::locale::Both;
+    use ducktape_host::locale::Phrase;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
@@ -206,7 +206,7 @@ mod tests {
     impl Store for Memory {
         fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
             match name {
-                "locked" => Err(Both::new("locked", "잠겨 있습니다").into()),
+                "locked" => Err(Phrase::as_is("locked")),
                 _ => Ok(self.0.lock().unwrap().get(name).cloned()),
             }
         }

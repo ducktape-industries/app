@@ -834,7 +834,7 @@ async fn delivered(packet: &Packet, sent: SentPacket, home: &RpcClient) -> Optio
         Ok(Reply::Status(status)) => status,
         Ok(_) => None,
         Err(unanswered) => {
-            let unanswered = unanswered.of(ducktape_locale::Tongue::English);
+            let unanswered = unanswered.english();
             tracing::debug!(target: "ducktape::app", %unanswered, "a sent packet's status not answered");
             return None;
         }

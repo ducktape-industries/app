@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use ducktape_av::choice::Named;
 use ducktape_av::{Status, voice};
-use ducktape_locale::{Both, Tongue};
+use ducktape_locale::{Phrase, Tongue};
 use ducktape_voice_call::{Call, Heard, Refused, Stream};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
@@ -252,8 +252,8 @@ fn permitted(asker: Asker) -> impl futures::Stream<Item = Event> {
     })
 }
 
-fn silenced(why: Both<&'static str>, t: Tongue) -> methods::VoiceItem {
-    let problem = why.of(t).to_string();
+fn silenced(why: Phrase, t: Tongue) -> methods::VoiceItem {
+    let problem = why.said(t).to_string();
     methods::VoiceItem::Microphone { problem }
 }
 

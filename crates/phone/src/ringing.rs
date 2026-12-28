@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use futures::executor::block_on;
 use wake::{Items, Kind, Woken};
 
@@ -81,23 +81,12 @@ pub(crate) fn settled(id: &str) {
 
 /// The link that answers the ring `id`, the one that leaves it kept for `left`.
 pub(crate) fn answered(items: &dyn Items, id: &str) -> Result<String, Phrase> {
-    let (network, ring) = block_on(wake::item_of(items, id)).ok_or_else(|| {
-        phrase(
-            "this phone no longer knows the network that rang",
-            "전화가 온 네트워크를 이 휴대폰이 더 이상 알지 못합니다",
-        )
-    })?;
-    let links = waited(wake::links(&network, ring)).map_err(|error| {
-        phrase(
-            format!("this phone could not ask that network: {error}"),
-            format!("이 휴대폰이 그 네트워크에 묻지 못했습니다: {error}"),
-        )
-    })??;
+    let (network, ring) =
+        block_on(wake::item_of(items, id)).ok_or(phrase!(this_phone_no_longer_knows))?;
+    let links = waited(wake::links(&network, ring))
+        .map_err(|error| phrase!(this_phone_could_not_ask, error))??;
     if links.answer.is_empty() {
-        return Err(phrase(
-            "the network gave the call no link to open",
-            "네트워크가 이 전화를 열 링크를 주지 않았습니다",
-        ));
+        return Err(phrase!(network_gave_call_no_link));
     }
     leaves().insert(id.to_owned(), links.leave);
     Ok(links.answer)
@@ -121,7 +110,7 @@ pub(crate) struct Unsent {
 /// Sends the words `typed` on the notice `id`.
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn sent(items: &dyn Items, id: &str, typed: &str, languages: &str) -> Option<Unsent> {
-    let title = phrase("Your reply was not sent", "답장을 보내지 못했습니다");
+    let title = phrase!(your_reply_was_not_sent);
     unsent(items, push::answer(items, id, typed), title, languages)
 }
 
@@ -132,10 +121,7 @@ pub(crate) fn pressed(
     (chain, program, op): (&str, &str, &str),
     languages: &str,
 ) -> Option<Unsent> {
-    let title = phrase(
-        "What you pressed was not sent",
-        "누르신 답을 보내지 못했습니다",
-    );
+    let title = phrase!(what_you_pressed_was_not);
     unsent(
         items,
         push::press(items, chain, program, op),
@@ -152,12 +138,12 @@ fn unsent(
     languages: &str,
 ) -> Option<Unsent> {
     let why = block_on(rt::task::entered(sending)).err()?;
-    let error = why.of(ducktape_host::locale::Tongue::English);
+    let error = why.english();
     tracing::error!(target: "ducktape::phone", %error, "what a person sent with the app closed was not sent");
     let tongue = block_on(wake::tongue(items, languages));
     Some(Unsent {
-        title: title.of(tongue).to_string(),
-        why: why.of(tongue).to_string(),
+        title: title.said(tongue).to_string(),
+        why: why.said(tongue).to_string(),
     })
 }
 
@@ -174,16 +160,12 @@ fn leaves() -> std::sync::MutexGuard<'static, BTreeMap<String, String>> {
 /// nothing opens.
 #[cfg(target_os = "ios")]
 pub(crate) fn answer(id: String, failed: impl FnOnce() + Send + 'static) {
-    use ducktape_host::locale::Tongue;
     std::thread::spawn(move || match answered(&*crate::device::items(), &id) {
         Ok(link) => crate::os::link(link),
         Err(why) => {
-            let error = why.of(Tongue::English);
+            let error = why.english();
             tracing::error!(target: "ducktape::phone", id, %error, "an answered call did not open");
-            crate::os::say(phrase(
-                format!("The call did not open: {error}"),
-                format!("전화를 열지 못했습니다: {}", why.of(Tongue::Korean)),
-            ));
+            crate::os::say(phrase!(call_did_not_open, why));
             failed();
         }
     });

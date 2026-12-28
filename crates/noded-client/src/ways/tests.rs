@@ -10,7 +10,7 @@ use super::{Carried, Opened, Opener, Route, hold, let_go, of, release};
 use crate::wire::Status;
 use crate::words::Told;
 use crate::{Client, Error};
-use ducktape_locale::{Tongue, phrase};
+use ducktape_locale::Tongue;
 
 const NODE: [u8; 32] = [7; 32];
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\nconnection: close\r\n\r\nway";
@@ -48,7 +48,7 @@ struct Stopped;
 
 impl Opener for Stopped {
     fn open(&self) -> Opened {
-        let said = phrase("the way has stopped", "길이 멈췄습니다");
+        let said = crate::sentences::node_closed_session;
         Box::pin(async move { Err(io::Error::other(Told(said))) })
     }
 }
@@ -62,8 +62,8 @@ async fn why_the_app_opened_no_way_is_said_in_both_languages() {
     let client = Client::new(base.clone());
     let missed = client.http().get(&format!("{base}/v1/status")).await;
     let said = missed.err().expect("no way opened").said();
-    let korean = said.of(Tongue::Korean);
-    assert!(korean.ends_with("길이 멈췄습니다"), "{korean}");
+    let korean = said.said(Tongue::brought("ko"));
+    assert!(korean.ends_with("노드가 연결을 닫았습니다"), "{korean}");
     release(&base, &opener);
 }
 
@@ -97,7 +97,10 @@ async fn a_base_with_no_address_is_asked_over_its_way_alone_and_says_why_that_fa
     let client = Client::new(base);
     let missed = client.http().get(&format!("{base}/v1/status")).await;
     let why = missed.err().expect("no way opened").why();
-    assert_eq!(why.of(Tongue::Korean).to_string(), "길이 멈췄습니다");
+    assert_eq!(
+        why.said(Tongue::brought("ko")).to_string(),
+        "노드가 연결을 닫았습니다"
+    );
     release(base, &opener);
 }
 

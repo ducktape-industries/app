@@ -3,6 +3,9 @@
 //! Without feature `capture` the crate is empty (`Cargo.toml` says why).
 #![cfg(feature = "capture")]
 
+#[macro_use(phrase)]
+extern crate ducktape_locale as _;
+
 use ducktape_locale::Phrase;
 #[cfg(not(any(
     target_os = "linux",
@@ -115,10 +118,7 @@ pub use sound::Sound;
 pub use speaker::{Stopper, Stopping, play_chime, play_sound, stopping};
 
 #[cfg(target_os = "ios")]
-const MICROPHONE_TAKEN: ducktape_locale::Both<&str> = ducktape_locale::Both::new(
-    "A call, another app or the background took the microphone.",
-    "통화나 다른 앱이 마이크를 가져갔거나, 앱이 백그라운드로 가서 마이크가 꺼졌습니다.",
-);
+const MICROPHONE_TAKEN: ducktape_locale::Phrase = crate::sentences::call_another_app_or_background;
 
 /// What a piece emits whenever any of it changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -172,7 +172,7 @@ pub enum Kind {
 /// How a person allows `kind` once this system refused it
 /// ([`Status::Denied`]), in one line.
 #[cfg(not(target_family = "wasm"))]
-pub fn allow(kind: Kind) -> ducktape_locale::Both<&'static str> {
+pub fn allow(kind: Kind) -> ducktape_locale::Phrase {
     platform::allow(kind)
 }
 
@@ -183,3 +183,5 @@ pub fn allow(kind: Kind) -> ducktape_locale::Both<&'static str> {
 pub fn settings_page(kind: Kind) -> Option<&'static str> {
     platform::settings_page(kind)
 }
+
+ducktape_locale::sentences!();

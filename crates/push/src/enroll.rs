@@ -4,7 +4,7 @@
 use abi::open::Open;
 use ducktape_host::backend::{keyring_of, rpc_client, upgrade};
 use ducktape_host::contract::os;
-use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
+use ducktape_host::locale::{Phrase, Tongue};
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::identity;
 use noded_client::wire::{Layer, Status, salt, sign};
@@ -21,34 +21,13 @@ use wake::{Network, Sealing, Talk};
 use crate::{Address, Device, Here, Kept, Off, Reached, cards};
 
 const READER: &str = "notices on this device";
-pub(crate) const NO_KEY: Both<&str> = Both::new(
-    "this device keeps no key for that network",
-    "이 기기에 그 네트워크의 키가 없습니다",
-);
-pub(crate) const KEY_MOVED: Both<&str> = Both::new(
-    "another key is kept for that network now",
-    "이제 그 네트워크에는 다른 키가 보관되어 있습니다",
-);
-pub(crate) const UNKNOWN: Both<&str> = Both::new(
-    "this device no longer knows that network",
-    "이 기기가 그 네트워크를 더 이상 알지 못합니다",
-);
-pub(crate) const ELSEWHERE: Both<&str> = Both::new(
-    "another network answers at that address now",
-    "이제 그 주소에서는 다른 네트워크가 답합니다",
-);
-pub(crate) const UNOPENED: Both<&str> = Both::new(
-    "this device's key for that network still waits for the person's answer",
-    "그 네트워크에 쓰는 이 기기의 키가 아직 사용자의 확인을 기다리고 있습니다",
-);
-const NO_NODE: Both<&str> = Both::new(
-    "no listed node serves that network",
-    "목록에 그 네트워크의 노드가 없습니다",
-);
-const UNREAD: Both<&str> = Both::new(
-    "the push program answered something this app does not read",
-    "푸시 프로그램이 이 앱이 읽지 못하는 답을 했습니다",
-);
+pub(crate) const NO_KEY: Phrase = crate::sentences::this_device_keeps_no_key;
+pub(crate) const KEY_MOVED: Phrase = crate::sentences::another_key_is_kept_for;
+pub(crate) const UNKNOWN: Phrase = crate::sentences::this_device_no_longer_knows;
+pub(crate) const ELSEWHERE: Phrase = crate::sentences::another_network_answers_at_that;
+pub(crate) const UNOPENED: Phrase = crate::sentences::this_devices_key_for_that;
+const NO_NODE: Phrase = crate::sentences::no_listed_node_serves_that;
+const UNREAD: Phrase = crate::sentences::push_program_answered_something_this;
 
 /// What one network should keep of this device: its enrollment, or none once it left the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,21 +85,15 @@ impl Failed {
 pub(crate) type Settled<T> = Result<T, Failed>;
 
 pub(crate) fn unread() -> Failed {
-    Failed::Stopped(UNREAD.into())
+    Failed::Stopped(UNREAD)
 }
 
 fn unkeyed(why: &str) -> Phrase {
-    phrase(
-        format!("this device's key for that network does not read: {why}"),
-        format!("그 네트워크에 쓰는 이 기기의 키를 읽지 못했습니다: {why}"),
-    )
+    phrase!(this_devices_key_for_that_network, why)
 }
 
 pub(crate) fn unsealed(refused: &delivery::Refused) -> Phrase {
-    phrase(
-        format!("this device's address could not be sealed: {refused}"),
-        format!("이 기기의 주소를 봉인하지 못했습니다: {refused}"),
-    )
+    phrase!(this_devices_address_could_not, refused)
 }
 
 pub(crate) fn unreached(error: noded_client::Error) -> Failed {
@@ -157,10 +130,7 @@ impl Rows {
         let items = self.0.clone();
         match rt::task::blocking_on(move || work(items)).await {
             Ok(done) => done,
-            Err(lost) => Err(phrase(
-                format!("what this device was asked to keep was lost: {lost}"),
-                format!("이 기기에 보관하려던 정보가 유실됐습니다: {lost}"),
-            )),
+            Err(lost) => Err(phrase!(what_this_device_was_asked, lost)),
         }
     }
 
@@ -244,7 +214,7 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
     let keys = upgrade::network_keys_unasked(&keyring)
         .await
         .map_err(Failed::Device)?
-        .ok_or_else(|| Failed::Missed(UNOPENED.into()))?;
+        .ok_or(Failed::Missed(UNOPENED))?;
     if keys.moved.is_none() && keys.classical.is_none() {
         return Ok(nobody);
     }
@@ -272,16 +242,16 @@ pub(crate) async fn signer(want: &Want) -> Settled<Arc<dyn Signer>> {
     let kept = upgrade::network_keys_unasked(&want.keyring)
         .await
         .map_err(Failed::Device)?
-        .ok_or_else(|| Failed::Missed(UNOPENED.into()))?;
+        .ok_or(Failed::Missed(UNOPENED))?;
     let mut keys = [kept.moved, kept.classical]
         .into_iter()
         .flatten()
         .peekable();
     if keys.peek().is_none() {
-        return Err(Failed::Stopped(NO_KEY.into()));
+        return Err(Failed::Stopped(NO_KEY));
     }
     keys.find(|key| hex_encode(&key.public_key()) == want.key)
-        .ok_or_else(|| Failed::Stopped(KEY_MOVED.into()))
+        .ok_or(Failed::Stopped(KEY_MOVED))
 }
 
 pub(crate) type Route = (Routed, Vec<u8>);
@@ -299,7 +269,7 @@ impl<'a> Asking<'a> {
         let client = rpc_client(url);
         let status = client.status().await.map_err(unreached)?;
         if ducktape_host::runtime::chain_of(&status) != want.chain {
-            return Err(Failed::Stopped(ELSEWHERE.into()));
+            return Err(Failed::Stopped(ELSEWHERE));
         }
         let key = hex_decode(&want.key).map_err(|why| Failed::Stopped(unkeyed(&why)))?;
         let reader = match signer(want).await {
@@ -601,7 +571,7 @@ pub(crate) async fn settle(
     let kept = rows.of(&want.chain).await?;
     let url = node
         .or_else(|| kept.as_ref().map(|row| row.url.clone()))
-        .ok_or_else(|| Failed::Stopped(NO_NODE.into()))?;
+        .ok_or(Failed::Stopped(NO_NODE))?;
     let asking = Asking::at(url.clone(), want).await?;
     if want.leaves {
         let left = match &kept {

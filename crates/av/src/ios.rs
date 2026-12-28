@@ -26,7 +26,7 @@
 //! that moves under an open microphone is told to it: a picked
 //! microphone no longer heard is Gone, the monitor stops on the
 //! loudspeaker ([`crate::backend::moved`]).
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
@@ -71,20 +71,11 @@ pub(crate) fn settings_page(_: crate::Kind) -> Option<&'static str> {
     Some("app-settings:")
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
+pub(crate) fn allow(kind: crate::Kind) -> Phrase {
     match kind {
-        crate::Kind::Camera => Both::new(
-            "Open Settings, turn Camera on, then try again.",
-            "설정을 열어 카메라를 켠 뒤 다시 시도하세요.",
-        ),
-        crate::Kind::Microphone => Both::new(
-            "Open Settings, turn Microphone on, then try again.",
-            "설정을 열어 마이크를 켠 뒤 다시 시도하세요.",
-        ),
-        crate::Kind::Screen => Both::new(
-            "Allow screen recording for Ducktape, then try again.",
-            "Ducktape의 화면 기록을 허용한 뒤 다시 시도하세요.",
-        ),
+        crate::Kind::Camera => crate::sentences::open_settings_turn_camera_on,
+        crate::Kind::Microphone => crate::sentences::open_settings_turn_microphone_on,
+        crate::Kind::Screen => crate::sentences::allow_screen_recording_for_ducktape,
     }
 }
 
@@ -215,36 +206,22 @@ pub(crate) fn interrupted(notification: &NSNotification) -> Phrase {
     // SAFETY: an AVFoundation constant, there since iOS 9
     let key = unsafe { AVCaptureSessionInterruptionReasonKey };
     let reason = number(notification, key).map(AVCaptureSessionInterruptionReason);
-    let why = match reason {
+    match reason {
         Some(
             AVCaptureSessionInterruptionReason::AudioDeviceInUseByAnotherClient
             | AVCaptureSessionInterruptionReason::VideoDeviceInUseByAnotherClient,
-        ) => Both::new(
-            "Another app or a call is using the camera.",
-            "다른 앱이나 통화가 카메라를 쓰고 있습니다.",
-        ),
-        Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground) => Both::new(
-            "The camera stopped while the app was in the background.",
-            "앱이 백그라운드에 있는 동안 카메라가 꺼졌습니다.",
-        ),
+        ) => crate::sentences::another_app_or_call_is,
+        Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground) => {
+            crate::sentences::camera_stopped_while_app_was
+        }
         Some(
             AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableWithMultipleForegroundApps,
-        ) => Both::new(
-            "The phone stops the camera while another app's video or window is on the screen. Close it. If there is none, restart the phone.",
-            "다른 앱의 영상이나 창이 화면에 떠 있으면 휴대폰이 카메라를 끕니다. 떠 있는 것을 닫으세요. 아무것도 없으면 휴대폰을 껐다 켜세요.",
-        ),
+        ) => crate::sentences::phone_stops_camera_while_another,
         Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableDueToSystemPressure) => {
-            Both::new(
-                "The phone stopped the camera to cool down.",
-                "휴대폰이 열을 식히려고 카메라를 껐습니다.",
-            )
+            crate::sentences::phone_stopped_camera_to_cool
         }
-        _ => Both::new(
-            "The phone stopped the camera.",
-            "휴대폰이 카메라를 껐습니다.",
-        ),
-    };
-    why.into()
+        _ => crate::sentences::phone_stopped_camera,
+    }
 }
 
 fn number(notification: &NSNotification, key: &NSString) -> Option<isize> {
@@ -286,18 +263,8 @@ fn configured(record: bool) -> Result<Retained<AVAudioSession>, Phrase> {
             (false, _) => AVAudioSessionModeDefault,
         };
         (
-            category.ok_or_else(|| {
-                phrase(
-                    "iOS names no such audio category.",
-                    "iOS에 필요한 오디오 범주가 없습니다.",
-                )
-            })?,
-            mode.ok_or_else(|| {
-                phrase(
-                    "iOS names no such audio mode.",
-                    "iOS에 필요한 오디오 모드가 없습니다.",
-                )
-            })?,
+            category.ok_or(phrase!(ios_names_no_such_audio))?,
+            mode.ok_or(phrase!(ios_names_no_such_audio_mode))?,
         )
     };
     let loudspeaker_by_default = match earpiece_picked() {
@@ -484,7 +451,7 @@ fn outputs(session: &AVAudioSession) -> Vec<Route> {
         audio: AudioDevice {
             device: Device {
                 id: SPEAKER.into(),
-                name: phrase("Speaker", "스피커"),
+                name: phrase!(speaker),
                 default: playing.iter().any(|port| speaker(port)),
             },
             kind: AudioKind::Speaker,
@@ -513,7 +480,7 @@ fn outputs(session: &AVAudioSession) -> Vec<Route> {
             audio: AudioDevice {
                 device: Device {
                     id: EARPIECE.into(),
-                    name: phrase("Earpiece", "수화부"),
+                    name: phrase!(earpiece),
                     default: playing.iter().any(|port| earpiece(port)),
                 },
                 kind: AudioKind::Earpiece,
@@ -864,7 +831,7 @@ pub(crate) fn activate(holding: Holds) -> Result<Active, Status> {
         microphone,
         _observers: match holding {
             Holds::Microphone(feed, named) => watch(feed, named),
-            Holds::Speaker(ends) => ended(move |why| ends(Status::Gone(why.into())), SPEAKER_TAKEN),
+            Holds::Speaker(ends) => ended(move |why| ends(Status::Gone(why)), SPEAKER_TAKEN),
         },
     })
 }
@@ -890,16 +857,10 @@ impl Drop for Active {
     }
 }
 
-const SPEAKER_TAKEN: Both<&str> = Both::new(
-    "A call or another app took the sound.",
-    "통화나 다른 앱이 소리를 가져갔습니다.",
-);
-const AUDIO_STOPPED: Both<&str> = Both::new(
-    "The phone's audio stopped.",
-    "휴대폰의 소리 기능이 멈췄습니다.",
-);
+const SPEAKER_TAKEN: Phrase = crate::sentences::call_or_another_app_took;
+const AUDIO_STOPPED: Phrase = crate::sentences::phones_audio_stopped;
 
-fn ended(ends: impl Fn(Both<&'static str>) + 'static, taken: Both<&'static str>) -> Observers {
+fn ended(ends: impl Fn(Phrase) + 'static, taken: Phrase) -> Observers {
     let ends = std::rc::Rc::new(ends);
     let mut observers = Observers::default();
     // SAFETY: AVFAudio constants
@@ -913,7 +874,7 @@ fn ended(ends: impl Fn(Both<&'static str>) + 'static, taken: Both<&'static str>)
     let took = ends.clone();
     observers.hear(interrupted, move |notification| {
         if interruption(notification) == Some(AVAudioSessionInterruptionType::Began) {
-            took(taken);
+            took(taken.clone());
         }
     });
     for stopped in [lost, reset] {
@@ -926,7 +887,7 @@ fn ended(ends: impl Fn(Both<&'static str>) + 'static, taken: Both<&'static str>)
 fn watch(feed: &Arc<MicFeed>, named: Option<&str>) -> Observers {
     let told = feed.clone();
     let mut observers = ended(
-        move |why| told.end(Status::Gone(why.into())),
+        move |why| told.end(Status::Gone(why)),
         crate::MICROPHONE_TAKEN,
     );
     let (feed, named) = (feed.clone(), named.map(str::to_owned));
@@ -964,7 +925,6 @@ fn said(error: &NSError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_locale::Tongue;
     use objc2_avf_audio::{AVAudioSessionPortBluetoothA2DP, AVAudioSessionPortBuiltInMic};
     use objc2_foundation::NSDictionary;
 
@@ -1046,7 +1006,7 @@ mod tests {
         let away = AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground.0;
         for (why, says) in [(taken, "Another app"), (away, "background")] {
             let said = interrupted(&told(camera, reason, why));
-            assert!(said.of(Tongue::English).contains(says), "{said:?}");
+            assert!(said.english().contains(says), "{said:?}");
         }
     }
 

@@ -1,7 +1,7 @@
 //! The browser's player: a video element no page shows plays the file, its sound and its time, reading its bytes through
 //! the page's service worker (`movie/<id>` ranges), which this page answers from [`MovieBytes`]; its picture is read each frame.
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -90,10 +90,7 @@ impl Player {
         let film = Film::new(id as f64, &changed);
         if film.unfed() {
             film.close();
-            return Err(phrase(
-                "This browser runs no service worker, so this page plays no video.",
-                "이 브라우저는 서비스 워커를 실행하지 않아 이 페이지에서 동영상을 재생하지 못합니다.",
-            ));
+            return Err(phrase!(this_browser_runs_no_service));
         }
         let played = Played {
             film,
@@ -168,18 +165,9 @@ impl Drop for Player {
 
 fn unplayed(why: String) -> Phrase {
     match why.as_str() {
-        "" => phrase(
-            "This browser can't play this video.",
-            "이 브라우저에서는 이 동영상을 재생할 수 없습니다.",
-        ),
-        "untaken" => phrase(
-            "This page's service worker does not run, so it plays no video. Reload the page.",
-            "이 페이지의 서비스 워커가 실행되지 않아 동영상을 재생하지 못합니다. 페이지를 새로고침하세요.",
-        ),
-        _ => phrase(
-            format!("This browser can't play this video: {why}"),
-            format!("이 브라우저에서는 이 동영상을 재생할 수 없습니다: {why}"),
-        ),
+        "" => phrase!(this_browser_cant_play_this),
+        "untaken" => phrase!(this_pages_service_worker_does),
+        _ => phrase!(this_browser_cant_play_this_video, why),
     }
 }
 
@@ -223,12 +211,7 @@ async fn answered(
     end: Option<u64>,
     port: JsValue,
 ) {
-    let stopped = || {
-        phrase(
-            "The movie's file stopped being read.",
-            "동영상 파일을 읽던 중에 멈췄습니다.",
-        )
-    };
+    let stopped = || phrase!(movies_file_stopped_being_read);
     let ended = |end: Result<(), Phrase>| {
         refused.replace(end.clone().err());
         ended_with(&port, end.err().map(in_english));

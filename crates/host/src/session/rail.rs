@@ -9,7 +9,7 @@ use crate::runtime::{
     Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SidebarSays, SpotlightOffer,
 };
 use crate::shortcuts::Hears;
-use ducktape_locale::{Phrase, Tongue, Words, phrase};
+use ducktape_locale::{Phrase, Tongue, Words};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{App, AssetSource, Context, Entity, Subscription, Task, WeakEntity};
@@ -40,21 +40,12 @@ impl ProgramList {
             Self::Coming | Self::AskedAgain | Self::Read => return None,
             _ if self.says_away(link) => link.away(network, t),
             Self::Mismatched => (
-                t.says(
-                    format!("The program list does not match {network}'s record"),
-                    format!("프로그램 목록이 {network}의 기록과 맞지 않습니다"),
-                ),
-                t.says(
-                    "It is not used, and is read again by itself.",
-                    "쓰지 않고 저절로 다시 읽습니다.",
-                ),
+                say!(t, program_list_does_not_match, network),
+                say!(t, it_is_not_used_and),
             ),
             Self::Unreached | Self::Unread => (
-                t.says(
-                    "The program list could not be read",
-                    "프로그램 목록을 읽지 못했습니다",
-                ),
-                t.says("It is read again by itself.", "저절로 다시 읽습니다."),
+                say!(t, program_list_could_not_be),
+                say!(t, it_is_read_again_by),
             ),
         })
     }
@@ -120,25 +111,22 @@ impl NetworkPage {
 
     pub fn title(self, t: Tongue) -> Words {
         match self {
-            Self::Settings { .. } => t.says("Network settings", "네트워크 설정"),
-            Self::Logo(_) => t.says("Logo", "로고"),
+            Self::Settings { .. } => say!(t, network_settings),
+            Self::Logo(_) => say!(t, logo),
         }
     }
 
     pub fn holds(self, t: Tongue) -> Option<Words> {
         match self {
             Self::Settings { .. } => None,
-            Self::Logo(_) => Some(t.says(
-                "The picture everyone on this network sees.",
-                "이 네트워크의 모두에게 보이는 그림입니다.",
-            )),
+            Self::Logo(_) => Some(say!(t, picture_everyone_on_this_network)),
         }
     }
 
     pub fn opens(self, t: Tongue) -> Words {
         match self {
-            Self::Settings { .. } => t.says("Open network settings", "네트워크 설정 열기"),
-            Self::Logo(_) => t.says("Open network logo", "네트워크 로고 열기"),
+            Self::Settings { .. } => say!(t, open_network_settings),
+            Self::Logo(_) => say!(t, open_network_logo),
         }
     }
 }
@@ -656,10 +644,7 @@ fn taken(parsed: &Link, taker: impl Fn(&str) -> Option<(&'static str, u32)>) -> 
 }
 
 fn unknown_link() -> Phrase {
-    phrase(
-        "This link is not one this app opens.",
-        "이 앱이 여는 링크가 아닙니다.",
-    )
+    phrase!(this_link_is_not_one)
 }
 
 fn opening(
@@ -686,9 +671,9 @@ fn opening(
     }
     match parsed {
         Link::View { program, route } => seat(program, route, None),
-        Link::Chain(parsed) if !lists(&parsed.program) => Opening::Nothing(phrase(
-            format!("No view here opens {} links.", parsed.program),
-            format!("{} 링크를 여는 화면이 없습니다.", parsed.program),
+        Link::Chain(parsed) if !lists(&parsed.program) => Opening::Nothing(phrase!(
+            no_view_here_opens_program,
+            program = parsed.program
         )),
         Link::Chain(parsed) => {
             let program = crate::runtime::intern(&parsed.program);
@@ -697,10 +682,7 @@ fn opening(
             if opens_there {
                 seat(program, (!route.is_empty()).then_some(route), None)
             } else {
-                let said = phrase(
-                    format!("{program} can't open that part of the link."),
-                    format!("{program}에서 링크의 그 부분을 열 수 없습니다."),
-                );
+                let said = phrase!(program_cant_open_that_part, program);
                 seat(program, None, Some(said))
             }
         }
@@ -717,7 +699,7 @@ mod tests {
     fn a_list_that_was_not_read_says_what_brings_it_back_and_never_promises_a_refusal_away() {
         use crate::session::Link;
         let said = |list: ProgramList, link: &Link| {
-            let (why, next) = list.why("testpond", link, Tongue::English)?;
+            let (why, next) = list.why("testpond", link, Tongue::ENGLISH)?;
             Some(format!("{why}. {next}"))
         };
         let away = "Can't connect to testpond right now. It opens by itself once it connects.";
@@ -1148,10 +1130,7 @@ mod tests {
         assert_eq!(super::elsewhere(&home, here), None);
         assert_eq!(
             opening(Link::Chain(link(here, "forge", &[])), lists),
-            Opening::Nothing(phrase(
-                "No view here opens forge links.",
-                "forge 링크를 여는 화면이 없습니다."
-            ))
+            Opening::Nothing(phrase!(no_view_here_opens_program, program = "forge"))
         );
         assert_eq!(
             opening(Link::Unknown, lists),

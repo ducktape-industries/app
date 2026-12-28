@@ -1,6 +1,7 @@
 use super::super::faces::Face;
 use super::super::roster::{list_kept, read_roster};
 use super::*;
+use crate::locale::Tongue;
 
 /// The table on [`Mounted::reload_due`], row by row.
 #[test]
@@ -397,14 +398,14 @@ fn new_code_over_a_held_view_counts_as_being_prepared() {
 #[test]
 fn why_a_view_is_not_there_is_said_in_both_languages() {
     use crate::backend::blobs::Fetch;
-    let silent = phrase("it did not answer", "답하지 않았습니다");
+    let silent = Phrase::as_is("it did not answer");
     let fetched = [
         (Fetch::Unreachable(silent), "연결되면 저절로 열립니다."),
         (Fetch::NotHeld, "잠시 뒤 다시 시도하세요."),
     ];
     for (fetch, korean) in fetched {
         let standin = standin::Standin::from(&Failure::of(fetch));
-        assert_eq!(standin.words.of(Tongue::Korean), korean);
+        assert_eq!(standin.words.said(Tongue::brought("ko")), korean);
     }
 }
 
@@ -417,7 +418,7 @@ fn a_screen_on_its_way_is_told_by_its_stage_alone() {
     };
     let [early, late] = [12_000, 3_000_000].map(on_its_way);
     assert_eq!(early, late);
-    assert_eq!(early.words.of(Tongue::English), "Fetching the screen…");
+    assert_eq!(early.words.english(), "Fetching the screen…");
 }
 
 /// A view that fails to load is held off under the blob the roster names,

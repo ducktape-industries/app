@@ -7,7 +7,6 @@ use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use ducktape_locale::phrase;
 use futures::channel::oneshot;
 
 use super::{Answer, Bytes, Change, Disk, Made, atomic_write, beside, locked, made};
@@ -225,10 +224,7 @@ fn again(error: &Error) -> Error {
 }
 
 fn unanswered() -> Error {
-    Error::other(Told(phrase(
-        "the disk's work ended unanswered",
-        "디스크 작업이 답 없이 끝났습니다",
-    )))
+    Error::other(Told(phrase!(disks_work_ended_unanswered)))
 }
 
 impl Disk for Native {

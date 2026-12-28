@@ -52,3 +52,6 @@ expect_used = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 let_underscore_must_use = "deny"
+
+[build-dependencies]
+sentences.workspace = true

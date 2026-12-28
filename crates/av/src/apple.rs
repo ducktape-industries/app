@@ -19,7 +19,7 @@
 //! end as the camera given back, whose pictures the system starts again by
 //! itself. A phone's pictures are turned upright (`ios::upright`). Dropping
 //! a [`Camera`] stops the session (the light off) and takes it apart.
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -96,12 +96,7 @@ pub(crate) fn camera_allowed() -> bool {
 
 pub(crate) fn video() -> Result<&'static NSString, Phrase> {
     // SAFETY: an AVFoundation constant, there since macOS 10.7 and iOS 4
-    unsafe { AVMediaTypeVideo }.ok_or_else(|| {
-        phrase(
-            "This system names no video to take from a camera.",
-            "이 시스템에는 카메라 영상의 종류가 정의되어 있지 않습니다.",
-        )
-    })
+    unsafe { AVMediaTypeVideo }.ok_or(phrase!(this_system_names_no_video))
 }
 
 #[derive(Default)]
@@ -327,10 +322,7 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
                 _queue: queue,
             };
             if !fits {
-                return Err(Status::Failed(phrase(
-                    "The camera can't be opened with the others in use.",
-                    "쓰고 있는 다른 카메라와 함께 이 카메라를 열 수 없습니다.",
-                )));
+                return Err(Status::Failed(phrase!(camera_cant_be_opened_with)));
             }
             camera.session.startRunning();
             Ok(camera)

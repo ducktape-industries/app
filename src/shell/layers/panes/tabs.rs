@@ -331,11 +331,7 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let menu = Popover::Tabs(shown.instance);
-        let more = match left_out {
-            1 => "1 more tab".to_owned(),
-            count => format!("{count} more tabs"),
-        };
-        let name = Tongue::of(cx).says(more, format!("탭 {left_out}개 더"));
+        let name = say!(Tongue::of(cx), more_tabs, left_out);
         let surface = ink.surface;
         let button = div()
             .id("rest")

@@ -174,7 +174,7 @@ async fn bind(
     let session = portal.create_session(Default::default()).await?;
     let shortcut = NewShortcut::new(
         id.clone(),
-        crate::os::tongue().says("Open the Ducktape launcher", "Ducktape 런처 열기"),
+        say!(crate::os::tongue(), open_ducktape_launcher),
     )
     .preferred_trigger(trigger.as_str());
     portal

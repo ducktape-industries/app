@@ -51,12 +51,7 @@ fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
 
 fn empty_panes_message(rail: &[RailRow], list: ProgramList, t: Tongue) -> Option<Words> {
     let nothing_to_open = rail.iter().all(|row| row.ships == Ships::Nothing);
-    (list == ProgramList::Read && nothing_to_open).then(|| {
-        t.says(
-            "This network has no program with a screen.",
-            "이 네트워크에는 화면이 있는 프로그램이 없습니다.",
-        )
-    })
+    (list == ProgramList::Read && nothing_to_open).then(|| say!(t, this_network_has_no_program))
 }
 
 enum Place {
@@ -139,9 +134,7 @@ impl EmptyPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let t = Tongue::of(cx);
-        let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t.says("Open a program", "프로그램 열기"))
-        });
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(say!(t, open_program)));
         let changed = cx.subscribe_in(&field, window, |this, _, event, _, cx| {
             if let InputEvent::Change = event {
                 if let Some(command) = this.command() {
@@ -328,7 +321,7 @@ impl EmptyPane {
         let why = programs.why(t);
         let said = match &why {
             Some((why, next)) => Words::joined([why.clone(), next.clone()], ". "),
-            None => t.says("Connecting", "연결하는 중"),
+            None => say!(t, connecting),
         };
         let words = why.map(|why| self.why_unread(why, &programs.link, ink, t));
         let worn = &programs.worn;
@@ -440,27 +433,20 @@ impl EmptyPane {
                     true => command_field(&field, !picks.is_empty(), cx),
                     false => sans(400, 17.)
                         .text_color(ink.muted)
-                        .child(words(
-                            "empty-window/unfocused",
-                            t.says("Open a program", "프로그램 열기"),
-                        ))
+                        .child(words("empty-window/unfocused", say!(t, open_program)))
                         .into_any_element(),
                 }),
             );
         let bar = crate::a11y::around_field(bar, typing, ink.ring(false));
         let searches = search.map(|search| {
-            let name = t.says(
-                format!("Search everything for “{typed_text}”"),
-                format!("전체에서 “{typed_text}” 검색"),
-            );
+            let name = say!(t, search_everything_for_typed_text, typed_text);
             ("empty/search".to_owned(), name, None, search)
         });
         let found = !rows.is_empty();
         let programs = rows.iter().map(|row| {
             let program = row.program;
             let unread = badges.get(program).copied().filter(|count| *count > 0);
-            let note = unread
-                .map(|count| t.says(format!("{count} unread"), format!("읽지 않음 {count}개")));
+            let note = unread.map(|count| say!(t, count_unread, count = count.unsigned_abs()));
             let id = format!("empty/{}", crate::runtime::slug(program));
             (id, super::tab_label(row), note, Pick::Program(program))
         });
@@ -502,25 +488,13 @@ impl EmptyPane {
         let search = (shortcuts::label(Does::Search, cx)).zip(shortcuts::aloud(Does::Search, cx));
         let search = search.map(|(chord, aloud)| {
             (
-                t.says(
-                    format!("{chord} search everything"),
-                    format!("{chord} 전체 검색"),
-                ),
-                t.says(
-                    format!("Search everything: {aloud}"),
-                    format!("전체 검색: {aloud}"),
-                ),
+                say!(t, chord_search_everything, chord),
+                say!(t, search_everything_aloud, aloud),
             )
         });
         let hints = [
-            (
-                t.says("↑↓ pick", "↑↓ 고르기"),
-                t.says("Pick: Up or Down", "고르기: 위아래 화살표"),
-            ),
-            (
-                t.says("↵ open", "↵ 열기"),
-                t.says("Open: Enter", "열기: Enter"),
-            ),
+            (say!(t, pick), say!(t, pick_up_or_down)),
+            (say!(t, enter_opens), say!(t, open_enter)),
         ];
         let hints = hints
             .into_iter()
@@ -533,7 +507,7 @@ impl EmptyPane {
             });
         let rows = div()
             .id("empty-window/rows")
-            .control(Role::ListBox, t.says("Programs", "프로그램"))
+            .control(Role::ListBox, say!(t, programs))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -548,17 +522,14 @@ impl EmptyPane {
                         .text_color(ink.muted)
                         .child(ink::status(
                             "empty-window/none",
-                            t.says(
-                                "Nothing here by that name.",
-                                "그런 이름의 프로그램이 없습니다.",
-                            ),
+                            say!(t, nothing_here_by_that_name),
                         )),
                 )
             })
             .children(list);
         div()
             .id("empty-window")
-            .control(Role::Group, t.says("Open in this window", "이 창에서 열기"))
+            .control(Role::Group, say!(t, open_in_this_window))
             .size_full()
             .flex()
             .justify_center()
@@ -642,7 +613,7 @@ impl Render for EmptyPane {
 }
 
 fn told(said: Option<&Phrase>, more: Vec<Words>, ink: &Ink, t: Tongue) -> Vec<Div> {
-    let said = said.map(|said| ink::note("empty-desk/said", said.of(t).clone(), ink.danger));
+    let said = said.map(|said| ink::note("empty-desk/said", said.said(t), ink.danger));
     let more = more.into_iter().enumerate();
     let more = more.map(|(nth, words)| ink::note(("empty-desk/more", nth), words, ink.muted));
     let lines = said.into_iter().chain(more);
@@ -690,7 +661,7 @@ fn desk_button(
 }
 
 fn command_field(field: &Entity<InputState>, lists: bool, cx: &App) -> AnyElement {
-    let label = Tongue::of(cx).says("Open a program", "프로그램 열기");
+    let label = say!(Tongue::of(cx), open_program);
     let input = Input::new(field)
         .appearance(false)
         .text_size(px(ink::fit(17.)))
@@ -767,7 +738,7 @@ mod tests {
     #[test]
     fn names_the_network_only_when_the_rail_itself_is_empty() {
         let says = |rail: &[RailRow], list| {
-            empty_panes_message(rail, list, Tongue::English).map(String::from)
+            empty_panes_message(rail, list, Tongue::ENGLISH).map(String::from)
         };
         let nothing = Some("This network has no program with a screen.".to_owned());
         let (empty, viewless) = (&[][..], [row("chat", "Chat", true)]);

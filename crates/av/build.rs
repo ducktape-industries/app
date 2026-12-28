@@ -5,6 +5,7 @@
 //! ponytail: no NEON or SSE; libopus's runtime-detected intrinsics are the
 //! upgrade if a phone's profile ever shows the voice codec.
 fn main() {
+    sentences::build();
     #[cfg(feature = "call")]
     if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() != Ok("wasm") {
         opus();

@@ -1829,7 +1829,7 @@ pub(in crate::runtime) fn awaited(view: &mut View) -> Option<wire::Event> {
 
 fn asked() -> (u64, super::super::consent::Card) {
     let (ask, words) = super::super::consent::queued_front();
-    (ask, words.of(crate::locale::Tongue::English).clone())
+    (ask, words.said(Tongue::ENGLISH).clone())
 }
 
 /// The code of the view's next answer, and the request it answers.
@@ -2937,7 +2937,7 @@ fn every_key_subscriber_hears_the_key_open() {
     view.pending.clear();
     view.set_key(Some(super::super::key_props(
         Some(&KeySeat::Opening),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     )));
     ask_subscription(&mut view, 41, "host.key", &None);
     ask_subscription(&mut view, 42, "host.key", &None);
@@ -2950,7 +2950,7 @@ fn every_key_subscriber_hears_the_key_open() {
     );
     view.set_key(Some(super::super::key_props(
         Some(&KeySeat::Open("abcd".into())),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     )));
     view.sync_key();
     let open = methods::KeyState::Open("abcd".into());
@@ -2961,7 +2961,7 @@ fn every_key_subscriber_hears_the_key_open() {
     cancel_subscription(&mut view, 41, &None);
     view.set_key(Some(super::super::key_props(
         Some(&KeySeat::Locked),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     )));
     view.sync_key();
     assert_eq!(
@@ -2970,7 +2970,7 @@ fn every_key_subscriber_hears_the_key_open() {
     );
     view.set_key(Some(super::super::key_props(
         None,
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     )));
     view.sync_key();
     assert_eq!(
@@ -2991,14 +2991,14 @@ fn the_key_item_comes_before_the_session_item_of_the_same_move() {
     let open = Some(super::super::props(true, "test-network", "abcd", None, ""));
     view.set_key(Some(super::super::key_props(
         Some(&KeySeat::Opening),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     )));
     ask_subscription(&mut view, 61, "host.session", &locked);
     ask_subscription(&mut view, 62, "host.key", &locked);
     subscription_items(&mut view);
     view.set_key(Some(super::super::key_props(
         Some(&KeySeat::Open("abcd".into())),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     )));
     view.sync_session(&open);
     let order: Vec<u64> = (subscription_items(&mut view).into_iter())
@@ -3072,9 +3072,40 @@ fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
 }
 
 #[test]
+fn a_networks_words_for_the_app_come_from_its_profile_role_alone() {
+    let network = own_network();
+    let mut view = view();
+    view.listing.name = "network-art".into();
+    let roles = abi::Roles::from_iter([("profile", "network-art")]);
+    network.roster.bind(Some(roles));
+    let words = methods::NetworkWords {
+        languages: vec![("de".into(), Some("Deutsch".into()))],
+        said: None,
+    };
+    let send = |view: &mut View, words: &methods::NetworkWords| {
+        let payload = wire::encode(words);
+        let family = Capability::Host;
+        assert!(answer(view, family, "network_words", 1, &payload, &None));
+        refusal_code(view)
+    };
+    let refused = send(&mut view, &words);
+    assert_eq!(refused.as_deref(), Some(refusal::UNDECLARED_CAPABILITY));
+    assert!(view.intents.is_empty());
+    view.program = "network-art";
+    view.connection.rev = 91;
+    for words in [words, methods::NetworkWords::default()] {
+        assert_eq!(send(&mut view, &words), None);
+        let connection = 91;
+        let intent = Intent::NetworkWords { connection, words };
+        assert_eq!(view.intents.pop(), Some(intent));
+    }
+}
+
+#[test]
 fn a_minute_is_said_by_the_clock_of_twelve_hours() {
     let said = |seconds| {
-        [Tongue::English, Tongue::Korean].map(|t| crate::runtime::minute(seconds, t).to_string())
+        [Tongue::ENGLISH, Tongue::brought("ko")]
+            .map(|t| crate::runtime::minute(seconds, t).to_string())
     };
     assert_eq!(said(1798125120), ["24 Dec, 3:12 PM", "12월 24일 오후 3:12"]);
     assert_eq!(

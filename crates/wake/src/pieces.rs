@@ -313,7 +313,7 @@ pub(crate) struct Drawer<'a> {
 
 /// `text` as its program says it in `tongue`, where it does.
 pub(crate) fn in_tongue(tongue: Tongue, text: String, also: &[PanelTongue]) -> String {
-    let same = also.iter().find(|also| also.tag == tongue.tag());
+    let same = also.iter().find(|also| also.tag == tongue.language());
     same.map_or(text, |also| also.text.clone())
 }
 

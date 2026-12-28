@@ -8,33 +8,21 @@ use tokio::sync::watch;
 
 use super::consent;
 use crate::backend::{edit_prefs, read_prefs};
-use crate::locale::Both;
+use crate::locale::Phrase;
 
 const PREF: &str = "view_devices";
 
-pub fn not_allowed(device: Device) -> Both<&'static str> {
+pub fn not_allowed(device: Device) -> Phrase {
     match device {
-        Device::Camera => Both::new(
-            "You did not allow the camera. Try again to be asked again.",
-            "카메라를 허용하지 않았습니다. 다시 시도하면 다시 묻습니다.",
-        ),
-        Device::Microphone => Both::new(
-            "You did not allow the microphone. Try again to be asked again.",
-            "마이크를 허용하지 않았습니다. 다시 시도하면 다시 묻습니다.",
-        ),
+        Device::Camera => crate::sentences::you_did_not_allow_camera,
+        Device::Microphone => crate::sentences::you_did_not_allow_microphone,
     }
 }
 
-pub fn taken_back(device: Device) -> Both<&'static str> {
+pub fn taken_back(device: Device) -> Phrase {
     match device {
-        Device::Camera => Both::new(
-            "You took the camera back in Settings. Try again to be asked again.",
-            "설정에서 카메라 허용을 취소했습니다. 다시 시도하면 다시 묻습니다.",
-        ),
-        Device::Microphone => Both::new(
-            "You took the microphone back in Settings. Try again to be asked again.",
-            "설정에서 마이크 허용을 취소했습니다. 다시 시도하면 다시 묻습니다.",
-        ),
+        Device::Camera => crate::sentences::you_took_camera_back_in,
+        Device::Microphone => crate::sentences::you_took_microphone_back_in,
     }
 }
 
@@ -50,10 +38,10 @@ pub enum Device {
 impl Device {
     const ALL: [Self; 2] = [Self::Camera, Self::Microphone];
 
-    pub fn said(self) -> Both<&'static str> {
+    pub fn said(self) -> Phrase {
         match self {
-            Self::Camera => Both::new("camera", "카메라"),
-            Self::Microphone => Both::new("microphone", "마이크"),
+            Self::Camera => crate::sentences::camera_in_text,
+            Self::Microphone => crate::sentences::microphone_in_text,
         }
     }
 
@@ -99,12 +87,12 @@ pub fn allowed_on(allowed: &[Allowed], chain: &str) -> Vec<Allowed> {
 }
 
 /// The devices as a list of them is titled.
-pub fn titled(devices: &BTreeSet<Device>) -> Both<&'static str> {
+pub fn titled(devices: &BTreeSet<Device>) -> Phrase {
     let has = |device| devices.contains(&device);
     match (has(Device::Camera), has(Device::Microphone)) {
-        (true, false) => Both::new("Camera", "카메라"),
-        (false, true) => Both::new("Microphone", "마이크"),
-        (true, true) | (false, false) => Both::new("Camera and microphone", "카메라와 마이크"),
+        (true, false) => crate::sentences::camera,
+        (false, true) => crate::sentences::microphone,
+        (true, true) | (false, false) => crate::sentences::camera_and_microphone,
     }
 }
 
@@ -286,7 +274,7 @@ impl Asker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::locale::Tongue;
+    use crate::locale::{InEach, Tongue};
     use futures::FutureExt as _;
 
     fn both() -> BTreeSet<Device> {
@@ -325,7 +313,7 @@ mod tests {
             let mut asked = std::pin::pin!(asker.ask(&devices));
             assert_eq!(asked.as_mut().now_or_never(), None);
             let (id, words) = consent::front().expect("the person is asked");
-            let words = words.of(Tongue::English);
+            let words = words.said(Tongue::ENGLISH);
             assert_eq!(
                 words.head.as_str(),
                 "Let Huddle use your camera and microphone?"
@@ -342,7 +330,7 @@ mod tests {
     #[test]
     fn an_ask_waits_behind_the_card_its_view_already_has_up() {
         let asker = Asker::new("net#1", "huddle", 1);
-        let op = consent::queue("huddle", 1, Both::default()).expect("the op's card is up");
+        let op = consent::queue("huddle", 1, InEach::default()).expect("the op's card is up");
         let devices = both();
         let mut asked = std::pin::pin!(asker.ask(&devices));
         assert_eq!(asked.as_mut().now_or_never(), None);
@@ -355,7 +343,7 @@ mod tests {
             "no word on the device yet"
         );
         let (id, _) = consent::front().expect("the device's turn");
-        assert!(consent::queue("huddle", 1, Both::default()).is_some());
+        assert!(consent::queue("huddle", 1, InEach::default()).is_some());
         consent::answer(id, true);
         assert_eq!(asked.now_or_never(), Some(true));
     }

@@ -2,7 +2,7 @@
 //! read again, and once it imports another build of this script the host's update notice goes up, whose row
 //! loads the page again (`OsServices::take_update`).
 
-use ducktape_host::locale::{Both, Words};
+use ducktape_host::locale::Phrase;
 use ducktape_host::session::Shared;
 use futures::StreamExt as _;
 use gpui_kit::App;
@@ -12,11 +12,9 @@ use wasm_bindgen_futures::JsFuture;
 
 const SCRIPT: &str = "ducktape_web_shell.";
 
-pub(crate) const READY: Both<&'static str> =
-    Both::new("A new Ducktape is ready.", "새 Ducktape가 준비됐습니다.");
+pub(crate) const READY: Phrase = crate::sentences::new_ducktape_is_ready;
 
-pub(crate) const TAKE_IT: Both<&'static str> =
-    Both::new("Reload to update.", "새로 고치면 업데이트됩니다.");
+pub(crate) const TAKE_IT: Phrase = crate::sentences::reload_to_update;
 
 pub(crate) fn follow(shared: Shared, cx: &mut App) {
     let page = crate::node::page();
@@ -63,16 +61,13 @@ pub(crate) fn follow(shared: Shared, cx: &mut App) {
 
 fn announce(shared: &Shared, cx: &mut App) {
     let at = ducktape_host::runtime::notify::wall();
-    ducktape_host::runtime::notify::center().lock().post_host(
-        READY.into(),
-        TAKE_IT.into(),
-        "update",
-        at,
-    );
+    ducktape_host::runtime::notify::center()
+        .lock()
+        .post_host(READY, TAKE_IT, "update", at);
     shared
         .notifications
         .update(cx, |notifications, cx| notifications.refresh(cx));
-    let said = Both::each(|t| Words::joined([READY.said(t), TAKE_IT.said(t)], " "));
+    let said = Phrase::joined([READY, TAKE_IT], " ");
     shared.toast.update(cx, |toast, cx| toast.done(said, cx));
 }
 

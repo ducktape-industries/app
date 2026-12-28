@@ -2,6 +2,7 @@
 //! said once on this device that they read it.
 
 use super::*;
+use crate::locale::Tongue;
 
 pub(super) fn beside(page: Entity<ducktape_web::Page>, cx: &App) -> AnyElement {
     if !ducktape_web::owes_unconfined() {
@@ -30,12 +31,8 @@ fn bar(
 ) -> AnyElement {
     let palette = crate::theme::palette(cx);
     let color = crate::theme::hsla;
-    let said = crate::locale::says(
-        cx,
-        "This computer does not let the app keep web pages apart from your files. A page that exploits a flaw in the browser could read and change what you can.",
-        "이 컴퓨터에서는 앱이 웹 페이지를 내 파일과 떼어 놓지 못합니다. 브라우저의 허점을 노린 페이지라면 내가 읽고 고칠 수 있는 것을 똑같이 읽고 고칠 수 있습니다.",
-    );
-    let ok = crate::locale::says(cx, "OK", "확인");
+    let said = say!(Tongue::of(cx), this_computer_does_not_let);
+    let ok = say!(Tongue::of(cx), ok);
     let ok = div()
         .id("web-unconfined-read")
         .debug_selector(|| "web-unconfined-read".into())

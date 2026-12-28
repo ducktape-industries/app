@@ -72,12 +72,12 @@ pub fn content(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
-    let t = Tongue::of(cx);
+    let t = Tongue::of(cx).asking();
     let busy = account.busy;
     let problem = account
         .approve
         .why()
-        .map(|why| noded_client::join::said(why).of(t).clone());
+        .map(|why| noded_client::join::said(why).said(t));
     let said = |words: Words| {
         palette
             .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
@@ -95,7 +95,7 @@ pub fn content(
         Approving::Code(_) => {
             let mut next = join::button(
                 "approve/next",
-                t.says("Next", "다음"),
+                say!(t, next),
                 Kind::Primary,
                 None,
                 busy,
@@ -109,7 +109,7 @@ pub fn content(
                 input: code,
                 keys: Default::default(),
                 id: "approve/code",
-                label: t.says("Code", "코드"),
+                label: say!(t, code),
                 placeholder: None,
                 mono: true,
                 focused,
@@ -117,19 +117,14 @@ pub fn content(
                 private: false,
                 under: problem.map_or(Under::Nothing, Under::Refused),
             };
-            body.child(said(t.says(
-                "On the new device, choose \"Add this device from another device\" (on a phone, \
-                 \"Add this phone from another device\"). Type the code it shows.",
-                "새 기기에서 \"다른 기기에서 이 기기 추가\"(휴대폰에서는 \"다른 기기에서 이 휴대폰 추가\")를 \
-                 고르고, 거기 나온 코드를 입력하세요.",
-            )))
-            .child(field.drawn(palette, cx))
-            .child(next.w_full())
+            body.child(said(say!(t, on_new_device_choose_add)))
+                .child(field.drawn(palette, cx))
+                .child(next.w_full())
         }
         Approving::Found(fingerprint, _) => {
             let mut approve = join::button(
                 "approve/confirm",
-                t.says("Approve", "승인"),
+                say!(t, approve),
                 Kind::Primary,
                 None,
                 busy,
@@ -141,20 +136,16 @@ pub fn content(
                     account.update(cx, |account, cx| account.approve_confirm(cx));
                 });
             }
-            body.child(said(t.says(
-                "Approve only if the new device shows these same characters. It can then write \
-                 as your account.",
-                "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다.",
-            )))
-            .child(boxed(fingerprint, palette, t))
-            .children(problem.map(|problem| join::notice("approve/failure", problem, palette)))
-            .child(approve.w_full())
+            body.child(said(say!(t, approve_only_if_new_device)))
+                .child(boxed(fingerprint, palette, t))
+                .children(problem.map(|problem| join::notice("approve/failure", problem, palette)))
+                .child(approve.w_full())
         }
         Approving::Sent(fingerprint) => {
             let account = shared.account.clone();
             let again = join::button(
                 "approve/again",
-                t.says("Type the code again", "코드 다시 입력"),
+                say!(t, type_code_again),
                 Kind::Secondary,
                 None,
                 false,
@@ -163,41 +154,36 @@ pub fn content(
             .on_press(move |_, _, cx| {
                 account.update(cx, |account, cx| account.approve_again(cx));
             });
-            let waiting = t.says("Waiting for the new device", "새 기기를 기다리는 중");
-            body.child(said(t.says(
-                "Approved. The new device joins by itself. If it says the code does not match, \
-                 type the code again.",
-                "승인했습니다. 새 기기는 저절로 들어옵니다. 새 기기에 코드가 맞지 않는다고 나오면 \
-                 코드를 다시 입력하세요.",
-            )))
-            .child(boxed(fingerprint, palette, t))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(look::gap::SM))
-                    .child(loading_circle(px(16.), palette.muted()))
-                    .child(
-                        a11y::live(
-                            palette
-                                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                                .id("approve/waiting"),
-                            Role::Status,
-                            Live::Polite,
-                            waiting.clone(),
-                        )
-                        .debug_selector(|| "approve/waiting".to_owned())
-                        .child(waiting),
-                    ),
-            )
-            .child(again.w_full())
+            let waiting = say!(t, waiting_for_new_device);
+            body.child(said(say!(t, approved_new_device_joins_by)))
+                .child(boxed(fingerprint, palette, t))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(look::gap::SM))
+                        .child(loading_circle(px(16.), palette.muted()))
+                        .child(
+                            a11y::live(
+                                palette
+                                    .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                                    .id("approve/waiting"),
+                                Role::Status,
+                                Live::Polite,
+                                waiting.clone(),
+                            )
+                            .debug_selector(|| "approve/waiting".to_owned())
+                            .child(waiting),
+                        ),
+                )
+                .child(again.w_full())
         }
     };
     let cancel = join::button(
         "approve/cancel",
         match done {
-            true => t.says("Close", "닫기"),
-            false => t.says("Cancel", "취소"),
+            true => say!(t, close),
+            false => say!(t, cancel),
         },
         Kind::Quiet,
         None,
@@ -208,13 +194,13 @@ pub fn content(
     div()
         .flex()
         .flex_col()
-        .child(sheet::title(t.says("Add a device", "기기 추가"), palette))
+        .child(sheet::title(say!(t, add_device), palette))
         .child(body.child(div().flex().justify_center().child(cancel)))
 }
 
 fn boxed(fingerprint: String, palette: Palette, t: Tongue) -> Stateful<Div> {
-    let drawn = t.says("KEY FINGERPRINT", "키 지문");
-    let name = t.says("Key fingerprint", "키 지문");
+    let drawn = say!(t, key_fingerprint_in_capitals);
+    let name = say!(t, key_fingerprint);
     div()
         .id("approve/fingerprint")
         .label(Words::joined(

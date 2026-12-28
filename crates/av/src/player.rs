@@ -26,13 +26,7 @@ pub type Opens = Box<dyn FnOnce() -> Result<crate::Sound, Phrase> + Send>;
 pub type Opens = std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>, Phrase>>>>;
 
 fn unplayed(why: &Phrase) -> Phrase {
-    Phrase::each(|t| {
-        let why = why.of(t);
-        t.says(
-            format!("This sound can't be played: {why}"),
-            format!("이 소리를 재생할 수 없습니다: {why}"),
-        )
-    })
+    phrase!(this_sound_cant_be_played, why)
 }
 
 pub struct Player {

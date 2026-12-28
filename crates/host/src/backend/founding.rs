@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use noded_client::Signer;
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), Phrase> {
@@ -21,16 +21,7 @@ pub async fn held_founder_key(
     founded: u64,
 ) -> Result<(String, Arc<dyn Signer>), Phrase> {
     let os = crate::contract::os();
-    let gone = || {
-        phrase(
-            format!(
-                "This device no longer holds the key it founded {network} with, so this founding can't go on here. Forget it to found again."
-            ),
-            format!(
-                "{network}을(를) 만들 때 쓴 키가 이 기기에 더는 없어 여기서 이어서 만들 수 없습니다. 다시 만들려면 이 기록을 지우세요."
-            ),
-        )
-    };
+    let gone = || phrase!(this_device_no_longer_holds, network);
     let keyring = match keyring {
         Some(keyring) => keyring,
         None => {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use abi::ProgramId;
 use abi::open::Open;
-use ducktape_locale::{Both, Phrase};
+use ducktape_locale::Phrase;
 use ed25519_dalek::{Signer as _, SigningKey};
 use futures::StreamExt as _;
 use noded_client::wire::Layer;
@@ -56,22 +56,10 @@ impl Signer for Reader {
     }
 }
 
-pub(crate) const UNREAD: Both<&str> = Both::new(
-    "the network answered a notice in a shape this app does not read",
-    "네트워크가 이 앱이 읽지 못하는 형태로 알림에 답했습니다",
-);
-const BEHIND: Both<&str> = Both::new(
-    "the network's node has not come to this notice yet",
-    "네트워크의 노드가 아직 이 알림까지 따라오지 못했습니다",
-);
-const SILENT: Both<&str> = Both::new(
-    "the network says nothing of this ring",
-    "네트워크에 이 전화에 대한 정보가 없습니다",
-);
-const UNANSWERED: Both<&str> = Both::new(
-    "this notice takes no answer any more",
-    "이 알림에는 더 이상 답장할 수 없습니다",
-);
+pub(crate) const UNREAD: Phrase = crate::sentences::network_answered_notice_in_shape;
+const BEHIND: Phrase = crate::sentences::networks_node_has_not_come;
+const SILENT: Phrase = crate::sentences::network_says_nothing_of_this;
+const UNANSWERED: Phrase = crate::sentences::this_notice_takes_no_answer;
 
 async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, Phrase> {
     let reader = Reader::of(&network.reader);
@@ -85,14 +73,14 @@ async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, 
         )
         .await
         .map_err(Asked::said)?;
-    abi::decode(&answer).map_err(|_| UNREAD.into())
+    abi::decode(&answer).map_err(|_| UNREAD)
 }
 
 async fn told(client: &Client, network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
     match ask(client, network, Query::Told { seq: change }).await? {
         Reply::Told(None) => Ok(None),
-        Reply::Told(Some(told)) => told.read().map(Some).ok_or_else(|| UNREAD.into()),
-        _ => Err(UNREAD.into()),
+        Reply::Told(Some(told)) => told.read().map(Some).ok_or(UNREAD),
+        _ => Err(UNREAD),
     }
 }
 
@@ -109,8 +97,8 @@ pub(crate) async fn asked(
     }
     match ask(client, network, Query::Head).await? {
         Reply::Head(head) if head >= change => told(client, network, change).await,
-        Reply::Head(_) => Err(BEHIND.into()),
-        _ => Err(UNREAD.into()),
+        Reply::Head(_) => Err(BEHIND),
+        _ => Err(UNREAD),
     }
 }
 
@@ -172,7 +160,7 @@ pub(crate) async fn panels(
     };
     match ask(client, network, Query::Panels { of }).await? {
         Reply::Panels(panels) => Ok(panels),
-        _ => Err(UNREAD.into()),
+        _ => Err(UNREAD),
     }
 }
 
@@ -195,7 +183,7 @@ pub(crate) async fn progress(
         )
         .await
         .map_err(Asked::said)?;
-    asks.read(&answer).ok_or_else(|| UNREAD.into())
+    asks.read(&answer).ok_or(UNREAD)
 }
 
 pub async fn answer(

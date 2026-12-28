@@ -46,14 +46,13 @@ impl Readout {
         let (changed, received) = (count("tree.changes"), count("tree.arrivals"));
         let (renders, inputs) = (count("renders"), count("activations"));
         [
-            t.says(
-                format!("Trees {changed} changed / {received} received"),
-                format!("트리 {received}개 받음 / {changed}개 바뀜"),
+            say!(
+                t,
+                trees_changed_changed_received_received,
+                changed,
+                received
             ),
-            t.says(
-                format!("Host {renders} renders · {inputs} inputs"),
-                format!("호스트 그리기 {renders}번 · 입력 {inputs}번"),
-            ),
+            say!(t, host_renders_renders_inputs_inputs, renders, inputs),
         ]
     }
 
@@ -82,14 +81,11 @@ impl Readout {
             last["shell"][stage]["last"].as_u64()
         };
         let (word, now, peak) = match shell(FOOTPRINT) {
-            Some(_) => (t.says("footprint", "사용량"), FOOTPRINT, FOOTPRINT_PEAK),
-            None => (t.says("resident", "상주"), "rss.current", "rss.peak"),
+            Some(_) => (say!(t, footprint), FOOTPRINT, FOOTPRINT_PEAK),
+            None => (say!(t, resident), "rss.current", "rss.peak"),
         };
         let (now, peak) = (mib(shell(now)), mib(shell(peak)));
-        t.says(
-            format!("app process {now} {word} · peak {peak}"),
-            format!("앱 프로세스 {word} {now} · 최대 {peak}"),
-        )
+        say!(t, app_process_now_word_peak, now, word, peak)
     }
 
     /// What `program`'s seat `instance` costs over the readings, its
@@ -146,14 +142,8 @@ impl Cost {
             _ => format!("{:.1}M", fuel as f64 / 1e6),
         }));
         [
-            t.says(
-                format!("WASM {memory} · cpu {busy} ms/s"),
-                format!("WASM {memory} · CPU {busy} ms/초"),
-            ),
-            t.says(
-                format!("{ticks} ticks/s · last tick {fuel} fuel"),
-                format!("틱 {ticks}번/초 · 마지막 틱 연료 {fuel}"),
-            ),
+            say!(t, wasm_memory_cpu_busy_ms, memory, busy),
+            say!(t, ticks_ticks_s_last_tick, ticks, fuel),
         ]
     }
 }
@@ -171,15 +161,9 @@ pub(super) fn native(owners: &[ducktape_host::memory::Owned], t: Tongue) -> [Wor
     let source = mib(Some(bytes(Group::Pictures)));
     let decoded = mib(Some(bytes(Group::Rasters)));
     [
-        t.says(
-            "Tracked native buffers (not total footprint)",
-            "따로 세는 네이티브 버퍼 (전체 사용량 아님)",
-        ),
-        t.says(format!("WASM code {code}"), format!("WASM 코드 {code}")),
-        t.says(
-            format!("Images {source} source · {decoded} decoded"),
-            format!("그림 원본 {source} · 디코딩 {decoded}"),
-        ),
+        say!(t, tracked_native_buffers_not_total),
+        say!(t, wasm_code_code, code),
+        say!(t, images_source_source_decoded_decoded, source, decoded),
     ]
 }
 
@@ -207,12 +191,7 @@ pub fn costs(
     };
     let mut reading = ducktape_host::memory::read(false);
     ducktape_host::memory::drawn(&mut reading, &[], cx);
-    let elsewhere = cfg!(target_os = "ios").then(|| {
-        t.says(
-            "View WASM is in WebKit's separate process",
-            "화면의 WASM은 WebKit의 별도 프로세스에 있습니다",
-        )
-    });
+    let elsewhere = cfg!(target_os = "ios").then(|| say!(t, view_wasm_is_in_webkits));
     let of_the_app: Vec<Words> = [readout.app(t)].into_iter().chain(elsewhere).collect();
     let native = native(&reading.owners, t);
     let read = Words::joined(of_the_app.iter().chain(&native).cloned(), ". ");
@@ -289,7 +268,7 @@ mod tests {
         })
         .collect();
         assert_eq!(
-            native(&owners, Tongue::English),
+            native(&owners, Tongue::ENGLISH),
             [
                 "Tracked native buffers (not total footprint)",
                 "WASM code 5.0 MiB",
@@ -318,18 +297,18 @@ mod tests {
             .into(),
         };
         assert_eq!(
-            readout.activity("chat", 7, Tongue::English),
+            readout.activity("chat", 7, Tongue::ENGLISH),
             [
                 "Trees 3 changed / 12 received",
                 "Host 17 renders · 2 inputs"
             ]
         );
         assert_eq!(
-            readout.activity("chat", 8, Tongue::English),
+            readout.activity("chat", 8, Tongue::ENGLISH),
             ["Trees 0 changed / 0 received", "Host 99 renders · 0 inputs"]
         );
         assert_eq!(
-            Readout::default().activity("chat", 7, Tongue::English),
+            Readout::default().activity("chat", 7, Tongue::ENGLISH),
             [
                 "Trees n/a changed / n/a received",
                 "Host n/a renders · n/a inputs"
@@ -341,7 +320,7 @@ mod tests {
     fn a_number_not_had_reads_n_a_and_each_says_its_unit() {
         let none = Readout::default();
         assert_eq!(
-            none.app(Tongue::English),
+            none.app(Tongue::ENGLISH),
             "app process n/a resident · peak n/a"
         );
         let read = |shell: Value| Readout {
@@ -352,28 +331,31 @@ mod tests {
             "rss.peak": { "last": 8 << 20 },
         });
         assert_eq!(
-            read(resident.clone()).app(Tongue::English),
+            read(resident.clone()).app(Tongue::ENGLISH),
             "app process 3.0 MiB resident · peak 8.0 MiB"
         );
         let mut footprint = resident;
         footprint["footprint"] = serde_json::json!({ "last": 2 << 20 });
         assert_eq!(
-            read(footprint.clone()).app(Tongue::English),
+            read(footprint.clone()).app(Tongue::ENGLISH),
             "app process 2.0 MiB footprint · peak n/a"
         );
         footprint["footprint.peak"] = serde_json::json!({ "last": 5 << 20 });
         assert_eq!(
-            read(footprint).app(Tongue::English),
+            read(footprint).app(Tongue::ENGLISH),
             "app process 2.0 MiB footprint · peak 5.0 MiB"
         );
         assert_eq!(
-            none.cost("chat", 1, None).lines(Tongue::English),
+            none.cost("chat", 1, None).lines(Tongue::ENGLISH),
             [
                 "WASM n/a · cpu n/a ms/s",
                 "n/a ticks/s · last tick n/a fuel"
             ]
         );
-        assert_eq!(none.app(Tongue::Korean), "앱 프로세스 상주 n/a · 최대 n/a");
+        assert_eq!(
+            none.app(Tongue::brought("ko")),
+            "앱 프로세스 상주 n/a · 최대 n/a"
+        );
         let cost = Cost {
             memory: Some(3 << 20),
             busy_us: Some(1500.),
@@ -381,7 +363,7 @@ mod tests {
             fuel: Some(1_300_000),
         };
         assert_eq!(
-            cost.lines(Tongue::English),
+            cost.lines(Tongue::ENGLISH),
             [
                 "WASM 3.0 MiB · cpu 1.5 ms/s",
                 "2.0 ticks/s · last tick 1.3M fuel"

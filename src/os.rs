@@ -12,11 +12,10 @@ use ducktape_host::contract::{
     Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, Minted,
     NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
 };
-use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
+use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::runtime::notify::{Click, Notice, OpensIn, Settings};
 use gpui_kit::{Window, WindowInsets};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 // Each platform module exposes `post(&Notice, click: Option<Click>) -> raised`,
@@ -41,14 +40,11 @@ mod trackpad;
 pub(crate) const DEVICE_LABEL: &str = "Desktop";
 
 static INBOUND: OnceLock<Inbound> = OnceLock::new();
-static KOREAN: AtomicBool = AtomicBool::new(false);
+static SPOKEN: Spoken = Spoken::new();
 
 /// The language the shell speaks, for what is said off its window thread.
 pub(crate) fn tongue() -> Tongue {
-    match KOREAN.load(Ordering::Relaxed) {
-        true => Tongue::Korean,
-        false => Tongue::English,
-    }
+    SPOKEN.now()
 }
 
 /// Where the OS's events go once the host started (`host::start`'s
@@ -207,10 +203,7 @@ fn opened_in_turn<T: Send + 'static>(
         match rt::task::blocking(move || open(&keyring, &standing)).await {
             Ok(Ok(opened)) => Ok(opened),
             Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
-            Err(_) => Err(KeyRefusal::Broken(phrase(
-                "opening this device's key did not finish",
-                "이 기기의 키 열기를 마치지 못했습니다.",
-            ))),
+            Err(_) => Err(KeyRefusal::Broken(phrase!(opening_this_devices_key_did))),
         }
     })
 }
@@ -317,7 +310,7 @@ impl OsServices for DesktopOs {
     fn soft_keyboard(&self, _: &Window, _: SoftKeyboard) {}
 
     fn speaks(&self, tongue: Tongue) {
-        KOREAN.store(tongue == Tongue::Korean, Ordering::Relaxed);
+        SPOKEN.tell(tongue);
         #[cfg(target_os = "macos")]
         macos::speaks();
     }
@@ -332,11 +325,9 @@ impl OsServices for DesktopOs {
             touch_first: false,
             os_edits_touched_text: false,
             device_label: DEVICE_LABEL,
-            device_noun: Both::new("computer", "컴퓨터"),
-            local_network_page: cfg!(target_os = "macos").then_some(Both::new(
-                "System Settings \u{2192} Privacy & Security \u{2192} Local Network",
-                "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 로컬 네트워크",
-            )),
+            device_noun: crate::sentences::computer,
+            local_network_page: cfg!(target_os = "macos")
+                .then_some(crate::sentences::system_settings_privacy_security_local),
             floats: true,
             motion: ducktape_host::motion::POINTER,
             os_asks_notices: false,

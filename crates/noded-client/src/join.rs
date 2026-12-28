@@ -2,7 +2,7 @@
 //! over this app's client and identity's contract crate, and what each ending is to a person.
 
 use abi::open::Open;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use futures::StreamExt as _;
 use identity::{Op, Query, Reply};
 
@@ -33,66 +33,24 @@ pub fn failed(said: Phrase) -> Unjoined {
 
 pub fn said(why: &Unjoined) -> Phrase {
     match why {
-        Unjoined::BeforeCodes => phrase(
-            "This network has to update before a device can be added to an account by a code.",
-            "이 네트워크가 먼저 업데이트되어야 코드로 기기를 계정에 추가할 수 있습니다.",
-        ),
-        Unjoined::Misplaced => phrase(
-            "This app is older than the network, so no device would find its code. Update this app, then try again.",
-            "이 앱이 네트워크보다 오래되어 다른 기기가 이 코드를 찾지 못합니다. 이 앱을 업데이트한 뒤 다시 시도하세요.",
-        ),
-        Unjoined::Unopened => phrase(
-            "The code typed on the other device doesn't match. Check it and type it there again.",
-            "다른 기기에 입력한 코드가 맞지 않습니다. 확인하고 그 기기에 다시 입력하세요.",
-        ),
+        Unjoined::BeforeCodes => phrase!(this_network_has_to_update),
+        Unjoined::Misplaced => phrase!(this_app_is_older_than),
+        Unjoined::Unopened => phrase!(code_typed_on_other_device),
         Unjoined::NotTaken(account, why) => {
-            let why = said_of(why);
-            let (english, korean) = (why.of(Tongue::English), why.of(Tongue::Korean));
-            phrase(
-                format!(
-                    "Account {account} did not take this device: {english} Approve it there again."
-                ),
-                format!(
-                    "계정 {account}번이 이 기기를 받지 않았습니다: {korean} 그 기기에서 다시 승인하세요."
-                ),
+            phrase!(
+                account_did_not_take_this_device,
+                account,
+                why = said_of(why)
             )
         }
-        Unjoined::Full => phrase(
-            "Too many wrong approvals came for this code. Make a new one.",
-            "이 코드로 잘못된 승인이 너무 많이 왔습니다. 새 코드를 만드세요.",
-        ),
-        Unjoined::Gone => phrase(
-            "This code no longer stands on the network. Make a new one.",
-            "이 코드는 이제 네트워크에 없습니다. 새 코드를 만드세요.",
-        ),
-        Unjoined::NotACode => phrase(
-            "A code is 8 letters and digits, like KQ4M-9XPT.",
-            "코드는 KQ4M-9XPT처럼 영문자와 숫자 8자리입니다.",
-        ),
-        Unjoined::NoneWaiting(network) => phrase(
-            format!(
-                "No device on {network} is waiting on that code. Check it, and that the app on the new device is up to date."
-            ),
-            format!(
-                "{network}에 그 코드로 기다리는 기기가 없습니다. 코드를 확인하고, 새 기기의 앱이 최신인지도 확인하세요."
-            ),
-        ),
-        Unjoined::Unread => phrase(
-            "The new device's key is of a kind this app doesn't know. Update this app, then try again.",
-            "새 기기의 키는 이 앱이 모르는 종류입니다. 이 앱을 업데이트한 뒤 다시 시도하세요.",
-        ),
-        Unjoined::Spent => phrase(
-            "Too many wrong approvals came for that code. Make a new one on the new device.",
-            "그 코드로 잘못된 승인이 너무 많이 왔습니다. 새 기기에서 새 코드를 만드세요.",
-        ),
-        Unjoined::Stopped => phrase(
-            "The new device stopped waiting before it joined. Type the code it shows now.",
-            "새 기기가 계정에 들어오기 전에 기다리기를 멈췄습니다. 새 기기에 지금 나온 코드를 입력하세요.",
-        ),
-        Unjoined::Elsewhere(account) => phrase(
-            format!("The new device joined account {account}, not yours."),
-            format!("새 기기가 내 계정이 아니라 계정 {account}번에 들어갔습니다."),
-        ),
+        Unjoined::Full => phrase!(too_many_wrong_approvals_came),
+        Unjoined::Gone => phrase!(this_code_no_longer_stands),
+        Unjoined::NotACode => phrase!(code_is_8_letters_and),
+        Unjoined::NoneWaiting(network) => phrase!(no_device_on_network_is, network),
+        Unjoined::Unread => phrase!(new_devices_key_is_of),
+        Unjoined::Spent => phrase!(too_many_wrong_approvals_came_for),
+        Unjoined::Stopped => phrase!(new_device_stopped_waiting_before),
+        Unjoined::Elsewhere(account) => phrase!(new_device_joined_account_account, account),
         Unjoined::Fault(fault) => said_of(fault),
     }
 }

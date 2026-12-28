@@ -130,14 +130,8 @@ impl Render for BusyView {
         );
         let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
         let said = match self.waits {
-            true => t.says(
-                "Quit that one and this one opens by itself.",
-                "그쪽을 종료하면 이쪽이 저절로 열립니다.",
-            ),
-            false => t.says(
-                "Quit both, then open Ducktape again.",
-                "둘 다 종료한 뒤 Ducktape를 다시 열어 주세요.",
-            ),
+            true => say!(t, quit_that_one_and_this),
+            false => say!(t, quit_both_then_open_ducktape),
         };
         div()
             .size_full()
@@ -149,10 +143,7 @@ impl Render for BusyView {
             .text_color(ink.ink)
             .child(ink::sans(500, 17.).child(ink::words(
                 "busy/why",
-                t.says(
-                    "Another Ducktape is using this profile",
-                    "다른 Ducktape가 이 프로필을 쓰고 있습니다",
-                ),
+                say!(t, another_ducktape_is_using_this),
             )))
             .child(
                 ink::sans(400, 13.)
@@ -162,7 +153,7 @@ impl Render for BusyView {
             .child(div().flex_1())
             .child(div().flex().justify_end().child(ink::button(
                 "busy/quit",
-                t.says("Quit", "종료"),
+                say!(t, quit),
                 Kind::Primary,
                 |cx: &mut App| cx.quit(),
                 false,

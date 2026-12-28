@@ -181,7 +181,7 @@ impl Chrome {
             .collect();
         div()
             .id("network-rail")
-            .control(Role::Toolbar, t.says("Networks", "네트워크"))
+            .control(Role::Toolbar, say!(t, networks))
             .aria_orientation(accesskit::Orientation::Vertical)
             .capture_key_down(|event: &KeyDownEvent, window, cx| {
                 let down = match event.keystroke.key.as_str() {
@@ -296,12 +296,11 @@ impl Chrome {
             .then_some(tile.unread)
             .filter(|unread| *unread > 0);
         let stands = match (current, tile.connecting) {
-            (true, _) => Some(t.says("current network", "지금 네트워크")),
-            (false, true) => Some(t.says("connecting", "연결하는 중")),
+            (true, _) => Some(say!(t, current_network)),
+            (false, true) => Some(say!(t, connecting_in_text)),
             (false, false) => None,
         };
-        let waits =
-            unread.map(|count| t.says(format!("{count} unread"), format!("읽지 않음 {count}개")));
+        let waits = unread.map(|count| say!(t, count_unread, count));
         let name = [Some(Words::as_is(label.clone())), stands, waits];
         let name = Words::joined(name.into_iter().flatten(), ", ");
         let host = network.node_in_use().host().to_owned();
@@ -315,16 +314,13 @@ impl Chrome {
         let (moves_by_key, moves_as_asked) = (moves.clone(), moves);
         let mut offered = Vec::new();
         if at > 0 {
-            offered.push((MOVES_UP, t.says("Move up", "위로 옮기기").to_string()));
+            offered.push((MOVES_UP, say!(t, move_up).to_string()));
         }
         if at + 1 < count {
-            offered.push((MOVES_DOWN, t.says("Move down", "아래로 옮기기").to_string()));
+            offered.push((MOVES_DOWN, say!(t, move_down).to_string()));
         }
         if !current {
-            offered.push((
-                OPENS_ITS_MENU,
-                t.says("Open its menu", "메뉴 열기").to_string(),
-            ));
+            offered.push((OPENS_ITS_MENU, say!(t, open_its_menu).to_string()));
         }
         let told = keys.is_focused(window) && window.last_input_was_keyboard();
         let (windows, from) = (self.windows.clone(), self.session.clone());
@@ -516,26 +512,15 @@ impl Chrome {
             let action = NetworkAction::Move(node.clone(), goes_before);
             windows.update(cx, |windows, cx| windows.act(action, &from, cx));
             let place = to + 1;
-            let said = t.says(
-                format!("{label}, {place} of {count}"),
-                format!("{label}, {count}개 중 {place}번째"),
-            );
+            let said = say!(t, label_place_of_count, label, place, count);
             spoken::say(said, cx);
         })
     }
 
     fn tail_tile(&self, action: NetworkAction, ink: &Ink, t: Tongue) -> Stateful<Div> {
         let (id, name, glyph) = match &action {
-            NetworkAction::Add => (
-                "network-rail/add",
-                t.says("Add a network…", "네트워크 추가…"),
-                "+",
-            ),
-            _ => (
-                "network-rail/manage",
-                t.says("Manage networks…", "네트워크 관리…"),
-                "≡",
-            ),
+            NetworkAction::Add => ("network-rail/add", say!(t, add_network_dots), "+"),
+            _ => ("network-rail/manage", say!(t, manage_networks), "≡"),
         };
         let run = self.on_network(action);
         let surface = ink.surface;
@@ -578,10 +563,7 @@ impl Chrome {
         let rows: Vec<Stateful<Div>> = (tile.network.offers(Surface::Rail, separable).into_iter())
             .filter_map(|action| {
                 let (id, words) = match &action {
-                    NetworkAction::Switch(_) => (
-                        "switch",
-                        t.says(format!("Switch to {label}"), format!("{label}(으)로 전환")),
-                    ),
+                    NetworkAction::Switch(_) => ("switch", say!(t, switch_to_label, label)),
                     NetworkAction::Apart(_) => ("apart", OpensIn::NewWindow.said(t)),
                     _ => return None,
                 };
@@ -609,7 +591,7 @@ impl Chrome {
         self.hanging(
             "network-tile-menu",
             Role::Menu,
-            t.says("Network", "네트워크"),
+            say!(t, network),
             Hang::Beside,
             MENU,
             div().py(px(3.)).children(rows),

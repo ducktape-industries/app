@@ -143,7 +143,7 @@ impl Played {
 
     async fn settles(&self, want: &Want) -> Settled<Enrolled> {
         let rows = Rows::new(self.device.items());
-        let (url, tongue) = (Some(self.url.clone()), Tongue::English);
+        let (url, tongue) = (Some(self.url.clone()), Tongue::ENGLISH);
         enroll::settle(&self.device, &rows, want, url, tongue).await
     }
 
@@ -298,7 +298,7 @@ async fn a_node_that_serves_another_network_is_told_nothing_of_this_one() {
         chain: AWAY.into(),
         ..played.want.clone()
     };
-    let elsewhere = Err(Failed::Stopped(ELSEWHERE.into()));
+    let elsewhere = Err(Failed::Stopped(ELSEWHERE));
     assert_eq!(played.settles(&away).await, elsewhere);
     let leaves = Want {
         leaves: true,

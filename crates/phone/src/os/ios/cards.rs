@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use ducktape_host::contract::{self, CardOf, CardRefused};
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use futures::channel::oneshot;
 use push::{Address, Last, Shown, Up};
 use serde::Deserialize;
@@ -51,10 +51,7 @@ fn asked() -> MutexGuard<'static, BTreeMap<u64, oneshot::Sender<Reached>>> {
 }
 
 fn refused(why: &str) -> Phrase {
-    phrase(
-        format!("this phone did not put the card up: {why}"),
-        format!("이 휴대폰이 카드를 띄우지 않았습니다: {why}"),
-    )
+    phrase!(this_phone_did_not_put, why)
 }
 
 fn reached_at(token: String) -> Address {
@@ -232,10 +229,7 @@ pub unsafe extern "C" fn ducktape_phone_card_up(
     let reached = match (id, token, error) {
         (Some(id), Some(token), None) => Ok((id, token)),
         (_, _, Some(error)) if !error.is_empty() => Err(refused(&error)),
-        _ => Err(phrase(
-            "the card was taken down before its network could move it",
-            "네트워크가 카드를 움직이기 전에 카드가 내려갔습니다",
-        )),
+        _ => Err(phrase!(card_was_taken_down_before)),
     };
     answered(ticket, reached);
 }

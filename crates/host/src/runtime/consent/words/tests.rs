@@ -1,5 +1,4 @@
 use super::*;
-use Tongue::{English, Korean};
 use describe::{Description, Value, field, say};
 
 fn signing(program: &str, roles: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
@@ -90,7 +89,7 @@ fn bound_roles() -> abi::Roles {
 #[test]
 fn what_an_op_takes_away_leads_the_card_in_its_programs_words() {
     let words = signing("kanban", None, "identity", &[1]).words(None, &read(stops(12)), &names());
-    let english = words.of(English).clone();
+    let english = words.said(Tongue::ENGLISH).clone();
     assert_eq!(english.head, "scout stops for good");
     assert_eq!(english.body, "Nothing brings it back.");
     let source = english.source.as_deref();
@@ -100,7 +99,7 @@ fn what_an_op_takes_away_leads_the_card_in_its_programs_words() {
         [("Asked by", "kanban"), ("Signs as", "ada")]
     );
     assert_eq!((english.verb.as_str(), english.danger), ("Approve", true));
-    let korean = words.of(Korean).clone();
+    let korean = words.said(Tongue::brought("ko")).clone();
     assert_eq!(korean.head, "scout 계정이 영구히 멈춥니다");
     assert_eq!(korean.body, "되돌릴 수 없습니다.");
     let source = korean.source.as_deref();
@@ -115,11 +114,11 @@ fn what_an_op_takes_away_leads_the_card_in_its_programs_words() {
 #[test]
 fn a_program_that_asks_and_describes_is_named_once() {
     let words = signing("identity", None, "identity", &[1]).words(None, &read(stops(12)), &names());
-    let english = words.of(English).clone();
+    let english = words.said(Tongue::ENGLISH).clone();
     let source = english.source.as_deref();
     assert_eq!(source, Some("Asked and described by the program identity"));
     assert_eq!(facts(&english), [("Signs as", "ada")]);
-    let source = words.of(Korean).clone().source;
+    let source = words.said(Tongue::brought("ko")).clone().source;
     assert_eq!(
         source.as_deref(),
         Some("identity 프로그램이 요청하고 설명한 내용입니다")
@@ -132,7 +131,7 @@ fn an_account_without_a_name_is_shown_by_its_number() {
     let words = |names: &Names| {
         asked
             .words(None, &read(stops(12)), names)
-            .of(English)
+            .said(Tongue::ENGLISH)
             .clone()
     };
     assert_eq!(words(&Names::default()).head, "#12 stops for good");
@@ -148,7 +147,10 @@ fn an_account_without_a_name_is_shown_by_its_number() {
 #[test]
 fn a_program_that_says_it_in_english_alone_is_still_read() {
     let words = signing("chat", None, "notes", &[1]).words(None, &read(gone()), &names());
-    assert_eq!(words.of(Korean).clone().head, "The note is deleted");
+    assert_eq!(
+        words.said(Tongue::brought("ko")).clone().head,
+        "The note is deleted"
+    );
 }
 
 #[test]
@@ -156,7 +158,7 @@ fn every_account_a_revoke_names_stays_on_its_card() {
     let accounts: Vec<Value> = (100..400).map(Value::Account).collect();
     let takes = Takes::Away(Description::warning(&[("en", &[accounts])]));
     let words = signing("identity", None, "identity", &[1]).words(None, &read(takes), &names());
-    let head = words.of(English).clone().head;
+    let head = words.said(Tongue::ENGLISH).clone().head;
     assert!(head.starts_with("#100") && head.ends_with("#399"), "{head}");
 }
 
@@ -166,14 +168,14 @@ fn a_warning_nothing_can_be_read_of_says_so_and_shows_the_op() {
     let blank = Takes::Away(Description::warning(&[("en", &blank)]));
     for takes in [Takes::Unread, blank] {
         let words = signing("chat", None, "notes", &[1]).words(None, &read(takes), &names());
-        let words = words.of(English).clone();
+        let words = words.said(Tongue::ENGLISH).clone();
         assert_eq!(words.head, "The app could not read what this takes away");
         assert_eq!(words.body, "Approve only if you meant to.");
         assert_eq!((words.source.as_deref(), words.danger), (None, true));
         assert_eq!(
             facts(&words),
             [
-                ("Operation", "1 bytes the app cannot read"),
+                ("Operation", "1 byte the app cannot read"),
                 ("Program", "notes"),
                 ("Asked by", "chat"),
                 ("Signs as", "ada"),
@@ -213,7 +215,7 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
         assert_eq!(role("chat", target), Some(ask), "{target}");
         let asking = signing("chat", Some(&roles), target, &op);
         let words = asking.words(Some(ask), &described("Set name"), &names());
-        let words = words.of(English).clone();
+        let words = words.said(Tongue::ENGLISH).clone();
         assert_eq!(words.head, head);
         assert_eq!(words.body, "Approve only if you meant to.");
         assert!(!words.danger, "a role alone takes nothing away");
@@ -226,7 +228,7 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
             ]
         );
         let warned = asking.words(Some(ask), &read(stops(12)), &names());
-        let warned = warned.of(English).clone();
+        let warned = warned.said(Tongue::ENGLISH).clone();
         assert_eq!(
             (warned.head.as_str(), warned.danger),
             ("scout stops for good", true)
@@ -321,7 +323,7 @@ fn operation_of(description: Description) -> Vec<Words> {
         description: Some(description),
         ..read(Takes::Nothing)
     };
-    operation(English, &read, 0, &names())
+    operation(Tongue::ENGLISH, &read, 0, &names())
 }
 
 #[test]
@@ -346,7 +348,7 @@ fn a_description_reads_as_its_title_then_its_fields() {
     assert_eq!(shown(Value::count(3)), "3");
     let time = Value::Time(1_791_900_000_000);
     assert_eq!(shown(time.clone()), "13 Oct 2026, 14:00 UTC");
-    let korean = value(&time, Korean, &names());
+    let korean = value(&time, Tongue::brought("ko"), &names());
     assert_eq!(korean, "2026년 10월 13일 14:00 UTC");
     let leap = Value::Time(951_782_400_000);
     assert_eq!(shown(leap), "29 Feb 2000, 00:00 UTC");
@@ -388,7 +390,7 @@ fn an_item_reads_as_the_program_that_keeps_it_calls_it() {
         }),
         ..read(Takes::Nothing)
     };
-    let shown = |ids: &[&str]| operation(English, &relink(ids), 0, &names())[1].to_string();
+    let shown = |ids: &[&str]| operation(Tongue::ENGLISH, &relink(ids), 0, &names())[1].to_string();
     assert_eq!(shown(&["1"]), "policy: anyone may write · Open (#1)");
     assert_eq!(
         shown(&["1", "2", "3"]),
@@ -431,7 +433,7 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
         removing(7, removed).words(None, &held, &names())
     };
 
-    let senior = asked(&[1], &three).of(English).clone();
+    let senior = asked(&[1], &three).said(Tongue::ENGLISH).clone();
     assert_eq!(senior.verb, "Agree");
     assert_eq!(
         senior.head,
@@ -443,7 +445,7 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
         senior.body
     );
 
-    let junior = asked(&[2], &three[1..]).of(English).clone();
+    let junior = asked(&[2], &three[1..]).said(Tongue::ENGLISH).clone();
     assert_eq!(junior.verb, "Remove");
     assert_eq!(junior.head, "The key 02 leaves your account");
     assert_eq!(junior.body, "It can no longer sign as you.");
@@ -455,12 +457,12 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
     let labels: Vec<&str> = (junior.facts.iter()).map(|f| f.label.as_str()).collect();
     assert_eq!(labels, ["Key", "Added", "Asked by", "Signs as"]);
 
-    let own = asked(&[3], &three).of(Korean).clone();
+    let own = asked(&[3], &three).said(Tongue::brought("ko")).clone();
     assert_eq!(own.verb, "제거");
     assert_eq!(own.head, "내 계정에서 이 기기의 키가 빠집니다");
     assert_eq!(own.body, "이 기기는 로그아웃됩니다.");
 
-    let unheld = asked(&[1], &[]).of(English).clone();
+    let unheld = asked(&[1], &[]).said(Tongue::ENGLISH).clone();
     assert_eq!(unheld.head, "ada stops for good", "identity's own words");
     assert_eq!(removing(7, &[1]).removes(), Some(vec![1]));
     assert_eq!(removing(8, &[1]).removes(), None, "another account's key");
@@ -490,8 +492,8 @@ fn the_field_a_fill_writes_shows_as_the_earlier_steps_result() {
         ..read(Takes::Nothing)
     };
     let policy = |t: Tongue| operation(t, &read, 0, &names()).remove(2);
-    assert_eq!(policy(English), "policy: the result of step 4");
-    assert_eq!(policy(Korean), "policy: 4단계의 결과");
+    assert_eq!(policy(Tongue::ENGLISH), "policy: the result of step 4");
+    assert_eq!(policy(Tongue::brought("ko")), "policy: 4단계의 결과");
 }
 
 #[test]
@@ -507,7 +509,7 @@ fn a_fill_the_card_cannot_place_is_refused() {
     assert!(!placed(Some(&shown), &two_fields));
 }
 
-fn together(steps: &[(&Signing, &Read)]) -> Both<Card> {
+fn together(steps: &[(&Signing, &Read)]) -> InEach<Card> {
     let steps: Vec<Step> = (steps.iter())
         .map(|(signing, read)| Step {
             signing,
@@ -529,7 +531,7 @@ fn one_card_lists_every_step_in_order_and_says_they_land_together() {
         (&create, &described("Create agent · rover")),
         (&guard, &read(Takes::Nothing)),
     ];
-    let words = together(&both).of(English).clone();
+    let words = together(&both).said(Tongue::ENGLISH).clone();
     assert_eq!(words.head, "settings asks to run 2 operations together");
     assert_eq!(
         words.body,
@@ -555,7 +557,7 @@ fn a_step_that_takes_something_away_leads_the_whole_card() {
         (&revoke, &read(stops(12))),
         (&revoke, &read(stops(12))),
     ])
-    .of(English)
+    .said(Tongue::ENGLISH)
     .clone();
     assert_eq!(words.head, "scout stops for good", "said once");
     assert_eq!(
@@ -579,7 +581,7 @@ fn what_follows_from_two_different_losses_stays_with_each_step() {
     let revoke = signing("settings", None, "identity", &[2]);
     let delete = signing("settings", None, "notes", &[1]);
     let words = together(&[(&revoke, &read(stops(12))), (&delete, &read(gone()))])
-        .of(English)
+        .said(Tongue::ENGLISH)
         .clone();
     assert_eq!(words.head, "scout stops for good\nThe note is deleted");
     assert_eq!(words.body, LAND);
@@ -603,7 +605,7 @@ fn a_view_is_let_into_one_role_program_and_never_the_account_or_the_vote() {
     let roles = bound_roles();
     let allowed = allowing("chat", Some(&roles), "blobs").unwrap().unwrap();
     assert_eq!(
-        allowed.of(English).clone().head,
+        allowed.said(Tongue::ENGLISH).clone().head,
         "chat asks to act in blobs as you without asking each time"
     );
     assert_eq!(allowing("chat", Some(&roles), "notes"), Ok(None));
@@ -633,15 +635,12 @@ fn a_card_is_in_one_language() {
         allowing("chat", Some(&roles), "blobs").unwrap().unwrap(),
         outside_grant(
             "Claude Code",
-            (
-                Both::new("App windows", "앱 창"),
-                Both::new("See them", "창을 봅니다"),
-            ),
+            (crate::sentences::microphone, crate::sentences::camera),
         ),
     ];
     for card in cards {
         let said = |t: Tongue| {
-            let words = card.of(t).clone();
+            let words = card.said(t).clone();
             let labels = words.facts.into_iter().map(|fact| fact.label);
             [words.head, words.body, words.verb]
                 .into_iter()
@@ -649,10 +648,10 @@ fn a_card_is_in_one_language() {
                 .chain(labels)
                 .collect::<Vec<_>>()
         };
-        for line in said(English) {
+        for line in said(Tongue::ENGLISH) {
             assert!(!hangul(&line), "{line}");
         }
-        for line in said(Korean) {
+        for line in said(Tongue::brought("ko")) {
             assert!(hangul(&line), "{line}");
         }
     }

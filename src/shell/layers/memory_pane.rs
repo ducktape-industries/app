@@ -5,56 +5,42 @@
 use super::super::WindowKey;
 use super::super::entities::{Derived, Entities, Observed, Windows};
 use super::super::ink::{Ink, Kind, button, h1, mono, sans, words};
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
 use gpui_kit::*;
 
-const GROUPS: &[(Group, &str, Both<&str>)] = &[
-    (
-        Group::View,
-        "views",
-        Both::new("VIEWS · WASM MEMORY", "뷰 · WASM 메모리"),
-    ),
+const GROUPS: &[(Group, &str, Phrase)] = &[
+    (Group::View, "views", crate::sentences::views_wasm_memory),
     (
         Group::Notifier,
         "notifiers",
-        Both::new("NOTIFIERS · WASM MEMORY", "알림기 · WASM 메모리"),
+        crate::sentences::notifiers_wasm_memory,
     ),
     (
         Group::Pictures,
         "pictures",
-        Both::new("PICTURES THE VIEWS SENT", "뷰가 보낸 그림"),
+        crate::sentences::pictures_views_sent,
     ),
     (
         Group::Rasters,
         "rasters",
-        Both::new("DECODED PICTURES", "디코딩한 그림"),
+        crate::sentences::decoded_pictures,
     ),
-    (
-        Group::SvgRasters,
-        "svg",
-        Both::new("SVG RASTERS", "SVG 래스터"),
-    ),
+    (Group::SvgRasters, "svg", crate::sentences::svg_rasters),
     (
         Group::Code,
         "code",
-        Both::new(
-            "COMPILED VIEW CODE · NOT IN THE FOOTPRINT",
-            "컴파일한 뷰 코드 · 사용량에 들지 않음",
-        ),
+        crate::sentences::compiled_view_code_not_in,
     ),
     (
         Group::PreparedCode,
         "prepared",
-        Both::new("PREPARED WASM · NATIVE HEAP", "준비한 WASM · 네이티브 힙"),
+        crate::sentences::prepared_wasm_native_heap,
     ),
     (
         Group::Fonts,
         "fonts",
-        Both::new(
-            "BUNDLED FONTS · NOT IN THE FOOTPRINT",
-            "번들 글꼴 · 사용량에 들지 않음",
-        ),
+        crate::sentences::bundled_fonts_not_in_footprint,
     ),
 ];
 
@@ -108,12 +94,7 @@ impl Render for MemoryPane {
         let mut reading = memory::read(false);
         let t = Tongue::of(cx);
         let handles: Vec<_> = (self.handles.iter())
-            .map(|(key, handle)| {
-                (
-                    t.says(format!("window {key}"), format!("창 {key}")).into(),
-                    *handle,
-                )
-            })
+            .map(|(key, handle)| (say!(t, window_key, key).into(), *handle))
             .collect();
         memory::drawn(&mut reading, &handles, cx);
         let pane = cx.entity().downgrade();
@@ -187,52 +168,29 @@ fn page(
                 .items_center()
                 .justify_between()
                 .gap(px(16.))
-                .child(h1("memory/heading", t.says("Memory", "메모리"), ink))
+                .child(h1("memory/heading", say!(t, memory), ink))
                 .child(button(
                     "memory/regions",
-                    t.says("Read regions again", "영역 다시 읽기"),
+                    say!(t, read_regions_again),
                     Kind::Small,
                     again,
                     false,
                     ink,
                 )),
         )
-        .child(said(
-            "memory/lead",
-            t.says(
-                "Read on each frame this window draws, and the OS's regions when it opened and on Read regions again.",
-                "이 창이 그릴 때마다 읽고, OS 영역은 창이 열릴 때와 영역 다시 읽기를 누를 때 읽습니다.",
-            ),
-        ))
-        .child(section(
-            "memory/os",
-            t.says("AS THE OS COUNTS IT", "OS가 센 값"),
-        ));
+        .child(said("memory/lead", say!(t, read_on_each_frame_this)))
+        .child(section("memory/os", say!(t, as_os_counts_it)));
     match os {
         Some(os) => {
             let figure = match os.figure {
-                Figure::Footprint => t.says(
-                    "Footprint (Activity Monitor's figure)",
-                    "사용량 (활동 모니터의 수치)",
-                ),
-                Figure::Resident => t.says("Resident pages", "상주 페이지"),
+                Figure::Footprint => say!(t, footprint_activity_monitors_figure),
+                Figure::Resident => say!(t, resident_pages),
             };
             let figures = [
                 ("total", figure, Some(os.bytes)),
-                ("peak", t.says("Peak", "최대"), os.peak),
-                (
-                    "heap",
-                    t.says(
-                        "Heap in use (the allocator's figure)",
-                        "쓰는 힙 (할당기의 수치)",
-                    ),
-                    os.heap,
-                ),
-                (
-                    "graphics",
-                    t.says("Graphics (the OS's ledger)", "그래픽 (OS의 장부)"),
-                    os.graphics,
-                ),
+                ("peak", say!(t, peak), os.peak),
+                ("heap", say!(t, heap_in_use_allocators_figure), os.heap),
+                ("graphics", say!(t, graphics_oss_ledger), os.graphics),
             ];
             for (id, name, bytes) in figures {
                 if let Some(bytes) = bytes {
@@ -243,16 +201,16 @@ fn page(
         None => {
             body = body.child(said(
                 "memory/os/none",
-                t.says(
-                    "This system reports no figure for the app.",
-                    "이 시스템은 앱의 수치를 알려 주지 않습니다.",
-                ),
+                say!(t, this_system_reports_no_figure),
             ))
         }
     }
-    for &(group, id, title) in GROUPS {
+    for (group, id, title) in GROUPS {
         let title = title.said(t);
-        let mut held: Vec<&Owned> = owners.iter().filter(|owned| owned.group == group).collect();
+        let mut held: Vec<&Owned> = owners
+            .iter()
+            .filter(|owned| owned.group == *group)
+            .collect();
         if held.is_empty() {
             continue;
         }
@@ -264,9 +222,11 @@ fn page(
         ));
         for (n, owned) in held.into_iter().enumerate() {
             let value = match owned.resident {
-                Some(resident) if resident != owned.bytes => t.says(
-                    format!("{} · {} resident", mib(owned.bytes), mib(resident)),
-                    format!("{} · 상주 {}", mib(owned.bytes), mib(resident)),
+                Some(resident) if resident != owned.bytes => say!(
+                    t,
+                    bytes_resident_resident,
+                    bytes = mib(owned.bytes),
+                    resident = mib(resident)
                 ),
                 _ => mib(owned.bytes),
             };
@@ -279,7 +239,7 @@ fn page(
     }
     body = body.child(section(
         "memory/regions/title",
-        t.says("OS REGIONS · DIRTY · RESIDENT", "OS 영역 · 더티 · 상주"),
+        say!(t, os_regions_dirty_resident),
     ));
     match regions {
         Some(regions) if !regions.is_empty() => {
@@ -294,15 +254,12 @@ fn page(
         _ => {
             body = body.child(said(
                 "memory/region/none",
-                t.says(
-                    "This system reports no regions.",
-                    "이 시스템은 영역을 알려 주지 않습니다.",
-                ),
+                say!(t, this_system_reports_no_regions),
             ))
         }
     }
     let page = div().id("memory").size_full().overflow_scroll();
-    crate::a11y::scrolls(page, Role::Document, t.says("Memory", "메모리"), ink.ink)
+    crate::a11y::scrolls(page, Role::Document, say!(t, memory), ink.ink)
         .child(
             div()
                 .mx_auto()

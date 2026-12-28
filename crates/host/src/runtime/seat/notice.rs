@@ -56,12 +56,8 @@ impl Notice {
         };
         let outdated = self.outdated.as_ref().map(|outdated| {
             const RETRY: &str = "view-update-retry";
-            let said = noded_client::words::because(
-                "A newer version of this view didn't load",
-                "이 화면의 새 버전을 불러오지 못했습니다",
-                &outdated.said(),
-            );
-            let said = said.of(t).clone();
+            let said = phrase!(newer_version_of_this_view, why = outdated.said());
+            let said = said.said(t);
             let verb = super::standin::TRY_AGAIN.said(t);
             let button = Button::new(RETRY)
                 .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
@@ -91,10 +87,7 @@ impl Notice {
         });
         let overridden = self.from_file.as_ref().map(|path| {
             let path = path.display();
-            let said = t.says(
-                format!("This view runs {path} from DUCKTAPE_VIEWS_DIR, not this network's code."),
-                format!("이 화면은 네트워크의 코드가 아니라 DUCKTAPE_VIEWS_DIR의 {path}에서 실행 중입니다."),
-            );
+            let said = say!(t, this_view_runs_path_from, path);
             bar("view-override")
                 .child(crate::a11y::words("view-override-file", said).in_view(program))
         });

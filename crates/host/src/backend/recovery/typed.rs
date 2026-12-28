@@ -153,34 +153,20 @@ impl Sheet {
 }
 
 fn wrong(number: usize) -> Phrase {
-    phrase(
-        format!("Check word {number} again."),
-        format!("{number}번째 단어를 다시 확인해 주세요."),
-    )
+    phrase!(check_word_number_again, number)
 }
 
 fn missing(words: usize) -> Phrase {
-    phrase(
-        format!("Type all {words} words."),
-        format!("단어 {words}개를 모두 입력해 주세요."),
-    )
+    phrase!(type_all_words_words, words)
 }
 
 pub fn not_together(words: usize) -> Phrase {
-    phrase(
-        format!(
-            "These {words} words don't belong together. Compare them with your paper: one may be wrong or out of order."
-        ),
-        format!(
-            "단어 {words}개가 서로 맞지 않습니다. 틀린 단어나 바뀐 순서가 없는지 종이와 비교해 보세요."
-        ),
-    )
+    phrase!(these_words_words_dont_belong, words)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_locale::Tongue;
 
     const PAPER: &str =
         "legal winner thank year wave sausage worth useful legal winner thank yellow";
@@ -206,7 +192,7 @@ mod tests {
 
     fn said(sheet: &Sheet) -> String {
         let problem = sheet.problem();
-        problem.map_or_else(String::new, |said| said.of(Tongue::English).to_string())
+        problem.map_or_else(String::new, |said| said.english().to_string())
     }
 
     #[test]
@@ -312,7 +298,7 @@ mod tests {
         assert_eq!(said(&asked(gaps, None)), "Type all 3 words.");
         assert_eq!(said(&asked("thnak _ legal", None)), "Check word 1 again.");
         let swapped = PAPER.replacen("winner thank", "thank winner", 1);
-        let no_key = not_together(12).of(Tongue::English).to_string();
+        let no_key = not_together(12).english().to_string();
         assert_eq!(said(&sheet(&swapped, None)), no_key);
         let ends_in_act = PAPER.replace("yellow", "act");
         assert_eq!(said(&sheet(&ends_in_act, None)), no_key);

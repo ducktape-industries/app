@@ -277,7 +277,7 @@ fn a_place_in_an_app_a_page_of_the_apps_own_and_recovery_words_are_listed_by_nam
         reached: Some(reached),
     }];
     let finds = |text: &str| {
-        let offered = listed(&networks, Tongue::English, false, None, None);
+        let offered = listed(&networks, Tongue::ENGLISH, false, None, None);
         let shown = typed(text).found(offered, CHAIN);
         let sections = shown.sources.into_iter().flat_map(|it| it.sections);
         let rows = sections.flat_map(|section| section.rows);

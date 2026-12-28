@@ -14,6 +14,7 @@ mod meanwhile;
 
 use super::tests::wait_for_seat;
 use super::*;
+use crate::locale::Tongue;
 use gpui_kit::{
     Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, TestAppContext,
     VisualTestContext, div, px, rgb, size,
@@ -864,10 +865,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     let mounted = mounted_of(&seat, &native);
     let turns = turns_of(&seat, &native);
     let words = |native: &TestAppContext| {
-        seat.read_with(native, |seat, _| {
-            seat.standin()
-                .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
-        })
+        seat.read_with(native, |seat, _| seat.standin().map(|s| s.words.english()))
     };
     assert_eq!(words(&native).as_deref(), Some("Loading the screen…"));
 
@@ -1452,10 +1450,10 @@ fn a_view_at_rest_hears_a_language_chosen_and_a_text_size(cx: &mut TestAppContex
         (view.tongue(), view.viewport_sent.unwrap())
     };
     let at_first = told(&native);
-    assert_eq!(at_first, (Tongue::English, (400., 300.)));
+    assert_eq!(at_first, (Tongue::ENGLISH, (400., 300.)));
     native.update(|_, cx| crate::locale::choose(Some("ko"), cx));
     native.run_until_parked();
-    assert_eq!(told(&native), (Tongue::Korean, (400., 300.)));
+    assert_eq!(told(&native), (Tongue::brought("ko"), (400., 300.)));
     let twice = crate::session::TextSize::of_points(Some(34));
     native.update(|_, cx| cx.set_global(twice));
     native.run_until_parked();
@@ -1481,7 +1479,7 @@ fn a_pane_with_no_view_says_whether_its_program_runs_without_one(cx: &mut TestAp
     let words = |native: &VisualTestContext| {
         let standin = seat.read_with(native, |s, _| s.standin().cloned());
         let words = standin.expect("the seat still shows its tree").words;
-        words.of(Tongue::English).to_string()
+        words.english().to_string()
     };
     let gone = "This network no longer runs Retired test.";
     assert_eq!(words(&native), gone);
@@ -1503,7 +1501,7 @@ fn a_pane_of_a_view_that_only_lays_spotlight_out_says_so(cx: &mut TestAppContext
     let standin = seat.read_with(&native, |seat, _| seat.standin().cloned());
     let words = standin.expect("the pane is blank").words;
     let said = "Compact has no page of its own. It lays out what Spotlight finds, in Ducktape on a computer.";
-    assert_eq!(words.of(Tongue::English), said);
+    assert_eq!(words.english(), said);
 }
 
 /// A load that panics fails as any failed load does: the pane names the
@@ -1534,10 +1532,9 @@ fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
     native.run_until_parked();
     let standin = seat.read_with(&native, |s, _| s.standin().cloned());
     assert!(
-        standin.as_ref().is_some_and(|s| s.retry
-            && s.words
-                .of(ducktape_locale::Tongue::English)
-                .contains("a loader bug")),
+        standin
+            .as_ref()
+            .is_some_and(|s| s.retry && s.words.english().contains("a loader bug")),
         "{standin:?}"
     );
 }
@@ -1870,10 +1867,7 @@ fn a_poisoned_seat_still_draws(cx: &mut TestAppContext) {
     assert!(mounted.is_poisoned());
     lock(&mounted).retire();
     native.run_until_parked();
-    let words = seat.read_with(&native, |s, _| {
-        s.standin()
-            .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
-    });
+    let words = seat.read_with(&native, |s, _| s.standin().map(|s| s.words.english()));
     let gone = "This network no longer runs Poisoned seat test.";
     assert_eq!(
         words.as_deref(),
@@ -4253,7 +4247,7 @@ fn a_pane_offers_a_press_only_where_nothing_else_brings_its_view() {
     let cut = Failure::Unreachable(noded_client::words::own("tcp connect error"));
     let shown = super::standin::Standin::from(&cut);
     assert!(!shown.retry, "the next block asks for it");
-    let words = shown.words.of(ducktape_locale::Tongue::English);
+    let words = shown.words.english();
     assert!(!words.contains("tcp"), "{words}");
     assert_eq!(cut.to_string(), "tcp connect error", "what the log says");
     let held_nowhere = super::standin::Standin::from(&Failure::NotHeld);
@@ -4330,10 +4324,10 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
     let mounted = mounted_of(&seat, &native);
     mounted.lock().unwrap().show(
         0,
-        Slot::Failed(Failure::Trapped(Stopped {
+        Slot::Failed(Failure::Trapped(Box::new(Stopped {
             reason: noded_client::words::own("unreachable executed"),
             vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
-        })),
+        }))),
     );
     cx.run_until_parked();
     let progress = |cx: &TestAppContext| {
@@ -4905,7 +4899,7 @@ fn a_view_starts_on_what_its_account_left_once_the_devices_key_is_open(cx: &mut 
     crate::runtime::left::a_pane_left(path.expect("kept on disk"), b"\x80the place");
     network.set_key(key_props(
         Some(&KeySeat::Opening),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     ));
     pump.hold();
     park_a_start(&network, &mounted, PROGRAM, &runner, hash);
@@ -4914,7 +4908,7 @@ fn a_view_starts_on_what_its_account_left_once_the_devices_key_is_open(cx: &mut 
     let while_opening = asked_until_at_rest(&pump, &native);
     network.set_key(key_props(
         Some(&KeySeat::Open("aa".into())),
-        ducktape_locale::Tongue::English,
+        ducktape_locale::Tongue::ENGLISH,
     ));
     network.set_props(session);
     native.run_until_parked();

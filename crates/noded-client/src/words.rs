@@ -1,30 +1,21 @@
 //! Sentences for the person, off errors the transport produced.
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 pub use ducktape_locale::{Told, told};
 
 /// `program` on `network` answered, but not what it was asked for.
 pub fn misanswered(program: &str, network: &str) -> Phrase {
-    phrase(
-        format!("{program} on {network} answered in a shape this app does not read."),
-        format!("{network}의 {program}이(가) 이 앱이 읽지 못하는 형태로 답했습니다."),
-    )
+    phrase!(program_on_network_answered_in, program, network)
 }
 
 /// The network turned it down, for the reason its program gives.
 pub fn refused(why: &str) -> Phrase {
-    phrase(
-        format!("The network refused: {why}"),
-        format!("네트워크가 거절했습니다: {why}"),
-    )
+    phrase!(network_refused_why, why)
 }
 
 /// The node answered in bytes that do not read, for the reason their reader gives.
 pub fn unread(why: &str) -> Phrase {
-    phrase(
-        format!("The node's answer does not read: {why}"),
-        format!("노드의 답을 읽지 못했습니다: {why}"),
-    )
+    phrase!(nodes_answer_does_not_read, why)
 }
 
 /// What was tried at `at` (a file, an address, a tool) did not work, for the reason it gives.
@@ -34,38 +25,17 @@ pub fn failed_at(at: impl std::fmt::Display, why: impl std::fmt::Display) -> Phr
 
 /// [`failed_at`], for a reason the app may say itself.
 pub fn failed_for(at: impl std::fmt::Display, why: &Phrase) -> Phrase {
-    because(
-        format!("{at} failed"),
-        format!("{at} 작업에 실패했습니다"),
-        why,
-    )
+    phrase!(at_failed_why, at, why)
 }
 
 /// No connection was made.
 pub fn unreached(why: &Phrase) -> Phrase {
-    because(
-        "The node could not be reached",
-        "노드에 연결하지 못했습니다",
-        why,
-    )
+    phrase!(node_could_not_be_reached, why)
 }
 
 /// The app is on no node to ask.
 pub fn no_node() -> Phrase {
-    phrase("no node is connected", "연결된 노드가 없습니다")
-}
-
-/// What did not work, then why, each in the reader's language.
-pub fn because(
-    english: impl std::fmt::Display,
-    korean: impl std::fmt::Display,
-    why: &Phrase,
-) -> Phrase {
-    let (in_english, in_korean) = (why.of(Tongue::English), why.of(Tongue::Korean));
-    phrase(
-        format!("{english}: {in_english}"),
-        format!("{korean}: {in_korean}"),
-    )
+    phrase!(no_node_is_connected)
 }
 
 /// The words an error of the system's or a library's came with, to stand inside a sentence of the app's.
@@ -83,30 +53,10 @@ pub fn why(error: &std::io::Error) -> Phrase {
 /// this device ("phone", "computer"): the network it is on is this device's.
 pub fn unreachable(host: &Phrase, error: &crate::Error, device: &Phrase) -> Option<Phrase> {
     if error.unanswered() {
-        return Some(Phrase::each(|tongue| {
-            let (host, device) = (host.of(tongue), device.of(tongue));
-            tongue.says(
-                format!(
-                    "Nothing answered at {host}. Check the address, and that the node is up and \
-                     reachable from this {device}'s network."
-                ),
-                format!(
-                    "{host}에서 아무 응답이 없습니다. 주소가 맞는지, 노드가 켜져 있고 이 {device}의 \
-                     네트워크에서 닿을 수 있는지 확인하세요."
-                ),
-            )
-        }));
+        return Some(phrase!(nothing_answered_at_host_check, host, device));
     }
     if matches!(error, crate::Error::NotANode { .. }) {
-        return Some(Phrase::each(|tongue| {
-            let host = host.of(tongue);
-            tongue.says(
-                format!(
-                    "Something answered at {host}, but not a ducktape node. Check the address."
-                ),
-                format!("{host}에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요."),
-            )
-        }));
+        return Some(phrase!(something_answered_at_host_but, host));
     }
     None
 }
@@ -115,24 +65,25 @@ pub fn unreachable(host: &Phrase, error: &crate::Error, device: &Phrase) -> Opti
 mod tests {
     use super::*;
     use crate::Error;
+    use ducktape_locale::Tongue;
 
     #[test]
     fn what_the_app_refuses_itself_is_said_in_both_languages_whatever_carries_it() {
-        let refused = phrase("The file is elsewhere.", "파일이 다른 곳에 있습니다.");
+        let refused = crate::sentences::this_device_is_offline;
         let carried = std::io::Error::other(Told(refused.clone()));
-        assert_eq!(carried.to_string(), "The file is elsewhere.");
+        assert_eq!(carried.to_string(), "this device is offline");
         assert_eq!(why(&carried), refused);
         assert_eq!(why(&std::io::Error::other("no")), own("no"));
         let failed = failed_for("key", &why(&carried));
         assert_eq!(
-            failed.of(Tongue::Korean),
-            "key 작업에 실패했습니다: 파일이 다른 곳에 있습니다."
+            failed.said(Tongue::brought("ko")),
+            "key 작업에 실패했습니다: 이 기기가 오프라인입니다"
         );
-        let silent = Error::Transport(phrase("It did not answer.", "답하지 않았습니다."));
-        assert_eq!(silent.to_string(), "It did not answer.");
+        let silent = Error::Transport(crate::sentences::it_stayed_silent);
+        assert_eq!(silent.to_string(), "it stayed silent");
         assert_eq!(
-            silent.said().of(Tongue::Korean),
-            "노드의 답이 돌아오지 않았습니다: 답하지 않았습니다."
+            silent.said().said(Tongue::brought("ko")),
+            "노드의 답이 돌아오지 않았습니다: 응답이 없습니다"
         );
     }
 
@@ -153,7 +104,7 @@ mod tests {
         ];
         for error in answers {
             let said = error.said();
-            let korean = said.of(Tongue::Korean);
+            let korean = said.said(Tongue::brought("ko"));
             assert!(korean.contains("니다"), "{error:?}: {korean}");
             assert!(!korean.contains(crate::NOT_A_NODE), "{error:?}: {korean}");
         }
@@ -164,32 +115,35 @@ mod tests {
         let sentence = unreachable(
             &own("127.0.0.1:33835"),
             &Error::Transport(own("Failed to fetch")),
-            &phrase("phone", "휴대폰"),
+            &phrase!(phone),
         );
         let sentence = sentence.expect("a sentence for no answer");
-        assert!(sentence.of(Tongue::Korean).contains("이 휴대폰의 네트워크"));
+        assert!(
+            sentence
+                .said(Tongue::brought("ko"))
+                .contains("이 휴대폰의 네트워크")
+        );
         assert_eq!(
-            Some(sentence.of(Tongue::English).as_str()),
+            Some(sentence.english().as_str()),
             Some(
                 "Nothing answered at 127.0.0.1:33835. Check the address, and that the node is up \
                  and reachable from this phone's network."
             )
         );
         let other = unreachable(
-            &phrase("the node", "이 노드"),
+            &phrase!(node),
             &Error::NotANode { status: 301 },
-            &phrase("computer", "컴퓨터"),
+            &phrase!(computer),
         );
         assert_eq!(
-            other
-                .as_ref()
-                .map(|other| other.of(Tongue::English).as_str()),
+            other.as_ref().map(|other| other.english()).as_deref(),
             Some("Something answered at the node, but not a ducktape node. Check the address.")
         );
         assert_eq!(
             other
                 .as_ref()
-                .map(|other| other.of(Tongue::Korean).as_str()),
+                .map(|other| other.said(Tongue::brought("ko")))
+                .as_deref(),
             Some("이 노드에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요.")
         );
     }

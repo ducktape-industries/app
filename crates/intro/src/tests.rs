@@ -18,12 +18,15 @@ const FACES: Faces = Faces {
     korean: include_bytes!("../../../assets/fonts/Pretendard-Regular.otf"),
     korean_bold: include_bytes!("../../../assets/fonts/Pretendard-Bold.otf"),
 };
-const WORDS: Words = Words {
-    names: &["HUMAN", "AGENT"],
-    talk: &["which page?", "the second one", "on it"],
-    loads: &["chat", "pages", "code"],
-    code: &["- retry(3)", "merge ask", "}"],
-};
+fn words() -> Words {
+    let print = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
+    Words {
+        names: print(&["HUMAN", "AGENT"]),
+        talk: print(&["which page?", "the second one", "on it"]),
+        loads: print(&["chat", "pages", "code"]),
+        code: print(&["- retry(3)", "merge ask", "}"]),
+    }
+}
 /// Two pictures that are to be one may differ in this share of their points: letters shift by a cell's edge as a block lands.
 const SAME: f32 = 0.01;
 const OTHER: f32 = 0.03;
@@ -107,7 +110,7 @@ impl Seen {
                 page,
                 ink,
                 faces: FACES,
-                words: WORDS,
+                words: words(),
                 korean: false,
                 quiet: true,
             },

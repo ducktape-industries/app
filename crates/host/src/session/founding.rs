@@ -1,7 +1,7 @@
 //! Founding a network from this app, drawn from the founding its node runs and shows: where the node
 //! runs, its install, the setup channel watched and each thing the founding waits on answered.
 
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::{InEach, Phrase, Tongue, phrase};
 use std::sync::Arc;
 
 use super::{
@@ -24,22 +24,13 @@ use noded_client::wire::setup::{Named, Reply};
 use serde::{Deserialize, Serialize};
 
 const RECORD: &str = "ducktape founding";
-const INSTALL: [Both<&str>; 2] = [
-    Both::new("Downloading ducktape", "ducktape를 내려받는 중"),
-    Both::new(
-        "Starting the node on this computer",
-        "이 컴퓨터에서 노드를 켜는 중",
-    ),
+const INSTALL: [Phrase; 2] = [
+    crate::sentences::downloading_ducktape,
+    crate::sentences::starting_node_on_this_computer,
 ];
-const NOT_YET: [Both<&str>; 2] = [
-    Both::new(
-        "ducktape isn’t downloaded yet",
-        "ducktape를 아직 내려받지 못했습니다",
-    ),
-    Both::new(
-        "The node on this computer isn’t running yet",
-        "이 컴퓨터의 노드가 아직 켜지지 않았습니다",
-    ),
+const NOT_YET: [Phrase; 2] = [
+    crate::sentences::ducktape_isnt_downloaded_yet,
+    crate::sentences::node_on_this_computer_isnt,
 ];
 const DOWNLOAD_STEP: usize = 0;
 const RUN_STEP: usize = 1;
@@ -285,7 +276,7 @@ impl Founding {
         let record = match kept {
             Ok(record) => record,
             Err(error) => {
-                tracing::info!(target: "ducktape::app", error = %error.of(Tongue::English), "the founding this device keeps was not read");
+                tracing::info!(target: "ducktape::app", error = %error.english(), "the founding this device keeps was not read");
                 return;
             }
         };
@@ -385,12 +376,9 @@ impl Founding {
         let write = self.write_record;
         let removing = async move {
             if removes {
-                let computer = crate::contract::os().computer().ok_or_else(|| {
-                    phrase(
-                        "This app cannot remove a local node.",
-                        "이 앱은 이 컴퓨터의 노드를 제거할 수 없습니다.",
-                    )
-                })?;
+                let computer = crate::contract::os()
+                    .computer()
+                    .ok_or(phrase!(this_app_cannot_remove_local))?;
                 let taken_off = async {
                     let Some(workspace) = workspace else {
                         return Ok(());
@@ -399,12 +387,9 @@ impl Founding {
                     let gone = computer.take_off(workspace, Over::Anything, tells).await;
                     gone.map(|_| ())
                 };
-                taken_off.await.map_err(|_| {
-                    phrase(
-                        "This computer could not delete the node's folder.",
-                        "이 컴퓨터에서 노드의 폴더를 지우지 못했습니다.",
-                    )
-                })?;
+                taken_off
+                    .await
+                    .map_err(|_| phrase!(this_computer_could_not_delete))?;
             }
             write(None).await
         };
@@ -631,10 +616,7 @@ impl Founding {
             Err(error) => return self.fail(error, cx),
         };
         let Some(code) = installed.setup_code else {
-            let founded = phrase(
-                "The node installed for this founding holds a network already.",
-                "새 네트워크를 만들려고 설치한 노드에 이미 네트워크가 있습니다.",
-            );
+            let founded = phrase!(node_installed_for_this_founding);
             return self.fail(founded, cx);
         };
         self.installed_to(INSTALL.len(), cx);
@@ -729,7 +711,7 @@ impl Founding {
             network: record.consent.as_ref().map(|(network, _)| network.clone()),
             ..Attached::default()
         };
-        self.stage(Stage::Attached(attached), cx);
+        self.stage(Stage::Attached(Box::new(attached)), cx);
         match kept_already {
             true => self.go_on(record, cx),
             false => self.take_on(record, cx),
@@ -1034,7 +1016,7 @@ impl Founding {
     pub fn answer_text(&mut self, text: String, cx: &mut Context<Self>) {
         let text = text.trim().to_owned();
         if text.is_empty() {
-            return self.fail(phrase("Write an answer first.", "먼저 답을 적으세요."), cx);
+            return self.fail(phrase!(write_answer_first), cx);
         }
         self.tell(Said::Reply(Reply::Text(text)), cx);
     }
@@ -1428,10 +1410,7 @@ impl Founding {
             crate::backend::KeySeat::Failed(why) => Some(why.said()),
             crate::backend::KeySeat::Closed
             | crate::backend::KeySeat::Locked
-            | crate::backend::KeySeat::Password => Some(phrase(
-                "The founder’s key is not open on this device.",
-                "창립자 키가 이 기기에서 열려 있지 않습니다.",
-            )),
+            | crate::backend::KeySeat::Password => Some(phrase!(founders_key_is_not_open)),
             _ => account.lookup_error().cloned(),
         };
         let lookup = Lookup {
@@ -1444,15 +1423,15 @@ impl Founding {
         match opening.arrival(connected, lookup) {
             Arrival::Desk => self.arrive(cx),
             Arrival::NoAccount => {
-                self.edit(|state| {
-                    if let Stage::Opening(opening) = &mut state.stage {
-                        opening.missing = true;
-                        opening.stopped = Some(phrase(
-                            "This network has no account for the founder’s key. Forget this founding to start over.",
-                            "이 네트워크에 창립자 키의 계정이 없습니다. 처음부터 다시 하려면 이 기록을 지우세요.",
-                        ));
-                    }
-                }, cx);
+                self.edit(
+                    |state| {
+                        if let Stage::Opening(opening) = &mut state.stage {
+                            opening.missing = true;
+                            opening.stopped = Some(phrase!(this_network_has_no_account));
+                        }
+                    },
+                    cx,
+                );
             }
             Arrival::Stopped(why) => self.opening_reason(Some(why), cx),
             Arrival::Waiting => self.opening_reason(None, cx),
@@ -1508,7 +1487,7 @@ impl Record {
 pub async fn code_kept_for(origin: &str, store: &dyn crate::contract::Secrets) -> Option<String> {
     let kept = kept_in(store).await;
     let record = kept.unwrap_or_else(|error| {
-        tracing::info!(target: "ducktape::app", error = %error.of(Tongue::English), "the founding this device keeps was not read");
+        tracing::info!(target: "ducktape::app", error = %error.english(), "the founding this device keeps was not read");
         None
     });
     let of_that_node = record.filter(|record| record.endpoint == origin);
@@ -1527,23 +1506,17 @@ async fn kept_in(store: &dyn crate::contract::Secrets) -> Result<Option<Record>,
     let Some(bytes) = read.map_err(|refused| refused.sentence())? else {
         return Ok(None);
     };
-    let record = serde_json::from_slice(&bytes).map_err(|error| {
-        phrase(
-            format!("The founding this device keeps does not read: {error}"),
-            format!("이 기기에 남은 네트워크 만들기 기록을 읽지 못했습니다: {error}"),
-        )
-    })?;
+    let record = serde_json::from_slice(&bytes)
+        .map_err(|error| phrase!(founding_this_device_keeps_does, error))?;
     Ok(Some(record))
 }
 
 async fn keep(record: Option<Record>) -> Result<(), Phrase> {
     let bytes = match &record {
-        Some(record) => Some(serde_json::to_vec(record).map_err(|error| {
-            phrase(
-                format!("This founding could not be kept on this device: {error}"),
-                format!("네트워크 만들기 기록을 이 기기에 남기지 못했습니다: {error}"),
-            )
-        })?),
+        Some(record) => Some(
+            serde_json::to_vec(record)
+                .map_err(|error| phrase!(this_founding_could_not_be, error))?,
+        ),
         None => None,
     };
     let Some(store) = crate::contract::os().secrets() else {
@@ -1554,32 +1527,22 @@ async fn keep(record: Option<Record>) -> Result<(), Phrase> {
 }
 
 fn no_nodes() -> Phrase {
-    phrase(
-        "This app keeps no nodes on this computer.",
-        "이 앱은 이 컴퓨터에서 노드를 돌리지 않습니다.",
-    )
+    phrase!(this_app_keeps_no_nodes)
 }
 
 fn let_go() -> Phrase {
-    phrase(
-        "The app stopped keeping this node.",
-        "앱이 더 이상 이 노드를 돌보지 않습니다.",
-    )
+    phrase!(app_stopped_keeping_this_node)
 }
 
 fn unreached(session: &SessionState) -> Option<Phrase> {
     let given_up = !session.connected & !session.connecting;
     if let Some(why) = session.link.lost() {
-        return Some(phrase(
-            format!("Your node can't be reached: {}.", why.of(Tongue::English)),
-            format!("노드에 연결할 수 없습니다: {}.", why.of(Tongue::Korean)),
-        ));
+        return Some(phrase!(your_node_cant_be_reached, why));
     }
     match &session.link {
-        Link::Offline | Link::Disconnected(_) | Link::Reconnecting | Link::Down(_) => Some(phrase(
-            "Your node stopped answering. ducktape keeps reaching for it.",
-            "노드의 응답이 멈췄습니다. ducktape이 계속 연결을 시도합니다.",
-        )),
+        Link::Offline | Link::Disconnected(_) | Link::Reconnecting | Link::Down(_) => {
+            Some(phrase!(your_node_stopped_answering_ducktape))
+        }
         Link::Connected if given_up & !session.error.is_empty() => Some(session.error.clone()),
         Link::Connected => None,
     }
@@ -1606,9 +1569,10 @@ fn first_watch() -> Watching {
     }
 }
 
-fn install_steps(reached: usize) -> Both<Vec<Step>> {
-    Both::each(|tongue| {
-        let steps = INSTALL.iter().map(|title| Step {
+fn install_steps(reached: usize) -> InEach<Vec<Step>> {
+    InEach::made(|tongue| {
+        let titles = INSTALL;
+        let steps = titles.iter().map(|title| Step {
             title: title.said(tongue).into(),
             caption: String::new(),
             progress: Progress::Waiting,

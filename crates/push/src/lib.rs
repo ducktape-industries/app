@@ -10,6 +10,9 @@
 //! A device no push reaches keeps the same rows where something on it reads its networks with the app closed, as a Mac's
 //! widgets do (`Device::reads_unwoken`). Nothing here asks the person for this device's key: where it stands behind a
 //! question (Touch ID on a Mac), a network waits for the answer another read of it was given.
+#[macro_use(phrase, say)]
+extern crate ducktape_locale as _;
+
 mod cards;
 mod enroll;
 mod notices;
@@ -22,7 +25,7 @@ pub use push_contract::{Address, RelayAt};
 pub use wake::{Items, Woken};
 
 use ducktape_host::contract::Lent;
-use ducktape_host::locale::{Languages, Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
 use ducktape_host::runtime::notify::{UNASKED, center, wall};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
 use ducktape_host::session::{KnownNetwork, Shared, names_beside_notices, networks_of, on_runtime};
@@ -91,12 +94,7 @@ pub async fn press(items: &dyn Items, chain: &str, program: &str, op: &str) -> R
     let networks = wake::enrolled(items).await?;
     let network = networks.into_iter().find(|kept| kept.chain == chain);
     let network = network.ok_or(enroll::UNKNOWN)?;
-    let op = hex_decode(op).map_err(|error| {
-        phrase(
-            format!("what this press sends could not be read: {error}"),
-            format!("이 버튼이 보낼 내용을 읽지 못했습니다: {error}"),
-        )
-    })?;
+    let op = hex_decode(op).map_err(|error| phrase!(what_this_press_sends_could, error))?;
     let sent = enroll::send(&network, program, op).await;
     sent.map_err(Failed::said)
 }
@@ -145,10 +143,9 @@ impl Items for Secrets {
 }
 
 fn unturned(error: std::io::Error) -> Phrase {
-    noded_client::words::because(
-        "this device could not take its turn to keep what notices need",
-        "이 기기가 알림에 필요한 정보를 보관할 차례를 얻지 못했습니다",
-        &noded_client::words::why(&error),
+    phrase!(
+        this_device_could_not_take,
+        why = noded_client::words::why(&error)
     )
 }
 
@@ -365,7 +362,7 @@ impl Registrar {
         self.speaking = cx.spawn(async move |_, _| {
             before.await;
             if let Err(error) = on_runtime(rows.speak(tongue, names)).await {
-                let error = error.of(Tongue::English);
+                let error = error.english();
                 tracing::warn!(target: "ducktape::push", %error, "pushes are not said as the app says them yet");
             }
         });
@@ -383,7 +380,7 @@ impl Registrar {
         self.standing = cx.spawn(async move |_, _| {
             before.await;
             if let Err(error) = on_runtime(rows.stand(unread_talks)).await {
-                let error = error.of(Tongue::English);
+                let error = error.english();
                 tracing::warn!(target: "ducktape::push", %error, "what is unread is not kept for this device to show");
             }
         });
@@ -668,7 +665,7 @@ impl Registrar {
                 if let Some(here) = here
                     && let Err(error) = rows.take_back(here).await
                 {
-                    let error = error.of(Tongue::English);
+                    let error = error.english();
                     tracing::warn!(target: "ducktape::push", %error, "what was lent to an account this device is no longer is still kept here");
                 }
                 rows.all().await
@@ -687,7 +684,7 @@ impl Registrar {
                 None
             }
             Err(error) => {
-                let said = error.of(Tongue::English);
+                let said = error.english();
                 tracing::warn!(target: "ducktape::push", error = %said, "this device's push enrollments were not read");
                 self.wanted(&[], cx);
                 Some(error)
@@ -769,17 +766,17 @@ impl Registrar {
             Ok(Enrolled::On) => Notices::On,
             Ok(Enrolled::Off(off)) => Notices::Off(off),
             Err(Failed::Stopped(error)) => {
-                let said = error.of(Tongue::English);
+                let said = error.english();
                 tracing::warn!(target: "ducktape::push", chain, error = %said, "not enrolled for pushes");
                 Notices::Off(Off::Refused(error))
             }
             Err(Failed::Missed(error)) => {
-                let error = error.of(Tongue::English);
+                let error = error.english();
                 tracing::info!(target: "ducktape::push", chain, %error, "a push enrollment not settled yet");
                 Notices::Waiting
             }
             Err(Failed::Device(error)) => {
-                let said = error.of(Tongue::English);
+                let said = error.english();
                 tracing::warn!(target: "ducktape::push", chain, error = %said, "this device refused what a push enrollment needs");
                 Notices::Unkept(error)
             }
@@ -808,7 +805,7 @@ impl Registrar {
         let (reached, unkept) = match heard {
             Ok(reached) => (Some(reached), None),
             Err(Failed::Device(error)) => {
-                let said = error.of(Tongue::English);
+                let said = error.english();
                 tracing::warn!(target: "ducktape::push", url, error = %said, "this device did not say its key there");
                 (None, Some(error))
             }
@@ -909,3 +906,5 @@ fn unheard(listed: &[Listed], nodes: &BTreeMap<String, Node>, moved: Moves) -> V
     let urls: BTreeSet<&String> = listed.iter().filter(due).map(|node| &node.url).collect();
     urls.into_iter().cloned().collect()
 }
+
+ducktape_locale::sentences!();

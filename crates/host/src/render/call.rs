@@ -2,6 +2,8 @@
 //! that plays one. `call/pieces.rs` keeps them and tells the view, `call/native.rs` and
 //! `call/web.rs` encode and decode; a build without calls says so in the piece's place.
 use super::*;
+#[cfg(not(feature = "call"))]
+use crate::locale::Tongue;
 
 #[cfg(feature = "call")]
 mod pieces;
@@ -65,11 +67,7 @@ impl ViewTree {
             .flex()
             .items_center()
             .justify_center()
-            .child(crate::locale::says(
-                cx,
-                "This build has no calls",
-                "이 앱에는 통화 기능이 없습니다",
-            ));
+            .child(say!(Tongue::of(cx), this_build_has_no_calls));
         element.into_any_element()
     }
 }

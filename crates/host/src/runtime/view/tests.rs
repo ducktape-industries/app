@@ -478,18 +478,23 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     let fault = view.fault.clone().expect("the view stopped");
     assert!(fault.starts_with("node at [1]: "), "{fault}");
 
-    let failure = view.failure(own(&fault));
-    assert_eq!(
-        *failure.title().of(ducktape_locale::Tongue::English),
-        "This screen was made for another version of Ducktape and stopped"
-    );
-    assert_eq!(
-        failure.to_string(),
+    let says_both = |built: u32| {
+        let read = wire::WIRE_LEVEL;
         format!(
-            "{fault} (this view was built at wire level 0 (0); this app reads level {})",
-            wire::WIRE_LEVEL
+            "{fault} (this view was built at wire level {built} ({built}); this app reads level {read})"
         )
+    };
+    let earlier = view.failure(own(&fault));
+    assert_eq!(earlier.title().english(), "This screen stopped");
+    assert_eq!(earlier.to_string(), says_both(0));
+    let next = wire::WIRE_LEVEL + 1;
+    view.listing.wire = next.to_string();
+    let later = view.failure(own(&fault));
+    assert_eq!(
+        later.title().english(),
+        "This screen was made for a newer version of Ducktape and stopped"
     );
+    assert_eq!(later.to_string(), says_both(next));
     view.listing.wire = wire::WIRE_LEVEL.to_string();
     assert!(
         matches!(view.failure(own(&fault)), Failure::Trapped(stopped) if stopped.reason == own(&fault))
@@ -530,10 +535,7 @@ fn a_view_past_its_memory_in_init_stops_as_that_whatever_wire_it_was_built_at() 
     let mut timing = LoadTiming::default();
     let failure = futures::executor::block_on(view.timed_inited("past-memory", &mut timing))
         .expect_err("the grow stopped the view's init");
-    assert_eq!(
-        *failure.title().of(ducktape_locale::Tongue::English),
-        "This screen stopped"
-    );
+    assert_eq!(failure.title().english(), "This screen stopped");
     assert!(
         failure.to_string().ends_with(&Fault::Memory.to_string()),
         "{failure}"
@@ -548,13 +550,10 @@ fn a_view_past_its_memory_stops_as_that_whatever_wire_it_was_built_at() {
     let fault = view.fault.clone().expect("the grow stopped the view");
     assert_eq!(fault, Fault::Memory.to_string());
     let failure = view.failure(own(&fault));
+    assert_eq!(failure.title().english(), "This screen stopped");
+    assert_eq!(failure.said().english(), &*fault);
     assert_eq!(
-        *failure.title().of(ducktape_locale::Tongue::English),
-        "This screen stopped"
-    );
-    assert_eq!(*failure.said().of(Tongue::English), *fault);
-    assert_eq!(
-        *failure.said().of(Tongue::Korean),
+        failure.said().said(Tongue::brought("ko")),
         "이 화면이 이 기기의 프로그램 메모리 설정을 넘었습니다"
     );
 }

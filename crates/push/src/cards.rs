@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use abi::open::{Later, Open};
 use ducktape_host::contract::{CardOf, CardRefused, os};
-use ducktape_host::locale::{Both, Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use noded_client::hex::hex_encode;
 use noded_client::wire::Layer;
 use push_contract::cards::Card as Held;
@@ -20,17 +20,11 @@ use wake::{Card, Doer, Network};
 use crate::enroll::{
     Asking, Failed, Route, Rows, Settled, UNKNOWN, Want, fresh, unasked, unread, unsealed,
 };
-use crate::{Address, Device, Notices, Off};
+use crate::{Address, Device};
 
-const NOT_ALLOWED: Both<&str> = Both::new(
-    "Live Activities are off for Ducktape in this phone's settings",
-    "휴대폰 설정에서 Ducktape의 실시간 현황이 꺼져 있습니다",
-);
-const UNSAID: Both<&str> = Both::new(
-    "its network says nothing of how far along this is",
-    "네트워크에 이 일이 어디까지 왔는지에 대한 정보가 없습니다",
-);
-const OVER: Both<&str> = Both::new("this is over already", "이미 끝난 일입니다");
+const NOT_ALLOWED: Phrase = crate::sentences::live_activities_are_off_for;
+const UNSAID: Phrase = crate::sentences::its_network_says_nothing_of;
+const OVER: Phrase = crate::sentences::this_is_over_already;
 const FACES: &str = "faces";
 const WORDS: u32 = 900;
 
@@ -97,7 +91,7 @@ fn is_of(up: &Up, chain: &str, address: &str) -> bool {
 
 pub async fn raise(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Result<(), CardRefused> {
     if !cards.allowed() {
-        return Err(CardRefused::NotAllowed(NOT_ALLOWED.into()));
+        return Err(CardRefused::NotAllowed(NOT_ALLOWED));
     }
     let Some(_turn) = Turn::of(of) else {
         return Ok(());
@@ -128,18 +122,19 @@ pub(crate) fn clear(cards: &dyn Cards, chain: &str) {
 
 async fn put_up(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Settled<()> {
     let row = Rows::new(device.items()).of(&of.chain).await?;
-    let row = row.ok_or_else(|| Failed::Stopped(UNKNOWN.into()))?;
+    let row = row.ok_or(Failed::Stopped(UNKNOWN))?;
     let want = Want::of(&row);
     let asking = Asking::at(row.url.clone(), &want).await?;
-    let no_push = || Notices::Off(Off::NoPush);
     let way = asking.way().await?;
-    let way = way.ok_or_else(|| Failed::Stopped(Phrase::each(|tongue| no_push().says(tongue))))?;
+    let way = way.ok_or(Failed::Stopped(phrase!(
+        network_has_no_server_that_sends_them
+    )))?;
     let [query, reply] = of.asks;
     let asks = ProgressAsk { query, reply };
     let progress = asking.progress(&of.address, &asks).await?;
-    let progress = progress.ok_or_else(|| Failed::Stopped(UNSAID.into()))?;
+    let progress = progress.ok_or(Failed::Stopped(UNSAID))?;
     if progress.over.is_some() {
-        return Err(Failed::Stopped(OVER.into()));
+        return Err(Failed::Stopped(OVER));
     }
     let (who, face) = drawn_by(&row, progress.who).await;
     let seed = hex_encode(&rand::random::<[u8; 32]>());
@@ -177,10 +172,7 @@ async fn drawn_by(row: &Network, who: Option<u64>) -> (Option<Doer>, Option<Path
 }
 
 fn unkept() -> Failed {
-    Failed::Device(phrase(
-        "this phone keeps a card this app does not read",
-        "이 휴대폰에 이 앱이 읽지 못하는 카드가 있습니다",
-    ))
+    Failed::Device(phrase!(this_phone_keeps_card_this))
 }
 
 fn said(card: &Card, progress: &Open<Progress>) -> Settled<String> {
@@ -220,8 +212,7 @@ fn seeds(seed: &[u8; 32], plain: &[u8]) -> delivery::Seeds {
 
 impl Asking<'_> {
     async fn progress(&self, address: &str, asks: &ProgressAsk) -> Settled<Option<Progress>> {
-        let (program, path) =
-            ducklink::parts(address).ok_or_else(|| Failed::Stopped(UNSAID.into()))?;
+        let (program, path) = ducklink::parts(address).ok_or(Failed::Stopped(UNSAID))?;
         let network = self.network().as_bytes();
         let asked = asks.asked(path);
         let answer = self

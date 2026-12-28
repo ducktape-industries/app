@@ -14,7 +14,7 @@ use ducktape_host::backend::app_log::ShellLines;
 use ducktape_host::contract::{
     HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos, Vouch,
 };
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_host::teardown::Why;
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
@@ -110,16 +110,9 @@ static LOG: OnceLock<Result<Arc<Kept>, Phrase>> = OnceLock::new();
 pub(crate) fn own_lines() -> Option<ShellLines> {
     let opened = LOG.get_or_init(|| {
         let files = super::app_dirs::halo_log_files().map_err(super::no_home)?;
-        Kept::open(&files).map(Arc::new).map_err(|error| {
-            phrase(
-                format!(
-                    "{error}. Until Ducktape is opened again, the halo's lines go to the app's log. Settings, About shows where that is."
-                ),
-                format!(
-                    "{error}. Ducktape를 다시 열 때까지 halo의 기록은 앱 로그에 남습니다. 앱 로그가 있는 곳은 설정의 정보에 나옵니다."
-                ),
-            )
-        })
+        Kept::open(&files)
+            .map(Arc::new)
+            .map_err(|error| phrase!(error_until_ducktape_is_opened, error))
     });
     let log = opened.as_ref().ok()?.clone();
     Some(ShellLines {
@@ -133,10 +126,7 @@ impl Halos for Runs {
         match LOG.get() {
             Some(Ok(log)) => Ok(log.clone()),
             Some(Err(why)) => Err(why.clone()),
-            None => Err(phrase(
-                "This run of the app keeps no log.",
-                "이번에 켠 앱은 로그를 남기지 않습니다.",
-            )),
+            None => Err(phrase!(this_run_of_app_keeps)),
         }
     }
 

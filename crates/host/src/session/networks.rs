@@ -4,7 +4,7 @@
 
 use super::{KnownState, SessionState, Wearer};
 use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
-use crate::locale::{Both, Tongue, Words};
+use crate::locale::{Phrase, Tongue, Words};
 use crate::render::Worn;
 use std::collections::BTreeMap;
 
@@ -230,33 +230,16 @@ impl KnownNetwork {
 
     /// What a person reads before this network is forgotten here: what goes, what stays, and what coming back takes.
     /// `leaves` says a window here is on it; `device` names what they hold.
-    pub fn asks_to_forget(&self, leaves: bool, device: Both<&str>, t: Tongue) -> ForgetAsk {
-        let name = self.label();
-        let (here, here_ko) = (device.of(Tongue::English), device.of(Tongue::Korean));
-        let (goes, goes_ko) = match leaves {
-            true => (
-                format!("This {here} leaves {name} and drops its nodes and notification choices."),
-                format!(
-                    "이 {here_ko}에서 {name} 네트워크를 떠나고, 저장해 둔 노드와 알림 설정을 지웁니다."
-                ),
-            ),
-            false => (
-                format!(
-                    "This {here} drops the nodes and notification choices it keeps for {name}."
-                ),
-                format!("이 {here_ko}에 저장해 둔 {name} 네트워크의 노드와 알림 설정을 지웁니다."),
-            ),
+    pub fn asks_to_forget(&self, leaves: bool, device: Phrase, t: Tongue) -> ForgetAsk {
+        let (name, t) = (self.label(), t.asking());
+        let said = match leaves {
+            true => say!(t, device_leaves_and_drops, here = device, name),
+            false => say!(t, device_drops_what_it_keeps, here = device, name),
         };
         ForgetAsk {
-            title: t.says(
-                format!("Forget {name}?"),
-                format!("{name} 네트워크를 잊을까요?"),
-            ),
-            said: t.says(
-                format!("{goes} The network, your account on it and this {here}'s key stay, so you can join again with the address of any of its nodes."),
-                format!("{goes_ko} 네트워크와 내 계정, 이 {here_ko}의 키는 그대로 남아, 노드 주소만 있으면 언제든 다시 참여할 수 있습니다."),
-            ),
-            forget: t.says("Forget this network", "이 네트워크 잊기"),
+            title: say!(t, forget_name, name),
+            said,
+            forget: say!(t, forget_this_network),
         }
     }
 

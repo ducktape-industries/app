@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, Tongue};
 use noded_client::hex::{hex_decode, hex_encode};
 use push_contract::Holder;
 use serde::de::DeserializeOwned;
@@ -149,10 +149,7 @@ impl From<Located> for Network {
 }
 
 fn unwritten(error: serde_json::Error) -> Phrase {
-    phrase(
-        format!("what this device keeps for pushes could not be written: {error}"),
-        format!("이 기기가 푸시를 위해 보관하는 정보를 쓰지 못했습니다: {error}"),
-    )
+    phrase!(what_this_device_keeps_for, error)
 }
 
 fn rows<T: DeserializeOwned>(kept: &[u8]) -> Vec<T> {
@@ -220,12 +217,7 @@ pub async fn keep(
         kept = Some(next);
     })
     .await?;
-    kept.ok_or_else(|| {
-        phrase(
-            "this device's store made no change it was asked for",
-            "이 기기의 저장소가 요청한 변경을 하지 않았습니다",
-        )
-    })
+    kept.ok_or(phrase!(this_devices_store_made_no))
 }
 
 pub async fn without(items: &dyn Items, chain: &str) -> Result<(), Phrase> {
@@ -237,7 +229,7 @@ pub async fn without(items: &dyn Items, chain: &str) -> Result<(), Phrase> {
 
 /// The app's: it speaks `tongue` now, and so does every push that comes while it is closed.
 pub async fn speaks(items: &dyn Items, tongue: Tongue) -> Result<(), Phrase> {
-    let tag = tongue.tag().as_bytes();
+    let tag = tongue.language().as_bytes();
     let spoken = |kept: Option<Vec<u8>>| Ok((kept.as_deref() != Some(tag)).then(|| tag.to_vec()));
     items.change(SPOKEN, Box::new(spoken)).await
 }

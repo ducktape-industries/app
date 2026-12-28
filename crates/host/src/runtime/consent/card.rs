@@ -5,7 +5,7 @@ use super::{Card, Fact};
 use crate::a11y::Control as _;
 use crate::fonts::{FAMILY_MONO, FAMILY_UI};
 use crate::haptics::Pressed as _;
-use crate::locale::{Tongue, Words};
+use crate::locale::{InEach, Tongue, Words};
 use crate::theme::hsla as color;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -118,15 +118,17 @@ pub fn counts(click: &ClickEvent) -> bool {
     click.click_count() == 1
 }
 
-/// The card for `said`: Cancel answers no (`answer(false)`), the verb `approved`.
+/// The card for `said`: Cancel answers no (`answer(false)`), the verb `approved`. Said in each language the app brings,
+/// it holds no network's words.
 pub fn card(
-    said: Card,
+    said: &InEach<Card>,
     hand: Hand,
     palette: design::Palette,
     t: Tongue,
     approved: impl Fn(&mut App) + 'static,
     answer: impl Fn(bool, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let (said, t) = (said.said(t).clone(), t.asking());
     let sizes = Sizes::of(hand);
     let inset = px(sizes.inset as f32);
     let line = |id: &'static str, size: Type, tone: design::Color, text: Words| {
@@ -137,7 +139,7 @@ pub fn card(
     let said_in = crate::a11y::scrolls(
         div().id("consent-said").overflow_y_scroll(),
         Role::Group,
-        t.says("What is asked", "요청 내용"),
+        say!(t, what_is_asked),
         color(palette.foreground),
     );
     let head = face(sizes.head, design::weight::STRONG, false)
@@ -162,7 +164,7 @@ pub fn card(
         (said.facts.into_iter().enumerate()).map(|(at, fact)| row(at, fact, &sizes, palette));
     let cancel = button(
         "consent-cancel",
-        said.refuse.unwrap_or_else(|| t.says("Cancel", "취소")),
+        said.refuse.unwrap_or_else(|| say!(t, cancel)),
         &sizes,
         palette,
         None,

@@ -2,6 +2,7 @@
 //! with its honest name/source label.
 
 use super::*;
+use crate::locale::{Tongue, Words};
 
 fn label(link: &str, t: Tongue) -> (Words, Words) {
     let address = link
@@ -10,17 +11,11 @@ fn label(link: &str, t: Tongue) -> (Words, Words) {
         .unwrap_or(link)
         .trim_end_matches('/');
     let Ok(link) = ducklink::Link::parse(address) else {
-        return (
-            t.says("Artifact", "아티팩트"),
-            t.says("Artifact", "아티팩트"),
-        );
+        return (say!(t, artifact), say!(t, artifact));
     };
     let mut parts = link.tail.iter().rev();
     let Some(name) = parts.next().map(String::as_str) else {
-        return (
-            t.says("Artifact", "아티팩트"),
-            said_source(&link.program, t),
-        );
+        return (say!(t, artifact), said_source(&link.program, t));
     };
     let name = if name.eq_ignore_ascii_case("index.html") {
         parts
@@ -32,7 +27,7 @@ fn label(link: &str, t: Tongue) -> (Words, Words) {
         name
     };
     let title = if crate::runtime::artifact::is_a_blob(address) {
-        t.says("Artifact", "아티팩트")
+        say!(t, artifact)
     } else {
         Words::as_is(name.to_owned())
     };
@@ -42,7 +37,7 @@ fn label(link: &str, t: Tongue) -> (Words, Words) {
 fn said_source(program: &str, t: Tongue) -> Words {
     Words::joined(
         [
-            t.says("Artifact", "아티팩트"),
+            say!(t, artifact),
             Words::as_is(crate::runtime::name_as_read(program)),
         ],
         " · ",
@@ -140,10 +135,7 @@ fn launcher(
     };
     let card = div().id(native_id(id)).control(
         gpui_kit::Role::Button,
-        Tongue::of(cx).says(
-            format!("Open {title}, {source}"),
-            format!("{title} 열기, {source}"),
-        ),
+        say!(Tongue::of(cx), open_title_source, title, source),
     );
     let card = match author {
         Some(author) => card.accessibility_id(author),

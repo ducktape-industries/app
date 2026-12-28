@@ -1,6 +1,6 @@
 use super::left::LeftFor;
 use super::*;
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use noded_client::words;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
@@ -319,10 +319,7 @@ impl Mounted {
         self.to_start = None;
         self.wake.send_replace(());
         let Some((code, shown, asked_of)) = restart else {
-            let why = phrase(
-                "the seated key changed, and this view has no code to start again",
-                "쓰던 키가 바뀌었는데 이 화면을 다시 시작할 코드가 없습니다",
-            );
+            let why = phrase!(seated_key_changed_and_this);
             self.slot = Slot::Failed(Failure::Refused(why));
             return true;
         };
@@ -561,13 +558,13 @@ pub enum Failure {
     /// This network's programs role does not list the view.
     NotListed(Phrase),
     /// The view trapped.
-    Trapped(Stopped),
+    Trapped(Box<Stopped>),
     /// Bytes this build does not run as a view, a load overtaken, or a
     /// loader that stopped.
     Refused(Phrase),
-    /// A view built against another wire than this app's stopped: the
-    /// reason says what failed, where, and both wires.
-    Wire(Stopped),
+    /// A view built at a later wire level than this app's stopped: the
+    /// reason says what failed, where, and both levels.
+    Wire(Box<Stopped>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -577,41 +574,23 @@ pub struct Stopped {
 }
 
 impl Failure {
-    pub(super) fn title(&self) -> Both<&'static str> {
+    pub(super) fn title(&self) -> Phrase {
         match self {
-            Failure::Unreachable(_) => Both::new("Couldn't open this yet", "아직 열지 못했습니다"),
-            Failure::NotHeld => Both::new(
-                "The node does not have this screen yet",
-                "노드가 이 화면을 아직 갖고 있지 않습니다",
-            ),
-            Failure::HashMismatch(_) => Both::new(
-                "What arrived is not what this network lists",
-                "받은 것이 이 네트워크에 올라온 것과 다릅니다",
-            ),
-            Failure::NotListed(_) => Both::new(
-                "This network does not list this screen",
-                "이 네트워크의 목록에 없는 화면입니다",
-            ),
-            Failure::Trapped(_) => Both::new("This screen stopped", "이 화면이 멈췄습니다"),
-            Failure::Refused(_) => Both::new(
-                "This screen could not be loaded",
-                "이 화면을 불러오지 못했습니다",
-            ),
-            Failure::Wire(_) => Both::new(
-                "This screen was made for another version of Ducktape and stopped",
-                "Ducktape의 다른 버전에 맞춘 화면이 멈췄습니다",
-            ),
+            Failure::Unreachable(_) => crate::sentences::couldnt_open_this_yet,
+            Failure::NotHeld => crate::sentences::node_does_not_have_this,
+            Failure::HashMismatch(_) => crate::sentences::what_arrived_is_not_what,
+            Failure::NotListed(_) => crate::sentences::this_network_does_not_list,
+            Failure::Trapped(_) => crate::sentences::this_screen_stopped,
+            Failure::Refused(_) => crate::sentences::this_screen_could_not_be,
+            Failure::Wire(_) => crate::sentences::this_screen_was_made_for,
         }
     }
 
     /// What the tab says under the title: what comes next, or the load's own sentence.
     pub(super) fn said(&self) -> Phrase {
         match self {
-            Failure::Unreachable(_) => phrase(
-                "It opens by itself once the network connects.",
-                "연결되면 저절로 열립니다.",
-            ),
-            Failure::NotHeld => phrase("Try again in a moment.", "잠시 뒤 다시 시도하세요."),
+            Failure::Unreachable(_) => phrase!(it_opens_by_itself_once),
+            Failure::NotHeld => phrase!(try_again_in_moment),
             Failure::HashMismatch(why) | Failure::NotListed(why) | Failure::Refused(why) => {
                 why.clone()
             }
@@ -638,17 +617,11 @@ impl Failure {
     }
 
     pub(super) fn left() -> Failure {
-        Failure::Refused(phrase(
-            "The screen closed while its new version was being prepared",
-            "새 버전을 준비하는 사이에 화면이 닫혔습니다",
-        ))
+        Failure::Refused(phrase!(screen_closed_while_its_new))
     }
 
     pub(super) fn changed() -> Failure {
-        Failure::Refused(phrase(
-            "The screen changed while its new version was being prepared",
-            "새 버전을 준비하는 사이에 화면이 바뀌었습니다",
-        ))
+        Failure::Refused(phrase!(screen_changed_while_its_new))
     }
 }
 
@@ -658,9 +631,9 @@ impl fmt::Display for Failure {
             Failure::Unreachable(why)
             | Failure::HashMismatch(why)
             | Failure::NotListed(why)
-            | Failure::Refused(why) => formatter.write_str(why.of(Tongue::English)),
+            | Failure::Refused(why) => formatter.write_str(&why.english()),
             Failure::Trapped(stopped) | Failure::Wire(stopped) => {
-                formatter.write_str(stopped.reason.of(Tongue::English))
+                formatter.write_str(&stopped.reason.english())
             }
             Failure::NotHeld => formatter.write_str("the node does not have it yet"),
         }
@@ -951,11 +924,7 @@ fn start_a_loader(mut loaders: std::sync::MutexGuard<'_, Loaders>) {
         "no thread to load a view on"
     );
     for load in stranded {
-        let failure = Failure::Refused(words::because(
-            "no thread to load the view on",
-            "화면을 불러올 스레드를 얻지 못했습니다",
-            &words::own(&error),
-        ));
+        let failure = Failure::Refused(phrase!(no_thread_to_load_view, why = words::own(&error)));
         load.land(|_, _| {
             Err(Unloaded {
                 hash: None,
@@ -1199,10 +1168,7 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
         each(load, done.unwrap_or_else(Read::Failed), timing);
     }
     for (load, timing, ..) in asked {
-        let failure = Failure::Refused(phrase(
-            "the node's answer left this program's code out",
-            "노드의 답에 이 프로그램의 코드가 빠져 있었습니다",
-        ));
+        let failure = Failure::Refused(phrase!(nodes_answer_left_this_programs));
         each(load, Read::Failed(failure), timing);
     }
 }
@@ -1452,11 +1418,7 @@ fn loader_panic_with_stage(doing: &str, panic: &(dyn std::any::Any + Send)) -> F
         .copied()
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("no message");
-    Failure::Refused(words::because(
-        format!("the loader stopped {doing} the view"),
-        "화면을 불러오다가 멈췄습니다",
-        &words::own(said),
-    ))
+    Failure::Refused(phrase!(loader_stopped_doing_it, doing, why = said))
 }
 
 fn install(

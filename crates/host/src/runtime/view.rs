@@ -1,6 +1,6 @@
 use super::*;
 use crate::shortcuts::Chosen;
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 
 mod kept;
 mod lifecycle;
@@ -551,16 +551,7 @@ pub(super) fn level(wire: &str) -> u32 {
 /// failures carry; `None` for one built at this app's.
 pub(super) fn foreign_wire(id: &str) -> Option<Phrase> {
     let (built, read) = (level(id), wire::WIRE_LEVEL);
-    (built != read).then(|| {
-        phrase(
-            format!(
-                "this view was built at wire level {built} ({id}); this app reads level {read}"
-            ),
-            format!(
-                "이 화면은 규격 단계 {built}({id})로 만들어졌고 이 앱은 단계 {read}을(를) 읽습니다"
-            ),
-        )
-    })
+    (built != read).then(|| phrase!(this_view_was_built_at, built, id, read))
 }
 
 // What a frame carries that this app could not read (`wire::Node::Unknown`):

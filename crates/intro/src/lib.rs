@@ -49,7 +49,7 @@ const FOLLOWS: f32 = 300.;
 const HEAVY: f32 = 0.25;
 
 /// How everything is drawn.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Setting {
     pub room: Room,
     pub dark: bool,

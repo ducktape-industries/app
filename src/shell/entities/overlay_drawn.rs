@@ -45,6 +45,8 @@ pub(crate) enum DialogShown {
     Notifications(Vec<(RailRow, u32, Option<Permission>)>),
     /// The views Spotlight can be laid out by.
     SpotlightViews(Vec<Choice>),
+    /// The languages the networks have beside those the app brings, each by its tag and its own name.
+    Languages(Vec<(String, String)>),
     /// Every shortcut, the app's and the views'.
     Shortcuts(Option<Rc<Listed>>),
     Networks(Box<NetworksShown>),
@@ -203,6 +205,9 @@ impl OverlaySources {
             }
             Overlay::Settings(SettingsPage::Spotlight) => {
                 DialogShown::SpotlightViews(reads.read(&self.spotlight_view).choices(reads))
+            }
+            Overlay::Settings(SettingsPage::Appearance) => {
+                DialogShown::Languages(reads.read(&self.known).languages())
             }
             Overlay::Settings(SettingsPage::Shortcuts) => {
                 DialogShown::Shortcuts(Listed::read(&self.held_nets, reads).map(Rc::new))

@@ -8,6 +8,7 @@
 use super::*;
 use crate::a11y::Control as _;
 use crate::haptics::Pressed as _;
+use crate::locale::{Tongue, Words};
 #[cfg(feature = "web")]
 use crate::runtime::revised::Revised;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -218,14 +219,8 @@ impl ViewTree {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         let said = match cfg!(feature = "web") {
-            true => t.says(
-                "This can't be shown on this device.",
-                "이 기기에서는 이 화면을 볼 수 없습니다.",
-            ),
-            false => t.says(
-                "This can't be shown in a browser. Open it in the ducktape app.",
-                "이 화면은 브라우저에서 볼 수 없습니다. ducktape 앱에서 열어 주세요.",
-            ),
+            true => say!(t, this_cant_be_shown_on),
+            false => say!(t, this_cant_be_shown_in),
         };
         self.said_in_a_pages_place(id, said)
             .refine_style(&self.style(style))
@@ -240,11 +235,7 @@ impl ViewTree {
     }
 
     fn unopened(&self, id: &wire::ElementIdWire, cx: &App) -> gpui_kit::Stateful<Div> {
-        let said = crate::locale::says(
-            cx,
-            "This page could not be opened.",
-            "이 페이지를 열 수 없습니다.",
-        );
+        let said = say!(Tongue::of(cx), this_page_could_not_be);
         self.said_in_a_pages_place(id, said)
             .size_full()
             .bg(ground(cx))

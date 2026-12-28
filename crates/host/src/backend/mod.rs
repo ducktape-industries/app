@@ -38,6 +38,7 @@ mod spotlight_recent;
 pub mod spotlight_view;
 pub mod upgrade;
 pub mod views;
+mod words;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Retype {
@@ -118,10 +119,12 @@ pub use session::{
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{test_seat, test_seats};
 pub use spotlight_recent::{RecentRow, SpotlightRecent, load_spotlight_recent, note_spotlight};
+#[cfg(feature = "ui")]
+pub(crate) use words::NetworksWords;
 
 use std::path::Path;
 
-use ducktape_locale::{Phrase, Tongue};
+use ducktape_locale::Phrase;
 use view_wire::methods::refusal;
 
 pub use publisher::AUTH_PAGE;
@@ -191,14 +194,14 @@ pub(crate) fn unreached(why: &Phrase) -> view_wire::Error {
 }
 
 fn unanswered(code: &str, said: &str, why: &Phrase) -> view_wire::Error {
-    tracing::debug!(target: "ducktape::app", why = %why.of(Tongue::English), "{said}");
+    tracing::debug!(target: "ducktape::app", why = %why.english(), "{said}");
     view_wire::Error::new(code, said)
 }
 
 /// A sentence for a connection attempt that never reached a node at
 /// `host`, in this device's noun, or what the node there said.
 pub fn connect_error(host: &Phrase, error: &noded_client::Error) -> Phrase {
-    let device = crate::contract::os().facts().device_noun.into();
+    let device = crate::contract::os().facts().device_noun;
     noded_client::words::unreachable(host, error, &device).unwrap_or_else(|| error.said())
 }
 

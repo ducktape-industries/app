@@ -5,7 +5,7 @@
 use std::io::{ErrorKind, Read};
 use std::sync::{Arc, Mutex};
 
-use ducktape_locale::{Phrase, phrase, told};
+use ducktape_locale::{Phrase, told};
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
 use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
@@ -41,12 +41,7 @@ impl<R: Read> Read for Bytes<R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         let read = self.from.read(into);
         if let Err(error) = &read {
-            let why = told(error).unwrap_or_else(|| {
-                phrase(
-                    format!("its file stopped being read: {error}"),
-                    format!("파일을 읽던 중에 멈췄습니다: {error}"),
-                )
-            });
+            let why = told(error).unwrap_or_else(|| phrase!(its_file_stopped_being_read, error));
             *self.cut.0.lock().expect("a sound's bytes") = Some(why);
         }
         read
@@ -64,12 +59,7 @@ pub(crate) enum Decodes {
 
 impl Decodes {
     pub(crate) fn of(name: &str, params: &CodecParameters) -> Result<Self, Phrase> {
-        let unread = |error: String| {
-            phrase(
-                format!("this app plays no sound coded as {name} is: {error}"),
-                format!("이 앱은 {name}에 담긴 소리의 형식을 재생하지 못합니다: {error}"),
-            )
-        };
+        let unread = |error: String| phrase!(this_app_plays_no_sound, name, error);
         #[cfg(all(feature = "call", not(target_family = "wasm")))]
         if params.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
             return Ok(Self::Opus {
@@ -161,30 +151,19 @@ impl Sound {
                 &FormatOptions::default(),
                 &MetadataOptions::default(),
             )
-            .map_err(|error| {
-                phrase(
-                    format!("{name} is no sound this app plays: {error}"),
-                    format!("{name}은(는) 이 앱이 재생하는 소리 파일이 아닙니다: {error}"),
-                )
-            })?;
+            .map_err(|error| phrase!(name_is_no_sound_this, name, error))?;
         let format = probed.format;
         let (track, params) = match format.default_track() {
             Some(track) => (track.id, track.codec_params.clone()),
             None => {
-                return Err(phrase(
-                    format!("{name} holds no sound"),
-                    format!("{name}에 소리가 들어 있지 않습니다"),
-                ));
+                return Err(phrase!(name_holds_no_sound, name));
             }
         };
         let decoder = Decodes::of(name, &params)?;
         let rate = match params.sample_rate {
             Some(rate) if rate > 0 => rate,
             _ => {
-                return Err(phrase(
-                    format!("{name} names no sample rate"),
-                    format!("{name}에 샘플링 속도가 적혀 있지 않습니다"),
-                ));
+                return Err(phrase!(name_names_no_sample_rate, name));
             }
         };
         Ok(Self {
@@ -238,7 +217,7 @@ impl Sound {
 #[cfg(test)]
 mod tests {
     use super::Sound;
-    use ducktape_locale::{Told, Tongue, phrase};
+    use ducktape_locale::{Phrase, Told, Tongue};
 
     fn wave(channels: u16, rate: u32, samples: &[i16]) -> Vec<u8> {
         let data: Vec<u8> = samples
@@ -300,7 +279,7 @@ mod tests {
         assert_eq!(pieced, whole);
     }
 
-    fn why(opened: Result<Sound, ducktape_locale::Phrase>) -> ducktape_locale::Phrase {
+    fn why(opened: Result<Sound, Phrase>) -> Phrase {
         let mut sound = match opened {
             Ok(sound) => sound,
             Err(why) => return why,
@@ -318,14 +297,14 @@ mod tests {
     fn bytes_that_are_no_sound_are_refused_in_both_languages() {
         let notes = std::io::Cursor::new(b"not a sound".to_vec());
         let why = why(Sound::open("notes.wav", notes));
-        let english = why.of(Tongue::English);
+        let english = why.english();
         assert!(
             english.starts_with("notes.wav is no sound this app plays: "),
             "{english}"
         );
-        let korean = why.of(Tongue::Korean);
+        let korean = why.said(Tongue::brought("ko"));
         assert!(
-            korean.starts_with("notes.wav은(는) 이 앱이 재생하는 소리 파일이 아닙니다: "),
+            korean.starts_with("notes.wav는 이 앱이 재생하는 소리 파일이 아닙니다: "),
             "{korean}"
         );
     }
@@ -339,7 +318,7 @@ mod tests {
     }
 
     fn away() -> ducktape_locale::Phrase {
-        phrase("no node is connected", "연결된 노드가 없습니다")
+        Phrase::as_is("no node is connected")
     }
 
     #[test]

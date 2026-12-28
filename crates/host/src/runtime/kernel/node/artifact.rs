@@ -3,7 +3,7 @@
 //! changed (`follow`).
 use super::*;
 use crate::runtime::roster::{Reached, reconnected};
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use futures::channel::mpsc;
 use noded_client::Asked;
 
@@ -255,7 +255,7 @@ pub fn is_a_blob(address: &str) -> bool {
 }
 
 fn said(status: u16, words: Phrase) -> Read {
-    let words = words.of(crate::contract::os().tongue());
+    let words = words.said(crate::contract::os().tongue());
     Read {
         status,
         mime: "text/plain; charset=utf-8".to_owned(),
@@ -265,16 +265,13 @@ fn said(status: u16, words: Phrase) -> Read {
     }
 }
 
-const UNREACHED: Both<&str> = Both::new(
-    "The node could not be reached. This page opens by itself when the node answers.",
-    "노드에 연결하지 못했습니다. 노드가 답하면 이 페이지는 저절로 열립니다.",
-);
+const UNREACHED: Phrase = crate::sentences::node_could_not_be_reached;
 
 fn unreached(why: String) -> Read {
     tracing::warn!(target: "ducktape::app", reason = "page_unreached", error = %why, "a page's file was not read");
     Read {
         unreached: true,
-        ..said(502, UNREACHED.into())
+        ..said(502, UNREACHED)
     }
 }
 
@@ -341,22 +338,10 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, NoNode> {
         on.push(connection.chain);
     }
     match on.is_empty() {
-        true => Err(NoNode::NotOn(
-            502,
-            phrase(
-                "The app is on no network.",
-                "앱이 접속한 네트워크가 없습니다.",
-            ),
-        )),
+        true => Err(NoNode::NotOn(502, phrase!(app_is_on_no_network))),
         false => {
             let on = on.join(", ");
-            Err(NoNode::NotOn(
-                404,
-                phrase(
-                    format!("The app is on {on}, not {chain}."),
-                    format!("앱은 {chain}이(가) 아니라 {on}에 있습니다."),
-                ),
-            ))
+            Err(NoNode::NotOn(404, phrase!(app_is_on_on_not, on, chain)))
         }
     }
 }
@@ -393,45 +378,23 @@ fn unread(id: &abi::BlobId, fetch: &crate::backend::blobs::Fetch) -> Read {
     let id = abi::hex(id.digest());
     match fetch {
         crate::backend::blobs::Fetch::NotHeld => {
-            let held = phrase(
-                format!("The network holds no blob {id}."),
-                format!("네트워크에 블롭 {id}이(가) 없습니다."),
-            );
+            let held = phrase!(network_holds_no_blob_id, id);
             said(404, held)
         }
-        crate::backend::blobs::Fetch::Unreachable(why) => unreached(format!(
-            "blob {id} did not read: {}",
-            why.of(Tongue::English)
-        )),
-        fetch => said(
-            502,
-            phrase(
-                format!("Blob {id} did not read: {fetch}"),
-                format!("블롭 {id}을(를) 읽지 못했습니다: {fetch}"),
-            ),
-        ),
+        crate::backend::blobs::Fetch::Unreachable(why) => {
+            unreached(format!("blob {id} did not read: {}", why.english()))
+        }
+        fetch => said(502, phrase!(blob_id_did_not_read, id, fetch)),
     }
 }
 
 fn no_file(path: &str) -> Read {
-    said(
-        404,
-        phrase(
-            format!("No file is at {path}."),
-            format!("{path}에 파일이 없습니다."),
-        ),
-    )
+    said(404, phrase!(no_file_is_at_path, path))
 }
 
 fn not_read(id: &abi::BlobId) -> Read {
     let id = abi::hex(id.digest());
-    said(
-        502,
-        phrase(
-            format!("Blob {id} was not read."),
-            format!("블롭 {id}을(를) 읽지 못했습니다."),
-        ),
-    )
+    said(502, phrase!(blob_id_was_not_read, id))
 }
 
 async fn one<Kepting>(
@@ -510,23 +473,14 @@ where
     let (zip, named) = (zip_path.clone(), member.to_owned());
     match rt::task::blocking(move || member_of(archive, &zip, &named, most)).await {
         Ok(read) => read,
-        Err(_) => said(
-            502,
-            phrase(
-                format!("Unpacking {zip_path} stopped before it was done."),
-                format!("{zip_path}의 압축을 푸는 일이 도중에 멈췄습니다."),
-            ),
-        ),
+        Err(_) => said(502, phrase!(unpacking_zip_path_stopped_before_it, zip_path)),
     }
 }
 
 fn unpack(bytes: Vec<u8>, zip_path: &str) -> Result<Archive, Read> {
     let bytes: std::sync::Arc<[u8]> = bytes.into();
     zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|error| {
-        let no_zip = phrase(
-            format!("{zip_path} is no zip archive: {error}"),
-            format!("{zip_path}은(는) zip 파일이 아닙니다: {error}"),
-        );
+        let no_zip = phrase!(zip_path_is_no_zip_archive, zip_path, error);
         said(404, no_zip)
     })
 }
@@ -536,17 +490,11 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
     let entry = match archive.by_name(member) {
         Ok(entry) if !entry.is_dir() => entry,
         Ok(_) | Err(zip::result::ZipError::FileNotFound) => {
-            let holds_none = phrase(
-                format!("{zip_path} holds no {member}."),
-                format!("{zip_path}에 {member}이(가) 없습니다."),
-            );
+            let holds_none = phrase!(zip_path_holds_no_member, zip_path, member);
             return said(404, holds_none);
         }
         Err(error) => {
-            let unread = phrase(
-                format!("{zip_path} does not read: {error}"),
-                format!("{zip_path}을(를) 읽지 못했습니다: {error}"),
-            );
+            let unread = phrase!(zip_path_does_not_read_error, zip_path, error);
             return said(502, unread);
         }
     };
@@ -554,13 +502,12 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
     if declared > most {
         return said(
             413,
-            phrase(
-                format!(
-                    "{zip_path}/{member} unpacks to {declared} bytes, past the {most} a view may hold here."
-                ),
-                format!(
-                    "{zip_path}/{member}은(는) 풀면 {declared}바이트라, 여기서 뷰 하나가 쓸 수 있는 {most}바이트를 넘습니다."
-                ),
+            phrase!(
+                zip_path_member_unpacks_to_declared,
+                zip_path,
+                member,
+                declared,
+                most
             ),
         );
     }
@@ -572,9 +519,11 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
     match unpacked {
         Ok(_) if past_its_size => said(
             502,
-            phrase(
-                format!("{zip_path}/{member} unpacks past the {declared} bytes it declares."),
-                format!("{zip_path}/{member}을(를) 풀면 적힌 {declared}바이트를 넘습니다."),
+            phrase!(
+                zip_path_member_unpacks_past_declared,
+                zip_path,
+                member,
+                declared
             ),
         ),
         Ok(_) => Read {
@@ -586,10 +535,7 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
         },
         Err(error) => said(
             502,
-            phrase(
-                format!("{zip_path}/{member} does not unpack: {error}"),
-                format!("{zip_path}/{member}의 압축을 풀지 못했습니다: {error}"),
-            ),
+            phrase!(zip_path_member_does_not_unpack, zip_path, member, error),
         ),
     }
 }
@@ -598,18 +544,12 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
 /// page's follower loads it again once one is; anything else in a page (a picture) waits for that itself.
 pub async fn read(address: String) -> Read {
     let Some(located) = source(&address) else {
-        let names_none = phrase(
-            format!("{address} names no file or blob."),
-            format!("{address}은(는) 파일이나 블롭의 주소가 아닙니다."),
-        );
+        let names_none = phrase!(address_names_no_file_or, address);
         return said(404, names_none);
     };
     let chain = &located.chain;
     let Some(network) = network_of(chain) else {
-        let not_on = phrase(
-            format!("The app is not on {chain}."),
-            format!("앱이 {chain}에 있지 않습니다."),
-        );
+        let not_on = phrase!(app_is_not_on_chain, chain);
         return said(404, not_on);
     };
     let on = crate::runtime::roster::On::of(&network);
@@ -633,7 +573,7 @@ where
             let read = reading.await;
             let waits = read.unreached && !tell_followers(key);
             match waits {
-                true => Err(Fetch::Unreachable(UNREACHED.into())),
+                true => Err(Fetch::Unreachable(UNREACHED)),
                 false => Ok(read),
             }
         }

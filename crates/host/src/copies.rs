@@ -1,7 +1,7 @@
 //! What a person copies at one of the app's own controls: a view's copies are `runtime/clipboard.rs`'s.
 //! A browser answers a write late and may refuse it, so nothing here says that a text was copied before
 //! the clipboard has it.
-use crate::locale::{Phrase, Words, phrase, says};
+use crate::locale::{Phrase, Tongue, Words};
 use crate::motion::done_for_a_moment;
 use futures::FutureExt as _;
 use gpui_kit::{
@@ -14,18 +14,9 @@ use gpui_kit::{
 pub(crate) fn why(refusal: &ClipboardWriteError) -> Phrase {
     tracing::warn!(target: "ducktape::app", reason = "copy_refused", %refusal, "nothing was copied");
     match refusal {
-        ClipboardWriteError::Denied(_) => phrase(
-            "This was not copied. Press copy again.",
-            "복사되지 않았습니다. 복사를 다시 눌러 주세요.",
-        ),
-        ClipboardWriteError::Unavailable => phrase(
-            "The browser lets no page at this address copy.",
-            "브라우저가 이 주소의 페이지에는 복사를 허용하지 않습니다.",
-        ),
-        ClipboardWriteError::UnsupportedContent => phrase(
-            "The browser cannot copy this.",
-            "브라우저가 이것은 복사하지 못합니다.",
-        ),
+        ClipboardWriteError::Denied(_) => phrase!(this_was_not_copied_press),
+        ClipboardWriteError::Unavailable => phrase!(browser_lets_no_page_at),
+        ClipboardWriteError::UnsupportedContent => phrase!(browser_cannot_copy_this),
     }
 }
 
@@ -108,9 +99,10 @@ impl Copies {
 
     /// The last answer in a word.
     pub fn said(&self, cx: &App) -> Words {
+        let t = Tongue::of(cx);
         match self.answered.read(cx).is_refused {
-            true => says(cx, "Failed", "실패"),
-            false => says(cx, "Copied", "복사됨"),
+            true => say!(t, failed),
+            false => say!(t, copied),
         }
     }
 

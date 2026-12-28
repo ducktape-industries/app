@@ -687,10 +687,10 @@ async fn a_notice_whose_network_is_silent_is_shown_as_unread_and_is_not_received
         "45 was read, and 43 was not"
     );
 
-    let silent = read_again(&items, &row("http://127.0.0.1:1"), Tongue::English).await;
+    let silent = read_again(&items, &row("http://127.0.0.1:1"), Tongue::ENGLISH).await;
     assert_eq!((silent.len(), received(&items, CHAIN).await), (0, 42));
     node.says(43, told(true, Some(words())));
-    let read = read_again(&items, &row(&node.url), Tongue::English).await;
+    let read = read_again(&items, &row(&node.url), Tongue::ENGLISH).await;
     assert_eq!((read.len(), read[0].kind), (1, Kind::Notice));
     assert_eq!(read[0].id, "net#00000001/43");
     assert_eq!(received(&items, CHAIN).await, 45);
@@ -719,11 +719,11 @@ async fn a_node_behind_the_notice_takes_nothing_down_and_reads_nothing() {
     assert_eq!(received(&items, CHAIN).await, 42, "43 was counted as read");
     let network = row(&node.url);
     assert!(links(&network, 43).await.is_err());
-    let behind = read_again(&items, &network, Tongue::English).await;
+    let behind = read_again(&items, &network, Tongue::ENGLISH).await;
     assert_eq!((behind.len(), unread(&items, CHAIN).await.len()), (0, 1));
 
     node.comes_to(43);
-    let gone = read_again(&items, &network, Tongue::English).await;
+    let gone = read_again(&items, &network, Tongue::ENGLISH).await;
     assert_eq!((gone.len(), gone[0].kind), (1, Kind::Over));
     assert_eq!(received(&items, CHAIN).await, 43);
 }
@@ -756,7 +756,7 @@ async fn a_push_names_its_network_once_and_only_where_the_app_tells_it_from_anot
     assert_eq!(named(&unworded).await, of("net-00000001", ""));
     assert_eq!(named(&over).await, of("net-00000001", ""));
     arrived(&items, CHAIN, 43).await.unwrap();
-    let again = read_again(&items, &row(&node.url), Tongue::English).await;
+    let again = read_again(&items, &row(&node.url), Tongue::ENGLISH).await;
     assert_eq!(again[0].network, "net-00000001");
 
     calls(&items, &BTreeMap::new()).await.unwrap();
@@ -1376,7 +1376,10 @@ async fn a_push_speaks_the_language_the_app_does_and_the_readers_until_it_spoke(
     let (english, korean) = (says("en").await, says("ko").await);
     assert_ne!(english, korean);
     assert_eq!(says("fr-FR,ko-KR,en").await, korean);
-    for (tongue, spoken) in [(Tongue::Korean, &korean), (Tongue::English, &english)] {
+    for (tongue, spoken) in [
+        (Tongue::brought("ko"), &korean),
+        (Tongue::ENGLISH, &english),
+    ] {
         speaks(&items, tongue).await.unwrap();
         for languages in ["en", "ko-KR", ""] {
             assert_eq!(&says(languages).await, spoken, "{languages}");

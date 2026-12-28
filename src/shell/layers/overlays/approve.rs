@@ -14,13 +14,13 @@ const TALL: f32 = 300.;
 
 impl OverlayLayer {
     pub(super) fn approve(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = ducktape_host::locale::Tongue::of(cx).asking();
         let entity = self.account.clone();
         let Some(DialogShown::Approve(account)) = self.states(cx).map(|states| states.shown) else {
             return div().into_any_element();
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let failed = (account.approve.why()).map(|why| said(why).of(t).clone());
+        let failed = (account.approve.why()).map(|why| said(why).said(t));
         let error = failed
             .clone()
             .map(|error| alert("approve-error", error, &ink));
@@ -41,8 +41,8 @@ impl OverlayLayer {
             button(
                 "approve-cancel",
                 match done {
-                    true => t.says("Close", "닫기"),
-                    false => t.says("Cancel", "취소"),
+                    true => say!(t, close),
+                    false => say!(t, cancel),
                 },
                 Kind::Secondary,
                 move |cx| overlays.update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx)),
@@ -55,7 +55,7 @@ impl OverlayLayer {
                 let code = self.approve_code.input(
                     "approve-code",
                     TextField {
-                        label: t.says("Code", "코드"),
+                        label: say!(t, code),
                         hint: None,
                         private: false,
                         error: failed,
@@ -65,26 +65,19 @@ impl OverlayLayer {
                 );
                 let focused = self.approve_code.focused(window, cx);
                 (
-                    t.says(
-                        "On the new device, choose \"Add this device from another device\". Type the code it shows.",
-                        "새 기기에서 \"다른 기기에서 이 기기 추가\"를 고르고, 거기 나온 코드를 입력하세요.",
-                    ),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .child(field(
-                            "approve-code-label",
-                            t.says("Code", "코드"),
-                            field_box(code, focused, false, 44., &ink)
-                                .font_family(super::super::super::theme::FAMILY_MONO)
-                                .into_any_element(),
-                            error,
-                            &ink,
-                        )),
+                    say!(t, on_new_device_choose_add),
+                    div().flex().flex_col().gap(px(16.)).child(field(
+                        "approve-code-label",
+                        say!(t, code),
+                        field_box(code, focused, false, 44., &ink)
+                            .font_family(super::super::super::theme::FAMILY_MONO)
+                            .into_any_element(),
+                        error,
+                        &ink,
+                    )),
                     button(
                         "approve-find",
-                        t.says("Next", "다음"),
+                        say!(t, next),
                         Kind::Primary,
                         {
                             let code = self.approve_code.state.clone();
@@ -99,10 +92,7 @@ impl OverlayLayer {
                 )
             }
             Approving::Found(fingerprint, _) => (
-                t.says(
-                    "Approve only if the new device shows these same characters. It can then write as your account.",
-                    "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다.",
-                ),
+                say!(t, approve_only_if_new_device),
                 div()
                     .flex()
                     .flex_col()
@@ -111,7 +101,7 @@ impl OverlayLayer {
                     .children(error),
                 button(
                     "approve-confirm",
-                    t.says("Approve", "승인"),
+                    say!(t, approve),
                     Kind::Primary,
                     move |cx| entity.update(cx, Account::approve_confirm),
                     Press::busy(account.busy),
@@ -119,10 +109,7 @@ impl OverlayLayer {
                 ),
             ),
             Approving::Sent(fingerprint) => (
-                t.says(
-                    "Approved. The new device joins by itself. If it says the code does not match, type the code again.",
-                    "승인했습니다. 새 기기는 저절로 들어옵니다. 새 기기에 코드가 맞지 않는다고 나오면 코드를 다시 입력하세요.",
-                ),
+                say!(t, approved_new_device_joins_by),
                 div()
                     .flex()
                     .flex_col()
@@ -139,13 +126,13 @@ impl OverlayLayer {
                             .border_color(ink.line)
                             .child(sans(500, 15.).child(ink::words(
                                 "approve-waiting",
-                                t.says("Waiting for the new device", "새 기기를 기다리는 중"),
+                                say!(t, waiting_for_new_device),
                             )))
                             .child(ink::spinner("approve-waiting-spinner", ink.ink)),
                     ),
                 button(
                     "approve-again",
-                    t.says("Type the code again", "코드 다시 입력"),
+                    say!(t, type_code_again),
                     Kind::Secondary,
                     move |cx| entity.update(cx, Account::approve_again),
                     false,
@@ -158,7 +145,7 @@ impl OverlayLayer {
         scrim(
             "approve",
             Role::Dialog,
-            t.says("Add a device", "기기 추가"),
+            say!(t, add_device),
             Overlay::Approve,
             &self.overlays,
             &self.modal,
@@ -180,16 +167,17 @@ impl OverlayLayer {
                         .flex_col()
                         .overflow_y_scroll(),
                     Role::Group,
-                    t.says("Add a device", "기기 추가"),
+                    say!(t, add_device),
                     ink.ink,
                 );
                 let body = body
                     .gap(px(18.))
                     .p(px(24.))
-                    .child(sans(600, 16.).flex_shrink_0().child(ink::words(
-                        "approve-title",
-                        t.says("Add a device", "기기 추가"),
-                    )))
+                    .child(
+                        sans(600, 16.)
+                            .flex_shrink_0()
+                            .child(ink::words("approve-title", say!(t, add_device))),
+                    )
                     .child(div().flex_shrink_0().child(ink::note(
                         "approve-instruction",
                         said,

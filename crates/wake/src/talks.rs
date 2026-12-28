@@ -106,7 +106,7 @@ pub(crate) async fn tell(items: &dyn Items, networks: &[Network], read: Vec<Opti
         news(kept.as_deref(), &Told(now.collect()))
     };
     if let Err(error) = items.change(TOLD, Box::new(told)).await {
-        let error = error.of(Tongue::English);
+        let error = error.english();
         tracing::warn!(target: "ducktape::wake", %error, "what stands unread is not kept as it was read");
     }
 }

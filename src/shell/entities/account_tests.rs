@@ -29,7 +29,7 @@ pub(super) fn key(head: u8) -> std::sync::Arc<dyn noded_client::Signer> {
 }
 
 fn said(account: &Entity<Account>, cx: &mut TestAppContext) -> String {
-    state(account, cx).error.of(Tongue::English).to_string()
+    state(account, cx).error.english().to_string()
 }
 
 fn answered(
@@ -845,7 +845,7 @@ fn a_network_from_before_codes_is_waited_on_for_none(cx: &mut TestAppContext) {
     let (account, screen) = account_step(cx);
     let told = |cx: &mut TestAppContext| {
         account.read_with(cx, |account, _| {
-            account.told_before_codes(Tongue::English).is_some()
+            account.told_before_codes(Tongue::ENGLISH).is_some()
         })
     };
     assert!(!told(cx));
@@ -869,7 +869,7 @@ fn a_device_without_an_invite_is_told_where_one_is_needed(cx: &mut TestAppContex
     let (account, _) = account_step(cx);
     let told = |cx: &mut TestAppContext| {
         account.read_with(cx, |account, _| {
-            account.uninvited(Tongue::English).is_some()
+            account.uninvited(Tongue::ENGLISH).is_some()
         })
     };
     assert!(!told(cx));

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
@@ -410,7 +410,7 @@ impl Teardown {
     }
 
     fn let_go_of_the_key(&mut self, cx: &Context<Self>) {
-        self.seat = Err(phrase("The key is being deleted.", "키를 지우는 중입니다."));
+        self.seat = Err(phrase!(key_is_being_deleted));
         let in_hand = self.state.here.as_ref().map(|here| &here.chain);
         let in_hand = in_hand.map(NetworkPlace::from);
         let ends = self.state.ends.as_ref().map(NetworkPlace::from);

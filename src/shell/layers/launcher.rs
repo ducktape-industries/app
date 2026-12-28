@@ -72,9 +72,9 @@ fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Statef
         let (here, phase) = (nth == at, phase.name(t));
         let place = nth.cmp(&at);
         let stands = match place {
-            std::cmp::Ordering::Less => t.says("done", "끝남"),
-            std::cmp::Ordering::Equal => t.says("now", "지금"),
-            std::cmp::Ordering::Greater => t.says("to come", "남음"),
+            std::cmp::Ordering::Less => say!(t, done_in_text),
+            std::cmp::Ordering::Equal => say!(t, now),
+            std::cmp::Ordering::Greater => say!(t, to_come),
         };
         let (mark, color, weight) = match place {
             std::cmp::Ordering::Less => (icon("icons/circle-check.svg", ink.ok), ink.ink, 400),
@@ -107,11 +107,7 @@ fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Statef
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(tag(
-            "flow-path",
-            t.says("Founding a network", "네트워크 만들기"),
-            ink,
-        ))
+        .child(tag("flow-path", say!(t, founding_network), ink))
         .children(phases)
 }
 
@@ -134,9 +130,12 @@ fn progress(label: Words, steps: &[Step], ink: &Ink, t: Tongue) -> AnyElement {
         0 => 0.,
         all => done as f32 / all as f32,
     };
-    let said = t.says(
-        format!("{label} · {done} of {} done", steps.len()),
-        format!("{label} · {}개 중 {done}개 완료", steps.len()),
+    let said = say!(
+        t,
+        label_done_of_steps_done,
+        label,
+        done,
+        steps = steps.len()
     );
     div()
         .id("progress")
@@ -181,10 +180,10 @@ fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
 /// Where a step stands, which its mark alone draws.
 fn stands(progress: Progress, t: Tongue) -> Words {
     match progress {
-        Progress::Waiting => t.says("to come", "남음"),
-        Progress::Running => t.says("under way", "하는 중"),
-        Progress::Done => t.says("done", "끝남"),
-        Progress::Failed => t.says("failed", "실패"),
+        Progress::Waiting => say!(t, to_come),
+        Progress::Running => say!(t, under_way),
+        Progress::Done => say!(t, done_in_text),
+        Progress::Failed => say!(t, failed_in_text),
     }
 }
 
@@ -470,7 +469,7 @@ impl LauncherLayer {
                 cx,
             ),
             setup_endpoint: NativeInput::new(
-                t.says("The address the node printed", "노드가 출력한 주소"),
+                say!(t, address_node_printed),
                 false,
                 founding_typed,
                 confirm,
@@ -502,7 +501,7 @@ impl LauncherLayer {
                 cx,
             ),
             search: NativeInput::new(
-                t.says("Search", "검색"),
+                say!(t, search),
                 false,
                 founding_typed,
                 unentered,
@@ -945,7 +944,7 @@ mod tests {
             div()
                 .flex()
                 .flex_col()
-                .children(step_rows(&steps, &ink, Tongue::English))
+                .children(step_rows(&steps, &ink, Tongue::ENGLISH))
         }
     }
 

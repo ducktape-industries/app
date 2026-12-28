@@ -2,7 +2,7 @@
 //! each piece's device a task of the page that fills the feeds the native backend fills and ends
 //! with its lease; with `call`, the page's codecs (`web/call.rs`) and voice I/O (`web/voice.rs`).
 
-use ducktape_locale::{Both, Phrase, Words};
+use ducktape_locale::Phrase;
 use std::cell::RefCell;
 #[cfg(feature = "call")]
 use std::collections::HashMap;
@@ -144,7 +144,7 @@ async fn listed() -> Result<Vec<(String, String, String)>, String> {
         .collect())
 }
 
-fn named(found: Vec<(String, String)>, called: Both<&'static str>) -> Vec<Device> {
+fn named(found: Vec<(String, String)>, called: Phrase) -> Vec<Device> {
     let default = found
         .iter()
         .position(|(id, _)| id == "default")
@@ -154,7 +154,7 @@ fn named(found: Vec<(String, String)>, called: Both<&'static str>) -> Vec<Device
         .enumerate()
         .map(|(at, (id, name))| Device {
             name: match name.is_empty() {
-                true => Phrase::each(|t| Words::as_is(format!("{} {}", called.of(t), at + 1))),
+                true => phrase!(called_by_number, called, number = at + 1),
                 false => Phrase::as_is(name),
             },
             id,
@@ -173,17 +173,16 @@ fn of_kind(listed: &[(String, String, String)], kind: &str) -> Vec<(String, Stri
 
 pub async fn cameras() -> Result<Vec<CameraDevice>, String> {
     let listed = listed().await?;
-    Ok(named(
-        of_kind(&listed, "videoinput"),
-        Both::new("Camera", "카메라"),
+    Ok(
+        named(of_kind(&listed, "videoinput"), crate::sentences::camera)
+            .into_iter()
+            .map(|device| CameraDevice {
+                handle: device.id.clone(),
+                device,
+                facing: Facing::External,
+            })
+            .collect(),
     )
-    .into_iter()
-    .map(|device| CameraDevice {
-        handle: device.id.clone(),
-        device,
-        facing: Facing::External,
-    })
-    .collect())
 }
 
 pub async fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), String> {
@@ -198,8 +197,8 @@ pub async fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), Str
             .collect()
     };
     Ok((
-        audio("audioinput", Both::new("Microphone", "마이크")),
-        audio("audiooutput", Both::new("Speaker", "스피커")),
+        audio("audioinput", crate::sentences::microphone),
+        audio("audiooutput", crate::sentences::speaker),
     ))
 }
 
@@ -245,20 +244,11 @@ pub async fn play_chime(output: Option<String>) -> Result<(), String> {
     play_sound(output, chime(RATE), RATE).await
 }
 
-pub fn allow(kind: crate::Kind) -> Both<&'static str> {
+pub fn allow(kind: crate::Kind) -> Phrase {
     match kind {
-        crate::Kind::Camera => Both::new(
-            "Allow the camera for this site in the browser's site settings.",
-            "브라우저의 사이트 설정에서 이 사이트의 카메라를 허용하세요.",
-        ),
-        crate::Kind::Microphone => Both::new(
-            "Allow the microphone for this site in the browser's site settings.",
-            "브라우저의 사이트 설정에서 이 사이트의 마이크를 허용하세요.",
-        ),
-        crate::Kind::Screen => Both::new(
-            "Pick a screen, window or tab when the browser asks, then try again.",
-            "브라우저가 물으면 화면이나 창, 탭을 고른 뒤 다시 시도하세요.",
-        ),
+        crate::Kind::Camera => crate::sentences::allow_camera_for_this_site,
+        crate::Kind::Microphone => crate::sentences::allow_microphone_for_this_site,
+        crate::Kind::Screen => crate::sentences::pick_screen_window_or_tab,
     }
 }
 

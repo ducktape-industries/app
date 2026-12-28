@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::bound;
-use crate::locale::{Both, Tongue, Words};
+use crate::locale::{InEach, Phrase, Tongue, Words};
 use crate::runtime::devices::{Device, Grantee};
 
 /// A card in one language.
@@ -202,8 +202,8 @@ impl Signing {
         identity_of(self.roles.as_ref())
     }
 
-    pub fn words(&self, role: Option<RoleAsk>, read: &Read, names: &Names) -> Both<Card> {
-        Both::each(|t| self.said(t, role, read, names))
+    pub fn words(&self, role: Option<RoleAsk>, read: &Read, names: &Names) -> InEach<Card> {
+        InEach::made(|t| self.said(t, role, read, names))
     }
 
     fn said(&self, t: Tongue, role: Option<RoleAsk>, read: &Read, names: &Names) -> Card {
@@ -231,10 +231,10 @@ impl Signing {
 
     /// The op by its target's description, since nothing says what it takes away.
     fn asked(&self, t: Tongue, role: Option<RoleAsk>, read: &Read, names: &Names) -> Card {
-        let program = identifier(t.says("Program", "프로그램"), self.target.clone());
+        let program = identifier(say!(t, program), self.target.clone());
         let operation = operation(t, read, self.body.len(), names);
         let mut facts = vec![
-            fact(t.says("Operation", "작업"), Words::joined(operation, "\n")),
+            fact(say!(t, operation), Words::joined(operation, "\n")),
             program,
         ];
         let danger = read.takes != Takes::Nothing;
@@ -244,10 +244,7 @@ impl Signing {
         facts.push(self.signs(t, names));
         Card {
             head: match danger {
-                true => t.says(
-                    "The app could not read what this takes away",
-                    "이 작업이 무엇을 없애는지 앱이 읽지 못했습니다",
-                ),
+                true => say!(t, app_could_not_read_what),
                 false => self.asks(t, role),
             },
             body: meant(t),
@@ -263,27 +260,18 @@ impl Signing {
     fn asks(&self, t: Tongue, role: Option<RoleAsk>) -> Words {
         let (program, target) = (&self.program, &self.target);
         match role {
-            Some(RoleAsk::Vote) => t.says(
-                format!("{program} asks to act on this network's votes as you"),
-                format!("{program} 프로그램이 내 이름으로 네트워크 투표를 다루려고 합니다"),
-            ),
-            Some(RoleAsk::Account) => t.says(
-                format!("{program} asks to change your account"),
-                format!("{program} 프로그램이 내 계정을 바꾸려고 합니다"),
-            ),
-            Some(RoleAsk::Other) | None => t.says(
-                format!("{program} asks to act in {target} as you"),
-                format!("{program} 프로그램이 내 이름으로 {target}에 작업하려고 합니다"),
-            ),
+            Some(RoleAsk::Vote) => say!(t, program_asks_to_act_on, program),
+            Some(RoleAsk::Account) => say!(t, program_asks_to_change_your, program),
+            Some(RoleAsk::Other) | None => say!(t, program_asks_to_act_in, program, target),
         }
     }
 
     fn signs(&self, t: Tongue, names: &Names) -> Fact {
         let signer = match self.own {
             Some(own) => Words::as_is(names.of(own)),
-            None => t.says("this device", "이 기기"),
+            None => say!(t, this_device),
         };
-        fact(t.says("Signs as", "서명"), signer)
+        fact(say!(t, signs_as), signer)
     }
 
     fn identity_op(&self) -> Option<identity::Op> {
@@ -322,32 +310,23 @@ impl Signing {
 }
 
 fn approve(t: Tongue) -> Words {
-    t.says("Approve", "승인")
+    say!(t, approve)
 }
 
 fn meant(t: Tongue) -> Words {
-    t.says(
-        "Approve only if you meant to.",
-        "의도한 일일 때만 승인하세요.",
-    )
+    say!(t, approve_only_if_you_meant)
 }
 
 /// Whose words a warning is, and that the same program asks where it does.
 fn source(t: Tongue, program: &str, target: &str) -> Words {
     match program == target {
-        true => t.says(
-            format!("Asked and described by the program {target}"),
-            format!("{target} 프로그램이 요청하고 설명한 내용입니다"),
-        ),
-        false => t.says(
-            format!("In the words of the program {target}"),
-            format!("{target} 프로그램의 설명입니다"),
-        ),
+        true => say!(t, asked_and_described_by_program, target),
+        false => say!(t, in_words_of_program_target, target),
     }
 }
 
 fn asked_by(t: Tongue, program: &str) -> Fact {
-    identifier(t.says("Asked by", "요청한 프로그램"), program.to_owned())
+    identifier(say!(t, asked_by), program.to_owned())
 }
 
 /// The target's own lines for what the op takes away, in the card's language where it says them in that. `None` where
@@ -358,7 +337,7 @@ fn taken(takes: &Takes, t: Tongue, names: &Names) -> Option<(Words, Words)> {
         return None;
     };
     let said = |language: &str| away.fields.iter().find(|field| field.label == language);
-    let Value::List(lines) = &said(t.tag()).or_else(|| said("en"))?.value else {
+    let Value::List(lines) = &said(t.language()).or_else(|| said("en"))?.value else {
         return None;
     };
     let shown = |part: &Value| clip(&value(part, t, names));
@@ -376,18 +355,12 @@ fn taken(takes: &Takes, t: Tongue, names: &Names) -> Option<(Words, Words)> {
 /// is [`clip`]ped.
 fn operation(t: Tongue, read: &Read, len: usize, names: &Names) -> Vec<Words> {
     let Some(described) = &read.description else {
-        return vec![t.says(
-            format!("{len} bytes the app cannot read"),
-            format!("앱이 읽을 수 없는 {len}바이트"),
-        )];
+        return vec![say!(t, bytes_app_cannot_read, count = len)];
     };
     let filled: BTreeMap<usize, u32> = read.filled.iter().copied().collect();
     let fields = described.fields.iter().enumerate().map(|(at, field)| {
         let shown = match filled.get(&at) {
-            Some(step) => t.says(
-                format!("the result of step {}", step + 1),
-                format!("{}단계의 결과", step + 1),
-            ),
+            Some(step) => say!(t, result_of_step_step, step = step + 1),
             None => Words::as_is(clip(&value(&field.value, t, names))),
         };
         Words::joined([Words::as_is(clip(&field.label)), shown], ": ")
@@ -435,44 +408,22 @@ impl Removed {
 
     fn said(self, t: Tongue, signing: &Signing, names: &Names) -> Card {
         let label = &self.label;
-        let remove = t.says("Remove", "제거");
+        let remove = say!(t, remove);
         let (head, body, verb) = match self.standing {
             Standing::Goes => (
-                t.says(
-                    format!("The key {label} leaves your account"),
-                    format!("내 계정에서 {label} 키가 빠집니다"),
-                ),
-                t.says(
-                    "It can no longer sign as you.",
-                    "이제 그 키로는 내 이름으로 서명할 수 없습니다.",
-                ),
+                say!(t, key_label_leaves_your_account, label),
+                say!(t, it_can_no_longer_sign),
                 remove,
             ),
             Standing::SignsThisDeviceOut => (
-                t.says(
-                    "This device's key leaves your account",
-                    "내 계정에서 이 기기의 키가 빠집니다",
-                ),
-                t.says(
-                    "This device is signed out.",
-                    "이 기기는 로그아웃됩니다.",
-                ),
+                say!(t, this_devices_key_leaves_your),
+                say!(t, this_device_is_signed_out),
                 remove,
             ),
             Standing::WaitsForDevices(needed) => (
-                t.says(
-                    format!("This device agrees to remove the key {label}"),
-                    format!("이 기기가 {label} 키를 빼는 데 동의합니다"),
-                ),
-                t.says(
-                    format!(
-                        "It leaves your account once {needed} of your devices agree: now, if another already has."
-                    ),
-                    format!(
-                        "내 기기 {needed}대가 동의하면 계정에서 빠집니다. 다른 기기가 이미 동의했다면 지금 빠집니다."
-                    ),
-                ),
-                t.says("Agree", "동의"),
+                say!(t, this_device_agrees_to_remove, label),
+                say!(t, it_leaves_your_account_once, needed),
+                say!(t, agree),
             ),
         };
         Card {
@@ -480,8 +431,8 @@ impl Removed {
             body,
             source: None,
             facts: vec![
-                identifier(t.says("Key", "키"), self.fingerprint),
-                fact(t.says("Added", "추가한 날"), date(t, self.added_at)),
+                identifier(say!(t, key), self.fingerprint),
+                fact(say!(t, added), date(t, self.added_at)),
                 asked_by(t, &signing.program),
                 signing.signs(t, names),
             ],
@@ -500,44 +451,32 @@ pub struct Step<'a> {
 }
 
 /// The camera, the microphone or both, asked for the first time by a view its network sends.
-pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> Both<Card> {
+pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
     let (screen, network) = (view.screen(), view.network());
-    Both::each(|t| {
+    InEach::made(|t| {
         let named = names_of(devices, t);
         Card {
-            head: t.says(
-                format!("Let {screen} use your {named}?"),
-                format!("{screen} 화면이 {named}를 쓰도록 허용할까요?"),
-            ),
-            body: t.says(
-                format!(
-                    "{screen} is a screen {network} sends to this device. Allow it once and it can use the {named} whenever you call or record there. You can remove it in Settings."
-                ),
-                format!(
-                    "{screen}은(는) {network}에서 이 기기로 보낸 화면입니다. 한 번 허용하면 통화하거나 녹음할 때 {named}를 쓸 수 있습니다. 설정에서 취소할 수 있습니다."
-                ),
-            ),
+            head: say!(t, let_screen_use_your_named, screen, named),
+            body: say!(t, screen_is_screen_network_sends, screen, network, named),
             source: None,
-            facts: vec![identifier(t.says("Program", "프로그램"), view.program.clone())],
-            refuse: Some(t.says("Don't allow", "허용 안 함")),
-            verb: t.says("Allow", "허용"),
+            facts: vec![identifier(say!(t, program), view.program.clone())],
+            refuse: Some(say!(t, dont_allow)),
+            verb: say!(t, allow),
             danger: false,
         }
     })
 }
 
 /// The devices in one phrase, as a sentence names them.
-pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> String {
-    let words: Vec<&str> = devices.iter().map(|device| *device.said().of(t)).collect();
-    words.join(match t {
-        Tongue::English => " and ",
-        Tongue::Korean => "와 ",
-    })
+pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> Words {
+    let named = devices.iter().map(|device| device.said().said(t));
+    let together = |one: Words, other| say!(t, one_and_other, one, other);
+    named.reduce(together).unwrap_or_default()
 }
 
 /// Every step on one card: what any of them takes away first, then all of them in order.
-pub fn bulk(first: &Signing, steps: &[Step], names: &Names) -> Both<Card> {
-    Both::each(|t| together(t, first, steps, names))
+pub fn bulk(first: &Signing, steps: &[Step], names: &Names) -> InEach<Card> {
+    InEach::made(|t| together(t, first, steps, names))
 }
 
 fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
@@ -550,10 +489,7 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
     let danger = told.iter().any(|(card, _)| card.danger);
     let shown = || (told.iter().map(|(card, _)| card)).filter(|card| card.danger == danger);
     let mut follows = each_once(shown().map(|card| &card.body));
-    let lands = t.says(
-        "They land together, or none of them does.",
-        "작업들은 함께 적용되고, 하나라도 거절되면 모두 적용되지 않습니다.",
-    );
+    let lands = say!(t, they_land_together_or_none);
     let apart = follows.len() != 1;
     if apart {
         follows.clear();
@@ -569,7 +505,7 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
                     Words::joined(operation, " · ")
                 }
             };
-            let label = t.says(format!("Step {}", at + 1), format!("{}단계", at + 1));
+            let label = say!(t, step_at, at = at + 1);
             let target = Words::as_is(format!("({})", step.signing.target));
             fact(label, Words::joined([what, target], " "))
         })
@@ -577,10 +513,7 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
     let (program, count) = (&first.program, steps.len());
     let head = match danger {
         true => Words::joined(each_once(shown().map(|card| &card.head)), "\n"),
-        false => t.says(
-            format!("{program} asks to run {count} operations together"),
-            format!("{program} 프로그램이 작업 {count}개를 함께 실행하려고 합니다"),
-        ),
+        false => say!(t, program_asks_to_run_count, program, count),
     };
     let sources = each_once(shown().filter_map(|card| card.source.as_ref()));
     let own = source(t, program, program);
@@ -649,7 +582,7 @@ pub fn allowing(
     program: &str,
     roles: Option<&abi::Roles>,
     target: &str,
-) -> Result<Option<Both<Card>>, String> {
+) -> Result<Option<InEach<Card>>, String> {
     let unbound = !bound(program, roles);
     let Some(roles) = roles.filter(|_| unbound) else {
         return Ok(None);
@@ -662,15 +595,9 @@ pub fn allowing(
     if [Some(identity), validators].contains(&Some(target)) {
         return Err(format!("{target}'s ops are confirmed one by one"));
     }
-    Ok(Some(Both::each(|t| Card {
-        head: t.says(
-            format!("{program} asks to act in {target} as you without asking each time"),
-            format!("{program} 프로그램이 매번 묻지 않고 내 이름으로 {target}에 작업하려고 합니다"),
-        ),
-        body: t.says(
-            format!("Until its window closes. {}", meant(t)),
-            format!("창을 닫을 때까지 이어집니다. {}", meant(t)),
-        ),
+    Ok(Some(InEach::made(|t| Card {
+        head: say!(t, program_asks_to_act_in_target, program, target),
+        body: say!(t, until_its_window_closes, meaning = meant(t)),
         source: None,
         facts: Vec::new(),
         refuse: None,
@@ -680,24 +607,15 @@ pub fn allowing(
 }
 
 /// A session outside the app asks to work it; the right's `name`, and `what` it lets the session do.
-pub fn outside_grant(
-    session: &str,
-    (name, what): (Both<&'static str>, Both<&'static str>),
-) -> Both<Card> {
+pub fn outside_grant(session: &str, (name, what): (Phrase, Phrase)) -> InEach<Card> {
     let session = clip(session);
-    Both::each(|t| Card {
-        head: t.says(
-            format!("{session} asks to work this app's windows"),
-            format!("{session}에서 이 앱의 창을 조작하려고 합니다"),
-        ),
-        body: t.says(
-            "Until you revoke it in Settings → Outside sessions.",
-            "설정 → 외부 세션에서 취소할 때까지 이어집니다.",
-        ),
+    InEach::made(|t| Card {
+        head: say!(t, session_asks_to_work_this, session),
+        body: say!(t, until_you_revoke_it_in),
         source: None,
         facts: vec![fact(name.said(t), what.said(t))],
         refuse: None,
-        verb: t.says("Allow", "허용"),
+        verb: say!(t, allow),
         danger: false,
     })
 }
@@ -723,10 +641,7 @@ fn clip(text: &str) -> String {
 fn value(shown: &describe::Value, t: Tongue, names: &Names) -> String {
     use describe::Value;
     let short = |bytes: &[u8]| design::short_hex(&abi::hex(bytes));
-    let sized = |len: &u64| {
-        t.says(format!("{len} bytes"), format!("{len}바이트"))
-            .to_string()
-    };
+    let sized = |len: &u64| say!(t, count_of_bytes, count = len).to_string();
     match shown {
         Value::Text(text) | Value::Program(text) => text.clone(),
         Value::Account(number) => names.of(*number),
@@ -766,9 +681,12 @@ fn date(t: Tongue, millis: u64) -> Words {
     let of_day = seconds % 86_400;
     let (hour, minute) = (of_day / 3_600, of_day % 3_600 / 60);
     let day = super::super::day(seconds, t);
-    t.says(
-        format!("{day}, {hour:02}:{minute:02} UTC"),
-        format!("{day} {hour:02}:{minute:02} UTC"),
+    say!(
+        t,
+        day_hour_minute_utc,
+        day,
+        hour = format_args!("{:02}", hour),
+        minute = format_args!("{:02}", minute)
     )
 }
 

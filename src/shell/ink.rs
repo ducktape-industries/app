@@ -5,7 +5,7 @@
 
 use crate::a11y::Control as _;
 pub(super) use ducktape_host::copies::Copies;
-use ducktape_host::locale::Words;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -516,9 +516,7 @@ impl RenderOnce for Copyable {
         let drawn =
             |shown: Words| (div().min_w_0().child(shown)).when(!whole, |shown| shown.truncate());
         let value = copies.value(drawn, cx);
-        let name = name.unwrap_or_else(|| {
-            ducktape_host::locale::says(cx, format!("Copy {shown}"), format!("{shown} 복사"))
-        });
+        let name = name.unwrap_or_else(|| say!(Tongue::of(cx), copy_shown, shown));
         let glyph = |path, lit| on_the_line(icon(path, lit).size(px(14.)));
         let mark = copies.mark(
             glyph("icons/check.svg", ink.ok),

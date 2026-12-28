@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, mpsc};
 
-use ducktape_locale::{Both, Phrase};
+use ducktape_locale::Phrase;
 
 use super::News;
 use crate::movie::MovieBytes;
@@ -14,10 +14,7 @@ const BLOCK: u64 = 1 << 20;
 /// How many blocks are kept past those one ask takes: the sound's and the pictures' stand apart in the file.
 const KEPT: usize = 4;
 
-pub(super) const CUT_SHORT: Both<&str> = Both::new(
-    "fewer bytes of it came than its file holds",
-    "파일에 있는 것보다 적은 바이트가 왔습니다",
-);
+pub(super) const CUT_SHORT: Phrase = crate::sentences::fewer_bytes_of_it_came;
 
 pub(super) struct Blocks {
     from: Arc<dyn MovieBytes>,
@@ -108,7 +105,7 @@ impl Blocks {
         how?;
         match block.bytes.len() as u64 == block.wants {
             true => Ok(()),
-            false => Err(CUT_SHORT.into()),
+            false => Err(CUT_SHORT),
         }
     }
 

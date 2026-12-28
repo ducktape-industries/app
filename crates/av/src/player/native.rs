@@ -118,7 +118,6 @@ fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_locale::phrase;
     use std::sync::Mutex;
 
     static LEASED: Mutex<Vec<Arc<dyn Plays>>> = Mutex::new(Vec::new());
@@ -193,16 +192,16 @@ mod tests {
     #[test]
     fn a_sound_that_does_not_open_says_why_in_both_languages() {
         let (tell, told) = mpsc::channel();
-        let gone = phrase("no such file", "그런 파일이 없습니다");
+        let gone = Phrase::as_is("no such file");
         let _playing = Playing::on(leases, Box::new(move || Err(gone)), false, {
             move |now| {
                 let _ = tell.send(now);
             }
         });
         let failed = Heard {
-            status: Status::Failed(phrase(
-                "This sound can't be played: no such file",
-                "이 소리를 재생할 수 없습니다: 그런 파일이 없습니다",
+            status: Status::Failed(phrase!(
+                this_sound_cant_be_played,
+                why = Phrase::as_is("no such file")
             )),
             at_ms: 0,
         };

@@ -4,6 +4,7 @@
 use super::moving::{fades_in, stands_under};
 use super::picture_resources::{RasterFit, decode_image, halved, own_sides, raster_fit};
 use super::*;
+use crate::locale::Tongue;
 use crate::render::native_id;
 use crate::runtime::pictures::{Origin, PictureReader, Read};
 
@@ -26,7 +27,7 @@ async fn decoded(decode: Decode, fit: RasterFit) -> Result<(RenderImage, Whole),
     let data = match decode {
         Decode::Held(data) => data,
         Decode::Read(read) => {
-            let bytes = (read.await).map_err(|why| why.of(Tongue::English).to_string())?;
+            let bytes = (read.await).map_err(|why| why.english().to_string())?;
             Arc::new(wire::ImageData::Encoded(bytes))
         }
     };
@@ -135,7 +136,7 @@ impl ViewTree {
                     let checked = held
                         .checked
                         .get_or_init(|| super::svg_check::parse(&held.bytes).map(drop));
-                    (held.bytes.clone(), *checked)
+                    (held.bytes.clone(), checked.clone())
                 })
             }
             _ => None,
@@ -148,22 +149,14 @@ impl ViewTree {
                 Some((bytes, Ok(()))) => {
                     element.child(svg_glyph(GlyphSource::Data(bytes), *transformation))
                 }
-                None => element.child(t.says("SVG data unavailable", "SVG를 불러올 수 없습니다")),
+                None => element.child(say!(t, svg_data_unavailable)),
             },
             wire::SvgSource::Asset(path) if wire::safe_asset_path(path) => element.child(
                 svg_glyph(GlyphSource::Asset(path.clone().into()), *transformation),
             ),
-            wire::SvgSource::Asset(_) => element.child(t.says(
-                "SVG asset identifier refused",
-                "SVG 자산 이름이 올바르지 않습니다",
-            )),
-            wire::SvgSource::External(_) => element.child(t.says(
-                "External SVG path refused",
-                "바깥 SVG 경로는 표시하지 않습니다",
-            )),
-            wire::SvgSource::None => {
-                element.child(t.says("SVG source unavailable", "SVG가 지정되지 않았습니다"))
-            }
+            wire::SvgSource::Asset(_) => element.child(say!(t, svg_asset_identifier_refused)),
+            wire::SvgSource::External(_) => element.child(say!(t, external_svg_path_refused)),
+            wire::SvgSource::None => element.child(say!(t, svg_source_unavailable)),
         };
         self.primitive_interactivity(element, node, window, cx)
     }
@@ -252,10 +245,7 @@ impl ViewTree {
                 state
             }
             Some(wire::ImageData::Resource(_)) => {
-                element = element.child(t.says(
-                    "Host image resource unavailable",
-                    "이미지를 불러올 수 없습니다",
-                ));
+                element = element.child(say!(t, host_image_resource_unavailable));
                 None
             }
             _ => {

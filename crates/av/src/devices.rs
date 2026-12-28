@@ -72,7 +72,7 @@ pub(crate) fn prepare(device: Option<&str>) -> Result<Prepared, Status> {
     if let Some(id) = device.filter(|id| id.starts_with(crate::pulse::CARD)) {
         let switched = crate::pulse::Pulse::connect()
             .and_then(|mut pulse| crate::pulse::switch(&mut pulse, id))
-            .map_err(|error| match error == crate::pulse::HEADSET_GONE.into() {
+            .map_err(|error| match error == crate::pulse::HEADSET_GONE {
                 true => Status::NoDevice,
                 false => Status::Failed(error),
             })?;
@@ -98,7 +98,7 @@ impl Drop for Prepared {
             let put_back = crate::pulse::Pulse::connect()
                 .and_then(|mut pulse| pulse.set_profile(&card, &profile));
             if let Err(error) = put_back {
-                tracing::warn!(target: "ducktape::av", error = %error.of(ducktape_locale::Tongue::English), %card, %profile, "the headset's profile was not put back");
+                tracing::warn!(target: "ducktape::av", error = %error.english(), %card, %profile, "the headset's profile was not put back");
             }
         }
     }
@@ -142,8 +142,7 @@ fn listed(host: &cpal::Host, input: bool) -> Result<Vec<(Device, cpal::Device)>,
 }
 
 #[cfg(target_os = "linux")]
-const SYSTEM_DEFAULT: ducktape_locale::Both<&str> =
-    ducktape_locale::Both::new("System default", "시스템 기본값");
+const SYSTEM_DEFAULT: ducktape_locale::Phrase = crate::sentences::system_default;
 
 #[cfg(target_os = "linux")]
 fn recognizable<T>(devices: Vec<(Device, T)>) -> Vec<(Device, T)> {
@@ -156,7 +155,7 @@ fn recognizable<T>(devices: Vec<(Device, T)>) -> Vec<(Device, T)> {
             }
             let pcm = device.id.strip_prefix("alsa:").unwrap_or(&device.id);
             if pcm == "default" {
-                device.name = SYSTEM_DEFAULT.into();
+                device.name = SYSTEM_DEFAULT;
                 return Some((device, found));
             }
             let dev = pcm.strip_prefix("plughw:")?.split("DEV=").nth(1)?;
@@ -263,7 +262,7 @@ mod tests {
         assert_eq!(
             kept,
             [
-                ("alsa:default".into(), SYSTEM_DEFAULT.into(), true),
+                ("alsa:default".into(), SYSTEM_DEFAULT, true),
                 (
                     "alsa:plughw:CARD=Loopback,DEV=0".into(),
                     Phrase::as_is(card),
@@ -318,7 +317,7 @@ mod tests {
     #[test]
     fn the_default_microphone_is_named_as_listed() {
         let input = find(&cpal::default_host(), None, true).expect("ALSA's default");
-        assert_eq!(input_name(&input), SYSTEM_DEFAULT.into());
+        assert_eq!(input_name(&input), SYSTEM_DEFAULT);
     }
 
     #[test]

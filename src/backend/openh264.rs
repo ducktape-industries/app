@@ -68,22 +68,12 @@ impl Fetching {
 
 fn library() -> Result<PathBuf, String> {
     if !super::load_openh264() {
-        return Err(crate::os::tongue()
-            .says(
-                "Cisco's H.264 is turned off in Settings",
-                "설정에서 Cisco의 H.264가 꺼져 있습니다",
-            )
-            .into());
+        return Err(say!(crate::os::tongue(), ciscos_h_264_is_turned).into());
     }
     let (name, sha256) = BUILD;
     if name.is_empty() {
         let arch = std::env::consts::ARCH;
-        return Err(crate::os::tongue()
-            .says(
-                format!("no Cisco build for {arch}"),
-                format!("Cisco가 {arch}용으로 만든 것이 없습니다"),
-            )
-            .into());
+        return Err(say!(crate::os::tongue(), no_cisco_build_for_arch, arch).into());
     }
     let dir = super::data_dir()?.join("openh264");
     let path = fetched(&FETCHING, FETCHING.ended(), &dir, name, || {

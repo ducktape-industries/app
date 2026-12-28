@@ -277,3 +277,6 @@ tokio = { version = "1", features = ["net"] }
 # test-support: its headless renderer, which `render/tests/picture_pixels.rs`
 # reads pixels back from.
 gpui-wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0", features = ["test-support"] }
+
+[build-dependencies]
+sentences.workspace = true

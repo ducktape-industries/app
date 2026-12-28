@@ -29,6 +29,7 @@ default = ["call"]
 call = ["ducktape-host/call", "ducktape-av/call"]
 
 [dependencies]
+ducktape-locale.workspace = true
 publisher = { package = "ducktape-publisher", path = "../publisher" }
 # what every phone screen takes of the host, the iPhone's and a browser's: a recovery key on the
 # account step and the Account tab (`recovery`); each target adds its own below
@@ -146,3 +147,6 @@ expect_used = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 let_underscore_must_use = "deny"
+
+[build-dependencies]
+sentences.workspace = true

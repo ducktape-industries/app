@@ -17,7 +17,7 @@ pub(in crate::backend) use store::{Incoming, store};
 
 use super::RpcClient;
 use crate::contract::Code;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use noded_client::wire::unframe;
 use noded_client::words;
 
@@ -46,14 +46,8 @@ impl Fetch {
             Fetch::Refused(why) => words::refused(why),
             Fetch::Unsigned(why) => why.clone(),
             Fetch::Unreadable(why) => words::unread(why),
-            Fetch::NotHeld => phrase(
-                "The node does not hold these bytes yet.",
-                "노드가 이 데이터를 아직 갖고 있지 않습니다.",
-            ),
-            Fetch::Corrupt | Fetch::Collision(_) => phrase(
-                "The bytes the node gave are not the ones asked for.",
-                "노드가 준 데이터가 요청한 것이 아닙니다.",
-            ),
+            Fetch::NotHeld => phrase!(node_does_not_hold_these),
+            Fetch::Corrupt | Fetch::Collision(_) => phrase!(bytes_node_gave_are_not),
         }
     }
 }
@@ -62,7 +56,7 @@ impl std::fmt::Display for Fetch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fetch::Refused(reason) | Fetch::Unreadable(reason) => f.write_str(reason),
-            Fetch::Unreachable(why) | Fetch::Unsigned(why) => f.write_str(why.of(Tongue::English)),
+            Fetch::Unreachable(why) | Fetch::Unsigned(why) => f.write_str(&why.english()),
             Fetch::NotHeld => f.write_str("the node does not hold the blob yet"),
             Fetch::Corrupt => f.write_str("the blob's bytes do not hash to its id"),
             Fetch::Collision(code) => {
@@ -96,12 +90,9 @@ pub async fn kept_bytes_each(
             let (tell, heard) = futures::channel::oneshot::channel();
             told = Some(tell);
             Box::pin(async move {
-                heard.await.unwrap_or_else(|_| {
-                    Err(Fetch::Unreachable(phrase(
-                        "the read bringing the blob stopped before it came",
-                        "데이터를 가져오던 요청이 도착하기 전에 멈췄습니다",
-                    )))
-                })
+                heard.await.unwrap_or(Err(Fetch::Unreachable(phrase!(
+                    read_bringing_blob_stopped_before
+                ))))
             }) as Pending
         });
         match told {

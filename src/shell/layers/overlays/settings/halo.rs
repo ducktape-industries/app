@@ -39,10 +39,7 @@ pub(super) fn section(
     div()
         .flex()
         .flex_col()
-        .child(eyebrow(
-            t.says("This computer's halo", "이 컴퓨터의 halo"),
-            ink,
-        ))
+        .child(eyebrow(say!(t, this_computers_halo), ink))
         .children(switch)
         .children(stands.map(|stands| stands.row(ink)))
         .children(page)
@@ -50,11 +47,8 @@ pub(super) fn section(
 
 fn switch(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) -> Div {
     let (on, network) = (states.halo_on, states.name.as_str());
-    let run_here = t.says("Run a halo here", "여기서 halo 실행");
-    let hint = t.says(
-        format!("Lets {network} use this computer for what you allow, while the app is open."),
-        format!("앱이 열려 있는 동안, 허용한 일을 이 컴퓨터가 {network}에서 맡아 합니다."),
-    );
+    let run_here = say!(t, run_halo_here);
+    let hint = say!(t, lets_network_use_this_computer, network);
     let switch = ink::switch(
         "settings/halo/run",
         run_here.clone(),
@@ -174,12 +168,7 @@ fn of_the_app(
     t: Tongue,
 ) -> Stands {
     let (state, network) = (&states.halo, states.name.as_str());
-    let away = (state.away).then(|| {
-        t.says(
-            format!("Can't connect to {network} right now"),
-            format!("지금 {network}에 연결할 수 없습니다"),
-        )
-    });
+    let away = (state.away).then(|| say!(t, cant_connect_to_network_right, network));
     let stands = match (&state.run, &state.mine) {
         (HaloRun::Waits(what), _) => {
             return Stands::new(Tone::Idle, waits(*what, network, t), None);
@@ -199,8 +188,8 @@ fn of_the_app(
     };
     let log = ink::link_named(
         "settings/halo/log",
-        t.says("Open log", "로그 열기"),
-        t.says("Open the halo log", "halo 로그 열기"),
+        say!(t, open_log),
+        say!(t, open_halo_log),
         open_log,
         ink,
     );
@@ -212,40 +201,31 @@ fn of_the_app(
 
 fn waits(what: HaloWaitsFor, network: &str, t: Tongue) -> Words {
     match what {
-        HaloWaitsFor::SignIn => t.says(
-            format!("Starts once you sign in to {network}"),
-            format!("{network}에 로그인하면 시작합니다"),
-        ),
-        HaloWaitsFor::Account => t.says(
-            format!("Starts once you have an account on {network}"),
-            format!("{network}에 계정을 만들면 시작합니다"),
-        ),
+        HaloWaitsFor::SignIn => say!(t, starts_once_you_sign_in_to, network),
+        HaloWaitsFor::Account => say!(t, starts_once_you_have_account, network),
     }
 }
 
 fn starting(t: Tongue) -> Words {
-    t.says("Starting", "시작하는 중")
+    say!(t, starting)
 }
 
 fn running(t: Tongue) -> Words {
-    t.says("Running", "실행 중")
+    say!(t, running)
 }
 
 fn not_mine(halo: &Entity<Halo>, network: &str, why: &Phrase, ink: &Ink, t: Tongue) -> Stands {
-    let title = t.says(
-        format!("Not confirmed as yours on {network}"),
-        format!("{network}에서 내 것으로 확인되지 않았습니다"),
-    );
+    let title = say!(t, not_confirmed_as_yours_on, network);
     Stands {
         mends: Some(try_again(sent(halo, Halo::claim), ink, t)),
-        ..Stands::new(Tone::Wrong, title, Some(why.of(t).clone()))
+        ..Stands::new(Tone::Wrong, title, Some(why.said(t)))
     }
 }
 
 fn try_again(run: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> AnyElement {
     ink::button(
         "settings/halo/again",
-        t.says("Try again", "다시 시도"),
+        say!(t, try_again),
         ink::Kind::Small,
         run,
         false,
@@ -258,14 +238,10 @@ fn at_a_stop(halo: &Entity<Halo>, stop: &HaloStop, network: &str, ink: &Ink, t: 
     let (tone, start, start_named) = match stop {
         HaloStop::TakenOut => (
             Tone::Idle,
-            t.says("Add again", "다시 넣기"),
-            t.says("Add this computer again", "이 컴퓨터 다시 넣기"),
+            say!(t, add_again),
+            say!(t, add_this_computer_again),
         ),
-        _ => (
-            Tone::Wrong,
-            t.says("Start", "시작"),
-            t.says("Start the halo", "halo 시작"),
-        ),
+        _ => (Tone::Wrong, say!(t, start), say!(t, start_halo)),
     };
     let start = ink::button_named(
         "settings/halo/start",
@@ -296,89 +272,48 @@ fn of_the_node(
     match (by_node, &states.halo.mine) {
         (NodeHalo::Runs, Some(Err(HaloRefused::Said(why)))) => not_mine(halo, network, why, ink, t),
         (NodeHalo::Runs, _) => {
-            let why = t.says(
-                format!("This computer's {network} node runs it, also while the app is closed."),
-                format!("이 컴퓨터의 {network} 노드가 함께 돌립니다. 앱을 닫아도 계속 돕니다."),
-            );
+            let why = say!(t, this_computers_network_node_runs, network);
             Stands::new(Tone::Well, running(t), Some(why))
         }
         (NodeHalo::Asked, _) => {
-            let why = t.says(
-                format!("This computer's {network} node runs it."),
-                format!("이 컴퓨터의 {network} 노드가 함께 돌립니다."),
-            );
+            let why = say!(t, this_computers_network_node_runs_it, network);
             Stands::new(Tone::Waits, starting(t), Some(why))
         }
         (NodeHalo::Down, _) => {
-            let why = t.says(
-                format!("It runs with this computer's {network} node, which isn't running."),
-                format!(
-                    "이 컴퓨터의 {network} 노드와 함께 돕니다. 지금은 노드가 돌고 있지 않습니다."
-                ),
-            );
-            Stands::new(Tone::Idle, t.says("Not running", "꺼짐"), Some(why))
+            let why = say!(t, it_runs_with_this_computers, network);
+            Stands::new(Tone::Idle, say!(t, not_running), Some(why))
         }
         (NodeHalo::Unlisted(why), _) => {
-            let title = t.says(
-                format!("{network} doesn't list it now"),
-                format!("지금 {network}에 올라 있지 않습니다"),
-            );
+            let title = say!(t, network_doesnt_list_it_now, network);
             unsettled(title, Words::as_is(why.clone()))
         }
         (NodeHalo::Unsaid(why), _) => {
-            let title = t.says(
-                format!("This computer's {network} node didn't say which halo it runs"),
-                format!("이 컴퓨터의 {network} 노드가 어떤 halo를 돌리는지 확인하지 못했습니다"),
-            );
-            unsettled(title, why.of(t).clone())
+            let title = say!(t, this_computers_network_node_didnt, network);
+            unsettled(title, why.said(t))
         }
         (NodeHalo::Unread(why), _) => {
-            let title = t.says(
-                "This computer's nodes could not be read",
-                "이 컴퓨터의 노드를 읽지 못했습니다",
-            );
-            unsettled(title, why.of(t).clone())
+            let title = say!(t, this_computers_nodes_could_not);
+            unsettled(title, why.said(t))
         }
     }
 }
 
 fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (Words, Words) {
     match stop {
-        HaloStop::Unstarted(why) => (
-            t.says("Couldn't start", "시작하지 못했습니다"),
-            Words::as_is(why.clone()),
-        ),
-        HaloStop::Failed(said) => (
-            t.says("Stopped on an error", "오류로 멈췄습니다"),
-            Words::as_is(said.clone()),
-        ),
-        HaloStop::Crashed(said) => (
-            t.says("The halo crashed", "halo가 비정상 종료했습니다"),
-            Words::as_is(said.clone()),
-        ),
+        HaloStop::Unstarted(why) => (say!(t, couldnt_start), Words::as_is(why.clone())),
+        HaloStop::Failed(said) => (say!(t, stopped_on_error), Words::as_is(said.clone())),
+        HaloStop::Crashed(said) => (say!(t, halo_crashed), Words::as_is(said.clone())),
         HaloStop::Ended => (
-            t.says("Stopped by itself", "스스로 멈췄습니다"),
-            t.says(
-                "It ended without being asked to and without an error. Start runs it again.",
-                "요청도 오류도 없이 끝났습니다. 시작을 누르면 다시 돕니다.",
-            ),
+            say!(t, stopped_by_itself),
+            say!(t, it_ended_without_being_asked),
         ),
         HaloStop::Unlisted(why) => (
-            t.says(
-                format!("Stopped: {network} hasn't listed it"),
-                format!("멈춤: {network}이(가) 올려 주지 않았습니다"),
-            ),
+            say!(t, stopped_network_hasnt_listed_it, network),
             Words::as_is(why.clone()),
         ),
         HaloStop::TakenOut => (
-            t.says(
-                format!("Removed from {network}"),
-                format!("{network}에서 빠졌습니다"),
-            ),
-            t.says(
-                format!("This computer is off {network}'s list, so it does nothing there. Add it again and it comes back as a new computer: what it may do has to be switched on again."),
-                format!("{network}의 목록에서 이 컴퓨터가 빠져서 지금은 아무 일도 하지 않습니다. 다시 넣으면 새 컴퓨터로 들어가므로, 맡길 일은 다시 켜야 합니다."),
-            ),
+            say!(t, removed_from, network),
+            say!(t, this_computer_is_off_the_list, network),
         ),
     }
 }
@@ -393,10 +328,7 @@ fn page_row(
 ) -> Option<Div> {
     match (states.halo.mine.as_ref()?, own_computer) {
         (Err(HaloRefused::Unreached), _) => {
-            let hint = t.says(
-                "It shows here once the network connects.",
-                "연결되면 여기에 나옵니다.",
-            );
+            let hint = say!(t, it_shows_here_once_network);
             Some(beside(what_runs_here(t), hint, Empty, ink))
         }
         (_, Some(open)) => Some(what_runs(open, ink, t)),
@@ -408,32 +340,26 @@ fn page_row(
 }
 
 fn what_runs_here(t: Tongue) -> Words {
-    t.says("What runs here", "여기서 하는 일")
+    say!(t, what_runs_here)
 }
 
 fn what_runs(open: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
     let open = ink::button_named(
         "settings/halo/own-computer",
-        t.says("Open", "열기"),
-        t.says("Open this computer's page", "이 컴퓨터의 페이지 열기"),
+        say!(t, open),
+        say!(t, open_this_computers_page),
         ink::Kind::Small,
         open,
         ink,
     );
-    let hint = t.says(
-        "Choose it on this computer's page. Your other devices open it too.",
-        "이 컴퓨터의 페이지에서 고릅니다. 다른 기기에서도 열 수 있습니다.",
-    );
+    let hint = say!(t, choose_it_on_this_computers);
     beside(what_runs_here(t), hint, open, ink)
 }
 
 /// On a network from before there was such a page, what the switches here did is asked of an agent, whose op its person
 /// signs in approvals.
 fn asked_for(network: &str, ink: &Ink, t: Tongue) -> Div {
-    let hint = t.says(
-        format!("{network} has no page for this computer yet. Ask one of your agents to change what may run here, and you approve what it sends you."),
-        format!("{network}에는 아직 이 컴퓨터의 페이지가 없습니다. 여기서 돌릴 것을 바꾸려면 내 에이전트에게 말하고, 보내온 요청을 승인하면 됩니다."),
-    );
+    let hint = say!(t, network_has_no_page_for, network);
     beside(what_runs_here(t), hint, Empty, ink)
 }
 

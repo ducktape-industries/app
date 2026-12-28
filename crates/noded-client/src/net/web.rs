@@ -6,7 +6,6 @@ use crate::wire::socket_protocols;
 use crate::words::own;
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
-use ducktape_locale::phrase;
 use futures::channel::{mpsc, oneshot};
 use futures::{Stream, StreamExt as _};
 use std::cell::{Cell, RefCell};
@@ -188,10 +187,7 @@ impl Net {
                 tracing::info!(target: "ducktape::app", event = "socket_closed", code = close.code(), reason = %close.reason(), "a socket to the node closed");
                 if !close.was_clean() {
                     let code = close.code();
-                    let cut = phrase(
-                        format!("the changes socket was cut ({code})"),
-                        format!("변경을 받던 연결이 끊겼습니다({code})"),
-                    );
+                    let cut = phrase!(changes_socket_was_cut_code, code);
                     let _ = heard.unbounded_send(Err(Error::Transport(cut)));
                 }
                 heard.close_channel();
@@ -207,10 +203,7 @@ impl Net {
         };
         match opened.await {
             Ok(true) => Ok(socket),
-            _ => Err(Error::Transport(phrase(
-                "the node did not take the changes socket",
-                "노드가 변경을 받을 연결을 열어 주지 않았습니다",
-            ))),
+            _ => Err(Error::Transport(phrase!(node_did_not_take_changes))),
         }
     }
 
@@ -238,10 +231,7 @@ impl Net {
             request.headers().set(name, value).map_err(unsent)?;
         }
         if offline() {
-            return Err(Error::Offline(phrase(
-                "this device is offline",
-                "이 기기가 오프라인입니다",
-            )));
+            return Err(Error::Offline(phrase!(this_device_is_offline)));
         }
         let fetched = JsFuture::from(fetch(&request).map_err(unsent)?);
         let fetched = match self.deadlines {
@@ -250,9 +240,9 @@ impl Net {
                 Err(_) => {
                     abort.abort();
                     let within = connect + idle;
-                    return Err(Error::Transport(phrase(
-                        format!("the node did not answer within {within:?}"),
-                        format!("노드가 {within:?} 안에 답하지 않았습니다"),
+                    return Err(Error::Transport(phrase!(
+                        node_did_not_answer_within,
+                        within = format_args!("{:?}", within)
                     )));
                 }
             },
@@ -312,9 +302,9 @@ impl Answer {
                 Ok(next) => next,
                 Err(_) => {
                     self.abort.abort();
-                    return Err(Error::Transport(phrase(
-                        format!("nothing came from the node for {idle:?}"),
-                        format!("{idle:?} 동안 노드에서 아무것도 오지 않았습니다"),
+                    return Err(Error::Transport(phrase!(
+                        nothing_came_from_node_for,
+                        idle = format_args!("{:?}", idle)
                     )));
                 }
             },

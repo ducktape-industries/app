@@ -1,7 +1,7 @@
 //! A video file through AVFoundation, which reads the ranges it wants through a resource loader over its `MovieBytes`; the
 //! loader keeps why the last read failed, since an `NSError` hands back one language. The system's VP9 decoder is asked for
 //! by a function looked up as the app runs: iOS has it from 26.2 on, and an app linked to it starts on none before.
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
@@ -132,20 +132,11 @@ struct Playing {
 // one thread at a time
 unsafe impl Send for Player {}
 
-const UNPLAYED: Both<&str> = Both::new(
-    "The system can't play this video.",
-    "시스템이 이 동영상을 재생하지 못합니다.",
-);
+const UNPLAYED: Phrase = crate::sentences::system_cant_play_this_video;
 
 fn refused_by_the_system(why: &NSError) -> Phrase {
     let why = crate::feed::theirs(why);
-    Phrase::each(|t| {
-        let why = why.of(t);
-        t.says(
-            format!("The system can't play this video: {why}"),
-            format!("시스템이 이 동영상을 재생하지 못합니다: {why}"),
-        )
-    })
+    phrase!(system_cant_play_this_video_why, why)
 }
 
 fn undecoded(format: u32) -> Phrase {
@@ -153,10 +144,7 @@ fn undecoded(format: u32) -> Phrase {
     let before_the_vp9_decoder = format == VP9 && ask_for_decoder().is_none();
     #[cfg(target_os = "ios")]
     if before_the_vp9_decoder {
-        return phrase(
-            "VP9 videos play on iOS 26.2 or later.",
-            "VP9 형식의 동영상은 iOS 26.2 이상에서 재생됩니다.",
-        );
+        return phrase!(vp9_videos_play_on_ios);
     }
     let format = match format {
         VP9 => "VP9".to_owned(),
@@ -165,10 +153,7 @@ fn undecoded(format: u32) -> Phrase {
             .trim()
             .to_owned(),
     };
-    phrase(
-        format!("This device can't play {format} videos."),
-        format!("이 기기에서는 {format} 형식의 동영상을 재생할 수 없습니다."),
-    )
+    phrase!(this_device_cant_play_format, format = format)
 }
 
 impl Player {
@@ -178,12 +163,7 @@ impl Player {
         poster: bool,
         heard: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Self, Phrase> {
-        let unopened = || {
-            phrase(
-                "The system can't open this video.",
-                "시스템이 이 동영상을 열지 못합니다.",
-            )
-        };
+        let unopened = || phrase!(system_cant_open_this_video);
         ask_for_vp9_once();
         let queue = DispatchQueue::new("industries.ducktape.movie", None);
         let loader = Loader::new(Loading {
@@ -296,12 +276,9 @@ impl Player {
         let _sound = crate::ios::activate(crate::backend::Holds::Speaker(Arc::new(|_| {})))
             .map_err(|status| match status {
                 crate::Status::Failed(why) => why,
-                _ => phrase(
-                    "The phone's sound is taken by something else.",
-                    "다른 앱이 휴대폰의 소리를 쓰고 있습니다.",
-                ),
+                _ => phrase!(phones_sound_is_taken_by),
             })?;
-        let unplayed = || Phrase::from(UNPLAYED);
+        let unplayed = || UNPLAYED;
         let asset = &*self.asset;
         // SAFETY: AVFoundation's documented constructors and setters, each on an object made here
         let (player, item, output) = unsafe {
@@ -391,7 +368,7 @@ impl Playing {
                 return None;
             }
             let error: Option<Retained<NSError>> = msg_send![&*self.item, error];
-            Some(error.map_or_else(|| UNPLAYED.into(), |error| refused_by_the_system(&error)))
+            Some(error.map_or_else(|| UNPLAYED, |error| refused_by_the_system(&error)))
         }
     }
 
@@ -425,7 +402,7 @@ fn why_stopped(note: &NSNotification) -> Phrase {
         .and_then(AnyObject::downcast_ref::<NSError>)
     {
         Some(error) => refused_by_the_system(error),
-        None => UNPLAYED.into(),
+        None => UNPLAYED,
     }
 }
 
@@ -906,14 +883,14 @@ mod tests {
 
     #[test]
     fn a_video_in_a_format_with_no_decoder_says_the_format_in_both_languages() {
-        let said = |format: &[u8; 4], t| undecoded(u32::from_be_bytes(*format)).of(t).to_string();
-        let english = said(b"vp09", Tongue::English);
+        let said = |format: &[u8; 4], t| undecoded(u32::from_be_bytes(*format)).said(t).to_string();
+        let english = said(b"vp09", Tongue::ENGLISH);
         assert_eq!(english, "This device can't play VP9 videos.");
-        let korean = said(b"av01", Tongue::Korean);
+        let korean = said(b"av01", Tongue::brought("ko"));
         assert_eq!(
             korean,
             "이 기기에서는 AV1 형식의 동영상을 재생할 수 없습니다."
         );
-        assert!(said(b"rle ", Tongue::English).contains("play rle videos"));
+        assert!(said(b"rle ", Tongue::ENGLISH).contains("play rle videos"));
     }
 }

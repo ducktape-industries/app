@@ -7,7 +7,7 @@
 //! two: the feeds, [`Device`], [`Status`] and the four functions are the
 //! whole surface (each OS lists its own microphones and speakers:
 //! `platform::audio_devices`).
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,10 +40,7 @@ pub(crate) fn moved(feed: &MicFeed, named: Option<&str>, moved: Moved) {
     match (named, moved.heard) {
         (Some(named), heard) if heard.as_ref().is_none_or(|heard| heard.id != named) => {
             if matches!(status, Status::Starting | Status::Live) {
-                feed.end(Status::Gone(phrase(
-                    "The microphone you picked is no longer in use.",
-                    "고르신 마이크를 더 이상 쓰고 있지 않습니다.",
-                )));
+                feed.end(Status::Gone(phrase!(microphone_you_picked_is_no)));
             }
         }
         (None, Some(heard)) => feed.set_status(status, heard.name),
@@ -359,10 +356,7 @@ impl Awaits {
     fn over(&self) -> Option<End> {
         match self {
             Awaits::First(since) if since.elapsed() > CAMERA_FIRST_FRAME_TIMEOUT => {
-                Some(End::Said(Status::Failed(phrase(
-                    "The camera sent no picture.",
-                    "카메라에서 영상이 오지 않습니다.",
-                ))))
+                Some(End::Said(Status::Failed(phrase!(camera_sent_no_picture))))
             }
             Awaits::Next(since) if since.elapsed() > CAMERA_FRAME_SILENCE_TIMEOUT => {
                 Some(End::Silent)
@@ -450,20 +444,17 @@ pub(crate) fn refused(error: &cpal::Error) -> Status {
     }
 }
 
-const MICROPHONE: Both<&str> = Both::new("microphone", "마이크");
-pub(crate) const SPEAKER: Both<&str> = Both::new("speaker", "스피커");
+const MICROPHONE: Phrase = crate::sentences::microphone_in_text;
+pub(crate) const SPEAKER: Phrase = crate::sentences::speaker_in_text;
 
-fn ended(error: &cpal::Error, device: Both<&str>) -> Status {
-    let (en, ko) = (device.of(Tongue::English), device.of(Tongue::Korean));
+fn ended(error: &cpal::Error, device: Phrase) -> Status {
     match error.kind() {
-        cpal::ErrorKind::DeviceNotAvailable => Status::Gone(phrase(
-            format!("The {en} was disconnected."),
-            format!("{ko} 연결이 끊어졌습니다."),
-        )),
-        cpal::ErrorKind::StreamInvalidated => Status::Gone(phrase(
-            format!("The system stopped the {en}."),
-            format!("시스템이 {ko}를 껐습니다."),
-        )),
+        cpal::ErrorKind::DeviceNotAvailable => {
+            Status::Gone(phrase!(device_was_disconnected, device))
+        }
+        cpal::ErrorKind::StreamInvalidated => {
+            Status::Gone(phrase!(system_stopped_the_device, device))
+        }
         _ => refused(error),
     }
 }
@@ -481,7 +472,7 @@ pub(crate) enum StreamEvent {
 pub(crate) fn stream_event(
     error: &cpal::Error,
     routed_in_place: bool,
-    device: Both<&str>,
+    device: Phrase,
 ) -> StreamEvent {
     match error.kind() {
         cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated if routed_in_place => {
@@ -784,9 +775,9 @@ fn capture(
         cpal::SampleFormat::I32 => typed!(i32),
         cpal::SampleFormat::U16 => typed!(u16),
         other => {
-            return Err(Status::Failed(phrase(
-                format!("The microphone sends only {other} sound, which the app does not read."),
-                format!("마이크가 앱이 읽지 못하는 {other} 형식의 소리만 보냅니다."),
+            return Err(Status::Failed(phrase!(
+                microphone_sends_only_other_sound,
+                other
             )));
         }
     };
@@ -1056,10 +1047,7 @@ mod tests {
             status(&feed)
         };
         let took = Status::Gone(Phrase::as_is("A call took the microphone."));
-        let then = Status::Gone(phrase(
-            "The microphone was disconnected.",
-            "마이크 연결이 끊어졌습니다.",
-        ));
+        let then = Status::Gone(Phrase::as_is("The microphone was disconnected."));
         let ended = told(&|feed| {
             feed.end(took.clone());
             feed.end(then.clone());
@@ -1070,7 +1058,7 @@ mod tests {
             to_loudspeaker: false,
         };
         let picked = told(&|feed| moved(feed, Some("headset"), unheard()));
-        assert!(matches!(picked, Status::Gone(why) if why.of(Tongue::English).contains("picked")));
+        assert!(matches!(picked, Status::Gone(why) if why.english().contains("picked")));
     }
 
     #[test]
@@ -1120,7 +1108,7 @@ mod tests {
             (Some(Status::Busy), 2),
             "opened anew, so told why it does not open"
         );
-        let unplugged = Status::Gone(phrase("The camera was unplugged.", "카메라가 빠졌습니다."));
+        let unplugged = Status::Gone(Phrase::as_is("The camera was unplugged."));
         let said = Ok(Some(End::Said(unplugged.clone())));
         assert_eq!(served(vec![silent(), said]), (Some(unplugged), 1));
     }

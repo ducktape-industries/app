@@ -13,7 +13,7 @@ use ducktape_host::backend::app_log::Launches;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{Haptics, Pressed as _};
-use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::pages::Named;
@@ -101,41 +101,38 @@ impl Part {
         let (key, name, beside) = match self {
             Self::Account => (
                 "account",
-                Both::new("Account", "계정"),
-                Both::new("add a device, recovery", "기기 추가, 복구"),
+                crate::sentences::account,
+                crate::sentences::add_device_recovery,
             ),
             Self::Phone => (
                 "phone",
-                Both::new("This phone", "이 휴대폰"),
-                Both::new("notifications, keys, log", "알림, 키, 로그"),
+                crate::sentences::this_phone,
+                crate::sentences::notifications_keys_log,
             ),
             Self::Networks => (
                 "networks",
-                Both::new("Networks", "네트워크"),
-                Both::new("add, leave, order", "추가, 나가기, 순서"),
+                crate::sentences::networks,
+                crate::sentences::add_leave_order,
             ),
             Self::Appearance => (
                 "appearance",
-                Both::new("Appearance", "모양"),
-                Both::new(
-                    "theme, dark mode, colours, text size, vibration",
-                    "테마, 다크 모드, 색, 글자 크기, 진동",
-                ),
+                crate::sentences::appearance,
+                crate::sentences::theme_dark_mode_colours_text,
             ),
             Self::Memory => (
                 "memory",
-                Both::new("Memory", "메모리"),
-                Both::new("the most a program may use", "프로그램이 쓸 수 있는 최대치"),
+                crate::sentences::memory,
+                crate::sentences::most_program_may_use,
             ),
             Self::Devices => (
                 "devices",
-                Both::new("Camera and microphone", "카메라와 마이크"),
-                Both::new("programs you allowed", "사용을 허락한 프로그램"),
+                crate::sentences::camera_and_microphone,
+                crate::sentences::programs_you_allowed,
             ),
             Self::About => (
                 "about",
-                Both::new("About", "정보"),
-                Both::new("version, privacy policy", "버전, 개인정보 처리방침"),
+                crate::sentences::about,
+                crate::sentences::version_privacy_policy,
             ),
         };
         Named { key, name, beside }
@@ -161,13 +158,13 @@ pub(super) fn tell_own_pages(cx: &gpui_kit::App) {
     pages::publish(named.chain([pages::RECOVERY_WORDS]), Tongue::of(cx));
 }
 
-const THE_MOST: Both<&'static str> = Both::new("This phone's most", "이 휴대폰의 최대치");
+const THE_MOST: Phrase = crate::sentences::this_phones_most;
 
 /// The Program memory field as the tab draws it, and in debug mode what each open program costs.
 pub(super) struct ViewMemory<'a> {
     pub(super) input: &'a Entity<InputState>,
     pub(super) focused: bool,
-    pub(super) refused: Option<Both<&'static str>>,
+    pub(super) refused: Option<Phrase>,
     pub(super) costs: Option<Div>,
 }
 
@@ -217,7 +214,7 @@ impl Root {
     /// why it is not.
     fn keep_view_memory(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) {
         let typed = view_bytes_typed(&input.read(cx).value());
-        self.view_memory_refused = typed.err();
+        self.view_memory_refused = typed.as_ref().err().cloned();
         cx.notify();
         let Ok(bytes) = typed else {
             return;
@@ -226,7 +223,7 @@ impl Root {
         let changes = prefs.read(cx).get().view_bytes != bytes;
         if changes {
             prefs.update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
-            let saved = phrase("Saved", "저장됨");
+            let saved = phrase!(saved);
             (self.shared.toast).update(cx, |toast, cx| toast.done(saved, cx));
         }
     }
@@ -242,22 +239,8 @@ pub(super) fn version() -> String {
 
 fn allowed_about(network: &str, allowed: &[Allowed], palette: Palette, t: Tongue) -> Div {
     let said = match allowed.is_empty() {
-        true => t.says(
-            format!(
-                "No screen from {network} may use your camera or microphone. One that needs them asks you first, and what you allow is listed here."
-            ),
-            format!(
-                "카메라나 마이크를 허용한 {network} 화면이 없습니다. 필요한 화면이 먼저 물어보고, 허용하면 여기에 보입니다."
-            ),
-        ),
-        false => t.says(
-            format!(
-                "Screens from {network} you have allowed. Remove one and it stops at once, and asks again the next time it needs them."
-            ),
-            format!(
-                "허용한 {network} 화면입니다. 제거하면 바로 멈추고, 다음에 필요할 때 다시 물어봅니다."
-            ),
-        ),
+        true => say!(t, no_screen_from_network_may, network),
+        false => say!(t, screens_from_network_you_have, network),
     };
     div()
         .debug_selector(|| "account/devices".to_owned())
@@ -271,15 +254,13 @@ fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) ->
     let screen = view.screen();
     let remove = join::button(
         intern(&format!("account/devices/{}", view.program)),
-        t.says("Remove", "제거"),
+        say!(t, remove),
         join::Kind::Small,
         None,
         false,
         palette,
     )
-    .aria_label(SharedString::from(
-        t.says(format!("Remove {screen}"), format!("{screen} 허용 제거")),
-    ));
+    .aria_label(SharedString::from(say!(t, remove_screen, screen)));
     let holds = devices::titled(held).said(t);
     let screen = Words::as_is(screen);
     let id = SharedString::from(format!("account/devices/{}/held", view.program));
@@ -316,20 +297,13 @@ fn view_memory(memory: ViewMemory<'_>, palette: Palette, cx: &Context<Root>) -> 
     let most = view_mib(ducktape_host::backend::device_view_bytes());
     let under = match memory.refused {
         Some(refused) => Under::Refused(refused.said(t)),
-        None => Under::Hint(t.says(
-            format!(
-                "The most one program's view may hold. Empty is this phone's most, {most} MiB. A view opened after a change uses it."
-            ),
-            format!(
-                "프로그램 하나의 화면이 쓸 수 있는 최대 메모리입니다. 비워 두면 이 휴대폰의 최대치인 {most} MiB입니다. 바꾼 값은 그 뒤에 여는 화면부터 적용됩니다."
-            ),
-        )),
+        None => Under::Hint(say!(t, most_one_programs_view_may, most)),
     };
     let field = Field {
         input: memory.input,
         keys: Default::default(),
         id: "account/view-memory",
-        label: t.says("Program memory, MiB", "프로그램 메모리, MiB"),
+        label: say!(t, program_memory_mib),
         placeholder: Some(THE_MOST.said(t)),
         mono: true,
         focused: memory.focused,
@@ -347,11 +321,8 @@ fn view_memory(memory: ViewMemory<'_>, palette: Palette, cx: &Context<Root>) -> 
 
 fn set_up_an_account(network: &str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let title = t.says("Create or link an account", "계정 만들기 또는 연결");
-    let said = t.says(
-        format!("This phone's key has no account on {network}."),
-        format!("이 휴대폰의 키에는 {network} 계정이 없습니다."),
-    );
+    let title = say!(t, create_or_link_account);
+    let said = say!(t, this_phones_key_has_no, network);
     Row::new("account/set-up", "icons/circle-user.svg", title, palette)
         .under(said)
         .opens()
@@ -391,14 +362,11 @@ pub fn tab(
             home::person(&name, &heading.face, 40., palette)
                 .debug_selector(|| "account/face".into()),
             Words::as_is(name),
-            t.says(
-                format!("account {number} · {}", heading.network),
-                format!("계정 {number} · {}", heading.network),
-            ),
+            say!(t, account_number_network, number, network = heading.network),
         ),
         None => (
             home::avatar("", 40., palette),
-            t.says("No account yet", "아직 계정이 없습니다"),
+            say!(t, no_account_yet),
             Words::as_is(heading.network.clone()),
         ),
     };
@@ -435,38 +403,29 @@ pub fn tab(
             (
                 "account/invite",
                 "icons/user-plus.svg",
-                t.says("Invite someone", "사람 초대"),
-                t.says(
-                    "A link or QR code that lets one person in.",
-                    "한 사람이 들어올 수 있는 링크나 QR 코드를 만듭니다.",
-                ),
+                say!(t, invite_someone),
+                say!(t, link_or_qr_code_that),
                 "invites",
             ),
             (
                 "account/profile",
                 "icons/key-round.svg",
-                t.says("Profile and keys", "프로필과 키"),
-                t.says("Your picture, name and keys.", "내 사진, 이름, 키입니다."),
+                say!(t, profile_and_keys),
+                say!(t, your_picture_name_and_keys),
                 "account",
             ),
             (
                 "account/agents",
                 "icons/circle-user.svg",
-                t.says("My agents", "내 에이전트"),
-                t.says(
-                    "The agents your account manages.",
-                    "내 계정이 관리하는 에이전트입니다.",
-                ),
+                say!(t, my_agents),
+                say!(t, agents_your_account_manages),
                 "agents",
             ),
             (
                 "account/policies",
                 "icons/lock.svg",
-                t.says("Policies", "권한 정책"),
-                t.says(
-                    "Who may write what you own.",
-                    "내 것을 누가 쓸 수 있는지 정합니다.",
-                ),
+                say!(t, policies),
+                say!(t, who_may_write_what_you),
                 "policies",
             ),
         ];
@@ -496,11 +455,8 @@ pub fn tab(
     let recovery = shared.account.read(cx).get().recovery;
     let retype = shared.account.read(cx).get().retypes_words();
     let add = me.map(|_| {
-        let title = t.says("Add a device", "기기 추가");
-        let said = t.says(
-            "Approve a new device by the code it shows.",
-            "새 기기에 나온 코드로 그 기기를 승인합니다.",
-        );
+        let title = say!(t, add_device);
+        let said = say!(t, approve_new_device_by_code);
         Row::new("account/add-device", "icons/smartphone.svg", title, palette)
             .under(said)
             .opens()
@@ -516,10 +472,7 @@ pub fn tab(
         .map(|key| {
             let short = design::short_hex(&drawn.signer_key);
             let fingerprint = noded_client::join::fingerprint(&key);
-            t.says(
-                format!("key {short} · fingerprint {fingerprint}"),
-                format!("키 {short} · 지문 {fingerprint}"),
-            )
+            say!(t, key_short_fingerprint_fingerprint, short, fingerprint)
         });
     let phone = Words::as_is(crate::os::phone());
     let phone =
@@ -532,77 +485,67 @@ pub fn tab(
     };
     let (kept, ok) = match storage {
         Some(Ok(storage)) => (
-            t.says(
-                format!("{} · keyring {}", words(storage, t), drawn.keyring),
-                format!("{} · 키체인 {}", words(storage, t), drawn.keyring),
+            say!(
+                t,
+                storage_and_keyring,
+                storage = words(storage, t),
+                keyring = drawn.keyring
             ),
             storage.sealed,
         ),
         Some(Err(unread)) => (
-            t.says(
-                format!(
-                    "{} · its level unread: {}",
-                    crate::os::KEY_STORE,
-                    unread.of(t)
-                ),
-                format!(
-                    "{} · 보관 수준을 읽지 못했습니다: {}",
-                    crate::os::KEY_STORE,
-                    unread.of(t)
-                ),
+            say!(
+                t,
+                os_its_level_unread,
+                os = crate::os::KEY_STORE,
+                why = unread.said(t)
             ),
             false,
         ),
         None => (Words::as_is(crate::os::KEY_STORE), false),
     };
-    let storage = t.says("Key storage", "키 보관");
+    let storage = say!(t, key_storage);
     let storage = Row::new("account/key-storage", "icons/lock.svg", storage, palette)
         .under(kept)
-        .badge(ok.then(|| t.says("OK", "안전")))
+        .badge(ok.then(|| say!(t, contrast_ok)))
         .words();
     let share_log = app_log.map(|log| {
-        let share = t.says("Share the app's log", "앱 로그 공유");
+        let share = say!(t, share_apps_log);
         let share_log = Row::new("account/share-log", "icons/file-text.svg", share, palette);
         match shares_log {
             true => {
-                let said = t.says("Getting the log ready…", "로그를 준비하는 중…");
+                let said = say!(t, getting_log_ready);
                 Patch::default()
                     .busy()
                     .disabled()
                     .on(share_log.under(said).button())
             }
             false => share_log
-                .under(t.says(
-                    "The app's log and a record of how much each screen used this phone. Send it with a bug.",
-                    "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
-                ))
+                .under(say!(t, apps_log_and_record_of))
                 .button()
                 .on_press(cx.listener(move |root, _, _, cx| root.share_log(log, cx))),
         }
     });
-    let another = t.says("Add a network…", "네트워크 추가…");
+    let another = say!(t, add_network_dots);
     let plus = row::lead("icons/plus.svg", look::SMALL_BUTTON, palette.muted());
     let add_network = Row::led("account/add-network", plus, another, palette)
         .button()
         .on_press(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
     let on = shared.prefs.read(cx).get().debug;
-    let debug_mode = t.says("Debug mode", "디버그 모드");
+    let debug_mode = say!(t, debug_mode);
     let debug = Row::new("account/debug", "icons/gauge.svg", debug_mode, palette)
-        .under(t.says(
-            "What each program costs, under Memory.",
-            "프로그램마다 쓰는 자원을 메모리 아래에 보여 줍니다.",
-        ))
+        .under(say!(t, what_each_program_costs_under))
         .switch(on)
         .on_press(cx.listener(move |root, _, _, cx| {
             root.shared
                 .prefs
                 .update(cx, |prefs, cx| prefs.set_debug(!on, cx));
         }));
-    let policy = t.says("Privacy policy", "개인정보 처리방침");
+    let policy = say!(t, privacy_policy);
     let privacy = Row::new("account/privacy", "icons/file-text.svg", policy, palette)
         .opens()
         .on_press(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
-    let titled = t.says("Version", "버전");
+    let titled = say!(t, version);
     let version = Row::new("account/version", "icons/info.svg", titled, palette)
         .under(Words::as_is(version()))
         .copies(t)
@@ -662,7 +605,7 @@ pub fn tab(
         .flex_col()
         .child(header)
         .child(
-            look::scrolls("account", t.says("Account", "계정"), palette)
+            look::scrolls("account", say!(t, account), palette)
                 .track_scroll(&scroll)
                 .flex_1()
                 .child(account)
@@ -683,11 +626,8 @@ fn haptics_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Ve
     let every = phone.feels(Haptic::Tap).then(|| {
         haptics_row(
             ("account/haptics", "icons/vibrate.svg"),
-            t.says("Haptics", "떨림"),
-            t.says(
-                "A light tap as you send, react or finish something.",
-                "보내거나 반응을 붙이거나 일을 끝낼 때 손끝에 가볍게 톡 합니다.",
-            ),
+            say!(t, haptics),
+            say!(t, light_tap_as_you_send),
             now.on,
             Haptics { on: !now.on, ..now },
             palette,
@@ -697,11 +637,8 @@ fn haptics_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Ve
     let murmur = has_a_murmur.then(|| {
         haptics_row(
             ("account/haptics/murmur", "icons/activity.svg"),
-            t.says("Feel an answer being written", "답이 써지는 손끝"),
-            t.says(
-                "A faint pulse for as long as an agent writes.",
-                "에이전트의 답이 써지는 동안 아주 옅게 이어집니다.",
-            ),
+            say!(t, feel_answer_being_written),
+            say!(t, faint_pulse_for_as_long),
             now.murmur,
             Haptics {
                 murmur: !now.murmur,
@@ -735,9 +672,9 @@ fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context
     let t = Tongue::of(cx);
     let now = shared.prefs.read(cx).get().appearance;
     let choices = [
-        (Appearance::System, Both::new("System", "시스템"), None),
-        (Appearance::Light, Both::new("Light", "밝게"), None),
-        (Appearance::Dark, Both::new("Dark", "어둡게"), None),
+        (Appearance::System, crate::sentences::system, None),
+        (Appearance::Light, crate::sentences::light, None),
+        (Appearance::Dark, crate::sentences::dark, None),
     ];
     let set: Set<Appearance> = |root, mode, cx| {
         root.shared
@@ -752,11 +689,7 @@ fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context
         .border_color(palette.border())
         .child(ducktape_host::theme::Keeps)
         .child(picker(
-            (
-                "appearance",
-                t.says("Appearance", "모양"),
-                &stops.appearance,
-            ),
+            ("appearance", say!(t, appearance), &stops.appearance),
             now,
             choices,
             true,
@@ -770,16 +703,7 @@ fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context
                 .mt(px(look::gap::SM))
                 .says(
                     "appearance/about",
-                    t.says(
-                        format!(
-                            "Light and dark come from {}'s setting. Every program follows it too.",
-                            crate::os::SYSTEM
-                        ),
-                        format!(
-                            "밝게와 어둡게는 {} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다.",
-                            crate::os::SYSTEM
-                        ),
-                    ),
+                    say!(t, light_and_dark_come_from, os = crate::os::SYSTEM),
                 ),
         )
 }
@@ -806,14 +730,11 @@ fn text_size(
         let size = TextSize::at(sizes[at]);
         prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
     });
-    let name = t.says("Text size", "글자 크기");
+    let name = say!(t, text_size);
     let [_, line] = palette.letters().of(look::SECONDARY);
     let reset = div()
         .id("account/text-size/reset")
-        .control(
-            Role::Button,
-            t.says("Reset text size", "글자 크기 원래대로"),
-        )
+        .control(Role::Button, say!(t, reset_text_size))
         .debug_selector(|| "account/text-size/reset".to_owned())
         .min_h(px(look::HIT))
         .my((line - px(look::HIT)).min(px(0.)) / 2.)
@@ -822,7 +743,7 @@ fn text_size(
         .child(
             palette
                 .text(look::SECONDARY, FontWeight::MEDIUM, palette.primary())
-                .child(t.says("Reset", "원래대로")),
+                .child(say!(t, reset)),
         );
     let reset =
         a11y::keyboard(reset, palette.foreground()).on_press(cx.listener(|root, _, window, cx| {
@@ -855,13 +776,7 @@ fn text_size(
                 .text_size(px(now as f32))
                 .line_height(px(now as f32 * 1.4))
                 .text_color(palette.foreground())
-                .says(
-                    "account/text-size/sample",
-                    t.says(
-                        "Rooms and pages read at this size.",
-                        "대화와 페이지의 글이 이 크기로 보입니다.",
-                    ),
-                ),
+                .says("account/text-size/sample", say!(t, rooms_and_pages_read_at)),
         )
         .when(system_size, |column| {
             column.child(
@@ -869,10 +784,7 @@ fn text_size(
                     .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .says(
                         "account/text-size/system",
-                        t.says(
-                            "Your device asks for this size.",
-                            "기기 설정에서 고른 글자 크기입니다.",
-                        ),
+                        say!(t, your_device_asks_for_this),
                     ),
             )
         })
@@ -890,14 +802,14 @@ const WORDS_ABREAST: usize = 3;
 fn picker<T: Copy + PartialEq + 'static, const N: usize>(
     (group, name, stop): (&'static str, Words, &FocusHandle),
     now: T,
-    choices: [(T, Both<&'static str>, Option<gpui_kit::Hsla>); N],
+    choices: [(T, Phrase, Option<gpui_kit::Hsla>); N],
     worded: bool,
     palette: Palette,
     set: Set<T>,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let values = choices.map(|(value, ..)| value);
+    let values = choices.each_ref().map(|(value, ..)| *value);
     let at = values.iter().position(|value| *value == now);
     let crowded = worded && N > WORDS_ABREAST && palette.larger();
     let stacked = crowded || palette.stacked();
@@ -910,10 +822,7 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
                 true => (palette.primary_foreground(), FontWeight::MEDIUM),
                 false => (palette.muted(), FontWeight::NORMAL),
             };
-            let id = SharedString::from(format!(
-                "{group}/{}",
-                title.of(Tongue::English).to_lowercase()
-            ));
+            let id = SharedString::from(format!("{group}/{}", title.english().to_lowercase()));
             let selector = id.clone();
             let drawn = div()
                 .min_h(px(look::SMALL_BUTTON))
@@ -996,11 +905,11 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
             .update(cx, |prefs, cx| prefs.set_look(picked, cx));
     };
     let presets = [
-        (Both::new("Original", "기본"), Preset::Original),
-        (Both::new("Quiet", "차분하게"), Preset::Quiet),
-        (Both::new("Paper", "종이"), Preset::Paper),
-        (Both::new("Console", "콘솔"), Preset::Console),
-        (Both::new("Tiles", "타일"), Preset::Tiles),
+        (crate::sentences::original, Preset::Original),
+        (crate::sentences::quiet, Preset::Quiet),
+        (crate::sentences::paper, Preset::Paper),
+        (crate::sentences::console, Preset::Console),
+        (crate::sentences::tiles, Preset::Tiles),
     ]
     .map(|(title, preset)| {
         let swatch = Some(hsla(preset.palette(dark).accent));
@@ -1009,13 +918,13 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
     let preset_accent = chosen.preset.palette(dark).accent;
     let ink_accent = chosen.palette(dark).foreground;
     let accents = [
-        (Both::new("Default", "기본"), Accent::Preset),
-        (Both::new("Ink", "잉크"), Accent::Ink),
-        (Both::new("Indigo", "남색"), Accent::Indigo),
-        (Both::new("Terracotta", "테라코타"), Accent::Terracotta),
-        (Both::new("Green", "초록"), Accent::Green),
-        (Both::new("Blue", "파랑"), Accent::Blue),
-        (Both::new("Purple", "보라"), Accent::Purple),
+        (crate::sentences::default, Accent::Preset),
+        (crate::sentences::ink, Accent::Ink),
+        (crate::sentences::indigo, Accent::Indigo),
+        (crate::sentences::terracotta, Accent::Terracotta),
+        (crate::sentences::green, Accent::Green),
+        (crate::sentences::blue, Accent::Blue),
+        (crate::sentences::purple, Accent::Purple),
     ]
     .map(|(title, accent)| {
         let colour = match accent {
@@ -1026,20 +935,20 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         (design::Look { accent, ..chosen }, title, Some(hsla(colour)))
     });
     let greys = [
-        (Both::new("Warm", "따뜻하게"), Greys::Warm),
-        (Both::new("Neutral", "중립"), Greys::Neutral),
-        (Both::new("Cool", "차갑게"), Greys::Cool),
+        (crate::sentences::warm, Greys::Warm),
+        (crate::sentences::neutral, Greys::Neutral),
+        (crate::sentences::cool, Greys::Cool),
     ]
     .map(|(title, greys)| (design::Look { greys, ..chosen }, title, None));
     let contrast = [
-        (Both::new("Soft", "부드럽게"), Contrast::Soft),
-        (Both::new("Standard", "표준"), Contrast::Standard),
-        (Both::new("Crisp", "선명하게"), Contrast::Crisp),
+        (crate::sentences::soft, Contrast::Soft),
+        (crate::sentences::standard, Contrast::Standard),
+        (crate::sentences::crisp, Contrast::Crisp),
     ]
     .map(|(title, contrast)| (design::Look { contrast, ..chosen }, title, None));
     let emphasis = [
-        (Both::new("Regular", "보통"), Emphasis::Regular),
-        (Both::new("Medium", "굵게"), Emphasis::Medium),
+        (crate::sentences::regular, Emphasis::Regular),
+        (crate::sentences::medium, Emphasis::Medium),
     ]
     .map(|(title, emphasis)| (design::Look { emphasis, ..chosen }, title, None));
     let row = |id: &'static str, label: Words, picker: Stateful<Div>| {
@@ -1058,7 +967,7 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         true => palette.muted(),
         false => palette.primary(),
     };
-    let original = t.says("Reset to Original", "원래대로 되돌리기");
+    let original = say!(t, reset_to_original);
     let [_, line] = palette.letters().of(look::SECONDARY);
     let reset = div()
         .id("look/reset")
@@ -1089,9 +998,9 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         .gap(px(look::gap::LG))
         .child(row(
             "look/preset",
-            t.says("Colours", "색 구성"),
+            say!(t, colours),
             picker(
-                ("look/preset", t.says("Colours", "색 구성"), &stops.preset),
+                ("look/preset", say!(t, colours), &stops.preset),
                 chosen,
                 presets,
                 true,
@@ -1102,9 +1011,9 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         ))
         .child(row(
             "look/accent",
-            t.says("Accent", "강조 색"),
+            say!(t, accent),
             picker(
-                ("look/accent", t.says("Accent", "강조 색"), &stops.accent),
+                ("look/accent", say!(t, accent), &stops.accent),
                 chosen,
                 accents,
                 false,
@@ -1115,9 +1024,9 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         ))
         .child(row(
             "look/greys",
-            t.says("Greys", "회색 톤"),
+            say!(t, greys),
             picker(
-                ("look/greys", t.says("Greys", "회색 톤"), &stops.greys),
+                ("look/greys", say!(t, greys), &stops.greys),
                 chosen,
                 greys,
                 true,
@@ -1129,9 +1038,9 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         .child(
             row(
                 "look/contrast",
-                t.says("Contrast", "대비"),
+                say!(t, contrast),
                 picker(
-                    ("look/contrast", t.says("Contrast", "대비"), &stops.contrast),
+                    ("look/contrast", say!(t, contrast), &stops.contrast),
                     chosen,
                     contrast,
                     true,
@@ -1144,21 +1053,15 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
                 row.child(
                     palette
                         .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                        .says(
-                            "look/contrast/about",
-                            t.says(
-                                "Your device asks for more contrast, so Standard draws as Crisp.",
-                                "기기 설정에서 대비를 높여 두어, 표준으로 두면 선명하게 보입니다.",
-                            ),
-                        ),
+                        .says("look/contrast/about", say!(t, your_device_asks_for_more)),
                 )
             }),
         )
         .child(row(
             "look/emphasis",
-            t.says("Emphasis", "강조"),
+            say!(t, emphasis),
             picker(
-                ("look/emphasis", t.says("Emphasis", "강조"), &stops.emphasis),
+                ("look/emphasis", say!(t, emphasis), &stops.emphasis),
                 chosen,
                 emphasis,
                 true,
@@ -1179,16 +1082,8 @@ fn make_a_recovery_key(
         let t = Tongue::of(cx);
         let title = pages::RECOVERY_WORDS.name.said(t);
         let said = match words.open_messages {
-            true => t.says(
-                "Words on paper, that add a device and open your old encrypted messages when \
-                 no other is at hand.",
-                "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가하고 예전 \
-                 암호화 메시지도 엽니다.",
-            ),
-            false => t.says(
-                "Words on paper, that add a device when no other is at hand.",
-                "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가합니다.",
-            ),
+            true => say!(t, words_on_paper_that_add),
+            false => say!(t, words_on_paper_that_add_device),
         };
         Row::new(
             "account/recovery-key",
@@ -1215,21 +1110,12 @@ fn type_the_recovery_key(
         let t = Tongue::of(cx);
         let (named, said) = match retype {
             Retype::OpenMessages => (
-                t.says(
-                    "Open messages with your recovery words",
-                    "복구 단어로 메시지도 열 수 있게 하기",
-                ),
-                t.says(
-                    "Type them once, and they open your old encrypted messages too.",
-                    "단어를 한 번 입력하면 예전 암호화 메시지도 이 단어로 열 수 있습니다.",
-                ),
+                say!(t, open_messages_with_your_recovery),
+                say!(t, type_them_once_and_they),
             ),
             Retype::Move => (
-                t.says("Register your recovery words again", "복구 단어 다시 등록"),
-                t.says(
-                    "Type them once, so a quantum computer can't forge their key.",
-                    "단어를 한 번 입력하면 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다.",
-                ),
+                say!(t, register_your_recovery_words_again),
+                say!(t, type_them_once_so_quantum),
             ),
         };
         Row::new(
@@ -1267,7 +1153,7 @@ fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> V
             }),
         };
         let mark = networks::mark(&label, &known.mark, look::SMALL_BUTTON, palette);
-        let current = known.current().then(|| t.says("Current", "현재"));
+        let current = known.current().then(|| say!(t, current));
         let row = Row::led(id, mark, Words::as_is(label), palette)
             .title_in(FontWeight::MEDIUM, palette.foreground())
             .lines(said)
@@ -1285,17 +1171,11 @@ fn caption(palette: Palette) -> Div {
 
 fn words(storage: &KeyStorage, t: Tongue) -> Words {
     match storage.level {
-        KeyLevel::SecureEnclave => t.says(
-            "Sealed by the Secure Enclave, hardware-backed",
-            "Secure Enclave로 봉인, 하드웨어로 보호",
-        ),
-        KeyLevel::Keychain => t.says(
-            "iOS Keychain, this device only, software-backed",
-            "iOS 키체인, 이 기기에만, 소프트웨어로 보호",
-        ),
-        KeyLevel::OsKeyring => t.says("The system keyring", "시스템 키체인"),
-        KeyLevel::File => t.says("A key file", "키 파일"),
-        KeyLevel::Browser => t.says("This browser, not extractable", "이 브라우저, 꺼낼 수 없음"),
+        KeyLevel::SecureEnclave => say!(t, sealed_by_secure_enclave_hardware),
+        KeyLevel::Keychain => say!(t, ios_keychain_this_device_only),
+        KeyLevel::OsKeyring => say!(t, system_keyring),
+        KeyLevel::File => say!(t, key_file),
+        KeyLevel::Browser => say!(t, this_browser_not_extractable),
     }
 }
 
@@ -1319,12 +1199,12 @@ mod tests {
         let kept = |level, sealed| KeyStorage { sealed, level };
         let keychain = kept(KeyLevel::Keychain, false);
         assert_eq!(
-            words(&keychain, Tongue::English),
+            words(&keychain, Tongue::ENGLISH),
             "iOS Keychain, this device only, software-backed"
         );
         let enclave = kept(KeyLevel::SecureEnclave, true);
         assert_eq!(
-            words(&enclave, Tongue::Korean),
+            words(&enclave, Tongue::brought("ko")),
             "Secure Enclave로 봉인, 하드웨어로 보호"
         );
     }

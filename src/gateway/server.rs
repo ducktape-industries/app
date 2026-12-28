@@ -6,12 +6,12 @@ use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ducktape_host::http1;
-use ducktape_host::locale::{Both, Phrase};
+use ducktape_host::locale::{InEach, Phrase};
 use ducktape_host::runtime::consent::{self, Card};
 use futures::FutureExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
-use noded_client::words::{because, own};
+use noded_client::words::own;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::warn;
@@ -71,7 +71,7 @@ impl Failure {
 }
 
 /// How the gateway asks the person a card's yes.
-pub(super) type AskPerson = Arc<dyn Fn(Both<Card>) -> BoxFuture<'static, bool> + Send + Sync>;
+pub(super) type AskPerson = Arc<dyn Fn(InEach<Card>) -> BoxFuture<'static, bool> + Send + Sync>;
 
 fn through_consent() -> AskPerson {
     Arc::new(|words| {
@@ -117,11 +117,7 @@ pub(super) fn serve(
         })
         .map(|_| ())
         .map_err(|error| {
-            because(
-                "the gateway found no thread",
-                "게이트웨이가 쓸 스레드를 얻지 못했습니다",
-                &own(error),
-            )
+            phrase!(gateway_found_no_thread_why, why = own(error))
         })
 }
 

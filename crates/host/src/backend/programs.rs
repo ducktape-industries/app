@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use noded_client::Signer;
 use noded_client::hex::hex_encode;
 use noded_client::landing::{Landed, Landing, land};
@@ -71,18 +71,10 @@ impl Seat {
         let (code, _) = blobs::kept_bytes(&self.client, &listed.code)
             .await
             .map_err(unfetched)?;
-        let section = views::section(&code, borsh_json::SECTION).ok_or_else(|| {
-            unasked(
-                format!("{program} publishes no interface."),
-                format!("{program}이(가) 인터페이스를 공개하지 않습니다."),
-            )
-        })?;
-        borsh_json::Interface::read(section).map_err(|why| {
-            unasked(
-                format!("{program}'s interface does not read: {why}"),
-                format!("{program}의 인터페이스를 읽지 못했습니다: {why}"),
-            )
-        })
+        let section = views::section(&code, borsh_json::SECTION)
+            .ok_or_else(|| Unanswered::Unasked(phrase!(program_publishes_no_interface, program)))?;
+        borsh_json::Interface::read(section)
+            .map_err(|why| Unanswered::Unasked(phrase!(interface_does_not_read, program, why)))
     }
 }
 
@@ -93,19 +85,12 @@ fn unfetched(fetch: blobs::Fetch) -> Unanswered {
     }
 }
 
-fn unasked(english: String, korean: String) -> Unanswered {
-    Unanswered::Unasked(phrase(english, korean))
-}
-
 impl Host for Seat {
     fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Unanswered>> {
         Box::pin(async move {
             let interface = self.interface(program).await?;
             let payload = interface.encode_query(&query).map_err(|fault| {
-                unasked(
-                    format!("{program} answers no such query: {fault}"),
-                    format!("{program}이(가) 답하지 않는 질문입니다: {fault}"),
-                )
+                Unanswered::Unasked(phrase!(program_answers_no_such_query, program, fault))
             })?;
             let answer = self
                 .client
@@ -118,10 +103,7 @@ impl Host for Seat {
                 )
                 .await?;
             interface.decode_reply(&answer).map_err(|fault| {
-                unasked(
-                    format!("{program}'s answer does not read: {fault}"),
-                    format!("{program}의 답을 읽지 못했습니다: {fault}"),
-                )
+                Unanswered::Unasked(phrase!(answer_of_program_does_not_read, program, fault))
             })
         })
     }
@@ -134,10 +116,7 @@ impl Host for Seat {
         Box::pin(async move {
             let interface = self.interface(program).await?;
             interface.encode_op(&op).map_err(|fault| {
-                unasked(
-                    format!("{program} takes no such op: {fault}"),
-                    format!("{program}이(가) 받지 않는 요청입니다: {fault}"),
-                )
+                Unanswered::Unasked(phrase!(program_takes_no_such_op, program, fault))
             })
         })
     }

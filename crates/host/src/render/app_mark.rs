@@ -192,7 +192,7 @@ mod tests {
         ) -> impl gpui_kit::IntoElement {
             let shown = match self {
                 Shows::InTheMiddle { why, worn } => {
-                    let said = crate::locale::Tongue::English.says("Connecting", "연결하는 중");
+                    let said = crate::locale::Words::as_is("Connecting");
                     let words = why.then(|| div().child("why").into_any_element());
                     mark_in_the_middle(said, words, worn, &Landing::default()).into_any_element()
                 }

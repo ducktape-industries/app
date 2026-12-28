@@ -9,7 +9,7 @@ use super::{Page, Root, about, account, direct, home, join, networks, notificati
 use ducktape_host::a11y;
 use ducktape_host::backend::has_address;
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
     Direct, ForgetAsk, KnownNetwork, Link, NetworkAction, NetworkPage, SessionState, networks_of,
@@ -23,7 +23,7 @@ use gpui_kit::{
 
 const HERO: f32 = 56.;
 
-const PHONE: Both<&str> = Both::new("phone", "휴대폰");
+const PHONE: Phrase = crate::sentences::phone;
 
 /// What names `network` while its page or sheet is open: its chain, else a node of it.
 pub(super) fn key(network: &KnownNetwork) -> &'static str {
@@ -35,17 +35,9 @@ pub(super) fn key(network: &KnownNetwork) -> &'static str {
 pub(super) fn trouble(network: &KnownNetwork, session: &SessionState, t: Tongue) -> Option<Words> {
     let link = network.current().then_some(&session.link)?;
     match link {
-        Link::Reconnecting => Some(t.says(
-            "Not answering, trying again",
-            "응답이 없어 다시 연결하는 중",
-        )),
+        Link::Reconnecting => Some(say!(t, not_answering_trying_again)),
         Link::Connected | Link::Offline | Link::Disconnected(_) | Link::Down(_) => {
-            link.lost().map(|why| {
-                t.says(
-                    format!("Disconnected: {}", why.of(Tongue::English)),
-                    format!("연결 끊김: {}", why.of(Tongue::Korean)),
-                )
-            })
+            link.lost().map(|why| say!(t, disconnected_why, why))
         }
     }
 }
@@ -54,7 +46,7 @@ pub(super) fn trouble(network: &KnownNetwork, session: &SessionState, t: Tongue)
 fn node_name(url: &str, t: Tongue) -> Words {
     match has_address(url) {
         true => Words::as_is(join::host_of(url).to_owned()),
-        false => t.says("Node reached by access info", "접속 정보로 연결하는 노드"),
+        false => say!(t, node_reached_by_access_info),
     }
 }
 
@@ -174,7 +166,7 @@ impl Root {
             .filter(|_| network.current())
             .map(|page| settings_row(page, palette, cx));
         let refused = network.current() && self.drawn.heading(cx).refused();
-        let body = look::scrolls("network", t.says("Network", "네트워크"), palette)
+        let body = look::scrolls("network", say!(t, network), palette)
             .flex_1()
             .pb(ends_above)
             .child(hero(&network, &drawn.networks, palette, t))
@@ -186,7 +178,7 @@ impl Root {
             .children(network.verifying.map(|on| verify(on, palette, cx)))
             .child(about::section(
                 "network/nodes",
-                t.says("Nodes", "노드"),
+                say!(t, nodes),
                 None,
                 palette,
             ))
@@ -233,7 +225,7 @@ impl Root {
         cx: &Context<Self>,
     ) -> Option<(Words, AnyElement)> {
         let network = self.drawn_network(named, cx)?;
-        let t = Tongue::of(cx);
+        let t = Tongue::of(cx).asking();
         let ForgetAsk {
             title,
             said,
@@ -249,7 +241,7 @@ impl Root {
         )
         .w_full()
         .on_press(cx.listener(move |root, _, window, cx| root.forget_network(named, window, cx)));
-        let cancel = t.says("Cancel", "취소");
+        let cancel = say!(t, cancel);
         let cancel = join::button(
             "forget/cancel",
             cancel,
@@ -284,7 +276,7 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
     let name = network.label();
     let founded = (network.founded > 0).then(|| {
         let day = account::day(network.founded, t);
-        let said = t.says(format!("Founded {day}"), format!("{day}에 만듦"));
+        let said = say!(t, founded_day, day);
         (said, palette.muted())
     });
     let trouble = trouble(network, session, t).map(|said| (said, palette.danger()));
@@ -312,7 +304,7 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
         .child(mark)
         .child(words)
         .when(network.current(), |hero| {
-            let current = t.says("Current", "현재");
+            let current = say!(t, current);
             let badge = row::badge(current.clone(), palette).id("network/current");
             hero.child(badge.label(current))
         })
@@ -339,7 +331,7 @@ fn switch(
     let t = Tongue::of(cx);
     let reaching = going.reaching(network, t);
     let busy = reaching.is_some();
-    let label = reaching.unwrap_or_else(|| t.says("Switch to this network", "이 네트워크로 전환"));
+    let label = reaching.unwrap_or_else(|| say!(t, switch_to_this_network));
     let node = network.node().to_owned();
     let press = cx.listener(move |root, _, _, cx| root.switch_on_page(node.clone(), cx));
     let button = join::button(
@@ -365,7 +357,7 @@ fn switch(
 }
 
 fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
-    let said = why.of(t).clone();
+    let said = why.said(t);
     let alert = div()
         .id("network/unreached")
         .debug_selector(|| "network/unreached".to_owned());
@@ -397,11 +389,8 @@ fn settings_row(page: NetworkPage, palette: Palette, cx: &Context<Root>) -> Stat
 
 fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let title = t.says("Verify everything", "모두 직접 확인");
-    let said = t.says(
-        "On: this phone checks everything itself, and downloads more. Off: it trusts this node.",
-        "켜면 이 휴대폰이 모두 직접 확인하고, 더 많이 내려받습니다. 끄면 이 노드를 믿습니다.",
-    );
+    let title = say!(t, verify_everything);
+    let said = say!(t, on_this_phone_checks_everything_itself);
     let icon = "icons/shield-check.svg";
     Row::new("network/verification", icon, title, palette)
         .under(said)
@@ -430,12 +419,12 @@ fn copies_its_address(row: Row, url: &'static str, cx: &Context<Root>) -> Statef
 fn node_in_use(url: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let row = Row::new(node_id(url), "icons/server.svg", node_name(url, t), palette)
-        .badge(t.says("In use", "사용 중"));
+        .badge(say!(t, in_use));
     copies_its_address(row, url, cx)
 }
 
 fn storage_and_traffic(view: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
-    let title = Tongue::of(cx).says("Its storage and traffic", "저장 공간과 통신량");
+    let title = say!(Tongue::of(cx), its_storage_and_traffic);
     Row::new("network/storage", "icons/activity.svg", title, palette)
         .opens()
         .on_press(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
@@ -461,7 +450,7 @@ fn other_node(
     let reaching = going.reaching(network, t).filter(|_| going.is_to(url));
     let reaching = reaching.map(|said| Line::new(said, palette.muted()));
     let missed = going.missed(url).map(|why| {
-        let why = Line::new(why.of(t).clone(), palette.danger());
+        let why = Line::new(why.said(t), palette.danger());
         why.at("network/unreached".to_owned()).alert()
     });
     let told = reaching.into_iter().chain(missed);
@@ -477,11 +466,8 @@ fn other_node(
 
 fn forget(named: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let title = t.says("Forget this network…", "이 네트워크 잊기…");
-    let said = t.says(
-        "Only on this phone. The network and your account stay.",
-        "이 휴대폰에서만 지웁니다. 네트워크와 내 계정은 그대로입니다.",
-    );
+    let title = say!(t, forget_this_network);
+    let said = say!(t, only_on_this_phone_network);
     let ink = palette.danger();
     let trash = row::lead("icons/trash.svg", row::LEAD, ink);
     Row::led("network/forget", trash, title, palette)
@@ -501,7 +487,7 @@ pub(super) fn node_sheet(
     let t = Tongue::of(cx);
     let name = node_name(url, t);
     let copy = has_address(url).then(|| {
-        let copy = t.says("Copy address", "주소 복사");
+        let copy = say!(t, copy_address);
         sheet::row("node/copy", Some("icons/copy.svg"), copy, None, palette).on_press(cx.listener(
             move |root, _, _, cx| {
                 root.close_sheet(cx);
@@ -509,7 +495,7 @@ pub(super) fn node_sheet(
             },
         ))
     });
-    let switch = t.says("Switch to this node", "이 노드로 전환");
+    let switch = say!(t, switch_to_this_node);
     let icon = Some("icons/arrow-left-right.svg");
     let switch = sheet::row("node/switch", icon, switch, None, palette).on_press(cx.listener(
         move |root, _, _, cx| {
@@ -517,7 +503,7 @@ pub(super) fn node_sheet(
             root.switch_on_page(url.to_owned(), cx);
         },
     ));
-    let forget = t.says("Forget this node", "이 노드 잊기");
+    let forget = say!(t, forget_this_node);
     let forget = sheet::danger_row("node/forget", "icons/trash.svg", forget, palette).on_press(
         cx.listener(move |root, _, window, cx| {
             root.close_sheet(cx);

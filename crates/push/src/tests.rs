@@ -5,7 +5,7 @@ use crate::enroll::{
     ELSEWHERE, KEY_MOVED, NO_KEY, UNOPENED, digest, made_for, signer, stands, unasked, unreached,
 };
 use ducktape_host::backend::RecentEndpoint;
-use ducktape_host::locale::{Both, Tongue};
+use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::runtime::notify::{Opened, row_opens};
 use ducktape_host::session::{AccountState, Chain, KnownState, SessionState, known_networks};
 use futures::executor::block_on;
@@ -24,26 +24,28 @@ const HOME: &str = "home#0a0a0a0a";
 const AWAY: &str = "away#0b0b0b0b";
 const FAR: &str = "far#0c0c0c0c";
 
-const LOCKED: Both<&str> = Both::new("the phone is locked", "휴대폰이 잠겨 있습니다");
+fn phone_locked() -> Phrase {
+    Phrase::as_is("the phone is locked")
+}
 
 #[derive(Default)]
 struct Store {
     kept: Mutex<BTreeMap<String, Vec<u8>>>,
-    reads: Mutex<Option<Both<&'static str>>>,
-    writes: Mutex<Option<Both<&'static str>>>,
+    reads: Mutex<Option<Phrase>>,
+    writes: Mutex<Option<Phrase>>,
 }
 
 impl wake::Store for Store {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
-        match *self.reads.lock().unwrap() {
-            Some(refusal) => Err(refusal.into()),
+        match self.reads.lock().unwrap().clone() {
+            Some(refusal) => Err(refusal),
             None => Ok(self.kept.lock().unwrap().get(name).cloned()),
         }
     }
 
     fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
-        if let Some(refusal) = *self.writes.lock().unwrap() {
-            return Err(refusal.into());
+        if let Some(refusal) = self.writes.lock().unwrap().clone() {
+            return Err(refusal);
         }
         self.kept.lock().unwrap().insert(name.into(), value.into());
         Ok(())
@@ -382,7 +384,7 @@ fn an_enrollment_is_signed_with_the_kept_key_it_names_or_not_at_all() {
     for key in [&classical, &moved] {
         assert_eq!(named("push-signer", key).as_ref(), Ok(key));
     }
-    let stopped = |why: Both<&'static str>| Err(Failed::Stopped(why.into()));
+    let stopped = |why: Phrase| Err(Failed::Stopped(why));
     assert_eq!(named("push-signer", "ab"), stopped(KEY_MOVED));
     assert_eq!(named("push-no-key", "ab"), stopped(NO_KEY));
 }
@@ -397,9 +399,9 @@ fn a_refusal_stops_a_node_not_reached_is_missed_and_a_key_that_will_not_sign_is_
     let away = noded_client::Error::Unreachable(noded_client::words::own("no route"));
     let said = away.said();
     assert_eq!(unreached(away), Failed::Missed(said));
-    let locked = noded_client::SignError(LOCKED.into());
+    let locked = noded_client::SignError(phone_locked());
     let locked = unasked(noded_client::Asked::Unsigned(locked));
-    assert_eq!(locked, Failed::Device(LOCKED.into()));
+    assert_eq!(locked, Failed::Device(phone_locked()));
 }
 
 #[tokio::test]
@@ -418,7 +420,7 @@ async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left(
     let device = Handset::default();
     let rows = Rows::new(device.items());
     let settle = async |want: &Want| {
-        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, want, url, tongue).await
     };
     let took = || std::mem::take(&mut network.lock().unwrap().took);
@@ -472,7 +474,7 @@ async fn a_network_that_answers_its_own_alone_is_asked_with_the_key_this_device_
     let device = Handset::default();
     let rows = Rows::new(device.items());
     let settle = async |want: &Want| {
-        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, want, url, tongue).await
     };
     assert_eq!(settle(&asked).await, Ok(Enrolled::On));
@@ -511,7 +513,7 @@ async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_
         };
         let rows = Rows::new(device.items());
         let settle = async || {
-            let (url, tongue) = (Some(url.clone()), Tongue::English);
+            let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
             enroll::settle(&device, &rows, &asked, url, tongue).await
         };
         let kept = async || rows.all().await.map(|rows| rows.len());
@@ -549,12 +551,12 @@ async fn a_key_that_waits_for_the_person_is_waited_for_and_never_asked_for() {
     let device = Handset::default();
     let rows = Rows::new(device.items());
     let settle = async || {
-        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, &asked, url, tongue).await
     };
 
     each_key_asks_for_test(true);
-    let waits = Failed::Missed(UNOPENED.into());
+    let waits = Failed::Missed(UNOPENED);
     assert_eq!(settle().await.as_ref(), Err(&waits));
     assert_eq!(enroll::reach(url.clone()).await.as_ref(), Err(&waits));
     assert_eq!(rows.all().await, Ok(Vec::new()));
@@ -640,7 +642,7 @@ async fn a_network_whose_node_cannot_be_reached_is_left_once_it_can() {
         leaves: true,
         ..want(HOME, 15, "aa")
     };
-    let missed = enroll::settle(&device, &rows, &leaves, None, Tongue::English).await;
+    let missed = enroll::settle(&device, &rows, &leaves, None, Tongue::ENGLISH).await;
     assert!(matches!(missed, Err(Failed::Missed(_))), "{missed:?}");
     assert_eq!(rows.all().await, Ok(vec![kept]));
 }
@@ -661,14 +663,14 @@ async fn a_store_that_refuses_is_what_failed_and_the_network_hears_of_no_key_it_
     let device = Handset::default();
     let rows = Rows::new(device.items());
     let settle = async || {
-        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, &asked, url, tongue).await
     };
-    let refused = Err(Failed::Device(LOCKED.into()));
+    let refused = Err(Failed::Device(phone_locked()));
 
-    *device.items.store.writes.lock().unwrap() = Some(LOCKED);
+    *device.items.store.writes.lock().unwrap() = Some(phone_locked());
     assert_eq!(settle().await, refused);
-    *device.items.store.reads.lock().unwrap() = Some(LOCKED);
+    *device.items.store.reads.lock().unwrap() = Some(phone_locked());
     assert_eq!(settle().await, refused);
     assert_eq!(network.lock().unwrap().took, [""; 0]);
 
@@ -752,7 +754,7 @@ fn a_route_chosen_while_the_app_is_open_is_looked_at_then_and_one_chosen_behind_
     cx: &mut TestAppContext,
 ) {
     let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
-    *device.items.store.reads.lock().unwrap() = Some(LOCKED);
+    *device.items.store.reads.lock().unwrap() = Some(phone_locked());
     let answering = Rc::new(RefCell::new(None));
     let asked = answering.clone();
     let follow = move || {
@@ -866,7 +868,7 @@ async fn what_was_lent_to_the_account_before_goes_at_the_first_look_the_store_le
         [3, 4].map(|account| kept[&format!("push-lent:{chain}:{account}:07")] == [1])
     };
     let looked = |this: &mut Registrar| std::mem::replace(&mut this.reading, Task::ready(()));
-    *store.writes.lock().unwrap() = Some(LOCKED);
+    *store.writes.lock().unwrap() = Some(phone_locked());
     let look = registrar.update(cx, |this, cx| {
         this.heard(NODE, Ok(on(&chain, Some(4), "bb")), cx);
         looked(this)
@@ -1002,7 +1004,7 @@ fn a_person_reads_what_the_phone_refuses_once_and_of_a_network_only_what_is_its_
         rerouted: false,
     };
     let refused = |this: &Registrar| -> Vec<_> {
-        let refused = this.refused(Tongue::Korean).into_iter();
+        let refused = this.refused(Tongue::brought("ko")).into_iter();
         let press = |refused: &Refused| Some(refused.press.as_ref()?.0.to_string());
         let said = refused.map(|refused| (refused.title.to_string(), press(&refused)));
         said.collect()
@@ -1152,7 +1154,7 @@ fn a_list_says_in_a_word_what_keeps_notices_from_coming_and_nothing_while_all_is
         (Notices::Off(Off::NoPush), Some("알림이 오지 않습니다")),
         (Notices::Off(Off::NoAccount), Some("알림이 오지 않습니다")),
     ] {
-        assert_eq!(notices.brief(Tongue::Korean).as_deref(), brief);
+        assert_eq!(notices.brief(Tongue::brought("ko")).as_deref(), brief);
     }
 }
 
@@ -1162,9 +1164,9 @@ fn a_store_that_refuses_is_said_once_of_this_phone_and_never_as_a_network_that_i
 ) {
     let (registrar, network, device) = registrar(vec![endpoint(NODE)], cx);
     let asked = want(&network.chain().unwrap(), 3, "bb");
-    let locked = || Failed::Device(LOCKED.into());
+    let locked = || Failed::Device(phone_locked());
     let says = |this: &Registrar| -> Vec<_> {
-        let refused = this.refused(Tongue::English).into_iter();
+        let refused = this.refused(Tongue::ENGLISH).into_iter();
         let said = refused.map(|said| (said.title.to_string(), said.body.to_string()));
         said.collect()
     };
@@ -1172,11 +1174,11 @@ fn a_store_that_refuses_is_said_once_of_this_phone_and_never_as_a_network_that_i
         "Notifications could not be set up on this phone".to_owned(),
         format!(
             "Ducktape asks this device's secure storage again each time you open it. What it said: {}",
-            LOCKED.said(Tongue::English)
+            phone_locked().english()
         ),
     )];
     registrar.update(cx, |this, cx| {
-        this.read(Err(LOCKED.into()), cx);
+        this.read(Err(phone_locked()), cx);
         assert_eq!((says(this), this.own(&network)), (alone.to_vec(), None));
         this.read(Ok(Vec::new()), cx);
         assert!(says(this).is_empty(), "said after the store answered");
@@ -1207,10 +1209,10 @@ fn what_was_said_of_a_network_goes_with_what_is_asked_of_it(cx: &mut TestAppCont
     let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
     let chain = network.chain().unwrap();
     let asked = want(&chain, 3, "bb");
-    let refusals = |this: &Registrar| this.refused(Tongue::English).len();
+    let refusals = |this: &Registrar| this.refused(Tongue::ENGLISH).len();
     registrar.update(cx, |this, cx| {
         let listed = this.inputs.clone();
-        let locked = || Err(Failed::Device(LOCKED.into()));
+        let locked = || Err(Failed::Device(phone_locked()));
         this.heard(NODE, Ok(on(&chain, Some(3), "bb")), cx);
         this.settle(asked.clone(), cx);
         this.settled(&chain, locked(), cx);
@@ -1249,7 +1251,7 @@ fn a_network_this_device_lost_its_account_on_says_so(cx: &mut TestAppContext) {
         this.read(Ok(Vec::new()), cx);
         assert_eq!(this.own(&network), Some(Notices::Off(Off::NoAccount)));
         on_again(this, cx);
-        this.read(Err(LOCKED.into()), cx);
+        this.read(Err(phone_locked()), cx);
         assert_eq!(
             this.own(&network),
             None,

@@ -28,7 +28,7 @@ impl Asker {
     /// view, it is withdrawn.
     pub(super) async fn show(
         self,
-        words: crate::locale::Both<consent::Card>,
+        words: crate::locale::InEach<consent::Card>,
     ) -> Result<(), wire::Error> {
         let refused = |code, message: &str| Err(wire::Error::new(code, message));
         let queued = consent::queue_in(self.waiting, self.program, self.view, words);
@@ -82,7 +82,7 @@ pub(super) enum Asking {
     /// A card worded when the request arrived.
     Given {
         asker: Asker,
-        words: crate::locale::Both<consent::Card>,
+        words: crate::locale::InEach<consent::Card>,
     },
     /// One op, asked of the program it goes to.
     Signed {

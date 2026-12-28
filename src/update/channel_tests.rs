@@ -25,7 +25,7 @@ fn shown_in(reading: &Reading, automatic: bool) -> Shown {
         automatic,
         ..reading.clone()
     };
-    Shown::of(&reading, ducktape_host::locale::Tongue::English)
+    Shown::of(&reading, ducktape_host::locale::Tongue::ENGLISH)
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
             received,
             ..reading.clone()
         };
-        progress(&reading, ducktape_host::locale::Tongue::English)
+        progress(&reading, ducktape_host::locale::Tongue::ENGLISH)
             .map(|progress| (progress.have, progress.said))
     };
     assert_eq!(
@@ -177,11 +177,11 @@ fn a_stopped_updater_says_why_in_both_tongues() {
         "another_release_installed",
         "persist_failed",
     ] {
-        let english = stopped_words(reason, ducktape_host::locale::Tongue::English);
-        let korean = stopped_words(reason, ducktape_host::locale::Tongue::Korean);
+        let english = stopped_words(reason, ducktape_host::locale::Tongue::ENGLISH);
+        let korean = stopped_words(reason, ducktape_host::locale::Tongue::brought("ko"));
         assert!(!english.is_empty());
         assert_ne!(english, korean);
     }
-    let said = stopped_words("persist_failed", ducktape_host::locale::Tongue::English);
+    let said = stopped_words("persist_failed", ducktape_host::locale::Tongue::ENGLISH);
     assert!(said.contains("persist_failed"), "{said}");
 }

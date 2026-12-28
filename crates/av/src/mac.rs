@@ -3,7 +3,7 @@
 //! of a refused device (System Settings' privacy panes). The permission
 //! and the camera itself are AVFoundation's, shared with iOS
 //! ([`crate::apple`]).
-use ducktape_locale::{Both, Phrase};
+use ducktape_locale::Phrase;
 use std::ptr::NonNull;
 
 use objc2::rc::autoreleasepool;
@@ -221,20 +221,13 @@ pub(crate) fn screen_allowed() -> bool {
     allowed
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
+pub(crate) fn allow(kind: crate::Kind) -> Phrase {
     match kind {
-        crate::Kind::Camera => Both::new(
-            "Open System Settings \u{2192} Privacy & Security \u{2192} Camera, turn Ducktape on, then try again.",
-            "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 카메라에서 Ducktape를 켠 뒤 다시 시도하세요.",
-        ),
-        crate::Kind::Microphone => Both::new(
-            "Open System Settings \u{2192} Privacy & Security \u{2192} Microphone, turn Ducktape on, then try again.",
-            "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 마이크에서 Ducktape를 켠 뒤 다시 시도하세요.",
-        ),
-        crate::Kind::Screen => Both::new(
-            "Open System Settings \u{2192} Privacy & Security \u{2192} Screen & System Audio Recording, turn Ducktape on, then reopen Ducktape.",
-            "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 화면 및 시스템 오디오 녹음에서 Ducktape를 켠 뒤 Ducktape를 다시 여세요.",
-        ),
+        crate::Kind::Camera => crate::sentences::open_system_settings_privacy_security,
+        crate::Kind::Microphone => {
+            crate::sentences::open_system_settings_privacy_security_microphone
+        }
+        crate::Kind::Screen => crate::sentences::open_system_settings_privacy_security_screen,
     }
 }
 

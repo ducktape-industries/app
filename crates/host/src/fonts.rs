@@ -1,6 +1,8 @@
 //! The app's faces and their fallback chains, for the shell's own
 //! screens and a view's text alike.
 
+use std::sync::{LazyLock, PoisonError, RwLock, RwLockReadGuard};
+
 pub const FAMILY_UI: &str = "Instrument Sans";
 pub const FAMILY_MONO: &str = "IBM Plex Mono";
 
@@ -48,24 +50,69 @@ const FALLBACK_FAMILIES: &[&str] = &[
     "Apple Symbols",
 ];
 
+/// The faces each of these languages draws its Han characters with, by the system that has them: one character is drawn
+/// differently from language to language, so the reader's own comes before every other.
+const JAPANESE: &[&str] = &["Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP"];
+const SIMPLIFIED: &[&str] = &["PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC"];
+const TRADITIONAL: &[&str] = &["PingFang TC", "Microsoft JhengHei UI", "Noto Sans CJK TC"];
+
+struct Chains {
+    ui: gpui_kit::FontFallbacks,
+    mono: gpui_kit::FontFallbacks,
+}
+
+impl Chains {
+    fn led_by(faces: &[&str]) -> Self {
+        let chain = |hangul: &str| {
+            let families = faces.iter().chain([&hangul]).chain(FALLBACK_FAMILIES);
+            gpui_kit::FontFallbacks::from_fonts(families.map(|name| name.to_string()).collect())
+        };
+        Self {
+            ui: chain(design::fonts::FAMILY_UI_HANGUL),
+            mono: chain(design::fonts::FAMILY_MONO_HANGUL),
+        }
+    }
+}
+
+static CHAINS: LazyLock<RwLock<Chains>> = LazyLock::new(|| RwLock::new(Chains::led_by(&[])));
+
+fn chains() -> RwLockReadGuard<'static, Chains> {
+    CHAINS.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The faces of the first of a reader's languages that writes in Hangul or Han; Hangul's lead every chain already.
+fn of_reader(languages: &[String]) -> &'static [&'static str] {
+    let faces = |tag: &String| -> Option<&'static [&'static str]> {
+        let mut parts = tag.split(['-', '_']);
+        let language = parts.next()?.to_ascii_lowercase();
+        let is_traditional = parts.any(|part| {
+            let named = ["Hant", "TW", "HK", "MO"];
+            named.iter().any(|name| name.eq_ignore_ascii_case(part))
+        });
+        match &*language {
+            "ko" => Some(&[]),
+            "ja" => Some(JAPANESE),
+            "zh" if is_traditional => Some(TRADITIONAL),
+            "zh" => Some(SIMPLIFIED),
+            "yue" => Some(TRADITIONAL),
+            _ => None,
+        }
+    };
+    languages.iter().find_map(faces).unwrap_or_default()
+}
+
+/// Text is drawn for a reader of `languages` from now on.
+pub(crate) fn draw_for(languages: &[String]) {
+    let chains = Chains::led_by(of_reader(languages));
+    *CHAINS.write().unwrap_or_else(PoisonError::into_inner) = chains;
+}
+
 pub fn fallback_chain() -> gpui_kit::FontFallbacks {
-    static CHAIN: std::sync::LazyLock<gpui_kit::FontFallbacks> =
-        std::sync::LazyLock::new(|| chain_led_by(design::fonts::FAMILY_UI_HANGUL));
-    CHAIN.clone()
+    chains().ui.clone()
 }
 
 pub fn mono_fallback_chain() -> gpui_kit::FontFallbacks {
-    static CHAIN: std::sync::LazyLock<gpui_kit::FontFallbacks> =
-        std::sync::LazyLock::new(|| chain_led_by(design::fonts::FAMILY_MONO_HANGUL));
-    CHAIN.clone()
-}
-
-fn chain_led_by(hangul: &str) -> gpui_kit::FontFallbacks {
-    gpui_kit::FontFallbacks::from_fonts(
-        std::iter::once(hangul.to_string())
-            .chain(FALLBACK_FAMILIES.iter().map(|name| name.to_string()))
-            .collect(),
-    )
+    chains().mono.clone()
 }
 
 pub fn app_family(family: &gpui_kit::SharedString) -> gpui_kit::SharedString {
@@ -97,3 +144,25 @@ pub fn fallbacks_for(family: &str) -> gpui_kit::FontFallbacks {
 #[cfg(test)]
 #[path = "tests/font_fallback.rs"]
 pub mod font_fallback;
+
+#[cfg(test)]
+mod tests {
+    use super::{Chains, JAPANESE, SIMPLIFIED, TRADITIONAL, of_reader};
+
+    #[test]
+    fn a_readers_own_characters_are_drawn_with_the_faces_of_their_language_first() {
+        let faces = |languages: &[&str]| {
+            let languages: Vec<String> = languages.iter().map(|tag| (*tag).to_owned()).collect();
+            of_reader(&languages)
+        };
+        assert_eq!(faces(&["ja-JP", "zh-CN"]), JAPANESE);
+        assert_eq!(faces(&["en", "zh-Hans-CN"]), SIMPLIFIED);
+        assert_eq!(faces(&["zh_TW"]), TRADITIONAL);
+        assert_eq!(faces(&["ko-KR", "ja"]), [""; 0]);
+        assert_eq!(faces(&["de"]), [""; 0]);
+        let families = Chains::led_by(JAPANESE).ui;
+        let families = families.fallback_list();
+        assert_eq!(families[..JAPANESE.len()], *JAPANESE);
+        assert_eq!(families[JAPANESE.len()], design::fonts::FAMILY_UI_HANGUL);
+    }
+}

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 fn main() {
+    sentences::build();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
         || std::env::var_os("CARGO_FEATURE_CEF").is_none()
     {

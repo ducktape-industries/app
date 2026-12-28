@@ -3,7 +3,7 @@
 //! and why nothing came back ([`Unanswered`]).
 
 use abi::Refusal;
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use serde_json::Value;
 
 use crate::{Asked, Client, Error, SignError, Signer, words};
@@ -45,14 +45,8 @@ impl Unanswered {
     pub fn said(self) -> Phrase {
         match self {
             Unanswered::Refused(refusal) => words::refused(&refusal.sentence),
-            Unanswered::Absent(program) => phrase(
-                format!("The network runs no {program}."),
-                format!("네트워크에 {program}이(가) 없습니다."),
-            ),
-            Unanswered::InDoubt => phrase(
-                "Sent, but there was no word on whether it went through.",
-                "보냈지만 반영됐는지 확인하지 못했습니다.",
-            ),
+            Unanswered::Absent(program) => phrase!(network_runs_no_program, program),
+            Unanswered::InDoubt => phrase!(sent_but_there_was_no),
             Unanswered::Unreached(said) | Unanswered::Unasked(said) => said,
         }
     }
@@ -61,7 +55,7 @@ impl Unanswered {
     pub fn logged(self) -> String {
         match self {
             Unanswered::Refused(refusal) => refusal.sentence,
-            other => other.said().of(Tongue::English).to_string(),
+            other => other.said().english().to_string(),
         }
     }
 }
@@ -106,10 +100,11 @@ pub trait Host: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_locale::Tongue;
 
     #[test]
     fn a_node_that_did_not_answer_is_told_from_a_program_that_refused() {
-        let cut = Unanswered::from(Error::Unreachable(phrase("no route", "길이 없음")));
+        let cut = Unanswered::from(Error::Unreachable(Phrase::as_is("no route")));
         assert!(matches!(cut, Unanswered::Unreached(_)), "{cut:?}");
         assert_eq!(cut.reason(), None);
         let refusal = Refusal::new("not_owner", "not the owner");
@@ -119,7 +114,7 @@ mod tests {
 
     #[test]
     fn a_locked_key_and_a_refusal_are_told_apart_and_both_said_in_korean() {
-        let locked = phrase("The key is locked.", "키가 잠겨 있습니다.");
+        let locked = Phrase::as_is("The key is locked.");
         let unsigned = Unanswered::from(Asked::Unsigned(SignError(locked.clone())));
         assert_eq!(unsigned.reason(), None);
         assert_eq!(unsigned.said(), locked);
@@ -127,8 +122,8 @@ mod tests {
         let refused = Unanswered::from(Error::Refused(refusal));
         assert_eq!(refused.reason(), Some(abi::reason::UNKNOWN_PROGRAM));
         assert_eq!(
-            refused.said().of(Tongue::Korean),
-            &"네트워크가 거절했습니다: no program runs there"
+            refused.said().said(Tongue::brought("ko")),
+            "네트워크가 거절했습니다: no program runs there"
         );
     }
 
@@ -137,11 +132,11 @@ mod tests {
         let absent = Unanswered::Absent("model".to_owned());
         assert_eq!(absent.reason(), Some(abi::reason::UNKNOWN_PROGRAM));
         assert_eq!(
-            absent.said().of(Tongue::Korean),
-            &"네트워크에 model이(가) 없습니다."
+            absent.said().said(Tongue::brought("ko")),
+            "네트워크에 model이 없습니다."
         );
         assert_eq!(Unanswered::InDoubt.reason(), None);
-        let unsent = Unanswered::Unasked(phrase("The node is away.", "노드가 없습니다."));
+        let unsent = Unanswered::Unasked(Phrase::as_is("The node is away."));
         assert_ne!(Unanswered::InDoubt, unsent);
         assert_eq!(unsent.logged(), "The node is away.");
     }

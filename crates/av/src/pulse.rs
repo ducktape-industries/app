@@ -2,7 +2,7 @@
 //! profile: listed while it plays music, the headset profile asked for while its microphone
 //! is open, the profile it had put back once it closes.
 
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use pulseaudio::protocol;
 use std::ffi::CString;
 use std::io::BufReader;
@@ -11,8 +11,7 @@ use std::os::unix::net::UnixStream;
 use crate::feed::theirs;
 
 pub(crate) const CARD: &str = "pulseaudio-card:";
-pub(crate) const HEADSET_GONE: Both<&str> =
-    Both::new("The headset is gone.", "헤드셋 연결이 끊어졌습니다.");
+pub(crate) const HEADSET_GONE: Phrase = crate::sentences::headset_is_gone;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Card {
@@ -85,24 +84,10 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Phr
     if let Some(source) = source_of(&card, &server.sources()?) {
         return Ok(Switched { source, back: None });
     }
-    let profile = headset(&card).ok_or_else(|| {
-        phrase(
-            "The headset offers no microphone.",
-            "이 헤드셋에는 쓸 수 있는 마이크가 없습니다.",
-        )
-    })?;
-    server.set_profile(&card.name, profile).map_err(|error| {
-        phrase(
-            format!(
-                "The headset didn't switch to its microphone: {}",
-                error.of(Tongue::English)
-            ),
-            format!(
-                "헤드셋을 마이크로 전환하지 못했습니다: {}",
-                error.of(Tongue::Korean)
-            ),
-        )
-    })?;
+    let profile = headset(&card).ok_or(phrase!(headset_offers_no_microphone))?;
+    server
+        .set_profile(&card.name, profile)
+        .map_err(|error| phrase!(headset_didnt_switch_to_its, error))?;
     let back = card
         .active
         .clone()
@@ -110,7 +95,7 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Phr
     let found = loop {
         match server.cards() {
             Ok(cards) if !cards.iter().any(|listed| listed.index == card.index) => {
-                break Err(HEADSET_GONE.into());
+                break Err(HEADSET_GONE);
             }
             Ok(_) => {}
             Err(error) => break Err(error),
@@ -143,12 +128,7 @@ pub(crate) struct Pulse {
 }
 
 fn connected() -> Result<(BufReader<UnixStream>, u16), Phrase> {
-    let path = pulseaudio::socket_path_from_env().ok_or_else(|| {
-        phrase(
-            "This computer runs no sound server.",
-            "이 컴퓨터에 소리 서버가 없습니다.",
-        )
-    })?;
+    let path = pulseaudio::socket_path_from_env().ok_or(phrase!(this_computer_runs_no_sound))?;
     let mut socket = BufReader::new(UnixStream::connect(path).map_err(|error| theirs(&error))?);
     let cookie = pulseaudio::cookie_path_from_env()
         .and_then(|path| std::fs::read(path).ok())
@@ -481,7 +461,7 @@ mod tests {
         let mut graph = music_headset(false);
         graph.leaves = true;
         let gone = switch(&mut graph, "pulseaudio-card:bluez_card.AA_BB_CC_DD_EE_FF");
-        assert_eq!(gone.err(), Some(HEADSET_GONE.into()));
+        assert_eq!(gone.err(), Some(HEADSET_GONE));
         let card = || "bluez_card.AA_BB_CC_DD_EE_FF".to_owned();
         assert_eq!(
             graph.asked,
@@ -499,9 +479,9 @@ mod tests {
         let refused = switch(&mut graph, "pulseaudio-card:bluez_card.AA_BB_CC_DD_EE_FF");
         assert_eq!(
             refused.err(),
-            Some(phrase(
-                "The headset didn't switch to its microphone: NoEntity",
-                "헤드셋을 마이크로 전환하지 못했습니다: NoEntity",
+            Some(phrase!(
+                headset_didnt_switch_to_its,
+                error = Phrase::as_is("NoEntity")
             ))
         );
         let mut graph = music_headset(false);

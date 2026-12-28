@@ -8,7 +8,7 @@ use crate::backend::recovery::typed::{
 };
 use crate::contract::Keyboard;
 use crate::haptics;
-use crate::locale::{Both, Phrase, Tongue, Words, phrase};
+use crate::locale::{Phrase, Tongue, Words};
 use crate::soft_keyboard;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -17,7 +17,7 @@ use gpui_kit::{
 use view_wire::VirtualKeyboard;
 use view_wire::methods::Haptic;
 
-pub const TITLE: Both<&'static str> = Both::new("Type your recovery words", "복구 단어 입력");
+pub const TITLE: Phrase = crate::sentences::type_your_recovery_words;
 
 pub const PLACE_IDS: [&str; LENGTH_OF_AN_OLDER_PAPER] = [
     "recovery-word-1",
@@ -136,40 +136,20 @@ impl WordPlaces {
 
     pub fn name_of(nth: usize, t: Tongue) -> Words {
         let number = nth + 1;
-        t.says(format!("Word {number}"), format!("{number}번째 단어"))
+        say!(t, word_number, number)
     }
 
     pub fn other_paper(&self) -> Phrase {
         let words = self.length_of_the_other_paper();
-        phrase(
-            format!("Type {words} words"),
-            format!("단어 {words}개 입력"),
-        )
+        phrase!(type_words_words, words)
     }
 
     pub fn asks(&self, retype: Option<Retype>) -> Phrase {
         let words = self.length;
         match retype {
-            None => phrase(
-                format!("Type the {words} words on your paper, in order."),
-                format!("종이에 적어 둔 단어 {words}개를 순서대로 입력하세요."),
-            ),
-            Some(Retype::OpenMessages) => phrase(
-                format!(
-                    "Type your {words} words once more, and they open your old encrypted messages even if you lose every device. They stay the same words, but anyone holding them can then read those messages."
-                ),
-                format!(
-                    "적어 둔 단어 {words}개를 한 번 더 입력하면, 기기를 모두 잃어도 이 단어로 예전 암호화 메시지까지 열 수 있습니다. 단어는 그대로 쓰지만, 단어를 가진 사람은 누구나 메시지를 열 수 있게 됩니다."
-                ),
-            ),
-            Some(Retype::Move) => phrase(
-                format!(
-                    "Type your {words} words once more. They stay the same words; only the account key they make changes, to one a quantum computer can't forge."
-                ),
-                format!(
-                    "적어 둔 단어 {words}개를 한 번 더 입력하세요. 단어는 그대로 쓰고, 단어로 만드는 계정 키만 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다."
-                ),
-            ),
+            None => phrase!(type_words_words_on_your, words),
+            Some(Retype::OpenMessages) => phrase!(type_your_words_words_once, words),
+            Some(Retype::Move) => phrase!(type_your_words_words_once_more, words),
         }
     }
 

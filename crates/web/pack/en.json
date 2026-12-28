@@ -1,0 +1,40 @@
+{
+  "a_network_may_word": {
+    "artifact_opens_another_address_only": "An artifact opens another address only when you click a link to it; not {url}",
+    "artifact_reaches_no_address_of": "An artifact reaches no address of this machine or a private network; not {url}",
+    "back": "Back",
+    "close": "Close",
+    "copy": "Copy",
+    "copy_link_address": "Copy link address",
+    "cut": "Cut",
+    "dismiss": "Dismiss",
+    "failed": "Failed",
+    "forward": "Forward",
+    "only_http_https_and_duck": "Only http, https and duck pages open here; not {url}",
+    "paste": "Paste",
+    "print": "Print…",
+    "received_of_total": "{received} of {total}",
+    "reload": "Reload",
+    "saved_in_downloads": "Saved in Downloads",
+    "select_all": "Select all",
+    "show_in_finder": "Show in Finder",
+    "show_in_folder": "Show in folder",
+    "web_view_did_not_start": "The web view did not start (CEF exit code {code}).",
+    "web_view_has_shut_down": "The web view has shut down.",
+    "web_views_framework_is_not": "The web view's framework is not beside the app."
+  },
+  "no_network_may_word": {
+    "allow": "Allow",
+    "another_permission": "another permission",
+    "block": "Block",
+    "camera": "camera",
+    "clipboard": "clipboard",
+    "listed_and_last": "{listed} and {last}",
+    "location": "location",
+    "microphone": "microphone",
+    "notifications": "notifications",
+    "permission": "a permission",
+    "screen": "screen",
+    "site_asks_to_use_your": "{site} asks to use your {words}"
+  }
+}

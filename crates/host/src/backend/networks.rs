@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 pub use noded_client::endpoint::has_address;
 use noded_client::endpoint::host_of;
 use noded_client::keyring::bind;
@@ -248,7 +248,7 @@ pub async fn keyring_of(
             continue;
         };
         if let Err(error) = bind(disk, remotes, &record.network, record.founded, &genesis).await {
-            let error = error.of(Tongue::English);
+            let error = error.english();
             tracing::warn!(target: "ducktape::app", %error, network = %record.network, "no key folder bound");
         }
     }
@@ -262,14 +262,7 @@ pub(super) fn told_apart(network: &str, genesis: &[u8; 32]) -> Result<(), Phrase
     let other = (networks().iter())
         .any(|record| record.is_chain(&chain) & (record.genesis != Some(*genesis)));
     match other {
-        true => Err(phrase(
-            format!(
-                "This device already knows another network as {chain}. It can't tell the two apart, so it won't connect to this one."
-            ),
-            format!(
-                "이 기기에 {chain}(이)라는 다른 네트워크가 이미 있습니다. 둘을 구별할 수 없어 이 네트워크에는 연결하지 않습니다."
-            ),
-        )),
+        true => Err(phrase!(this_device_already_knows_another, chain)),
         false => Ok(()),
     }
 }

@@ -26,7 +26,6 @@ use super::{View, wire};
 use crate::contract::Files;
 use crate::contract::Picked;
 #[cfg(any(feature = "ui", test))]
-use ducktape_locale::Tongue;
 #[cfg(feature = "ui")]
 use gpui_kit::{Context, PathPromptOptions};
 use std::collections::HashMap;
@@ -457,7 +456,7 @@ pub(super) fn copied(
 
 #[cfg(any(feature = "ui", test))]
 pub(super) fn unopened(why: Phrase) -> wire::Error {
-    fault(why.of(Tongue::English).to_string())
+    fault(why.english().to_string())
 }
 
 #[cfg(any(feature = "ui", test))]
@@ -585,7 +584,7 @@ mod tests {
         let view = kernel::tests::view();
         let folder = dropped(&view, 3, vec![dir.path().to_path_buf()]);
         let why = folder.blocking_recv().expect("nothing said");
-        assert!(why.of(Tongue::English).contains(" is a folder. "));
+        assert!(why.english().contains(" is a folder. "));
         assert!(dropped(&view, 3, vec![file]).blocking_recv().is_err());
     }
 

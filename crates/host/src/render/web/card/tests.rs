@@ -4,7 +4,7 @@ use super::{label, link_label};
 use ducktape_locale::Tongue;
 
 fn label_of(link: &str) -> (String, String) {
-    let (name, source) = label(link, Tongue::English);
+    let (name, source) = label(link, Tongue::ENGLISH);
     (name.into(), source.into())
 }
 
@@ -65,6 +65,6 @@ fn unnamed_sources_do_not_turn_hashes_or_bad_links_into_titles() {
 
 #[test]
 fn an_artifact_with_no_name_of_its_own_is_said_in_the_readers_language() {
-    let (name, source) = label("not an artifact", Tongue::Korean);
+    let (name, source) = label("not an artifact", Tongue::brought("ko"));
     assert_eq!((name.as_str(), source.as_str()), ("아티팩트", "아티팩트"));
 }

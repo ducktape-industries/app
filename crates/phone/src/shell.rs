@@ -68,7 +68,7 @@ use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::{Arrival, Steps};
 use ducktape_host::intro::{Intro, Step};
 use ducktape_host::kept::Keeper;
-use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::{Landing, MarkStands, OpeningMark, RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
@@ -859,7 +859,7 @@ pub struct Root {
     sheet: Option<Sheet>,
     /// The consent queue's front, shown over any sheet until it is
     /// answered.
-    consent: Option<(u64, Both<consent::Card>)>,
+    consent: Option<(u64, InEach<consent::Card>)>,
     /// The alert of another network's link over everything but the consent sheet (Expo `Alert`):
     /// its title and its sentence, dismissed by OK, Back or the way to add that network.
     alert: Option<(Phrase, Phrase)>,
@@ -910,7 +910,7 @@ pub struct Root {
     approve_left: AccountState,
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
-    view_memory_refused: Option<Both<&'static str>>,
+    view_memory_refused: Option<Phrase>,
     devices_shown: bool,
     app_log: Option<&'static Launches>,
     shares_log: bool,
@@ -942,7 +942,7 @@ pub struct Root {
     /// The sheet, the consent sheet, the alert and the notices as drawn, each
     /// coming and going; and each sheet's panel height, as last laid out.
     drawn_sheet: Option<Shown<Sheet>>,
-    drawn_consent: Option<Shown<(u64, Both<consent::Card>)>>,
+    drawn_consent: Option<Shown<(u64, InEach<consent::Card>)>>,
     drawn_alert: Option<Shown<(Phrase, Phrase)>>,
     drawn_notice: Option<Shown<Phrase>>,
     drawn_passing: Option<Shown<Phrase>>,
@@ -2411,7 +2411,7 @@ impl Root {
             return self.take_invite(link, cx);
         }
         let Some(link) = crate::links::incoming(link) else {
-            self.refused(phrase("Invalid link", "잘못된 링크입니다"), cx);
+            self.refused(phrase!(invalid_link), cx);
             return;
         };
         self.open_link(&link, cx);
@@ -2462,10 +2462,7 @@ impl Root {
         let there = chain.parse::<ducklink::ChainId>().ok();
         let switches = there.is_some_and(|it| self.switch_for(it, Lands::RecoveryKey, cx));
         if !switches {
-            let unknown = phrase(
-                format!("{chain} is not a network this device keeps."),
-                format!("{chain}은(는) 이 기기에 있는 네트워크가 아닙니다."),
-            );
+            let unknown = phrase!(chain_is_not_network_this, chain);
             self.refused(unknown, cx);
         }
     }
@@ -2561,22 +2558,13 @@ impl Root {
     fn said_elsewhere(&mut self, chain: &str, cx: &mut Context<Self>) {
         let network = self.shared.session.read(cx).get().network.clone();
         let here = if network.is_empty() {
-            phrase("another network", "다른 네트워크")
+            phrase!(another_network_in_text)
         } else {
             Phrase::as_is(network)
         };
         self.alert(
-            phrase("Another network", "다른 네트워크의 링크"),
-            phrase(
-                format!(
-                    "This link is for {chain}, you're on {}. Add {chain} to open it.",
-                    here.of(Tongue::English)
-                ),
-                format!(
-                    "{chain}의 링크입니다. 지금 연결된 네트워크: {}. 열려면 {chain} 네트워크를 추가하세요.",
-                    here.of(Tongue::Korean)
-                ),
-            ),
+            phrase!(another_network),
+            phrase!(this_link_is_for_chain, chain, here),
             cx,
         );
     }
@@ -2931,12 +2919,9 @@ impl Root {
     ) -> Option<AnyElement> {
         let t = Tongue::of(cx);
         let (name, content): (Words, AnyElement) = match sheet {
-            Sheet::Program(program) => (
-                t.says("More", "더 보기"),
-                self.program_sheet(program, palette, cx),
-            ),
+            Sheet::Program(program) => (say!(t, more), self.program_sheet(program, palette, cx)),
             Sheet::Notifications(program) => (
-                t.says("Notifications", "알림"),
+                say!(t, notifications),
                 self.notifications_sheet(program, palette, cx),
             ),
             Sheet::AddDevice => {
@@ -2948,14 +2933,11 @@ impl Root {
                 let code = &self.code;
                 let content = approve::content(&self.shared, &shown, code, focused, palette, cx)
                     .child(TextInput::element(&self.code_keys));
-                (
-                    t.says("Add a device", "기기 추가"),
-                    content.into_any_element(),
-                )
+                (say!(t, add_device), content.into_any_element())
             }
             // the address screen's own scroller shrinks under the room
             Sheet::Switch => {
-                let name = t.says("Add a network", "네트워크 추가");
+                let name = say!(t, add_network);
                 let content = div()
                     .min_h_0()
                     .flex()
@@ -2978,14 +2960,13 @@ impl Root {
     /// host's confirm sheet content in the phone's sheet, where `at` says.
     fn consent_sheet(
         &mut self,
-        (ask, words): (u64, Both<consent::Card>),
+        (ask, words): (u64, InEach<consent::Card>),
         at: sheet::At,
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let words = words.of(t).clone();
-        let title = words.head.clone();
+        let title = words.said(t).head.clone();
         let this = cx.weak_entity();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
@@ -2999,7 +2980,7 @@ impl Root {
         let colors = ducktape_host::theme::palette(cx);
         let letters = palette.letters().by();
         let hand = consent::Hand::Finger { letters };
-        let body = consent::card(words, hand, colors, t, approved, answer);
+        let body = consent::card(&words, hand, colors, t, approved, answer);
         let refuse = Self::refuse_consent;
         let hold = self.covers.consent.clone();
         let told = ("consent", title);
@@ -3018,7 +2999,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let (title, said) = (title.of(t).clone(), said.of(t).clone());
+        let (title, said) = (title.said(t), said.said(t));
         let button = |id: &'static str, says: Words| {
             let button = div()
                 .id(id)
@@ -3038,12 +3019,12 @@ impl Root {
                 );
             a11y::keyboard(button, palette.foreground())
         };
-        let ok = button("alert/ok", t.says("OK", "확인"));
+        let ok = button("alert/ok", say!(t, ok));
         let ok = ok.on_press(cx.listener(|root, _, _, cx| {
             root.alert = None;
             cx.notify();
         }));
-        let add = button("alert/add", t.says("Add a network…", "네트워크 추가…"));
+        let add = button("alert/add", say!(t, add_network_dots));
         let add = add.on_press(cx.listener(|root, _, window, cx| {
             root.alert = None;
             root.show_switch(window, cx);
@@ -3144,13 +3125,7 @@ impl Root {
                         .child(
                             palette
                                 .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                                .says(
-                                    "sheet/network",
-                                    t.says(
-                                        format!("program · {network}"),
-                                        format!("프로그램 · {network}"),
-                                    ),
-                                ),
+                                .says("sheet/network", say!(t, program_network, network)),
                         ),
                 ),
         );
@@ -3167,8 +3142,8 @@ impl Root {
         let about = sheet::row(
             "sheet/about",
             Some("icons/info.svg"),
-            t.says("About", "정보"),
-            has_a_view.then(|| t.says("capabilities", "권한")),
+            say!(t, about),
+            has_a_view.then(|| say!(t, capabilities_in_text)),
             palette,
         )
         .on_press(cx.listener(move |root, _, _, cx| root.show_about(program, cx)));
@@ -3176,7 +3151,7 @@ impl Root {
             sheet::row(
                 "sheet/notifications",
                 Some("icons/bell.svg"),
-                t.says("Notifications", "알림"),
+                say!(t, notifications),
                 word,
                 palette,
             )
@@ -3189,7 +3164,7 @@ impl Root {
                 sheet::row(
                     "sheet/copy-link",
                     Some("icons/link.svg"),
-                    t.says("Copy link", "링크 복사"),
+                    say!(t, copy_link),
                     None,
                     palette,
                 )
@@ -3199,7 +3174,7 @@ impl Root {
         let home = sheet::row(
             "sheet/main-screen",
             Some("icons/house.svg"),
-            t.says("Go to the main screen", "첫 화면으로 가기"),
+            say!(t, go_to_main_screen),
             None,
             palette,
         )
@@ -3221,7 +3196,7 @@ impl Root {
         let name = home::name_in(row.as_ref(), program);
         let notify = &self.shared.prefs.read(cx).get().notify;
         let now = notify.word(self.shared.notifications.read(cx).chain(), program);
-        let from = t.says(format!("Notifications from {name}"), format!("{name} 알림"));
+        let from = say!(t, notifications_from_name, name);
         let head = sheet::head(palette).child(
             palette
                 .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
@@ -3475,7 +3450,7 @@ impl Root {
                         .read(cx)
                         .focus_handle(cx)
                         .is_focused(window),
-                    refused: self.view_memory_refused,
+                    refused: self.view_memory_refused.clone(),
                     costs,
                 };
                 let shown = account::Shown {
@@ -3759,7 +3734,7 @@ mod tests {
     }
 
     fn english(said: Phrase) -> String {
-        said.of(Tongue::English).to_string()
+        said.english().to_string()
     }
 
     /// The program on top of the stack.
@@ -5318,7 +5293,7 @@ mod tests {
         let caption = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
                 root.run
-                    .caption(root.shared.rail.read(cx).rows(), Tongue::English)
+                    .caption(root.shared.rail.read(cx).rows(), Tongue::ENGLISH)
             })
         };
         let shown = |what: &str, cx: &mut VisualTestContext| {

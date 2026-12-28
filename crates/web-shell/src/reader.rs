@@ -124,11 +124,8 @@ impl Offer {
         self.speak();
         let tongue = crate::os::tongue();
         self.announcer.set_text_content(Some(&match is_on {
-            true => tongue.says("Screen reader support is on", "스크린 리더 지원을 켰습니다"),
-            false => tongue.says(
-                "Screen reader support is off",
-                "스크린 리더 지원을 껐습니다",
-            ),
+            true => say!(tongue, screen_reader_support_is_on),
+            false => say!(tongue, screen_reader_support_is_off),
         }));
         (self.keep)(is_on);
     }
@@ -137,18 +134,12 @@ impl Offer {
         let tongue = crate::os::tongue();
         self.button
             .set_text_content(Some(&match self.reader.is_on() {
-                true => tongue.says("Turn off screen reader support", "스크린 리더 지원 끄기"),
-                false => tongue.says("Turn on screen reader support", "스크린 리더 지원 켜기"),
+                true => say!(tongue, turn_off_screen_reader_support),
+                false => say!(tongue, turn_on_screen_reader_support),
             }));
         self.reader.call_the_field(&match self.is_mac {
-            true => tongue.says(
-                "Ducktape. To use a screen reader, press Command Option Z.",
-                "Ducktape. 스크린 리더를 쓰려면 Command Option Z를 누르세요.",
-            ),
-            false => tongue.says(
-                "Ducktape. To use a screen reader, press Control Alt Z.",
-                "Ducktape. 스크린 리더를 쓰려면 Control Alt Z를 누르세요.",
-            ),
+            true => say!(tongue, ducktape_to_use_screen_reader),
+            false => say!(tongue, ducktape_to_use_screen_reader_press),
         });
     }
 }

@@ -3,7 +3,7 @@
 //! moves. Of two kept keys the account's own keys say which is seated, so a move cut short goes on at the next
 //! seat; a device that only ever had the one is seated on it with no node asked.
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::sync::Arc;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
@@ -165,10 +165,7 @@ async fn start(
     let held = account_by_number(client, seat.network(), account, &*seat.query_signer()).await?;
     match step(held.keys(), &classical_key, &moved_key) {
         Step::Gone => {
-            return Err(phrase(
-                "This device's key is on the account no more.",
-                "이 기기의 키는 더 이상 계정에 없습니다.",
-            ));
+            return Err(phrase!(this_devices_key_is_on));
         }
         Step::Done => {}
         Step::Add => {

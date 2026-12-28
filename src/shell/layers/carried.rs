@@ -340,10 +340,10 @@ fn drawn_place(place: Place, t: Tongue, ink: &Ink) -> Div {
         becomes,
     } = place;
     let words = match (becomes, moves) {
-        (Becomes::Place | Becomes::OneOfItsRow, false) => t.says("Open it here", "여기에 열기"),
-        (Becomes::Place | Becomes::OneOfItsRow, true) => t.says("Move it here", "여기로 옮기기"),
-        (Becomes::Tab { .. }, false) => t.says("Open it as a tab", "탭으로 열기"),
-        (Becomes::Tab { .. }, true) => t.says("Move it here as a tab", "탭으로 옮기기"),
+        (Becomes::Place | Becomes::OneOfItsRow, false) => say!(t, open_it_here),
+        (Becomes::Place | Becomes::OneOfItsRow, true) => say!(t, move_it_here),
+        (Becomes::Tab { .. }, false) => say!(t, open_it_as_tab),
+        (Becomes::Tab { .. }, true) => say!(t, move_it_here_as_tab),
     };
     let size = match becomes.is_on_a_strip() {
         true => 13.,

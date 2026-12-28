@@ -57,7 +57,12 @@ async fn the_halo_at_the_nodes_address_is_the_one_the_node_names() {
     ] {
         let node = node_of(NODE, listed);
         let address = Some(node.client.endpoint().to_owned());
-        assert_eq!(asked(node).await, Some(methods::HaloDoor { address, halo }));
+        let door = methods::HaloDoor {
+            address,
+            halo,
+            ends_with_app: Some(false),
+        };
+        assert_eq!(asked(node).await, Some(door));
     }
     let without = node_of(NODE, Mode::Refuse("503 Service Unavailable"));
     assert_eq!(asked(without).await, None);
@@ -79,6 +84,7 @@ async fn an_address_the_node_no_longer_answers_at_is_none_however_the_node_is_re
         let unaddressed = methods::HaloDoor {
             address: None,
             halo: Some(HALO.to_vec()),
+            ends_with_app: Some(false),
         };
         assert_eq!(asked(reached).await, Some(unaddressed), "{base}");
         ways::let_go(&base);

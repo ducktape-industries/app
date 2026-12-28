@@ -2,7 +2,7 @@
 //! with (how it is, then why or what comes next), and what the press that brings it back is called.
 use std::path::{Path, PathBuf};
 
-use ducktape_locale::{Both, Phrase, Tongue, Words};
+use ducktape_locale::{Phrase, Tongue, Words};
 
 /// How the node this computer runs for a network is down.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,62 +46,41 @@ impl Down {
 
     pub fn state(&self, t: Tongue) -> Words {
         match self {
-            Self::Starting(_) => t.says("Starting", "시작하는 중"),
-            Self::Renewing(_) => t.says("Updating", "새 버전으로 바꾸는 중"),
-            Self::Stopped | Self::Failed(_) | Self::Apart(_) => t.says("Not running", "꺼짐"),
+            Self::Starting(_) => say!(t, starting),
+            Self::Renewing(_) => say!(t, updating),
+            Self::Stopped | Self::Failed(_) | Self::Apart(_) => say!(t, not_running),
         }
     }
 
-    pub fn press(&self) -> Option<Both<&'static str>> {
+    pub fn press(&self) -> Option<Phrase> {
         match self {
             Self::Starting(_) | Self::Renewing(_) => None,
-            Self::Stopped => Some(Both::new("Start", "시작")),
+            Self::Stopped => Some(crate::sentences::start),
             Self::Failed(Failure { renewed: None, .. })
             | Self::Apart(Outside { untaken: None, .. }) => {
-                Some(Both::new("Update and start", "새 버전으로 시작"))
+                Some(crate::sentences::update_and_start)
             }
             Self::Failed(Failure {
                 renewed: Some(_), ..
             })
             | Self::Apart(Outside {
                 untaken: Some(_), ..
-            }) => Some(Both::new("Try again", "다시 시도")),
+            }) => Some(crate::sentences::try_again),
         }
     }
 
     pub fn says(&self, network: &str, t: Tongue) -> (Words, Words) {
-        let not_running = t.says(
-            format!("{network}'s node on this computer isn't running"),
-            format!("이 컴퓨터의 {network} 노드가 꺼져 있습니다"),
-        );
+        let not_running = say!(t, network_s_node_on_this, network);
         match self {
             Self::Starting(_) => (
-                t.says(
-                    format!("Starting {network}'s node"),
-                    format!("{network} 노드를 시작하는 중"),
-                ),
-                t.says(
-                    "It opens by itself once it connects.",
-                    "연결되면 저절로 열립니다.",
-                ),
+                say!(t, starting_network_s_node, network),
+                say!(t, it_opens_by_itself_once_it),
             ),
             Self::Renewing(percent) => (
-                t.says(
-                    format!("Updating {network}'s node"),
-                    format!("{network} 노드를 새 버전으로 바꾸는 중"),
-                ),
-                t.says(
-                    format!("Getting the newest node: {percent}%."),
-                    format!("최신 노드를 받는 중: {percent}%."),
-                ),
+                say!(t, updating_network_s_node, network),
+                say!(t, getting_newest_node_percent, percent),
             ),
-            Self::Stopped => (
-                not_running,
-                t.says(
-                    "Its node stays stopped until you start it.",
-                    "노드는 다시 시작할 때까지 멈춰 있습니다.",
-                ),
-            ),
+            Self::Stopped => (not_running, say!(t, its_node_stays_stopped_until)),
             Self::Failed(failure) => (not_running, failure.how(t)),
             Self::Apart(outside) => (not_running, outside.how(t)),
         }
@@ -111,27 +90,15 @@ impl Down {
 impl Failure {
     fn how(&self, t: Tongue) -> Words {
         match &self.renewed {
-            None => t.says(
-                "Its node stopped on an error as it started.",
-                "노드가 시작하다가 오류로 멈췄습니다.",
-            ),
-            Some(Ok(())) => t.says(
-                "Its node is the newest and stopped on an error as it started.",
-                "최신 노드인데도 시작하다가 오류로 멈췄습니다.",
-            ),
-            Some(Err(_)) => t.says(
-                "The newest node could not be fetched, and the one here stopped again.",
-                "최신 노드를 받지 못했고, 있던 노드는 또 멈췄습니다.",
-            ),
+            None => say!(t, its_node_stopped_on_error),
+            Some(Ok(())) => say!(t, its_node_is_newest_and),
+            Some(Err(_)) => say!(t, newest_node_could_not_be),
         }
     }
 
     pub fn more(&self, t: Tongue) -> Vec<Words> {
         let unfetched = match &self.renewed {
-            Some(Err(why)) => Some(t.says(
-                format!("Not fetched: {}", why.of(t)),
-                format!("받지 못한 까닭: {}", why.of(t)),
-            )),
+            Some(Err(why)) => Some(say!(t, not_fetched_because, why = why.said(t))),
             Some(Ok(())) | None => None,
         };
         let log = self.log.as_deref().map(|log| logged(log, t));
@@ -142,34 +109,23 @@ impl Failure {
 impl Outside {
     pub fn how(&self, t: Tongue) -> Words {
         match &self.untaken {
-            None => t.says(
-                "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
-                "Ducktape 밖에서 따로 켠 노드입니다. 여기서 켜면 그때부터는 Ducktape가 켜 둡니다.",
-            ),
-            Some(_) => t.says(
-                "It could not be brought back, and stays as it was.",
-                "다시 켜지 못했고, 노드는 그대로 두었습니다.",
-            ),
+            None => say!(t, it_was_started_outside_ducktape),
+            Some(_) => say!(t, it_could_not_be_brought),
         }
     }
 
     pub fn more(&self, t: Tongue) -> Vec<Words> {
-        let untaken = self.untaken.as_ref().map(|why| {
-            t.says(
-                format!("Not brought back: {}", why.of(t)),
-                format!("켜지 못한 까닭: {}", why.of(t)),
-            )
-        });
+        let untaken = self
+            .untaken
+            .as_ref()
+            .map(|why| say!(t, not_brought_back_because, why = why.said(t)));
         let log = self.log.as_deref().map(|log| logged(log, t));
         untaken.into_iter().chain(log).collect()
     }
 }
 
 fn logged(log: &Path, t: Tongue) -> Words {
-    t.says(
-        format!("Its log: {}", log.display()),
-        format!("로그: {}", log.display()),
-    )
+    say!(t, its_log_log, log = log.display())
 }
 
 #[cfg(test)]
@@ -207,10 +163,10 @@ mod tests {
         ];
         let mut said = Vec::new();
         for (down, press) in ways {
-            let label = down.press().map(|label| *label.of(Tongue::English));
-            assert_eq!(label, press, "{down:?}");
+            let label = down.press().map(|label| label.english());
+            assert_eq!(label.as_deref(), press, "{down:?}");
             assert_eq!(down.waits_for_a_press(), press.is_some());
-            let (how, next) = down.says("home-net", Tongue::English);
+            let (how, next) = down.says("home-net", Tongue::ENGLISH);
             assert!(how.contains("home-net's node"), "{how}");
             said.push(format!("{how}. {next}"));
         }
@@ -223,8 +179,8 @@ mod tests {
     fn a_failure_names_its_log_and_why_the_newest_was_not_fetched() {
         let said = |more: Vec<Words>| more.iter().map(ToString::to_string).collect::<Vec<_>>();
         let more = |down: &Down| match down {
-            Down::Failed(failure) => said(failure.more(Tongue::English)),
-            Down::Apart(outside) => said(outside.more(Tongue::English)),
+            Down::Failed(failure) => said(failure.more(Tongue::ENGLISH)),
+            Down::Apart(outside) => said(outside.more(Tongue::ENGLISH)),
             other => panic!("{other:?}"),
         };
         let log = "Its log: /a/service.log";

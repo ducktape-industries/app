@@ -164,7 +164,7 @@ impl Row {
     /// A button that copies what the row shows ([`super::Root::copy`]).
     pub fn copies(self, t: Tongue) -> Stateful<Div> {
         let title = &self.title;
-        let name = t.says(format!("Copy {title}"), format!("{title} 복사"));
+        let name = say!(t, copy_title, title);
         let copy = at_the_end("icons/copy.svg", self.palette);
         self.named(Role::Button, name).child(copy)
     }

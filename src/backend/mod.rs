@@ -52,8 +52,5 @@ pub(crate) use key_dir::{key_exists, keystore_root, open_password_locked};
 /// The home folder ducktape keeps its files under was not found.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn no_home(error: String) -> ducktape_host::locale::Phrase {
-    ducktape_host::locale::phrase(
-        format!("Ducktape's folder on this computer could not be found: {error}"),
-        format!("이 컴퓨터에서 Ducktape 폴더를 찾지 못했습니다: {error}"),
-    )
+    phrase!(ducktapes_folder_on_this_computer, error)
 }

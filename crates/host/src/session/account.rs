@@ -23,11 +23,10 @@
 use super::{AccountStep, Known, Prefs, Screen, Slice, on_runtime, spawn_on_runtime};
 use crate::backend::{self, identity::Holds, join::Next};
 use crate::contract;
-use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
+use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use noded_client::identity::Missed;
 use noded_client::join::{self, Joining, Landed, Request, Unjoined};
-use noded_client::words::because;
 use view_wire::methods::Haptic;
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
@@ -67,35 +66,17 @@ pub struct Uninvited {
     pub opens_here: bool,
 }
 
-const MADE_WITHOUT_A_PASSKEY: Both<&str> = Both::new(
-    "Create your account without one and write down recovery words next: with them you can sign in again on any device.",
-    "패스키 없이 계정을 만들고 이어서 복구 단어를 적어 두세요. 복구 단어가 있으면 어느 기기에서든 다시 로그인할 수 있습니다.",
-);
+const MADE_WITHOUT_A_PASSKEY: Phrase = crate::sentences::create_your_account_without_one;
 
-const KEY_MAY_GO: Both<&str> = Both::new(
-    "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down recovery words next.",
-    "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 단어를 적어 두세요.",
-);
+const KEY_MAY_GO: Phrase = crate::sentences::this_browser_may_clear_this;
 
-const BACK_UP: [Both<&str>; 2] = [
-    Both::new("Back up your account", "계정을 백업해 두세요"),
-    Both::new(
-        "With recovery words you can get back into your account even if you lose this device. The button below shows them once, for you to write down.",
-        "이 기기를 잃어버려도 복구 단어가 있으면 내 계정에 다시 들어올 수 있습니다. 아래 버튼을 누르면 적어 둘 단어가 이번 한 번만 보입니다.",
-    ),
+const BACK_UP: [Phrase; 2] = [
+    crate::sentences::back_up_your_account,
+    crate::sentences::recovery_words_get_you_back,
 ];
-
-const WRITE_DOWN: Both<&str> = Both::new("Write these words down", "이 단어들을 적어 두세요");
-
-const WHO_HOLDS_THEM: Both<&str> = Both::new(
-    "Write them on paper, in order. You can't see them again once you close this. Whoever has these words can get into your account.",
-    "순서대로 종이에 적으세요. 이 화면을 닫으면 다시 볼 수 없습니다. 이 단어를 가진 사람은 누구나 내 계정에 들어올 수 있습니다.",
-);
-
-const WHO_OPENS_MESSAGES: Both<&str> = Both::new(
-    "Write them on paper, in order. You can't see them again once you close this. Whoever has these words can get into your account and open its old encrypted messages.",
-    "순서대로 종이에 적으세요. 이 화면을 닫으면 다시 볼 수 없습니다. 이 단어를 가진 사람은 누구나 내 계정에 들어와 예전 암호화 메시지까지 열 수 있습니다.",
-);
+const WRITE_DOWN: Phrase = crate::sentences::write_these_words_down;
+const WHO_HOLDS_THEM: Phrase = crate::sentences::who_has_these_words_gets_in;
+const WHO_OPENS_MESSAGES: Phrase = crate::sentences::who_has_these_words_reads_old_messages;
 
 /// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
 /// A browser may put the question to the person, so it waits until this device's key has an account or is about to.
@@ -1107,9 +1088,9 @@ impl Account {
     pub(super) fn deleted(&mut self, node: &str, cx: &mut Context<Self>) {
         (self.known.clone()).update(cx, |known, cx| known.note_account(node, None, cx));
         let network = self.seat.network();
-        cx.emit(AccountEvent::Done(phrase(
-            format!("Your account on {network} is deleted."),
-            format!("{network} 계정이 삭제되었습니다."),
+        cx.emit(AccountEvent::Done(phrase!(
+            your_account_on_network_is,
+            network
         )));
         cx.emit(AccountEvent::Deleted);
     }
@@ -1136,7 +1117,7 @@ impl Account {
             Ok(Some(account)) => this.resolved(&node, &signer, Some(account), cx),
             Ok(None) => this.guest_holds_none_yet(cx),
             Err(error) => {
-                tracing::debug!(target: "ducktape::app", error = %error.of(Tongue::English), "guest account not resolved");
+                tracing::debug!(target: "ducktape::app", error = %error.english(), "guest account not resolved");
             }
         })
         .detach();
@@ -1231,7 +1212,7 @@ impl Account {
         let moving = spawn_on_runtime(cx, work, move |this, moved, cx| {
             drop(move_runs_while_held);
             if let Err(error) = moved {
-                tracing::info!(target: "ducktape::app", error = %error.of(Tongue::English), "this device stays on its classical key")
+                tracing::info!(target: "ducktape::app", error = %error.english(), "this device stays on its classical key")
             }
             this.look_elsewhere(account, cx);
             this.read_recovery_words(cx);
@@ -1254,7 +1235,7 @@ impl Account {
                 this.tell_an_only_key(cx);
             }
             Err(error) => {
-                let error = error.of(Tongue::English);
+                let error = error.english();
                 tracing::info!(target: "ducktape::app", %error, "the account's keys were not read")
             }
         })
@@ -1288,7 +1269,7 @@ impl Account {
             }
             Ok(_) => {}
             Err(error) => {
-                let error = error.of(Tongue::English);
+                let error = error.english();
                 tracing::info!(target: "ducktape::app", %error, "the account's recovery key was not read")
             }
         }
@@ -1357,11 +1338,7 @@ impl Account {
             let here = (this.seat.chain() == chain) & (this.state.number() == Some(account));
             for (words, added) in became.settled {
                 let added = added.map_err(|why| {
-                    because(
-                        format!("The recovery words you wrote down don't open your account on {network}"),
-                        format!("적어 둔 복구 단어로는 {network} 계정을 열 수 없습니다"),
-                        &why,
-                    )
+                    phrase!(words_you_wrote_down_do_not_open, network, why)
                 });
                 if here {
                     this.recovery_key_added(&words, added, cx);
@@ -1370,7 +1347,7 @@ impl Account {
                 }
             }
             if let Some(why) = &became.waits {
-                let why = why.of(Tongue::English);
+                let why = why.english();
                 tracing::info!(target: "ducktape::app", %why, "recovery words shown here wait for the network");
             }
             let none_waits = became.waits.is_none() & this.phrase_not_added_yet.is_none();
@@ -1542,14 +1519,8 @@ impl Account {
         match retyped {
             Ok(()) => {
                 let said = match retype {
-                    backend::Retype::OpenMessages => phrase(
-                        "Your recovery words open your old encrypted messages too now. They stay the same words.",
-                        "이제 복구 단어로 예전 암호화 메시지도 열 수 있습니다. 적어 둔 단어를 그대로 쓰면 됩니다.",
-                    ),
-                    backend::Retype::Move => phrase(
-                        "Recovery words registered again. The same words work as before.",
-                        "복구 단어를 다시 등록했습니다. 적어 둔 단어를 그대로 쓰면 됩니다.",
-                    ),
+                    backend::Retype::OpenMessages => phrase!(your_recovery_words_open_your),
+                    backend::Retype::Move => phrase!(recovery_words_registered_again_same),
                 };
                 self.read_recovery_words(cx);
                 if matches!(self.screen(cx), Screen::Recover { .. }) {
@@ -1637,9 +1608,10 @@ impl Account {
                 self.link_request = None;
                 self.end_link(cx);
                 self.joined(Ok(Some((number, name.clone()))), cx);
-                cx.emit(AccountEvent::Done(phrase(
-                    format!("This device is on account {name} (#{number}) now."),
-                    format!("이 기기가 {name} 계정(#{number})에 들어왔습니다."),
+                cx.emit(AccountEvent::Done(phrase!(
+                    this_device_is_on_account,
+                    name,
+                    number
                 )));
             }
             Err(why) => self.link_ended(why, cx),
@@ -1680,7 +1652,7 @@ impl Account {
         spawn_on_runtime(cx, work, |_, stopped, _| {
             if let Err(why) = stopped {
                 let why = join::said(&why);
-                let why = why.of(Tongue::English);
+                let why = why.english();
                 tracing::info!(target: "ducktape::app", %why, "the request to join still stands");
             }
         })
@@ -1771,21 +1743,12 @@ impl Account {
             return None;
         }
         if self.state.signer_key().is_empty() {
-            self.fail(
-                phrase(
-                    "Unlock this device's key first.",
-                    "먼저 이 기기의 키 잠금을 해제하세요.",
-                ),
-                cx,
-            );
+            self.fail(phrase!(unlock_this_devices_key_first), cx);
             return None;
         }
         let name = create.as_deref().map(str::trim).map(str::to_owned);
         if name.as_deref() == Some("") {
-            self.fail(
-                phrase("Name your account first.", "먼저 계정 이름을 지으세요."),
-                cx,
-            );
+            self.fail(phrase!(name_your_account_first), cx);
             return None;
         }
         self.edit(
@@ -1808,10 +1771,7 @@ impl Account {
     pub fn passkey_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
-        cx.emit(AccountEvent::Done(phrase(
-            "Passkey step cancelled",
-            "패스키 단계를 취소했습니다",
-        )));
+        cx.emit(AccountEvent::Done(phrase!(passkey_step_cancelled)));
     }
 
     pub fn passkey_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
@@ -1906,7 +1866,7 @@ impl Account {
         match &self.state.passkeys_refused {
             Some(why) => {
                 let made_without = MADE_WITHOUT_A_PASSKEY.said(tongue);
-                Some(Words::joined([why.of(tongue).clone(), made_without], " "))
+                Some(Words::joined([why.said(tongue), made_without], " "))
             }
             None => self.passkey_first().then(|| KEY_MAY_GO.said(tongue)),
         }
@@ -1916,26 +1876,11 @@ impl Account {
         let network = self.seat.network();
         let opens_here = backend::READS_ACCESS;
         let about = match opens_here {
-            true => tongue.says(
-                format!("Ask someone on {network} for one, then open its link on this device."),
-                format!(
-                    "{network}에 있는 사람에게 초대를 부탁하고, 받은 링크를 이 기기에서 여세요."
-                ),
-            ),
-            false => tongue.says(
-                format!(
-                    "Ask someone on {network} for one, then open its link in the Ducktape app."
-                ),
-                format!(
-                    "{network}에 있는 사람에게 초대를 부탁하고, 받은 링크를 Ducktape 앱에서 여세요."
-                ),
-            ),
+            true => say!(tongue, ask_someone_on_network_for, network),
+            false => say!(tongue, ask_someone_on_network_for_one, network),
         };
         self.state.uninvited.then(|| Uninvited {
-            title: tongue.says(
-                "New people come in by invite",
-                "새로 들어오려면 초대가 필요합니다",
-            ),
+            title: say!(tongue, new_people_come_in_by),
             about,
             opens_here,
         })
@@ -1944,12 +1889,9 @@ impl Account {
     /// What stands in place of a code where the network takes none.
     pub fn told_before_codes(&self, tongue: Tongue) -> Option<Words> {
         let network = self.seat.network();
-        self.state.before_codes.then(|| {
-            tongue.says(
-                format!("{network} can't add this device from another one yet. Whoever runs the network has to update it first. An account created here now is a new one, separate from yours."),
-                format!("{network}에서는 아직 다른 기기로 이 기기를 추가할 수 없습니다. 네트워크를 운영하는 사람이 먼저 업데이트해야 합니다. 지금 계정을 만들면 기존 계정과 별개인 새 계정이 생깁니다."),
-            )
-        })
+        self.state
+            .before_codes
+            .then(|| say!(tongue, network_cant_add_this_device, network))
     }
 
     /// Enter on a new account's name.
@@ -1968,13 +1910,7 @@ impl Account {
         }
         let name = name.trim().to_owned();
         if name.is_empty() {
-            return self.fail(
-                phrase(
-                    "Type the name others will see first.",
-                    "먼저 다른 사람에게 보일 이름을 입력하세요.",
-                ),
-                cx,
-            );
+            return self.fail(phrase!(type_name_others_will_see), cx);
         }
         let (client, network) = (self.client(), self.seat.clone());
         self.edit(
@@ -2179,10 +2115,7 @@ impl Account {
             Ok(()) => {
                 crate::haptics::play(Haptic::Done);
                 cx.emit(AccountEvent::Approved);
-                cx.emit(AccountEvent::Done(phrase(
-                    "The new device is on your account.",
-                    "새 기기가 내 계정에 들어왔습니다.",
-                )));
+                cx.emit(AccountEvent::Done(phrase!(new_device_is_on_your)));
             }
             Err(why) => self.approve_failed(why, cx),
         }
@@ -2229,20 +2162,8 @@ fn normalize_bip39_case_and_whitespace(raw: &str) -> String {
 
 fn account_error(network: &str, missed: Missed) -> Phrase {
     match missed {
-        Missed::Unanswered(_) => phrase(
-            format!("Can't reach {network}'s node right now. Try again in a moment."),
-            format!("지금 {network}의 노드에 연결할 수 없습니다. 잠시 후 다시 시도하세요."),
-        ),
-        Missed::Otherwise(why) => phrase(
-            format!(
-                "{network} didn't create the account. {}",
-                why.of(Tongue::English)
-            ),
-            format!(
-                "{network}이(가) 계정을 만들지 않았습니다. {}",
-                why.of(Tongue::Korean)
-            ),
-        ),
+        Missed::Unanswered(_) => phrase!(cant_reach_network_s_node, network),
+        Missed::Otherwise(why) => phrase!(network_didnt_create_account_why, network, why),
     }
 }
 

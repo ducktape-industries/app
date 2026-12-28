@@ -3,14 +3,14 @@
 //! a view marks busy goes on with that `Wait`, so shapes stand from the press until what was asked for.
 use super::*;
 use crate::motion::Wait;
-use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
+use ducktape_locale::{Phrase, Tongue, Words};
 use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px};
 use view_wire::methods::FrameLayout;
 
-pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
-const TRYING_AGAIN: Both<&str> = Both::new("Trying again…", "다시 시도하는 중…");
+pub(super) const TRY_AGAIN: Phrase = crate::sentences::try_again;
+const TRYING_AGAIN: Phrase = crate::sentences::trying_again;
 
-const OPENING: Both<&str> = Both::new("Opening the screen…", "화면을 여는 중…");
+const OPENING: Phrase = crate::sentences::opening_screen;
 
 /// How many rows stand for a view on its way: more than a phone shows.
 pub(super) const ROWS: usize = 14;
@@ -77,7 +77,7 @@ fn a_frame_to_come(layout: FrameLayout) -> fn(&App) -> Div {
 /// Compared: the seat notifies only when the words move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standin {
-    pub title: Option<Both<&'static str>>,
+    pub title: Option<Phrase>,
     /// Why there is no view; of a load its stage, which a screen reader is told and nobody sees.
     pub words: Phrase,
     pub loading: bool,
@@ -129,10 +129,10 @@ impl From<&Failure> for Standin {
 impl From<&Slot> for Standin {
     fn from(stage: &Slot) -> Self {
         Standin::on_its_way(match stage {
-            Slot::Fetching { .. } => phrase("Fetching the screen…", "화면을 받는 중…"),
-            Slot::Compiling => phrase("Getting the screen ready…", "화면을 준비하는 중…"),
-            Slot::Listed => OPENING.into(),
-            _ => phrase("Loading the screen…", "화면을 불러오는 중…"),
+            Slot::Fetching { .. } => phrase!(fetching_screen),
+            Slot::Compiling => phrase!(getting_screen_ready),
+            Slot::Listed => OPENING,
+            _ => phrase!(loading_screen),
         })
     }
 }
@@ -159,7 +159,7 @@ impl Standin {
         use gpui_kit::prelude::FluentBuilder as _;
         use gpui_kit::{InteractiveElement as _, ParentElement as _, Role};
         const STAGE: &str = "view-loading-stage";
-        let said = self.words.of(Tongue::of(cx)).clone();
+        let said = self.words.said(Tongue::of(cx));
         let stage = crate::a11y::live(div().id(STAGE), Role::Status, Live::Polite, said)
             .when_some(seat, |stage, seat| {
                 let program = seat.program();
@@ -184,7 +184,7 @@ impl Standin {
 
     /// What a pane draws of a view that runs and has drawn nothing yet, or whose `seat` is to come.
     pub fn before_it_draws(seat: Option<&Seat>, cx: &App) -> AnyElement {
-        Standin::on_its_way(OPENING.into()).in_its_pane(seat, cx)
+        Standin::on_its_way(OPENING).in_its_pane(seat, cx)
     }
 
     /// What a frame draws where `seat`'s view is on its way: a list's rows down the box it fills, under
@@ -195,7 +195,7 @@ impl Standin {
     }
 
     pub(crate) fn before_its_frame_wakes(layout: FrameLayout, wait: &Wait, cx: &App) -> AnyElement {
-        Standin::on_its_way(OPENING.into()).told_by(a_frame_to_come(layout), None, Some(wait), cx)
+        Standin::on_its_way(OPENING).told_by(a_frame_to_come(layout), None, Some(wait), cx)
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so
@@ -234,7 +234,7 @@ impl Standin {
         } = self.clone();
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
-        let words = words.of(t).clone();
+        let words = words.said(t);
         let asks_again = seat.asks_again();
         let says_retry = match asks_again {
             true => TRYING_AGAIN.said(t),
@@ -309,11 +309,13 @@ impl Standin {
                         cx.stop_propagation();
                         retry(&network, program, instance);
                     }));
-                crate::a11y::inspected(div().id(RETRY).child(button), move || pressed(says_retry.clone()))
+                crate::a11y::inspected(div().id(RETRY).child(button), move || {
+                    pressed(says_retry.clone())
+                })
             }))
             .children(ticket.map(|(progress, header, diagnostics)| {
                 let error = match &progress {
-                    super::report::Progress::Failed(error) => Some(error.of(t).clone()),
+                    super::report::Progress::Failed(error) => Some(error.said(t)),
                     _ => None,
                 };
                 let confirming = progress == super::report::Progress::Confirming;
@@ -324,7 +326,10 @@ impl Standin {
                         .flex_col()
                         .min_h(px(0.))
                         .gap_2()
-                        .child(crate::a11y::words("view-report-header", Words::as_is(header)).in_view(program))
+                        .child(
+                            crate::a11y::words("view-report-header", Words::as_is(header))
+                                .in_view(program),
+                        )
                         .child(
                             div()
                                 .id("view-report-diagnostics")
@@ -334,38 +339,45 @@ impl Standin {
                                 .bg(cx.theme().muted)
                                 .font_family(crate::fonts::FAMILY_MONO)
                                 .child(
-                                    crate::a11y::words("view-report-diagnostics-text", Words::as_is(diagnostics))
-                                        .in_view(program),
+                                    crate::a11y::words(
+                                        "view-report-diagnostics-text",
+                                        Words::as_is(diagnostics),
+                                    )
+                                    .in_view(program),
                                 ),
                         )
                 });
                 let cancel = confirming.then(|| {
                     let entity = entity.clone();
-                    let says = t.says("Cancel", "취소");
+                    let says = say!(t, cancel);
                     let button = Button::new("view-report-cancel")
-                        .accessibility_id(crate::render::in_view(program, "view-report-cancel".into()))
+                        .accessibility_id(crate::render::in_view(
+                            program,
+                            "view-report-cancel".into(),
+                        ))
                         .label(says.clone())
                         .outline()
                         .on_click(crate::haptics::answered(move |_, _, cx| {
                             cx.stop_propagation();
                             entity.update(cx, |seat, cx| seat.cancel_ticket(cx));
                         }));
-                    crate::a11y::inspected(div().id("view-report-cancel").child(button), move || {
-                        pressed(says.clone())
-                    })
+                    crate::a11y::inspected(
+                        div().id("view-report-cancel").child(button),
+                        move || pressed(says.clone()),
+                    )
                 });
                 div()
                     .flex()
                     .flex_col()
                     .min_h(px(0.))
                     .gap_2()
-                    .children(offers_the_ticket.then(|| crate::a11y::words(
-                        "view-report-disclosure",
-                        t.says(
-                            "Sends the app version, view error and VM diagnostics to where this network reads reports.",
-                            "앱 버전과 화면 오류, VM 진단 내용을 이 네트워크가 신고를 받는 곳으로 보냅니다.",
-                        ),
-                    ).in_view(program)))
+                    .children(offers_the_ticket.then(|| {
+                        crate::a11y::words(
+                            "view-report-disclosure",
+                            say!(t, sends_app_version_view_error),
+                        )
+                        .in_view(program)
+                    }))
                     .children(preview)
                     .child({
                         let said = progress.said(t);
@@ -378,10 +390,10 @@ impl Standin {
                                 cx.stop_propagation();
                                 entity.update(cx, |seat, cx| seat.submit_ticket(cx));
                             }));
-                        let submit =
-                            crate::a11y::inspected(div().id("view-report").child(button), move || {
-                                pressed(said.clone())
-                            });
+                        let submit = crate::a11y::inspected(
+                            div().id("view-report").child(button),
+                            move || pressed(said.clone()),
+                        );
                         let copy = CopyDiagnostics {
                             program,
                             text: copied,
@@ -440,7 +452,7 @@ impl gpui_kit::RenderOnce for CopyDiagnostics {
         const COPIED: &str = "view-report-copied";
         let Self { program, text } = self;
         let t = Tongue::of(cx);
-        let says = t.says("Copy diagnostics", "진단 내용 복사");
+        let says = say!(t, copy_diagnostics);
         let copies = crate::copies::Copies::of(&COPIED.into(), window, cx);
         let (times, said) = (copies.times(cx), copies.said(cx));
         let shown = copies.word_over(says.clone(), cx.theme().danger, cx);

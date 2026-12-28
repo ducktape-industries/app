@@ -365,7 +365,7 @@ fn open_key(
 }
 
 fn printed(said: ducktape_host::locale::Phrase) -> String {
-    said.of(ducktape_host::locale::Tongue::English).to_string()
+    said.english().to_string()
 }
 
 fn unlock(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {

@@ -4,7 +4,7 @@
 use ducktape_host::backend::auth_page;
 use ducktape_host::backend::passkey::{Answer, Touch};
 use ducktape_host::contract::Passkeys;
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use noded_client::form::url_encode;
 
 use super::loopback::Listener;
@@ -24,12 +24,9 @@ fn request_url(page: &str, touch: &Touch, callback: &str) -> String {
 
 async fn ceremony(touch: Touch) -> Result<Answer, Phrase> {
     let page = auth_page();
-    let listener = Listener::bind().await.map_err(|error| {
-        phrase(
-            format!("Couldn't listen for the browser: {error}"),
-            format!("브라우저의 응답을 받을 준비를 하지 못했습니다: {error}"),
-        )
-    })?;
+    let listener = Listener::bind()
+        .await
+        .map_err(|error| phrase!(couldnt_listen_for_browser_error, error))?;
     open_browser(&request_url(&page, &touch, &listener.callback_url()))?;
     listener.wait().await
 }
@@ -40,12 +37,7 @@ fn open_browser(url: &str) -> Result<(), Phrase> {
             .arg(url)
             .spawn()
             .map(drop)
-            .map_err(|error| {
-                phrase(
-                    format!("Couldn't open the browser: {error}"),
-                    format!("브라우저를 열지 못했습니다: {error}"),
-                )
-            }),
+            .map_err(|error| phrase!(couldnt_open_browser_error, error)),
         None => match OPEN_URL.get() {
             Some(open) => {
                 open(url.to_owned());

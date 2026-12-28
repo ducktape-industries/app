@@ -4,6 +4,7 @@
 
 use crate::shell::Shell;
 use ducktape_host::contract::{Boot, Inbound, OsServices, Signal};
+use ducktape_host::locale::Tongue;
 use ducktape_host::session::Shared;
 use ducktape_web_store::idb::{self, Update};
 use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
@@ -85,7 +86,7 @@ fn show_stopped(said: &str) {
 fn show_unread(error: &JsValue) {
     end_the_loading();
     let tongue = ducktape_host::locale::Tongue::among(browser_languages());
-    if let Err(undrawn) = draw_unread(crate::os::said(error).of(tongue)) {
+    if let Err(undrawn) = draw_unread(&crate::os::said(error).said(tongue)) {
         web_sys::console::error_2(&"the unread files' page is not drawn".into(), &undrawn);
     }
 }
@@ -94,17 +95,21 @@ fn draw_unread(why: &str) -> Result<(), JsValue> {
     let document = crate::node::page()
         .document()
         .ok_or("the page has no document")?;
-    let words = words();
+    let t = tongue();
     let page = document.create_element("div")?;
     page.set_id("unread");
     page.set_attribute("role", "alert")?;
-    for (tag, said) in [("h1", words.kept), ("p", words.unread), ("small", why)] {
+    for (tag, said) in [
+        ("h1", &*say!(t, what_you_keep_here_is_here)),
+        ("p", &*say!(t, browser_could_not_read_it)),
+        ("small", why),
+    ] {
         let part = document.create_element(tag)?;
         part.set_text_content(Some(said));
         page.append_child(&part)?;
     }
     let button = document.create_element("button")?;
-    button.set_text_content(Some(words.again));
+    button.set_text_content(Some(&say!(t, reload)));
     let reload = Closure::<dyn Fn()>::new(|| {
         let _ = crate::node::page().location().reload();
     });
@@ -116,8 +121,8 @@ fn draw_unread(why: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn words() -> &'static crate::document::Words {
-    crate::document::words_for(&browser_languages())
+fn tongue() -> Tongue {
+    Tongue::among(browser_languages())
 }
 
 fn browser_languages() -> Vec<String> {
@@ -139,7 +144,7 @@ fn hear_of_an_update(update: Update) {
     match update {
         Update::Waits => {
             if let Some(loading) = loading() {
-                loading.set_text_content(Some(words().held));
+                loading.set_text_content(Some(&say!(tongue(), ducktape_is_updating)));
             }
         }
         Update::Taken(database) => ducktape_host::disk::refused(
@@ -415,7 +420,7 @@ mod tests {
     fn a_tab_whose_files_a_newer_ducktape_took_asks_the_person_to_reload() {
         use ducktape_host::disk::{Why, kept, unkept};
         let files = std::path::Path::new("ducktape");
-        let outdated = crate::os::both(|words| words.outdated);
+        let outdated = phrase!(newer_ducktape_is_open);
         super::hear_of_an_update(super::Update::Taken("ducktape"));
         let said = unkept().borrow().get(files).cloned();
         assert_eq!(said, Some(Why::Said(outdated)));
@@ -462,11 +467,17 @@ mod tests {
             let part = page.query_selector(tag).expect("a selector");
             part.and_then(|part| part.text_content())
         };
-        let words = super::words();
-        assert_eq!(part("h1").as_deref(), Some(words.kept));
-        assert_eq!(part("p").as_deref(), Some(words.unread));
+        let t = super::tongue();
+        assert_eq!(
+            part("h1").as_deref(),
+            Some(&*say!(t, what_you_keep_here_is_here))
+        );
+        assert_eq!(
+            part("p").as_deref(),
+            Some(&*say!(t, browser_could_not_read_it))
+        );
         assert_eq!(part("small").as_deref(), Some("the store is broken"));
-        assert_eq!(part("button").as_deref(), Some(words.again));
+        assert_eq!(part("button").as_deref(), Some(&*say!(t, reload)));
         assert!(document.get_element_by_id("stopped").is_none());
         page.remove();
     }

@@ -97,7 +97,7 @@ fn handle(
     let press = div()
         .id(SharedString::from(format!("{id}/close")))
         .debug_selector(move || format!("{id}/close"))
-        .control(Role::Button, Tongue::of(cx).says("Close", "닫기"))
+        .control(Role::Button, say!(Tongue::of(cx), close))
         .absolute()
         .bottom_0()
         .w(px(2. * look::HIT))

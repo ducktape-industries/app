@@ -7,7 +7,7 @@
 //! left (its `Session` observer).
 use super::{Session, SessionState, Windows};
 use ducktape_host::backend::NetworkPlace;
-use ducktape_host::locale::Both;
+use ducktape_host::locale::Phrase;
 use gpui_kit::{App, Context, Entity, Subscription};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,10 +35,10 @@ impl Overlay {
 
     pub(crate) fn title(self, t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
         match self {
-            Self::Settings(_) => t.says("Settings", "설정"),
-            Self::Approve => t.says("Add a device", "기기 추가"),
-            Self::Consent(_) => t.says("Confirm", "확인"),
-            Self::Network => t.says("Networks", "네트워크"),
+            Self::Settings(_) => say!(t, settings),
+            Self::Approve => say!(t, add_device),
+            Self::Consent(_) => say!(t, confirm),
+            Self::Network => say!(t, networks),
             _ => ducktape_host::locale::Words::as_is("Ducktape"),
         }
     }
@@ -81,13 +81,13 @@ impl Popover {
 
     pub(crate) fn name(self, t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
         match self {
-            Self::Node => t.says("Node status", "노드 상태"),
-            Self::Account => t.says("Account", "계정"),
-            Self::Notifications => t.says("Notifications", "알림"),
+            Self::Node => say!(t, node_status),
+            Self::Account => say!(t, account),
+            Self::Notifications => say!(t, notifications),
             Self::Group(group) => ducktape_host::locale::Words::as_is(group),
-            Self::NetworkTile(_) => t.says("Network", "네트워크"),
-            Self::Tabs(_) => t.says("Open windows", "열린 창"),
-            Self::Window(_) => t.says("Window menu", "창 메뉴"),
+            Self::NetworkTile(_) => say!(t, network),
+            Self::Tabs(_) => say!(t, open_windows),
+            Self::Window(_) => say!(t, window_menu),
         }
     }
 }
@@ -141,42 +141,33 @@ impl SettingsPage {
         Self::EVERY.iter().copied().find(|page| page.slug() == slug)
     }
 
-    pub(crate) fn name(self) -> Both<&'static str> {
+    pub(crate) fn name(self) -> Phrase {
         match self {
-            Self::Appearance => Both::new("Appearance", "모양"),
-            Self::Notifications => Both::new("Notifications", "알림"),
-            Self::Spotlight => Both::new("Spotlight", "Spotlight"),
-            Self::Shortcuts => Both::new("Shortcuts", "단축키"),
-            Self::Devices => Both::new("Camera and mic", "카메라와 마이크"),
-            Self::Networks => Both::new("Networks", "네트워크"),
-            Self::Updates => Both::new("Updates", "업데이트"),
+            Self::Appearance => crate::sentences::appearance,
+            Self::Notifications => crate::sentences::notifications,
+            Self::Spotlight => crate::sentences::spotlight,
+            Self::Shortcuts => crate::sentences::shortcuts,
+            Self::Devices => crate::sentences::camera_and_mic,
+            Self::Networks => crate::sentences::networks,
+            Self::Updates => crate::sentences::updates,
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Sessions => Both::new("Outside sessions", "외부 세션"),
-            Self::About => Both::new("About", "정보"),
+            Self::Sessions => crate::sentences::outside_sessions,
+            Self::About => crate::sentences::about,
         }
     }
 
-    pub(crate) fn beside(self) -> Both<&'static str> {
+    pub(crate) fn beside(self) -> Phrase {
         match self {
-            Self::Appearance => Both::new(
-                "theme, dark mode, colours, language, text size",
-                "테마, 다크 모드, 색, 언어, 글자 크기",
-            ),
-            Self::Notifications => Both::new(
-                "banners, which programs may notify you",
-                "배너, 알림을 보낼 수 있는 프로그램",
-            ),
-            Self::Spotlight => Both::new("how what is found is listed", "찾은 것을 보여 주는 방식"),
-            Self::Shortcuts => Both::new("the keys", "키보드"),
-            Self::Devices => Both::new("programs you allowed", "사용을 허락한 프로그램"),
-            Self::Networks => Both::new("add, leave, order", "추가, 나가기, 순서"),
-            Self::Updates => Both::new("version, channel", "버전, 채널"),
+            Self::Appearance => crate::sentences::theme_dark_mode_colours_language,
+            Self::Notifications => crate::sentences::banners_which_programs_may_notify,
+            Self::Spotlight => crate::sentences::how_what_is_found_is,
+            Self::Shortcuts => crate::sentences::keys,
+            Self::Devices => crate::sentences::programs_you_allowed,
+            Self::Networks => crate::sentences::add_leave_order,
+            Self::Updates => crate::sentences::version_channel,
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Sessions => Both::new("agents on this computer", "이 컴퓨터의 에이전트"),
-            Self::About => Both::new(
-                "version, log, privacy policy",
-                "버전, 로그, 개인정보 처리방침",
-            ),
+            Self::Sessions => crate::sentences::agents_on_this_computer,
+            Self::About => crate::sentences::version_log_privacy_policy,
         }
     }
 }

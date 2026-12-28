@@ -1,7 +1,7 @@
 //! ducktape-found: the founding a node runs, answered from a terminal or by an agent through the
 //! library the app answers it with, from its first question to the team's greeting.
 
-use ducktape_locale::{Phrase, Tongue};
+use ducktape_locale::Phrase;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -256,7 +256,7 @@ impl Run {
                 println!("{}", consent::closing(&self.workspace, kept, &self.node));
                 Ok(Ended::Done)
             }
-            None => Ok(Ended::Stopped(english(FOUNDED_ALREADY.into()))),
+            None => Ok(Ended::Stopped(english(FOUNDED_ALREADY))),
         }
     }
 
@@ -481,7 +481,7 @@ async fn returned(url: &str, back: &str) -> Result<String, String> {
 }
 
 fn english(why: Phrase) -> String {
-    why.of(Tongue::English).to_string()
+    why.english().to_string()
 }
 
 fn show_words(words: &str) -> Result<(), String> {

@@ -5,6 +5,9 @@
 //! keeps to (`followed`). What was said sealed is opened here, with what the app lent (`lent`). A card of a
 //! lock screen is drawn from what the OS keeps with it (`card`).
 //! No gpui and no host, so the phone, its iOS extensions and a browser's worker say one push alike.
+#[macro_use(phrase, say)]
+extern crate ducktape_locale as _;
+
 mod card;
 mod followed;
 mod kept;
@@ -126,7 +129,7 @@ pub async fn over(items: &dyn Items, carried: &str) -> Option<Woken> {
         return None;
     };
     if let Err(error) = talks::over(items, &heard.network, *added).await {
-        let error = error.of(Tongue::English);
+        let error = error.english();
         tracing::warn!(target: "ducktape::wake", %error, "a notice that is over is not kept as such");
     }
     Some(said_alone(items, &heard).await)
@@ -166,7 +169,7 @@ async fn words(items: &dyn Items, client: &Client, heard: &Heard) -> Woken {
         Kind::Unread => match read::asked(client, network, change).await {
             Ok(told) => worded(items, network, change, told.and_then(Says::of), voice).await,
             Err(error) => {
-                let error = error.of(Tongue::English);
+                let error = error.english();
                 tracing::info!(target: "ducktape::wake", %error, "a notice not read from its network");
                 return alone;
             }
@@ -178,7 +181,7 @@ async fn words(items: &dyn Items, client: &Client, heard: &Heard) -> Woken {
         Err(error) => Err(error),
     };
     if let Err(error) = settled {
-        let error = error.of(Tongue::English);
+        let error = error.english();
         tracing::warn!(target: "ducktape::wake", %error, "a notice read here is not kept as read");
     }
     said
@@ -249,7 +252,7 @@ pub async fn message(
     let said = words(items, &client, &heard).await;
     let kept = talks::heard(items, &heard.network, &heard.opened, &said).await;
     if let Err(error) = kept {
-        let error = error.of(Tongue::English);
+        let error = error.english();
         tracing::warn!(target: "ducktape::wake", %error, "what is unread is not kept as a push told it");
     }
     let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
@@ -300,3 +303,5 @@ pub async fn read_again(items: &dyn Items, network: &Network, tongue: Tongue) ->
     }
     said
 }
+
+ducktape_locale::sentences!();

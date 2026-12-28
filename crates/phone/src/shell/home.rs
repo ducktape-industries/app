@@ -10,7 +10,7 @@ use super::look::{self, Palette, Spoken as _};
 use super::stack::Tab;
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::render::Worn;
 use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships, name_as_read};
 use ducktape_host::session::Link;
@@ -29,8 +29,7 @@ use view_wire::manifest::Place;
 
 /// The label over Home's grid of every program: the store's shape, never
 /// the store's word (SPEC §7.2, App Store 4.7), on screen wherever that grid is.
-pub const ON_THIS_NETWORK: Both<&'static str> =
-    Both::new("Programs on this network", "이 네트워크의 프로그램");
+pub const ON_THIS_NETWORK: Phrase = crate::sentences::programs_on_this_network;
 
 /// What a tab root draws from its slices: its heading, the rail's rows and their unread counts.
 #[derive(Clone)]
@@ -177,29 +176,20 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
     if session.connected {
         match &session.link {
             Link::Connected => on,
-            Link::Reconnecting | Link::Offline => t.says(
-                format!("{network} · reconnecting"),
-                format!("{network} · 다시 연결하는 중"),
-            ),
-            Link::Disconnected(_) | Link::Down(_) => t.says(
-                format!("{network} · disconnected"),
-                format!("{network} · 연결 끊김"),
-            ),
+            Link::Reconnecting | Link::Offline => say!(t, network_reconnecting, network),
+            Link::Disconnected(_) | Link::Down(_) => say!(t, network_disconnected, network),
         }
     } else if session.connecting {
-        connecting(session.reaching.of(t), t)
+        connecting(&session.reaching.said(t), t)
     } else if !session.error.is_empty() {
-        session.error.of(t).clone()
+        session.error.said(t)
     } else {
-        t.says("Not connected", "연결 안 됨")
+        say!(t, not_connected)
     }
 }
 
 pub(super) fn connecting(node: &str, t: Tongue) -> Words {
-    t.says(
-        format!("Connecting to {node}…"),
-        format!("{node}에 연결하는 중…"),
-    )
+    say!(t, connecting_to_node, node)
 }
 
 fn section_head(id: &'static str, label: Words, palette: Palette) -> Div {
@@ -251,7 +241,7 @@ fn answers(row: &RailRow, query: &str) -> bool {
     query.is_empty() || row.label.to_lowercase().contains(query) || row.program.contains(query)
 }
 
-pub(super) const FILTER: Both<&'static str> = Both::new("Filter by name", "이름으로 찾기");
+pub(super) const FILTER: Phrase = crate::sentences::filter_by_name;
 
 fn search(field: &Entity<InputState>, focused: bool, palette: Palette, cx: &gpui_kit::App) -> Div {
     let (edge, thick) = palette.field_edge(false, focused);
@@ -340,10 +330,7 @@ impl Run {
             let read = run.iter().filter(|row| row.prep != Prep::Reading).count();
             let total = run.len();
             let place = (read + 1).min(total);
-            return Some(t.says(
-                format!("Loading {place}/{total}"),
-                format!("불러오는 중 {place}/{total}"),
-            ));
+            return Some(say!(t, loading_place_total, place, total));
         }
         let views: Vec<&RailRow> = (run.into_iter())
             .filter(|row| row.ships == Ships::View)
@@ -356,15 +343,9 @@ impl Run {
         Some(match views.iter().find(|row| row.prep == Prep::Working) {
             Some(row) => {
                 let name = &row.label;
-                t.says(
-                    format!("Preparing {place}/{total} · {name}"),
-                    format!("준비하는 중 {place}/{total} · {name}"),
-                )
+                say!(t, preparing_place_total_name, place, total, name)
             }
-            None => t.says(
-                format!("Preparing {place}/{total}"),
-                format!("준비하는 중 {place}/{total}"),
-            ),
+            None => say!(t, preparing_place_total, place, total),
         })
     }
 }
@@ -493,7 +474,7 @@ pub(super) fn tile(
     }
     let t = Tongue::of(cx);
     let called = match news {
-        true => t.says(format!("{name}, new"), format!("{name}, 새 소식 있음")),
+        true => say!(t, name_new, name),
         false => Words::as_is(name.clone()),
     };
     let stage = row.note.map(|stage| stage.said(t));
@@ -543,7 +524,7 @@ pub(super) fn tile(
 pub(super) fn try_again(id: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     super::join::button(
         id,
-        Tongue::of(cx).says("Try again", "다시 시도"),
+        say!(Tongue::of(cx), try_again),
         super::join::Kind::Small,
         None,
         false,
@@ -628,22 +609,15 @@ fn who_and_how_many(
     count: usize,
     t: Tongue,
 ) -> Words {
-    let programs = match (count, list) {
-        (0, ProgramList::Read) => Some(t.says("0 programs", "프로그램 0개")),
-        (0, _) => None,
-        (1, _) => Some(t.says("1 program", "프로그램 1개")),
-        _ => Some(t.says(format!("{count} programs"), format!("프로그램 {count}개"))),
-    };
+    let is_known = count > 0 || list == ProgramList::Read;
+    let programs = is_known.then(|| say!(t, count_programs, count));
     let me = me.filter(|(_, name)| !name.is_empty());
     let me = me.map(|(_, name)| Words::as_is(name.clone()));
     Words::joined(me.into_iter().chain(programs), " · ")
 }
 
 fn no_match(sought: &str, palette: Palette, t: Tongue) -> Stateful<Div> {
-    let said = t.says(
-        format!("No program matches “{sought}”"),
-        format!("“{sought}”에 맞는 프로그램이 없습니다"),
-    );
+    let said = say!(t, no_program_matches_sought, sought);
     let line = palette
         .text(look::BODY, FontWeight::NORMAL, palette.muted())
         .id("home/no-match")
@@ -704,7 +678,7 @@ pub fn home(
                 .children(tiles)
         };
     let (new, every) = sections(&rows, &badges);
-    let mut body = look::scrolls("home", t.says("Home", "홈"), palette)
+    let mut body = look::scrolls("home", say!(t, home), palette)
         .track_scroll(&shown.scroll)
         .flex_1();
     if filtering {
@@ -712,7 +686,7 @@ pub fn home(
     }
     if !new.is_empty() {
         body = body
-            .child(section_head("new/title", t.says("New", "새 소식"), palette))
+            .child(section_head("new/title", say!(t, new), palette))
             .child(grid(&new, "new", false, cx));
     }
     let nothing_to_show = rows.is_empty() && loading;
@@ -731,8 +705,8 @@ pub fn home(
             let why = (shown.list).why(&heading.network, &heading.link, t);
             let said = match &why {
                 Some((why, next)) => Words::joined([why.clone(), next.clone()], ". "),
-                None if shown.list == ProgramList::Read => t.says("Loading", "불러오는 중"),
-                None => t.says("Connecting", "연결하는 중"),
+                None if shown.list == ProgramList::Read => say!(t, loading),
+                None => say!(t, connecting),
             };
             let words = why.map(|why| why_not_listed(why, palette, cx));
             let (worn, landing) = (&heading.mark, &shown.landing);
@@ -749,7 +723,7 @@ pub fn home(
     let caption = caption_over(&shown.heading, on, body_says_away || refused, t);
     let awaits_the_mark = nothing_to_show && shown.list.unread();
     let (icon, label) = match filtering {
-        true => ("icons/x.svg", t.says("Close the filter", "찾기 닫기")),
+        true => ("icons/x.svg", say!(t, close_filter)),
         false => ("icons/search.svg", FILTER.said(t)),
     };
     let press = cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx));
@@ -795,7 +769,7 @@ pub(super) fn notices_on_their_way(heading: &Heading, palette: Palette, cx: &gpu
     let t = Tongue::of(cx);
     root_header(
         "notifications",
-        t.says("Notifications", "알림"),
+        say!(t, notifications),
         caption(heading, Words::as_is(heading.network.clone()), t),
         palette,
     )
@@ -840,17 +814,13 @@ fn cells(on: Tab, dock: Dock, t: Tongue) -> Vec<DockCell> {
     };
     let tab_cell = |tab: Tab| {
         let (id, label, icon) = match tab {
-            Tab::Home | Tab::Main => ("tab/home", t.says("Home", "홈"), "icons/house.svg"),
+            Tab::Home | Tab::Main => ("tab/home", say!(t, home), "icons/house.svg"),
             Tab::Notifications => (
                 "tab/notifications",
-                t.says("Notifications", "알림"),
+                say!(t, notifications),
                 "icons/bell.svg",
             ),
-            Tab::Account => (
-                "tab/account",
-                t.says("Settings", "설정"),
-                "icons/circle-user.svg",
-            ),
+            Tab::Account => ("tab/account", say!(t, settings), "icons/circle-user.svg"),
         };
         DockCell {
             id: id.into(),
@@ -907,10 +877,7 @@ pub fn tab_bar(
             .relative()
             .child(svg().path(icon).size(px(look::ICON_HIT)).text_color(tone));
         let name = match (tab, unread) {
-            (Tab::Notifications, 1..) => t.says(
-                format!("{label}, {unread} unread"),
-                format!("{label}, 읽지 않음 {unread}개"),
-            ),
+            (Tab::Notifications, 1..) => say!(t, label_unread_unread, label, unread),
             _ => label.clone(),
         };
         if unread > 0 && tab == Tab::Notifications {
@@ -967,9 +934,7 @@ pub fn tab_bar(
         }
         a11y::roving_item(item, (nth == at).then_some(stop), palette.foreground())
     });
-    let bar = div()
-        .id("tab")
-        .control(Role::TabList, t.says("Tab bar", "탭 막대"));
+    let bar = div().id("tab").control(Role::TabList, say!(t, tab_bar));
     a11y::roving(
         bar,
         stop,
@@ -1018,7 +983,7 @@ mod tests {
             showing: showing.map(str::to_owned),
         };
         let drawn = |on: Tab, dock: Dock| -> Vec<(String, bool, Option<String>)> {
-            (cells(on, dock, Tongue::English).into_iter())
+            (cells(on, dock, Tongue::ENGLISH).into_iter())
                 .map(|cell| (cell.label.to_string(), cell.chosen, cell.route))
                 .collect()
         };
@@ -1073,12 +1038,12 @@ mod tests {
     #[test]
     fn home_counts_the_programs_only_once_they_were_read() {
         let me = (7, "eddy".to_owned());
-        let said = |list, count| who_and_how_many(Some(&me), list, count, Tongue::English);
+        let said = |list, count| who_and_how_many(Some(&me), list, count, Tongue::ENGLISH);
         assert_eq!(said(ProgramList::Unreached, 0), "eddy");
         assert_eq!(said(ProgramList::Coming, 0), "eddy");
         assert_eq!(said(ProgramList::Read, 0), "eddy · 0 programs");
         assert_eq!(said(ProgramList::Read, 1), "eddy · 1 program");
-        let nobody = who_and_how_many(None, ProgramList::Read, 8, Tongue::Korean);
+        let nobody = who_and_how_many(None, ProgramList::Read, 8, Tongue::brought("ko"));
         assert_eq!(nobody, "프로그램 8개");
     }
 
@@ -1096,7 +1061,7 @@ mod tests {
                     &heading,
                     Words::as_is("eddy"),
                     body_says_away,
-                    Tongue::English,
+                    Tongue::ENGLISH,
                 )
             };
             assert_eq!(over(true), "eddy");
@@ -1220,7 +1185,7 @@ mod tests {
         let mut step = |states: &[(&'static str, char)]| {
             let rows = rows(states);
             run.follow(&rows);
-            run.caption(&rows, Tongue::English)
+            run.caption(&rows, Tongue::ENGLISH)
         };
         let at = |caption: &str| Some(Words::as_is(caption.to_owned()));
         assert_eq!(step(&[("chat", 'S'), ("forge", 'S')]), None, "all settled");

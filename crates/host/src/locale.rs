@@ -2,9 +2,13 @@
 //! the browser's. Views hear them as `Event::Locale`, and the shell says its own words in the one of
 //! them it speaks (`ducktape_locale::Tongue::among`).
 
-pub use ducktape_locale::{Both, Phrase, Text, Tongue, Words, phrase};
+pub use ducktape_locale::{BRINGS, InEach, Phrase, Spoken, Text, Tongue, Words};
 #[cfg(feature = "ui")]
 pub use ducktape_locale::{Languages, languages};
+#[cfg(feature = "ui")]
+use ducktape_locale::{Put, Written};
+#[cfg(feature = "ui")]
+use view_wire::methods::NetworkSaid;
 
 pub fn of_reader(chosen: Option<&str>) -> Vec<String> {
     match chosen {
@@ -18,11 +22,6 @@ pub fn of_reader(chosen: Option<&str>) -> Vec<String> {
 pub fn read(reads: &crate::session::Reads) -> Tongue {
     let languages = reads.global::<Languages>();
     Tongue::among(languages.map_or(&[][..], |languages| languages.0.as_slice()))
-}
-
-#[cfg(feature = "ui")]
-pub fn says(cx: &gpui_kit::App, english: impl Into<Text>, korean: impl Into<Text>) -> Words {
-    Tongue::of(cx).says(english, korean)
 }
 
 fn told() -> &'static tokio::sync::watch::Sender<Vec<String>> {
@@ -40,7 +39,53 @@ pub fn follow() -> tokio::sync::watch::Receiver<Vec<String>> {
 pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
     let languages = of_reader(chosen);
     told().send_replace(languages.clone());
-    cx.set_global(Languages(languages));
+    crate::fonts::draw_for(&languages);
+    speak(Languages(languages), cx);
+}
+
+/// The app speaks with what a network says for its sentences, or with its own words alone.
+#[cfg(feature = "ui")]
+pub(crate) fn network_says(said: Option<&NetworkSaid>, cx: &mut gpui_kit::App) {
+    let put = said.map(put);
+    if let Some(Err(error)) = &put {
+        tracing::warn!(target: "ducktape::app", %error, "a network's words do not read");
+    }
+    if !matches!(put, Some(Ok(()))) {
+        ducktape_locale::forget();
+    }
+    if let Some(languages) = cx.try_global::<Languages>().cloned() {
+        speak(languages, cx);
+    }
+}
+
+#[cfg(feature = "ui")]
+fn put(said: &NetworkSaid) -> Result<(), String> {
+    let NetworkSaid {
+        language,
+        numbers,
+        lines,
+    } = said;
+    let zero = numbers.zero.chars().next();
+    let written = Written {
+        plurals: &numbers.plurals,
+        between: &numbers.between,
+        zero: zero.ok_or("a language with no digit for zero")?,
+        last: numbers.last,
+        others: numbers.others,
+        least: numbers.least,
+    };
+    let lines = lines.iter().map(|line| Put {
+        of: line.of.clone(),
+        name: line.name.clone(),
+        english: line.english.clone(),
+        line: line.line.clone(),
+    });
+    ducktape_locale::put(language, written, lines)
+}
+
+#[cfg(feature = "ui")]
+fn speak(languages: Languages, cx: &mut gpui_kit::App) {
+    cx.set_global(languages);
     crate::contract::os().speaks(Tongue::of(cx));
     #[expect(
         clippy::disallowed_methods,
@@ -52,7 +97,7 @@ pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
 /// What the windows last named with words of no Korean, save the words `as_is` in any language.
 #[cfg(all(feature = "door", any(test, feature = "test-support")))]
 pub fn left_in_english(as_is: &[&str], cx: &gpui_kit::App) -> Vec<String> {
-    let korean = |said: &str| said.chars().any(|c| ('가'..='힣').contains(&c));
+    let korean = |said: &str| said.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c));
     let words = |said: &str| {
         said.split(|c: char| !c.is_ascii_alphabetic())
             .any(|word| word.len() > 1 && !as_is.contains(&word))
@@ -78,21 +123,22 @@ mod tests {
     fn the_shell_speaks_korean_once_korean_is_chosen_and_english_otherwise(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        let spoken =
-            |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| super::says(cx, "Settings", "설정"));
-        assert_eq!(spoken(cx), "Settings");
+        let spoken = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| say!(super::Tongue::of(cx), it_stopped_answering))
+        };
+        assert_eq!(spoken(cx), "it stopped answering");
         cx.update(|cx| super::choose(Some("ko-KR"), cx));
-        assert_eq!(spoken(cx), "설정");
+        assert_eq!(spoken(cx), "응답이 멈췄습니다");
         cx.update(|cx| super::choose(Some("fr"), cx));
-        assert_eq!(spoken(cx), "Settings");
+        assert_eq!(spoken(cx), "it stopped answering");
     }
 
     #[gpui_kit::test]
     fn a_derived_slice_speaks_again_once_a_language_is_chosen(cx: &mut gpui_kit::TestAppContext) {
         let slice = cx.new(|cx| crate::session::Derived::new(super::read, cx));
         let tongue = |cx: &mut gpui_kit::TestAppContext| cx.read(|cx| *slice.read(cx).get());
-        assert_eq!(tongue(cx), super::Tongue::English);
+        assert_eq!(tongue(cx), super::Tongue::ENGLISH);
         cx.update(|cx| super::choose(Some("ko"), cx));
-        assert_eq!(tongue(cx), super::Tongue::Korean);
+        assert_eq!(tongue(cx), super::Tongue::brought("ko"));
     }
 }

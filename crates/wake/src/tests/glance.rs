@@ -8,6 +8,13 @@ use store::progress::StageMark;
 
 use super::*;
 
+fn in_korean(text: &str) -> Vec<PanelTongue> {
+    vec![PanelTongue {
+        tag: "ko".into(),
+        text: text.into(),
+    }]
+}
+
 fn a_row(text: &str, mark: PanelMark) -> PanelRow {
     PanelRow {
         who: None,
@@ -236,7 +243,7 @@ async fn a_programs_own_look_says_its_words_in_the_readers_language_and_leaves_o
         vec![
             PanelPiece::said(
                 "Finished",
-                PanelTongue::korean("끝난 일"),
+                in_korean("끝난 일"),
                 PanelStyle::sized(13).quiet(),
             ),
             PanelPiece::Face {
@@ -280,7 +287,7 @@ async fn a_programs_own_look_says_its_words_in_the_readers_language_and_leaves_o
         PanelDrawn::of(PanelFrame::Other(9), PanelPiece::Space),
     ];
     let panel = Panel {
-        titles: Grown(PanelTongue::korean("에이전트들")),
+        titles: Grown(in_korean("에이전트들")),
         drawn: Grown(drawn),
         ..a_panel(None, Vec::new())
     };

@@ -50,7 +50,10 @@ impl Keys {
 /// The switch under way, else how the network answers and `on`.
 pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
     match heading.connecting {
-        true => home::connecting(noded_client::endpoint::host_of(heading.reaching.of(t)), t),
+        true => home::connecting(
+            noded_client::endpoint::host_of(&heading.reaching.said(t)),
+            t,
+        ),
         false => home::caption(heading, on, t),
     }
 }
@@ -220,7 +223,7 @@ pub(super) fn header(
         .opacity(1. - gone)
         .child(title)
         .children(under_the_name);
-    let switch = t.says("Switch network", "네트워크 전환");
+    let switch = say!(t, switch_network);
     let said = [switch, Words::as_is(name.clone()), caption].into_iter();
     let button = div()
         .id("home/networks")
@@ -242,7 +245,7 @@ pub(super) fn header(
         .active(|style| style.opacity(look::PRESSED))
         .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)));
     let here = match name.is_empty() {
-        true => t.says("Home", "홈"),
+        true => say!(t, home),
         false => Words::as_is(name.clone()),
     };
     let heading = div()
@@ -512,7 +515,7 @@ impl Root {
         let close = div()
             .id("networks/close")
             .debug_selector(|| "networks/close".to_owned())
-            .control(Role::Button, t.says("Close networks", "네트워크 닫기"))
+            .control(Role::Button, say!(t, close_networks))
             .track_focus(&self.network_keys.close)
             .flex_none()
             .size(px(look::HIT))
@@ -541,7 +544,7 @@ impl Root {
                     .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
                     .flex_1()
                     .min_w_0()
-                    .heads("networks/title", 1, t.says("Networks", "네트워크")),
+                    .heads("networks/title", 1, say!(t, networks)),
             )
             .child(a11y::keyboard(close, palette.foreground()));
         let tail: Vec<_> = SWITCHER_TAIL
@@ -550,7 +553,7 @@ impl Root {
             .collect();
         let panel = div()
             .id("networks")
-            .control(Role::Dialog, t.says("Networks", "네트워크"))
+            .control(Role::Dialog, say!(t, networks))
             .debug_selector(|| "networks".to_owned())
             .occlude()
             .absolute()
@@ -577,7 +580,7 @@ impl Root {
             )
             .child(head)
             .child(
-                look::scrolls("networks/list", t.says("Networks", "네트워크"), palette)
+                look::scrolls("networks/list", say!(t, networks), palette)
                     .track_scroll(&self.network_keys.scroll)
                     .flex()
                     .flex_col()
@@ -652,7 +655,7 @@ fn network_row(
         true => FontWeight::SEMIBOLD,
         false => FontWeight::MEDIUM,
     };
-    let current_said = current.then(|| Tongue::of(cx).says("current", "현재"));
+    let current_said = current.then(|| say!(Tongue::of(cx), current_in_text));
     let spoken = [name.clone(), caption.clone()].map(Words::as_is);
     let spoken = (spoken.into_iter().chain(current_said)).filter(|said| !said.is_empty());
     let spoken = Words::joined(spoken, ", ");
@@ -745,14 +748,10 @@ fn tail_row(
     let (id, label, icon) = match action {
         NetworkAction::Manage => (
             "networks/manage",
-            t.says("Manage networks…", "네트워크 관리…"),
+            say!(t, manage_networks),
             "icons/server.svg",
         ),
-        _ => (
-            "networks/add",
-            t.says("Add a network…", "네트워크 추가…"),
-            "icons/plus.svg",
-        ),
+        _ => ("networks/add", say!(t, add_network_dots), "icons/plus.svg"),
     };
     let button = div()
         .id(id)

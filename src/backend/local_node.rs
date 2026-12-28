@@ -10,7 +10,7 @@ use commonware_cryptography::ed25519;
 use ducktape_host::contract::{
     Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started,
 };
-use ducktape_host::locale::{Both, Phrase, Words, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_host::teardown::Found;
 use ducktape_updater::TrustedKeys;
 use node_home::lifetime::{self, Ended, Running};
@@ -20,17 +20,14 @@ use node_home::removal;
 use node_home::{End, Keeping, NodeEnded, Phase, Workspace};
 use noded_client::endpoint::local_url;
 use noded_client::hex::hex_encode;
-use noded_client::words::{because, failed_at, failed_for, own};
+use noded_client::words::{failed_at, failed_for, own};
 
 use super::{RpcClient, no_home};
 
 const KEY_UNTOLD: &str = "key-untold";
 const HOUR_MS: u64 = 60 * 60 * 1000;
-const NO_FOLDER: Both<&str> = Both::new("there is no such folder", "그런 폴더가 없습니다");
-const VOTES_NOT: Both<&str> = Both::new(
-    "This computer's node is no validator of the network, and only a validator's node signs its invites.",
-    "이 컴퓨터의 노드는 이 네트워크의 검증자가 아닙니다. 초대장에는 검증자의 노드만 서명할 수 있습니다.",
-);
+const NO_FOLDER: Phrase = crate::sentences::there_is_no_such_folder;
+const VOTES_NOT: Phrase = crate::sentences::this_computers_node_is_no;
 const HAS_A_NODE_RELEASE: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(
@@ -145,13 +142,9 @@ impl LocalNode for Released {
 
     fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>> {
         Box::pin(in_the_workspace(workspace, |node| {
-            lifetime::watch(node).map(ended_as).map_err(|why| {
-                because(
-                    "How the node ended could not be read",
-                    "노드가 어떻게 꺼졌는지 읽지 못했습니다",
-                    &own(why),
-                )
-            })
+            lifetime::watch(node)
+                .map(ended_as)
+                .map_err(|why| phrase!(how_node_ended_could_not, why = own(why)))
         }))
     }
 
@@ -188,12 +181,9 @@ async fn looking<T: Send + 'static>(
     look: impl FnOnce(&Path) -> Result<T, Phrase> + Send + 'static,
 ) -> Result<T, Phrase> {
     let looked = rt::task::blocking(move || look(&ducktape_home::root().map_err(no_home)?));
-    looked.await.unwrap_or_else(|_| {
-        Err(phrase(
-            "reading this computer's nodes did not finish",
-            "이 컴퓨터의 노드 읽기를 마치지 못했습니다.",
-        ))
-    })
+    looked
+        .await
+        .unwrap_or(Err(phrase!(reading_this_computers_nodes_did)))
 }
 
 /// Runs `work` on the node in `workspace` off the threads that serve: it waits for that node, or for the disk.
@@ -203,12 +193,9 @@ async fn in_the_workspace<T: Send + 'static>(
 ) -> Result<T, Phrase> {
     let named = workspace.display().to_string();
     let worked = rt::task::blocking(move || work(&Workspace::at(workspace)));
-    worked.await.unwrap_or_else(|_| {
-        Err(phrase(
-            format!("what was asked of the node in {named} did not finish"),
-            format!("{named}의 노드에 시킨 일을 마치지 못했습니다."),
-        ))
-    })
+    worked
+        .await
+        .unwrap_or_else(|_| Err(phrase!(what_was_asked_of_node, named)))
 }
 
 /// Has `start` start the node in a workspace that is there, on `~/.local/bin/ducktape` where the workspace has none.
@@ -220,25 +207,17 @@ async fn started_by(
     in_the_workspace(workspace, move |node| {
         let is_there = exists(node.dir())?;
         if !is_there {
-            return Err(failed_for(node.dir().display(), &NO_FOLDER.into()));
+            return Err(failed_for(node.dir().display(), &NO_FOLDER));
         }
-        start(node, &shared).map(started).map_err(|why| {
-            because(
-                "The node did not start",
-                "노드를 켜지 못했습니다",
-                &own(why),
-            )
-        })
+        start(node, &shared)
+            .map(started)
+            .map_err(|why| phrase!(node_did_not_start_why, why = own(why)))
     })
     .await
 }
 
 fn not_stopped(why: String) -> Phrase {
-    because(
-        "The node was not stopped",
-        "노드를 멈추지 못했습니다",
-        &own(why),
-    )
+    phrase!(node_was_not_stopped_why, why = own(why))
 }
 
 fn exists(workspace: &Path) -> Result<bool, Phrase> {
@@ -260,22 +239,17 @@ fn released(placed: Placed) -> Release {
 }
 
 fn unplaced(refusal: Refused) -> Phrase {
-    let korean = match &refusal {
+    match refusal {
         Refused::Unnamed {
             url,
             program,
             platform,
-        } => format!("{url}에 {platform}용 {program}가 없습니다."),
-        Refused::Another { url, got, named } => {
-            format!("{url}의 sha256이 {got}로, 서명된 릴리스의 {named}와 다릅니다.")
-        }
-        Refused::Unreached { url, said } => format!("{url}에서 받지 못했습니다: {said}"),
-        Refused::Unsigned { url, said } => {
-            format!("{url}을(를) Ducktape의 릴리스로 읽지 못했습니다: {said}")
-        }
-        Refused::Home(error) => format!("ducktape를 두지 못했습니다: {error}"),
-    };
-    phrase(refusal.to_string(), korean)
+        } => phrase!(no_program_for_this_platform, url, program, platform),
+        Refused::Another { url, got, named } => phrase!(another_file_than_signed, url, got, named),
+        Refused::Unreached { url, said } => phrase!(could_not_be_fetched, url, said),
+        Refused::Unsigned { url, said } => phrase!(does_not_read_as_a_release, url, said),
+        Refused::Home(error) => phrase!(ducktape_could_not_be_placed, error),
+    }
 }
 
 /// Tells `fetching` each percent of a program's published length as it comes in.
@@ -369,16 +343,8 @@ fn ended_on(end: Option<End>) -> Option<Phrase> {
     match end {
         Some(End::Asked) => None,
         Some(End::Failed { said } | End::Lost { said }) => Some(own(said)),
-        Some(End::Outdated { version }) => Some(phrase(
-            format!("Its network moved to protocol {version}, which this node does not run."),
-            format!(
-                "네트워크가 프로토콜 {version}로 옮겨 갔는데 이 노드는 그것을 돌리지 못합니다."
-            ),
-        )),
-        Some(End::Unknown) | None => Some(phrase(
-            "It ended without saying why, as it does when the computer is turned off.",
-            "컴퓨터를 껐을 때처럼, 까닭을 남기지 않고 꺼졌습니다.",
-        )),
+        Some(End::Outdated { version }) => Some(phrase!(its_network_moved_to_protocol, version)),
+        Some(End::Unknown) | None => Some(phrase!(it_ended_without_saying_why)),
     }
 }
 
@@ -516,32 +482,20 @@ pub(super) async fn invite(
         Found::Here(workspace) => workspace,
         Found::Nowhere => return Ok(None),
         Found::Unsaid(unsaid) => {
-            return Err(Phrase::each(|tongue| {
-                let each = unsaid.iter().map(|(workspace, why)| {
-                    let (at, why) = (workspace.display(), why.of(tongue));
-                    tongue.says(
-                        format!("the node in {at} may be one of it: {why}"),
-                        format!("{at}의 노드가 그 네트워크의 것일 수 있습니다: {why}"),
-                    )
-                });
-                Words::joined(each, "\n")
-            }));
+            let each = unsaid
+                .iter()
+                .map(|(workspace, why)| phrase!(node_in_at_may_be, at = workspace.display(), why));
+            return Err(Phrase::joined(each, "\n"));
         }
     };
     let key = in_the_workspace(here, identity).await?;
     let (network, _) = network;
     let votes = noded_client::identity::validates(client, network, &key).await?;
     if !votes {
-        return Err(VOTES_NOT.into());
+        return Err(VOTES_NOT);
     }
     let since = rt::time::SystemTime::now().duration_since(rt::time::UNIX_EPOCH);
-    let since = since.map_err(|error| {
-        because(
-            "This computer's clock does not read",
-            "이 컴퓨터의 시계를 읽지 못했습니다",
-            &own(error),
-        )
-    })?;
+    let since = since.map_err(|error| phrase!(this_computers_clock_does_not, why = own(error)))?;
     let now = since.as_millis() as u64;
     let grant = Grant {
         network: network.clone().into_bytes(),
@@ -577,12 +531,8 @@ fn answers(node: &Workspace) -> Option<String> {
 
 fn home() -> Result<PathBuf, Phrase> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    home.map(PathBuf::from).ok_or_else(|| {
-        phrase(
-            "ducktape goes under $HOME, which is not set",
-            "Ducktape는 $HOME 아래에 설치하는데, $HOME이 설정되어 있지 않습니다.",
-        )
-    })
+    home.map(PathBuf::from)
+        .ok_or(phrase!(ducktape_goes_under_home_which))
 }
 
 /// The workspaces of the nodes the app runs. A folder a node was taken out of is none, whatever its person keeps there.

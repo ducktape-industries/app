@@ -1,15 +1,15 @@
-//! The app's own refusal on an `io::Error`, both languages together, through whatever reads or writes for the app and
-//! hands on only the error it met.
+//! The app's own refusal on an `io::Error`, through whatever reads or writes for the app and hands on only the error it
+//! met.
 
-use crate::{Phrase, Tongue};
+use crate::Phrase;
 
-/// Why the app itself refused, on an `io::Error`: a reader gets both languages by [`told`], a log the English.
+/// Why the app itself refused, on an `io::Error`: a reader gets the sentence by [`told`], a log its English.
 #[derive(Debug)]
 pub struct Told(pub Phrase);
 
 impl std::fmt::Display for Told {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0.of(Tongue::English))
+        f.write_str(&self.0.english())
     }
 }
 

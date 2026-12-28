@@ -39,19 +39,17 @@ fn why(error: &JsValue) -> Why {
 fn unread(unread: Unread) -> KeyRefusal {
     match unread {
         Unread::Refused(error) => refused(error),
-        Unread::Broken(error) => KeyRefusal::Broken(super::faulted(
-            "A secret this browser keeps does not open",
-            "이 브라우저에 보관한 비밀 값이 열리지 않습니다",
-            &error,
+        Unread::Broken(error) => KeyRefusal::Broken(phrase!(
+            kept_secret_does_not_open,
+            why = super::said(&error)
         )),
     }
 }
 
 fn refused(error: JsValue) -> KeyRefusal {
-    KeyRefusal::Denied(super::faulted(
-        "This browser's key store refused",
-        "이 브라우저의 키 저장소가 거부했습니다",
-        &error,
+    KeyRefusal::Denied(phrase!(
+        browsers_key_store_refused,
+        why = super::said(&error)
     ))
 }
 

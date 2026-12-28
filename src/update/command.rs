@@ -115,7 +115,7 @@ pub(crate) fn answer_to_a_shell(words: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn taken_by_the_app(asked: Asked) -> Told {
-    let shown = match channel::updates(Tongue::English) {
+    let shown = match channel::updates(Tongue::ENGLISH) {
         Updates::Here(shown) => shown,
         Updates::Stopped(why) => return not_taken(&why),
         Updates::Elsewhere => return not_taken(HELD_ELSEWHERE),

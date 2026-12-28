@@ -5,7 +5,7 @@
 
 use super::{Blob, PROGRAM};
 use bytes::Bytes;
-use ducktape_locale::{Told, phrase};
+use ducktape_locale::Told;
 use std::fs::File;
 use std::io::{Error, Read as _, Result, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -211,10 +211,7 @@ impl FileLanding {
             Coming::Section(file, partial) => {
                 let whole = file.metadata()?.len();
                 if whole != self.written {
-                    return Err(Error::other(Told(phrase(
-                        "the code was written over while it came",
-                        "코드를 받는 동안 그 파일이 바뀌었습니다",
-                    ))));
+                    return Err(Error::other(Told(phrase!(code_was_written_over_while))));
                 }
                 (file, std::fs::rename(&partial, &self.to))
             }

@@ -622,20 +622,17 @@ fn key_opening(
                 .gap(px(8.))
                 .child(ink::status(
                     "key-opening/said",
-                    t.says("Opening this device's key", "이 기기의 키를 여는 중"),
+                    say!(t, opening_this_devices_key),
                 ))
                 .child(ink::spinner("key-opening/mark", ink.muted)),
         )
         .child(ink::words(
             "key-opening/next",
-            t.says(
-                "If the system shows no prompt, Unlock asks again.",
-                "시스템이 확인 창을 띄우지 않으면 잠금 해제를 눌러 다시 요청하세요.",
-            ),
+            say!(t, if_system_shows_no_prompt),
         ))
         .child(ink::button(
             "unlock",
-            t.says("Unlock", "잠금 해제"),
+            say!(t, unlock),
             ink::Kind::Primary,
             move |cx| account.update(cx, |account, cx| account.sign_in(cx)),
             false,

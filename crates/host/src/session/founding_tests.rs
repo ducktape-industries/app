@@ -5,7 +5,7 @@ use super::{
 };
 use crate::teardown::{Found, Step, What};
 use ducktape_founding::{Consent, Heard};
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::setup::{Choice, Input, InputKind};
 use noded_client::wire::{Setup, SetupAsk, Waiting};
@@ -32,14 +32,14 @@ fn opening_says_when_the_node_cannot_be_reached() {
     );
     let gone = SessionState {
         connected: true,
-        link: Link::Disconnected(phrase("it stopped answering", "응답이 멈췄습니다")),
+        link: Link::Disconnected(phrase!(it_stopped_answering)),
         ..SessionState::default()
     };
     assert_eq!(
         unreached(&gone),
-        Some(phrase(
-            "Your node can't be reached: it stopped answering.",
-            "노드에 연결할 수 없습니다: 응답이 멈췄습니다."
+        Some(phrase!(
+            your_node_cant_be_reached,
+            why = phrase!(it_stopped_answering)
         ))
     );
 }
@@ -49,7 +49,7 @@ fn installing_runs_each_step_in_turn() {
     use Progress::{Done, Running, Waiting};
     let progress = |reached: usize| -> Vec<Progress> {
         let steps = install_steps(reached);
-        let steps = steps.of(Tongue::Korean).iter();
+        let steps = steps.said(Tongue::brought("ko")).iter();
         steps.map(|step| step.progress).collect()
     };
     assert_eq!(progress(0), [Running, Waiting]);
@@ -57,7 +57,7 @@ fn installing_runs_each_step_in_turn() {
     assert_eq!(progress(2), [Done, Done]);
     let mut steps = install_steps(0);
     steps.change(|_, steps| reach(steps, 1));
-    assert_eq!(steps.of(Tongue::English)[1].progress, Running);
+    assert_eq!(steps.said(Tongue::ENGLISH)[1].progress, Running);
 }
 
 #[gpui_kit::test]
@@ -69,9 +69,9 @@ fn an_install_that_fails_says_what_is_still_missing(cx: &mut TestAppContext) {
         let Stage::Installing(steps) = &founding.state.stage else {
             panic!("the install left the screen");
         };
-        for tongue in [Tongue::English, Tongue::Korean] {
+        for tongue in [Tongue::ENGLISH, Tongue::brought("ko")] {
             let stand: Vec<_> = steps
-                .of(tongue)
+                .said(tongue)
                 .iter()
                 .map(|step| (step.progress, step.caption.clone()))
                 .collect();
@@ -98,7 +98,7 @@ fn a_founding_here_downloads_nothing_while_this_device_would_keep_no_key(cx: &mu
     });
     cx.run_until_parked();
     let error = founding.read_with(cx, |this, _| this.state.error.clone());
-    assert_eq!(error, phrase("dismissed", "취소됨"));
+    assert_eq!(error, phrase!(dismissed));
     assert!(played.asked().is_empty(), "a founding in vain downloaded");
     refuse_keys_for_test(false);
     founding.update(cx, |this, cx| this.take(Course::TryAgain, cx));
@@ -196,7 +196,7 @@ impl Attaching {
             ..Attached::default()
         };
         founding.update(cx, |founding, cx| {
-            founding.stage(Stage::Attached(attached), cx);
+            founding.stage(Stage::Attached(Box::new(attached)), cx);
             founding.show(Screen::Founding, cx);
         });
         Self {
@@ -320,7 +320,7 @@ impl Attaching {
 
     fn attached(&self, cx: &mut TestAppContext) -> Attached {
         match self.stage(cx) {
-            Stage::Attached(attached) => attached,
+            Stage::Attached(attached) => *attached,
             other => panic!("not attached: {other:?}"),
         }
     }
@@ -468,7 +468,7 @@ fn a_frame_to_sign_before_the_founder_pressed_found_stops_the_founding_on_screen
     let at = Attaching::new(cx);
     at.hear(4, Waiting::Sign { body: vec![1, 2] }, cx);
     let refused = at.attached(cx).refused.expect("a refusal");
-    let refused = refused.of(Tongue::English);
+    let refused = refused.english();
     assert!(refused.contains("on another device"), "{refused}");
     assert_eq!(at.attached(cx).stopped, None);
     at.hear(5, Waiting::Working, cx);
@@ -537,13 +537,13 @@ fn every_founding_state_has_a_way_on_or_out() {
                 })
             });
             for heard in std::iter::once(None).chain(heard) {
-                stages.push(Stage::Attached(Attached {
+                stages.push(Stage::Attached(Box::new(Attached {
                     endpoint: endpoint.clone(),
                     network: network.clone(),
                     heard,
                     stopped: stopped.clone(),
                     ..Attached::default()
-                }));
+                })));
             }
         }
     }
@@ -654,13 +654,7 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     let Stage::Opening(missing) = at.stage(cx) else {
         panic!("no account opened a desk")
     };
-    assert!(
-        missing
-            .stopped
-            .unwrap()
-            .of(Tongue::English)
-            .contains("no account")
-    );
+    assert!(missing.stopped.unwrap().english().contains("no account"));
     assert!(missing.missing);
     assert!(arrived.borrow().is_empty());
     at.known(Some(4), cx);
@@ -1048,7 +1042,7 @@ fn nothing_is_installed_or_reached_before_every_answer_beside_it_is_right(cx: &m
             said.push(std::mem::take(&mut this.state.error));
         }
         assert_eq!(said[0], Unnamed::Founder.said());
-        assert_eq!(said[1], noded_client::endpoint::ENDPOINT_REFUSAL.into());
+        assert_eq!(said[1], noded_client::endpoint::ENDPOINT_REFUSAL);
         assert!(!said[2].is_empty());
         this.confirm(["pond", "Ada", node, &code].map(str::to_owned), cx);
         assert!(matches!(this.state.stage, Stage::Attached(_)));
@@ -1312,10 +1306,7 @@ fn a_resumed_founding_whose_key_is_gone_says_so_and_makes_none() {
     let Err(said) = lost else {
         panic!("a key no store holds was taken up");
     };
-    assert!(
-        said.of(Tongue::English).contains("no longer holds"),
-        "{said:?}"
-    );
+    assert!(said.english().contains("no longer holds"), "{said:?}");
     let held = crate::contract::testing::held_key_for_test;
     assert!(
         !held("lost-key", crate::contract::KeyKind::MlDsa65),
@@ -1335,7 +1326,7 @@ fn a_founding_kept_by_an_older_build_finds_its_keyring_by_its_mark_or_says_its_k
     let (_, old) = futures::executor::block_on(old).expect("an older build's founder key is held");
     assert_eq!(old.public_key(), classical.public_key());
     let unmarked = futures::executor::block_on(held_founder_key(None, "mark-gone", 7));
-    assert!(unmarked.is_err_and(|said| said.of(Tongue::Korean).contains("더는 없어")));
+    assert!(unmarked.is_err_and(|said| said.said(Tongue::brought("ko")).contains("더는 없어")));
 }
 
 #[gpui_kit::test]
@@ -1386,7 +1377,7 @@ fn a_resumed_founding_takes_up_its_held_key_once_its_node_asks_it_to_sign(cx: &m
     });
     assert!(asking || founder, "the held key was not asked for");
     let refused = at.attached(cx).refused.unwrap_or_default();
-    let refused = refused.of(Tongue::English);
+    let refused = refused.english();
     assert!(!refused.contains("on another device"), "{refused}");
 }
 
@@ -1426,7 +1417,7 @@ async fn a_node_is_asked_in_the_language_chosen_in_settings(cx: &mut TestAppCont
     };
     cx.update(|cx| crate::locale::choose(Some("ko-KR"), cx));
     founding.update(cx, |founding, cx| {
-        founding.stage(Stage::Attached(attached), cx);
+        founding.stage(Stage::Attached(Box::new(attached)), cx);
         founding.asking = Some(asking);
         founding.watch(super::first_watch(), cx);
     });

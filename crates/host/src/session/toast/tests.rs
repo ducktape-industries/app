@@ -1,5 +1,4 @@
 use super::*;
-use crate::locale::phrase;
 use gpui_kit::{AppContext as _, TestAppContext};
 
 const SHORT: &str = "Not saved.";
@@ -10,9 +9,7 @@ fn pass(millis: u64, cx: &mut TestAppContext) {
 }
 
 fn up(toast: &Entity<Toast>, cx: &TestAppContext) -> String {
-    toast.read_with(cx, |toast, _| {
-        toast.standing().of(Tongue::English).to_string()
-    })
+    toast.read_with(cx, |toast, _| toast.standing().english().to_string())
 }
 
 fn fail(toast: &Entity<Toast>, said: Phrase, cx: &mut TestAppContext) {
@@ -68,7 +65,7 @@ fn a_korean_syllable_is_read_as_two_letters_are() {
 
 #[gpui_kit::test]
 fn what_nobody_could_read_has_its_time_once_somebody_can(cx: &mut TestAppContext) {
-    let said = || phrase(SHORT, "저장하지 못했습니다.");
+    let said = || Phrase::as_is(SHORT);
     for looks in LOOKS {
         let toast = cx.new(Toast::new);
         fail(&toast, said(), cx);

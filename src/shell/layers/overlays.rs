@@ -27,7 +27,7 @@ use super::super::entities::{
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use super::{BAR, Inset, chrome_inset, sidebar_width_of, view_inset};
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::TextSize;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -67,7 +67,7 @@ pub(in crate::shell) struct OverlayLayer {
     field: Entity<InputState>,
     approve_code: NativeInput,
     view_memory: NativeInput,
-    view_memory_refused: Option<Both<&'static str>>,
+    view_memory_refused: Option<Phrase>,
     spotlight_rows: gpui_kit::ScrollHandle,
     enters: Option<spotlight::Enter>,
     list_waits: bool,
@@ -80,7 +80,7 @@ pub(in crate::shell) struct OverlayLayer {
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
     text_size: NativeInput,
-    text_size_refused: Option<Both<&'static str>>,
+    text_size_refused: Option<Phrase>,
     text_size_hovered: Entity<Slice<bool>>,
     net: Net,
     stops: HashMap<gpui_kit::SharedString, FocusHandle>,
@@ -97,11 +97,8 @@ pub(in crate::shell) struct OverlayLayer {
     _subscriptions: [Subscription; 9],
 }
 
-const SEARCH_PLACEHOLDER: Both<&str> = Both::new(
-    "Search programs, networks, actions",
-    "프로그램, 네트워크, 동작 검색",
-);
-const ASK_PLACEHOLDER: Both<&str> = Both::new("Ask an agent", "에이전트에게 묻기");
+const SEARCH_PLACEHOLDER: Phrase = crate::sentences::search_programs_networks_actions;
+const ASK_PLACEHOLDER: Phrase = crate::sentences::ask_agent;
 
 impl EventEmitter<Shown> for OverlayLayer {}
 impl EventEmitter<Listed> for OverlayLayer {}
@@ -142,7 +139,7 @@ impl OverlayLayer {
             cx,
         );
         let view_memory = NativeInput::new(
-            t.says("Device most", "기기 최대"),
+            say!(t, device_most),
             false,
             |this: &mut Self, _, _| this.view_memory_refused = None,
             |this: &mut Self, cx| this.set_view_memory(cx),

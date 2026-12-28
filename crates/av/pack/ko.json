@@ -1,0 +1,334 @@
+{
+  "allow_camera_for_this_site": [
+    "Allow the camera for this site in the browser's site settings.",
+    "브라우저의 사이트 설정에서 이 사이트의 카메라를 허용하세요."
+  ],
+  "allow_microphone_for_this_site": [
+    "Allow the microphone for this site in the browser's site settings.",
+    "브라우저의 사이트 설정에서 이 사이트의 마이크를 허용하세요."
+  ],
+  "allow_screen_recording_for_ducktape": [
+    "Allow screen recording for Ducktape, then try again.",
+    "Ducktape의 화면 기록을 허용한 뒤 다시 시도하세요."
+  ],
+  "allow_screen_sharing_in_your": [
+    "Allow screen sharing in your desktop's settings, then try again.",
+    "데스크톱 설정에서 화면 공유를 허용한 뒤 다시 시도하세요."
+  ],
+  "another_app_is_using_speaker": [
+    "Another app is using the speaker.",
+    "다른 앱이 스피커를 쓰고 있습니다."
+  ],
+  "another_app_or_call_is": [
+    "Another app or a call is using the camera.",
+    "다른 앱이나 통화가 카메라를 쓰고 있습니다."
+  ],
+  "call_another_app_or_background": [
+    "A call, another app or the background took the microphone.",
+    "통화나 다른 앱이 마이크를 가져갔거나, 앱이 백그라운드로 가서 마이크가 꺼졌습니다."
+  ],
+  "call_or_another_app_took": [
+    "A call or another app took the sound.",
+    "통화나 다른 앱이 소리를 가져갔습니다."
+  ],
+  "called_by_number": [
+    "{called} {number}",
+    "{called} {number}"
+  ],
+  "camera": [
+    "Camera",
+    "카메라"
+  ],
+  "camera_cant_be_opened_with": [
+    "The camera can't be opened with the others in use.",
+    "쓰고 있는 다른 카메라와 함께 이 카메라를 열 수 없습니다."
+  ],
+  "camera_gave_no_room_for": [
+    "The camera gave no room for its pictures.",
+    "카메라가 영상을 담을 버퍼를 주지 않았습니다."
+  ],
+  "camera_sends_neither_yuyv_nor": [
+    "The camera sends neither YUYV nor MJPEG pictures.",
+    "카메라가 YUYV나 MJPEG 영상을 보내지 않습니다."
+  ],
+  "camera_sent_no_picture": [
+    "The camera sent no picture.",
+    "카메라에서 영상이 오지 않습니다."
+  ],
+  "camera_stopped_while_app_was": [
+    "The camera stopped while the app was in the background.",
+    "앱이 백그라운드에 있는 동안 카메라가 꺼졌습니다."
+  ],
+  "check_devices_permissions_or_your": [
+    "Check the device's permissions (or your desktop's camera portal), then try again.",
+    "카메라 권한(또는 데스크톱의 카메라 설정)을 확인한 뒤 다시 시도하세요."
+  ],
+  "check_devices_permissions_or_your_desktops": [
+    "Check the device's permissions (or your desktop's sound settings), then try again.",
+    "마이크 권한(또는 데스크톱의 소리 설정)을 확인한 뒤 다시 시도하세요."
+  ],
+  "ciscos_openh264_which_decodes_its": [
+    "Cisco's OpenH264, which decodes its pictures, can't be used: {why}",
+    "화면을 푸는 Cisco의 OpenH264를 쓸 수 없습니다: {why}"
+  ],
+  "device_was_disconnected": [
+    "The {device} was disconnected.",
+    "{device} 연결이 끊어졌습니다."
+  ],
+  "earpiece": [
+    "Earpiece",
+    "수화부"
+  ],
+  "fewer_bytes_of_it_came": [
+    "fewer bytes of it came than its file holds",
+    "파일에 있는 것보다 적은 바이트가 왔습니다"
+  ],
+  "headset_didnt_switch_to_its": [
+    "The headset didn't switch to its microphone: {error}",
+    "헤드셋을 마이크로 전환하지 못했습니다: {error}"
+  ],
+  "headset_is_gone": [
+    "The headset is gone.",
+    "헤드셋 연결이 끊어졌습니다."
+  ],
+  "headset_offers_no_microphone": [
+    "The headset offers no microphone.",
+    "이 헤드셋에는 쓸 수 있는 마이크가 없습니다."
+  ],
+  "ios_names_no_such_audio": [
+    "iOS names no such audio category.",
+    "iOS에 필요한 오디오 범주가 없습니다."
+  ],
+  "ios_names_no_such_audio_mode": [
+    "iOS names no such audio mode.",
+    "iOS에 필요한 오디오 모드가 없습니다."
+  ],
+  "its_file_stopped_being_read": [
+    "its file stopped being read: {error}",
+    "파일을 읽던 중에 멈췄습니다: {error}"
+  ],
+  "microphone": [
+    "Microphone",
+    "마이크"
+  ],
+  "microphone_in_text": [
+    "microphone",
+    "마이크"
+  ],
+  "microphone_sends_only_other_sound": [
+    "The microphone sends only {other} sound, which the app does not read.",
+    "마이크가 앱이 읽지 못하는 {other} 형식의 소리만 보냅니다."
+  ],
+  "microphone_you_picked_is_no": [
+    "The microphone you picked is no longer in use.",
+    "고르신 마이크를 더 이상 쓰고 있지 않습니다."
+  ],
+  "movies_file_stopped_being_read": [
+    "The movie's file stopped being read.",
+    "동영상 파일을 읽던 중에 멈췄습니다."
+  ],
+  "name_holds_no_sound": [
+    "{name} holds no sound",
+    "{name}에 소리가 들어 있지 않습니다"
+  ],
+  "name_is_no_sound_this": [
+    "{name} is no sound this app plays: {error}",
+    "{name, particle, 은/는} 이 앱이 재생하는 소리 파일이 아닙니다: {error}"
+  ],
+  "name_names_no_sample_rate": [
+    "{name} names no sample rate",
+    "{name}에 샘플링 속도가 적혀 있지 않습니다"
+  ],
+  "no_speaker_found": [
+    "No speaker found.",
+    "스피커를 찾지 못했습니다."
+  ],
+  "on_systems_speaker_one_you": [
+    "On the system's speaker: the one you picked isn't there.",
+    "고르신 스피커가 없어 시스템 스피커로 듣고 있습니다."
+  ],
+  "open_settings_turn_camera_on": [
+    "Open Settings, turn Camera on, then try again.",
+    "설정을 열어 카메라를 켠 뒤 다시 시도하세요."
+  ],
+  "open_settings_turn_microphone_on": [
+    "Open Settings, turn Microphone on, then try again.",
+    "설정을 열어 마이크를 켠 뒤 다시 시도하세요."
+  ],
+  "open_system_settings_privacy_security": [
+    "Open System Settings → Privacy & Security → Camera, turn Ducktape on, then try again.",
+    "시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 Ducktape를 켠 뒤 다시 시도하세요."
+  ],
+  "open_system_settings_privacy_security_microphone": [
+    "Open System Settings → Privacy & Security → Microphone, turn Ducktape on, then try again.",
+    "시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 Ducktape를 켠 뒤 다시 시도하세요."
+  ],
+  "open_system_settings_privacy_security_screen": [
+    "Open System Settings → Privacy & Security → Screen & System Audio Recording, turn Ducktape on, then reopen Ducktape.",
+    "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 Ducktape를 켠 뒤 Ducktape를 다시 여세요."
+  ],
+  "part_of_its_file_is": [
+    "a part of its file is damaged",
+    "파일의 일부가 손상되었습니다"
+  ],
+  "phone_stopped_camera": [
+    "The phone stopped the camera.",
+    "휴대폰이 카메라를 껐습니다."
+  ],
+  "phone_stopped_camera_to_cool": [
+    "The phone stopped the camera to cool down.",
+    "휴대폰이 열을 식히려고 카메라를 껐습니다."
+  ],
+  "phone_stops_camera_while_another": [
+    "The phone stops the camera while another app's video or window is on the screen. Close it. If there is none, restart the phone.",
+    "다른 앱의 영상이나 창이 화면에 떠 있으면 휴대폰이 카메라를 끕니다. 떠 있는 것을 닫으세요. 아무것도 없으면 휴대폰을 껐다 켜세요."
+  ],
+  "phones_audio_stopped": [
+    "The phone's audio stopped.",
+    "휴대폰의 소리 기능이 멈췄습니다."
+  ],
+  "phones_sound_is_taken_by": [
+    "The phone's sound is taken by something else.",
+    "다른 앱이 휴대폰의 소리를 쓰고 있습니다."
+  ],
+  "pick_screen_window_or_tab": [
+    "Pick a screen, window or tab when the browser asks, then try again.",
+    "브라우저가 물으면 화면이나 창, 탭을 고른 뒤 다시 시도하세요."
+  ],
+  "picture_in_it_could_not": [
+    "a picture in it could not be decoded: {why}",
+    "화면을 풀지 못했습니다: {why}"
+  ],
+  "pipewire_could_not_open_shared": [
+    "PipeWire could not open the shared screen.",
+    "PipeWire로 공유한 화면을 열지 못했습니다."
+  ],
+  "pipewire_could_not_start": [
+    "PipeWire could not start.",
+    "PipeWire를 시작하지 못했습니다."
+  ],
+  "recording_failed_why": [
+    "The recording failed: {why}",
+    "녹음하지 못했습니다: {why}"
+  ],
+  "screen_share_could_not_be": [
+    "The screen share could not be offered.",
+    "화면 공유를 시작할 수 없었습니다."
+  ],
+  "screen_share_sent_only_part": [
+    "The screen share sent only part of a picture.",
+    "화면 공유가 영상을 일부만 보냈습니다."
+  ],
+  "screen_share_sent_picture_no": [
+    "The screen share sent a picture no screen has the size of.",
+    "화면 공유가 화면 크기에 맞지 않는 영상을 보냈습니다."
+  ],
+  "screen_share_stopped_before_it": [
+    "The screen share stopped before it started.",
+    "화면 공유가 시작되기 전에 멈췄습니다."
+  ],
+  "speaker": [
+    "Speaker",
+    "스피커"
+  ],
+  "speaker_in_text": [
+    "speaker",
+    "스피커"
+  ],
+  "speaker_is_gone": [
+    "The speaker is gone.",
+    "스피커 연결이 끊어졌습니다."
+  ],
+  "speaker_takes_only_other_sound": [
+    "The speaker takes only {other} sound, which the app does not make.",
+    "스피커가 앱이 만들지 못하는 {other} 형식의 소리만 받습니다."
+  ],
+  "speaker_was_disconnected": [
+    "The speaker was disconnected.",
+    "스피커 연결이 끊어졌습니다."
+  ],
+  "system_cant_open_this_video": [
+    "The system can't open this video.",
+    "시스템이 이 동영상을 열지 못합니다."
+  ],
+  "system_cant_play_this_video": [
+    "The system can't play this video.",
+    "시스템이 이 동영상을 재생하지 못합니다."
+  ],
+  "system_cant_play_this_video_why": [
+    "The system can't play this video: {why}",
+    "시스템이 이 동영상을 재생하지 못합니다: {why}"
+  ],
+  "system_default": [
+    "System default",
+    "시스템 기본값"
+  ],
+  "system_refused_speaker": [
+    "The system refused the speaker.",
+    "시스템이 스피커 사용을 거부했습니다."
+  ],
+  "system_stopped_the_device": [
+    "The system stopped the {device}.",
+    "시스템이 {device, particle, 을/를} 껐습니다."
+  ],
+  "this_app_cant_decode_format": [
+    "this app can't decode the format its pictures are in",
+    "이 앱은 이 동영상의 화면 형식을 풀지 못합니다"
+  ],
+  "this_app_cant_read_its": [
+    "this app can't read its file as an mp4: {why}",
+    "파일을 mp4로 읽을 수 없습니다: {why}"
+  ],
+  "this_app_keeps_no_recordings": [
+    "This app keeps no recordings.",
+    "이 앱에서는 녹음할 수 없습니다."
+  ],
+  "this_app_plays_no_sound": [
+    "this app plays no sound coded as {name} is: {error}",
+    "이 앱은 {name}에 담긴 소리의 형식을 재생하지 못합니다: {error}"
+  ],
+  "this_browser_cant_play_this": [
+    "This browser can't play this video.",
+    "이 브라우저에서는 이 동영상을 재생할 수 없습니다."
+  ],
+  "this_browser_cant_play_this_video": [
+    "This browser can't play this video: {why}",
+    "이 브라우저에서는 이 동영상을 재생할 수 없습니다: {why}"
+  ],
+  "this_browser_runs_no_service": [
+    "This browser runs no service worker, so this page plays no video.",
+    "이 브라우저는 서비스 워커를 실행하지 않아 이 페이지에서 동영상을 재생하지 못합니다."
+  ],
+  "this_computer_runs_no_sound": [
+    "This computer runs no sound server.",
+    "이 컴퓨터에 소리 서버가 없습니다."
+  ],
+  "this_device_cant_play_format": [
+    "This device can't play {format} videos.",
+    "이 기기에서는 {format} 형식의 동영상을 재생할 수 없습니다."
+  ],
+  "this_device_plays_no_videos": [
+    "This device plays no videos here yet.",
+    "이 기기에서는 아직 여기서 동영상을 재생할 수 없습니다."
+  ],
+  "this_pages_service_worker_does": [
+    "This page's service worker does not run, so it plays no video. Reload the page.",
+    "이 페이지의 서비스 워커가 실행되지 않아 동영상을 재생하지 못합니다. 페이지를 새로고침하세요."
+  ],
+  "this_sound_cant_be_played": [
+    "This sound can't be played: {why}",
+    "이 소리를 재생할 수 없습니다: {why}"
+  ],
+  "this_system_names_no_video": [
+    "This system names no video to take from a camera.",
+    "이 시스템에는 카메라 영상의 종류가 정의되어 있지 않습니다."
+  ],
+  "this_video_cant_be_played": [
+    "This video can't be played: {why}",
+    "이 동영상을 재생할 수 없습니다: {why}"
+  ],
+  "vp9_videos_play_on_ios": [
+    "VP9 videos play on iOS 26.2 or later.",
+    "VP9 형식의 동영상은 iOS 26.2 이상에서 재생됩니다."
+  ]
+}

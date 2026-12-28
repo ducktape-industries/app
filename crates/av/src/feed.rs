@@ -2,7 +2,7 @@
 //! listed, where a device is, the feeds of a camera and a microphone, and the release that lets
 //! one go. A backend (backend.rs, in a browser web.rs) fills them.
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -89,40 +89,28 @@ pub(crate) fn theirs(fault: &dyn std::error::Error) -> Phrase {
 
 /// What a view is refused with, beside its code.
 pub(crate) fn in_english(why: Phrase) -> String {
-    why.of(ducktape_locale::Tongue::English).to_string()
+    why.english().to_string()
 }
 
 #[cfg(feature = "call")]
 pub(crate) fn not_recorded(why: &str) -> Status {
-    Status::Failed(phrase(
-        format!("The recording failed: {why}"),
-        format!("녹음하지 못했습니다: {why}"),
-    ))
+    Status::Failed(phrase!(recording_failed_why, why))
 }
 
 #[cfg(not(feature = "call"))]
 pub(crate) fn records_nothing() -> Status {
-    Status::Failed(phrase(
-        "This app keeps no recordings.",
-        "이 앱에서는 녹음할 수 없습니다.",
-    ))
+    Status::Failed(phrase!(this_app_keeps_no_recordings))
 }
 
 /// What is wrong with a speaker that is where `status` says, in a line; empty while nothing is.
 pub fn speaker_problem(status: &Status) -> Phrase {
     match status {
         Status::Starting | Status::Live => Phrase::default(),
-        Status::Denied => phrase(
-            "The system refused the speaker.",
-            "시스템이 스피커 사용을 거부했습니다.",
-        ),
-        Status::Busy => phrase(
-            "Another app is using the speaker.",
-            "다른 앱이 스피커를 쓰고 있습니다.",
-        ),
-        Status::NoDevice => phrase("No speaker found.", "스피커를 찾지 못했습니다."),
+        Status::Denied => phrase!(system_refused_speaker),
+        Status::Busy => phrase!(another_app_is_using_speaker),
+        Status::NoDevice => phrase!(no_speaker_found),
         Status::Gone(why) if why.is_empty() => {
-            phrase("The speaker is gone.", "스피커 연결이 끊어졌습니다.")
+            phrase!(speaker_is_gone)
         }
         Status::Gone(why) | Status::Paused(why) | Status::Failed(why) => why.clone(),
     }

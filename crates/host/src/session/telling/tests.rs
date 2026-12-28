@@ -61,10 +61,7 @@ fn a_device_that_does_not_keep_a_file_says_so_once_until_it_keeps_every_one(
 
     refuse("prefs.json");
     cx.run_until_parked();
-    let other = phrase(
-        "That link opens nothing here.",
-        "이 링크로 열 것이 없습니다.",
-    );
+    let other = Phrase::as_is("That link opens nothing here.");
     (shared.toast).update(cx, |toast, cx| toast.failed(other.clone(), cx));
     device.send_modify(Unkept::clear);
     cx.run_until_parked();
@@ -74,7 +71,7 @@ fn a_device_that_does_not_keep_a_file_says_so_once_until_it_keeps_every_one(
 #[test]
 fn a_full_device_is_said_in_the_apps_words() {
     let [_, said] = not_kept(&Why::Full);
-    let said = said.of(Tongue::Korean);
+    let said = said.said(Tongue::brought("ko"));
     assert!(
         said.ends_with("Ducktape가 쓸 저장 공간이 남아 있지 않습니다."),
         "{said}"
@@ -132,7 +129,7 @@ fn a_founders_only_key_is_told_by_where_the_node_runs_until_another_key_is_made(
         for _ in 0..2 {
             founding.update(cx, |_, cx| cx.emit(arrived(node)));
             cx.run_until_parked();
-            let body = said[1].of(Tongue::English).to_string();
+            let body = said[1].english().to_string();
             assert_eq!(rows(&center), [(founder_key(""), body)]);
         }
         let quiet = (shared.toast).read_with(cx, |toast, _| {

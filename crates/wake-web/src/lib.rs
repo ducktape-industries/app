@@ -3,7 +3,10 @@
 //! has landed once it answers, for the browser may stop the worker there.
 #![cfg(target_family = "wasm")]
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+#[macro_use(phrase)]
+extern crate ducktape_locale as _;
+
+use ducktape_locale::Phrase;
 use ducktape_web_store::{said, secrets};
 use wake::{Change, Items};
 use wasm_bindgen::prelude::*;
@@ -21,7 +24,7 @@ impl Items for Kept {
 
     fn change<'a>(&'a self, name: &'a str, change: Change<'a>) -> rt::Fut<'a, Result<(), Phrase>> {
         Box::pin(async move {
-            let logged = |said: Phrase| said.of(Tongue::English).to_string();
+            let logged = |said: Phrase| said.english().to_string();
             let changed = secrets::change(name, |kept| change(kept).map_err(logged)).await;
             changed.map_err(|error| told(name, &error))
         })
@@ -32,10 +35,7 @@ fn told(name: &str, error: &JsValue) -> Phrase {
     let what = format!("this browser did not read or keep `{name}`");
     web_sys::console::error_2(&what.into(), error);
     let error = said(error);
-    phrase(
-        format!("this browser did not read or keep what it holds for pushes: {error}"),
-        format!("이 브라우저가 푸시를 위해 보관하는 정보를 읽거나 쓰지 못했습니다: {error}"),
-    )
+    phrase!(this_browser_did_not_read, error)
 }
 
 fn handed(woken: &wake::Woken) -> Result<String, JsValue> {
@@ -60,6 +60,8 @@ pub async fn answering(id: String) -> Result<String, JsValue> {
     let known = wake::item_of(&Kept, &id).await;
     let (network, ring) = known.ok_or("this browser no longer knows the network that rang")?;
     let links = wake::links(&network, ring).await;
-    let links = links.map_err(|said| JsValue::from_str(said.of(Tongue::English)))?;
+    let links = links.map_err(|said| JsValue::from_str(&said.english()))?;
     Ok(links.answer)
 }
+
+ducktape_locale::sentences!();

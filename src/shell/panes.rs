@@ -16,11 +16,11 @@ pub(in crate::shell) fn label(
     t: ducktape_host::locale::Tongue,
 ) -> Words {
     match content {
-        Content::Empty => t.says("Empty tab", "빈 탭"),
-        Content::Help => t.says("Help", "도움말"),
-        Content::Memory => t.says("Memory", "메모리"),
-        Content::Settings => t.says("Settings", "설정"),
-        Content::HaloLog => t.says("Halo log", "halo 로그"),
+        Content::Empty => say!(t, empty_tab),
+        Content::Help => say!(t, help),
+        Content::Memory => say!(t, memory),
+        Content::Settings => say!(t, settings),
+        Content::HaloLog => say!(t, halo_log),
         Content::View(program) => Words::as_is(screens::program_name(rail, program)),
     }
 }

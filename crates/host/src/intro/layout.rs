@@ -145,8 +145,8 @@ fn lines(text: &str, set: &ShapedLine, wide: f32) -> Vec<Range<usize>> {
 impl Paragraph {
     fn of(page: usize, tongue: Tongue, say: f32, wide: f32, setter: Setter<'_>) -> Self {
         let page = &says::PAGES[page];
-        let claim = page.claim.of(tongue);
-        let text = format!("{claim} {}", page.rest.of(tongue));
+        let claim = page.claim.said(tongue);
+        let text = format!("{claim} {}", page.rest.said(tongue));
         let hand = Hand {
             family: says::SANS,
             size: say,

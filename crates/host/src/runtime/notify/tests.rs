@@ -8,7 +8,7 @@ use super::chain_log::{READ_KEPT_FOR, log_path, stored_rows};
 use super::settings::{FRONT_PREF, NOTIFY_PREF, OTHER_NETWORK_PREF, OpensIn, Permission, Settings};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use view_wire::{
     self as wire,
     methods::{self, Delivery, Notification},
@@ -1195,8 +1195,8 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
     let mut center = Center::default();
     center.open_device_log(device.clone());
     center.post_host(
-        phrase("Ducktape 2 is ready.", "Ducktape 2 준비 완료"),
-        phrase("Restart to update.", "다시 시작하면 업데이트됩니다."),
+        Phrase::as_is("Ducktape 2 is ready."),
+        Phrase::as_is("Restart to update."),
         "update/ready",
         10,
     );
@@ -1217,8 +1217,8 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
     center.post(DEV, &silent, "chat", "Chat", post("hi", ""), 20);
     assert_eq!(titles(&center, DEV), ["hi", "Ducktape 2 is ready."]);
     center.post_host(
-        phrase("Ducktape 3 is ready.", "Ducktape 3 준비 완료"),
-        phrase("Restart to update.", "다시 시작하면 업데이트됩니다."),
+        Phrase::as_is("Ducktape 3 is ready."),
+        Phrase::as_is("Restart to update."),
         "update/ready",
         30,
     );

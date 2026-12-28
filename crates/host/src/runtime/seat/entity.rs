@@ -30,7 +30,7 @@
 //! One tick for what one touch of a keyboard writes, however many edits it
 //! is (ARCHITECTURE, The wire): the turn waits for the work queued behind the
 //! system's call that made them (`turn_once_written`).
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, Tongue};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
@@ -351,26 +351,13 @@ fn why_no_view(network: &crate::runtime::Network, program: &str) -> Phrase {
     let runs_without_one = network.faces.of(program) == Some(Face::NoView);
     let name = crate::runtime::name_as_read(program);
     match runs_without_one {
-        true => phrase(
-            format!("{name} works in the background and has no screen."),
-            format!("{name}은(는) 화면 없이 뒤에서 돌아가는 프로그램입니다."),
-        ),
-        false => phrase(
-            format!("This network no longer runs {name}."),
-            format!("이 네트워크는 이제 {name}을(를) 돌리지 않습니다."),
-        ),
+        true => phrase!(name_works_in_background_and, name),
+        false => phrase!(this_network_no_longer_runs, name),
     }
 }
 
 fn why_nothing_is_drawn(name: &str) -> Phrase {
-    phrase(
-        format!(
-            "{name} has no page of its own. It lays out what Spotlight finds, in Ducktape on a computer."
-        ),
-        format!(
-            "{name}은(는) 따로 여는 화면이 없습니다. 컴퓨터의 Ducktape에서 Spotlight가 찾은 것을 보여 주는 프로그램입니다."
-        ),
-    )
+    phrase!(name_has_no_page_of, name)
 }
 
 impl Seat {
@@ -753,10 +740,7 @@ impl Seat {
         }
         let connection = lock(&self.network.connection).clone();
         if connection.network != ticket.network {
-            ticket.progress = Progress::Failed(phrase(
-                "Return to the network where this view stopped.",
-                "이 화면이 멈춘 네트워크로 돌아가 주세요.",
-            ));
+            ticket.progress = Progress::Failed(phrase!(return_to_network_where_this));
             cx.notify();
             return;
         }
@@ -2612,7 +2596,7 @@ impl Seat {
                     "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
                     self.program(),
                     connection.chain,
-                    why.words.of(Tongue::English),
+                    why.words.english(),
                 ),
                 diagnostics.clone(),
             )
@@ -2620,7 +2604,7 @@ impl Seat {
         if self.ticket.is_some() {
             self.hear_whether_reports_are_taken(cx);
         }
-        let words = why.words.of(Tongue::of(cx)).to_string();
+        let words = why.words.said(Tongue::of(cx)).to_string();
         self.why_it_stopped = Some(why);
         cx.emit(crate::runtime::Turn(vec![Intent::Stopped(words)]));
     }

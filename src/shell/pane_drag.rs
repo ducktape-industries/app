@@ -83,7 +83,7 @@ impl PaneLayer {
     ) -> gpui_kit::AnyElement {
         use gpui_kit::*;
         let (at, grab) = (line.at, layout::GRAB);
-        let name = ducktape_host::locale::Tongue::of(cx).says("Resize the split", "나눈 크기 조절");
+        let name = say!(ducktape_host::locale::Tongue::of(cx), resize_split);
         let hold = div().id(("line", nth)).absolute().occlude();
         let hold = crate::a11y::keyboard(hold.control(Role::Splitter, name), ink.ink)
             .on_mouse_down(

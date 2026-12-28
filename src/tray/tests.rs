@@ -40,7 +40,7 @@ fn snapshot_as(
         named: false,
         headless: false,
         windows: &[],
-        tongue: ducktape_host::locale::Tongue::English,
+        tongue: ducktape_host::locale::Tongue::ENGLISH,
     })
 }
 
@@ -155,8 +155,8 @@ fn an_age_reads_short() {
         (20 * 3_600, "Yesterday", "어제"),
         (4 * 86_400, "4d", "4일"),
     ] {
-        assert_eq!(age(now - ago, now, Tongue::English), english);
-        assert_eq!(age(now - ago, now, Tongue::Korean), korean);
+        assert_eq!(age(now - ago, now, Tongue::ENGLISH), english);
+        assert_eq!(age(now - ago, now, Tongue::brought("ko")), korean);
     }
 }
 
@@ -272,7 +272,7 @@ fn headless_offers_open_and_the_open_windows_beside_open_ducktape() {
         named: false,
         headless: true,
         windows: &windows,
-        tongue: ducktape_host::locale::Tongue::English,
+        tongue: ducktape_host::locale::Tongue::ENGLISH,
     });
     assert_eq!(row_of(&menu.items, "Open Ducktape").pick, Some(Pick::Open));
     assert_eq!(row_of(&menu.items, "Open…").pick, Some(Pick::Spotlight));
@@ -300,7 +300,7 @@ fn the_menu_speaks_korean_once_korean_is_chosen() {
         named: false,
         headless: false,
         windows: &[],
-        tongue: ducktape_host::locale::Tongue::Korean,
+        tongue: ducktape_host::locale::Tongue::brought("ko"),
     });
     let shown = labels(&menu.items);
     assert!(shown.contains(&"Ducktape 종료"), "{shown:?}");
@@ -325,8 +325,8 @@ fn a_launcher_shortcut_the_computer_does_not_give_is_said(cx: &mut gpui_kit::Tes
         ..Default::default()
     };
     let _tray = cx.update(|cx| cx.new(|cx| Tray::new(&app, machine, cx)));
-    let said = app.toast.read_with(cx, |toast, _| {
-        toast.standing().of(Tongue::English).to_string()
-    });
+    let said = app
+        .toast
+        .read_with(cx, |toast, _| toast.standing().english().to_string());
     assert!(said.contains("Ctrl+Nowhere"), "{said:?}");
 }

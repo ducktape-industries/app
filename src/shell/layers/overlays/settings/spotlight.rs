@@ -8,7 +8,7 @@ use crate::shell::entities::{DialogShown, Hindered, SpotlightChoice};
 use crate::shell::keys;
 use crate::shell::shortcuts::{self, Does};
 use ducktape_host::backend::SpotlightFrom;
-use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
 use ducktape_host::runtime::consent::{self, Card, Fact};
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::*;
@@ -18,72 +18,44 @@ use view_wire::methods::Capability;
 fn about(choice: &SpotlightChoice, alone: bool, t: Tongue) -> Words {
     let Some(from) = &choice.from else {
         return match alone {
-            true => t.says(
-                "It comes with the app. When a network you are in offers one, it is listed here too.",
-                "앱에 들어 있습니다. 들어가 있는 네트워크가 Spotlight를 제공하면 여기에 함께 나옵니다.",
-            ),
-            false => t.says(
-                "It comes with the app and changes when the app is updated.",
-                "앱에 들어 있습니다. 앱을 업데이트할 때 함께 바뀝니다.",
-            ),
+            true => say!(t, it_comes_with_app_when),
+            false => say!(t, it_comes_with_app_and),
         };
     };
     let network = &from.network;
     let goes_on = match choice.runs {
-        true => t.says("The one before it goes on.", "이전 버전을 그대로 씁니다."),
-        false => t.says("The default is used for now.", "지금은 기본을 씁니다."),
+        true => say!(t, one_before_it_goes_on),
+        false => say!(t, default_is_used_for_now),
     };
     match (choice.hindered, choice.runs) {
-        (None, _) => t.says(
-            format!("{network} offers it. When {network} changes it, yours changes too."),
-            format!("{network} 네트워크가 제공합니다. {network}에서 고치면 자동으로 바뀝니다."),
-        ),
-        (Some(Hindered::Elsewhere), false) => t.says(
-            format!("This computer is not in {network}, so it uses the default for now. Once it is, it changes to this one."),
-            format!("이 컴퓨터가 {network}에 들어가 있지 않아 지금은 기본을 씁니다. 들어가면 이것으로 바뀝니다."),
-        ),
-        (Some(Hindered::ListedNoMore), false) => t.says(
-            format!("{network} no longer offers it, so the default is used for now."),
-            format!("{network} 네트워크가 더는 제공하지 않아 지금은 기본을 씁니다."),
-        ),
-        (Some(Hindered::Elsewhere | Hindered::ListedNoMore), true) => t.says(
-            format!("It can no longer be had from {network}, so no new version comes. This one goes on working."),
-            format!("{network}에서 더는 받을 수 없어 새 버전이 오지 않습니다. 지금 버전은 계속 쓸 수 있습니다."),
-        ),
-        (Some(Hindered::Coming), _) => t.says(
-            format!("It has not come from {network} yet, so the default is used for now. Once it has, it changes to this one."),
-            format!("{network}에서 아직 받지 못해 지금은 기본을 씁니다. 받으면 이것으로 바뀝니다."),
-        ),
-        (Some(Hindered::AsksFor(Capability::Op)), _) => t.says(
-            format!("The new version was not taken: it wants to write to the network. {goes_on}"),
-            format!("새 버전은 네트워크에 글을 쓰려고 해서 받지 않았습니다. {goes_on}"),
-        ),
-        (Some(Hindered::AsksFor(more)), _) => {
-            let allows = more.allows();
-            t.says(
-                format!("The new version was not taken: it asks for more than Spotlight needs ({}). {goes_on}", allows.english),
-                format!("새 버전은 Spotlight에 필요 없는 권한도 달라고 해서 받지 않았습니다({}). {goes_on}", allows.korean),
-            )
+        (None, _) => say!(t, network_offers_it_when_network, network),
+        (Some(Hindered::Elsewhere), false) => say!(t, this_computer_is_not_in, network),
+        (Some(Hindered::ListedNoMore), false) => say!(t, network_no_longer_offers_it, network),
+        (Some(Hindered::Elsewhere | Hindered::ListedNoMore), true) => {
+            say!(t, it_can_no_longer_be, network)
         }
-        (Some(Hindered::DidNotOpen), _) => t.says(
-            format!("The new version did not open. {goes_on}"),
-            format!("새 버전이 열리지 않았습니다. {goes_on}"),
-        ),
+        (Some(Hindered::Coming), _) => say!(t, it_has_not_come_from, network),
+        (Some(Hindered::AsksFor(Capability::Op)), _) => say!(t, new_version_was_not_taken, goes_on),
+        (Some(Hindered::AsksFor(more)), _) => {
+            let allows = Phrase::of(more.allows());
+            say!(t, new_version_asks_for_more, allows = &allows, goes_on)
+        }
+        (Some(Hindered::DidNotOpen), _) => say!(t, new_version_did_not_open, goes_on),
     }
 }
 
 fn name_of(choice: &SpotlightChoice, t: Tongue) -> Words {
     match &choice.from {
-        None => t.says("Default Spotlight", "기본 Spotlight"),
+        None => say!(t, default_spotlight),
         Some(from) => Words::as_is(format!("{} ({})", choice.name, from.network)),
     }
 }
 
 fn tag(choice: &SpotlightChoice, t: Tongue) -> Option<Words> {
     match (choice.picked, choice.runs) {
-        (true, true) => Some(t.says("In use", "사용 중")),
-        (false, true) => Some(t.says("In use on this computer", "이 컴퓨터에서 사용 중")),
-        (true, false) => Some(t.says("Picked", "선택함")),
+        (true, true) => Some(say!(t, in_use)),
+        (false, true) => Some(say!(t, in_use_on_this_computer)),
+        (true, false) => Some(say!(t, picked)),
         (false, false) => None,
     }
 }
@@ -96,18 +68,12 @@ impl OverlayLayer {
         };
         let t = Tongue::of(cx);
         let opens = match shortcuts::label(Does::Search, cx) {
-            Some(chord) => t.says(
-                format!("The window {chord} opens."),
-                format!("{chord}로 여는 창입니다."),
-            ),
-            None => t.says("The window Search opens.", "검색을 누르면 열리는 창입니다."),
+            Some(chord) => say!(t, window_chord_opens, chord),
+            None => say!(t, window_search_opens),
         };
-        let what = t.says(
-            format!("{opens} What you pick here is used on every computer of yours."),
-            format!("{opens} 여기서 고른 것은 내가 쓰는 모든 컴퓨터에 적용됩니다."),
-        );
+        let what = say!(t, opens_what_you_pick_here, opens);
         let head = [
-            heading(t.says("Spotlight", "Spotlight"), ink),
+            heading(say!(t, spotlight), ink),
             note("settings/spotlight/about", what, ink.muted)
                 .pb(px(12.))
                 .border_b_1()
@@ -136,8 +102,8 @@ impl OverlayLayer {
             let picks = move |cx: &mut App| {
                 let _ = layer.update(cx, |layer, cx| layer.use_spotlight(from.clone(), cx));
             };
-            let named = t.says(format!("Use {name}"), format!("{name} 사용"));
-            let label = t.says("Use", "사용");
+            let named = say!(t, use_name, name);
+            let label = say!(t, use_);
             ink::button_named(id("/use"), label, named, ink::Kind::Small, picks, ink)
         });
         let title = div()
@@ -192,38 +158,26 @@ impl OverlayLayer {
         let t = Tongue::of(cx);
         let network = &from.network;
         let chord = shortcuts::label(Does::Search, cx);
-        let chord = chord.map_or_else(|| t.says("Search", "검색"), Words::as_is);
-        let head = t.says(
-            format!("{chord} opens {network}\u{2019}s Spotlight"),
-            format!("{chord} 창을 {network}의 Spotlight로 바꿉니다"),
-        );
+        let chord = chord.map_or(crate::sentences::search, Phrase::as_is);
         let fact = |label, value| Fact {
             label,
             value,
             mono: false,
         };
-        let words = Card {
-            head: head.clone(),
-            body: t.says(
-                "This Spotlight sees what you search for, what was found, and the agents you can ask, on every network you are in. It never sees what you ask them, and cannot keep any of the rest or send it anywhere.",
-                "이 Spotlight는 내가 찾으려고 입력한 글자와, 들어가 있는 모든 네트워크에서 찾은 결과와 물어볼 수 있는 에이전트를 봅니다. 에이전트에게 묻는 말은 보지 못하고, 본 것을 저장하거나 밖으로 보낼 수도 없습니다.",
-            ),
+        let words = InEach::made(|t| Card {
+            head: say!(t, chord_opens_network_s_spotlight, chord, network),
+            body: say!(t, this_spotlight_sees_what_you),
             source: None,
             facts: vec![
-                fact(t.says("From", "제공"), Words::as_is(network.clone())),
-                fact(
-                    t.says("Used on", "적용"),
-                    t.says("Every computer of yours", "내가 쓰는 모든 컴퓨터"),
-                ),
-                fact(
-                    t.says("New versions", "새 버전"),
-                    t.says("Come by themselves", "자동으로 바뀜"),
-                ),
+                fact(say!(t, from), Words::as_is(network.clone())),
+                fact(say!(t, used_on), say!(t, every_computer_of_yours)),
+                fact(say!(t, new_versions), say!(t, come_by_themselves)),
             ],
             refuse: None,
-            verb: t.says("Switch", "바꾸기"),
+            verb: say!(t, switch),
             danger: false,
-        };
+        });
+        let head = words.said(t).head.clone();
         let layer = cx.entity().downgrade();
         let answer = move |yes: bool, cx: &mut App| {
             let _ = layer.update(cx, |layer, cx| layer.answer_to_use(yes, cx));
@@ -231,7 +185,7 @@ impl OverlayLayer {
         let (approved, left, shut) = (answer.clone(), answer.clone(), answer.clone());
         let palette = ducktape_host::theme::chosen(cx).palette(self.dark(cx));
         let approved = move |cx: &mut App| approved(true, cx);
-        let card = consent::card(words, consent::Hand::Pointer, palette, t, approved, answer);
+        let card = consent::card(&words, consent::Hand::Pointer, palette, t, approved, answer);
         let card = div()
             .id("settings/spotlight/asks")
             .control(Role::Dialog, head)
@@ -277,7 +231,7 @@ mod tests {
     const PAGE: Option<Overlay> = Some(Overlay::Settings(SettingsPage::Spotlight));
 
     fn says(choice: &SpotlightChoice) -> [String; 2] {
-        [Tongue::English, Tongue::Korean].map(|t| about(choice, false, t).to_string())
+        [Tongue::ENGLISH, Tongue::brought("ko")].map(|t| about(choice, false, t).to_string())
     }
 
     fn of_acme(runs: bool, hindered: Option<Hindered>) -> SpotlightChoice {

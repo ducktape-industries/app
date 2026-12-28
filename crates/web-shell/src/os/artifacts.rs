@@ -3,7 +3,7 @@
 //! answers its every read from the node, and a page the node does not pair shows why in the frame.
 
 use ducktape_host::contract::{ArtifactFrame, ArtifactFrames, Artifacts, FramedAt};
-use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
+use ducktape_host::locale::Phrase;
 use noded_client::wire::Artifact;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,14 +11,8 @@ use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 
-const NOT_PAIRED: Both<&'static str> = Both::new(
-    "This node pairs no artifact origin with this page.",
-    "이 노드는 이 페이지와 아티팩트를 짝짓지 않습니다.",
-);
-const NOT_ANNOUNCED: Both<&'static str> = Both::new(
-    "This node announces no artifact origin.",
-    "이 노드는 아티팩트 origin을 알리지 않습니다.",
-);
+const NOT_PAIRED: Phrase = crate::sentences::this_node_pairs_no_artifact;
+const NOT_ANNOUNCED: Phrase = crate::sentences::this_node_announces_no_artifact;
 
 pub struct WebArtifacts;
 
@@ -48,32 +42,26 @@ thread_local! {
 
 fn paired(page: &str, announced: Option<Artifact>) -> Result<String, Phrase> {
     let Some(artifact) = announced else {
-        return Err(NOT_ANNOUNCED.into());
+        return Err(NOT_ANNOUNCED);
     };
     match artifact.pages.iter().any(|listed| listed == page) {
         true => Ok(artifact.origin),
-        false => Err(NOT_PAIRED.into()),
+        false => Err(NOT_PAIRED),
     }
 }
 
 async fn pairing(node: Option<String>) -> Result<String, Phrase> {
-    let node = node.ok_or_else(|| Phrase::from(NOT_ANNOUNCED))?;
+    let node = node.ok_or(NOT_ANNOUNCED)?;
     let announced = noded_client::Client::new(node)
         .artifact()
         .await
-        .map_err(|error| {
-            let said = |said: &str| format!("{said} ({error})");
-            phrase(
-                said(NOT_ANNOUNCED.of(Tongue::English)),
-                said(NOT_ANNOUNCED.of(Tongue::Korean)),
-            )
-        })?;
+        .map_err(|error| phrase!(said_and_its_error, said = &NOT_ANNOUNCED, error))?;
     paired(&crate::node::origin(), announced)
 }
 
 fn said_in_place(why: &Phrase) -> String {
     let escaped = why
-        .of(super::tongue())
+        .said(super::tongue())
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
@@ -246,7 +234,7 @@ impl Sheet {
         let sheet: web_sys::HtmlElement = document.create_element("div").ok()?.unchecked_into();
         let bar: web_sys::HtmlElement = document.create_element("div").ok()?.unchecked_into();
         let close: web_sys::HtmlElement = document.create_element("button").ok()?.unchecked_into();
-        close.set_text_content(Some(&super::tongue().says("Close", "닫기")));
+        close.set_text_content(Some(&say!(super::tongue(), close)));
         let dark = crate::node::page()
             .match_media("(prefers-color-scheme: dark)")
             .ok()
@@ -386,17 +374,11 @@ mod tests {
             paired("https://pond.example", listed.clone()),
             Ok("https://artifact.pond.example".into())
         );
-        assert_eq!(
-            paired("https://elsewhere.example", listed),
-            Err(NOT_PAIRED.into())
-        );
+        assert_eq!(paired("https://elsewhere.example", listed), Err(NOT_PAIRED));
         assert_eq!(
             paired("https://pond.example", announced(&[])),
-            Err(NOT_PAIRED.into())
+            Err(NOT_PAIRED)
         );
-        assert_eq!(
-            paired("https://pond.example", None),
-            Err(NOT_ANNOUNCED.into())
-        );
+        assert_eq!(paired("https://pond.example", None), Err(NOT_ANNOUNCED));
     }
 }

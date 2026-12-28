@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use ducktape_host::backend::Asks;
 use ducktape_host::contract::{KeyKind, KeyLevel, NetworkKeys};
-use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::locale::Phrase;
 use keystore::Kind;
 use keystore::device::{Added, Front, Secret};
 use keystore::kind::Seed;
@@ -499,110 +499,43 @@ fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, Phrase> {
 }
 
 fn words(refusal: Refusal) -> Phrase {
-    let (no_keyring, no_keyring_ko) = match cfg!(target_os = "linux") {
-        true => (
-            " If this device has no keyring, start the app with DUCKTAPE_DEVICE_KEY_STORE=file to keep its key in a file.",
-            " 이 기기에 키링이 없으면 DUCKTAPE_DEVICE_KEY_STORE=file로 앱을 시작해 키를 파일에 보관하세요.",
-        ),
-        false => ("", ""),
-    };
+    let or_in_a_file = cfg!(target_os = "linux");
     match refusal {
         Refusal::Front(status) => keychain_refused(status),
-        Refusal::Locked => phrase(
-            format!(
-                "The system's key store is locked or has no keyring yet. Unlock it or make one, then try again.{no_keyring}"
-            ),
-            format!(
-                "시스템 키 저장소가 잠겨 있거나 아직 키링이 없습니다. 잠금을 풀거나 키링을 만든 뒤 다시 시도하세요.{no_keyring_ko}"
-            ),
-        ),
-        Refusal::Several => phrase(
-            format!(
-                "The system's key store holds more than one {SERVICE} key for this network, so none is used. Remove the one this device doesn't use, then try again."
-            ),
-            format!(
-                "시스템 키 저장소에 이 네트워크의 {SERVICE} 키가 둘 이상 있어 어느 것도 쓰지 않았습니다. 이 기기가 쓰지 않는 키를 지운 뒤 다시 시도하세요."
-            ),
-        ),
-        Refusal::Unanswered => phrase(
-            format!(
-                "The system's key store said no or didn't answer. If it asks, allow this app, then try again.{no_keyring}"
-            ),
-            format!(
-                "시스템 키 저장소가 거부했거나 응답하지 않았습니다. 물어보면 이 앱을 허용한 뒤 다시 시도하세요.{no_keyring_ko}"
-            ),
-        ),
-        Refusal::Elsewhere => phrase(
-            "This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.",
-            "이 기기의 키는 설치된 Ducktape가 Touch ID 뒤에 보관하고 있어, 이 빌드에서는 열 수 없습니다.",
-        ),
-        Refusal::Damaged => phrase(
-            "This device's key is damaged.",
-            "이 기기의 키가 손상되었습니다.",
-        ),
-        Refusal::Another => phrase(
-            "This device already keeps another key for this network.",
-            "이 기기에는 이 네트워크의 다른 키가 이미 있습니다.",
-        ),
+        Refusal::Locked if or_in_a_file => phrase!(key_store_is_locked_or_keep_it_in_a_file),
+        Refusal::Locked => phrase!(key_store_is_locked),
+        Refusal::Several => phrase!(systems_key_store_holds_more, service = SERVICE),
+        Refusal::Unanswered if or_in_a_file => {
+            phrase!(key_store_did_not_answer_or_keep_it_in_a_file)
+        }
+        Refusal::Unanswered => phrase!(key_store_did_not_answer),
+        Refusal::Elsewhere => phrase!(this_devices_key_is_kept),
+        Refusal::Damaged => phrase!(this_devices_key_is_damaged),
+        Refusal::Another => phrase!(this_device_already_keeps_another),
         Refusal::NotMoved(status) => not_moved(status),
-        Refusal::NotMarked => phrase(
-            "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.",
-            "이 기기의 키를 Touch ID 뒤로 옮겼지만, 로그인 키체인에 있던 사본에 옮겼다는 표시를 하지 못했습니다. 키는 두 곳에 안전하게 있습니다. 다시 시도해 여세요.",
-        ),
-        Refusal::TakenAway => phrase(
-            "This device's key was taken away while it was being kept. Try again.",
-            "이 기기의 키를 보관하는 사이에 키가 사라졌습니다. 다시 시도하세요.",
-        ),
-        Refusal::Unread(error) => phrase(
-            format!("This device's key could not be read: {error}"),
-            format!("이 기기의 키를 읽지 못했습니다: {error}"),
-        ),
-        Refusal::Unkept(error) => phrase(
-            format!("This device's key could not be kept: {error}"),
-            format!("이 기기의 키를 보관하지 못했습니다: {error}"),
-        ),
-        Refusal::NotForgotten(error) => phrase(
-            format!("This device's key could not be removed: {error}"),
-            format!("이 기기의 키를 지우지 못했습니다: {error}"),
-        ),
+        Refusal::NotMarked => phrase!(this_devices_key_moved_behind),
+        Refusal::TakenAway => phrase!(this_devices_key_was_taken),
+        Refusal::Unread(error) => phrase!(this_devices_key_could_not, error),
+        Refusal::Unkept(error) => phrase!(this_devices_key_could_not_be, error),
+        Refusal::NotForgotten(error) => phrase!(this_devices_key_could_not_be_removed, error),
     }
 }
 
 fn not_moved(status: i32) -> Phrase {
     tracing::info!(target: "ducktape::keys", status, "data protection keychain refused the move");
-    let (unlock, unlock_ko) = match status {
-        LOCKED => (" Unlock this Mac first.", " 먼저 이 Mac의 잠금을 푸세요."),
-        _ => ("", ""),
-    };
-    phrase(
-        format!(
-            "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time.{unlock}"
-        ),
-        format!(
-            "이 기기의 키를 Touch ID 뒤로 옮기지 못해 원래 자리에 안전하게 두었습니다. 다음에 다시 옮겨 봅니다.{unlock_ko}"
-        ),
-    )
+    match status {
+        LOCKED => phrase!(key_did_not_move_behind_touch_id_unlock_this_mac),
+        _ => phrase!(key_did_not_move_behind_touch_id),
+    }
 }
 
 fn keychain_refused(status: i32) -> Phrase {
     tracing::info!(target: "ducktape::keys", status, "data protection keychain refused");
     match status {
-        CANCELLED => phrase(
-            "Unlocking this device's key was cancelled. Try again, and confirm with Touch ID or your password.",
-            "이 기기의 키 잠금 해제를 취소했습니다. 다시 시도해 Touch ID나 암호로 확인하세요.",
-        ),
-        AUTH_FAILED => phrase(
-            "Touch ID or the password didn't match, so this device's key stayed locked. Try again.",
-            "Touch ID나 암호가 맞지 않아 이 기기의 키가 잠긴 채로 있습니다. 다시 시도하세요.",
-        ),
-        LOCKED => phrase(
-            "macOS didn't let this app ask for Touch ID or your password. If this Mac is locked, unlock it, then try again.",
-            "macOS가 이 앱이 Touch ID나 암호를 묻지 못하게 했습니다. 이 Mac이 잠겨 있으면 잠금을 푼 뒤 다시 시도하세요.",
-        ),
-        _ => phrase(
-            "The system's key store said no or didn't answer. Try again.",
-            "시스템 키 저장소가 거부했거나 응답하지 않았습니다. 다시 시도하세요.",
-        ),
+        CANCELLED => phrase!(unlocking_this_devices_key_was),
+        AUTH_FAILED => phrase!(touch_id_or_password_didnt),
+        LOCKED => phrase!(macos_didnt_let_this_app),
+        _ => phrase!(systems_key_store_said_no),
     }
 }
 
@@ -613,7 +546,7 @@ mod keychain {
     use core_foundation::data::CFData;
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::string::{CFString, CFStringRef};
-    use ducktape_host::locale::Both;
+    use ducktape_host::locale::Phrase;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, msg_send_id};
@@ -642,10 +575,7 @@ mod keychain {
         static kSecUseAuthenticationUIFail: CFStringRef;
     }
 
-    const REASON: Both<&'static str> = Both::new(
-        "open this device's keys for your networks",
-        "이 기기에 있는 네트워크 키 열기",
-    );
+    const REASON: Phrase = crate::sentences::open_this_devices_keys_for;
 
     /// The app's `LAContext`: its one question, and every read its answer allows.
     pub(super) struct Context {
@@ -661,7 +591,7 @@ mod keychain {
         pub(super) fn new() -> Self {
             // SAFETY: `LAContext` is linked above; `new` is its own
             let context: Retained<AnyObject> = unsafe { msg_send_id![class!(LAContext), new] };
-            let reason = NSString::from_str(REASON.of(crate::os::tongue()));
+            let reason = NSString::from_str(&REASON.said(crate::os::tongue()));
             // SAFETY: LAContext's own setter
             let () = unsafe { msg_send![&*context, setLocalizedReason: &*reason] };
             Self { context }
@@ -1353,7 +1283,7 @@ mod tests {
         for (refusal, english, korean) in refusals {
             let which = format!("{refusal:?}");
             let said = words(refusal);
-            let (in_english, in_korean) = (said.of(Tongue::English), said.of(Tongue::Korean));
+            let (in_english, in_korean) = (said.english(), said.said(Tongue::brought("ko")));
             assert!(in_english.contains(english), "{which}: {in_english}");
             assert!(in_korean.contains(korean), "{which}: {in_korean}");
             assert_ne!(in_english, in_korean, "{which}");

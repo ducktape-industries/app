@@ -3,7 +3,6 @@
 use super::{RpcClient, VIEW_SECTION};
 use crate::backend::blobs::{self, Blob, Fetch, Incoming};
 use abi::BlobId;
-use ducktape_locale::phrase;
 use programs::{CodeSection, PageRequest, Query, Reply, SectionLayout};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{path::PathBuf, sync::Mutex};
@@ -445,12 +444,9 @@ async fn read_ranges(
             let (tell, heard) = futures::channel::oneshot::channel();
             told = Some(tell);
             Box::pin(async move {
-                heard.await.unwrap_or_else(|_| {
-                    Err(Fetch::Unreachable(phrase(
-                        "the component stream stopped",
-                        "구성 요소를 받던 연결이 멈췄습니다",
-                    )))
-                })
+                heard
+                    .await
+                    .unwrap_or(Err(Fetch::Unreachable(phrase!(component_stream_stopped))))
             }) as blobs::Pending
         });
         if let Some(blob) = cached(&range).await {

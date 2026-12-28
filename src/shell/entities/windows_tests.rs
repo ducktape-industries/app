@@ -7,14 +7,14 @@ use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
 use crate::ui::layout::Content;
 use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
-use ducktape_host::locale::{Both, Phrase, Tongue};
+use ducktape_host::locale::{InEach, Phrase};
 use ducktape_host::session::Approving;
 use gpui_kit::{AppContext as _, Bounds, TestAppContext, VisualTestContext, point, px, size};
 
 const DESK: (f32, f32) = (1280., 764.);
 
 fn english(said: &Phrase) -> String {
-    said.of(Tongue::English).to_string()
+    said.english().to_string()
 }
 
 /// The app's entities with a console open on a measured desk showing
@@ -1324,7 +1324,7 @@ fn a_views_ask_never_replaces_an_open_dialog(cx: &mut TestAppContext) {
         .windows
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
     let open = |cx: &TestAppContext| overlays.read_with(cx, |it, _| *it.get());
-    let words = Both::<consent::Card>::default();
+    let words = InEach::<consent::Card>::default();
     overlays.update(cx, |it, cx| it.open(Overlay::Approve, cx));
     let _told = consent::queue("chat", 0, words.clone()).expect("queued");
     app.windows

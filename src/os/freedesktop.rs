@@ -559,11 +559,11 @@ fn request(
     }
     let actions = match (clickable, call) {
         (true, true) => vec![
-            (DEFAULT, t.says("Answer", "받기")),
-            (ANSWER, t.says("Answer", "받기")),
-            (DECLINE, t.says("Decline", "거절")),
+            (DEFAULT, say!(t, answer)),
+            (ANSWER, say!(t, answer)),
+            (DECLINE, say!(t, decline)),
         ],
-        (true, false) => [(DEFAULT, t.says("Open", "열기"))]
+        (true, false) => [(DEFAULT, say!(t, open))]
             .into_iter()
             .chain((notice.opens_in).map(|place| (place.word(), place.said(t))))
             .collect(),
@@ -677,7 +677,7 @@ fn a_calls_banner_answers_declines_and_stays() {
         ..Notice::default()
     };
     let quack = Some("/run/quack.wav".to_owned());
-    let (actions, hints, timeout) = request(&call, true, quack, Tongue::English);
+    let (actions, hints, timeout) = request(&call, true, quack, Tongue::ENGLISH);
     assert_eq!(
         actions,
         [
@@ -689,12 +689,12 @@ fn a_calls_banner_answers_declines_and_stays() {
     assert_eq!(timeout, 0);
     assert!(!hints.contains_key("sound-file"), "a call quacked");
     let plain = Notice::default();
-    let (actions, hints, timeout) = request(&plain, true, None, Tongue::Korean);
+    let (actions, hints, timeout) = request(&plain, true, None, Tongue::brought("ko"));
     assert_eq!(
         (actions, hints.len(), timeout),
         (vec!["default".to_owned(), "열기".to_owned()], 1, -1)
     );
-    assert!(request(&plain, false, None, Tongue::English).0.is_empty());
+    assert!(request(&plain, false, None, Tongue::ENGLISH).0.is_empty());
 }
 
 #[cfg(test)]
@@ -710,21 +710,21 @@ fn another_networks_banner_has_a_button_for_the_other_place() {
         ..Notice::default()
     };
     let new = elsewhere(Some(OpensIn::NewWindow));
-    let (actions, ..) = request(&new, true, None, Tongue::Korean);
+    let (actions, ..) = request(&new, true, None, Tongue::brought("ko"));
     assert_eq!(actions, ["default", "열기", "new_window", "새 창으로 열기"]);
     let here = elsewhere(Some(OpensIn::ThisWindow));
-    let (actions, ..) = request(&here, true, None, Tongue::English);
+    let (actions, ..) = request(&here, true, None, Tongue::ENGLISH);
     assert_eq!(
         actions,
         ["default", "Open", "this_window", "Open in this window"]
     );
-    let (actions, ..) = request(&new, false, None, Tongue::English);
+    let (actions, ..) = request(&new, false, None, Tongue::ENGLISH);
     assert!(actions.is_empty(), "a button that opens nothing");
     let ringing = Notice {
         kind: NoticeKind::Call,
         ..new
     };
-    let (actions, ..) = request(&ringing, true, None, Tongue::English);
+    let (actions, ..) = request(&ringing, true, None, Tongue::ENGLISH);
     assert_eq!(actions.len(), 6, "a call has its own two buttons alone");
 
     let row = |opens_in| Click::Row {
@@ -751,7 +751,7 @@ fn a_notice_quacks_and_a_call_keeps_its_ring() {
         &Notice::default(),
         false,
         Some(quack.clone()),
-        Tongue::English,
+        Tongue::ENGLISH,
     );
     assert_eq!(hints["sound-file"], zbus::Variant::from(quack.clone()));
     assert!(!hints.contains_key("sound-name"));
@@ -759,7 +759,7 @@ fn a_notice_quacks_and_a_call_keeps_its_ring() {
         kind: NoticeKind::Call,
         ..Notice::default()
     };
-    let (_, hints, _) = request(&call, false, Some(quack), Tongue::English);
+    let (_, hints, _) = request(&call, false, Some(quack), Tongue::ENGLISH);
     let ring = zbus::Variant::from("phone-incoming-call");
     assert_eq!(hints["sound-name"], ring);
     assert!(!hints.contains_key("sound-file"));

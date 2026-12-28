@@ -449,7 +449,7 @@ impl View {
             true,
         )
         .await
-        .map_err(|why| why.of(ducktape_locale::Tongue::English).to_string())?;
+        .map_err(|why| why.english().to_string())?;
         // nothing snapshots a notifier: no replay is kept for it
         notifier.kept = None;
         Ok(notifier)
@@ -482,10 +482,7 @@ async fn drive(
         .inited(&format!("{} notifier", notifier.program))
         .await
     {
-        return refused(
-            notifier.program,
-            reason.of(ducktape_locale::Tongue::English),
-        );
+        return refused(notifier.program, &reason.english());
     }
     let mut answered = notifier.replies.changes();
     let mut seated = session.borrow().clone();
@@ -504,7 +501,7 @@ async fn drive(
                 }
                 Err(reason) => {
                     tracing::warn!(target: "ducktape::app", program = notifier.program,
-                        reason = %reason.of(ducktape_locale::Tongue::English), "notifier not started again under the new key");
+                        reason = %reason.english(), "notifier not started again under the new key");
                     return;
                 }
             }

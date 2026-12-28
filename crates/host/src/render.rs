@@ -2,7 +2,6 @@
 //! input state; interaction uses the same semantic events the views consume.
 
 use crate::runtime::revised::Given;
-use ducktape_locale::{Tongue, Words};
 use gpui_base::StyledExt as _;
 use gpui_kit::MouseUpEvent;
 use gpui_kit::base::FocusTrapElement as _;

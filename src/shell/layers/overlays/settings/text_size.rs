@@ -25,10 +25,12 @@ impl OverlayLayer {
     }
 
     pub(in crate::shell::layers::overlays) fn set_text_size_typed(&mut self, cx: &mut App) {
-        let typed = text_size_typed(&self.text_size.state.read(cx).value());
-        self.text_size_refused = typed.err();
-        if let Ok(size) = typed {
-            self.choose_text_size(size, cx);
+        match text_size_typed(&self.text_size.state.read(cx).value()) {
+            Ok(size) => {
+                self.text_size_refused = None;
+                self.choose_text_size(size, cx);
+            }
+            Err(refused) => self.text_size_refused = Some(refused),
         }
     }
 
@@ -53,7 +55,7 @@ impl OverlayLayer {
     fn stepper(&self, ink: &Ink, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let t = Tongue::of(cx);
         let drawn = self.drawn_text_size(cx);
-        let refused = self.text_size_refused;
+        let refused = self.text_size_refused.as_ref();
         let steps = |step: Step| {
             let this = cx.entity();
             move |window: &mut Window, cx: &mut App| {
@@ -85,7 +87,7 @@ impl OverlayLayer {
             .field(
                 "text-size",
                 TextField {
-                    label: t.says("Text size", "글자 크기"),
+                    label: say!(t, text_size),
                     private: false,
                     hint: Some(hint(t)),
                     error: refused.map(|refused| refused.said(t)),
@@ -104,8 +106,8 @@ impl OverlayLayer {
             })
             .into_any_element();
         let focused = self.text_size.focused(window, cx);
-        let smaller = t.says("Smaller text", "글자 작게");
-        let larger = t.says("Larger text", "글자 크게");
+        let smaller = say!(t, smaller_text);
+        let larger = say!(t, larger_text);
         let hovered = self.text_size_hovered.clone();
         div()
             .id("text-size/stepper")
@@ -161,13 +163,14 @@ impl OverlayLayer {
             .child(self.stepper(ink, window, cx))
             .children(
                 self.text_size_refused
+                    .as_ref()
                     .map(|refused| ink::alert("text-size-refused", refused.said(t), ink)),
             );
         let this = cx.entity();
         let reset = ink::drawn(
             "text-size/reset".into(),
-            t.says("Reset", "원래대로"),
-            t.says("Reset text size", "글자 크기 원래대로"),
+            say!(t, reset),
+            say!(t, reset_text_size),
             ink::Kind::Small,
             move |click, window, cx| {
                 this.update(cx, |this, cx| {
@@ -186,22 +189,13 @@ impl OverlayLayer {
             .text_size(px(usual * drawn.scale() / window.zoom()))
             .flex_1()
             .min_w_0()
-            .child(words(
-                "text-size/shown",
-                t.says(
-                    "Rooms and pages read at this size.",
-                    "대화와 페이지의 글이 이 크기로 보입니다.",
-                ),
-            ));
+            .child(words("text-size/shown", say!(t, rooms_and_pages_read_at)));
         let system = sans(400, 13.)
             .line_height(px(13. * 1.5))
             .text_color(ink.muted)
             .child(words(
                 "text-size/system",
-                t.says(
-                    "Your computer asks for this size.",
-                    "컴퓨터 설정에서 고른 글자 크기입니다.",
-                ),
+                say!(t, your_computer_asks_for_this),
             ));
         div()
             .flex()
@@ -210,12 +204,7 @@ impl OverlayLayer {
             .py(px(16.))
             .border_b_1()
             .border_color(ink.line)
-            .child(abreast(
-                t.says("Text size", "글자 크기"),
-                hint(t),
-                control,
-                ink,
-            ))
+            .child(abreast(say!(t, text_size), hint(t), control, ink))
             .child(
                 div()
                     .flex()
@@ -229,10 +218,7 @@ impl OverlayLayer {
 }
 
 fn hint(t: Tongue) -> ducktape_host::locale::Words {
-    t.says(
-        "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
-        "모든 창의 글자 크기(포인트)입니다. 보기 › 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 기본 글자 크기는 이 값으로 되돌립니다.",
-    )
+    say!(t, size_of_text_in_every)
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
@@ -411,7 +397,7 @@ mod tests {
         assert_eq!((shown(&mut native), drawn(&mut native)), ("54".into(), 33));
         let refused = |native: &mut VisualTestContext| {
             let nodes = native.update(draw).to_string();
-            nodes.contains(TEXT_SIZE_REFUSED.of(Default::default()))
+            nodes.contains(&*TEXT_SIZE_REFUSED.english())
         };
         assert!(refused(&mut native));
         hits("down", &mut native);

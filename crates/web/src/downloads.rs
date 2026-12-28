@@ -60,17 +60,14 @@ impl Progress {
                 total: Some(total),
             } => {
                 let (received, total) = (megabytes(received), megabytes(total));
-                t.says(
-                    format!("{received} of {total}"),
-                    format!("{total} 중 {received}"),
-                )
+                say!(t, received_of_total, received, total)
             }
             Progress::Receiving {
                 received,
                 total: None,
             } => Words::as_is(megabytes(received)),
-            Progress::Saved => t.says("Saved in Downloads", "다운로드에 저장했습니다"),
-            Progress::Failed => t.says("Failed", "실패"),
+            Progress::Saved => say!(t, saved_in_downloads),
+            Progress::Failed => say!(t, failed),
         }
     }
 }
@@ -288,7 +285,7 @@ mod tests {
         assert!(downloads.update(receiving(7, 250, 1000)));
         assert_eq!(downloads.rows()[0].progress.fraction(), Some(0.25));
         assert_eq!(
-            downloads.rows()[0].progress.said(Tongue::English),
+            downloads.rows()[0].progress.said(Tongue::ENGLISH),
             "0.0 MB of 0.0 MB"
         );
         assert!(
@@ -331,7 +328,7 @@ mod tests {
             total: None,
         };
         assert_eq!(progress.fraction(), None);
-        assert_eq!(progress.said(Tongue::Korean), "2.5 MB");
+        assert_eq!(progress.said(Tongue::brought("ko")), "2.5 MB");
         let mut downloads = Downloads::default();
         downloads.begin(4, Path::new("/nonexistent-j790"), "s.iso");
         downloads.update(receiving(4, 2_500_000, -1));

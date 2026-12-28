@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 #[cfg(feature = "passkey")]
 use identity::{CONSENT_NAMESPACE, Consent, Op, Query, Reply};
 #[cfg(feature = "passkey")]
@@ -24,10 +24,7 @@ use super::RpcClient;
 #[cfg(feature = "passkey")]
 use super::identity::{create_seated, named, submit_seated};
 
-const NO_PASSKEYS: Both<&str> = Both::new(
-    "This device can't use passkeys.",
-    "이 기기에서는 패스키를 쓸 수 없습니다.",
-);
+const NO_PASSKEYS: Phrase = crate::sentences::this_device_cant_use_passkeys;
 
 /// One touch of a passkey: a WebAuthn ceremony on the auth page's RP ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,12 +80,8 @@ pub enum Answer {
 
 impl Answer {
     pub fn of_page(json: &str) -> Result<Answer, Phrase> {
-        let value: serde_json::Value = serde_json::from_str(json).map_err(|_| {
-            phrase(
-                "The browser sent back something unreadable. Try again.",
-                "브라우저가 읽을 수 없는 응답을 보냈습니다. 다시 시도하세요.",
-            )
-        })?;
+        let value: serde_json::Value = serde_json::from_str(json)
+            .map_err(|_| phrase!(browser_sent_back_something_unreadable))?;
         if let Some(error) = value["error"].as_str() {
             return Err(refusal(error));
         }
@@ -96,12 +89,7 @@ impl Answer {
             value[field]
                 .as_str()
                 .and_then(|text| B64.decode(text).ok())
-                .ok_or_else(|| {
-                    phrase(
-                        format!("The browser's answer is missing {field}. Try again."),
-                        format!("브라우저의 응답에 {field} 값이 없습니다. 다시 시도하세요."),
-                    )
-                })
+                .ok_or_else(|| phrase!(browsers_answer_is_missing_field, field))
         };
         match value["op"].as_str() {
             Some("create") => Answer::created(binary("publicKey")?),
@@ -111,10 +99,7 @@ impl Answer {
                 signature: binary("signature")?,
                 user_handle: binary("userHandle").ok(),
             })),
-            _ => Err(phrase(
-                "The browser's answer names no step. Try again.",
-                "브라우저의 응답에 단계가 없습니다. 다시 시도하세요.",
-            )),
+            _ => Err(phrase!(browsers_answer_names_no_step)),
         }
     }
 
@@ -128,12 +113,8 @@ impl Answer {
         der_signature: &[u8],
         user_handle: Option<Vec<u8>>,
     ) -> Result<Answer, Phrase> {
-        let signature = raw_signature(der_signature).ok_or_else(|| {
-            phrase(
-                "The browser returned a signature Ducktape can't read.",
-                "브라우저가 Ducktape이 읽을 수 없는 서명을 보냈습니다.",
-            )
-        })?;
+        let signature = raw_signature(der_signature)
+            .ok_or(phrase!(browser_returned_signature_ducktape_cant))?;
         Ok(Answer::Asserted(Assertion {
             authenticator_data,
             client_data_json,
@@ -144,7 +125,7 @@ impl Answer {
 
     #[cfg(not(feature = "passkey"))]
     fn created(_: Vec<u8>) -> Result<Answer, Phrase> {
-        Err(NO_PASSKEYS.into())
+        Err(NO_PASSKEYS)
     }
 
     #[cfg(feature = "passkey")]
@@ -158,10 +139,7 @@ impl Answer {
 
 #[cfg(feature = "passkey")]
 fn unusable_key() -> Phrase {
-    phrase(
-        "The browser returned a key Ducktape can't use.",
-        "브라우저가 Ducktape이 쓸 수 없는 키를 보냈습니다.",
-    )
+    phrase!(browser_returned_key_ducktape_cant)
 }
 
 /// A passkey's signature as keyscheme's envelope takes it, the signature raw `R ‖ S`.
@@ -186,26 +164,11 @@ impl Assertion {
 
 pub fn refusal(error: &str) -> Phrase {
     match error {
-        "NotAllowedError" | "AbortError" => phrase(
-            "The passkey step was cancelled or timed out. Try again.",
-            "패스키 단계가 취소됐거나 시간이 지났습니다. 다시 시도하세요.",
-        ),
-        "InvalidStateError" => phrase(
-            "That authenticator already holds a passkey for this account.",
-            "그 인증기에는 이미 이 계정의 패스키가 있습니다.",
-        ),
-        "SecurityError" => phrase(
-            "The browser refused a passkey on this page.",
-            "브라우저가 이 페이지에서 패스키를 거절했습니다.",
-        ),
-        "NotSupportedError" => phrase(
-            "This browser or authenticator doesn't support passkeys.",
-            "이 브라우저나 인증기는 패스키를 지원하지 않습니다.",
-        ),
-        other => phrase(
-            format!("The passkey step failed ({other}). Try again."),
-            format!("패스키 단계가 실패했습니다 ({other}). 다시 시도하세요."),
-        ),
+        "NotAllowedError" | "AbortError" => phrase!(passkey_step_was_cancelled_or),
+        "InvalidStateError" => phrase!(that_authenticator_already_holds_passkey),
+        "SecurityError" => phrase!(browser_refused_passkey_on_this),
+        "NotSupportedError" => phrase!(this_browser_or_authenticator_doesnt),
+        other => phrase!(passkey_step_failed_other_try, other),
     }
 }
 
@@ -237,9 +200,7 @@ fn der_integer(der: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 
 #[cfg(feature = "passkey")]
 fn passkeys() -> Result<&'static dyn crate::contract::Passkeys, Phrase> {
-    crate::contract::os()
-        .passkeys()
-        .ok_or_else(|| NO_PASSKEYS.into())
+    crate::contract::os().passkeys().ok_or(NO_PASSKEYS)
 }
 
 #[cfg(feature = "passkey")]
@@ -249,10 +210,7 @@ async fn touched(touch: Touch) -> Result<Answer, Phrase> {
 
 #[cfg(feature = "passkey")]
 fn another_step() -> Phrase {
-    phrase(
-        "The browser answered a different step. Try again.",
-        "브라우저가 다른 단계에 응답했습니다. 다시 시도하세요.",
-    )
+    phrase!(browser_answered_different_step_try)
 }
 
 #[cfg(feature = "passkey")]
@@ -277,7 +235,7 @@ pub async fn create_account(
     _: &super::NetworkSeat,
     _: &str,
 ) -> Result<Option<(u64, String)>, Phrase> {
-    Err(NO_PASSKEYS.into())
+    Err(NO_PASSKEYS)
 }
 
 #[cfg(not(feature = "passkey"))]
@@ -285,7 +243,7 @@ pub async fn sign_in(
     _: &RpcClient,
     _: &super::NetworkSeat,
 ) -> Result<Option<(u64, String)>, Phrase> {
-    Err(NO_PASSKEYS.into())
+    Err(NO_PASSKEYS)
 }
 
 #[cfg(feature = "passkey")]
@@ -354,12 +312,7 @@ pub async fn create_account(
         "2/2",
     )
     .await?;
-    let frame = passkey_frame(body, &assertion).ok_or_else(|| {
-        phrase(
-            "That was a different passkey than the one just made. Choose the new one.",
-            "방금 만든 패스키가 아닙니다. 새로 만든 것을 고르세요.",
-        )
-    })?;
+    let frame = passkey_frame(body, &assertion).ok_or(phrase!(that_was_different_passkey_than))?;
     submit(client, frame.encode()).await?;
     Ok(Some((number, name.to_owned())))
 }
@@ -394,10 +347,7 @@ pub async fn sign_in(
     .await?;
     let proof = consent.proof();
     if !KeyScheme::Secp256r1.verify(&key, CONSENT_NAMESPACE, &preimage, &proof) {
-        return Err(phrase(
-            "That was a different passkey than the first one. Use the same passkey both times.",
-            "처음과 다른 패스키입니다. 두 번 모두 같은 패스키를 쓰세요.",
-        ));
+        return Err(phrase!(that_was_different_passkey_than_first));
     }
     let add = Op::AddKey {
         scheme,
@@ -427,10 +377,7 @@ async fn passkey_on(
             return Ok(key);
         }
     }
-    Err(phrase(
-        format!("That passkey isn't on its account on {network} any more. Use another way in."),
-        format!("이 패스키는 이제 {network} 계정에 없습니다. 다른 방법으로 로그인하세요."),
-    ))
+    Err(phrase!(that_passkey_isnt_on_its, network))
 }
 
 #[cfg(feature = "passkey")]
@@ -461,10 +408,7 @@ async fn genesis_of(client: &RpcClient, seat: &NetworkSeat) -> Result<[u8; 32], 
     super::networks::told_apart(&status.network, &status.genesis)?;
     match crate::runtime::chain_of(&status) == seat.chain() {
         true => Ok(status.genesis),
-        false => Err(phrase(
-            "This node now runs another network. Connect to it again.",
-            "이 노드는 이제 다른 네트워크의 노드입니다. 다시 연결하세요.",
-        )),
+        false => Err(phrase!(this_node_now_runs_another)),
     }
 }
 
@@ -505,19 +449,11 @@ fn account_of_handle(
 ) -> Result<u64, Phrase> {
     let handle = handle
         .and_then(|bytes| <&[u8; 40]>::try_from(bytes).ok())
-        .ok_or_else(|| {
-            phrase(
-                "That passkey wasn't made by Ducktape. Choose a Ducktape passkey.",
-                "Ducktape에서 만든 패스키가 아닙니다. Ducktape 패스키를 고르세요.",
-            )
-        })?;
+        .ok_or(phrase!(that_passkey_wasnt_made_by))?;
     let (tag, number) = handle.split_at(32);
     let ours = [chain_tag(genesis), name_tag(network)];
     if !ours.iter().any(|ours| tag == ours) {
-        return Err(phrase(
-            format!("That passkey belongs to another network. Choose one for {network}."),
-            format!("다른 네트워크의 패스키입니다. {network}의 패스키를 고르세요."),
-        ));
+        return Err(phrase!(that_passkey_belongs_to_another, network));
     }
     Ok(u64::from_le_bytes(number.try_into().expect("8 bytes")))
 }
@@ -672,7 +608,7 @@ mod tests {
     #[test]
     fn where_passkeys_do_not_work_a_flow_ends_before_it_asks_or_makes_anything() {
         use crate::contract::testing::passkeys_for_test;
-        let not_here = phrase("Not at this address.", "이 주소에서는 안 됩니다.");
+        let not_here = Phrase::as_is("Not at this address.");
         passkeys_for_test(Some(Err(not_here.clone())));
         let client = RpcClient::new("http://127.0.0.1:9");
         let seat = crate::backend::test_seat("testkit");

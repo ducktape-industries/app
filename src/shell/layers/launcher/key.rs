@@ -32,37 +32,30 @@ impl LauncherLayer {
         let locked = account.key == KeySeat::Locked;
         let (label, headline, lead) = match (password_kept, locked, failed) {
             (true, _, _) => (
-                t.says(format!("{network} · locked"), format!("{network} · 잠김")),
-                t.says(format!("Sign in to {network}"), format!("{network}에 로그인")),
-                Some(
-                    t.says("This device's key still has a password from before. Type it once; the system keeps the key after that.", "이 기기의 키에 예전 비밀번호가 아직 있습니다. 한 번 입력하면 그 뒤로는 시스템이 키를 보관합니다."),
-                ),
+                say!(t, network_locked, network),
+                say!(t, sign_in_to_network, network),
+                Some(say!(t, this_devices_key_still_has)),
             ),
             (false, true, _) => (
-                t.says(format!("{network} · locked"), format!("{network} · 잠김")),
-                t.says(format!("Sign in to {network}"), format!("{network}에 로그인")),
+                say!(t, network_locked, network),
+                say!(t, sign_in_to_network, network),
                 None,
             ),
             (false, false, true) => (
-                t.says("Key", "키"),
-                t.says("The key didn't open", "키가 열리지 않았습니다"),
-                Some(t.says("The system holds this device's key and didn't hand it over.", "시스템이 이 기기의 키를 가지고 있지만 넘겨주지 않았습니다.")),
+                say!(t, key),
+                say!(t, key_didnt_open),
+                Some(say!(t, system_holds_this_devices_key)),
             ),
             (false, false, false) => (
-                t.says("Key", "키"),
-                t.says("Opening this device's key", "이 기기의 키를 여는 중"),
-                Some(
-                    t.says("It signs what you write, and the system keeps it: no password, nothing to write down.", "내가 쓰는 것에 서명하고 시스템이 보관합니다. 비밀번호도, 적어 둘 것도 없습니다."),
-                ),
+                say!(t, key),
+                say!(t, opening_this_devices_key),
+                Some(say!(t, it_signs_what_you_write)),
             ),
         };
         let other_chain = session.other_chain.then(|| {
             ink::note(
                 "words",
-                t.says(
-                    format!("This is a different network also called {network}. It gets its own key on this device."),
-                    format!("이름이 같은 다른 {network} 네트워크입니다. 이 기기에서 따로 키를 받습니다."),
-                ),
+                say!(t, this_is_different_network_also, network),
                 ink.muted,
             )
             .id("other-chain")
@@ -73,10 +66,10 @@ impl LauncherLayer {
             let input = self.fields.password.input(
                 "password",
                 TextField {
-                    label: t.says("Password for this device's key", "이 기기 키의 비밀번호"),
+                    label: say!(t, password_for_this_devices_key),
                     hint: None,
                     private: false,
-                    error: failed.then(|| account.error.of(t).clone()),
+                    error: failed.then(|| account.error.said(t)),
                     size: 15.,
                 },
                 cx,
@@ -84,9 +77,9 @@ impl LauncherLayer {
             let focused = self.fields.password.focused(window, cx);
             field(
                 "password-label",
-                t.says("Password for this device's key", "이 기기 키의 비밀번호"),
+                say!(t, password_for_this_devices_key),
                 field_box(input, focused, failed, 44., &ink).into_any_element(),
-                failed.then(|| alert("unlock-error", account.error.of(t).clone(), &ink)),
+                failed.then(|| alert("unlock-error", account.error.said(t), &ink)),
                 &ink,
             )
             .into_any_element()
@@ -96,28 +89,15 @@ impl LauncherLayer {
         let opening = !(password_kept || locked || failed);
         let key_row = |progress| {
             let waits_for = match progress {
-                Progress::Done => t.says("The system handed it over", "시스템이 넘겨주었습니다"),
-                _ => t.says(
-                    "Waiting for the system to hand it over",
-                    "시스템이 넘겨주기를 기다리는 중",
-                ),
+                Progress::Done => say!(t, system_handed_it_over),
+                _ => say!(t, waiting_for_system_to_hand),
             };
-            row(
-                t.says("This device's key", "이 기기의 키"),
-                waits_for,
-                progress,
-            )
+            row(say!(t, this_devices_key), waits_for, progress)
         };
         let account_row = |progress| {
             row(
-                t.says(
-                    format!("Your account on {network}"),
-                    format!("{network}의 내 계정"),
-                ),
-                t.says(
-                    "The node says whether this key has one",
-                    "이 키에 계정이 있는지 노드가 알려 줍니다",
-                ),
+                say!(t, your_account_on_network, network),
+                say!(t, node_says_whether_this_key),
                 progress,
             )
         };
@@ -127,9 +107,9 @@ impl LauncherLayer {
             (true, true) => vec![key_row(Progress::Done), account_row(Progress::Running)],
         };
         let primary = match (password_kept || locked, failed) {
-            (true, _) => Some(t.says("Unlock", "잠금 해제")),
-            (false, true) => Some(t.says("Try again", "다시 시도")),
-            (false, false) => no_key_seated.then(|| t.says("Unlock", "잠금 해제")),
+            (true, _) => Some(say!(t, unlock)),
+            (false, true) => Some(say!(t, try_again)),
+            (false, false) => no_key_seated.then(|| say!(t, unlock)),
         }
         .map(|text| {
             ink::button(
@@ -141,8 +121,8 @@ impl LauncherLayer {
                 &ink,
             )
         });
-        let loose_error = (failed && !password_kept)
-            .then(|| alert("unlock-error", account.error.of(t).clone(), &ink));
+        let loose_error =
+            (failed && !password_kept).then(|| alert("unlock-error", account.error.said(t), &ink));
         let form = div()
             .flex()
             .flex_col()
@@ -150,29 +130,14 @@ impl LauncherLayer {
             .children(other_chain)
             .children(password)
             .children(loose_error)
-            .children(opening.then(|| {
-                progress(
-                    t.says("Signing in", "로그인하는 중"),
-                    &opening_steps,
-                    &ink,
-                    t,
-                )
-            }))
+            .children(opening.then(|| progress(say!(t, signing_in), &opening_steps, &ink, t)))
             .children(step_rows(&opening_steps, &ink, t));
         let now = match (opening, awaiting) {
             (false, _) => None,
-            (true, false) => Some(t.says("Waiting for the system", "시스템을 기다리는 중")),
-            (true, true) => Some(t.says(
-                format!("Your account on {network}"),
-                format!("{network}의 내 계정"),
-            )),
+            (true, false) => Some(say!(t, waiting_for_system)),
+            (true, true) => Some(say!(t, your_account_on_network, network)),
         };
-        let nudge = (opening && primary.is_none()).then(|| {
-            t.says(
-                "This screen moves on by itself.",
-                "이 화면은 저절로 넘어갑니다.",
-            )
-        });
+        let nudge = (opening && primary.is_none()).then(|| say!(t, this_screen_moves_on_by));
         self.frame(
             LauncherScreen {
                 id: "sign-in",

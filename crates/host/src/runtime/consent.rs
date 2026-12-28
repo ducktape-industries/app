@@ -19,7 +19,7 @@
 //! The camera and microphone are asked for by `runtime::devices`, which keeps the yes; its card signs
 //! nothing, and its no is "Don't allow".
 //!
-//! [`words`] is what a card says, in both languages; [`card`] draws it, the same on every device.
+//! [`words`] is what a card says, in each language the app brings; [`card`] draws it, the same on every device.
 //! The ask waits here, as a notice waits in `notify::center`: the
 //! request's `op.submit` task queues an [`Ask`] once its words are whole
 //! (the target's description read), parks on its answer, and wakes the
@@ -31,7 +31,7 @@
 //! per view at a time: a second while one waits is refused as it would be queued ([`queue_in`]). That
 //! one, and one with no window to ask in ([`let_go`]), is refused `not_asked`, so a view never takes
 //! it for the person's no. A device's ask waits its turn behind any other ([`queue_device_in`]).
-use crate::locale::Both;
+use crate::locale::InEach;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
@@ -98,7 +98,7 @@ pub struct Ask {
     pub program: &'static str,
     /// The view that asks; none for a request from outside the app, or a notifier's.
     pub view: Option<u64>,
-    pub words: Both<Card>,
+    pub words: InEach<Card>,
     signs: bool,
     tell: tokio::sync::oneshot::Sender<bool>,
 }
@@ -152,7 +152,7 @@ fn lock_in(waiting: &'static Queue) -> std::sync::MutexGuard<'static, VecDeque<A
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn queued_front() -> (u64, Both<Card>) {
+pub fn queued_front() -> (u64, InEach<Card>) {
     let queue = waiting();
     let mut asks = lock_in(queue);
     loop {
@@ -169,7 +169,7 @@ pub fn queued_front() -> (u64, Both<Card>) {
 
 /// The front ask, as the dialog draws it: its id and its words. `None`
 /// while nothing waits.
-pub fn front() -> Option<(u64, Both<Card>)> {
+pub fn front() -> Option<(u64, InEach<Card>)> {
     lock().front().map(|ask| (ask.id, ask.words.clone()))
 }
 
@@ -190,7 +190,7 @@ pub fn askers() -> Vec<Asker> {
 }
 
 /// What ask `id` says, while it waits.
-pub fn words_of(id: u64) -> Option<Both<Card>> {
+pub fn words_of(id: u64) -> Option<InEach<Card>> {
     (lock().iter())
         .find(|ask| ask.id == id)
         .map(|ask| ask.words.clone())
@@ -240,7 +240,7 @@ pub(super) fn queue_in(
     waiting: &'static Queue,
     program: &'static str,
     view: Option<u64>,
-    words: Both<Card>,
+    words: InEach<Card>,
 ) -> Option<Told> {
     let asks = lock_in(waiting);
     let one_waits =
@@ -256,7 +256,7 @@ pub(super) fn queue_device_in(
     waiting: &'static Queue,
     program: &'static str,
     instance: u64,
-    words: Both<Card>,
+    words: InEach<Card>,
 ) -> Told {
     let view = Some(instance);
     last_in(waiting, lock_in(waiting), false, program, view, words)
@@ -268,7 +268,7 @@ fn last_in(
     signs: bool,
     program: &'static str,
     view: Option<u64>,
-    words: Both<Card>,
+    words: InEach<Card>,
 ) -> Told {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let (tell, told) = tokio::sync::oneshot::channel();
@@ -285,7 +285,7 @@ fn last_in(
 }
 
 /// The card of a request from outside the app, behind every ask that waits.
-pub fn queue_outside(words: Both<Card>) -> Told {
+pub fn queue_outside(words: InEach<Card>) -> Told {
     let waiting = waiting();
     let told = last_in(waiting, lock_in(waiting), true, "gateway", None, words);
     moved();
@@ -294,7 +294,7 @@ pub fn queue_outside(words: Both<Card>) -> Told {
 
 /// [`queue_in`] this thread's queue.
 #[cfg(any(test, feature = "test-support"))]
-pub fn queue(program: &'static str, instance: u64, words: Both<Card>) -> Option<Told> {
+pub fn queue(program: &'static str, instance: u64, words: InEach<Card>) -> Option<Told> {
     queue_in(waiting(), program, Some(instance), words)
 }
 
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn an_ask_lives_only_as_long_as_its_request() {
         let mut woken = changes_channel();
-        let words = Both::default();
+        let words = InEach::default();
         let told = queue("t", 1, words.clone()).expect("queued");
         let (id, _) = front().expect("waits");
         assert!(queue("t", 1, words.clone()).is_none(), "one per view");

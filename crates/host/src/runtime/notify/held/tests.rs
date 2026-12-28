@@ -93,7 +93,7 @@ fn a_row_says_what_its_program_is_called_here_and_is_said_again_as_that_moves() 
             ..Default::default()
         }],
     };
-    let reading = || Reading::of(Tongue::English, &rail);
+    let reading = || Reading::of(Tongue::ENGLISH, &rail);
     let named = told.moved_to(held(&center, CHAIN), reading(), 161);
     assert_eq!(ids(&named), [row]);
     assert_eq!(named.put[0].name, "Rooms");

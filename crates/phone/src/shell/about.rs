@@ -10,7 +10,7 @@
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::{Root, home, join};
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::{Listing, RailRow, Ships};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -37,17 +37,14 @@ pub fn page(
         .justify_between()
         .child(look::hit(
             "about/copy-link",
-            t.says("Copy link", "링크 복사"),
+            say!(t, copy_link),
             "icons/link.svg",
             cx.listener(move |root, _, _, cx| root.copy_link(program, cx)),
             palette,
         ));
     let description = match (&listing, &row) {
         (Some(listing), _) => Words::as_is(listing.description.clone()),
-        (None, Some(_)) if !ships_a_view => t.says(
-            "A program with no screen of its own.",
-            "자기 화면이 없는 프로그램입니다.",
-        ),
+        (None, Some(_)) if !ships_a_view => say!(t, program_with_no_screen_of),
         (None, Some(row)) => Words::as_is(row.description.clone()),
         (None, None) => Words::as_is(""),
     };
@@ -79,7 +76,7 @@ pub fn page(
     let open = opens.then(|| {
         join::button(
             "about/open",
-            t.says("Open", "열기"),
+            say!(t, open),
             join::Kind::Primary,
             None,
             join::Stands::Ready,
@@ -99,24 +96,20 @@ pub fn page(
         .children(open)
         .child(div().h(px(1.)).bg(palette.border()));
     if let Some(listing) = listing {
-        let count = listing.capabilities.len();
-        let counted = match count {
-            1 => t.says("1 capability", "권한 1개"),
-            count => t.says(format!("{count} capabilities"), format!("권한 {count}개")),
-        };
+        let counted = say!(t, count_capabilities, count = listing.capabilities.len());
         body = body
             .child(section(
                 "about/capabilities",
-                t.says("Capabilities", "권한"),
+                say!(t, capabilities),
                 Some(counted),
                 palette,
             ))
             .children(listing.capabilities.iter().map(|capability| {
-                let allows = capability.allows();
+                let allows = Phrase::of(capability.allows());
                 fact(
                     format!("about/capability/{}", capability.as_str()),
                     Words::as_is(capability.as_str()),
-                    t.says(allows.english, allows.korean),
+                    allows.said(t),
                     false,
                     palette,
                 )

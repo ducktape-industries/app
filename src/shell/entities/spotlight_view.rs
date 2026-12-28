@@ -796,7 +796,7 @@ impl Numbering<'_> {
             row: self.number(row, &key),
             title: row.title.to_string(),
             meta: row.meta.to_string(),
-            kind: row.kind.of(self.t).to_string(),
+            kind: row.kind.said(self.t).to_string(),
             network: network.unwrap_or_default(),
             app: matches!(row.spot, Spot::Open(_)),
             used: ran.map_or(0, |(_, times)| u32::try_from(times).unwrap_or(u32::MAX)),

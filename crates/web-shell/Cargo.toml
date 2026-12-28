@@ -13,6 +13,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ducktape-locale.workspace = true
 # the policy an artifact is served under
 ducktape-artifact-fence.workspace = true
 design.workspace = true
@@ -57,3 +58,6 @@ console_error_panic_hook = "0.1"
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.78"
 web-sys = { version = "0.3", features = ["WheelEvent", "WheelEventInit"] }
+
+[build-dependencies]
+sentences.workspace = true

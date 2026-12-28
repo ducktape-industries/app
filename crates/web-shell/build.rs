@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 fn main() {
+    sentences::build();
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo's OUT_DIR"));
     let mut table = String::from("pub(crate) const ICONS: &[(&str, &[u8])] = &[\n");
     if let Some(dir) = std::env::var_os("DEP_GPUI_KIT_DEFAULT_ICONS_ICONS_DIR") {

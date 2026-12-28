@@ -79,19 +79,13 @@ impl Woken {
         Woken {
             id: "unread".into(),
             title: Words::as_is("Ducktape"),
-            body: tongue.says(
-                "A notice came that this device could not open. Open Ducktape to see it.",
-                "이 기기에서 열지 못한 알림이 왔습니다. Ducktape를 열어 확인하세요.",
-            ),
+            body: say!(tongue, notice_came_that_this_device),
             ..Self::default()
         }
     }
 
     pub(crate) fn unread(network: &Network, change: Option<u64>, voice: &Voice) -> Self {
-        let body = voice.tongue.says(
-            "A new notice. Open Ducktape to read it.",
-            "새 알림이 왔습니다. Ducktape를 열어 확인하세요.",
-        );
+        let body = say!(voice.tongue, new_notice_open_ducktape_to);
         let id = match change {
             Some(change) => format!("{}/{change}", network.chain),
             None => format!("{}/unread", network.chain),
@@ -126,9 +120,7 @@ impl Woken {
 
     pub(crate) fn over(network: &Network, added: u64, voice: &Voice) -> Self {
         Woken {
-            body: voice
-                .tongue
-                .says("A notice was taken back.", "알림 하나가 취소되었습니다."),
+            body: say!(voice.tongue, notice_was_taken_back),
             ..Self::at(network, added, Kind::Over, voice)
         }
     }

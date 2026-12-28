@@ -1,0 +1,194 @@
+{
+  "auth_page_isnt_address_passkeys_can": [
+    "{auth_page} isn't an address passkeys can use.",
+    "{auth_page, particle, 은/는} 패스키를 쓸 수 있는 주소가 아닙니다."
+  ],
+  "browser": [
+    "browser",
+    "브라우저"
+  ],
+  "browser_blocked_passkey_window_allow": [
+    "The browser blocked the passkey window. Allow pop-ups for this page and try again.",
+    "브라우저가 패스키 창을 막았습니다. 이 페이지의 팝업을 허용한 뒤 다시 시도하세요."
+  ],
+  "browser_cannot_seal_a_key": [
+    "This browser can't seal a key in WebCrypto, so it can't keep one to sign in with: {why}",
+    "이 브라우저는 WebCrypto로 키를 봉인할 수 없어, 로그인에 쓸 키를 보관할 수 없습니다: {why}"
+  ],
+  "browser_could_not_read_it": [
+    "This browser could not read it just now, so Ducktape did not open.",
+    "이 브라우저가 지금 그 내용을 읽지 못해 Ducktape를 열지 않았습니다."
+  ],
+  "browser_ended_lock_it_did": [
+    "the browser ended a lock it did not grant",
+    "브라우저가 내주지 않은 잠금을 끝냈습니다"
+  ],
+  "browser_gave_no_lock": [
+    "this browser gave no lock across its tabs: {why}",
+    "이 브라우저가 여러 탭에 걸친 잠금을 내주지 않았습니다: {why}"
+  ],
+  "browser_has_no_storage_left": [
+    "This browser has no storage left for Ducktape.",
+    "이 브라우저에 Ducktape가 쓸 저장 공간이 남아 있지 않습니다."
+  ],
+  "browser_signed_length_bytes_not": [
+    "The browser signed {length} bytes, not 64.",
+    "브라우저의 서명이 64바이트가 아니라 {length}바이트입니다."
+  ],
+  "browsers_key_did_not_sign": [
+    "This browser's key did not sign: {why}",
+    "이 브라우저의 키로 서명하지 못했습니다: {why}"
+  ],
+  "browsers_key_store_refused": [
+    "This browser's key store refused: {why}",
+    "이 브라우저의 키 저장소가 거부했습니다: {why}"
+  ],
+  "browsers_key_would_not_open": [
+    "This browser's key would not open: {why}",
+    "이 브라우저의 키를 열지 못했습니다: {why}"
+  ],
+  "close": [
+    "Close",
+    "닫기"
+  ],
+  "ducktape_is_updating": [
+    "Ducktape is updating. Close its other tabs to go on.",
+    "Ducktape를 업데이트하고 있습니다. 열려 있는 다른 Ducktape 탭을 닫으면 이어집니다."
+  ],
+  "ducktape_to_use_screen_reader": [
+    "Ducktape. To use a screen reader, press Command Option Z.",
+    "Ducktape. 스크린 리더를 쓰려면 Command Option Z를 누르세요."
+  ],
+  "ducktape_to_use_screen_reader_press": [
+    "Ducktape. To use a screen reader, press Control Alt Z.",
+    "Ducktape. 스크린 리더를 쓰려면 Control Alt Z를 누르세요."
+  ],
+  "get_notices_on_this_device": [
+    "Get notices on this {device}",
+    "이 {device}에서 알림 받기"
+  ],
+  "in_safari_tap_share_then": [
+    "In Safari, tap Share, then Add to Home Screen, and open Ducktape from there.",
+    "Safari에서 공유를 누르고 홈 화면에 추가를 고른 뒤, 거기서 Ducktape를 여세요."
+  ],
+  "kept_files_path_is_not": [
+    "a kept file's path is not UTF-8",
+    "저장할 파일의 경로가 UTF-8이 아닙니다"
+  ],
+  "kept_secret_does_not_open": [
+    "A secret this browser keeps does not open: {why}",
+    "이 브라우저에 보관한 비밀 값이 열리지 않습니다: {why}"
+  ],
+  "key_has_no_public_half": [
+    "This browser's key has no public half it can read: {why}",
+    "이 브라우저의 키에서 공개 키를 읽지 못했습니다: {why}"
+  ],
+  "loading_ducktape": [
+    "Loading Ducktape",
+    "Ducktape를 불러오는 중"
+  ],
+  "name_could_not_be_opened": [
+    "{name} could not be opened. Add it again.",
+    "{name, particle, 을/를} 열지 못했습니다. 다시 추가하세요."
+  ],
+  "new_ducktape_is_ready": [
+    "A new Ducktape is ready.",
+    "새 Ducktape가 준비됐습니다."
+  ],
+  "newer_ducktape_is_open": [
+    "A newer Ducktape is open in another tab. Reload this one to go on.",
+    "다른 탭에 더 새로운 Ducktape가 열려 있습니다. 이 탭을 새로 고치면 이어집니다."
+  ],
+  "page_ended_before_its_file": [
+    "the page ended before its file was kept",
+    "파일을 저장하기 전에 페이지가 끝났습니다"
+  ],
+  "page_stopped": [
+    "The page stopped:",
+    "페이지가 멈추었습니다:"
+  ],
+  "passkey_window_didnt_move_on": [
+    "The passkey window didn't move on. Try again.",
+    "패스키 창이 다음으로 넘어가지 않았습니다. 다시 시도하세요."
+  ],
+  "passkey_window_stopped_answering_try": [
+    "The passkey window stopped answering. Try again.",
+    "패스키 창이 응답을 멈췄습니다. 다시 시도하세요."
+  ],
+  "passkeys_cant_be_used_now": [
+    "Passkeys can't be used now: {auth_host} didn't answer.",
+    "지금은 패스키를 쓸 수 없습니다. {auth_host}에서 응답이 없습니다."
+  ],
+  "passkeys_dont_work_at_this": [
+    "Passkeys don't work at this address. They do in the desktop app.",
+    "이 주소에서는 패스키를 쓸 수 없습니다. 데스크톱 앱에서는 쓸 수 있습니다."
+  ],
+  "reload": [
+    "Reload",
+    "새로 고침"
+  ],
+  "reload_to_start_again": [
+    "Reload to start again.",
+    "새로 고침하면 다시 시작합니다."
+  ],
+  "reload_to_update": [
+    "Reload to update.",
+    "새로 고치면 업데이트됩니다."
+  ],
+  "said_and_its_error": [
+    "{said} ({error})",
+    "{said} ({error})"
+  ],
+  "screen_reader_support_is_off": [
+    "Screen reader support is off",
+    "스크린 리더 지원을 껐습니다"
+  ],
+  "screen_reader_support_is_on": [
+    "Screen reader support is on",
+    "스크린 리더 지원을 켰습니다"
+  ],
+  "this_browser_cant_tell_which": [
+    "This browser can't tell which network its key is for: {error}",
+    "이 브라우저가 어느 네트워크의 키인지 알 수 없습니다: {error}"
+  ],
+  "this_browsers_key_isnt_open": [
+    "This browser's key isn't open.",
+    "이 브라우저의 키가 열려 있지 않습니다."
+  ],
+  "this_browsers_key_store_did": [
+    "This browser's key store did not keep the key it was given.",
+    "이 브라우저의 키 저장소가 받은 키를 보관하지 않았습니다."
+  ],
+  "this_node_announces_no_artifact": [
+    "This node announces no artifact origin.",
+    "이 노드는 아티팩트 origin을 알리지 않습니다."
+  ],
+  "this_node_pairs_no_artifact": [
+    "This node pairs no artifact origin with this page.",
+    "이 노드는 이 페이지와 아티팩트를 짝짓지 않습니다."
+  ],
+  "this_page_cant_hear_passkey": [
+    "This page can't hear the passkey window.",
+    "이 페이지가 패스키 창의 응답을 들을 수 없습니다."
+  ],
+  "this_page_has_no_origin": [
+    "This page has no origin for the passkey to answer.",
+    "이 페이지에는 패스키가 응답할 origin이 없습니다."
+  ],
+  "turn_off_screen_reader_support": [
+    "Turn off screen reader support",
+    "스크린 리더 지원 끄기"
+  ],
+  "turn_on_screen_reader_support": [
+    "Turn on screen reader support",
+    "스크린 리더 지원 켜기"
+  ],
+  "what_this_browser_keeps_under": [
+    "what this browser keeps under this name is not a file's bytes",
+    "이 브라우저가 이 이름으로 보관한 것은 파일 내용이 아닙니다"
+  ],
+  "what_you_keep_here_is_here": [
+    "What you keep here is still here, your key included.",
+    "저장된 내용과 키는 그대로 있습니다."
+  ]
+}

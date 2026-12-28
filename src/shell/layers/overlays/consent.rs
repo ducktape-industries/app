@@ -25,8 +25,7 @@ impl OverlayLayer {
         let Some(words) = consent::words_of(ask) else {
             return div().into_any_element();
         };
-        let words = words.of(t).clone();
-        let title = words.head.clone();
+        let title = words.said(t).head.clone();
         let windows = self.app.windows.clone();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
@@ -43,7 +42,7 @@ impl OverlayLayer {
             true => consent::Hand::Finger { letters },
             false => consent::Hand::Pointer,
         };
-        let body = consent::card(words, hand, theme.palette(dark), t, approved, answer);
+        let body = consent::card(&words, hand, theme.palette(dark), t, approved, answer);
         if touch {
             return self.consent_sheet(ask, title, body, window, cx);
         }

@@ -2,7 +2,7 @@
 //! whole screen in its own process and sends its pictures as BGRA rows to a loopback port this side listens on only
 //! while a share waits, after the share's token; [`Broadcaster`] hands both to it and shows the system's picker.
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::io::Read;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
@@ -43,12 +43,8 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     feed.once_stopped(move || {
         let _ = TcpStream::connect(("127.0.0.1", port));
     });
-    let token = (broadcaster.pick)(port).ok_or_else(|| {
-        Status::Failed(phrase(
-            "The screen share could not be offered.",
-            "화면 공유를 시작할 수 없었습니다.",
-        ))
-    })?;
+    let token =
+        (broadcaster.pick)(port).ok_or(Status::Failed(phrase!(screen_share_could_not_be)))?;
     let stream = first_admitted(&listener, &token, feed)?;
     drop(listener);
     let reader = stream.try_clone().map_err(failed)?;
@@ -110,19 +106,12 @@ fn next_picture(stream: &mut impl Read) -> Result<Picture, Status> {
     let (width, height, row) = (word(0), word(4), word(8) as usize);
     let fits = (1..=SIDE).contains(&width) && (1..=SIDE).contains(&height);
     if !fits || row != width as usize * 4 {
-        return Err(Status::Failed(phrase(
-            "The screen share sent a picture no screen has the size of.",
-            "화면 공유가 화면 크기에 맞지 않는 영상을 보냈습니다.",
-        )));
+        return Err(Status::Failed(phrase!(screen_share_sent_picture_no)));
     }
     let mut rows = vec![0; row * height as usize];
     stream.read_exact(&mut rows).map_err(gone)?;
-    rows_to_bgra(&rows, row, width, height, false).ok_or_else(|| {
-        Status::Failed(phrase(
-            "The screen share sent only part of a picture.",
-            "화면 공유가 영상을 일부만 보냈습니다.",
-        ))
-    })
+    rows_to_bgra(&rows, row, width, height, false)
+        .ok_or(Status::Failed(phrase!(screen_share_sent_only_part)))
 }
 
 impl Source for Screen {

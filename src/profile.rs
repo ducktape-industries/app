@@ -10,7 +10,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
+use ducktape_host::locale::Phrase;
 use noded_client::words::{self, Told};
 use tracing::{info, warn};
 
@@ -81,7 +81,7 @@ pub(crate) fn launch() -> Launch {
 
 pub(crate) fn claim(launch: &Launch) -> Result<Claim, String> {
     let config = crate::backend::config_dir()?;
-    let sockets = sockets_dir().map_err(|why| why.of(Tongue::English).to_string())?;
+    let sockets = sockets_dir().map_err(|why| why.english().to_string())?;
     claim_at(&config, &sockets, launch).map_err(|error| format!("{}: {error}", config.display()))
 }
 
@@ -119,7 +119,7 @@ fn sockets_dir() -> Result<PathBuf, Phrase> {
     let dir = std::env::temp_dir().join(format!("ducktape-{uid}"));
     own_private(&dir, uid).map_err(|error| {
         let why = words::why(&error);
-        Phrase::each(|t| Words::as_is(format!("{}: {}", dir.display(), why.of(t))))
+        phrase!(what_and_why, what = dir.display(), why)
     })?;
     Ok(dir)
 }
@@ -130,9 +130,8 @@ fn own_private(dir: &Path, uid: u32) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(dir)?;
     match meta.is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o777 == 0o700 {
         true => Ok(()),
-        false => Err(std::io::Error::other(Told(phrase(
-            "not a directory of this user's alone",
-            "이 사용자만 쓰는 폴더가 아닙니다",
+        false => Err(std::io::Error::other(Told(phrase!(
+            not_directory_of_this_users
         )))),
     }
 }
@@ -181,7 +180,7 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
             Ok(Claim::HandedOver)
         }
         Err(reason) => {
-            warn!(target: TARGET, event = "profile_busy", socket = %socket.display(), reason = %reason.of(Tongue::English), "another copy holds this profile and took nothing: this launch waits for it to quit");
+            warn!(target: TARGET, event = "profile_busy", socket = %socket.display(), reason = %reason.english(), "another copy holds this profile and took nothing: this launch waits for it to quit");
             Ok(Claim::Busy(Busy {
                 activation: launch.activation.clone(),
                 lock,
@@ -197,10 +196,7 @@ fn hand_over(socket: &Path, launch: &Launch) -> Result<(), Phrase> {
     let said = answered(stream, &asked).map_err(|error| words::why(&error))?;
     match said == TAKEN {
         true => Ok(()),
-        false => Err(phrase(
-            "it did not take this launch",
-            "이번 실행을 받지 않았습니다",
-        )),
+        false => Err(phrase!(it_did_not_take_this)),
     }
 }
 
@@ -214,7 +210,7 @@ fn answered(mut stream: UnixStream, asked: &[u8]) -> std::io::Result<Vec<u8>> {
 
 pub(crate) fn asked_of_the_running_copy(words: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let config = crate::backend::config_dir()?;
-    let sockets = sockets_dir().map_err(|why| why.of(Tongue::English).to_string())?;
+    let sockets = sockets_dir().map_err(|why| why.english().to_string())?;
     asked_at(&socket_of(&config, &sockets), words).map_err(|error| error.to_string())
 }
 
@@ -249,7 +245,7 @@ impl Profile {
             .take();
         tell(pipe, listener.is_ok());
         if let Err(error) = &listener {
-            warn!(target: TARGET, event = "profile_unbound", error = %error.of(Tongue::English), "a later launch of this profile can't hand over to this copy");
+            warn!(target: TARGET, event = "profile_unbound", error = %error.english(), "a later launch of this profile can't hand over to this copy");
         }
         Self {
             lock,
@@ -318,6 +314,7 @@ fn serve_on(listener: &UnixListener, deliver: &dyn Fn(Launch) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::locale::Tongue;
 
     fn held(claim: Claim) -> Profile {
         match claim {
@@ -484,7 +481,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o700);
         let anothers = own_private(&dir, uid + 1).unwrap_err();
         assert_eq!(
-            *words::why(&anothers).of(Tongue::Korean),
+            words::why(&anothers).said(Tongue::brought("ko")),
             "이 사용자만 쓰는 폴더가 아닙니다"
         );
         let file = root.path().join("file");

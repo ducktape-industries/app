@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ducktape_av::web::call::{Decoded, VideoReceiver, VideoSender, VoiceSender};
 use ducktape_av::{CameraFeed, SOUND_FRAME, Status};
-use ducktape_locale::Both;
+use ducktape_locale::Phrase;
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use rt::time::Instant;
@@ -30,7 +30,7 @@ impl VoiceOut {
     pub(super) fn new(
         objects: Arc<Outbox>,
         teller: &Teller,
-        sends: Both<&'static str>,
+        sends: Phrase,
     ) -> Result<Self, String> {
         let numbering = RefCell::new(AudioNumbering::default());
         let packet = move |body| {
@@ -43,7 +43,7 @@ impl VoiceOut {
             });
         };
         let teller = teller.clone();
-        let failed = move |why: String| teller.say(News::Unsent(unsent(sends, &why)));
+        let failed = move |why: String| teller.say(News::Unsent(unsent(&sends, &why)));
         VoiceSender::new(VOICE_BITRATE, packet, failed).map(Self)
     }
 
@@ -113,7 +113,7 @@ impl Pictures {
                 }
                 Woke::Asked(Made::Failed(why)) => {
                     if std::mem::replace(&mut broke, true) {
-                        break teller.say(News::Unsent(unsent(PICTURE, &why)));
+                        break teller.say(News::Unsent(unsent(&PICTURE, &why)));
                     }
                     sender = opened(&feed, &tell);
                     if let Some(sender) = &sender {

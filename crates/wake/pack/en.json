@@ -1,0 +1,19 @@
+{
+  "a_network_may_word": {
+    "network_answered_notice_in_shape": "the network answered a notice in a shape this app does not read",
+    "network_says_nothing_of_this": "the network says nothing of this ring",
+    "networks_node_has_not_come": "the network's node has not come to this notice yet",
+    "new_notice_open_ducktape_to": "A new notice. Open Ducktape to read it.",
+    "notice_came_that_this_device": "A notice came that this device could not open. Open Ducktape to see it.",
+    "notice_was_taken_back": "A notice was taken back.",
+    "this_devices_store_made_no": "this device's store made no change it was asked for",
+    "this_notice_takes_no_answer": "this notice takes no answer any more",
+    "what_this_device_keeps_for": "what this device keeps for pushes could not be written: {error}"
+  },
+  "no_network_may_word": {
+    "agents": "Agents",
+    "this_devices_store_refused_why": "this device's store refused: {why}",
+    "unread": "Unread",
+    "waiting_for_you": "Waiting for you"
+  }
+}

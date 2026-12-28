@@ -1,7 +1,7 @@
 //! Spotlight's rows and the running of one: the one list of what a person can find and run,
 //! and the one way a row runs, which Spotlight and the app gateway both use. The gateway's list is
 //! the app's own: which view lays Spotlight out never moves it.
-use ducktape_host::locale::{Phrase, Words, phrase};
+use ducktape_host::locale::Phrase;
 use gpui_kit::{App, AsyncApp, Entity};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -198,14 +198,9 @@ pub(crate) fn said(title: &str, ran: &Ran) -> Phrase {
     match ran {
         Ran::Done(said) if said.is_empty() => Phrase::as_is(title.to_owned()),
         Ran::Done(said) => Phrase::as_is(said.clone()),
-        Ran::Refused(reason) => {
-            Phrase::each(|t| Words::as_is(format!("{title}: {}", reason.of(t))))
-        }
-        Ran::Cancelled => phrase(format!("{title}: let go"), format!("{title}: 취소됨")),
-        Ran::Unconfirmed => phrase(
-            format!("{title}: it could not be confirmed done"),
-            format!("{title}: 완료 확인 불가"),
-        ),
+        Ran::Refused(reason) => phrase!(what_and_why, what = title, why = reason),
+        Ran::Cancelled => phrase!(title_let_go, title),
+        Ran::Unconfirmed => phrase!(title_it_could_not_be, title),
     }
 }
 

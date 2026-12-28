@@ -44,98 +44,60 @@ fn row_id(one: &One) -> SharedString {
 }
 
 fn quoted(name: Words, t: Tongue) -> Words {
-    t.says(format!("“{name}”"), format!("‘{name}’"))
+    say!(t, name_quoted, name)
 }
 
-fn why(unfit: Unfit, press: &Keystroke, on: Keyboard, t: Tongue) -> Words {
+fn why(unfit: &Unfit, press: &Keystroke, on: Keyboard, t: Tongue) -> Words {
     let key = on.says(press);
     let held = match on.is_a_macs() {
-        true => t.says("⌘, ⌥ or ⌃", "⌘, ⌥, ⌃ 중 하나와"),
-        false => t.says("Ctrl or Alt", "Ctrl이나 Alt와"),
+        true => say!(t, one_of_the_holding_keys),
+        false => say!(t, ctrl_or_alt),
     };
     match unfit {
         Unfit::Edits(edit) => {
             let edit = edit.said(t);
-            t.says(
-                format!("{key} is {edit} wherever you type, so it stays that."),
-                format!("{key}: 글을 쓰는 모든 곳에서 {edit}에 쓰는 키라 바꿀 수 없습니다."),
-            )
+            say!(t, key_is_edit_wherever_you, key, edit)
         }
-        Unfit::Moves => t.says(
-            format!("{key} alone moves and picks. Hold {held} with it."),
-            format!("{key}: 이것만 누르면 옮겨 다니고 고르는 키입니다. {held} 함께 누르세요."),
-        ),
-        Unfit::Types => t.says(
-            format!("{key} alone types. Hold {held} with it."),
-            format!("{key}: 이것만 누르면 글자가 써집니다. {held} 함께 누르세요."),
-        ),
-        Unfit::Browsers => t.says(
-            format!("The browser keeps {key} for itself."),
-            format!("{key}: 브라우저가 쓰는 키라 여기까지 오지 않습니다."),
-        ),
+        Unfit::Moves => say!(t, key_alone_moves_and_picks, key, held),
+        Unfit::Types => say!(t, key_alone_types_hold_held, key, held),
+        Unfit::Browsers => say!(t, browser_keeps_key_for_itself, key),
         Unfit::NoNumber => {
             let (gives, like) = (on.cap(&press.key), on.a_number());
-            t.says(
-                format!("This one goes by a number, and these keys give {gives}. Press keys like {like}."),
-                format!("숫자로 고르는 단축키인데 누른 키는 {gives}입니다. {like}처럼 숫자와 함께 누르세요."),
-            )
+            say!(t, this_one_goes_by_number, gives, like)
         }
-        Unfit::NotFromOutside => t.says(
-            format!("The system does not hand {key} over from another app. Try other keys."),
-            format!(
-                "{key}: 다른 앱에 있을 때는 시스템이 넘겨주지 않는 키입니다. 다른 키를 써 보세요."
-            ),
-        ),
+        Unfit::NotFromOutside => say!(t, system_does_not_hand_key, key),
     }
 }
 
 fn taken(listed: &Listed, one: &One, by: &[Holder], cx: &App) -> Words {
     let (held, t) = (&listed.held, Tongue::of(cx));
     let keeps_any = by.iter().any(|holder| !holder.left.is_empty());
-    let which = match keeps_any {
-        true => "a key",
-        false => "the key",
-    };
     let has = uses(listed, one, by, cx).into_iter().map(|(key, names)| {
-        t.says(
-            format!("{key} is {which} for {}.", in_line(&names, " and ")),
-            format!("{key}: 지금 {}에 쓰는 키입니다.", in_line(&names, ", ")),
-        )
+        let names = in_line(&names, t);
+        match keeps_any {
+            true => say!(t, key_is_one_of_those_for, key, names),
+            false => say!(t, key_is_the_one_for, key, names),
+        }
     });
     let left = match (by, keeps_any) {
-        ([_], false) => t.says(
-            "Moved here, that one is left with none.",
-            "옮기면 그쪽에는 키가 없어집니다.",
-        ),
-        (_, false) => t.says(
-            "Moved here, they are left with none.",
-            "옮기면 모두 키가 없어집니다.",
-        ),
+        ([_], false) => say!(t, moved_here_that_one_is),
+        (_, false) => say!(t, moved_here_they_are_left),
         ([only], true) => {
             let left = held.said(&only.one, &only.left);
-            t.says(
-                format!("Moved here, that one keeps {left}."),
-                format!("옮겨도 그쪽에는 {left}이(가) 남습니다."),
-            )
+            say!(t, moved_here_that_one_keeps, left)
         }
         (_, true) => {
             let each = by.iter().map(|holder| {
                 let whose = whose(listed, one, &holder.one, cx);
                 let left = held.said(&holder.one, &holder.left);
                 let left = match left.is_empty() {
-                    true => t.says(
-                        format!("{whose} is left with none"),
-                        format!("{whose} 없음"),
-                    ),
-                    false => t.says(format!("{whose} keeps {left}"), format!("{whose} {left}")),
+                    true => say!(t, whose_is_left_with_none, whose),
+                    false => say!(t, whose_keeps_left, whose, left),
                 };
                 left.to_string()
             });
             let each: Vec<String> = each.collect();
-            t.says(
-                format!("Moved here, {}.", in_line(&each, " and ")),
-                format!("옮긴 뒤에 남는 키: {}.", in_line(&each, ", ")),
-            )
+            say!(t, moved_here, each = in_line(&each, t))
         }
     };
     Words::joined(has.chain([left]), " ")
@@ -166,7 +128,7 @@ fn whose(listed: &Listed, one: &One, by: &One, cx: &App) -> Words {
     match program(by).filter(|its| program(one).as_ref() != Some(its)) {
         Some(program) => {
             let view = listed.name_of(&program);
-            t.says(format!("{name} in {view}"), format!("{view}의 {name}"))
+            say!(t, name_in_view, name, view)
         }
         None => name,
     }
@@ -206,13 +168,10 @@ impl OverlayLayer {
             }
         }
         page.extend(self.views_groups(&listed, ink, cx));
-        page.push(subheading(t.says("Always these", "바꿀 수 없는 키"), ink).pt(px(24.)));
+        page.push(subheading(say!(t, always_these), ink).pt(px(24.)));
         page.push(note(
             "settings/shortcuts/always",
-            t.says(
-                "Every app has them, so nothing else can take them.",
-                "어느 앱에서나 같은 키라 다른 단축키로 쓸 수 없습니다.",
-            ),
+            say!(t, every_app_has_them_so),
             ink.muted,
         ));
         let fixed = shortcuts::fixed(t, held.on).into_iter().enumerate();
@@ -235,13 +194,10 @@ impl OverlayLayer {
         let mut groups = Vec::new();
         let writing = listed.writes();
         if !writing.is_empty() {
-            groups.push(subheading(t.says("Writing", "글쓰기"), ink).pt(px(24.)));
+            groups.push(subheading(say!(t, writing), ink).pt(px(24.)));
             groups.push(note(
                 "settings/shortcuts/writing",
-                t.says(
-                    "Heard while you write, in messages and pages.",
-                    "메시지나 페이지에 글을 쓰는 동안 씁니다.",
-                ),
+                say!(t, heard_while_you_write_in),
                 ink.muted,
             ));
             groups.extend(writing.iter().map(|one| self.row(one, listed, ink, cx)));
@@ -277,25 +233,13 @@ impl OverlayLayer {
         cx: &mut Context<Self>,
     ) -> Vec<Div> {
         let what = match held.on {
-            Keyboard::Mac => t.says(
-                "Press a shortcut, then the keys you want for it. They are the same on every Mac of yours.",
-                "단축키를 누른 다음 원하는 키를 누르세요. 바꾼 키는 내가 쓰는 모든 Mac에 적용됩니다.",
-            ),
-            Keyboard::Linux => t.says(
-                "Press a shortcut, then the keys you want for it. They are the same on every Linux computer of yours.",
-                "단축키를 누른 다음 원하는 키를 누르세요. 바꾼 키는 내가 쓰는 모든 Linux 컴퓨터에 적용됩니다.",
-            ),
-            Keyboard::MacPage => t.says(
-                "Press a shortcut, then the keys you want for it. They are the same in every browser you use on a Mac.",
-                "단축키를 누른 다음 원하는 키를 누르세요. 바꾼 키는 내가 Mac에서 쓰는 모든 브라우저에 적용됩니다.",
-            ),
-            Keyboard::Page => t.says(
-                "Press a shortcut, then the keys you want for it. They are the same in every browser you use, except on a Mac.",
-                "단축키를 누른 다음 원하는 키를 누르세요. 바꾼 키는 Mac을 뺀 내 모든 브라우저에 적용됩니다.",
-            ),
+            Keyboard::Mac => say!(t, press_shortcut_then_keys_you),
+            Keyboard::Linux => say!(t, press_shortcut_then_keys_you_want),
+            Keyboard::MacPage => say!(t, press_shortcut_then_keys_you_want_for),
+            Keyboard::Page => say!(t, press_shortcut_then_keys_you_want_for_it),
         };
         let mut head = vec![
-            heading(t.says("Shortcuts", "단축키"), ink),
+            heading(say!(t, shortcuts), ink),
             note("settings/shortcuts/about", what, ink.muted),
         ];
         let differs = shortcuts::any_changed(held, self.prefs.read(cx).get());
@@ -313,7 +257,7 @@ impl OverlayLayer {
         head.push(match self.asks_all_back & differs {
             false => acts.pt(px(12.)).child(ink::button(
                 "settings/shortcuts/all-back",
-                t.says("Reset all", "모두 처음대로"),
+                say!(t, reset_all),
                 ink::Kind::Small,
                 asks(true),
                 !differs,
@@ -325,16 +269,12 @@ impl OverlayLayer {
                     let _ = layer.update(cx, |layer, cx| {
                         layer.asks_all_back = false;
                         shortcuts::put_all_back(&held, &layer.prefs, cx);
-                        let said = Tongue::of(cx)
-                            .says("Every shortcut is reset", "모두 처음대로 돌렸습니다");
+                        let said = say!(Tongue::of(cx), every_shortcut_is_reset);
                         spoken::say(said, cx);
                         cx.notify();
                     });
                 };
-                let asked = t.says(
-                    "Every key you chose goes back to the one it came with.",
-                    "내가 바꾼 키가 모두 처음 키로 돌아갑니다.",
-                );
+                let asked = say!(t, every_key_you_chose_goes);
                 let asked =
                     ink::alerting(note_text(ink.ink), "settings/shortcuts/all-asked", asked)
                         .min_w_0();
@@ -342,7 +282,7 @@ impl OverlayLayer {
                     .child(asked)
                     .child(ink::button(
                         "settings/shortcuts/all-back/yes",
-                        t.says("Reset all", "모두 처음대로"),
+                        say!(t, reset_all),
                         ink::Kind::Small,
                         puts_back,
                         false,
@@ -350,7 +290,7 @@ impl OverlayLayer {
                     ))
                     .child(ink::link_running(
                         "settings/shortcuts/all-back/no",
-                        t.says("Cancel", "취소"),
+                        say!(t, cancel),
                         asks(false),
                         true,
                         ink,
@@ -373,11 +313,11 @@ impl OverlayLayer {
         let name = one.name(cx);
         let labels = held.labels(one);
         let aloud = match held.aloud(one) {
-            aloud if aloud.is_empty() => t.says("no key", "키 없음"),
+            aloud if aloud.is_empty() => say!(t, no_key_in_text),
             aloud => Words::as_is(aloud.join(", ")),
         };
         let about = listed.about(one, cx);
-        let change = t.says("Press to change it", "누르면 바꿉니다");
+        let change = say!(t, press_to_change_it);
         let told = about.clone().into_iter().chain([change]);
         let hover = ink.surface;
         let listens = one.clone();
@@ -402,16 +342,11 @@ impl OverlayLayer {
         let was = match (held.is_chosen(one), lost.is_empty()) {
             (true, true) => held
                 .given_label(one)
-                .map(|given| t.says(format!("{given} at first"), format!("처음에는 {given}"))),
+                .map(|given| say!(t, given_at_first, given)),
             (_, false) => {
                 let now = uses(listed, one, &lost, cx)
                     .into_iter()
-                    .map(|(key, names)| {
-                        t.says(
-                            format!("{key} is now {}", in_line(&names, " and ")),
-                            format!("{key}: 지금은 {}", in_line(&names, ", ")),
-                        )
-                    });
+                    .map(|(key, names)| say!(t, key_is_now, key, names = in_line(&names, t)));
                 Some(Words::joined(now, ", "))
             }
             (false, true) => None,
@@ -424,8 +359,8 @@ impl OverlayLayer {
             };
             ink::link_in_window(
                 SharedString::from(format!("{id}/back")),
-                t.says("Reset", "처음대로"),
-                t.says(format!("Reset {name}"), format!("{name}: 처음대로")),
+                say!(t, reset),
+                say!(t, reset_name, name),
                 goes_back,
                 ink,
             )
@@ -434,7 +369,7 @@ impl OverlayLayer {
         let none = held.labels(one).is_empty().then(|| {
             crate::a11y::said_otherwise(sans(400, 13.))
                 .text_color(ink.muted)
-                .child(t.says("None", "없음"))
+                .child(say!(t, none))
         });
         let was = was.map(|was| {
             sans(400, 12.)
@@ -471,22 +406,13 @@ impl OverlayLayer {
         let (pressed, said, is_refused) = match &stands {
             Stands::Listens => {
                 let said = match one.counts() {
-                    true => t.says(
-                        format!("Press keys like {}. Esc stops.", held.on.a_number()),
-                        format!(
-                            "{}처럼 숫자와 함께 누르세요. Esc는 취소입니다.",
-                            held.on.a_number()
-                        ),
-                    ),
-                    false => t.says(
-                        "Press the keys you want. Esc stops.",
-                        "원하는 키를 누르세요. Esc는 취소입니다.",
-                    ),
+                    true => say!(t, press_keys_like_on_esc, on = held.on.a_number()),
+                    false => say!(t, press_keys_you_want_esc),
                 };
                 (None, said, false)
             }
             Stands::Unfit(key, unfit) => {
-                let said = why(*unfit, key, held.on, t);
+                let said = why(unfit, key, held.on, t);
                 (Some(held.on.says(key)), said, true)
             }
             Stands::Taken { keys, by, .. } => {
@@ -497,14 +423,8 @@ impl OverlayLayer {
         let waits = pressed.is_none();
         let field = div()
             .id(LISTENS)
-            .control(
-                Role::Button,
-                t.says(format!("New keys for {name}"), format!("{name}: 새 키")),
-            )
-            .aria_description(t.says(
-                "The next keys you press are it. Esc stops.",
-                "다음에 누르는 키로 정합니다. Esc는 취소입니다.",
-            ))
+            .control(Role::Button, say!(t, new_keys_for_name, name))
+            .aria_description(say!(t, next_keys_you_press_are))
             .track_focus(&self.stop(LISTENS, cx))
             .min_w(px(150.))
             .h(px(ink::tall(30.)))
@@ -528,7 +448,7 @@ impl OverlayLayer {
                     })
                     .child(match pressed {
                         Some(pressed) => Words::as_is(pressed),
-                        None => t.says("Press keys…", "키를 누르세요…"),
+                        None => say!(t, press_keys),
                     }),
             );
         let layer = cx.entity().downgrade();
@@ -542,7 +462,7 @@ impl OverlayLayer {
         let does_first = match stands {
             Stands::Taken { .. } => Some(ink::button_in_window(
                 "settings/shortcuts/move",
-                t.says("Move it here", "여기로 옮기기"),
+                say!(t, move_it_here),
                 ink::Kind::Small,
                 act(Self::takes_it),
                 false,
@@ -551,8 +471,8 @@ impl OverlayLayer {
             _ => has_keys.then(|| {
                 ink::link_in_window(
                     "settings/shortcuts/none",
-                    t.says("No key", "키 없애기"),
-                    t.says(format!("No key for {name}"), format!("{name}: 키 없애기")),
+                    say!(t, no_key),
+                    say!(t, no_key_for_name, name),
                     act(|layer, window, cx| layer.picks(Some(Vec::new()), window, cx)),
                     ink,
                 )
@@ -560,8 +480,8 @@ impl OverlayLayer {
         };
         let cancel = ink::link_in_window(
             "settings/shortcuts/cancel",
-            t.says("Cancel", "취소"),
-            t.says("Cancel", "취소"),
+            say!(t, cancel),
+            say!(t, cancel),
             act(Self::stops_listening),
             ink,
         );
@@ -733,7 +653,7 @@ impl OverlayLayer {
         };
         let said = match now {
             Some(now) => Words::joined([name, Words::as_is(now)], ", "),
-            None => t.says(format!("{name}, no key"), format!("{name}, 키 없음")),
+            None => say!(t, name_no_key, name),
         };
         let picks = held.pick(one, keys);
         shortcuts::keep(picks, &self.prefs, cx);
@@ -769,7 +689,6 @@ mod tests {
     use crate::shell::layers::tests::{drawn, frame, named, natives, press};
     use crate::shell::panes_tests;
     use crate::shell::shortcuts::{self, Does, Held};
-    use ducktape_host::locale::Tongue;
     use ducktape_host::shortcuts::Chosen;
     use gpui_kit::{TestAppContext, VisualTestContext};
     use view_wire::shortcuts::{Act, Declared, Which};
@@ -781,7 +700,7 @@ mod tests {
     /// The row of `does`, by what it says: its name and the keys it has.
     fn row(does: Does, native: &mut VisualTestContext) -> String {
         native.update(|_, cx| {
-            let name = does.name().said(Tongue::English);
+            let name = does.name().english();
             let keys = cx.global::<Held>().aloud(does);
             let keys = match keys.is_empty() {
                 true => "no key".to_owned(),

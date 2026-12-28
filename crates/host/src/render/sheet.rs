@@ -7,6 +7,7 @@
 use super::sensors::Hand;
 use super::*;
 use crate::haptics::Pressed as _;
+use crate::locale::Tongue;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -472,7 +473,7 @@ fn close(cx: &Context<ViewTree>) -> Stateful<Div> {
         .absolute()
         .inset_0()
         .role(gpui_kit::Role::Button)
-        .aria_label(crate::locale::says(cx, "Close", "닫기"))
+        .aria_label(say!(Tongue::of(cx), close))
         .tab_index(1);
     crate::a11y::keyboard(close, crate::a11y::ink(cx))
 }

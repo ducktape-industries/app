@@ -38,6 +38,7 @@ fn outlives_its_pane(intent: &Intent) -> bool {
             | Intent::Failed(_)
             | Intent::Chosen(_)
             | Intent::NetworkMark { .. }
+            | Intent::NetworkWords { .. }
     )
 }
 
@@ -370,6 +371,11 @@ impl Seats {
                     session.network_mark(connection, picture, cx)
                 });
             }
+            Intent::NetworkWords { connection, words } => {
+                self.session.update(cx, |session, cx| {
+                    session.network_words(connection, words, cx)
+                });
+            }
             Intent::Badge(count) => self
                 .rail
                 .update(cx, |rail, cx| rail.set_badge(program, count, cx)),
@@ -472,7 +478,7 @@ impl Seats {
                 let words = seat
                     .standin()?
                     .words
-                    .of(ducktape_locale::Tongue::of(cx))
+                    .said(ducktape_locale::Tongue::of(cx))
                     .to_string();
                 Some((seat.window()?, seat.program(), words))
             })

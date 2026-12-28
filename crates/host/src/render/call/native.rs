@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder, VideoPacket};
 use ducktape_av::{CameraFeed, Status};
-use ducktape_locale::{Both, phrase};
+use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 
 use super::pieces::{
@@ -31,10 +31,7 @@ pub(super) fn run<F: Future<Output = ()>>(
         .spawn(move || futures::executor::block_on(body()));
     if let Err(error) = started {
         tracing::error!(target: "ducktape::call", %error, "{name} thread did not start");
-        teller.say(News::Unsupported(phrase(
-            format!("the call did not start: {error}"),
-            format!("통화를 시작하지 못했습니다: {error}"),
-        )));
+        teller.say(News::Unsupported(phrase!(call_did_not_start_error, error)));
     }
 }
 
@@ -47,7 +44,7 @@ pub(super) struct VoiceOut {
 }
 
 impl VoiceOut {
-    pub(super) fn new(objects: Arc<Outbox>, _: &Teller, _: Both<&str>) -> Result<Self, String> {
+    pub(super) fn new(objects: Arc<Outbox>, _: &Teller, _: Phrase) -> Result<Self, String> {
         Ok(Self {
             objects,
             encoder: AudioEncoder::new(VOICE_BITRATE)?,
@@ -104,7 +101,7 @@ impl Pictures {
         let mut ladder = Ladder::new(started, kind);
         let mut encoder = match encoder_at(ladder.rung()) {
             Ok(encoder) => encoder,
-            Err(why) => return teller.say(News::Unsent(unsent(PICTURE, &why))),
+            Err(why) => return teller.say(News::Unsent(unsent(&PICTURE, &why))),
         };
         let mut pictures = feed.tap();
         let mut chunker = Chunker::default();
@@ -224,7 +221,7 @@ impl Pictures {
         };
         told_sent(&track, "call_video_sent_ended", &counted);
         if let Some(why) = broke {
-            teller.say(News::Unsent(unsent(PICTURE, &why)));
+            teller.say(News::Unsent(unsent(&PICTURE, &why)));
         }
     }
 }

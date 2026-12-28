@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use futures_channel::{mpsc, oneshot};
 use futures_lite::StreamExt as _;
 use js_sys::Promise;
@@ -156,10 +156,7 @@ impl Io {
             .take_if(|(_, on)| !listed.contains(on));
         *self.listed.borrow_mut() = listed;
         if let Some((number, _)) = lost {
-            let gone = Status::Gone(phrase(
-                "The speaker was disconnected.",
-                "스피커 연결이 끊어졌습니다.",
-            ));
+            let gone = Status::Gone(phrase!(speaker_was_disconnected));
             self.say(Happened::Speaker(number, gone));
         }
         self.say(Happened::DevicesChanged);

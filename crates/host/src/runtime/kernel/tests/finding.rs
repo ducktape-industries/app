@@ -182,7 +182,7 @@ fn a_text_still_looked_for_is_not_woken_as_another_is_let_go() {
 
 #[test]
 fn a_view_lists_the_apps_own_pages_and_a_press_shows_one_the_app_has() {
-    pages::publish([pages::RECOVERY_WORDS], Tongue::Korean);
+    pages::publish([pages::RECOVERY_WORDS], Tongue::brought("ko"));
     let mut view = view();
     let watches = methods::WatchHostPages::encode_request(&());
     view.answer(ask(1, "host.pages", watches), &None);

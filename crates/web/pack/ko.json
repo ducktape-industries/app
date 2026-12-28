@@ -1,0 +1,138 @@
+{
+  "allow": [
+    "Allow",
+    "허용"
+  ],
+  "another_permission": [
+    "another permission",
+    "다른 권한"
+  ],
+  "artifact_opens_another_address_only": [
+    "An artifact opens another address only when you click a link to it; not {url}",
+    "아티팩트는 링크를 눌렀을 때만 다른 주소를 엽니다: {url}"
+  ],
+  "artifact_reaches_no_address_of": [
+    "An artifact reaches no address of this machine or a private network; not {url}",
+    "아티팩트는 이 컴퓨터나 사설 네트워크의 주소에 접속할 수 없습니다: {url}"
+  ],
+  "back": [
+    "Back",
+    "뒤로"
+  ],
+  "block": [
+    "Block",
+    "차단"
+  ],
+  "camera": [
+    "camera",
+    "카메라"
+  ],
+  "clipboard": [
+    "clipboard",
+    "클립보드"
+  ],
+  "close": [
+    "Close",
+    "닫기"
+  ],
+  "copy": [
+    "Copy",
+    "복사"
+  ],
+  "copy_link_address": [
+    "Copy link address",
+    "링크 주소 복사"
+  ],
+  "cut": [
+    "Cut",
+    "잘라내기"
+  ],
+  "dismiss": [
+    "Dismiss",
+    "닫기"
+  ],
+  "failed": [
+    "Failed",
+    "실패"
+  ],
+  "forward": [
+    "Forward",
+    "앞으로"
+  ],
+  "listed_and_last": [
+    "{listed} and {last}",
+    "{listed}, {last}"
+  ],
+  "location": [
+    "location",
+    "위치"
+  ],
+  "microphone": [
+    "microphone",
+    "마이크"
+  ],
+  "notifications": [
+    "notifications",
+    "알림"
+  ],
+  "only_http_https_and_duck": [
+    "Only http, https and duck pages open here; not {url}",
+    "여기서는 http, https, duck 페이지만 열립니다: {url}"
+  ],
+  "paste": [
+    "Paste",
+    "붙여넣기"
+  ],
+  "permission": [
+    "a permission",
+    "권한"
+  ],
+  "print": [
+    "Print…",
+    "인쇄…"
+  ],
+  "received_of_total": [
+    "{received} of {total}",
+    "{total} 중 {received}"
+  ],
+  "reload": [
+    "Reload",
+    "새로 고침"
+  ],
+  "saved_in_downloads": [
+    "Saved in Downloads",
+    "다운로드에 저장했습니다"
+  ],
+  "screen": [
+    "screen",
+    "화면"
+  ],
+  "select_all": [
+    "Select all",
+    "모두 선택"
+  ],
+  "show_in_finder": [
+    "Show in Finder",
+    "Finder에서 보기"
+  ],
+  "show_in_folder": [
+    "Show in folder",
+    "폴더에서 보기"
+  ],
+  "site_asks_to_use_your": [
+    "{site} asks to use your {words}",
+    "{site}에서 {words} 사용을 요청합니다"
+  ],
+  "web_view_did_not_start": [
+    "The web view did not start (CEF exit code {code}).",
+    "웹 보기를 시작하지 못했습니다(CEF 종료 코드 {code})."
+  ],
+  "web_view_has_shut_down": [
+    "The web view has shut down.",
+    "웹 보기가 종료되었습니다."
+  ],
+  "web_views_framework_is_not": [
+    "The web view's framework is not beside the app.",
+    "웹 보기에 필요한 프레임워크가 앱 옆에 없습니다."
+  ]
+}

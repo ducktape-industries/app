@@ -190,6 +190,11 @@ pub enum Intent {
         connection: u64,
         picture: Option<[u8; 32]>,
     },
+    /// `host.network_words`: what its network has now for the app's own sentences.
+    NetworkWords {
+        connection: u64,
+        words: view_wire::methods::NetworkWords,
+    },
     /// `host.title`: the name of its window, cleaned (`kernel`); empty
     /// clears it.
     Title(String),

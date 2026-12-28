@@ -1,5 +1,8 @@
 // the host core, shared with the phone: `crate::render`, `crate::runtime`,
 // ... name its modules, so the shell reads as it did when they were here
+#[macro_use(phrase, say)]
+extern crate ducktape_locale as _;
+
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::ax;
 use ducktape_host::{a11y, fonts, perf, render, runtime};
@@ -83,7 +86,7 @@ pub fn main() {
             match profile::gateway_socket() {
                 Ok(socket) => println!("{}", socket.display()),
                 Err(error) => {
-                    let error = error.of(ducktape_host::locale::Tongue::English);
+                    let error = error.english();
                     eprintln!("ducktape-app gateway: {error}");
                     std::process::exit(1);
                 }
@@ -265,3 +268,5 @@ pub fn desk(
 ) {
     shell::boot::web(boot, node, args, cx)
 }
+
+ducktape_locale::sentences!();

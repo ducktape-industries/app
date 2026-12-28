@@ -293,14 +293,14 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   }
 
   static func categories() {
-    let reply = Spoken.says("Reply", "답장")
+    let reply = Spoken.says("reply")
     UNUserNotificationCenter.current().setNotificationCategories([
       UNNotificationCategory(
         identifier: Woken.answerable,
         actions: [
           UNTextInputNotificationAction(
             identifier: Woken.reply, title: reply, options: [.authenticationRequired],
-            textInputButtonTitle: Spoken.says("Send", "보내기"), textInputPlaceholder: reply)
+            textInputButtonTitle: Spoken.says("send"), textInputPlaceholder: reply)
         ], intentIdentifiers: ["INSendMessageIntent"], options: []),
     ])
   }
@@ -697,18 +697,21 @@ public func ducktapePhoneCallVoice(_ active: UInt8) {
   DispatchQueue.main.async { Ring.shared.voice(active != 0) }
 }
 
-/// The launcher's own words, in the language the app speaks: the phone's own until Rust tells it.
+/// The launcher's own words, in the language the app speaks: Rust's (`crates/phone/src/os/launcher.rs`), by their names.
 enum Spoken {
-  static var korean = Locale.preferredLanguages.first?.hasPrefix("ko") ?? false
+  static var words: [String: String] = [:]
 
-  static func says(_ english: String, _ korean: String) -> String { Spoken.korean ? korean : english }
+  static func says(_ name: String) -> String { words[name] ?? name }
 }
 
-/// The language the app speaks, from Rust (`OsServices::speaks`): 1 for Korean. Any thread.
+/// The launcher's words in the language the app speaks, from Rust (`OsServices::speaks`): a JSON object. Any thread; on
+/// the main one, as `ducktape_phone_main` tells them first, they stand before this returns.
 @_cdecl("ducktape_phone_speaks")
-public func ducktapePhoneSpeaks(_ korean: UInt8) {
+public func ducktapePhoneSpeaks(_ words: UnsafePointer<CChar>) {
+  let words = (try? JSONDecoder().decode([String: String].self, from: Data(String(cString: words).utf8))) ?? [:]
+  if Thread.isMainThread { Spoken.words = words }
   DispatchQueue.main.async {
-    Spoken.korean = korean != 0
+    Spoken.words = words
     Ring.categories()
   }
 }
@@ -846,14 +849,14 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   func pick(multiple: Bool, ticket: UInt64) {
     if picking != nil { answer(nil) }
     guard let top = Files.top() else {
-      Spoken.says("There is no window to pick files in.", "파일을 고를 창이 없습니다.").withCString { ducktape_phone_picked(ticket, nil, $0) }
+      Spoken.says("no_window_to_pick_files_in").withCString { ducktape_phone_picked(ticket, nil, $0) }
       return
     }
     picking = ticket
     let sheet = Sheet(title: nil, message: nil, preferredStyle: .actionSheet)
     var chose = false
     sheet.addAction(
-      UIAlertAction(title: Spoken.says("Photo Library", "사진 보관함"), style: .default) { _ in
+      UIAlertAction(title: Spoken.says("photo_library"), style: .default) { _ in
         chose = true
         var config = PHPickerConfiguration()
         config.selectionLimit = multiple ? 0 : 1
@@ -863,7 +866,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
         top.present(picker, animated: true)
       })
     sheet.addAction(
-      UIAlertAction(title: Spoken.says("Files", "파일"), style: .default) { _ in
+      UIAlertAction(title: Spoken.says("files"), style: .default) { _ in
         chose = true
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = multiple
@@ -871,7 +874,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
         picker.presentationController?.delegate = self
         top.present(picker, animated: true)
       })
-    sheet.addAction(UIAlertAction(title: Spoken.says("Cancel", "취소"), style: .cancel) { _ in self.answer(nil) })
+    sheet.addAction(UIAlertAction(title: Spoken.says("cancel"), style: .cancel) { _ in self.answer(nil) })
     // after the action that dismissed it, if one did: a sheet tapped away answers the pick as cancelled
     sheet.gone = { DispatchQueue.main.async { if !chose { self.answer(nil) } } }
     Files.centred(sheet, over: top)
@@ -939,11 +942,11 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
 
   func preview(paths: [String], selected: Int, ticket: UInt64) {
     guard paths.indices.contains(selected) else {
-      Spoken.says("The selected preview file is absent.", "미리 볼 파일이 없습니다.").withCString { ducktape_phone_kept(ticket, 0, $0) }
+      Spoken.says("selected_preview_file_is_absent").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     guard let top = Files.top() else {
-      Spoken.says("There is no window to show the files in.", "파일을 보여 줄 창이 없습니다.").withCString { ducktape_phone_kept(ticket, 0, $0) }
+      Spoken.says("no_window_to_show_the_files_in").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     if keeping != nil {
@@ -971,7 +974,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     }
     let url = URL(fileURLWithPath: path)
     guard let top = Files.top() else {
-      Spoken.says("There is no window to show the file in.", "파일을 보여 줄 창이 없습니다.").withCString { ducktape_phone_kept(ticket, 0, $0) }
+      Spoken.says("no_window_to_show_the_file_in").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     guard ducktape_phone_keep_shows(ticket) != 0 else { return }

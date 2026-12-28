@@ -195,21 +195,16 @@ impl Snapshot {
         let session = seen.session;
         let t = seen.tongue;
         let network = match session.network.is_empty() {
-            true => t.says("No network", "네트워크 없음"),
+            true => say!(t, no_network),
             false => Words::as_is(session.network.clone()),
         };
         let reaching = seen.known.named(&session.reaching);
-        let reaching = reaching.of(t);
+        let reaching = reaching.said(t);
         let trouble = match (session.connecting, session.connected, &session.link) {
-            (true, _, _) => Some(t.says(
-                format!("Reaching {reaching}…"),
-                format!("{reaching}에 연결하는 중…"),
-            )),
-            (false, false, _) => Some(t.says("Not connected", "연결 안 됨")),
-            (false, true, Link::Reconnecting | Link::Offline) => {
-                Some(t.says("Reconnecting…", "다시 연결하는 중…"))
-            }
-            (false, true, Link::Disconnected(_)) => Some(t.says("Disconnected", "연결 끊김")),
+            (true, _, _) => Some(say!(t, reaching_dots, reaching)),
+            (false, false, _) => Some(say!(t, not_connected)),
+            (false, true, Link::Reconnecting | Link::Offline) => Some(say!(t, reconnecting_dots)),
+            (false, true, Link::Disconnected(_)) => Some(say!(t, disconnected)),
             (false, true, Link::Down(down)) => Some(down.state(t)),
             (false, true, Link::Connected) => None,
         };
@@ -222,17 +217,17 @@ impl Snapshot {
         items.extend(notices(seen));
         items.push(Item::Row(Row {
             key: "o",
-            ..row(t.says("Open Ducktape", "Ducktape 열기"), Pick::Open)
+            ..row(say!(t, open_ducktape), Pick::Open)
         }));
         if seen.headless {
-            items.push(Item::Row(row(t.says("Open…", "열기…"), Pick::Spotlight)));
+            items.push(Item::Row(row(say!(t, open_dots), Pick::Spotlight)));
             items.push(open_windows(seen.windows, t));
         }
         items.push(do_not_disturb(seen.paused_until, now, t));
         items.push(Item::Line);
         items.push(Item::Row(Row {
             key: "q",
-            ..row(t.says("Quit Ducktape", "Ducktape 종료"), Pick::Quit)
+            ..row(say!(t, quit_ducktape), Pick::Quit)
         }));
         Self {
             connected: session.connected,
@@ -252,7 +247,7 @@ fn you(seen: &Seen, place: &str) -> Item {
         Standing::Account(_, name) => format!("{name} · {place}"),
         _ => place.to_owned(),
     };
-    let mut items = vec![Item::Header(t.says("Networks", "네트워크"))];
+    let mut items = vec![Item::Header(say!(t, networks))];
     items.extend(networks_of(seen.known, session).into_iter().map(|network| {
         let pick = network
             .offers(Surface::Switcher, false)
@@ -268,25 +263,22 @@ fn you(seen: &Seen, place: &str) -> Item {
             ..Row::default()
         })
     }));
+    items.push(Item::Row(row(say!(t, add_network_dots), Pick::AddNetwork)));
     items.push(Item::Row(row(
-        t.says("Add a network…", "네트워크 추가…"),
-        Pick::AddNetwork,
-    )));
-    items.push(Item::Row(row(
-        t.says("Manage networks…", "네트워크 관리…"),
+        say!(t, manage_networks),
         Pick::ManageNetworks,
     )));
     items.push(Item::Line);
     if matches!(standing, Standing::Account(..)) {
-        items.push(Item::Row(row(t.says("Account…", "계정…"), Pick::Account)));
+        items.push(Item::Row(row(say!(t, account_dots), Pick::Account)));
     }
     items.push(Item::Row(Row {
         key: ",",
-        ..row(t.says("Settings…", "설정…"), Pick::Settings)
+        ..row(say!(t, settings_dots), Pick::Settings)
     }));
     let unlocked = !seen.account.signer_key().is_empty();
     if unlocked {
-        items.push(Item::Row(row(t.says("Lock", "잠그기"), Pick::Lock)));
+        items.push(Item::Row(row(say!(t, lock), Pick::Lock)));
     }
     Item::Menu(
         Row {
@@ -315,7 +307,7 @@ fn notices(seen: &Seen) -> Vec<Item> {
         true => seen.unread,
         false => 0,
     };
-    let label = seen.tongue.says("All notifications…", "모든 알림…");
+    let label = say!(seen.tongue, all_notifications);
     items.push(Item::Row(Row {
         trailing: counted(count),
         ..row(label, Pick::Notifications)
@@ -337,17 +329,14 @@ fn notice(picked: &NoticeMenuRow, seen: &Seen) -> Row {
 
 /// How long since `at`, as it reads at the end of a row.
 fn age(at: i64, now: i64, t: Tongue) -> Words {
-    let counted = |count: i64, english: &str, korean: &str| {
-        t.says(format!("{count}{english}"), format!("{count}{korean}"))
-    };
     let today = crate::clock::local_midnight(now);
     let seconds = (now - at).max(0);
     match seconds {
-        ..60 => t.says("now", "방금"),
-        60..3_600 => counted(seconds / 60, "m", "분"),
-        _ if at >= today => counted(seconds / 3_600, "h", "시간"),
-        _ if at >= today - 86_400 => t.says("Yesterday", "어제"),
-        _ => counted(seconds / 86_400, "d", "일"),
+        ..60 => say!(t, just_now),
+        60..3_600 => say!(t, minutes_ago_short, count = seconds / 60),
+        _ if at >= today => say!(t, hours_ago_short, count = seconds / 3_600),
+        _ if at >= today - 86_400 => say!(t, yesterday),
+        _ => say!(t, days_ago_short, count = seconds / 86_400),
     }
 }
 
@@ -365,13 +354,13 @@ fn open_windows(listed: &[(u64, Words)], t: Tongue) -> Item {
         .collect();
     if items.is_empty() {
         items.push(Item::Row(Row {
-            label: t.says("No windows open", "열린 창 없음"),
+            label: say!(t, no_windows_open),
             ..Row::default()
         }));
     }
     Item::Menu(
         Row {
-            label: t.says("Windows", "창"),
+            label: say!(t, windows),
             ..Row::default()
         },
         items,
@@ -383,11 +372,11 @@ fn do_not_disturb(paused_until: u64, now: u64, t: Tongue) -> Item {
     let always = paused_until == u64::MAX;
     let trailing = match (off, always) {
         (true, _) => Words::default(),
-        (false, true) => t.says("On", "켜짐"),
+        (false, true) => say!(t, on),
         (false, false) => i64::try_from(paused_until)
             .map(|until| {
                 let at = crate::clock::time_of_day(until);
-                t.says(format!("until {at}"), format!("{at}까지"))
+                say!(t, until_at, at)
             })
             .unwrap_or_default(),
     };
@@ -399,23 +388,15 @@ fn do_not_disturb(paused_until: u64, now: u64, t: Tongue) -> Item {
     };
     Item::Menu(
         Row {
-            label: t.says("Do Not Disturb", "방해 금지"),
+            label: say!(t, do_not_disturb),
             trailing,
             ..Row::default()
         },
         vec![
-            choice(t.says("Off", "끄기"), Pausing::Resume, off),
-            choice(t.says("For 1 hour", "1시간 동안"), Pausing::Hour, false),
-            choice(
-                t.says("Until tomorrow morning", "내일 아침까지"),
-                Pausing::Morning,
-                false,
-            ),
-            choice(
-                t.says("Until I turn it off", "내가 끌 때까지"),
-                Pausing::Always,
-                always,
-            ),
+            choice(say!(t, turn_off), Pausing::Resume, off),
+            choice(say!(t, for_1_hour), Pausing::Hour, false),
+            choice(say!(t, until_tomorrow_morning), Pausing::Morning, false),
+            choice(say!(t, until_i_turn_it_off), Pausing::Always, always),
         ],
     )
 }
@@ -472,14 +453,7 @@ pub(crate) fn gives(chord: &str) -> bool {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn unheld(chord: &str) -> ducktape_host::locale::Phrase {
-    ducktape_host::locale::phrase(
-        format!(
-            "This computer did not give Ducktape the key {chord}, so it does not open Search. Choose another in Settings, Shortcuts."
-        ),
-        format!(
-            "이 컴퓨터가 Ducktape에 {chord} 키를 내주지 않아 검색을 열지 못합니다. 설정의 단축키에서 다른 키로 바꿔 주세요."
-        ),
-    )
+    phrase!(this_computer_did_not_give, chord)
 }
 
 #[derive(Default)]

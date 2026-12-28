@@ -4,7 +4,7 @@
 //! runs is its workspace's own: the app exchanges it only for a node that failed, once its person asks for that node back.
 //! Another keeper, as the service manager is, may bring one of them back too: it is read again as the network answers.
 //! A node its person started without the app is only read, and shown while it is down: that same press takes it over.
-use ducktape_locale::{Both, Phrase};
+use ducktape_locale::Phrase;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -14,7 +14,7 @@ use futures::channel::{mpsc, oneshot};
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use noded_client::endpoint::local_url;
 use noded_client::wire::OnRouter;
-use noded_client::words::{because, failed_at, own};
+use noded_client::words::{failed_at, own};
 
 use super::{Down, Failure, KnownNetwork, Outside, Prefs, Renewal, Slice, spawn_on_runtime};
 use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
@@ -258,7 +258,7 @@ fn asked_to_run(run: Option<&NodeRun>) -> Next {
         Some(NodeRun::Running { .. }) => (Some(NodeRun::Starting), vec![Command::Start]),
         Some(NodeRun::Stopping {
             why: Why::Remove, ..
-        }) => (run.cloned(), vec![Command::Tell(Err(REMOVING.into()))]),
+        }) => (run.cloned(), vec![Command::Tell(Err(REMOVING))]),
         Some(NodeRun::Stopping {
             address,
             why: Why::User,
@@ -273,7 +273,7 @@ fn asked_to_run(run: Option<&NodeRun>) -> Next {
         | Some(NodeRun::Starting)
         | Some(NodeRun::Renewing(_))
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
-        Some(NodeRun::Apart(_)) => (run.cloned(), vec![Command::Tell(Err(NOT_ITS_OWN.into()))]),
+        Some(NodeRun::Apart(_)) => (run.cloned(), vec![Command::Tell(Err(NOT_ITS_OWN))]),
     }
 }
 
@@ -482,20 +482,14 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
                 address: None,
                 why: Why::Remove,
             }),
-            vec![Command::Tell(Err(REMOVING.into()))],
+            vec![Command::Tell(Err(REMOVING))],
         ),
     }
 }
 
-const REMOVING: Both<&str> = Both::new(
-    "Its network is being removed from this computer.",
-    "이 컴퓨터에서 네트워크를 제거하는 중입니다.",
-);
+const REMOVING: Phrase = crate::sentences::its_network_is_being_removed;
 
-const NOT_ITS_OWN: Both<&str> = Both::new(
-    "Its node was started outside Ducktape.",
-    "Ducktape 밖에서 따로 켠 노드입니다.",
-);
+const NOT_ITS_OWN: Phrase = crate::sentences::its_node_was_started_outside;
 
 /// What is asked of a workspace's node from outside the app's entities.
 enum Removal {
@@ -512,13 +506,13 @@ static REMOVALS: OnceLock<mpsc::UnboundedSender<Removal>> = OnceLock::new();
 
 pub async fn removed(workspace: PathBuf) -> Result<(), Phrase> {
     let Some(removals) = REMOVALS.get() else {
-        return Err(NO_LOCAL_NODE.into());
+        return Err(NO_LOCAL_NODE);
     };
     let (done, hearing) = oneshot::channel();
     let removal = Removal::End { workspace, done };
     let sent = removals.unbounded_send(removal);
-    sent.map_err(|_| Phrase::from(NODES_GONE))?;
-    hearing.await.map_err(|_| Phrase::from(NODES_GONE))?
+    sent.map_err(|_| NODES_GONE)?;
+    hearing.await.map_err(|_| NODES_GONE)?
 }
 
 /// Tells the app that `workspace` was deleted, so it starts no node there again.
@@ -1239,22 +1233,12 @@ fn copied(key: &Path, to: &Path) -> Result<(), Phrase> {
 }
 
 fn uncopied(why: &Phrase) -> Phrase {
-    because(
-        "The node's key was not copied",
-        "노드 키의 사본을 저장하지 못했습니다",
-        why,
-    )
+    phrase!(nodes_key_was_not_copied, why)
 }
 
-const NO_LOCAL_NODE: Both<&str> = Both::new(
-    "This app runs no node on this computer.",
-    "이 앱은 이 컴퓨터에서 노드를 돌리지 않습니다.",
-);
+const NO_LOCAL_NODE: Phrase = crate::sentences::this_app_runs_no_node;
 
-const NODES_GONE: Both<&str> = Both::new(
-    "The app stopped looking after its nodes.",
-    "앱이 더 이상 노드를 돌보지 않습니다.",
-);
+const NODES_GONE: Phrase = crate::sentences::app_stopped_looking_after_its;
 
 fn networks_of(kept: &[Kept]) -> BTreeMap<PathBuf, (String, u64)> {
     let held = kept.iter().filter_map(|one| {

@@ -363,8 +363,8 @@ impl Intro {
     }
 
     fn skip(&self, window: &Window) -> Bounds<Pixels> {
-        let words = says::SKIP.of(self.given.tongue);
-        let set = Setter(window.text_system()).set(words, 0, self.small(14., self.ink()));
+        let words = says::SKIP.said(self.given.tongue);
+        let set = Setter(window.text_system()).set(&words, 0, self.small(14., self.ink()));
         self.layout.skip(f32::from(set.width()))
     }
 
@@ -406,7 +406,8 @@ fn painted(set: Set) -> impl IntoElement {
 impl Intro {
     fn caption(&self, setter: Setter<'_>) -> Option<AnyElement> {
         let page = (self.story.says()).filter(|_| self.layout.figure.is_some())?;
-        let (at, said) = (self.layout.caption, says::PAGES[page].caption);
+        let at = self.layout.caption;
+        let mut said = says::PAGES[page].caption.said(self.given.tongue);
         let wide = f32::from(at.size.width);
         let high = f32::from(at.size.height);
         let quiet = rgb(says::colors(self.dark).quiet).into();
@@ -420,7 +421,7 @@ impl Intro {
             high,
             words,
         };
-        let name = setter.set(said.of(self.given.tongue), 0, self.small(12., quiet));
+        let name = setter.set(&said, 0, self.small(12., quiet));
         let from = wide - f32::from(name.width());
         let mut lines = vec![
             line(0., setter.set(&format!("FIG. 0{page}"), 0, number)),
@@ -431,11 +432,11 @@ impl Intro {
         } else {
             says::DRAG
         };
-        let mut said = said.said(self.given.tongue);
         if page == 0 {
-            let words = setter.set(asks.of(self.given.tongue), 0, self.small(12., self.ink()));
+            let asks = asks.said(self.given.tongue);
+            let words = setter.set(&asks, 0, self.small(12., self.ink()));
             lines.push(line(from - f32::from(words.width()) - 4., words));
-            said = Words::joined([asks.said(self.given.tongue), said], " ");
+            said = Words::joined([asks, said], " ");
         }
         let set = Set { lines, mark: None };
         let caption = a11y::read_as(placed("intro-caption", at), said);
@@ -460,7 +461,7 @@ impl Intro {
             mark: None,
         };
         let page = &says::PAGES[page];
-        let said = [page.claim, page.rest].map(|said| said.said(self.given.tongue));
+        let said = [&page.claim, &page.rest].map(|said| said.said(self.given.tongue));
         let place = placed("intro-says", at).cursor_pointer();
         let said = a11y::live(
             place,
@@ -489,11 +490,11 @@ impl Intro {
             high,
             words,
         };
-        let label = says::PAGES[nth].row;
+        let label = says::PAGES[nth].row.said(self.given.tongue);
         let words = self.small(self.layout.letters.label, color);
         let mut lines = vec![
             line(8., setter.set(&format!("0{nth}"), 0, mono(12.5))),
-            line(52., setter.set(label.of(self.given.tongue), 0, words)),
+            line(52., setter.set(&label, 0, words)),
         ];
         if nth == next {
             let arrow = setter.set("→", 0, mono(16.));
@@ -509,7 +510,7 @@ impl Intro {
             ..Patch::default()
         };
         let id = SharedString::from(format!("intro-row/{nth}"));
-        let row = placed(id, at).control(Role::Button, label.said(self.given.tongue));
+        let row = placed(id, at).control(Role::Button, label);
         a11y::keyboard(current.on(row), color)
             .border_t_1()
             .border_color(ink)
@@ -524,7 +525,7 @@ impl Intro {
     fn skipping(&self, window: &Window, setter: Setter<'_>, cx: &Context<Self>) -> AnyElement {
         let at = self.skip(window);
         let words = setter.set(
-            says::SKIP.of(self.given.tongue),
+            &says::SKIP.said(self.given.tongue),
             0,
             self.small(14., self.ink()),
         );

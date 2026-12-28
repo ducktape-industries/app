@@ -10,7 +10,7 @@ use super::{
 use crate::backend::reach::Reaching;
 use crate::backend::{self, NetworkPlace};
 use crate::runtime::{Roster, notify};
-use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
+use ducktape_locale::{Phrase, Tongue, Words};
 #[cfg(feature = "reach")]
 use ducktape_reach::Unmet;
 use futures::future::LocalBoxFuture;
@@ -22,6 +22,7 @@ use node_seal::reach::Pass;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use view_wire::methods::NetworkWords;
 
 /// The session's compared value.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -117,13 +118,13 @@ pub enum Link {
     Down(Down),
 }
 
-const OFFLINE: Both<&str> = Both::new("this device is offline", "이 기기가 오프라인입니다");
+const OFFLINE: Phrase = crate::sentences::this_device_is_offline;
 
-const STOPPED: Both<&str> = Both::new("it stopped answering", "응답이 멈췄습니다");
+const STOPPED: Phrase = crate::sentences::it_stopped_answering;
 
 const VIEWS_START_OVER_AFTER_SECONDS: i64 = 60;
 
-const NOT_RUNNING: Both<&str> = Both::new("it isn't running", "꺼져 있습니다");
+const NOT_RUNNING: Phrase = crate::sentences::it_isnt_running;
 
 impl Link {
     pub fn after(error: &noded_client::Error) -> Self {
@@ -138,9 +139,9 @@ impl Link {
     pub fn lost(&self) -> Option<Phrase> {
         match self {
             Self::Connected | Self::Reconnecting => None,
-            Self::Offline => Some(OFFLINE.into()),
+            Self::Offline => Some(OFFLINE),
             Self::Disconnected(why) => Some(why.clone()),
-            Self::Down(down) => down.waits_for_a_press().then(|| NOT_RUNNING.into()),
+            Self::Down(down) => down.waits_for_a_press().then_some(NOT_RUNNING),
         }
     }
 
@@ -156,7 +157,7 @@ impl Link {
     pub fn press(&self, t: Tongue) -> Option<Words> {
         match self {
             Self::Down(down) => down.press().map(|label| label.said(t)),
-            _ => Some(t.says("Try again", "다시 시도")),
+            _ => Some(say!(t, try_again)),
         }
     }
 
@@ -165,37 +166,22 @@ impl Link {
         if let Self::Down(down) = self {
             return down.says(network, t);
         }
-        let why = t.says(
-            format!("Can't connect to {network} right now"),
-            format!("지금 {network}에 연결할 수 없습니다"),
-        );
+        let why = say!(t, cant_connect_to_network_right, network);
         let next = match self.given_up() {
-            true => t.says(
-                "Its node refused the connection.",
-                "노드가 연결을 거절했습니다.",
-            ),
-            false => t.says(
-                "It opens by itself once it connects.",
-                "연결되면 저절로 열립니다.",
-            ),
+            true => say!(t, its_node_refused_connection),
+            false => say!(t, it_opens_by_itself_once_it),
         };
         (why, next)
     }
 
     /// What becomes of what a person writes while the node refuses the app.
     pub fn stays_here(t: Tongue) -> Words {
-        t.says(
-            "What you write stays here.",
-            "쓰신 내용은 여기 남아 있습니다.",
-        )
+        say!(t, what_you_write_stays_here)
     }
 }
 
 fn not_kept() -> Phrase {
-    phrase(
-        "Could not save verification setting",
-        "검증 설정을 저장하지 못했습니다",
-    )
+    phrase!(could_not_save_verification_setting)
 }
 
 impl SessionState {
@@ -441,6 +427,7 @@ pub struct Session {
     attempt_choice: Option<bool>,
     tried: Option<Tried>,
     mark_before_the_status: Option<(u64, Option<[u8; 32]>)>,
+    words_before_the_status: Option<(u64, NetworkWords)>,
     silent_since: Option<i64>,
 }
 
@@ -520,6 +507,7 @@ impl Session {
             attempt_choice: None,
             tried: None,
             mark_before_the_status: None,
+            words_before_the_status: None,
             silent_since: None,
         }
     }
@@ -582,15 +570,11 @@ impl Session {
             let verified = self.state.verify_everything;
             if let Err(other) = self.network.connected(client, seat, verified) {
                 let origin = client.endpoint();
-                let said = phrase(
-                    format!(
-                        "{origin} is a node of {}, not of {}.",
-                        other.reached, other.bound
-                    ),
-                    format!(
-                        "{origin}은(는) {}이(가) 아니라 {}의 노드입니다.",
-                        other.bound, other.reached
-                    ),
+                let said = phrase!(
+                    origin_is_node_of_reached,
+                    origin,
+                    reached = other.reached,
+                    bound = other.bound
                 );
                 self.disconnect(cx);
                 self.connect_failed(origin, said, cx);
@@ -788,10 +772,7 @@ impl Session {
                                     return;
                                 }
                             }
-                            noded_client::Error::Transport(phrase(
-                                "the heads socket closed",
-                                "새 블록을 받던 연결이 닫혔습니다",
-                            ))
+                            noded_client::Error::Transport(phrase!(heads_socket_closed))
                         }
                         Err(error) => error,
                     };
@@ -938,7 +919,7 @@ impl Session {
     pub fn typed(&mut self, cx: &mut Context<Self>) -> Option<Typed> {
         let typed = noded_client::endpoint::endpoint_origin(&self.state.endpoint)
             .map(Typed::Address)
-            .ok_or_else(|| noded_client::endpoint::ENDPOINT_REFUSAL.into())
+            .ok_or(noded_client::endpoint::ENDPOINT_REFUSAL)
             .or_else(|refusal| self.opened_access(refusal, cx).map(Typed::Node));
         match typed {
             Ok(typed) => Some(typed),
@@ -961,10 +942,7 @@ impl Session {
             Some(Ok(pass)) => pass,
             None => return Err(refusal),
             Some(Err(unread)) => {
-                return Err(phrase(
-                    format!("This access info does not open: {unread}."),
-                    format!("이 접속 정보를 열 수 없습니다: {unread}."),
-                ));
+                return Err(phrase!(this_access_info_does_not, unread));
             }
         };
         let origin = backend::open_access(pass);
@@ -1475,13 +1453,7 @@ impl Session {
     fn unreadable(&mut self, origin: String, sentence: String, cx: &mut Context<Self>) {
         self.disconnect(cx);
         let who = self.who(&origin, cx);
-        let unread = Phrase::each(|tongue| {
-            let who = who.of(tongue);
-            tongue.says(
-                format!("{who} answered in a way this app does not read: {sentence}"),
-                format!("{who}의 답을 이 앱이 읽지 못했습니다: {sentence}"),
-            )
-        });
+        let unread = phrase!(who_answered_in_way_this, who, sentence);
         self.connect_failed(&origin, unread, cx);
     }
 
@@ -1513,36 +1485,12 @@ impl Session {
         let device = crate::contract::os().facts().device_noun;
         let linked = (self.tried.as_ref()).is_some_and(|tried| tried.way != Way::Shut);
         if linked {
-            let why = error.why();
-            return Phrase::each(|tongue| {
-                let (who, device, why) = (who.of(tongue), device.of(tongue), why.of(tongue));
-                tongue.says(
-                    format!(
-                        "This {device} is linked to {who}, but no answer came over the link: \
-                         {why}."
-                    ),
-                    format!(
-                        "이 {device}에서 {who}까지 연결됐지만 그 연결로 답이 오지 \
-                         않았습니다: {why}."
-                    ),
-                )
-            });
+            return phrase!(this_device_is_linked_to, device, who, why = error.why());
         }
-        let goes_on = self.tried.as_ref().is_some_and(Tried::goes_on);
-        Phrase::each(|tongue| {
-            let who = who.of(tongue);
-            let goes_on = goes_on.then(|| device.of(tongue)).map(|device| {
-                tongue.says(
-                    format!(" This {device} keeps trying while this screen is open."),
-                    format!(" 이 화면이 열려 있는 동안 이 {device}에서 계속 시도합니다."),
-                )
-            });
-            let goes_on = goes_on.unwrap_or_default();
-            tongue.says(
-                format!("{who} has not answered yet.{goes_on}"),
-                format!("{who}에서 아직 응답이 없습니다.{goes_on}"),
-            )
-        })
+        match self.tried.as_ref().is_some_and(Tried::goes_on) {
+            true => phrase!(who_has_not_answered_and_is_tried_on, who, device),
+            false => phrase!(who_has_not_answered_yet, who),
+        }
     }
 
     fn who(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
@@ -1649,6 +1597,9 @@ impl Session {
         });
         if let Some((connection, picture)) = self.mark_before_the_status.take() {
             self.network_mark(connection, picture, cx);
+        }
+        if let Some((connection, words)) = self.words_before_the_status.take() {
+            self.network_words(connection, words, cx);
         }
     }
 
@@ -1878,7 +1829,7 @@ impl Session {
     }
 
     fn heads_ended(&mut self, cx: &mut Context<Self>) {
-        let why = self.state.link.lost().unwrap_or_else(|| STOPPED.into());
+        let why = self.state.link.lost().unwrap_or(STOPPED);
         self.lost(Link::Disconnected(why), cx);
     }
 
@@ -2265,6 +2216,23 @@ impl Session {
         });
     }
 
+    pub(super) fn network_words(
+        &mut self,
+        connection: u64,
+        words: NetworkWords,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.network.still_connected(connection) {
+            return;
+        }
+        let Some(node) = &self.chain.read(cx).node else {
+            self.words_before_the_status = Some((connection, words));
+            return;
+        };
+        let genesis = node.genesis;
+        (self.known).update(cx, |known, cx| known.says(&genesis, words, cx));
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn known(&self) -> Entity<Known> {
         self.known.clone()
@@ -2452,6 +2420,57 @@ mod mark_tests {
             assert_eq!(worn(session, cx), Worn::Picture(logo.clone()));
             session.apply_status(&status, cx);
             assert_eq!(worn(session, cx), Worn::Nothing);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_app_says_a_networks_words_once_its_node_is_known_and_its_own_again_without_them(
+        cx: &mut TestAppContext,
+    ) {
+        use view_wire::methods::{NetworkLine, NetworkSaid, NumbersWritten};
+
+        let session = cx.update(super::super::tests::session);
+        let status = super::super::tests::status(7);
+        let english = phrase!(it_stopped_answering).english();
+        let line = NetworkLine {
+            of: "ducktape-host".into(),
+            name: "it_stopped_answering".into(),
+            english: english.to_string(),
+            line: "keine Antwort mehr".into(),
+        };
+        let words = NetworkWords {
+            languages: vec![("de".into(), Some("Deutsch".into()))],
+            said: Some(NetworkSaid {
+                language: "de".into(),
+                numbers: NumbersWritten {
+                    plurals: String::new(),
+                    between: ".".into(),
+                    zero: "0".into(),
+                    last: 3,
+                    others: 3,
+                    least: 1,
+                },
+                lines: vec![line],
+            }),
+        };
+        cx.update(|cx| crate::locale::choose(Some("de"), cx));
+        let said = |cx: &gpui_kit::App| say!(crate::locale::Tongue::of(cx), it_stopped_answering);
+        session.update(cx, |session, cx| {
+            let connection = session.network.on_a_node();
+            (session.known).update(cx, |known, cx| {
+                let mut of = super::super::KnownState::default();
+                of.networks.push(backend::NetworkRecord {
+                    genesis: Some(status.genesis),
+                    ..backend::NetworkRecord::default()
+                });
+                known.seed(of, cx);
+            });
+            session.network_words(connection, words, cx);
+            assert_eq!(said(cx), english);
+            session.apply_status(&status, cx);
+            assert_eq!(said(cx), "keine Antwort mehr");
+            session.network_words(connection, NetworkWords::default(), cx);
+            assert_eq!(said(cx), english);
         });
     }
 }

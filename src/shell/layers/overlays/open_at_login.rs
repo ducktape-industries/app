@@ -3,22 +3,16 @@
 use super::{DIALOG_EDGE, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, sans};
-use ducktape_host::locale::{Both, Tongue};
+use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::LocalNodes;
 use gpui_kit::*;
 
-const TITLE: Both<&str> = Both::new(
-    "Open Ducktape when you log in?",
-    "로그인할 때 Ducktape를 열까요?",
-);
-const SAID: Both<&str> = Both::new(
-    "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.",
-    "노드는 Ducktape와 따로 돌아갑니다. 로그인하면 Ducktape가 창 없이 열리고, 노드가 멈춰 있으면 다시 시작합니다. 설정 › 네트워크에서 바꿀 수 있습니다.",
-);
+const TITLE: Phrase = crate::sentences::open_ducktape_when_you_log;
+const SAID: Phrase = crate::sentences::your_node_runs_apart_from;
 
 impl OverlayLayer {
     pub(super) fn open_at_login(&self, cx: &App) -> AnyElement {
-        let t = Tongue::of(cx);
+        let t = Tongue::of(cx).asking();
         let dark = self.dark(cx);
         let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
         let answer = |open_at_login: bool| {
@@ -30,7 +24,7 @@ impl OverlayLayer {
         };
         let not_now = ink::button(
             "open-at-login/not-now",
-            t.says("Not now", "나중에"),
+            say!(t, not_now),
             ink::Kind::Secondary,
             answer(false),
             false,
@@ -38,7 +32,7 @@ impl OverlayLayer {
         );
         let open = ink::button(
             "open-at-login/open",
-            t.says("Open at login", "로그인할 때 열기"),
+            say!(t, open_at_login),
             ink::Kind::Primary,
             answer(true),
             false,

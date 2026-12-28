@@ -51,6 +51,9 @@
 // clipboard's mount, the shell's session wiring) is never called
 #![cfg_attr(not(feature = "ui"), allow(dead_code))]
 
+#[macro_use(phrase, say)]
+extern crate ducktape_locale as _;
+
 #[cfg(feature = "ui")]
 pub mod a11y;
 #[cfg(test)]
@@ -107,3 +110,5 @@ pub mod text_input;
 pub mod theme;
 #[cfg(all(feature = "ui", feature = "recovery"))]
 pub mod word_places;
+
+ducktape_locale::sentences!();

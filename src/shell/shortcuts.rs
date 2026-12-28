@@ -6,7 +6,7 @@ use super::entities::{Net, Prefs, Reads, Slice};
 use super::keys::{mac, mac_labels};
 use crate::backend::Layout;
 use crate::ui::layout::Side;
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::shortcuts::{Chosen, Heard, Hears, Own, Settled, Shortcut, written};
 use gpui_kit::{App, Entity, Global};
 use view_wire::gpui::{Keystroke, Modifiers};
@@ -172,17 +172,11 @@ impl Toward {
     }
 
     /// The four of them in one line.
-    const fn name(self) -> Both<&'static str> {
+    const fn name(self) -> Phrase {
         match self {
-            Self::Go => Both::new("Go to the window on that side", "그쪽에 있는 창으로 가기"),
-            Self::Carry => Both::new(
-                "Move this window that way: into the one there as a tab, or to a place of its own",
-                "이 창을 그쪽으로 옮기기: 창이 있으면 그 창의 탭으로, 없으면 따로",
-            ),
-            Self::Size => Both::new(
-                "Move the line between two windows that way",
-                "창 사이의 선을 그쪽으로 옮겨 크기 바꾸기",
-            ),
+            Self::Go => crate::sentences::go_to_window_on_that,
+            Self::Carry => crate::sentences::move_this_window_that_way,
+            Self::Size => crate::sentences::move_line_between_two_windows,
         }
     }
 
@@ -241,13 +235,13 @@ impl Group {
         Group::App,
     ];
 
-    pub(crate) const fn name(self) -> Both<&'static str> {
+    pub(crate) const fn name(self) -> Phrase {
         match self {
-            Self::Window => Both::new("This window", "지금 창"),
-            Self::Between => Both::new("Between windows", "창 사이"),
-            Self::Search => Both::new("Search and Ask", "검색과 묻기"),
-            Self::Networks => Both::new("Networks", "네트워크"),
-            Self::App => Both::new("App", "앱"),
+            Self::Window => crate::sentences::this_window,
+            Self::Between => crate::sentences::between_windows,
+            Self::Search => crate::sentences::search_and_ask,
+            Self::Networks => crate::sentences::networks,
+            Self::App => crate::sentences::app,
         }
     }
 
@@ -311,82 +305,66 @@ impl Does {
         word.to_owned()
     }
 
-    pub(crate) const fn name(self) -> Both<&'static str> {
+    pub(crate) const fn name(self) -> Phrase {
         match self {
-            Self::NewWindow => Both::new("New tab", "새 탭"),
-            Self::CloseWindow => Both::new("Close the tab", "탭 닫기"),
-            Self::Alone => Both::new("Show only this window", "이 창만 보기"),
-            Self::KeepOnTop => Both::new("Keep on top", "항상 위에"),
-            Self::Back => Both::new("Back", "뒤로"),
-            Self::Forward => Both::new("Forward", "앞으로"),
-            Self::NextTab => Both::new("Next tab", "다음 탭"),
-            Self::PreviousTab => Both::new("Previous tab", "이전 탭"),
-            Self::TabByNumber => Both::new("Tab by its place", "순서로 탭 고르기"),
-            Self::NextWindow => Both::new("Next window", "다음 창"),
-            Self::PreviousWindow => Both::new("Previous window", "이전 창"),
-            Self::WindowByNumber => Both::new("Window by its place", "순서로 창 고르기"),
+            Self::NewWindow => crate::sentences::new_tab,
+            Self::CloseWindow => crate::sentences::close_tab,
+            Self::Alone => crate::sentences::show_only_this_window,
+            Self::KeepOnTop => crate::sentences::keep_on_top,
+            Self::Back => crate::sentences::back,
+            Self::Forward => crate::sentences::forward,
+            Self::NextTab => crate::sentences::next_tab,
+            Self::PreviousTab => crate::sentences::previous_tab,
+            Self::TabByNumber => crate::sentences::tab_by_its_place,
+            Self::NextWindow => crate::sentences::next_window,
+            Self::PreviousWindow => crate::sentences::previous_window,
+            Self::WindowByNumber => crate::sentences::window_by_its_place,
             Self::To(Toward::Go, side) => match side {
-                Side::Left => Both::new("Go to the window on the left", "왼쪽 창으로 가기"),
-                Side::Right => Both::new("Go to the window on the right", "오른쪽 창으로 가기"),
-                Side::Top => Both::new("Go to the window above", "위쪽 창으로 가기"),
-                Side::Bottom => Both::new("Go to the window below", "아래쪽 창으로 가기"),
+                Side::Left => crate::sentences::go_to_window_on_left,
+                Side::Right => crate::sentences::go_to_window_on_right,
+                Side::Top => crate::sentences::go_to_window_above,
+                Side::Bottom => crate::sentences::go_to_window_below,
             },
             Self::To(Toward::Carry, side) => match side {
-                Side::Left => Both::new("Move this window left", "이 창을 왼쪽으로 옮기기"),
-                Side::Right => Both::new("Move this window right", "이 창을 오른쪽으로 옮기기"),
-                Side::Top => Both::new("Move this window up", "이 창을 위로 옮기기"),
-                Side::Bottom => Both::new("Move this window down", "이 창을 아래로 옮기기"),
+                Side::Left => crate::sentences::move_this_window_left,
+                Side::Right => crate::sentences::move_this_window_right,
+                Side::Top => crate::sentences::move_this_window_up,
+                Side::Bottom => crate::sentences::move_this_window_down,
             },
             Self::To(Toward::Size, side) => match side {
-                Side::Left => Both::new("Move the line beside it left", "옆 선을 왼쪽으로 옮기기"),
-                Side::Right => {
-                    Both::new("Move the line beside it right", "옆 선을 오른쪽으로 옮기기")
-                }
-                Side::Top => Both::new("Move the line beside it up", "옆 선을 위로 옮기기"),
-                Side::Bottom => Both::new("Move the line beside it down", "옆 선을 아래로 옮기기"),
+                Side::Left => crate::sentences::move_line_beside_it_left,
+                Side::Right => crate::sentences::move_line_beside_it_right,
+                Side::Top => crate::sentences::move_line_beside_it_up,
+                Side::Bottom => crate::sentences::move_line_beside_it_down,
             },
-            Self::Search => Both::new("Search", "검색"),
-            Self::Ask => Both::new("Ask an agent", "에이전트에게 묻기"),
-            Self::Launcher => Both::new("Search from any app", "다른 앱에서 검색 열기"),
-            Self::NetworkByNumber => Both::new("Network by its place", "순서로 네트워크 고르기"),
-            Self::NetworkUp => Both::new("Move a network up", "네트워크를 위로 옮기기"),
-            Self::NetworkDown => Both::new("Move a network down", "네트워크를 아래로 옮기기"),
-            Self::TextLarger => Both::new("Larger text", "글자 크게"),
-            Self::TextSmaller => Both::new("Smaller text", "글자 작게"),
-            Self::TextReset => Both::new("Usual text size", "원래 글자 크기"),
-            Self::Settings => Both::new("Settings", "설정"),
-            Self::Help => Both::new("Help", "도움말"),
-            Self::Quit => Both::new("Quit", "끝내기"),
+            Self::Search => crate::sentences::search,
+            Self::Ask => crate::sentences::ask_agent,
+            Self::Launcher => crate::sentences::search_from_any_app,
+            Self::NetworkByNumber => crate::sentences::network_by_its_place,
+            Self::NetworkUp => crate::sentences::move_network_up,
+            Self::NetworkDown => crate::sentences::move_network_down,
+            Self::TextLarger => crate::sentences::larger_text,
+            Self::TextSmaller => crate::sentences::smaller_text,
+            Self::TextReset => crate::sentences::usual_text_size,
+            Self::Settings => crate::sentences::settings,
+            Self::Help => crate::sentences::help,
+            Self::Quit => crate::sentences::quit,
         }
     }
 
     /// What a person could take wrong from the name and the keys alone.
-    pub(crate) fn about(self, on: Keyboard) -> Option<Both<&'static str>> {
+    pub(crate) fn about(self, on: Keyboard) -> Option<Phrase> {
         match self {
-            Self::NextTab | Self::PreviousTab if on.is_a_pages() => Some(Both::new(
-                "In a browser's tab the browser has these keys.",
-                "브라우저 탭에서는 브라우저가 이 키를 씁니다.",
-            )),
-            Self::NewWindow => Some(Both::new(
-                "Where every window is separate, a new window.",
-                "창이 따로 뜨는 배치에서는 새 창이 열립니다.",
-            )),
-            Self::CloseWindow => Some(Both::new(
-                "What is open over the tab closes first. With no tab left, the app's window does.",
-                "탭 위에 열린 것이 있으면 그것부터 닫습니다. 남은 탭이 없으면 앱 창을 닫습니다.",
-            )),
-            Self::TabByNumber => Some(Both::new(
-                "Where a window has no tabs, a window by its place.",
-                "탭이 없는 창에서는 순서로 창을 고릅니다.",
-            )),
-            Self::Launcher => Some(Both::new(
-                "Even while another app is in front. This one stays on this computer.",
-                "다른 앱이 앞에 있어도 열립니다. 이 키는 이 컴퓨터에만 저장됩니다.",
-            )),
-            Self::NetworkUp | Self::NetworkDown => Some(Both::new(
-                "While the keys are on a network in the list.",
-                "목록에서 네트워크를 고른 동안 씁니다.",
-            )),
+            Self::NextTab | Self::PreviousTab if on.is_a_pages() => {
+                Some(crate::sentences::in_browsers_tab_browser_has)
+            }
+            Self::NewWindow => Some(crate::sentences::where_every_window_is_separate),
+            Self::CloseWindow => Some(crate::sentences::what_is_open_over_tab),
+            Self::TabByNumber => Some(crate::sentences::where_window_has_no_tabs),
+            Self::Launcher => Some(crate::sentences::even_while_another_app_is),
+            Self::NetworkUp | Self::NetworkDown => {
+                Some(crate::sentences::while_keys_are_on_network)
+            }
             _ => None,
         }
     }
@@ -847,14 +825,9 @@ impl Listed {
             Which::Act(_) if one.is_typed() => None,
             Which::Act(act) => {
                 let views = self.that_have(*act);
-                Some(t.says(
-                    format!("In {}.", in_line(&views, " and ")),
-                    format!("{}에서 씁니다.", in_line(&views, ", ")),
-                ))
+                Some(say!(t, used_in, views = in_line(&views, t)))
             }
-            Which::Own(_) => one
-                .is_typed()
-                .then(|| t.says("While you write.", "글을 쓰는 동안 씁니다.")),
+            Which::Own(_) => one.is_typed().then(|| say!(t, while_you_write)),
         }
     }
 
@@ -882,29 +855,17 @@ impl Listed {
         let (name, is_typed) = (one.name(cx), one.is_typed());
         let view = match &heard.says.which {
             Which::Act(_) if is_typed => {
-                return t.says(
-                    format!("While you write, this is {name}."),
-                    format!("글을 쓰는 동안에는 {name} 키입니다."),
-                );
+                return say!(t, while_you_write_this_is, name);
             }
-            Which::Act(act) => t.says(
-                in_line(&self.that_have(*act), " and "),
-                in_line(&self.that_have(*act), ", "),
-            ),
+            Which::Act(act) => in_line(&self.that_have(*act), t),
             Which::Own(_) => {
                 let program = heard.program.as_deref().unwrap_or_default();
                 Words::as_is(self.name_of(program).to_owned())
             }
         };
         match is_typed {
-            true => t.says(
-                format!("While you write in {view}, this is {name}."),
-                format!("{view}에서 글을 쓰는 동안에는 {name} 키입니다."),
-            ),
-            false => t.says(
-                format!("In {view}, this is {name}."),
-                format!("{view}에서는 {name} 키입니다."),
-            ),
+            true => say!(t, while_you_write_in_view, view, name),
+            false => say!(t, in_view_this_is_name, view, name),
         }
     }
 }
@@ -921,12 +882,12 @@ fn is_one_press((does, key): (Does, &Keystroke), its: &Keystroke) -> bool {
     ((key.key == its.key) | is_among) & (key.modifiers == its.modifiers)
 }
 
-pub(crate) fn in_line(names: &[String], before_the_last: &str) -> String {
+pub(crate) fn in_line(names: &[String], t: Tongue) -> Words {
     match names {
         [first @ .., last] if !first.is_empty() => {
-            format!("{}{before_the_last}{last}", first.join(", "))
+            say!(t, listed_and_last, listed = first.join(", "), last)
         }
-        _ => names.concat(),
+        _ => Words::as_is(names.concat()),
     }
 }
 
@@ -1057,10 +1018,10 @@ pub(crate) fn chords(t: Tongue, cx: &App) -> Vec<(Words, String)> {
 }
 
 /// Why a press can be no shortcut.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unfit {
     /// It is how text is edited in every field.
-    Edits(Both<&'static str>),
+    Edits(Phrase),
     /// It moves and picks.
     Moves,
     /// It types.
@@ -1082,14 +1043,14 @@ const ARROWS: [&str; 4] = ["left", "right", "up", "down"];
 
 const BROWSERS: [&str; 4] = ["n", "t", "w", "tab"];
 
-fn edits(key: &Keystroke, on: Keyboard) -> Option<Both<&'static str>> {
+fn edits(key: &Keystroke, on: Keyboard) -> Option<Phrase> {
     let named = [
-        ("c", Both::new("Copy", "복사")),
-        ("x", Both::new("Cut", "잘라내기")),
-        ("v", Both::new("Paste", "붙여넣기")),
-        ("a", Both::new("Select all", "모두 선택")),
-        ("z", Both::new("Undo", "실행 취소")),
-        ("shift-z", Both::new("Redo", "다시 실행")),
+        ("c", crate::sentences::copy),
+        ("x", crate::sentences::cut),
+        ("v", crate::sentences::paste),
+        ("a", crate::sentences::select_all),
+        ("z", crate::sentences::undo),
+        ("shift-z", crate::sentences::redo),
     ];
     let mut named = named.into_iter();
     let edit = named.find(|(edit, _)| {
@@ -1282,31 +1243,13 @@ pub(crate) fn fixed(t: Tongue, on: Keyboard) -> Vec<(Words, Words)> {
     });
     let with = |keys: &str| Words::as_is(format!("{held}{keys}"));
     vec![
-        (
-            t.says("Move and pick", "옮겨 다니고 고르기"),
-            t.says("Arrows, Tab, Enter", "화살표, Tab, Enter"),
-        ),
-        (
-            t.says("Close search, a menu or settings", "검색, 메뉴, 설정 닫기"),
-            Words::as_is("Esc"),
-        ),
-        (
-            t.says(
-                "In a text editor, move on (Tab alone indents)",
-                "글 편집기에서 다음으로 넘어가기(Tab만 누르면 들여쓰기)",
-            ),
-            t.says("Esc, then Tab", "Esc 다음 Tab"),
-        ),
-        (
-            t.says("Copy, cut and paste", "복사, 잘라내기, 붙여넣기"),
-            with("C, X, V"),
-        ),
-        (t.says("Select all", "모두 선택"), with("A")),
-        (t.says("Undo", "실행 취소"), with("Z")),
-        (
-            t.says("Back and forward with a mouse", "마우스로 뒤로, 앞으로"),
-            t.says("Side buttons", "옆 버튼"),
-        ),
+        (say!(t, move_and_pick), say!(t, arrows_tab_enter)),
+        (say!(t, close_search_menu_or_settings), Words::as_is("Esc")),
+        (say!(t, in_text_editor_move_on), say!(t, esc_then_tab)),
+        (say!(t, copy_cut_and_paste), with("C, X, V")),
+        (say!(t, select_all), with("A")),
+        (say!(t, undo), with("Z")),
+        (say!(t, back_and_forward_with_mouse), say!(t, side_buttons)),
     ]
 }
 

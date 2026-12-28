@@ -55,13 +55,7 @@ pub trait MovieBytes: Send + Sync + 'static {
     target_family = "wasm"
 ))]
 fn unread(why: &Phrase) -> Phrase {
-    Phrase::each(|t| {
-        let why = why.of(t);
-        t.says(
-            format!("This video can't be played: {why}"),
-            format!("이 동영상을 재생할 수 없습니다: {why}"),
-        )
-    })
+    phrase!(this_video_cant_be_played, why)
 }
 
 /// One video file, named `name` (its kind is its extension), read from its bytes until dropped:
@@ -255,10 +249,7 @@ impl Player {
         _: bool,
         _: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Self, Phrase> {
-        Err(ducktape_locale::phrase(
-            "This device plays no videos here yet.",
-            "이 기기에서는 아직 여기서 동영상을 재생할 수 없습니다.",
-        ))
+        Err(phrase!(this_device_plays_no_videos))
     }
     fn play(&mut self) -> Result<(), Phrase> {
         Ok(())

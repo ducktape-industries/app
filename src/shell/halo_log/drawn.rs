@@ -4,7 +4,7 @@ use super::{Asked, Least, Reader, Showing};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, Kind, sans, words};
 use ducktape_host::contract::{HaloLog, HaloStop};
-use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::FADE;
 use ducktape_host::session::HaloRun;
 use gpui_kit::*;
@@ -51,11 +51,11 @@ pub(in crate::shell) fn marked(
 
 pub(in crate::shell) fn state(run: &HaloRun, ink: &Ink, t: Tongue) -> Div {
     let (dot, said) = match run {
-        HaloRun::Off | HaloRun::Waits(_) => (ink.muted, t.says("Off", "꺼짐")),
-        HaloRun::Starting => (ink.muted, t.says("Starting", "시작하는 중")),
-        HaloRun::Listed => (ink.ok, t.says("Live", "실시간")),
-        HaloRun::Stopped(HaloStop::TakenOut) => (ink.muted, t.says("Stopped", "멈춤")),
-        HaloRun::Stopped(_) => (ink.danger, t.says("Stopped", "멈춤")),
+        HaloRun::Off | HaloRun::Waits(_) => (ink.muted, say!(t, off)),
+        HaloRun::Starting => (ink.muted, say!(t, starting)),
+        HaloRun::Listed => (ink.ok, say!(t, live)),
+        HaloRun::Stopped(HaloStop::TakenOut) => (ink.muted, say!(t, stopped)),
+        HaloRun::Stopped(_) => (ink.danger, say!(t, stopped)),
     };
     div()
         .flex()
@@ -86,17 +86,14 @@ pub(in crate::shell) fn beginning(ink: &Ink, t: Tongue) -> Div {
         .text_color(ink.muted)
         .child(words(
             "halo-log/beginning",
-            t.says(
-                "The log begins here. Nothing earlier is kept.",
-                "로그의 처음입니다. 앞의 줄은 남아 있지 않습니다.",
-            ),
+            say!(t, log_begins_here_nothing_earlier),
         ))
 }
 
 fn reading_said(asked: &Asked, t: Tongue) -> Words {
     match *asked == Asked::default() {
-        true => t.says("Reading earlier lines", "앞의 줄을 읽는 중"),
-        false => t.says("Searching earlier lines", "앞쪽을 더 찾는 중"),
+        true => say!(t, reading_earlier_lines),
+        false => say!(t, searching_earlier_lines),
     }
 }
 
@@ -120,18 +117,9 @@ pub(in crate::shell) fn reading(read: &Reader, ink: &Ink, t: Tongue) -> Option<D
 
 fn none_found(asked: &Asked, t: Tongue) -> Words {
     match (asked.has_words(), asked.least) {
-        (true, _) | (_, Least::Any) => t.says(
-            "No line kept holds that. The whole log was searched.",
-            "찾는 줄이 없습니다. 로그의 처음까지 모두 찾았습니다.",
-        ),
-        (false, Least::Warnings) => t.says(
-            "No warnings or errors. The whole log was searched.",
-            "경고도 오류도 없습니다. 로그의 처음까지 모두 찾았습니다.",
-        ),
-        (false, Least::Errors) => t.says(
-            "No errors. The whole log was searched.",
-            "오류가 없습니다. 로그의 처음까지 모두 찾았습니다.",
-        ),
+        (true, _) | (_, Least::Any) => say!(t, no_line_kept_holds_that),
+        (false, Least::Warnings) => say!(t, no_warnings_or_errors_whole),
+        (false, Least::Errors) => say!(t, no_errors_whole_log_was),
     }
 }
 
@@ -145,13 +133,10 @@ pub(in crate::shell) fn over(
 ) -> Vec<AnyElement> {
     let read = reader.read(cx);
     let instead = match (read.unread(), read.showing()) {
-        (Some(why), _) => Some(t.says(
-            format!("The log could not be read: {why}"),
-            format!("로그를 읽지 못했습니다: {why}"),
-        )),
+        (Some(why), _) => Some(say!(t, log_could_not_be_read, why)),
         (None, Showing::Lines) => None,
         (None, Showing::Reading) => Some(reading_said(read.asked(), t)),
-        (None, Showing::Nothing) => Some(t.says("No lines yet", "아직 줄이 없습니다")),
+        (None, Showing::Nothing) => Some(say!(t, no_lines_yet)),
         (None, Showing::NothingFound) => Some(none_found(read.asked(), t)),
     };
     let finds_nothing = read.unread().is_none() && read.showing() == Showing::NothingFound;
@@ -161,8 +146,8 @@ pub(in crate::shell) fn over(
         let clear = finds_nothing.then(|| {
             ink::button_named(
                 "halo-log/clear",
-                t.says("Show every line", "모든 줄 보기"),
-                t.says("Show every line", "모든 줄 보기"),
+                say!(t, show_every_line),
+                say!(t, show_every_line),
                 Kind::Small,
                 move |cx| cleared.update(cx, |reader, cx| reader.every_line(cx)),
                 ink,
@@ -195,9 +180,8 @@ pub(in crate::shell) fn over(
 
 fn back(newer: usize, reader: Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
     let label = match newer {
-        0 => t.says("Newest", "맨 아래로"),
-        1 => t.says("1 new line", "새 줄 1개"),
-        newer => t.says(format!("{newer} new lines"), format!("새 줄 {newer}개")),
+        0 => say!(t, newest),
+        count => say!(t, new_lines, count),
     };
     let button = crate::a11y::keyboard(
         sans(500, 12.)
@@ -232,9 +216,9 @@ fn back(newer: usize, reader: Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
 }
 
 #[cfg(target_os = "macos")]
-const SHOW: Both<&str> = Both::new("Show in Finder", "Finder에서 보기");
+const SHOW: Phrase = crate::sentences::show_in_finder;
 #[cfg(not(target_os = "macos"))]
-const SHOW: Both<&str> = Both::new("Show in folder", "폴더에서 보기");
+const SHOW: Phrase = crate::sentences::show_in_folder;
 
 pub(in crate::shell) fn show_file(log: &dyn HaloLog, ink: &Ink, t: Tongue) -> AnyElement {
     let path = log.path().to_owned();

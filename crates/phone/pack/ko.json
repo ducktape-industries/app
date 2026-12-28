@@ -1,0 +1,1182 @@
+{
+  "about": [
+    "About",
+    "정보"
+  ],
+  "accent": [
+    "Accent",
+    "강조 색"
+  ],
+  "account": [
+    "Account",
+    "계정"
+  ],
+  "account_name": [
+    "Account name",
+    "계정 이름"
+  ],
+  "account_number_network": [
+    "account {number} · {network}",
+    "계정 {number} · {network}"
+  ],
+  "add_device": [
+    "Add a device",
+    "기기 추가"
+  ],
+  "add_device_recovery": [
+    "add a device, recovery",
+    "기기 추가, 복구"
+  ],
+  "add_leave_order": [
+    "add, leave, order",
+    "추가, 나가기, 순서"
+  ],
+  "add_network": [
+    "Add a network",
+    "네트워크 추가"
+  ],
+  "add_network_dots": [
+    "Add a network…",
+    "네트워크 추가…"
+  ],
+  "add_this_device": [
+    "Add this device",
+    "이 기기 추가"
+  ],
+  "add_this_phone_from_another": [
+    "Add this phone from another device",
+    "다른 기기에서 이 휴대폰 추가"
+  ],
+  "adding": [
+    "Adding…",
+    "추가하는 중…"
+  ],
+  "agents_your_account_manages": [
+    "The agents your account manages.",
+    "내 계정이 관리하는 에이전트입니다."
+  ],
+  "already_have_account_on_network": [
+    "Already have an account on {network}?",
+    "{network}에 이미 계정이 있나요?"
+  ],
+  "already_have_account_there_approve": [
+    "Already have an account there? Approve this phone next from a device that is signed in. If not, some networks let you make one, and others need an invite.",
+    "그 네트워크에 계정이 있으면, 다음 화면에서 로그인된 다른 기기로 이 휴대폰을 승인하세요. 없으면 바로 만들 수 있는 곳도 있고, 초대를 받아야 하는 곳도 있습니다."
+  ],
+  "another_app_or_call_is": [
+    "Another app or a call is using it.",
+    "다른 앱이나 통화가 쓰고 있습니다."
+  ],
+  "another_network": [
+    "Another network",
+    "다른 네트워크의 링크"
+  ],
+  "another_network_in_text": [
+    "another network",
+    "다른 네트워크"
+  ],
+  "another_router_stands_before_nodes": [
+    "Another router stands before the node's",
+    "노드의 공유기 앞에 공유기가 하나 더 있습니다"
+  ],
+  "app_icon": [
+    "App icon",
+    "앱 아이콘"
+  ],
+  "app_process_now_word_peak": [
+    "app process {now} {word} · peak {peak}",
+    "앱 프로세스 {word} {now} · 최대 {peak}"
+  ],
+  "appearance": [
+    "Appearance",
+    "모양"
+  ],
+  "approve": [
+    "Approve",
+    "승인"
+  ],
+  "approve_new_device_by_code": [
+    "Approve a new device by the code it shows.",
+    "새 기기에 나온 코드로 그 기기를 승인합니다."
+  ],
+  "approve_only_if_new_device": [
+    "Approve only if the new device shows these same characters. It can then write as your account.",
+    "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다."
+  ],
+  "approve_this_phone_from_another": [
+    "Approve this phone from another device",
+    "다른 기기에서 이 휴대폰 승인"
+  ],
+  "approved_new_device_joins_by": [
+    "Approved. The new device joins by itself. If it says the code does not match, type the code again.",
+    "승인했습니다. 새 기기는 저절로 들어옵니다. 새 기기에 코드가 맞지 않는다고 나오면 코드를 다시 입력하세요."
+  ],
+  "apps_icon_was_not_changed": [
+    "The app's icon was not changed: {why}",
+    "앱 아이콘을 바꾸지 못했습니다: {why}"
+  ],
+  "apps_log_and_record_of": [
+    "The app's log and a record of how much each screen used this phone. Send it with a bug.",
+    "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요."
+  ],
+  "back": [
+    "Back",
+    "뒤로"
+  ],
+  "badger": [
+    "Badger",
+    "오소리"
+  ],
+  "blue": [
+    "Blue",
+    "파랑"
+  ],
+  "call_did_not_open": [
+    "The call did not open: {why}",
+    "전화를 열지 못했습니다: {why}"
+  ],
+  "camera_and_microphone": [
+    "Camera and microphone",
+    "카메라와 마이크"
+  ],
+  "camera_cant_be_used_right": [
+    "The camera can't be used right now",
+    "지금 카메라를 쓸 수 없습니다"
+  ],
+  "camera_is_off_for_ducktape": [
+    "The camera is off for Ducktape on this phone",
+    "이 휴대폰에서 Ducktape의 카메라가 꺼져 있습니다"
+  ],
+  "camera_is_paused": [
+    "The camera is paused",
+    "카메라가 잠시 멈췄습니다"
+  ],
+  "cancel": [
+    "Cancel",
+    "취소"
+  ],
+  "capabilities": [
+    "Capabilities",
+    "권한"
+  ],
+  "capabilities_in_text": [
+    "capabilities",
+    "권한"
+  ],
+  "card_was_taken_down_before": [
+    "the card was taken down before its network could move it",
+    "네트워크가 카드를 움직이기 전에 카드가 내려갔습니다"
+  ],
+  "chain_is_not_network_this": [
+    "{chain} is not a network this device keeps.",
+    "{chain, particle, 은/는} 이 기기에 있는 네트워크가 아닙니다."
+  ],
+  "close": [
+    "Close",
+    "닫기"
+  ],
+  "close_filter": [
+    "Close the filter",
+    "찾기 닫기"
+  ],
+  "close_networks": [
+    "Close networks",
+    "네트워크 닫기"
+  ],
+  "code": [
+    "Code",
+    "코드"
+  ],
+  "colours": [
+    "Colours",
+    "색 구성"
+  ],
+  "computer_on_network_makes_one": [
+    "A computer on the network makes one under Account › Invites.",
+    "초대는 네트워크에 있는 컴퓨터의 Account › Invites에서 만듭니다."
+  ],
+  "connecting": [
+    "Connecting",
+    "연결하는 중"
+  ],
+  "connecting_to_node": [
+    "Connecting to {node}…",
+    "{node}에 연결하는 중…"
+  ],
+  "console": [
+    "Console",
+    "콘솔"
+  ],
+  "continue_": [
+    "Continue",
+    "계속"
+  ],
+  "contrast": [
+    "Contrast",
+    "대비"
+  ],
+  "contrast_ok": [
+    "OK",
+    "안전"
+  ],
+  "cool": [
+    "Cool",
+    "차갑게"
+  ],
+  "copied": [
+    "Copied",
+    "복사됨"
+  ],
+  "copy": [
+    "Copy",
+    "복사"
+  ],
+  "copy_address": [
+    "Copy address",
+    "주소 복사"
+  ],
+  "copy_link": [
+    "Copy link",
+    "링크 복사"
+  ],
+  "copy_title": [
+    "Copy {title}",
+    "{title} 복사"
+  ],
+  "count_capabilities": [
+    "{count, plural, one {# capability} other {# capabilities}}",
+    "권한 {count}개"
+  ],
+  "count_programs": [
+    "{count, plural, one {# program} other {# programs}}",
+    "프로그램 {count}개"
+  ],
+  "create_account": [
+    "Create account",
+    "계정 만들기"
+  ],
+  "create_an_account": [
+    "Create an account",
+    "계정 만들기"
+  ],
+  "create_or_link_account": [
+    "Create or link an account",
+    "계정 만들기 또는 연결"
+  ],
+  "create_with_passkey": [
+    "Create with a passkey",
+    "패스키로 만들기"
+  ],
+  "create_without_passkey": [
+    "Create without a passkey",
+    "패스키 없이 만들기"
+  ],
+  "creating": [
+    "Creating…",
+    "만드는 중…"
+  ],
+  "crisp": [
+    "Crisp",
+    "선명하게"
+  ],
+  "current": [
+    "Current",
+    "현재"
+  ],
+  "current_in_text": [
+    "current",
+    "현재"
+  ],
+  "dachshund": [
+    "Dachshund",
+    "닥스훈트"
+  ],
+  "dark": [
+    "Dark",
+    "어둡게"
+  ],
+  "debug_mode": [
+    "Debug mode",
+    "디버그 모드"
+  ],
+  "default": [
+    "Default",
+    "기본"
+  ],
+  "disconnected_why": [
+    "Disconnected: {why}",
+    "연결 끊김: {why}"
+  ],
+  "dismiss": [
+    "Dismiss",
+    "닫기"
+  ],
+  "domain_or_host_and_port": [
+    "A domain, or a host and a port, with http:// or https:// in front if you like.",
+    "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다."
+  ],
+  "done": [
+    "Done",
+    "완료"
+  ],
+  "duck": [
+    "Duck",
+    "오리"
+  ],
+  "emphasis": [
+    "Emphasis",
+    "강조"
+  ],
+  "faint_pulse_for_as_long": [
+    "A faint pulse for as long as an agent writes.",
+    "에이전트의 답이 써지는 동안 아주 옅게 이어집니다."
+  ],
+  "feel_answer_being_written": [
+    "Feel an answer being written",
+    "답이 써지는 손끝"
+  ],
+  "files": [
+    "Files",
+    "파일"
+  ],
+  "filter_by_name": [
+    "Filter by name",
+    "이름으로 찾기"
+  ],
+  "footprint": [
+    "footprint",
+    "사용량"
+  ],
+  "forget_network": [
+    "Forget {network}",
+    "{network} 잊기"
+  ],
+  "forget_this_network": [
+    "Forget this network…",
+    "이 네트워크 잊기…"
+  ],
+  "forget_this_node": [
+    "Forget this node",
+    "이 노드 잊기"
+  ],
+  "founded_day": [
+    "Founded {day}",
+    "{day}에 만듦"
+  ],
+  "getting_code": [
+    "Getting a code…",
+    "코드를 받는 중…"
+  ],
+  "getting_log_ready": [
+    "Getting the log ready…",
+    "로그를 준비하는 중…"
+  ],
+  "go_to_main_screen": [
+    "Go to the main screen",
+    "첫 화면으로 가기"
+  ],
+  "green": [
+    "Green",
+    "초록"
+  ],
+  "greys": [
+    "Greys",
+    "회색 톤"
+  ],
+  "haptics": [
+    "Haptics",
+    "떨림"
+  ],
+  "hidden": [
+    "hidden",
+    "가림"
+  ],
+  "home": [
+    "Home",
+    "홈"
+  ],
+  "host_renders_renders_inputs_inputs": [
+    "Host {renders} renders · {inputs} inputs",
+    "호스트 그리기 {renders}번 · 입력 {inputs}번"
+  ],
+  "images_source_source_decoded_decoded": [
+    "Images {source} source · {decoded} decoded",
+    "그림 원본 {source} · 디코딩 {decoded}"
+  ],
+  "in_use": [
+    "In use",
+    "사용 중"
+  ],
+  "indigo": [
+    "Indigo",
+    "남색"
+  ],
+  "ink": [
+    "Ink",
+    "잉크"
+  ],
+  "invalid_link": [
+    "Invalid link",
+    "잘못된 링크입니다"
+  ],
+  "invite_someone": [
+    "Invite someone",
+    "사람 초대"
+  ],
+  "ios_keychain_this_device_only": [
+    "iOS Keychain, this device only, software-backed",
+    "iOS 키체인, 이 기기에만, 소프트웨어로 보호"
+  ],
+  "ios_stopped_this_page": [
+    "iOS stopped this page, most likely because it needed more memory than the phone allows.",
+    "iOS가 이 페이지를 멈췄습니다. 휴대폰이 허용하는 것보다 메모리가 더 필요했을 가능성이 큽니다."
+  ],
+  "it_belongs_to_building_or": [
+    "It belongs to the building or carrier, so no way in can be opened. {still}",
+    "건물이나 통신사의 것이라 밖에서 들어오는 문을 열 수 없습니다. {still}"
+  ],
+  "its_computer_has_internet_address": [
+    "Its computer has an internet address of its own. A firewall there has to let UDP {port} in.",
+    "그 컴퓨터는 자기 인터넷 주소가 있습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."
+  ],
+  "its_storage_and_traffic": [
+    "Its storage and traffic",
+    "저장 공간과 통신량"
+  ],
+  "join_network": [
+    "Join a network",
+    "네트워크 참여"
+  ],
+  "key_file": [
+    "A key file",
+    "키 파일"
+  ],
+  "key_fingerprint": [
+    "Key fingerprint",
+    "키 지문"
+  ],
+  "key_fingerprint_in_capitals": [
+    "KEY FINGERPRINT",
+    "키 지문"
+  ],
+  "key_short_fingerprint_fingerprint": [
+    "key {short} · fingerprint {fingerprint}",
+    "키 {short} · 지문 {fingerprint}"
+  ],
+  "key_storage": [
+    "Key storage",
+    "키 보관"
+  ],
+  "key_store_names_where_this": [
+    "The key store names where this key is kept as `{other}`, which this app does not read yet.",
+    "키 저장소가 이 키의 보관 위치를 `{other}`로 알렸는데, 이 앱은 아직 그 값을 읽지 못합니다."
+  ],
+  "key_store_refused": [
+    "The key store refused: {why}",
+    "키 저장소가 거부했습니다: {why}"
+  ],
+  "key_stores_work_did_not": [
+    "the key store's work did not finish",
+    "키 저장소가 작업을 마치지 못했습니다."
+  ],
+  "kiwi": [
+    "Kiwi",
+    "키위새"
+  ],
+  "label_unread_unread": [
+    "{label}, {unread, number} unread",
+    "{label}, 읽지 않음 {unread}개"
+  ],
+  "last_heard_at": [
+    "Last heard {at}",
+    "{at}에 마지막으로 들었습니다"
+  ],
+  "light": [
+    "Light",
+    "밝게"
+  ],
+  "light_and_dark_come_from": [
+    "Light and dark come from {os}'s setting. Every program follows it too.",
+    "밝게와 어둡게는 {os} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다."
+  ],
+  "light_tap_as_you_send": [
+    "A light tap as you send, react or finish something.",
+    "보내거나 반응을 붙이거나 일을 끝낼 때 손끝에 가볍게 톡 합니다."
+  ],
+  "link_or_qr_code_that": [
+    "A link or QR code that lets one person in.",
+    "한 사람이 들어올 수 있는 링크나 QR 코드를 만듭니다."
+  ],
+  "linked_straight_to_node": [
+    "Linked straight to the node",
+    "노드에 바로 연결돼 있습니다"
+  ],
+  "linking_to_node": [
+    "Linking to the node…",
+    "노드에 연결하는 중…"
+  ],
+  "loading": [
+    "Loading",
+    "불러오는 중"
+  ],
+  "loading_place_total": [
+    "Loading {place}/{total}",
+    "불러오는 중 {place}/{total}"
+  ],
+  "log_was_not_shared_error": [
+    "The log was not shared: {error}",
+    "로그를 공유하지 못했습니다: {error}"
+  ],
+  "manage_networks": [
+    "Manage networks…",
+    "네트워크 관리…"
+  ],
+  "medium": [
+    "Medium",
+    "굵게"
+  ],
+  "memory": [
+    "Memory",
+    "메모리"
+  ],
+  "more": [
+    "More",
+    "더 보기"
+  ],
+  "most_one_programs_view_may": [
+    "The most one program's view may hold. Empty is this phone's most, {most} MiB. A view opened after a change uses it.",
+    "프로그램 하나의 화면이 쓸 수 있는 최대 메모리입니다. 비워 두면 이 휴대폰의 최대치인 {most} MiB입니다. 바꾼 값은 그 뒤에 여는 화면부터 적용됩니다."
+  ],
+  "most_places_still_connect": [
+    "Most places still connect.",
+    "대개는 그래도 이어집니다."
+  ],
+  "most_program_may_use": [
+    "the most a program may use",
+    "프로그램이 쓸 수 있는 최대치"
+  ],
+  "my_agents": [
+    "My agents",
+    "내 에이전트"
+  ],
+  "name_new": [
+    "{name}, new",
+    "{name}, 새 소식 있음"
+  ],
+  "name_new_account": [
+    "Name the new account",
+    "새 계정의 이름"
+  ],
+  "network": [
+    "Network",
+    "네트워크"
+  ],
+  "network_disconnected": [
+    "{network} · disconnected",
+    "{network} · 연결 끊김"
+  ],
+  "network_gave_call_no_link": [
+    "the network gave the call no link to open",
+    "네트워크가 이 전화를 열 링크를 주지 않았습니다"
+  ],
+  "network_reconnecting": [
+    "{network} · reconnecting",
+    "{network} · 다시 연결하는 중"
+  ],
+  "networks": [
+    "Networks",
+    "네트워크"
+  ],
+  "neutral": [
+    "Neutral",
+    "중립"
+  ],
+  "new": [
+    "New",
+    "새 소식"
+  ],
+  "new_code": [
+    "New code",
+    "새 코드"
+  ],
+  "next": [
+    "Next",
+    "다음"
+  ],
+  "no_account_yet": [
+    "No account yet",
+    "아직 계정이 없습니다"
+  ],
+  "no_link_to_node": [
+    "No link to the node",
+    "노드에 연결하지 못했습니다"
+  ],
+  "no_program_matches_sought": [
+    "No program matches “{sought}”",
+    "“{sought}”에 맞는 프로그램이 없습니다"
+  ],
+  "no_screen_from_network_may": [
+    "No screen from {network} may use your camera or microphone. One that needs them asks you first, and what you allow is listed here.",
+    "카메라나 마이크를 허용한 {network} 화면이 없습니다. 필요한 화면이 먼저 물어보고, 허용하면 여기에 보입니다."
+  ],
+  "no_window_to_pick_files_in": [
+    "There is no window to pick files in.",
+    "파일을 고를 창이 없습니다."
+  ],
+  "no_window_to_show_the_file_in": [
+    "There is no window to show the file in.",
+    "파일을 보여 줄 창이 없습니다."
+  ],
+  "no_window_to_show_the_files_in": [
+    "There is no window to show the files in.",
+    "파일들을 보여 줄 창이 없습니다."
+  ],
+  "node_address_or_access_info": [
+    "Node address or access info",
+    "노드 주소 또는 접속 정보"
+  ],
+  "node_asks_its_router_for": [
+    "The node asks its router for nothing",
+    "노드가 공유기에 묻지 않습니다"
+  ],
+  "node_example_com": [
+    "node.example.com",
+    "node.example.com"
+  ],
+  "node_had_way_in_open": [
+    "The node had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data.",
+    "노드 쪽 문은 열려 있었습니다. 이 휴대폰이 지금 쓰는 네트워크가 막는 것 같으니 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+  ],
+  "node_is_off_or_its": [
+    "The node is off, or its computer is not on the internet.",
+    "노드가 꺼져 있거나, 그 컴퓨터가 인터넷에 연결돼 있지 않습니다."
+  ],
+  "node_is_open_to_outside": [
+    "The node is open to the outside by itself",
+    "밖에서 노드로 바로 들어갈 수 있습니다"
+  ],
+  "node_reached_by_access_info": [
+    "Node reached by access info",
+    "접속 정보로 연결하는 노드"
+  ],
+  "node_toml_there_says_router_port": [
+    "node.toml there says router_port = false. {by_hand}",
+    "그 컴퓨터의 node.toml에 router_port = false로 적혀 있습니다. {by_hand}"
+  ],
+  "nodes": [
+    "Nodes",
+    "노드"
+  ],
+  "nodes_router_opened_no_way": [
+    "The node's router opened no way in, and no link got through from the network this phone is on now. Try another Wi-Fi or mobile data.",
+    "노드의 공유기가 문을 열어 주지 않았고, 이 휴대폰이 지금 쓰는 네트워크에서는 연결이 되지 않았습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+  ],
+  "nodes_router_opened_no_way_in": [
+    "The node's router opened no way in",
+    "노드의 공유기가 문을 열어 주지 않았습니다"
+  ],
+  "nodes_router_opened_way_in": [
+    "The node's router opened a way in",
+    "노드의 공유기가 문을 열었습니다"
+  ],
+  "not_answering_trying_again": [
+    "Not answering, trying again",
+    "응답이 없어 다시 연결하는 중"
+  ],
+  "not_connected": [
+    "Not connected",
+    "연결 안 됨"
+  ],
+  "not_now": [
+    "Not now",
+    "나중에"
+  ],
+  "notifications": [
+    "Notifications",
+    "알림"
+  ],
+  "notifications_from_name": [
+    "Notifications from {name}",
+    "{name} 알림"
+  ],
+  "notifications_keys_log": [
+    "notifications, keys, log",
+    "알림, 키, 로그"
+  ],
+  "ok": [
+    "OK",
+    "확인"
+  ],
+  "on_new_device_choose_add": [
+    "On the new device, choose \"Add this device from another device\" (on a phone, \"Add this phone from another device\"). Type the code it shows.",
+    "새 기기에서 \"다른 기기에서 이 기기 추가\"(휴대폰에서는 \"다른 기기에서 이 휴대폰 추가\")를 고르고, 거기 나온 코드를 입력하세요."
+  ],
+  "on_signed_in_computer_open": [
+    "On a signed-in computer, open the account menu and choose Add a device…; on a signed-in phone, Settings › Add a device. Type this code there, and approve only if both screens show the same fingerprint.",
+    "로그인된 컴퓨터에서는 계정 메뉴를 열고 기기 추가…를 고르고, 로그인된 휴대폰에서는 설정 › 기기 추가를 고르세요. 거기에 이 코드를 입력하고, 두 화면의 지문이 같을 때만 승인하세요."
+  ],
+  "on_this_phone_checks_everything": [
+    "On: this phone checks everything itself. Off: it trusts this node.",
+    "켜면 이 휴대폰이 모두 직접 확인합니다. 끄면 이 노드를 믿습니다."
+  ],
+  "on_this_phone_checks_everything_itself": [
+    "On: this phone checks everything itself, and downloads more. Off: it trusts this node.",
+    "켜면 이 휴대폰이 모두 직접 확인하고, 더 많이 내려받습니다. 끄면 이 노드를 믿습니다."
+  ],
+  "only_on_this_phone_network": [
+    "Only on this phone. The network and your account stay.",
+    "이 휴대폰에서만 지웁니다. 네트워크와 내 계정은 그대로입니다."
+  ],
+  "open": [
+    "Open",
+    "열기"
+  ],
+  "open_invite": [
+    "Open an invite",
+    "초대 열기"
+  ],
+  "open_messages_too": [
+    "Open messages too",
+    "메시지도 열 수 있게 하기"
+  ],
+  "open_messages_with_your_recovery": [
+    "Open messages with your recovery words",
+    "복구 단어로 메시지도 열 수 있게 하기"
+  ],
+  "open_settings": [
+    "Open settings",
+    "폰 설정 열기"
+  ],
+  "or_go_back_and_paste": [
+    "Or go back and paste the invite.",
+    "돌아가서 초대를 붙여 넣어도 됩니다."
+  ],
+  "original": [
+    "Original",
+    "기본"
+  ],
+  "os_its_level_unread": [
+    "{os} · its level unread: {why}",
+    "{os} · 보관 수준을 읽지 못했습니다: {why}"
+  ],
+  "paper": [
+    "Paper",
+    "종이"
+  ],
+  "penguin": [
+    "Penguin",
+    "펭귄"
+  ],
+  "phone": [
+    "phone",
+    "휴대폰"
+  ],
+  "photo_library": [
+    "Photo Library",
+    "사진 보관함"
+  ],
+  "point_camera_at_invites_qr": [
+    "Point the camera at the invite's QR",
+    "초대 QR을 네모 안에 비추세요"
+  ],
+  "policies": [
+    "Policies",
+    "권한 정책"
+  ],
+  "preparing_place_total": [
+    "Preparing {place}/{total}",
+    "준비하는 중 {place}/{total}"
+  ],
+  "preparing_place_total_name": [
+    "Preparing {place}/{total} · {name}",
+    "준비하는 중 {place}/{total} · {name}"
+  ],
+  "privacy_policy": [
+    "Privacy policy",
+    "개인정보 처리방침"
+  ],
+  "profile_and_keys": [
+    "Profile and keys",
+    "프로필과 키"
+  ],
+  "program_memory_mib": [
+    "Program memory, MiB",
+    "프로그램 메모리, MiB"
+  ],
+  "program_network": [
+    "program · {network}",
+    "프로그램 · {network}"
+  ],
+  "program_with_no_screen_of": [
+    "A program with no screen of its own.",
+    "자기 화면이 없는 프로그램입니다."
+  ],
+  "programs_on_this_network": [
+    "Programs on this network",
+    "이 네트워크의 프로그램"
+  ],
+  "programs_you_allowed": [
+    "programs you allowed",
+    "사용을 허락한 프로그램"
+  ],
+  "purple": [
+    "Purple",
+    "보라"
+  ],
+  "quiet": [
+    "Quiet",
+    "차분하게"
+  ],
+  "reaching_host": [
+    "Reaching {host}…",
+    "{host}에 연결하는 중…"
+  ],
+  "recent": [
+    "Recent",
+    "최근"
+  ],
+  "recovery_words": [
+    "Recovery words",
+    "복구 단어"
+  ],
+  "register_again": [
+    "Register again",
+    "다시 등록"
+  ],
+  "register_your_recovery_words_again": [
+    "Register your recovery words again",
+    "복구 단어 다시 등록"
+  ],
+  "registering": [
+    "Registering…",
+    "등록하는 중…"
+  ],
+  "regular": [
+    "Regular",
+    "보통"
+  ],
+  "remove": [
+    "Remove",
+    "제거"
+  ],
+  "remove_screen": [
+    "Remove {screen}",
+    "{screen} 허용 제거"
+  ],
+  "reply": [
+    "Reply",
+    "답장"
+  ],
+  "reset": [
+    "Reset",
+    "원래대로"
+  ],
+  "reset_text_size": [
+    "Reset text size",
+    "글자 크기 원래대로"
+  ],
+  "reset_to_original": [
+    "Reset to Original",
+    "원래대로 되돌리기"
+  ],
+  "resident": [
+    "resident",
+    "상주"
+  ],
+  "rooms_and_pages_read_at": [
+    "Rooms and pages read at this size.",
+    "대화와 페이지의 글이 이 크기로 보입니다."
+  ],
+  "saved": [
+    "Saved",
+    "저장됨"
+  ],
+  "scan_invite_qr": [
+    "Scan an invite QR",
+    "초대 QR 찍기"
+  ],
+  "screens_from_network_you_have": [
+    "Screens from {network} you have allowed. Remove one and it stops at once, and asks again the next time it needs them.",
+    "허용한 {network} 화면입니다. 제거하면 바로 멈추고, 다음에 필요할 때 다시 물어봅니다."
+  ],
+  "sealed_by_secure_enclave_hardware": [
+    "Sealed by the Secure Enclave, hardware-backed",
+    "Secure Enclave로 봉인, 하드웨어로 보호"
+  ],
+  "selected_preview_file_is_absent": [
+    "The selected preview file is absent.",
+    "미리 볼 파일이 없습니다."
+  ],
+  "send": [
+    "Send",
+    "보내기"
+  ],
+  "setting_up": [
+    "Setting up…",
+    "설정하는 중…"
+  ],
+  "settings": [
+    "Settings",
+    "설정"
+  ],
+  "settings_privacy_security_local_network": [
+    "Settings → Privacy & Security → Local Network",
+    "설정 → 개인정보 보호 및 보안 → 로컬 네트워크"
+  ],
+  "share_apps_log": [
+    "Share the app's log",
+    "앱 로그 공유"
+  ],
+  "show_recovery_words": [
+    "Show recovery words",
+    "복구 단어 보기"
+  ],
+  "soft": [
+    "Soft",
+    "부드럽게"
+  ],
+  "standard": [
+    "Standard",
+    "표준"
+  ],
+  "still_where_one_doesnt_forward": [
+    "{still} Where one doesn't, forward UDP {port} to the node's computer in that router's settings.",
+    "{still} 이어지지 않는 곳이 있으면 그 공유기 설정에서 UDP {port}번을 노드가 있는 컴퓨터로 보내 주세요."
+  ],
+  "storage_and_keyring": [
+    "{storage} · keyring {keyring}",
+    "{storage} · 키체인 {keyring}"
+  ],
+  "switch_network": [
+    "Switch network",
+    "네트워크 전환"
+  ],
+  "switch_to_this_network": [
+    "Switch to this network",
+    "이 네트워크로 전환"
+  ],
+  "switch_to_this_node": [
+    "Switch to this node",
+    "이 노드로 전환"
+  ],
+  "system": [
+    "System",
+    "시스템"
+  ],
+  "system_keyring": [
+    "The system keyring",
+    "시스템 키체인"
+  ],
+  "tab_bar": [
+    "Tab bar",
+    "탭 막대"
+  ],
+  "terracotta": [
+    "Terracotta",
+    "테라코타"
+  ],
+  "text_size": [
+    "Text size",
+    "글자 크기"
+  ],
+  "theme_dark_mode_colours_text": [
+    "theme, dark mode, colours, text size, vibration",
+    "테마, 다크 모드, 색, 글자 크기, 진동"
+  ],
+  "this_browser_not_extractable": [
+    "This browser, not extractable",
+    "이 브라우저, 꺼낼 수 없음"
+  ],
+  "this_build_runs_on_no": [
+    "This build runs on no phone, so it has no key store.",
+    "이 빌드는 휴대폰에서 도는 것이 아니라 키 저장소가 없습니다."
+  ],
+  "this_link_is_for_chain": [
+    "This link is for {chain}, you're on {here}. Add {chain} to open it.",
+    "{chain}의 링크입니다. 지금 연결된 네트워크: {here}. 열려면 {chain} 네트워크를 추가하세요."
+  ],
+  "this_pages_fence_did_not_compile": [
+    "This page's fence did not compile.",
+    "이 페이지의 보호 규칙을 준비하지 못했습니다."
+  ],
+  "this_phone": [
+    "This phone",
+    "이 휴대폰"
+  ],
+  "this_phone_could_not_ask": [
+    "this phone could not ask that network: {error}",
+    "이 휴대폰이 그 네트워크에 묻지 못했습니다: {error}"
+  ],
+  "this_phone_did_not_put": [
+    "this phone did not put the card up: {why}",
+    "이 휴대폰이 카드를 띄우지 않았습니다: {why}"
+  ],
+  "this_phone_has_none_that": [
+    "This phone has none that opens.",
+    "이 휴대폰에는 열 수 있는 카메라가 없습니다."
+  ],
+  "this_phone_no_longer_knows": [
+    "this phone no longer knows the network that rang",
+    "전화가 온 네트워크를 이 휴대폰이 더 이상 알지 못합니다"
+  ],
+  "this_phone_stays_on_network": [
+    "This phone stays on {network} until the switch is done. If you have an account on the other network, approve this phone next from a device that is signed in. If not, some networks let you make one, and others need an invite.",
+    "전환이 끝날 때까지 이 휴대폰은 {network}에 그대로 있습니다. 다른 네트워크에 계정이 있으면, 다음 화면에서 로그인된 다른 기기로 이 휴대폰을 승인하세요. 없으면 바로 만들 수 있는 곳도 있고, 초대를 받아야 하는 곳도 있습니다."
+  ],
+  "this_phones_code": [
+    "THIS PHONE’S CODE",
+    "이 휴대폰의 코드"
+  ],
+  "this_phones_key_has_no": [
+    "This phone's key has no account on {network}.",
+    "이 휴대폰의 키에는 {network} 계정이 없습니다."
+  ],
+  "this_phones_most": [
+    "This phone's most",
+    "이 휴대폰의 최대치"
+  ],
+  "this_phones_network_or_firewall": [
+    "This phone's network or a firewall at the node may block it. Try another Wi-Fi or mobile data, or let UDP {port} in through that firewall.",
+    "이 휴대폰의 네트워크나 노드 쪽 방화벽이 막고 있을 수 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보시거나, 그 방화벽에서 UDP {port}번을 열어 주세요."
+  ],
+  "this_phones_network_or_nodes": [
+    "This phone's network or the node's may block it. Try another Wi-Fi or mobile data.",
+    "이 휴대폰의 네트워크나 노드의 네트워크가 막고 있을 수 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+  ],
+  "this_qr_is_not_ducktape": [
+    "This QR is not a Ducktape invite",
+    "이 QR은 Ducktape 초대가 아닙니다"
+  ],
+  "ticks_ticks_s_last_tick": [
+    "{ticks} ticks/s · last tick {fuel} fuel",
+    "틱 {ticks}번/초 · 마지막 틱 연료 {fuel}"
+  ],
+  "tiles": [
+    "Tiles",
+    "타일"
+  ],
+  "tracked_native_buffers_not_total": [
+    "Tracked native buffers (not total footprint)",
+    "따로 세는 네이티브 버퍼 (전체 사용량 아님)"
+  ],
+  "trees_changed_changed_received_received": [
+    "Trees {changed} changed / {received} received",
+    "트리 {received}개 받음 / {changed}개 바뀜"
+  ],
+  "try_again": [
+    "Try again",
+    "다시 시도"
+  ],
+  "turn_it_on_in_settings": [
+    "Turn it on in Settings to scan.",
+    "설정에서 켜면 찍을 수 있습니다."
+  ],
+  "type_code_again": [
+    "Type the code again",
+    "코드 다시 입력"
+  ],
+  "type_them_once_and_they": [
+    "Type them once, and they open your old encrypted messages too.",
+    "단어를 한 번 입력하면 예전 암호화 메시지도 이 단어로 열 수 있습니다."
+  ],
+  "type_them_once_so_quantum": [
+    "Type them once, so a quantum computer can't forge their key.",
+    "단어를 한 번 입력하면 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다."
+  ],
+  "use_passkey": [
+    "Use a passkey",
+    "패스키 사용"
+  ],
+  "use_recovery_words": [
+    "Use recovery words",
+    "복구 단어 사용"
+  ],
+  "verify_everything": [
+    "Verify everything",
+    "모두 직접 확인"
+  ],
+  "version": [
+    "Version",
+    "버전"
+  ],
+  "version_privacy_policy": [
+    "version, privacy policy",
+    "버전, 개인정보 처리방침"
+  ],
+  "view_wasm_is_in_webkits": [
+    "View WASM is in WebKit's separate process",
+    "화면의 WASM은 WebKit의 별도 프로세스에 있습니다"
+  ],
+  "waiting_for_approval": [
+    "Waiting for approval…",
+    "승인을 기다리는 중…"
+  ],
+  "waiting_for_new_device": [
+    "Waiting for the new device",
+    "새 기기를 기다리는 중"
+  ],
+  "warm": [
+    "Warm",
+    "따뜻하게"
+  ],
+  "wasm_code_code": [
+    "WASM code {code}",
+    "WASM 코드 {code}"
+  ],
+  "wasm_memory_cpu_busy_ms": [
+    "WASM {memory} · cpu {busy} ms/s",
+    "WASM {memory} · CPU {busy} ms/초"
+  ],
+  "what_each_program_costs_under": [
+    "What each program costs, under Memory.",
+    "프로그램마다 쓰는 자원을 메모리 아래에 보여 줍니다."
+  ],
+  "what_they_send_each_other": [
+    "What they send each other passes through nobody's server.",
+    "주고받는 내용은 누구의 서버도 거치지 않습니다."
+  ],
+  "what_you_pressed_was_not": [
+    "What you pressed was not sent",
+    "누르신 답을 보내지 못했습니다"
+  ],
+  "who_may_write_what_you": [
+    "Who may write what you own.",
+    "내 것을 누가 쓸 수 있는지 정합니다."
+  ],
+  "words_on_paper_that_add": [
+    "Words on paper, that add a device and open your old encrypted messages when no other is at hand.",
+    "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가하고 예전 암호화 메시지도 엽니다."
+  ],
+  "words_on_paper_that_add_device": [
+    "Words on paper, that add a device when no other is at hand.",
+    "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가합니다."
+  ],
+  "your_browser_asks_for_your": [
+    "Your browser asks for your passkey twice. If it is on another device, choose that device when it asks.",
+    "브라우저가 패스키를 두 번 묻습니다. 패스키가 다른 기기에 있으면 물을 때 그 기기를 고르세요."
+  ],
+  "your_device_asks_for_more": [
+    "Your device asks for more contrast, so Standard draws as Crisp.",
+    "기기 설정에서 대비를 높여 두어, 표준으로 두면 선명하게 보입니다."
+  ],
+  "your_device_asks_for_this": [
+    "Your device asks for this size.",
+    "기기 설정에서 고른 글자 크기입니다."
+  ],
+  "your_devices_come_straight_in": [
+    "Your devices come straight in there from outside.",
+    "밖에 있는 내 기기가 그리로 바로 들어옵니다."
+  ],
+  "your_key_isnt_linked_to": [
+    "Your key isn't linked to an account yet. An account gives you a name others see.",
+    "이 키에는 아직 계정이 없습니다. 계정을 만들면 다른 사람에게 보일 이름이 생깁니다."
+  ],
+  "your_picture_name_and_keys": [
+    "Your picture, name and keys.",
+    "내 사진, 이름, 키입니다."
+  ],
+  "your_reply_was_not_sent": [
+    "Your reply was not sent",
+    "답장을 보내지 못했습니다"
+  ]
+}

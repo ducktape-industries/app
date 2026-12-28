@@ -189,13 +189,13 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "giving-up",
-                caption: t.says("A node of your own.", "나만의 노드."),
+                caption: say!(t, node_of_your_own),
                 now: None,
                 footer: Footer {
                     actions: sheet.verbs,
                     ..Footer::default()
                 },
-                label: t.says("Removing", "제거"),
+                label: say!(t, removing),
                 headline: sheet.title,
                 lead: Some(sheet.lead),
                 body: sheet.body,
@@ -226,12 +226,12 @@ impl LauncherLayer {
             actions,
         } = shown;
         let error = Some(&state.error).filter(|error| !error.is_empty());
-        body.extend(error.map(|error| alert("founding-error", error.of(t).clone(), &ink)));
+        body.extend(error.map(|error| alert("founding-error", error.said(t), &ink)));
         let at = walk::shown(&state).at;
         self.frame(
             LauncherScreen {
                 id: at.id(),
-                caption: t.says("A node of your own.", "나만의 노드."),
+                caption: say!(t, node_of_your_own),
                 now: None,
                 footer: self.footer(actions, cx),
                 label: at.name(t),
@@ -257,33 +257,33 @@ impl LauncherLayer {
             let press = Press::busy(state.busy);
             match course {
                 Course::Back => {
-                    let back = t.says("Back", "뒤로");
+                    let back = say!(t, back);
                     footer.back = Some(("founding-back", back, Box::new(act)));
                 }
                 Course::Leave => {
-                    let leave = t.says("Leave", "나가기");
+                    let leave = say!(t, leave);
                     let kind = Kind::Secondary;
                     let leave = ink::button("founding-leave", leave, kind, act, false, ink);
                     footer.links.push(leave);
                 }
                 Course::Remove => {
-                    let remove = t.says("Remove this node", "이 노드 제거");
+                    let remove = say!(t, remove_this_node);
                     let remove = ink::link_running("founding-remove", remove, act, true, ink);
                     footer.links.push(remove);
                 }
                 Course::Forget => {
-                    let forget = t.says("Give up this founding", "그만 만들기");
+                    let forget = say!(t, give_up_this_founding);
                     let forget = ink::link_running("founding-forget", forget, act, true, ink);
                     footer.links.push(forget);
                 }
                 Course::OpenDesk => {
-                    let desk = t.says("Open the desk", "데스크 열기");
+                    let desk = say!(t, open_desk);
                     let kind = Kind::Secondary;
                     let desk = ink::button("founding-open-desk", desk, kind, act, press, ink);
                     footer.actions.insert(0, desk);
                 }
                 Course::StartOver => {
-                    let over = t.says("Start over", "처음부터 다시");
+                    let over = say!(t, start_over);
                     let kind = Kind::Primary;
                     let over = ink::button("founding-start-over", over, kind, act, press, ink);
                     footer.actions.push(over);
@@ -293,7 +293,7 @@ impl LauncherLayer {
                         Course::TryAgain => Press::Ready,
                         _ => press,
                     };
-                    let again = t.says("Try again", "다시 시도");
+                    let again = say!(t, try_again);
                     let kind = Kind::Primary;
                     let again = ink::button("founding-try-again", again, kind, act, press, ink);
                     footer.actions.push(again);
@@ -336,25 +336,19 @@ impl LauncherLayer {
         let refused = matches!(unnamed, Some(Unnamed::Label)).then(|| {
             (
                 "network-name-refused",
-                t.says(
-                    "Only lowercase letters, digits and -.",
-                    "영문 소문자, 숫자, -만 됩니다.",
-                ),
+                say!(t, only_lowercase_letters_digits_and),
             )
         });
         let network = Typed {
             key: "network-name",
-            label: t.says("Network name", "네트워크 이름"),
+            label: say!(t, network_name),
             titled: true,
             mono: false,
-            caption: Some(t.says(
-                "Lowercase letters, digits and -.",
-                "영문 소문자, 숫자, -를 씁니다.",
-            )),
+            caption: Some(say!(t, lowercase_letters_digits_and)),
         };
         let founder = Typed {
             key: "founder-name",
-            label: t.says("Your name", "내 이름"),
+            label: say!(t, your_name),
             titled: true,
             mono: false,
             caption: None,
@@ -379,14 +373,14 @@ impl LauncherLayer {
         };
         let found = ink::button(
             "founding-found",
-            t.says("Found", "만들기"),
+            say!(t, found),
             Kind::Primary,
             self.confirm(),
             press,
             &ink,
         );
         Shown {
-            headline: t.says("Found a network", "네트워크를 만듭니다"),
+            headline: say!(t, founding_a_network),
             lead: None,
             body,
             actions: vec![found],
@@ -403,23 +397,17 @@ impl LauncherLayer {
             place(
                 NodeAt::Here,
                 "place-here",
-                t.says("This computer", "이 컴퓨터"),
-                t.says(
-                    "Turned off, it stops the network; lost, it takes the network along.",
-                    "꺼 두면 네트워크도 멈추고, 이 컴퓨터를 잃으면 함께 사라집니다.",
-                ),
+                say!(t, this_computer),
+                say!(t, turned_off_it_stops_network),
             ),
             place(
                 NodeAt::Elsewhere,
                 "place-elsewhere",
-                t.says("Another computer", "다른 컴퓨터"),
-                t.says(
-                    "A node you started with ducktape run, like a server that is always on.",
-                    "늘 켜 두는 서버처럼, ducktape run으로 켠 노드를 씁니다.",
-                ),
+                say!(t, another_computer),
+                say!(t, node_you_started_with_ducktape),
             ),
         ];
-        let asked = t.says("Where will it run?", "어디서 돌릴까요?");
+        let asked = say!(t, where_will_it_run);
         div()
             .id("place")
             .control(Role::RadioGroup, asked.clone())
@@ -436,20 +424,17 @@ impl LauncherLayer {
         let fields = &self.fields;
         let address = Typed {
             key: "setup-endpoint",
-            label: t.says("Node address", "노드 주소"),
+            label: say!(t, node_address),
             titled: true,
             mono: true,
             caption: None,
         };
         let code = Typed {
             key: "setup-code",
-            label: t.says("Setup code", "설정 코드"),
+            label: say!(t, setup_code),
             titled: true,
             mono: true,
-            caption: Some(t.says(
-                "Only someone holding this code can found the network.",
-                "이 코드를 가진 사람만 네트워크를 만들 수 있습니다.",
-            )),
+            caption: Some(say!(t, only_someone_holding_this_code)),
         };
         div()
             .flex()
@@ -494,11 +479,8 @@ impl LauncherLayer {
             }
             (Waiting::Input(input), None) => self.question(input, attached, window, cx),
             (Waiting::Key { network, .. }, _) if !busy => {
-                let found = t.says(format!("Found {network}"), format!("{network} 만들기"));
-                let lead = t.says(
-                    "This device makes the founder's key and signs the network's first steps.",
-                    "이 기기가 창립자 키를 만들고 네트워크의 첫 단계에 서명합니다.",
-                );
+                let found = say!(t, found_network, network);
+                let lead = say!(t, this_device_makes_founders_key);
                 let press = ink::button(
                     "founding-found",
                     found.clone(),
@@ -565,12 +547,12 @@ impl LauncherLayer {
             mono,
             caption: None,
         };
-        let sign_in = t.says("Sign in", "로그인");
+        let sign_in = say!(t, sign_in);
         match &input.kind {
             InputKind::Choose { .. } => Vec::new(),
             InputKind::Text { .. } => {
                 let typed = untitled("founding-answer", false);
-                let next = t.says("Next", "다음");
+                let next = say!(t, next);
                 vec![self.answer(&fields.answer, typed, next, window, cx)]
             }
             InputKind::Secret => {
@@ -578,10 +560,7 @@ impl LauncherLayer {
                 vec![self.answer(&fields.secret, typed, sign_in, window, cx)]
             }
             InputKind::Open { .. } if !pasted => {
-                let waits = t.says(
-                    "Waiting for you to sign in on the page",
-                    "페이지에서 로그인하기를 기다리는 중",
-                );
+                let waits = say!(t, waiting_for_you_to_sign);
                 vec![under_way("founding-page", waits, ink)]
             }
             InputKind::Open { back, .. } => {
@@ -589,20 +568,14 @@ impl LauncherLayer {
                     true => untitled("founding-pasted", true),
                     false => Typed {
                         titled: true,
-                        label: t.says(
-                            "The address of the page the sign-in ended on",
-                            "로그인이 끝난 페이지의 주소",
-                        ),
+                        label: say!(t, address_of_page_sign_in),
                         ..untitled("founding-pasted", true)
                     },
                 };
                 vec![self.answer(&fields.pasted, typed, sign_in, window, cx)]
             }
             InputKind::ModelAccount { .. } => {
-                let older = t.says(
-                    "This node asks for a model account the way older apps answered. Update the node, then start again.",
-                    "이 노드는 예전 앱 방식으로 모델 계정을 묻습니다. 노드를 업데이트한 뒤 다시 시작하세요.",
-                );
+                let older = say!(t, this_node_asks_for_model);
                 vec![alert("founding-older-node", older, ink)]
             }
         }
@@ -629,7 +602,7 @@ impl LauncherLayer {
                 };
                 let next = ink::button(
                     "founding-next",
-                    t.says("Next", "다음"),
+                    say!(t, next),
                     Kind::Primary,
                     self.on_founding(Founding::answer_chosen),
                     press,
@@ -642,7 +615,7 @@ impl LauncherLayer {
                 let open = opens.then(|| {
                     let open = ink::button(
                         "founding-open-page",
-                        t.says("Open the sign-in page", "로그인 페이지 열기"),
+                        say!(t, open_sign_in_page),
                         Kind::Secondary,
                         self.on_founding(Founding::open_page),
                         false,
@@ -661,7 +634,7 @@ impl LauncherLayer {
                 let another = led_to.then(|| {
                     let another = ink::link_running(
                         "founding-another-way",
-                        t.says("Choose another way", "다른 방법 고르기"),
+                        say!(t, choose_another_way),
                         self.on_founding(Founding::choose_again),
                         true,
                         &ink,
@@ -758,7 +731,7 @@ impl LauncherLayer {
         let ink = &self.ink(cx);
         let pressed = &attached.choosing[nth];
         let checked = || {
-            let checking = Tongue::of(cx).says("Checking", "확인하는 중");
+            let checking = say!(Tongue::of(cx), checking);
             vec![under_way("founding-checking", checking, ink)]
         };
         if pressed.sent.is_some() {
@@ -815,7 +788,7 @@ impl LauncherLayer {
         let again = opens.then(|| {
             ink::link_running(
                 "founding-open-again",
-                t.says("Open the page again", "페이지 다시 열기"),
+                say!(t, open_page_again),
                 self.on_founding(Founding::open_page),
                 true,
                 ink,
@@ -980,7 +953,7 @@ impl LauncherLayer {
         let input = field.input(
             "founding-search",
             TextField {
-                label: Tongue::of(cx).says("Search", "검색"),
+                label: say!(Tongue::of(cx), search),
                 hint: None,
                 private: false,
                 error: None,
@@ -1032,13 +1005,13 @@ fn stopped(unmade: walk::Said, state: &FoundingState, ink: &Ink, t: Tongue) -> S
         }
         _ => None,
     };
-    let why = gone.map(|why| why.of(t).clone()).or(said);
+    let why = gone.map(|why| why.said(t)).or(said);
     let refused = match &state.stage {
         Stage::Attached(attached) => attached.refused.as_ref(),
         _ => None,
     };
     let why = why.map(|why| alert("founding-stopped", why, ink));
-    let refused = refused.map(|why| alert("founding-refused", why.of(t).clone(), ink));
+    let refused = refused.map(|why| alert("founding-refused", why.said(t), ink));
     Shown {
         headline: unmade.headline,
         lead: unmade.lead,
@@ -1064,13 +1037,8 @@ fn copy_page_link(input: &Input, t: Tongue, ink: &Ink) -> Option<CopyButton> {
     let InputKind::Open { url, .. } = &input.kind else {
         return None;
     };
-    let copy = copy_button(
-        "founding-copy-link",
-        t.says("Copy link", "링크 복사"),
-        url.clone(),
-        ink,
-    );
-    let name = t.says("Copy link to the sign-in page", "로그인 페이지 링크 복사");
+    let copy = copy_button("founding-copy-link", say!(t, copy_link), url.clone(), ink);
+    let name = say!(t, copy_link_to_sign_in);
     Some(copy.named(name).among_links())
 }
 
@@ -1105,10 +1073,7 @@ fn shown<'a>(choosing: &'a Choosing, query: &str) -> Vec<&'a Choice> {
 
 fn missed(shown: &[&Choice], query: &str, cx: &App, ink: &Ink) -> Option<Div> {
     shown.is_empty().then(|| {
-        let missed = Tongue::of(cx).says(
-            format!("Nothing matches \u{201c}{query}\u{201d}"),
-            format!("\u{201c}{query}\u{201d}에 맞는 항목이 없습니다"),
-        );
+        let missed = say!(Tongue::of(cx), nothing_matches_query, query);
         div()
             .p(px(12.))
             .child(note("founding-choices-missed", missed, ink.muted))
@@ -1348,7 +1313,11 @@ mod tests {
         let ways = || choices("Sign in to Claude", &["Subscription", "API key"], None);
         let mut attached = pond();
         attached.accept(heard(1, products()));
-        let shown = show(Stage::Attached(attached.clone()), &app, &mut native);
+        let shown = show(
+            Stage::Attached(Box::new(attached.clone())),
+            &app,
+            &mut native,
+        );
         assert!(named(&shown, "The network opens without agents"));
         assert!(!named(&shown, "Next"), "a press answers: {shown:?}");
         press("Claude", &mut native);
@@ -1358,7 +1327,11 @@ mod tests {
 
         attached.choosing[0].sent = Some("Claude".into());
         attached.accept(heard(2, ways()));
-        let shown = show(Stage::Attached(attached.clone()), &app, &mut native);
+        let shown = show(
+            Stage::Attached(Box::new(attached.clone())),
+            &app,
+            &mut native,
+        );
         assert!(named(&shown, "Which AI?"), "{shown:?}");
         assert!(!named(&shown, "Checking"), "{shown:?}");
         assert!(named(&shown, "API key: Whose it is"), "{shown:?}");
@@ -1372,13 +1345,17 @@ mod tests {
 
         attached.choosing[1].sent = Some("API key".into());
         attached.accept(heard(3, Waiting::Working));
-        let shown = show(Stage::Attached(attached.clone()), &app, &mut native);
+        let shown = show(
+            Stage::Attached(Box::new(attached.clone())),
+            &app,
+            &mut native,
+        );
         assert!(named(&shown, "Checking"), "{shown:?}");
         attached.accept(heard(
             4,
             input("Its key", "Paste it here", InputKind::Secret),
         ));
-        let shown = show(Stage::Attached(attached), &app, &mut native);
+        let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
         assert!(!named(&shown, "Checking"), "{shown:?}");
         let (way, field, other) = (
             at(&shown, "API key"),
@@ -1408,7 +1385,7 @@ mod tests {
         attached.accept(heard(1, choices("Which AI?", &["Claude"], None)));
         attached.choosing[0].sent = Some("Claude".into());
         attached.accept(heard(2, input("Its key", "Paste it", InputKind::Secret)));
-        show(Stage::Attached(attached), &app, &mut native);
+        show(Stage::Attached(Box::new(attached)), &app, &mut native);
         press("Choose later", &mut native);
         assert_eq!(sent(&app, &native).as_deref(), Some("later"));
     }
@@ -1429,7 +1406,7 @@ mod tests {
             let mut attached = pond();
             attached.accept(heard(1, page(back)));
             attached.pasted = pasted;
-            show(Stage::Attached(attached), &app, native)
+            show(Stage::Attached(Box::new(attached)), &app, native)
         };
         let waits = "Waiting for you to sign in on the page";
         let address = "The address of the page the sign-in ended on";
@@ -1454,7 +1431,7 @@ mod tests {
         led.accept(heard(1, choices("Which AI?", &["Claude"], None)));
         led.choosing[0].sent = Some("Claude".into());
         led.accept(heard(2, page(caught)));
-        let shown = show(Stage::Attached(led), &app, &mut native);
+        let shown = show(Stage::Attached(Box::new(led)), &app, &mut native);
         assert!(named(&shown, "Open the page again"), "{shown:?}");
         assert!(!named(&shown, "Open the sign-in page"), "{shown:?}");
         assert!(!named(&shown, "Choose another way"), "{shown:?}");
@@ -1478,7 +1455,7 @@ mod tests {
         led.choosing[0].sent = Some("Claude".into());
         led.accept(heard(2, page()));
         for attached in [taken_up_again, led] {
-            show(Stage::Attached(attached), &app, &mut native);
+            show(Stage::Attached(Box::new(attached)), &app, &mut native);
             native.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
             press("Copy link to the sign-in page", &mut native);
             let copied = native.read_from_clipboard().and_then(|item| item.text());
@@ -1495,7 +1472,7 @@ mod tests {
         let ask = |waiting: Waiting, seen: u64, native: &mut VisualTestContext| {
             let mut attached = pond();
             attached.accept(heard(seen, waiting));
-            show(Stage::Attached(attached), &app, native)
+            show(Stage::Attached(Box::new(attached)), &app, native)
         };
         let shown = ask(numbered(4, None), 1, &mut native);
         assert!(named(&shown, "Way 2"), "{shown:?}");
@@ -1601,7 +1578,7 @@ mod tests {
         let (app, _, _, mut native) = open_console(founding(), cx);
         let mut attached = pond();
         attached.accept(heard(1, Waiting::Working));
-        let shown = show(Stage::Attached(attached), &app, &mut native);
+        let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
         assert!(named(&shown, "Making your network"), "{shown:?}");
         assert!(named(&shown, "Another computer"), "{shown:?}");
         press("Leave", &mut native);
@@ -1626,7 +1603,7 @@ mod tests {
             node: vec![3; 32],
         };
         attached.accept(at_steps(1, steps, stopped));
-        let shown = show(Stage::Attached(attached), &app, &mut native);
+        let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
         let missing = at(&shown, "chief hasn't greeted you yet");
         let why = at(&shown, "The account is at its limit");
         assert!(missing.1 <= why.0, "{missing:?} {why:?}");
@@ -1647,11 +1624,19 @@ mod tests {
         let first = vec![network(Progress::Running), team(Progress::Waiting)];
         attached.accept(at_steps(1, first, Waiting::Working));
         let asks = "Pick a screen layout while you wait";
-        let shown = show(Stage::Attached(attached.clone()), &app, &mut native);
+        let shown = show(
+            Stage::Attached(Box::new(attached.clone())),
+            &app,
+            &mut native,
+        );
         assert!(!named(&shown, asks), "{shown:?}");
         let last = || vec![network(Progress::Done), team(Progress::Running)];
         attached.accept(at_steps(2, last(), Waiting::Working));
-        let shown = show(Stage::Attached(attached.clone()), &app, &mut native);
+        let shown = show(
+            Stage::Attached(Box::new(attached.clone())),
+            &app,
+            &mut native,
+        );
         assert!(named(&shown, "chief is writing"), "{shown:?}");
         assert!(named(&shown, asks), "{shown:?}");
         let card = shown.iter().find(|(_, name, _)| name == "Sidebar");
@@ -1660,7 +1645,7 @@ mod tests {
         native.simulate_click(card, gpui_kit::Modifiers::none());
         assert_eq!(chosen(&native), Some(crate::backend::Layout::Sidebar));
         attached.accept(at_steps(3, last(), Waiting::Working));
-        let shown = show(Stage::Attached(attached), &app, &mut native);
+        let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
         assert!(named(&shown, asks), "the choice left as it was made");
         let shown = show(Stage::Names, &app, &mut native);
         assert!(!named(&shown, asks), "{shown:?}");

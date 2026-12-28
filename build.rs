@@ -13,6 +13,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn main() {
+    sentences::build();
     let checkout = Path::new(".");
     for path in ["HEAD", "index"] {
         if let Some(resolved) = git_stdout(checkout, &["rev-parse", "--git-path", path]) {

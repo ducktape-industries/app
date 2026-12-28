@@ -48,7 +48,7 @@ impl LauncherLayer {
                 });
         let go = ink::button(
             "layout-continue",
-            t.says("Continue", "계속"),
+            say!(t, continue_),
             Kind::Primary,
             move |cx| go(cx),
             false,
@@ -60,24 +60,13 @@ impl LauncherLayer {
                 caption: self.node_caption(cx),
                 now: None,
                 footer: Footer {
-                    nudge: Some(
-                        changed_in(t),
-                    ),
+                    nudge: Some(changed_in(t)),
                     actions: vec![go],
                     ..Footer::default()
                 },
-                label: t.says("Screen layout", "화면 배치"),
-                headline: t
-                    .says(
-                        "How should Ducktape sit on your screen?",
-                        "Ducktape를 화면에 어떻게 놓을까요?",
-                    ),
-                lead: Some(
-                    t.says(
-                        "This only arranges windows and the program list. Every program stays available.",
-                        "창과 프로그램 목록의 배치만 바뀝니다. 모든 프로그램은 그대로 쓸 수 있습니다.",
-                    ),
-                ),
+                label: say!(t, screen_layout),
+                headline: say!(t, how_should_ducktape_sit_on),
+                lead: Some(say!(t, this_only_arranges_windows_and)),
                 body: vec![group.into_any_element()],
             },
             window,
@@ -92,10 +81,7 @@ impl LauncherLayer {
             prefs.update(cx, |prefs, cx| prefs.set_layout(layout, cx))
         });
         let picked = self.prefs.read(cx).get().layout;
-        let asked = t.says(
-            "Pick a screen layout while you wait",
-            "기다리는 동안 화면 배치를 고르세요",
-        );
+        let asked = say!(t, pick_screen_layout_while_you);
         let asked = div()
             .flex()
             .flex_wrap()
@@ -126,7 +112,7 @@ impl LauncherLayer {
             .position(|layout| Some(*layout) == picked)
             .unwrap_or_default();
         let cards = offered.iter().map(|&layout| {
-            let key = layouts::name(layout, ducktape_host::locale::Tongue::English);
+            let key = layouts::name(layout, ducktape_host::locale::Tongue::ENGLISH);
             let (name, line) = (layouts::name(layout, t), layouts::shows(layout.into(), t));
             let on = Some(layout) == picked;
             let stop = (offered[at] == layout).then_some(&self.layout_stop);
@@ -169,7 +155,7 @@ impl LauncherLayer {
         crate::a11y::roving(
             div()
                 .id("layout-cards")
-                .control(Role::RadioGroup, t.says("Screen layout", "화면 배치")),
+                .control(Role::RadioGroup, say!(t, screen_layout)),
             &self.layout_stop,
             accesskit::Orientation::Horizontal,
             [at, offered.len()],
@@ -182,10 +168,7 @@ impl LauncherLayer {
 }
 
 fn changed_in(t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
-    t.says(
-        "Change it any time in Settings, Appearance.",
-        "설정의 모양에서 언제든 바꿀 수 있습니다.",
-    )
+    say!(t, change_it_any_time_in)
 }
 
 fn radio(on: bool, ink: &Ink) -> Div {

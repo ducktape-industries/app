@@ -4,7 +4,6 @@
 use std::fmt;
 
 use ducktape_founding::{Consent, Next, Press, Unnamed, named, next};
-use ducktape_locale::Tongue;
 use noded_client::wire::Waiting;
 use noded_client::wire::setup::{Input, InputKind, Named, Reply};
 use serde::{Deserialize, Serialize};
@@ -137,7 +136,7 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
                 Step::Stop("No founder key on this machine consented to this frame.".to_owned())
             }
         },
-        Next::Refuse(why) => Step::Stop(why.of(Tongue::English).to_string()),
+        Next::Refuse(why) => Step::Stop(why.english().to_string()),
         Next::Done => Step::Done,
         Next::Failed(why) => Step::Show(Shown::Failed(why)),
     }

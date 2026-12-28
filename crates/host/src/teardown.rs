@@ -14,7 +14,7 @@ mod walk_tests;
 
 use std::path::{Path, PathBuf};
 
-use ducktape_locale::{Phrase, Tongue};
+use ducktape_locale::Phrase;
 use futures::channel::mpsc::UnboundedSender;
 use noded_client::programs::Unanswered;
 
@@ -87,7 +87,7 @@ impl From<Unanswered> for Why {
 
 impl From<Phrase> for Why {
     fn from(said: Phrase) -> Why {
-        Why::from(said.of(Tongue::English).to_string())
+        Why::from(said.english().to_string())
     }
 }
 

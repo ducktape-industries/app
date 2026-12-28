@@ -3,7 +3,7 @@
 //! its owner on chain, and only the app knows that this one is the halo it started for them. What may run here and what
 //! its owner allows is the network's own page to say and to change (README, "Whose halo runs here").
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::Phrase;
 use noded_client::programs::Unanswered;
 
 use futures::StreamExt as _;
@@ -76,7 +76,7 @@ impl From<Unanswered> for Refused {
     fn from(unanswered: Unanswered) -> Self {
         match unanswered {
             Unanswered::Unreached(why) => {
-                tracing::warn!(target: "ducktape::app", reason = "halo_unreached", error = %why.of(Tongue::English), "no node answered for the halo program");
+                tracing::warn!(target: "ducktape::app", reason = "halo_unreached", error = %why.english(), "no node answered for the halo program");
                 Self::Unreached
             }
             said => Self::Said(said.said()),
@@ -656,7 +656,7 @@ fn vouched_by(seat: NetworkSeat) -> Vouch {
             let signer = seat.signer_once_seated().await;
             let signer = signer.ok_or("this device's keys are gone")?;
             let vouched = crate::backend::reach::vouched_for(&signer, &node, &halo);
-            (vouched.await).map_err(|refused| refused.0.of(Tongue::English).to_string())
+            (vouched.await).map_err(|refused| refused.0.english().to_string())
         })
     })
 }
@@ -683,8 +683,8 @@ async fn claimed(seat: &Seat, key: &str, me: u64) -> Claimed {
     let why = match claim_of(&listed["node"], me) {
         Claim::Owned => return Ok(()),
         Claim::Asked => return sent(seat, json!({"claim": {"node": key}})).await,
-        Claim::Other => phrase("Another account has it.", "다른 계정의 것입니다."),
-        Claim::Unlisted => phrase("It is not listed now.", "지금은 올라 있지 않습니다."),
+        Claim::Other => phrase!(another_account_has_it),
+        Claim::Unlisted => phrase!(it_is_not_listed_now),
     };
     Err(Refused::Said(why))
 }

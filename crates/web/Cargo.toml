@@ -125,3 +125,6 @@ libc.workspace = true
 # a page's tree built into a test window
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
+
+[build-dependencies]
+sentences.workspace = true

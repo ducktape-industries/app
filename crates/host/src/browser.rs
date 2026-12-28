@@ -11,8 +11,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "catch")]
-use ducktape_locale::phrase;
-
 #[cfg(feature = "catch")]
 const MARK: &str = include_str!("../../../assets/icon.svg");
 
@@ -74,18 +72,10 @@ pub fn catch(back: &str, t: Tongue) -> Result<(Catching, Returned), Refused> {
         let page = landing(t);
         let returned = std::pin::pin!(back.returned(listening, &page));
         match futures::future::select(ended, returned).await {
-            futures::future::Either::Left(_) => Err(phrase(
-                "A newer sign-in on this computer took this one's place.",
-                "이 컴퓨터에서 새로 시작한 로그인이 이 로그인을 대신했습니다.",
-            )),
+            futures::future::Either::Left(_) => Err(phrase!(newer_sign_in_on_this)),
             futures::future::Either::Right((returned, _)) => {
                 release(port, token);
-                returned.map_err(|error| {
-                    phrase(
-                        format!("The sign-in did not come back to this computer: {error}"),
-                        format!("로그인 결과가 이 컴퓨터로 돌아오지 않았습니다: {error}"),
-                    )
-                })
+                returned.map_err(|error| phrase!(sign_in_did_not_come, error))
             }
         }
     });
@@ -130,14 +120,8 @@ fn landing(t: Tongue) -> String {
         )
     };
     let (light, dark) = (palette(&design::LIGHT), palette(&design::DARK));
-    let (title, close) = (
-        t.says("Back in ducktape", "ducktape로 돌아왔습니다"),
-        t.says("You can close this tab.", "이 탭은 닫으셔도 됩니다."),
-    );
-    let lang = match t {
-        Tongue::English => "en",
-        Tongue::Korean => "ko",
-    };
+    let (title, close) = (say!(t, back_in_ducktape), say!(t, you_can_close_this_tab));
+    let lang = t.language();
     format!(
         "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title><style>:root{{{light}}}@media (prefers-color-scheme:dark){{:root{{{dark}}}}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}}main{{width:min(420px,100% - 48px);display:flex;flex-direction:column;gap:14px}}main>svg{{width:56px;height:56px;margin-left:-6px}}h1{{margin:0;font-size:28px;font-weight:500}}p{{margin:0;color:var(--muted)}}</style><main>{MARK}<h1>{title}</h1><p>{close}</p></main></html>"
     )
@@ -164,7 +148,7 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let back = format!("http://127.0.0.1:{port}/back");
-        let refused = catch(&back, Tongue::English).err();
+        let refused = catch(&back, Tongue::ENGLISH).err();
         assert!(
             matches!(refused, Some(Refused::Held(_))),
             "a port a program holds is not caught: {refused:?}"
@@ -176,9 +160,9 @@ mod tests {
             _taken_over,
         };
         HELD.lock().unwrap().insert(port, held);
-        let (first, older) = catch(&back, Tongue::English).unwrap();
+        let (first, older) = catch(&back, Tongue::ENGLISH).unwrap();
         assert!(seated.await.is_err(), "the catch that held the port ends");
-        let (second, newer) = catch(&back, Tongue::English).unwrap();
+        let (second, newer) = catch(&back, Tongue::ENGLISH).unwrap();
         assert!(older.await.is_err(), "the older catch ends refused");
         drop(second);
         assert!(newer.await.is_err(), "dropping a catch ends it");
@@ -188,7 +172,7 @@ mod tests {
             "the port is held once every catch on it is dropped"
         );
         assert_eq!(
-            catch("http://example.com:1455/back", Tongue::English).err(),
+            catch("http://example.com:1455/back", Tongue::ENGLISH).err(),
             Some(Refused::NotLoopback)
         );
     }

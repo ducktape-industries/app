@@ -1,7 +1,7 @@
 //! Linux under Wayland: the screen or window the person picks in the desktop's ScreenCast portal,
 //! read off the PipeWire stream the portal hands over. libpipewire is loaded at run time: every
 //! desktop that offers the portal has it, and a build host needs none.
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::fd::{IntoRawFd as _, OwnedFd};
@@ -313,18 +313,8 @@ fn refused(error: ashpd::Error) -> Status {
 
 impl Screen {
     fn connect(&mut self, node: u32, remote: OwnedFd) -> Result<(), Status> {
-        let unstarted = || {
-            Status::Failed(phrase(
-                "PipeWire could not start.",
-                "PipeWire를 시작하지 못했습니다.",
-            ))
-        };
-        let unopened = || {
-            Status::Failed(phrase(
-                "PipeWire could not open the shared screen.",
-                "PipeWire로 공유한 화면을 열지 못했습니다.",
-            ))
-        };
+        let unstarted = || Status::Failed(phrase!(pipewire_could_not_start));
+        let unopened = || Status::Failed(phrase!(pipewire_could_not_open_shared));
         let pw = &self.pw;
         // SAFETY: each pointer is checked before use and kept until Drop lets it go in the
         // reverse order; the listener's hook and data live in `shared`, boxed for that long

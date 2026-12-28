@@ -105,19 +105,10 @@ impl Scan {
     fn sought(&self, side: Pixels, palette: Palette, t: Tongue) -> Div {
         let shade = || div().bg(palette.scrim());
         let said = match self.read_another {
-            false => t.says(
-                "Point the camera at the invite's QR",
-                "초대 QR을 네모 안에 비추세요",
-            ),
-            true => t.says(
-                "This QR is not a Ducktape invite",
-                "이 QR은 Ducktape 초대가 아닙니다",
-            ),
+            false => say!(t, point_camera_at_invites_qr),
+            true => say!(t, this_qr_is_not_ducktape),
         };
-        let from = t.says(
-            "A computer on the network makes one under Account › Invites.",
-            "초대는 네트워크에 있는 컴퓨터의 Account › Invites에서 만듭니다.",
-        );
+        let from = say!(t, computer_on_network_makes_one);
         let status = a11y::live(
             div().id("scan/said"),
             Role::Status,
@@ -187,43 +178,17 @@ fn square(side: Pixels, palette: Palette) -> Div {
 }
 
 fn blocked(status: &Status, t: Tongue) -> Option<(Words, Words)> {
-    let unusable = || {
-        t.says(
-            "The camera can't be used right now",
-            "지금 카메라를 쓸 수 없습니다",
-        )
-    };
+    let unusable = || say!(t, camera_cant_be_used_right);
     Some(match status {
         Status::Starting | Status::Live => return None,
         Status::Denied => (
-            t.says(
-                "The camera is off for Ducktape on this phone",
-                "이 휴대폰에서 Ducktape의 카메라가 꺼져 있습니다",
-            ),
-            t.says(
-                "Turn it on in Settings to scan.",
-                "설정에서 켜면 찍을 수 있습니다.",
-            ),
+            say!(t, camera_is_off_for_ducktape),
+            say!(t, turn_it_on_in_settings),
         ),
-        Status::Busy => (
-            unusable(),
-            t.says(
-                "Another app or a call is using it.",
-                "다른 앱이나 통화가 쓰고 있습니다.",
-            ),
-        ),
-        Status::NoDevice => (
-            unusable(),
-            t.says(
-                "This phone has none that opens.",
-                "이 휴대폰에는 열 수 있는 카메라가 없습니다.",
-            ),
-        ),
-        Status::Paused(why) => (
-            t.says("The camera is paused", "카메라가 잠시 멈췄습니다"),
-            why.of(t).clone(),
-        ),
-        Status::Gone(why) | Status::Failed(why) => (unusable(), why.of(t).clone()),
+        Status::Busy => (unusable(), say!(t, another_app_or_call_is)),
+        Status::NoDevice => (unusable(), say!(t, this_phone_has_none_that)),
+        Status::Paused(why) => (say!(t, camera_is_paused), why.said(t)),
+        Status::Gone(why) | Status::Failed(why) => (unusable(), why.said(t)),
     })
 }
 
@@ -242,15 +207,12 @@ fn refused(
         join::button(id, label, join::Kind::Small, None, false, palette).mt(px(look::gap::LG))
     };
     let way_on = match page {
-        Some(page) => pressed("scan/settings", t.says("Open settings", "폰 설정 열기"))
+        Some(page) => pressed("scan/settings", say!(t, open_settings))
             .on_press(move |_, _, cx| ducktape_host::contract::open_web_page(page, cx)),
-        None => pressed("scan/again", t.says("Try again", "다시 시도"))
+        None => pressed("scan/again", say!(t, try_again))
             .on_press(cx.listener(|this, _, _, cx| this.try_again(cx))),
     };
-    let paste = t.says(
-        "Or go back and paste the invite.",
-        "돌아가서 초대를 붙여 넣어도 됩니다.",
-    );
+    let paste = say!(t, or_go_back_and_paste);
     let line = || palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted());
     let status = a11y::live(
         div().id("scan/refused"),
@@ -300,7 +262,7 @@ fn header(safe: &Edges<Pixels>, palette: Palette, t: Tongue, cx: &mut Context<Sc
     let palette = palette.in_a_bar();
     let title = join::SCAN.said(t);
     let shut = cx.listener(|_, _, _, cx| cx.emit(Ends::Shut));
-    let close = t.says("Close", "닫기");
+    let close = say!(t, close);
     div()
         .absolute()
         .top(safe.top)

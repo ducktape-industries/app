@@ -7,7 +7,7 @@ use std::io::Result;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use futures::future::BoxFuture;
 use noded_client::fs::{Answer, Bytes, Change};
 use noded_client::words::Told;
@@ -181,9 +181,8 @@ fn followed(
     Landing(Box::pin(async move {
         let ended = ended.await;
         ended.unwrap_or_else(|_| {
-            Err(std::io::Error::other(Told(phrase(
-                "the change ended unanswered",
-                "바꾸던 일이 답 없이 끝났습니다",
+            Err(std::io::Error::other(Told(phrase!(
+                change_ended_unanswered
             ))))
         })
     }))

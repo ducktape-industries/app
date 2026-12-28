@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{KeyRefusal, Secrets};
-use ducktape_host::locale::phrase;
 
 pub(crate) struct DesktopSecrets;
 
@@ -26,12 +25,9 @@ fn on_key_store<T: Send + 'static>(
 ) -> rt::Fut<'static, Result<T, KeyRefusal>> {
     let worked = rt::task::blocking(work);
     Box::pin(async move {
-        worked.await.unwrap_or_else(|_| {
-            Err(KeyRefusal::Broken(phrase(
-                "The key store's work did not finish.",
-                "키 저장소가 작업을 마치지 못했습니다.",
-            )))
-        })
+        worked
+            .await
+            .unwrap_or(Err(KeyRefusal::Broken(phrase!(key_stores_work_did_not))))
     })
 }
 
@@ -78,10 +74,7 @@ fn refused_on(error: keyring::Error, secret_service: bool) -> KeyRefusal {
     let no_store = secret_service && matches!(error, keyring::Error::PlatformFailure(_));
     match no_store {
         true => KeyRefusal::NoStore(super::device_key::refused(error)),
-        false => KeyRefusal::Denied(phrase(
-            format!("This computer's key store refused: {error}"),
-            format!("이 컴퓨터의 키 저장소가 거절했습니다: {error}"),
-        )),
+        false => KeyRefusal::Denied(phrase!(this_computers_key_store_refused, error)),
     }
 }
 
@@ -107,10 +100,7 @@ fn read(folder: &Path, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
     match std::fs::read(file(folder, name)) {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(KeyRefusal::Denied(phrase(
-            format!("This secret could not be read: {error}"),
-            format!("이 비밀값을 읽지 못했습니다: {error}"),
-        ))),
+        Err(error) => Err(KeyRefusal::Denied(phrase!(this_secret_could_not_be, error))),
     }
 }
 
@@ -124,12 +114,7 @@ fn write(folder: &Path, name: &str, value: Option<&[u8]>) -> Result<(), KeyRefus
             removed => removed,
         },
     };
-    done.map_err(|error| {
-        KeyRefusal::Denied(phrase(
-            format!("This secret could not be kept: {error}"),
-            format!("이 비밀값을 보관하지 못했습니다: {error}"),
-        ))
-    })
+    done.map_err(|error| KeyRefusal::Denied(phrase!(this_secret_could_not_be_kept, error)))
 }
 
 #[cfg(test)]
@@ -154,7 +139,7 @@ mod tests {
         assert!(
             cancelled
                 .sentence()
-                .of(Tongue::Korean)
+                .said(Tongue::brought("ko"))
                 .contains("User canceled the operation."),
             "{cancelled:?}"
         );

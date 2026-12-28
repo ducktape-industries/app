@@ -13,7 +13,7 @@
 //! eviction owes the view `Event::Resync`, which makes it forget what it
 //! sent and send every picture it draws again.
 
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::Phrase;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use view_wire as wire;
@@ -29,7 +29,7 @@ pub struct PictureBytes {
     pub vector: HashMap<u64, Vector>,
 }
 
-pub type Checked = Result<(), Both<&'static str>>;
+pub type Checked = Result<(), Phrase>;
 
 pub type Read = futures::future::BoxFuture<'static, Result<Vec<u8>, Phrase>>;
 
@@ -166,12 +166,9 @@ pub(super) fn answered<T: Send + 'static>(
         let _ = tell.send(answer);
     });
     Box::pin(async move {
-        heard.await.unwrap_or_else(|_| {
-            Err(phrase(
-                "the read stopped before it answered",
-                "답이 오기 전에 읽기가 멈췄습니다",
-            ))
-        })
+        heard
+            .await
+            .unwrap_or(Err(phrase!(read_stopped_before_it_answered)))
     })
 }
 
@@ -251,10 +248,7 @@ fn joined_within<B: std::ops::Deref<Target = [u8]>>(
 ) -> Result<Vec<u8>, Phrase> {
     let whole: u64 = bodies.iter().map(|body| body.len() as u64).sum();
     if whole > budget {
-        return Err(phrase(
-            "it is larger than the picture memory this device is set to keep",
-            "이 기기에서 그림에 쓰도록 설정한 메모리보다 큽니다",
-        ));
+        return Err(phrase!(it_is_larger_than_picture));
     }
     Ok(bodies
         .iter()
@@ -556,8 +550,8 @@ mod tests {
         let bodies = [b"abc".to_vec(), b"de".to_vec()];
         assert_eq!(joined_within(&bodies, 5).unwrap(), b"abcde");
         let refused = joined_within(&bodies, 4).unwrap_err();
-        assert!(refused.of(Tongue::English).contains("picture memory"));
-        assert!(refused.of(Tongue::Korean).contains("메모리"));
+        assert!(refused.english().contains("picture memory"));
+        assert!(refused.said(Tongue::brought("ko")).contains("메모리"));
     }
 
     #[test]
@@ -572,7 +566,7 @@ mod tests {
         );
         let refused = told.recv().unwrap().unwrap_err();
         assert_eq!(refused, noded_client::words::no_node());
-        assert_ne!(refused.of(Tongue::English), refused.of(Tongue::Korean));
+        assert_ne!(refused.english(), refused.said(Tongue::brought("ko")));
     }
 
     #[test]

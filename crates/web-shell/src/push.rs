@@ -3,7 +3,7 @@
 //! taken down with the page's own banners; a pressed one's link; on an iPhone's tab, how to get pushes.
 
 use ducktape_host::contract::{Inbound, Signal};
-use ducktape_host::locale::{Both, phrase};
+use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::notify::Click;
 use ducktape_host::session::Shared;
 use gpui_kit::App;
@@ -250,23 +250,17 @@ async fn active(registered: &ServiceWorkerRegistration) -> Result<(), JsValue> {
     JsFuture::from(runs).await.map(drop)
 }
 
-pub(crate) const HOME_SCREEN: Both<&'static str> = Both::new(
-    "In Safari, tap Share, then Add to Home Screen, and open Ducktape from there.",
-    "Safari에서 공유를 누르고 홈 화면에 추가를 고른 뒤, 거기서 Ducktape를 여세요.",
-);
+pub(crate) const HOME_SCREEN: Phrase = crate::sentences::in_safari_tap_share_then;
 
 pub fn tell_of_the_home_screen(shared: &Shared, cx: &mut App) {
     let Some(device) = an_apple_tab() else {
         return;
     };
     let at = ducktape_host::runtime::notify::wall();
-    let title = phrase(
-        format!("Get notices on this {device}"),
-        format!("이 {device}에서 알림 받기"),
-    );
+    let title = phrase!(get_notices_on_this_device, device);
     ducktape_host::runtime::notify::center().lock().post_host(
         title,
-        HOME_SCREEN.into(),
+        HOME_SCREEN,
         "home-screen",
         at,
     );

@@ -33,7 +33,7 @@ impl Render for Page {
             own_computer,
         };
         let ink = Ink::of(design::Look::default(), false);
-        let section = section(&self.halo, &self.states, opens, &ink, Tongue::English);
+        let section = section(&self.halo, &self.states, opens, &ink, Tongue::ENGLISH);
         div().w(px(638.)).child(section)
     }
 }

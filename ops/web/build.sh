@@ -4,7 +4,7 @@
 # profile for wasm32, wasm-bindgen's glue (the lock's version, installed when missing), wasm-opt -Oz, the page (its index
 # printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service workers, manifest and
 # icons, the artifact origin's loader, worker and policy (artifact/, the last two printed the same way; the node sends the
-# policy with every answer of that origin), and a brotli and a gzip copy beside each file. grammars/ holds the packed
+# policy with every answer of that origin), the sentences a network may word (sentences.json), and a brotli and a gzip copy beside each file. grammars/ holds the packed
 # grammars the page fetches one by one (assets/grammars), with no smaller copy to make. commit.txt names the commit it
 # was built from. It compiles on a build node; `ops/web/pack.sh` packs it for a network to serve.
 set -eu
@@ -58,6 +58,7 @@ mkdir "$out/artifact"
 cp crates/web-shell/www/artifact/index.html "$out/artifact/"
 written artifact/sw.js > "$out/artifact/sw.js"
 written artifact/policy > "$out/artifact/policy"
+written sentences.json > "$out/sentences.json"
 mkdir "$out/grammars"
 cp assets/grammars/* "$out/grammars/"
 git rev-parse HEAD > "$out/commit.txt"

@@ -10,7 +10,7 @@ use futures::future::LocalBoxFuture;
 
 use super::{Intent, Props, Topic, View, wire};
 use crate::backend::{self, RpcClient, refused};
-use ducktape_locale::{Both, Tongue, Words};
+use ducktape_locale::{Phrase, Tongue, Words};
 use wire::methods::{self, Capability, Method as _, refusal};
 
 fn host_fault(error: impl std::fmt::Display) -> wire::Error {
@@ -49,6 +49,7 @@ mod voice_items;
 mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
+mod worn;
 pub(super) use node::WriteQueue;
 pub use node::{Sent, artifact, send_landed};
 pub use node::{StandingAnswer, Writes, standing_answer, writes};
@@ -555,29 +556,9 @@ pub(super) fn answer(
             Ok(sound) => node::spawn_sound(view, id, sound),
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
-        (Capability::Host, "network_mark") => {
-            let picture = match wire::decode_asked::<Option<[u8; 32]>>(payload) {
-                Ok(picture) => picture,
-                Err(error) => {
-                    view.refuse(id, refusal::MALFORMED_REQUEST, error);
-                    return true;
-                }
-            };
-            let provider = view.connection.on.roster().mark_provider();
-            if provider != Some(view.program) {
-                view.refuse(
-                    id,
-                    refusal::UNDECLARED_CAPABILITY,
-                    "Only the network’s profile role can supply its mark.",
-                );
-                return true;
-            }
-            view.intents.push(Intent::NetworkMark {
-                connection: view.connection.rev,
-                picture,
-            });
-            view.done(id);
-        }
+        (Capability::Host, "network_mark") => return worn::mark(view, id, payload),
+        (Capability::Host, "network_words") => return worn::words(view, id, payload),
+        (Capability::Host, "words_wanted") => return worn::words_wanted(view, id, payload),
         (Capability::Host, "badge") => match wire::decode_asked::<i64>(payload).ok() {
             Some(count) => {
                 view.intents.push(Intent::Badge(count));
@@ -920,7 +901,7 @@ fn catch_link(view: &mut View, id: u64, payload: &[u8]) {
     node::spawn_reply(view, id, async move {
         let returned = caught.await;
         let returned = returned
-            .map_err(|error| wire::Error::new(refusal::HOST_FAULT, error.of(t).to_string()))?;
+            .map_err(|error| wire::Error::new(refusal::HOST_FAULT, error.said(t).to_string()))?;
         Ok(methods::LinkCatch::encode_reply(&returned))
     });
 }
@@ -981,10 +962,7 @@ pub use rt::process::local_offset;
 /// Unix second `seconds` as its UTC day: `27 Sep 2026`.
 pub fn day(seconds: u64, t: Tongue) -> Words {
     let (year, month, day) = civil(seconds);
-    t.says(
-        format!("{day} {} {year}", MONTHS[(month - 1) as usize]),
-        format!("{year}년 {month}월 {day}일"),
-    )
+    say!(t, day_month_year, day, month = named(month), year)
 }
 
 pub fn minute(seconds: u64, t: Tongue) -> Words {
@@ -995,25 +973,25 @@ pub fn minute(seconds: u64, t: Tongue) -> Words {
         hour => hour,
     };
     let half = match of_day < 12 {
-        true => Both::new("AM", "오전"),
-        false => Both::new("PM", "오후"),
+        true => crate::sentences::am,
+        false => crate::sentences::pm,
     };
-    t.says(
-        format!(
-            "{day} {}, {hour}:{minute:02} {}",
-            MONTHS[(month - 1) as usize],
-            half.of(Tongue::English)
-        ),
-        format!(
-            "{month}월 {day}일 {} {hour}:{minute:02}",
-            half.of(Tongue::Korean)
-        ),
+    let minute = format!("{minute:02}");
+    say!(
+        t,
+        day_month_at_time,
+        day,
+        month = named(month),
+        hour,
+        minute,
+        half
     )
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+fn named(month: i64) -> Phrase {
+    use crate::sentences::*;
+    [jan, feb, mar, apr, may, jun, jul, aug, sep, oct, nov, dec][(month - 1) as usize].clone()
+}
 
 /// Unix second `seconds` as its UTC year, month and day (Howard Hinnant's algorithm).
 pub fn civil(seconds: u64) -> (i64, i64, i64) {

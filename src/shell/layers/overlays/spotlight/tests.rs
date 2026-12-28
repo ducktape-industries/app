@@ -535,6 +535,6 @@ fn enter_is_named_for_what_it_does_and_an_act_by_its_own_name() {
         row(Spot::Open("ducktape-industries/chat"), true),
         row(Spot::Settings, false),
     ];
-    let said = rows.map(|row| enters(Some(&row), Tongue::English).to_string());
+    let said = rows.map(|row| enters(Some(&row), Tongue::ENGLISH).to_string());
     assert_eq!(said, ["Remove", "Switch", "Switch", "Open"]);
 }

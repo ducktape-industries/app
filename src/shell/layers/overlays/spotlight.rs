@@ -125,21 +125,12 @@ fn stopped(
     t: Tongue,
 ) -> Div {
     let title = match whose {
-        Some(from) => t.says(
-            format!("{}\u{2019}s Spotlight stopped", from.network),
-            format!("{}의 Spotlight가 멈췄습니다", from.network),
-        ),
-        None => t.says("Spotlight stopped", "Spotlight가 멈췄습니다"),
+        Some(from) => say!(t, network_s_spotlight_stopped, network = from.network),
+        None => say!(t, spotlight_stopped),
     };
     let said = match asks {
-        true => t.says(
-            "It can\u{2019}t show whom you can ask.",
-            "물어볼 에이전트를 보여 주지 못하고 있습니다.",
-        ),
-        false => t.says(
-            "It can\u{2019}t show what was found.",
-            "찾은 결과를 보여 주지 못하고 있습니다.",
-        ),
+        true => say!(t, it_cant_show_whom_you_can_ask),
+        false => say!(t, it_cant_show_what_was),
     };
     div()
         .px(px(design::spacing::BLOCK as f32))
@@ -223,10 +214,7 @@ impl OverlayLayer {
             headless & (picked.as_ref()).is_some_and(|row| matches!(row.spot, Spot::Open(_)));
         let mut verbs = vec![(enters(picked.as_ref(), t), vec![Cap::Enter])];
         if opens_another {
-            verbs.push((
-                t.says("New window", "새 창"),
-                vec![Cap::Secondary, Cap::Enter],
-            ));
+            verbs.push((say!(t, new_window), vec![Cap::Secondary, Cap::Enter]));
         }
         let lists_any = picked.is_some();
         let network =
@@ -234,8 +222,8 @@ impl OverlayLayer {
         let alone = self.inset(window, cx).alone;
         let narrow = is_narrower_than_a_pop_out(window);
         let name = match asks {
-            true => t.says("Agents", "에이전트"),
-            false => t.says("Results", "결과"),
+            true => say!(t, agents),
+            false => say!(t, results),
         };
         let lists_agents = laid.as_ref().is_some_and(|laid| {
             laid.of == ListFor::Ask { choosing: true } || laid.asks() && !laid.order.is_empty()
@@ -257,7 +245,7 @@ impl OverlayLayer {
         let ask = ask.filter(|_| asks);
         let field_said = match asks {
             true => ASK_PLACEHOLDER.said(t),
-            false => t.says("Search", "검색"),
+            false => say!(t, search),
         };
         let sends_to = ask.as_ref().map(|ask| ask::sends_to(ask, t));
         let role = Role::EditableComboBox;
@@ -328,7 +316,7 @@ impl OverlayLayer {
         scrim(
             "spotlight",
             Role::Dialog,
-            t.says("Search", "검색"),
+            say!(t, search),
             Overlay::Spotlight,
             &self.overlays,
             &self.modal,
@@ -425,8 +413,8 @@ impl OverlayLayer {
             let (field, prefs) = (self.field.clone(), self.prefs.clone());
             let (view, own) = (self.spotlight_view.clone(), whose.is_none());
             let on = match own {
-                true => t.says("Try again", "다시 시도"),
-                false => t.says("Switch to the default Spotlight", "기본 Spotlight로 바꾸기"),
+                true => say!(t, try_again),
+                false => say!(t, switch_to_default_spotlight),
             };
             let goes_on = move |window: &mut Window, cx: &mut App| {
                 match own {
@@ -622,15 +610,15 @@ impl OverlayLayer {
             .filter(|_| rows.names_networks)
             .map(|network| Words::as_is(network.label.clone()));
         let has_meta = !narrow & !row.meta.is_empty();
-        let held_open = t.says("Open window", "열린 창");
+        let held_open = say!(t, open_window);
         let about = [
-            Some(row.kind.of(t).clone()),
+            Some(row.kind.said(t)),
             Some(row.meta.clone()),
             held.then(|| held_open.clone()),
             named.clone(),
             (row.network.as_ref())
                 .filter(|network| !network.connected)
-                .map(|_| t.says("not connected", "연결되지 않음")),
+                .map(|_| say!(t, not_connected_in_text)),
         ];
         let about = about.into_iter().flatten().filter(|said| !said.is_empty());
         let about = Words::joined(about, ", ");
@@ -711,7 +699,7 @@ impl OverlayLayer {
                     sans(400, design::type_scale::CAPTION as f32)
                         .flex_none()
                         .text_color(ink.muted)
-                        .child(row.kind.of(t).clone()),
+                        .child(row.kind.said(t)),
                 )
             });
         let seen = match carried {
@@ -863,11 +851,11 @@ fn address(picked: &Picked, here: &str) -> Option<String> {
 
 /// What Enter does to the row picked: an act of a view says it in the act's own word.
 fn enters(picked: Option<&SpotRow>, t: Tongue) -> Words {
-    let switches = t.says("Switch", "전환");
+    let switches = say!(t, switch);
     match picked.map(|row| (&row.spot, row.held)) {
         Some((Spot::Act(act), _)) => Words::as_is(act.name.clone()),
         Some((Spot::Network(NetworkAction::Switch(_)), _) | (_, true)) => switches,
-        Some(_) | None => t.says("Open", "열기"),
+        Some(_) | None => say!(t, open),
     }
 }
 

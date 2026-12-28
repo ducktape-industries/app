@@ -1,6 +1,6 @@
 //! A view's SVG reaches the host's rasterizer only when every image it names is a data-URL raster within
 //! the rasterizer's caps; a file, a nested SVG or gzip refuses the whole document.
-use ducktape_locale::Both;
+use ducktape_locale::Phrase;
 use image::{ImageFormat, ImageReader};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,12 +15,9 @@ static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
     Arc::new(fonts)
 });
 
-pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Both<&'static str>> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Phrase> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
-        return Err(Both::new(
-            "Compressed SVG data refused",
-            "압축된 SVG는 표시하지 않습니다",
-        ));
+        return Err(crate::sentences::compressed_svg_data_refused);
     }
     let named = Arc::new(AtomicBool::new(false));
     let (by_data, by_string) = (named.clone(), named.clone());
@@ -49,12 +46,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Both<&'static str>> {
         ..usvg::Options::default()
     };
     let tree = usvg::Tree::from_data(bytes, &options)
-        .map_err(|_| Both::new("SVG data unreadable", "SVG를 읽을 수 없습니다"))?;
+        .map_err(|_| crate::sentences::svg_data_unreadable)?;
     if named.load(Ordering::Relaxed) {
-        return Err(Both::new(
-            "SVG naming a file or another SVG refused",
-            "파일이나 다른 SVG를 가리키는 SVG는 표시하지 않습니다",
-        ));
+        return Err(crate::sentences::svg_naming_file_or_another);
     }
     Ok(tree)
 }
@@ -140,7 +134,6 @@ fn raster(mime: &str, data: Arc<Vec<u8>>) -> Option<usvg::ImageKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_locale::Tongue;
 
     const SUB_SVG: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiLz48L3N2Zz4=";
     const SUB_SVGZ: &str = "H4sIAAAAAAACA7MpLktXqMjNySu2VcooKSmw0tcvLy/XKzfWyy9K1zcyMDDQB6pQUijPTCnJsFUyUVLISM1MzygBMe1silKTS7BK6dvZgPTZAQAT6jFqXwAAAA==";
@@ -177,10 +170,7 @@ mod tests {
             .unwrap();
         let parsed = parse(svg_with_image(&path.to_string_lossy()).as_bytes());
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(
-            parsed.err().map(|refusal| refusal.said(Tongue::Korean)),
-            Some(Tongue::Korean.says("", "파일이나 다른 SVG를 가리키는 SVG는 표시하지 않습니다"))
-        );
+        assert_eq!(parsed.err(), Some(phrase!(svg_naming_file_or_another)));
     }
 
     #[test]
@@ -214,8 +204,8 @@ mod tests {
     #[test]
     fn compressed_svg_data_is_refused_before_parsing() {
         assert_eq!(
-            (parse(&[0x1f, 0x8b, 0x08, 0x00]).err()).map(|refusal| refusal.said(Tongue::English)),
-            Some(Tongue::English.says("Compressed SVG data refused", ""))
+            parse(&[0x1f, 0x8b, 0x08, 0x00]).err(),
+            Some(phrase!(compressed_svg_data_refused))
         );
         assert!(parse(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_ok());
     }

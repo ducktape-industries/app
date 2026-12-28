@@ -60,26 +60,17 @@ impl LauncherLayer {
         let places = self.fields.places.read(cx);
         let sheet = places.sheet(window, cx);
         let unsent = (!account.error.is_empty()).then(|| account.error.clone());
-        let problem = sheet.problem().or(unsent).map(|said| said.of(t).clone());
+        let problem = sheet.problem().or(unsent).map(|said| said.said(t));
         let network = self.session.read(cx).get().network.clone();
         let doing = match retype {
-            Some(Retype::OpenMessages) => t.says(
-                format!("Letting your recovery words open messages on {network}"),
-                format!("{network}에서 복구 단어로 메시지도 열 수 있게 하는 중"),
-            ),
-            Some(Retype::Move) => t.says(
-                format!("Registering your recovery words again on {network}"),
-                format!("{network}에 복구 단어 다시 등록하는 중"),
-            ),
-            None => t.says(
-                format!("Adding this device to {network}"),
-                format!("{network}에 이 기기 추가하는 중"),
-            ),
+            Some(Retype::OpenMessages) => say!(t, letting_your_recovery_words_open, network),
+            Some(Retype::Move) => say!(t, registering_your_recovery_words_again, network),
+            None => say!(t, adding_this_device_to_network, network),
         };
         let adding = Vec::from_iter(account.busy.then(|| {
             row(
                 doing.clone(),
-                t.says("With the recovery words you typed", "입력한 복구 단어로"),
+                say!(t, with_recovery_words_you_typed),
                 Progress::Running,
             )
         }));
@@ -98,7 +89,7 @@ impl LauncherLayer {
         };
         let other_paper = ink::button_in_window(
             "recover-other-paper",
-            places.other_paper().of(t).clone(),
+            places.other_paper().said(t),
             Kind::Secondary,
             other_paper,
             false,
@@ -107,14 +98,14 @@ impl LauncherLayer {
         let add = ink::button_in_window(
             "recover-submit",
             match (retype, account.busy) {
-                (Some(Retype::OpenMessages), true) => t.says("Setting up", "설정하는 중"),
+                (Some(Retype::OpenMessages), true) => say!(t, setting_up),
                 (Some(Retype::OpenMessages), false) => {
-                    t.says("Open messages too", "메시지도 열 수 있게 하기")
+                    say!(t, open_messages_too)
                 }
-                (Some(Retype::Move), true) => t.says("Registering", "등록하는 중"),
-                (Some(Retype::Move), false) => t.says("Register again", "다시 등록"),
-                (None, true) => t.says("Adding", "추가하는 중"),
-                (None, false) => t.says("Add this device", "이 기기 추가"),
+                (Some(Retype::Move), true) => say!(t, registering),
+                (Some(Retype::Move), false) => say!(t, register_again),
+                (None, true) => say!(t, adding),
+                (None, false) => say!(t, add_this_device),
             },
             Kind::Primary,
             self.recover_with_the_places(),
@@ -129,16 +120,16 @@ impl LauncherLayer {
                 footer: Footer {
                     back: Some((
                         "recover-back",
-                        t.says("Back", "뒤로"),
+                        say!(t, back),
                         Box::new(self.leaves(WayBack::Recovery)),
                     )),
                     links: vec![other_paper],
                     actions: vec![add],
                     ..Footer::default()
                 },
-                label: t.says("Account · recovery words", "계정 · 복구 단어"),
+                label: say!(t, account_recovery_words),
                 headline: word_places::TITLE.said(t),
-                lead: Some(places.asks(retype).of(t).clone()),
+                lead: Some(places.asks(retype).said(t)),
                 body: vec![form.into_any_element()],
             },
             window,
@@ -166,7 +157,7 @@ impl LauncherLayer {
         let places = self.fields.places.clone();
         div()
             .id("recovery-words")
-            .control(Role::Group, t.says("Recovery words", "복구 단어"))
+            .control(Role::Group, say!(t, recovery_words))
             .on_action(move |_: &Backspace, window, cx| {
                 places.update(cx, |places, cx| places.back(window, cx))
             })
@@ -187,7 +178,7 @@ impl LauncherLayer {
         ink: &Ink,
     ) -> Div {
         let t = Tongue::of(cx);
-        let problem = sheet.problem_of(nth).map(|said| said.of(t).clone());
+        let problem = sheet.problem_of(nth).map(|said| said.said(t));
         let is_marked = problem.is_some() | (sheet.keys == Some(nth));
         let (lit, quiet) = match problem {
             Some(_) => (ink.danger, ink.danger),
@@ -238,7 +229,7 @@ impl LauncherLayer {
             Some(phrase) => {
                 let done = ink::button(
                     "phrase-done",
-                    t.says("Done", "완료"),
+                    say!(t, done),
                     Kind::Primary,
                     self.on_account(Account::phrase_close),
                     false,
@@ -253,7 +244,7 @@ impl LauncherLayer {
             None => {
                 let not_now = ink::button(
                     "phrase-cancel",
-                    t.says("Not now", "나중에"),
+                    say!(t, not_now),
                     Kind::Secondary,
                     self.on_account(Account::phrase_close),
                     false,
@@ -261,7 +252,7 @@ impl LauncherLayer {
                 );
                 let show = ink::button(
                     "phrase-show",
-                    t.says("Show recovery words", "복구 단어 보기"),
+                    say!(t, show_recovery_words),
                     Kind::Primary,
                     self.on_account(Account::recovery_words_show),
                     false,
@@ -274,7 +265,7 @@ impl LauncherLayer {
                 };
                 let error = &account.get().error;
                 let refused =
-                    (!error.is_empty()).then(|| alert("words-error", error.of(t).clone(), &ink));
+                    (!error.is_empty()).then(|| alert("words-error", error.said(t), &ink));
                 (footer, refused)
             }
         };
@@ -284,7 +275,7 @@ impl LauncherLayer {
                 caption: Words::as_is(self.session.read(cx).get().network.clone()),
                 now: None,
                 footer,
-                label: t.says("Recovery words", "복구 단어"),
+                label: say!(t, recovery_words),
                 headline,
                 lead: Some(lead),
                 body: body.into_iter().collect(),
@@ -310,7 +301,7 @@ fn words_sheet(phrase: &str, window: &Window, ink: &Ink, t: Tongue) -> AnyElemen
     let columns: Vec<_> = columns.collect();
     div()
         .id("phrase")
-        .control(Role::Group, t.says("Recovery words", "복구 단어"))
+        .control(Role::Group, say!(t, recovery_words))
         .flex()
         .gap(px(20.))
         .children(columns)
@@ -318,7 +309,7 @@ fn words_sheet(phrase: &str, window: &Window, ink: &Ink, t: Tongue) -> AnyElemen
 }
 
 fn word_cell(nth: usize, word: &str, ink: &Ink, t: Tongue) -> Stateful<Div> {
-    let label = t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1));
+    let label = say!(t, word_nth, nth = nth + 1);
     let word = Words::as_is(word.to_owned());
     let said = Words::joined([label, word.clone()], ", ");
     let number = crate::a11y::said_otherwise(mono(400, 12.))
