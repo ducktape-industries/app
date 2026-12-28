@@ -3041,7 +3041,9 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_each_menu_in_the_contro
         let key: std::sync::Arc<dyn noded_client::Signer> =
             std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
         account.seat().answer_open(Ok(Some(key)));
-        account.seat_moved(cx)
+        account.seat_moved(cx);
+        let signer = account.signer().to_owned();
+        account.resolved("", &signer, Some((7, "ada".into())), cx)
     });
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));

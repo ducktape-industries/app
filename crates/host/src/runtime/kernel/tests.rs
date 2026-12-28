@@ -882,11 +882,6 @@ fn a_place_returned_to_is_handed_to_the_return_subscriber_and_a_route_to_the_rou
     assert_eq!(handed(&mut view), Some((1, route)));
 }
 
-/// `host.show` brings up the reader's account on the view's activation,
-/// as `link.visit` opens a link: none refuses it `needs_gesture`, and one
-/// press brings up one place. A reader with no account (the props name
-/// none) is refused `unknown_request`; a place this host does not know
-/// does not decode.
 #[test]
 fn host_show_brings_up_the_readers_account_on_a_press() {
     let show = |id, payload: Vec<u8>| wire::Request {
@@ -900,8 +895,6 @@ fn host_show_brings_up_the_readers_account_on_a_press() {
     view.answer(show(1, account.clone()), &reader(Some(5)));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     view.activation = Some(crate::runtime::view::Press::now());
-    view.answer(show(2, account.clone()), &reader(None));
-    assert_eq!(refusal_code(&mut view).as_deref(), Some("unknown_request"));
     // past the places this wire knows (the account, the two settings pages)
     view.answer(show(3, vec![u8::MAX]), &reader(Some(5)));
     assert_eq!(
@@ -918,6 +911,21 @@ fn host_show_brings_up_the_readers_account_on_a_press() {
         Some("needs_gesture"),
         "a second place on the same press"
     );
+}
+
+#[test]
+fn host_show_brings_up_the_way_to_an_account_for_a_reader_who_has_none() {
+    let reader = Some(super::super::props(false, "", "", Some(None), ""));
+    let mut view = view();
+    view.activation = Some(crate::runtime::view::Press::now());
+    let show = wire::Request {
+        id: 1,
+        kind: "host.show".into(),
+        payload: wire::encode(&methods::Place::Account),
+    };
+    view.answer(show, &reader);
+    assert_eq!(refusal_code(&mut view), None);
+    assert_eq!(view.intents, [Intent::Show(methods::Place::Account)]);
 }
 
 #[test]

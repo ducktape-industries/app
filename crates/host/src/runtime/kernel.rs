@@ -482,22 +482,13 @@ pub(super) fn answer(
         (Capability::Link, "catch") => catch_link(view, id, payload),
         #[cfg(feature = "page-reader")]
         (Capability::Link, "page") => read_page(view, id, payload),
-        // one of the host's own places, as a link: only the person's press
-        // or key brings one up. The reader's account is shown only where
-        // there is one (`roster::props`), a refused camera's or
-        // microphone's system settings only where this host has that page
-        // (`render/av.rs`); a place this host does not know does not decode
         (Capability::Host, "show") => {
             match wire::decode_asked::<methods::Place>(payload) {
-                Ok(methods::Place::Account | methods::Place::AddDevice)
-                    if seated_account(props).is_none() =>
-                {
-                    view.refuse(
-                        id,
-                        refusal::UNKNOWN_REQUEST,
-                        "there is no reader's account to show",
-                    )
-                }
+                Ok(methods::Place::AddDevice) if seated_account(props).is_none() => view.refuse(
+                    id,
+                    refusal::UNKNOWN_REQUEST,
+                    "there is no reader's account to add a device to",
+                ),
                 Ok(
                     place @ (methods::Place::CameraSettings | methods::Place::MicrophoneSettings),
                 ) if !settings_page(&place) => view.refuse(

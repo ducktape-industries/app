@@ -1364,6 +1364,36 @@ fn the_account_place_asked_with_no_key_seated_is_the_key_step(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn the_account_place_asked_by_a_reader_with_no_account_is_the_account_step(
+    cx: &mut TestAppContext,
+) {
+    let (entities, console) = desktop(cx);
+    let asked = |cx: &mut TestAppContext| {
+        entities
+            .screen
+            .update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+        entities
+            .windows
+            .update(cx, |windows, cx| windows.show_account(cx));
+        let over = entities.windows.read_with(cx, |windows, cx| {
+            let own = windows.own(console).unwrap();
+            *own.overlays.read(cx).get()
+        });
+        (shown(&entities.screen, cx), over)
+    };
+    entities.account.update(cx, |account, cx| {
+        account.seed_network(UNREACHABLE_NODE, "testkit", "");
+        opened(account, 0xab, cx);
+    });
+    let unanswered = asked(cx);
+    assert_eq!(unanswered, ("Desk", None), "a menu nobody sees is open");
+    entities.account.update(cx, |account, cx| {
+        account.resolved(UNREACHABLE_NODE, AB, None, cx)
+    });
+    assert_eq!(asked(cx), ("Account", None));
+}
+
+#[gpui_kit::test]
 fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) {
     layout_picked();
     let (account, screen) = unlock(cx);

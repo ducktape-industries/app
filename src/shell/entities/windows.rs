@@ -28,7 +28,7 @@ use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList, Until, pages, slot};
 use ducktape_host::session::slot_feed::has_no_sidebar;
-use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
+use ducktape_host::session::{Elsewhere, Identified, Opening, Standing, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{
@@ -2145,11 +2145,21 @@ impl Windows {
         if no_key_signs {
             return self.sign_in(net, cx);
         }
+        let standing = account.read(cx).get().standing();
         self.bring_forward(net, cx);
-        if let Some(own) = self.console_own() {
-            own.overlays.update(cx, |overlays, cx| {
-                overlays.open(Overlay::Menu(super::Popover::Account), cx)
-            });
+        match standing {
+            Standing::Account(..) => {
+                let Some(own) = self.console_own() else {
+                    return;
+                };
+                own.overlays.update(cx, |overlays, cx| {
+                    overlays.open(Overlay::Menu(super::Popover::Account), cx)
+                });
+            }
+            Standing::NoAccount => {
+                account.update(cx, |account, cx| account.create_account(cx));
+            }
+            Standing::Checking | Standing::SignedOut => {}
         }
     }
 
