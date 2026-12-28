@@ -338,7 +338,9 @@ mod tests {
 
     #[wasm_bindgen_test]
     async fn a_copy_is_answered_as_the_browser_answered_it() {
-        use gpui_kit::{ClipboardItem, ClipboardWriteError, Image, ImageFormat, Platform as _};
+        use gpui_kit::{
+            ClipboardItem, ClipboardWriteError, Image, ImageFormat, Platform as _, SvgRenderer,
+        };
         const GIF: &[u8] =
             b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
         let platform = gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
@@ -376,6 +378,10 @@ mod tests {
         );
         assert_eq!(copies(picture(GIF)).await, Ok(()));
         assert!(copies(picture(b"no picture")).await.is_err());
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="4"/>"#;
+        let svg = ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Svg, svg.to_vec()));
+        let svg = svg.with_svgs_as_png(&SvgRenderer::new(std::sync::Arc::new(())));
+        assert_eq!(copies(svg).await, Ok(()));
         for asked in ["writeText", "write"] {
             js_sys::Reflect::delete_property(&clipboard, &asked.into())
                 .expect("the browser's own again");

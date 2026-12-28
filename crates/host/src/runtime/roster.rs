@@ -454,6 +454,13 @@ impl Network {
         }
     }
 
+    pub fn live_way_lost(&self) {
+        let live = lock(&self.connection).live.clone();
+        if let Some(live) = live {
+            live.way_lost();
+        }
+    }
+
     pub fn deployments_checked(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;
         self.checked.fetch_add(1, Ordering::SeqCst);

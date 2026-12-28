@@ -1041,6 +1041,37 @@ async fn an_app_behind_another_keeps_no_connection_to_its_node(cx: &mut TestAppC
     assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
 }
 
+#[gpui_kit::test]
+async fn a_computer_that_slept_follows_its_node_over_a_connection_opened_since(
+    cx: &mut TestAppContext,
+) {
+    use super::slice::on_runtime;
+    use futures::StreamExt as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    cx.executor().allow_parking();
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let client = crate::backend::rpc_client(format!("http://{}", node.local_addr().unwrap()));
+    let says_nothing_more = async {
+        let (mut asked, _) = node.accept().await.unwrap();
+        let _ = asked.read(&mut [0; 4096]).await.unwrap();
+        let none = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        asked.write_all(none).await.unwrap();
+        let (followed, _) = node.accept().await.unwrap();
+        tokio_tungstenite::accept_async(followed).await.unwrap()
+    };
+    let followed = futures::future::join(client.heads_kept(), says_nothing_more);
+    let (heads, _stands) = on_runtime(followed).await;
+    let mut heads = heads.unwrap();
+    let (session, _, _heads) = following(|_| Ok(testnet(7)), cx);
+    session.update(cx, |session, _| {
+        session.watching_with(client, watched);
+        session.computer_woke();
+    });
+    let ended = on_runtime(heads.next()).await;
+    assert!(!matches!(ended, Some(Ok(_))), "it is followed as before");
+}
+
 fn on_its_runtime_last_heard(
     seconds_ago: i64,
     cx: &mut TestAppContext,

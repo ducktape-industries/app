@@ -1,6 +1,9 @@
 //! A native TCP socket's tuning only its OS does: how much it keeps unsent (`TCP_NOTSENT_LOWAT`), and that it
-//! ends once its own address is gone (`SO_NOADDRERR`, on Apple); and a loopback address on this computer that a
-//! browser comes back to, listened on for its one request.
+//! ends once its own address is gone (`SO_NOADDRERR` on Apple, `linux`); and a loopback address on this computer
+//! that a browser comes back to, listened on for its one request.
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(target_os = "linux")]
 const TCP_NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
@@ -29,7 +32,7 @@ pub fn unsent_at_most(tcp: &tokio::net::TcpStream, bytes: usize) {
 pub fn unsent_at_most(_: &tokio::net::TcpStream, _: usize) {}
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub fn lost_with_its_address(tcp: &tokio::net::TcpStream) {
+pub fn ending_with_its_address(tcp: tokio::net::TcpStream) -> tokio::net::TcpStream {
     use std::os::fd::AsRawFd as _;
     let on: libc::c_int = 1;
     let size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
@@ -43,10 +46,18 @@ pub fn lost_with_its_address(tcp: &tokio::net::TcpStream) {
             size,
         )
     };
+    tcp
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-pub fn lost_with_its_address(_: &tokio::net::TcpStream) {}
+#[cfg(target_os = "linux")]
+pub fn ending_with_its_address(tcp: tokio::net::TcpStream) -> linux::EndsWithItsAddress {
+    linux::EndsWithItsAddress::new(tcp)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+pub fn ending_with_its_address(tcp: tokio::net::TcpStream) -> tokio::net::TcpStream {
+    tcp
+}
 
 const HEAD_BYTES: usize = 16 * 1024;
 

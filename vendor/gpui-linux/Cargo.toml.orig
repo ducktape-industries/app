@@ -63,7 +63,6 @@ gpui.workspace = true
 gpui_util.workspace = true
 gpui_renderer_wgpu = { workspace = true, optional = true, features = ["font-kit"] }
 http_client.workspace = true
-image.workspace = true
 libc.workspace = true
 log.workspace = true
 parking_lot.workspace = true
@@ -132,6 +131,7 @@ xim = { features = [
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
 gpui = { path = "../../crates/gpui", default-features = false , package = "gpui", features = ["test-support"] }
+image.workspace = true
 
 [package.metadata.cargo-shear]
 ignored = ["scap"]

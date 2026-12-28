@@ -218,6 +218,7 @@ impl Net {
                 if let Some(bytes) = unsent {
                     rt::net::unsent_at_most(&stream, bytes);
                 }
+                let stream = rt::net::ending_with_its_address(stream);
                 let stream: Box<dyn Carried> = Box::new(stream);
                 let tls = Some(Connector::Rustls(rt::tls::client()));
                 tokio_tungstenite::client_async_tls_with_config(request, stream, config, tls).await
@@ -438,7 +439,6 @@ async fn reached(uri: &Uri) -> Result<tokio::net::TcpStream> {
     socket2::SockRef::from(&stream)
         .set_tcp_keepalive(&keepalive)
         .map_err(|error| not_opened(WsError::Io(error)))?;
-    rt::net::lost_with_its_address(&stream);
     Ok(stream)
 }
 

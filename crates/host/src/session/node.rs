@@ -2056,7 +2056,7 @@ impl Session {
             Foreground if resumes => {
                 self.connects_anew();
                 #[cfg(feature = "reach")]
-                backend::reach::again();
+                backend::reach::links_may_have_ended();
                 self.start_follow(true, cx);
                 if let (Some(roles), Some(client)) = (self.armed.clone(), self.client.clone()) {
                     client.heard_roles(&roles);
@@ -2071,8 +2071,17 @@ impl Session {
         }
     }
 
+    pub fn computer_woke(&self) {
+        if let Some(client) = &self.client {
+            client.way_lost();
+        }
+        self.network.live_way_lost();
+        #[cfg(feature = "reach")]
+        backend::reach::links_may_have_ended();
+    }
+
     /// Lets go of the connections kept to ask the node over (`Client::connects_anew`).
-    pub fn connects_anew(&self) {
+    fn connects_anew(&self) {
         if let Some(client) = &self.client {
             client.connects_anew();
         }

@@ -929,6 +929,18 @@ async fn a_dial_after_a_lost_session_asks_over_a_connection_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_session_whose_way_is_lost_ends_its_requests_and_the_next_opens_its_own() {
+    let client = Client::new(RpcClient::new("http://127.0.0.1:1"), seated().await);
+    let (conn, mut request) = ws_conn();
+    let conn = Arc::new(conn);
+    *client.0.conn.lock().await = Some(conn.clone());
+    Session::way_lost(&client);
+    assert!(request.heard.recv().await.is_none());
+    assert!(conn.closed());
+    assert!(client.0.conn.lock().await.is_none());
+}
+
+#[tokio::test]
 async fn a_process_no_one_holds_is_followed_no_more() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rpc = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));

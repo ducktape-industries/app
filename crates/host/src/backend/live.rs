@@ -403,6 +403,8 @@ pub(crate) trait Session: Send + Sync {
         tokio::sync::watch::channel(()).1
     }
 
+    fn way_lost(&self) {}
+
     /// The app quits: the open session closes in a way the node hears at
     /// once. Runs on the app's tokio runtime.
     fn quit(&self) -> rt::Fut<'static, ()> {

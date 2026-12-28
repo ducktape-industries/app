@@ -1,20 +1,10 @@
 //! What was copied in this app, as the clipboards of X11 and Wayland hand it to other programs.
 
-use std::{
-    io::Cursor,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
-use anyhow::{Context as _, Result};
-use gpui::{
-    BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat, SMOOTH_SVG_SCALE_FACTOR,
-    SvgRenderer,
-};
+use anyhow::Context as _;
+use gpui::{BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat, SvgRenderer};
 use gpui_util::ResultExt as _;
-use image::{
-    DynamicImage, ImageDecoder as _, ImageEncoder as _, ImageReader, RgbaImage,
-    codecs::png::PngEncoder,
-};
 
 /// What another program may ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +68,8 @@ impl Copied {
         }
         self.drawn_png
             .get_or_init(|| {
-                png_of(picture)
+                picture
+                    .to_png(&SvgRenderer::new(Arc::new(())))
                     .context("a copied picture is not offered as a PNG")
                     .log_err()
             })
@@ -93,46 +84,15 @@ impl Copied {
     }
 }
 
-fn png_of(picture: &Image) -> Result<Vec<u8>> {
-    let mut png = Vec::new();
-    let mut encoder = PngEncoder::new(&mut png);
-    let drawn = match picture.format {
-        ImageFormat::Svg => drawn_svg(&picture.bytes)?,
-        _ => {
-            let mut decoder = ImageReader::new(Cursor::new(&picture.bytes))
-                .with_guessed_format()?
-                .into_decoder()?;
-            let orientation = decoder.orientation()?;
-            if let Some(colors) = decoder.icc_profile()? {
-                encoder.set_icc_profile(colors)?;
-            }
-            let mut drawn = DynamicImage::from_decoder(decoder)?;
-            drawn.apply_orientation(orientation);
-            drawn
-        }
-    };
-    drawn.write_with_encoder(encoder)?;
-    Ok(png)
-}
-
-fn drawn_svg(svg: &[u8]) -> Result<DynamicImage> {
-    let its_own_size = 1. / SMOOTH_SVG_SCALE_FACTOR;
-    let drawn = SvgRenderer::new(Arc::new(())).render_single_frame(svg, its_own_size)?;
-    let mut pixels = drawn.as_bytes().context("nothing was drawn")?.to_vec();
-    for bgra in pixels.chunks_exact_mut(4) {
-        bgra.swap(0, 2);
-    }
-    let size = drawn.size();
-    RgbaImage::from_raw(size.width.into(), size.height.into(), pixels)
-        .map(DynamicImage::from)
-        .context("a drawing is as large as it says")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{ClipboardString, TestAppContext};
-    use image::{Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+    use image::{
+        ImageDecoder as _, ImageEncoder as _, ImageReader, Rgb, RgbImage, RgbaImage,
+        codecs::jpeg::JpegEncoder,
+    };
+    use std::io::Cursor;
 
     const PNG: OfferedAs = OfferedAs::Picture(ImageFormat::Png);
 

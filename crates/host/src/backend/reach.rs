@@ -141,15 +141,13 @@ pub fn renew(url: &str) {
     }
 }
 
-/// The app is back from the background: each node whose link no longer carries is reached anew
-/// ([`Reach::again`]).
-pub fn again() {
+pub fn links_may_have_ended() {
     let nothing_to_tend = tended().is_empty();
     if nothing_to_tend {
         return;
     }
     if let Some(reach) = reach() {
-        reach.again();
+        reach.links_may_have_ended();
     }
 }
 

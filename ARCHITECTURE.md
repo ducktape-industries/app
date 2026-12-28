@@ -288,24 +288,33 @@ programs and then moves the pin here.
   process one session (`crates/noded-client/src/session.rs`, over
   `node_wire::follows`): every follow and every reader of the heads is on it,
   whoever finds none waits for the one opening of it, and at a quiet block it
-  hears one head. That the way to the node is gone is
-  known only where something was being sent, since a connection nothing answers
-  on says nothing: a call learns it first, and tells it for the whole process
-  (`Client::way_lost`), so every client of that node asks over new connections
-  and what it followed is opened again. The connections its requests go over
+  hears one head. A connection nothing answers on says nothing, so that the
+  way to the node is gone is learned in two ways. A call that was sending
+  learns it, and tells it for the whole process (`Client::way_lost`), so every
+  client of that node asks over new connections and what it followed is opened
+  again. And a socket ends by itself once this computer loses the address it
+  left from (`ending_with_its_address`, `crates/rt/src/net.rs`): Apple's kernel
+  ends it, and Linux's says which address went to whoever listens. A page's
+  sockets are the browser's to end. The connections its requests go over
   are this process's to that node too (`Session`, in the same file), kept
   however long they rest, so a press after a pause opens none. Over HTTP/2,
   spoken wherever a node offers it, requests made at one moment share one, and
   it is pinged as a live connection is (`live_wire::KEEP_ALIVE`), since what
   stands before a node (Cloudflare, after 400 seconds) ends one it hears
   nothing on; one whose ping is not answered is given up. No ping goes out
-  while a computer sleeps or the OS holds an app still, so whatever tells of
-  either lets them go (`Client::connects_anew`): this computer waking
-  (`Nets::woke`, `src/shell/entities/nets.rs`), and a phone's app going behind
-  and coming back (`Session::lifecycle`, `crates/host/src/session/node.rs`).
-  So does the session whose connection fails, as it does at once where the
-  network under it is gone. What is followed stays as it stands. Its
-  `NODE_CONTRACT` names the contract this build was made against and gates
+  while a computer sleeps or the OS holds an app still, so whatever stood may
+  have ended unheard by the time either is over, and what ends then differs.
+  A computer that wakes (`Nets::woke`, `src/shell/entities/nets.rs`) ends all
+  of it, and it opens anew: those connections, what is followed and the live
+  session (`Session::computer_woke`, `crates/host/src/session/node.rs`). A
+  phone's app that goes behind and comes back (`Session::lifecycle`, in the
+  same file) lets go of those connections alone (`Client::connects_anew`) and
+  hears the heads anew. What its views follow stays as it stands, since the app
+  is often gone for a moment and a follow that ends has its view read again.
+  Both ask each halo link whether it still carries (`links_may_have_ended`,
+  `crates/reach/src/lib.rs`). The session whose connection fails lets go of
+  those connections too, as it does at once where the network under it is gone.
+  Its `NODE_CONTRACT` names the contract this build was made against and gates
   nothing: the messages every client reads keep their layout, and a new shape
   is a new route or a capability the node advertises. So one release serves
   every network, and no release job asks a node before it publishes

@@ -41,9 +41,10 @@ use crate::{
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla, ImageSource,
     KeptKey, Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point,
-    Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, ScaledPixels,
-    Scene, ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
-    WindowControlArea, asking, hash, point, px, size, window::keyboard_hold::Written,
+    Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams,
+    SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, ShapedGlyph, ShapedRun, SharedString, Size,
+    SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea, asking, hash, point, px, size,
+    window::keyboard_hold::Written,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -52,11 +53,11 @@ use async_task::Runnable;
 use futures::channel::oneshot;
 use gpui_scheduler::Instant;
 pub use gpui_scheduler::RunnableMeta;
-use gpui_util::collections::FxHashMap;
-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-use image::RgbaImage;
-use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
-use image::{DynamicImage, Frame, Rgba};
+use gpui_util::{ResultExt as _, collections::FxHashMap};
+use image::codecs::{gif::GifDecoder, png::PngEncoder, webp::WebPDecoder};
+use image::{
+    DynamicImage, Frame, ImageDecoder as _, ImageEncoder as _, ImageReader, Rgba, RgbaImage,
+};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use schemars::JsonSchema;
 use seahash::SeaHasher;
@@ -3674,6 +3675,23 @@ impl ClipboardItem {
         }
     }
 
+    /// The item with a PNG beside each SVG it holds, for the many programs that read no SVG.
+    pub fn with_svgs_as_png(mut self, svg_renderer: &SvgRenderer) -> Self {
+        let drawn = self.entries.iter().filter_map(|entry| match entry {
+            ClipboardEntry::Image(svg) if svg.format == ImageFormat::Svg => svg
+                .to_png(svg_renderer)
+                .context("a copied SVG is not offered as a PNG")
+                .log_err(),
+            _ => None,
+        });
+        let drawn = Vec::from_iter(drawn);
+        let pngs = drawn
+            .into_iter()
+            .map(|png| Image::from_bytes(ImageFormat::Png, png));
+        self.entries.extend(pngs.map(ClipboardEntry::Image));
+        self
+    }
+
     /// The words of the item: its ClipboardString entries, or where it has none, the paths of the
     /// files it names. A page has words alone: a path there is its own name for a file the browser
     /// handed it, which says nothing to a person.
@@ -4031,6 +4049,29 @@ impl Image {
         Ok(Arc::new(RenderImage::new(frames)))
     }
 
+    /// The picture as a PNG: right side up, in the colors it was taken in, an SVG at its own size.
+    pub fn to_png(&self, svg_renderer: &SvgRenderer) -> Result<Vec<u8>> {
+        let mut png = Vec::new();
+        let mut encoder = PngEncoder::new(&mut png);
+        let drawn = match self.format {
+            ImageFormat::Svg => drawn_svg(&self.bytes, svg_renderer)?,
+            _ => {
+                let mut decoder = ImageReader::new(Cursor::new(&self.bytes))
+                    .with_guessed_format()?
+                    .into_decoder()?;
+                let orientation = decoder.orientation()?;
+                if let Some(colors) = decoder.icc_profile()? {
+                    encoder.set_icc_profile(colors)?;
+                }
+                let mut drawn = DynamicImage::from_decoder(decoder)?;
+                drawn.apply_orientation(orientation);
+                drawn
+            }
+        };
+        drawn.write_with_encoder(encoder)?;
+        Ok(png)
+    }
+
     /// Get the format of the clipboard image
     pub fn format(&self) -> ImageFormat {
         self.format
@@ -4040,6 +4081,19 @@ impl Image {
     pub fn bytes(&self) -> &[u8] {
         self.bytes.as_slice()
     }
+}
+
+fn drawn_svg(svg: &[u8], svg_renderer: &SvgRenderer) -> Result<DynamicImage> {
+    let its_own_size = 1. / SMOOTH_SVG_SCALE_FACTOR;
+    let drawn = svg_renderer.render_single_frame(svg, its_own_size)?;
+    let mut pixels = drawn.as_bytes().context("nothing was drawn")?.to_vec();
+    for bgra in pixels.chunks_exact_mut(4) {
+        bgra.swap(0, 2);
+    }
+    let size = drawn.size();
+    RgbaImage::from_raw(size.width.into(), size.height.into(), pixels)
+        .map(DynamicImage::from)
+        .context("a drawing is as large as it says")
 }
 
 /// A clipboard item that should be copied to the clipboard
@@ -4141,6 +4195,31 @@ mod image_tests {
 
         for pixel in bytes.chunks_exact(4) {
             assert_eq!(pixel, &[0xF8, 0xBD, 0x38, 0xFF]);
+        }
+    }
+
+    #[test]
+    fn a_copied_svg_has_a_png_of_its_own_size_beside_it_and_nothing_else_has() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="4">
+            <rect width="6" height="4" fill="#38BDF8"/></svg>"##;
+        let svg = Image::from_bytes(ImageFormat::Svg, svg.to_vec());
+        let copied = ClipboardItem::new_image(&svg).with_svgs_as_png(&renderer);
+        let [ClipboardEntry::Image(as_it_is), ClipboardEntry::Image(png)] = copied.entries() else {
+            panic!("{copied:?}")
+        };
+        assert_eq!((as_it_is, png.format), (&svg, ImageFormat::Png));
+        let pasted = image::load_from_memory(&png.bytes).unwrap().into_rgba8();
+        assert_eq!(pasted.dimensions(), (6, 4));
+        assert_eq!(pasted.get_pixel(3, 2).0, [0x38, 0xBD, 0xF8, 0xFF]);
+
+        let not_an_svg = Image::from_bytes(ImageFormat::Svg, b"<html>".to_vec());
+        for item in [
+            ClipboardItem::new_string("words".to_owned()),
+            ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Webp, b"RIFF".to_vec())),
+            ClipboardItem::new_image(&not_an_svg),
+        ] {
+            assert_eq!(item.clone().with_svgs_as_png(&renderer), item);
         }
     }
 

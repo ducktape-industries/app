@@ -95,6 +95,18 @@ fn copied_picture(pasteboard: &UIPasteboard) -> Option<Image> {
     })
 }
 
+fn put_as_one_item(pasteboard: &UIPasteboard, each: &[(&str, &AnyObject)]) {
+    if each.is_empty() {
+        return;
+    }
+    let kinds = Vec::from_iter(each.iter().map(|(kind, _)| NSString::from_str(kind)));
+    let kinds = Vec::from_iter(kinds.iter().map(|kind| &**kind));
+    let held = Vec::from_iter(each.iter().map(|(_, held)| *held));
+    let item = NSDictionary::<NSString, AnyObject>::from_slices(&kinds, &held);
+    // SAFETY: each type is a string, and what stands under it a string or data
+    unsafe { pasteboard.setItems(&NSArray::from_retained_slice(&[item])) };
+}
+
 pub struct IosPlatform(Rc<IosPlatformState>);
 
 pub(crate) struct IosPlatformState {
@@ -549,14 +561,20 @@ impl Platform for IosPlatform {
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         let pasteboard = UIPasteboard::generalPasteboard();
-        if let [ClipboardEntry::Image(image)] = item.entries() {
-            let data = NSData::with_bytes(&image.bytes);
-            let kind = NSString::from_str(pasteboard_type(image.format));
-            pasteboard.setData_forPasteboardType(&data, &kind);
-            return;
-        }
         let Some(text) = item.text() else {
-            return;
+            let pictures = item.entries().iter().filter_map(|entry| match entry {
+                ClipboardEntry::Image(picture) => Some(picture),
+                ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
+            });
+            let held = pictures.map(|picture| {
+                let bytes = NSData::with_bytes(&picture.bytes);
+                (pasteboard_type(picture.format), bytes)
+            });
+            let held = Vec::from_iter(held);
+            let each = held
+                .iter()
+                .map(|(kind, bytes)| -> (&str, &AnyObject) { (kind, bytes) });
+            return put_as_one_item(&pasteboard, &Vec::from_iter(each));
         };
         let text = NSString::from_str(&text);
         let Some(metadata) = item.metadata() else {
@@ -564,15 +582,10 @@ impl Platform for IosPlatform {
             return;
         };
         let metadata = NSData::with_bytes(metadata.as_bytes());
-        let (kind, metadata_kind) = (
-            NSString::from_str(TEXT_TYPE),
-            NSString::from_str(METADATA_TYPE),
+        put_as_one_item(
+            &pasteboard,
+            &[(TEXT_TYPE, &**text), (METADATA_TYPE, &**metadata)],
         );
-        let written = NSDictionary::<NSString, AnyObject>::from_slices(
-            &[&*kind, &*metadata_kind],
-            &[&**text, &**metadata],
-        );
-        unsafe { pasteboard.setItems(&NSArray::from_retained_slice(&[written])) };
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {

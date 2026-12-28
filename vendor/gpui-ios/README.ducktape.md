@@ -123,8 +123,9 @@ into UIKit's frames.
   `tests/keys.rs`, `Cargo.toml`.
   Tests: `a_key_is_called_as_on_a_mac`, `a_letter_keeps_its_shift_and_a_sign_is_what_shift_makes_of_it`,
   `a_field_keeps_every_key_but_the_two_that_lead_out`; the rest needs a keyboard on a device.
-- **A copied picture pastes in another app.** `write_to_clipboard` writes a lone image entry as the picture
-  itself, under the type its format has on Apple's pasteboards; the published crate writes text only.
+- **A copied picture pastes in another app.** `write_to_clipboard` writes the pictures of an item without words
+  as one pasteboard item, each under the type its format has on Apple's pasteboards, so an SVG and the PNG
+  `vendor/gpui` hands over beside it are one picture; the published crate writes text only.
   Files: `src/ios/platform.rs`.
   Tests: none, it needs a device's pasteboard.
 - **A copied picture pastes in a field whose app takes one.** The published crate reads text alone from the

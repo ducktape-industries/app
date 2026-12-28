@@ -66,8 +66,10 @@ kept few by changing the app less, never by holding one back (orthory, QA 7754).
 - A change to what an installed app runs lands for one of five reasons alone: it makes the app
   faster, it closes a security hole, it repairs an app that can't be used, orthory or eddy asked for
   it themselves, or no view and no program can mend what it mends. Its body names the reason on a
-  line that starts `Why the app:`, with the link of the ask where there is one and with why only the
-  app can where that is the reason, and the reviewer refuses a change without that line.
+  line that starts `Why the app:`, with the link of the ask, or why only the app can.
+- A flaw is mended on every platform that has it. The body says what macOS, Linux, the iPhone and the
+  page each do for the same action, and how that was learned (eddy, engineering 21978). The reviewer
+  refuses a change that lacks this or the reason above.
 - Anything else is fixed in the view or the program that owns it.
 - What no installed app runs (tests, documents, `ops/`, workflows) says `Why the app: not in it`.
 - Each landing is a development release, so `main` is always fit to go out: a change that needs a

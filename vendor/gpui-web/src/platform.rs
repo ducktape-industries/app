@@ -761,10 +761,14 @@ impl Platform for WebPlatform {
             return Task::ready(Err(ClipboardWriteError::Unavailable));
         }
         let clipboard = navigator.clipboard();
-        let image = item.entries.iter().find_map(|entry| match entry {
-            ClipboardEntry::Image(image) => Some(image),
-            ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
-        });
+        let images = || {
+            item.entries.iter().filter_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image),
+                ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
+            })
+        };
+        let png = images().find(|image| image.format == ImageFormat::Png);
+        let image = png.or_else(|| images().next());
         // As with `read()`, the browser is asked synchronously, so the write is
         // still covered by the user activation that triggered it.
         let written = match (item.text(), image) {

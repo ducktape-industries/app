@@ -104,9 +104,9 @@ Published sources and the Apache-2.0 license retained.
   `what_covers_the_window_draws_the_views_that_go_by_it_and_told_again_none`.
 - **The browser's answer to a copy is heard, and a picture is copied.** The published crate drops what
   `clipboard.writeText` answers and writes nothing for an item without text. `write_to_clipboard_async` waits for the
-  answer, and `write_to_clipboard` goes through it and logs a refusal. A browser takes a PNG or an SVG and no other
-  picture, so any other is drawn into a PNG by the browser itself, and handed over as one still to come: the browser
-  has to be asked while the press that copies is still under way.
+  answer, and `write_to_clipboard` goes through it and logs a refusal. A PNG is the one picture every browser takes,
+  so an SVG is handed over as the PNG `vendor/gpui` puts beside it, and any other is drawn into one by the browser
+  itself, handed over as one still to come: the browser has to be asked while the press that copies is still under way.
   Files: `Cargo.toml`, `Cargo.toml.orig`, `src/platform.rs`.
   Tests: `crates/web-shell/src/page.rs`: `a_copy_is_answered_as_the_browser_answered_it`.
 - **A timer never fires early.** A browser counts a timeout in whole milliseconds, and the published crate cuts

@@ -42,7 +42,7 @@ Published sources and the Apache-2.0 license retained.
 - **Another program gets the picture that was copied.** The published crate offers a copied picture as text:
   an empty one on X11, and one whose pipe closes with nothing in it on Wayland. `Copied` (`src/linux/copied.rs`)
   holds what was copied and says what it is offered as, and both clipboards offer from it and answer each type
-  asked with that type's bytes. A picture is offered in its own format and as a PNG, the one most programs take,
+  asked with that type's bytes. A picture is offered in its own format and as a PNG (`vendor/gpui`'s `Image::to_png`), the one most programs take,
   which is drawn off the main thread as soon as the picture is copied. On X11, what is larger than one request to
   the server goes in pieces (`INCR`), where the published crate's clipboard thread ends and nothing copied later
   reaches another program. On Wayland, a task writes what is asked as fast as it is read, where the published crate

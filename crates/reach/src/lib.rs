@@ -140,9 +140,7 @@ impl Reach {
         let _ = self.asked.send(Asked::Learn(Box::new(node)));
     }
 
-    /// The app is back from the background, where its links may have ended unheard: each node whose
-    /// link no longer carries is reached anew.
-    pub fn again(&self) {
+    pub fn links_may_have_ended(&self) {
         let _ = self.asked.send(Asked::Again);
     }
 

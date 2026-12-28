@@ -2143,7 +2143,7 @@ impl App {
 
     /// Writes data to the platform clipboard.
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.platform.write_to_clipboard(item)
+        self.platform.write_to_clipboard(self.read_by_others(item))
     }
 
     /// Writes data to the platform clipboard, resolving once it is there or
@@ -2156,7 +2156,17 @@ impl App {
         &self,
         item: ClipboardItem,
     ) -> Task<Result<(), ClipboardWriteError>> {
-        self.platform.write_to_clipboard_async(item)
+        self.platform
+            .write_to_clipboard_async(self.read_by_others(item))
+    }
+
+    fn read_by_others(&self, item: ClipboardItem) -> ClipboardItem {
+        let few_read_an_svg = cfg!(any(target_os = "ios", target_family = "wasm"));
+        if few_read_an_svg {
+            item.with_svgs_as_png(&self.svg_renderer)
+        } else {
+            item
+        }
     }
 
     /// Reads data from the primary selection buffer.

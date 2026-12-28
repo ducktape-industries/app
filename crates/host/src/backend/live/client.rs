@@ -180,6 +180,10 @@ impl Client {
         }))
     }
 
+    fn taken_unless_it_dials(&self) -> Option<Arc<Conn>> {
+        self.0.conn.try_lock().ok()?.take()
+    }
+
     async fn conn(&self) -> Result<Arc<Conn>, Error> {
         let mut held = self.0.conn.lock().await;
         if let Some(conn) = held.as_ref().filter(|conn| !conn.closed()) {
@@ -232,13 +236,18 @@ impl Session for Client {
         self.0.released.subscribe()
     }
 
+    fn way_lost(&self) {
+        if let Some(conn) = self.taken_unless_it_dials() {
+            conn.close(Close::PathLost);
+        }
+    }
+
     /// Over QUIC the close is a CONNECTION_CLOSE the endpoint sends after
     /// this returns: the process waits up to [`QUIT_FLUSH`] for it to
     /// leave and for the session's tasks to end. A websocket's TCP closes
     /// with the process.
     fn quit(&self) -> rt::Fut<'static, ()> {
-        // a dial in flight holds the lock: no session is open to close
-        let conn = self.0.conn.try_lock().ok().and_then(|mut held| held.take());
+        let conn = self.taken_unless_it_dials();
         Box::pin(async move {
             let Some(conn) = conn else {
                 return;
@@ -732,7 +741,6 @@ enum Close {
     SocketClosed,
     #[cfg(not(feature = "browser"))]
     SocketQuiet,
-    #[cfg(not(feature = "browser"))]
     PathLost,
     WireMismatch,
     ClientOnlyMessage,
@@ -753,7 +761,6 @@ impl Close {
             Close::SocketClosed => "socket_closed",
             #[cfg(not(feature = "browser"))]
             Close::SocketQuiet => "socket_quiet",
-            #[cfg(not(feature = "browser"))]
             Close::PathLost => "path_lost",
             Close::WireMismatch => "wire_mismatch",
             Close::ClientOnlyMessage => "client_only_message",

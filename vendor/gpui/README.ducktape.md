@@ -1224,6 +1224,12 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/platform.rs`, `src/app.rs`, `src/app/test_context.rs`, `src/platform/test/platform.rs`.
   Tests: `crates/host/src/runtime/clipboard.rs`: `a_copy_is_done_only_once_the_clipboard_has_it`;
   `src/shell/ink.rs`: `a_copy_button_says_for_a_moment_how_each_press_went`.
+- **A copied SVG has a PNG beside it where few programs read an SVG.** On an iPhone and on a page
+  `App::write_to_clipboard` and its `_async` hand the platform both (`ClipboardItem::with_svgs_as_png`): UIKit draws no
+  SVG, and Safari and Firefox take none on a clipboard. `Image::to_png` makes that PNG and the one `vendor/gpui-linux`
+  offers of any picture. AppKit reads every format that is copied, so a Mac is handed the item as it is.
+  Files: `src/platform.rs`, `src/app.rs`.
+  Tests: `a_copied_svg_has_a_png_of_its_own_size_beside_it_and_nothing_else_has`.
 - **On a page a pasted file's path is no words.** `ClipboardItem::text` answers the paths of an item that has files and
   no words, which a text field then types. A page's paths are the names `vendor/gpui-web` holds the browser's files
   under, so there the item has no text, as one that holds a picture has none.
