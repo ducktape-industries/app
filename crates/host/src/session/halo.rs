@@ -552,6 +552,9 @@ impl Halo {
 
     fn landed(&mut self, mine: Claimed, cx: &mut Context<Self>) {
         self.claiming = None;
+        if !self.state.is_listed() {
+            return;
+        }
         let unreached = matches!(mine, Err(Refused::Unreached));
         self.again = unreached.then(|| self.claims_when_reached(cx));
         self.edit(|state| state.mine = Some(mine), cx);
@@ -791,6 +794,20 @@ mod tests {
         written(0);
         cx.run_until_parked();
         assert_eq!(mine(&halo, cx), Some(Ok(())));
+    }
+
+    #[gpui_kit::test]
+    fn what_a_claim_came_to_is_kept_only_while_the_halo_is_listed(cx: &mut TestAppContext) {
+        let ends = [HaloEnd::Stopped(HaloStop::TakenOut), HaloEnd::Asked];
+        for end in ends {
+            let (halo, _) = listed(cx);
+            answers([somebody_elses()]);
+            halo.update(cx, Halo::claim);
+            assert!(CLAIMED.with(|claimed| claimed.borrow().is_empty()));
+            halo.update(cx, |halo, cx| halo.heard(HaloTold::Ended(end.clone()), cx));
+            cx.run_until_parked();
+            assert_eq!(mine(&halo, cx), None, "{end:?}");
+        }
     }
 
     #[gpui_kit::test]
