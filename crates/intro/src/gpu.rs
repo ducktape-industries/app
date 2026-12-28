@@ -1,4 +1,6 @@
 //! The graphics processor as the figures use it: textures, and passes that fill one out of others.
+//!
+//! Work is waited for until it is done (`Gpu::finishes`), on every backend. One wait of wgpu's on OpenGL ends after two seconds, even one that names no end, and a processor that draws in software on a busy machine can take longer; asked again, it goes on. OpenGL says that all work is done once its context is lost, so this ends there too.
 
 use std::ops::Deref;
 use std::panic::resume_unwind;
@@ -13,12 +15,12 @@ use wgpu::{
     BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, Color, ColorTargetState, CommandEncoder,
     CommandEncoderDescriptor, CompareFunction, DepthBiasState, DepthStencilState, Device, Error,
     ErrorFilter, Extent3d, FragmentState, LoadOp, MapMode, MultisampleState, Operations,
-    PipelineCompilationOptions, PollType, PrimitiveState, Queue, RenderPass,
+    PipelineCompilationOptions, PollError, PollType, PrimitiveState, Queue, RenderPass,
     RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor,
     RenderPipeline, RenderPipelineDescriptor, ShaderModule, ShaderModuleDescriptor, ShaderSource,
-    StencilState, StoreOp, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
-    VertexBufferLayout, VertexState,
+    StencilState, StoreOp, SubmissionIndex, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor, VertexBufferLayout, VertexState,
 };
 
 /// A device to draw with, and the queue its work goes into.
@@ -247,6 +249,19 @@ impl Gpu {
         pass.set_bind_group(0, &group, &[]);
     }
 
+    pub fn finishes(&self, submission_index: Option<SubmissionIndex>) -> bool {
+        let waits = PollType::Wait {
+            submission_index,
+            timeout: None,
+        };
+        loop {
+            match self.device.poll(waits.clone()) {
+                Err(PollError::Timeout) => {}
+                done => return done.is_ok(),
+            }
+        }
+    }
+
     /// A texture with one byte a place, row after row, once all work so far is done. It has nothing if the device is gone.
     pub fn read(&self, texture: &Texture) -> Vec<u8> {
         let size = texture.size();
@@ -268,14 +283,10 @@ impl Gpu {
             },
         };
         encoder.copy_texture_to_buffer(texture.as_image_copy(), into, size);
-        let submission_index = self.queue.submit([encoder.finish()]);
+        let work = self.queue.submit([encoder.finish()]);
         buffer.map_async(MapMode::Read, .., |_| {});
-        let waits = PollType::Wait {
-            submission_index,
-            timeout: None,
-        };
-        let waited = self.device.poll(waits).is_ok();
-        let bytes = waited.then(|| buffer.get_mapped_range(..).ok()).flatten();
+        let done = self.finishes(work);
+        let bytes = done.then(|| buffer.get_mapped_range(..).ok()).flatten();
         let Some(bytes) = bytes else {
             return Vec::new();
         };

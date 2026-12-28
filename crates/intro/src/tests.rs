@@ -5,7 +5,7 @@ use std::task::{Context, Poll, Waker};
 
 use wgpu::{
     BackendOptions, Backends, BufferDescriptor, Color, DeviceDescriptor, Extent3d, Instance,
-    InstanceDescriptor, InstanceFlags, Limits, LoadOp, MapMode, MemoryBudgetThresholds, PollType,
+    InstanceDescriptor, InstanceFlags, Limits, LoadOp, MapMode, MemoryBudgetThresholds,
     RequestAdapterOptions, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture, TextureDescriptor,
     TextureDimension, TextureUsages,
 };
@@ -158,13 +158,9 @@ impl Seen {
             },
         };
         encoder.copy_texture_to_buffer(self.texture.as_image_copy(), into, self.texture.size());
-        let submission_index = self.art.send(encoder);
+        let work = self.art.send(encoder);
         buffer.map_async(MapMode::Read, .., |_| {});
-        let until = PollType::Wait {
-            submission_index,
-            timeout: None,
-        };
-        gpu.device.poll(until).unwrap();
+        assert!(gpu.finishes(work), "the device is gone");
         let bytes = buffer.get_mapped_range(..).unwrap();
         let rows = bytes.chunks_exact(row as usize);
         rows.flat_map(|row| row[..width as usize * 4].chunks_exact(4))
