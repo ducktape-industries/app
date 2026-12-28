@@ -141,6 +141,24 @@ async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_rea
 }
 
 #[tokio::test]
+async fn what_stands_at_a_glance_is_drawn_in_the_highlight_the_app_draws_in_now() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let folder = tempfile::tempdir().unwrap();
+    let drawn_in = async |asks| {
+        let glance = glance(&items, folder.path(), asks, 3, "en").await;
+        glance.highlight
+    };
+    let every = drawn_in(Asks::Every).await;
+    assert_eq!(every, None, "no app that has one was opened here");
+    for light in [1, 3] {
+        let highlight = Own { light, dark: 2 };
+        draws_in(&items, highlight).await.unwrap();
+        assert_eq!(drawn_in(Asks::Nobody).await, Some(highlight));
+    }
+}
+
+#[tokio::test]
 async fn networks_that_could_not_be_read_are_not_said_to_be_none_or_to_show_nothing() {
     let folder = tempfile::tempdir().unwrap();
     let glance = async |items: &dyn Items| {
@@ -550,9 +568,17 @@ async fn one_thing_is_read_on_by_its_row_once_no_panel_shows_it() {
 
     let elsewhere = named.replace(CHAIN, "gone#00000002");
     assert_eq!(read(&elsewhere).await, None);
+    assert_eq!(now.highlight, None);
     node.goes_down();
+    let highlight = Own { light: 1, dark: 2 };
+    draws_in(&items, highlight).await.unwrap();
     let last = read(&named).await.unwrap();
     assert!(last.earlier);
+    assert_eq!(
+        last.highlight,
+        Some(highlight),
+        "it is drawn as the app is now"
+    );
     assert_eq!(last.drawn, now.drawn);
     let another = Network {
         account: 19,

@@ -1,8 +1,6 @@
-//! What the device keeps to be woken: a row per network it enrolled with, which its registrar alone
-//! writes, which notices of each network were read here, the language the app speaks and what it calls
-//! each network. What hears a push is another process or worker than the app, so an item is one of theirs
-//! alone: `push-seen` is the handler's, those of `talks` as it says, the rest the app's. Several of either may run at once (two tabs,
-//! two pushes), so an item is changed only from what it holds in its turn (`Items::change`).
+//! What the device keeps to be woken: a row per network it enrolled with, what was read here, and what the app speaks,
+//! draws in and calls each network. An item is the app's, or the push handler's (`push-seen`, some of `talks`), which is
+//! another process or worker. It changes only in its turn (`Items::change`), since several of either may run at once.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -12,11 +10,14 @@ use push_contract::Holder;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::Own;
+
 const NETWORKS: &str = "push-networks";
 /// Where an app that knew no letter kept what it enrolled with.
 const LOCATED: &str = "push-wakes";
 /// The language the app speaks, by its tag.
 const SPOKEN: &str = "push-tongue";
+const DRAWN_IN: &str = "push-highlight";
 /// The name a notice says it came from, by its network's chain.
 const CALLED: &str = "push-names";
 const NONE: &[u8] = b"[]";
@@ -238,6 +239,16 @@ pub async fn tongue(items: &dyn Items, languages: &str) -> Tongue {
     let spoken = items.get(SPOKEN).await.ok().flatten().unwrap_or_default();
     let spoken = std::str::from_utf8(&spoken).unwrap_or_default();
     Tongue::among(std::iter::once(spoken).chain(languages.split(',')))
+}
+
+pub async fn draws_in(items: &dyn Items, highlight: Own) -> Result<(), Phrase> {
+    let drawn_in = |kept: Option<Vec<u8>>| news(kept.as_deref(), &highlight);
+    items.change(DRAWN_IN, Box::new(drawn_in)).await
+}
+
+pub async fn highlight(items: &dyn Items) -> Option<Own> {
+    let kept = items.get(DRAWN_IN).await.ok().flatten()?;
+    serde_json::from_slice(&kept).ok()
 }
 
 /// The app's: `names` are what it calls its networks beside their notices, by chain, and so does every

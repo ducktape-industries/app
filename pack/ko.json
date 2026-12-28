@@ -507,6 +507,10 @@
     "The colour of selected items, links and main buttons.",
     "선택한 항목, 링크, 주요 버튼의 색입니다."
   ],
+  "colour_of_tags_charts_and": [
+    "The colour of tags, charts and work in progress.",
+    "태그와 차트, 진행 중인 일의 색입니다."
+  ],
   "colour_scheme_for_every_window": [
     "A colour scheme for every window and program.",
     "모든 창과 프로그램에 쓰는 색 구성입니다."
@@ -722,6 +726,10 @@
   "cut": [
     "Cut",
     "잘라내기"
+  ],
+  "cyan": [
+    "Cyan",
+    "청록"
   ],
   "dark": [
     "Dark",
@@ -1266,6 +1274,10 @@
   "hide": [
     "Hide",
     "숨기기"
+  ],
+  "highlight": [
+    "Highlight",
+    "하이라이트"
   ],
   "hours_ago_short": [
     "{count}h",
@@ -2606,6 +2618,10 @@
   "pictures_views_sent": [
     "PICTURES THE VIEWS SENT",
     "뷰가 보낸 그림"
+  ],
+  "pink": [
+    "Pink",
+    "분홍"
   ],
   "pop_ups_on_your_desktop": [
     "Pop-ups on your desktop. Off: notifications still collect in Notifications, without a pop-up.",

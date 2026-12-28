@@ -15,13 +15,15 @@ struct Drawn: Decodable {
     struct Own: Decodable {
       let light: UInt32
       let dark: UInt32
+
+      var color: Color { .both(light, dark) }
     }
 
-    var color: Color {
-      if let own { return .both(own.light, own.dark) }
+    func color(_ highlight: Color) -> Color {
+      if let own { return own.color }
       return switch tone {
       case "quiet": .secondary
-      case "accent": .agent
+      case "accent": highlight
       case "good": .done
       case "warning": .orange
       case "danger": .red
@@ -130,24 +132,25 @@ extension Drawn.Piece {
 struct PieceView: View {
   let piece: Drawn.Piece
   let opens: Bool
+  @Environment(\.highlight) private var highlight
 
   var body: some View {
     switch piece {
     case .group(let group): GroupView(group: group, opens: opens)
-    case .words(let text, let style): Text(text).styled(style).privacySensitive()
+    case .words(let text, let style): Text(text).styled(style, highlight).privacySensitive()
     case .time(let at, how: "runs", let style): Clock(at, style)
-    case .time(let at, how: "counts", let style): Text(Date(timeIntervalSince1970: at), style: .relative).styled(style).monospacedDigit()
-    case .time(let at, _, let style): Text(Moment.said(at)).styled(style).monospacedDigit()
+    case .time(let at, how: "counts", let style): Text(Date(timeIntervalSince1970: at), style: .relative).styled(style, highlight).monospacedDigit()
+    case .time(let at, _, let style): Text(Moment.said(at)).styled(style, highlight).monospacedDigit()
     case .face(let who, let side): Face(who: who, side: side)
     case .picture(let name, let side, let round):
       if let picture = Pictured.image(name, side: Int(side) * 3) {
         Image(uiImage: picture).resizable().scaledToFill().frame(width: side, height: side).clipShape(.rect(cornerRadius: round))
           .accessibilityHidden(true)
       }
-    case .bar(let part, let ink, let thick): PartBar(part: part, color: ink.color, thick: thick)
+    case .bar(let part, let ink, let thick): PartBar(part: part, color: ink.color(highlight), thick: thick)
     case .ring(let part, let ink, let thick, let of):
-      PartRing(part: part, color: ink.color, thick: thick).overlay { if let of { PieceView(piece: of, opens: opens) } }
-    case .graph(let values, let line, let ink): GraphView(values: values, line: line, color: ink.color)
+      PartRing(part: part, color: ink.color(highlight), thick: thick).overlay { if let of { PieceView(piece: of, opens: opens) } }
+    case .graph(let values, let line, let ink): GraphView(values: values, line: line, color: ink.color(highlight))
     case .space: Spacer(minLength: 0)
     case .fits(let of):
       ViewThatFits(in: .vertical) { ForEach(Array(of.enumerated()), id: \.offset) { _, one in PieceView(piece: one, opens: opens) } }
@@ -168,6 +171,7 @@ private struct Clock: View {
   private let since: Date
   private let style: Drawn.Style
   @ScaledMetric private var room: CGFloat
+  @Environment(\.highlight) private var highlight
 
   init(_ at: Double, _ style: Drawn.Style) {
     since = Date(timeIntervalSince1970: at)
@@ -176,19 +180,20 @@ private struct Clock: View {
   }
 
   var body: some View {
-    Text(since, style: .timer).monospacedDigit().styled(style).multilineTextAlignment(.trailing).frame(maxWidth: room)
+    Text(since, style: .timer).monospacedDigit().styled(style, highlight).multilineTextAlignment(.trailing).frame(maxWidth: room)
   }
 }
 
 private struct GroupView: View {
   let group: Drawn.Group
   let opens: Bool
+  @Environment(\.highlight) private var highlight
 
   var body: some View {
     laid
       .padding(group.inset)
       .frame(maxWidth: group.fills ? .infinity : nil, alignment: Alignment(horizontal: across, vertical: .center))
-      .background { if let ground = group.ground { RoundedRectangle(cornerRadius: group.round).fill(ground.color) } }
+      .background { if let ground = group.ground { RoundedRectangle(cornerRadius: group.round).fill(ground.color(highlight)) } }
   }
 
   @ViewBuilder private var laid: some View {
@@ -292,9 +297,9 @@ private struct GraphView: View {
 }
 
 extension Text {
-  fileprivate func styled(_ style: Drawn.Style) -> some View {
+  fileprivate func styled(_ style: Drawn.Style, _ highlight: Color) -> some View {
     grown(style.size, style.bold ? .semibold : .regular)
-      .foregroundStyle(style.ink.color)
+      .foregroundStyle(style.ink.color(highlight))
       .lineLimit(style.lines == 0 ? nil : style.lines)
   }
 }

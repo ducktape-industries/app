@@ -230,7 +230,7 @@ mod tests {
             let said: serde_json::Value = serde_json::from_slice(said.as_bytes()).unwrap();
             assert_eq!(
                 said,
-                serde_json::json!({ "joined": "no", "panels": [], "uses": [] })
+                serde_json::json!({ "joined": "no", "panels": [], "uses": [], "highlight": null })
             );
         }
         assert_eq!(
@@ -270,6 +270,8 @@ mod tests {
             "style": { "size": 14, "bold": true, "ink": { "tone": "accent", "own": null }, "lines": 1 },
         });
         assert_eq!(drawn["drawn"]["tail"]["piece"], tail);
+        let older = &drawn["highlight"];
+        assert!(older.is_null(), "a card an app before the highlight put up");
         assert_eq!(card("{}", 1, ""), None);
     }
 

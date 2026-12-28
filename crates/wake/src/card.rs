@@ -13,7 +13,7 @@ use store::progress::{Progress, ProgressAsk, StageMark};
 use crate::panels::Faces;
 use crate::pieces::{Drawer, Look, drawn as looks, moving};
 use crate::said::linked;
-use crate::{Face, Network, panels, read};
+use crate::{Face, Network, Own, panels, read};
 
 const FIRST: usize = 700;
 
@@ -30,6 +30,8 @@ pub struct Card {
     /// The language the app spoke as it was put up, by its tag.
     #[serde(default)]
     pub tongue: String,
+    #[serde(default)]
+    pub highlight: Option<Own>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +46,7 @@ pub struct Drawn {
     pub link: String,
     /// By the frame each is for. The picture of a face stands with the card and not here.
     pub drawn: BTreeMap<String, Look>,
+    pub highlight: Option<Own>,
 }
 
 impl Card {
@@ -54,6 +57,7 @@ impl Card {
         progress: &Progress,
         who: Option<Doer>,
         tongue: Tongue,
+        highlight: Option<Own>,
     ) -> Card {
         let mut first = progress.clone();
         first.line.clear();
@@ -67,6 +71,7 @@ impl Card {
             stages: first.stages.into_iter().map(|stage| stage.name).collect(),
             who,
             tongue: tongue.language().to_owned(),
+            highlight,
         }
     }
 
@@ -127,6 +132,7 @@ pub fn drawn(card: &str, at: u32, words: &str) -> Option<Drawn> {
     Some(Drawn {
         link: linked(&card.chain, Some(&card.address)),
         drawn: looks(sketches, &by),
+        highlight: card.highlight,
     })
 }
 
@@ -149,6 +155,7 @@ mod tests {
     use store::drawn::{PanelDrawn, PanelFrame, PanelPiece, PanelStyle, PanelTongue};
 
     const SEED: [u8; 32] = [7; 32];
+    const DRAWN_IN: Own = Own { light: 1, dark: 2 };
     const ASKS: ProgressAsk = ProgressAsk {
         query: 33,
         reply: 25,
@@ -196,6 +203,7 @@ mod tests {
             progress,
             Some(doer),
             Tongue::brought("ko"),
+            Some(DRAWN_IN),
         );
         assert_eq!((card.asks(), card.seed()), (ASKS, Some(SEED)));
         serde_json::to_string(&card).unwrap()
@@ -248,6 +256,7 @@ mod tests {
         assert_eq!(says(&now, "card"), usual);
         assert_eq!(says(&now, "sign"), ["🎨"]);
         assert_eq!(says(&now, "tail"), ["2/2"]);
+        assert_eq!(now.highlight, Some(DRAWN_IN));
         let link = ducklink::on_chain("net#00000001", "@org/task/7").unwrap();
         assert_eq!(now.link, link);
 

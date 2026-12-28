@@ -140,7 +140,9 @@ async fn put_up(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Settled<
     let (who, face) = drawn_by(&row, progress.who).await;
     let seed = hex_encode(&rand::random::<[u8; 32]>());
     let tongue = wake::tongue(&*items, "").await;
-    let card = Card::of((&of.chain, &of.address), asks, seed, &progress, who, tongue);
+    let highlight = wake::highlight(&*items).await;
+    let named = (of.chain.as_str(), of.address.as_str());
+    let card = Card::of(named, asks, seed, &progress, who, tongue, highlight);
     let shown = shown(&card, &progress)?;
     let most = said(&card, &Open::carried(vec![0; WORDS as usize]))?.len();
     let up = cards.raise(card, shown, most, face).await;

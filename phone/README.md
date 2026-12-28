@@ -112,6 +112,9 @@ reader key in them, which reads as the account and signs nothing for it:
     several (`wake`'s `panels.rs`). What is left is of a thing of its own on each network, so that one is picked.
   - "At a glance" shows one panel, whichever program made it. Its person picks it in the widget's own settings; a pick
     whose panel is not there shows nothing, never another panel in its place.
+  - They are drawn in the highlight the person chose in the app's Settings. The push registrar keeps it where they read
+    (`wake::draws_in`), and it comes with each answer (`Glance::highlight`, `Followed::highlight`); where none was kept
+    they are in the highlight an app comes with.
   - "One thing" keeps to one task or whatever else a program says the progress of, picked from the rows of any panel, and
     asks that program how far along it is and how it looks (`wake::followed`) after the row has left its panel too.
   - A panel is drawn here in rows, or as its program drew it for that size (`Panel::drawn`): `Drawn.swift` draws each piece
@@ -140,7 +143,8 @@ reader key in them, which reads as the account and signs nothing for it:
   that opens none still shows the stages the card was put up with. How it looks is its program's, which comes with each
   move (the store crate's `drawn`, frames `Card`, `Sign` and `Tail`), or the usual look of a thing that moves
   (`store::progress::look`), so no build of this app changes it. The extension draws that from what the card carries
-  alone, for iOS opens no keychain while it draws one. `push::cards` keeps the network's rows to the OS's list each time
+  alone, for iOS opens no keychain while it draws one, so a card stays in the highlight the app drew in as it was put
+  up. `push::cards` keeps the network's rows to the OS's list each time
   the registrar looks: a card the person took off is taken off there, and one a push missed is redrawn or ended.
 
 The first two's pictures are files in each extension's own caches (`ios/Pictured.swift`), named by the blobs they are,

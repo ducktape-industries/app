@@ -283,6 +283,10 @@
     "current",
     "현재"
   ],
+  "cyan": [
+    "Cyan",
+    "청록"
+  ],
   "dachshund": [
     "Dachshund",
     "닥스훈트"
@@ -386,6 +390,10 @@
   "hidden": [
     "hidden",
     "가림"
+  ],
+  "highlight": [
+    "Highlight",
+    "하이라이트"
   ],
   "home": [
     "Home",
@@ -770,6 +778,10 @@
   "photo_library": [
     "Photo Library",
     "사진 보관함"
+  ],
+  "pink": [
+    "Pink",
+    "분홍"
   ],
   "point_camera_at_invites_qr": [
     "Point the camera at the invite's QR",

@@ -930,6 +930,36 @@ async fn a_push_that_comes_with_the_app_closed_names_its_network_as_the_app_does
 }
 
 #[gpui_kit::test]
+async fn what_shows_a_network_with_the_app_closed_is_drawn_in_the_highlight_chosen_in_it(
+    cx: &mut TestAppContext,
+) {
+    use design::look::Highlight;
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    let kept = async |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let speaking = registrar.update(cx, |this, _| {
+            std::mem::replace(&mut this.speaking, Task::ready(()))
+        });
+        speaking.await;
+        wake::highlight(&*device.items).await.unwrap()
+    };
+    let usual = Own {
+        light: 0x285BF5,
+        dark: 0x86A4FF,
+    };
+    assert_eq!(kept(cx).await, usual, "PanelView.swift falls back to it");
+    for (highlight, is_usual) in [(Highlight::Pink, false), (Highlight::Blue, true)] {
+        registrar.update(cx, |this, cx| {
+            this.shared.prefs.update(cx, |prefs, cx| {
+                let look = prefs.get().look;
+                prefs.set_look(design::Look { highlight, ..look }, cx);
+            });
+        });
+        assert_eq!(kept(cx).await == usual, is_usual, "{highlight:?}");
+    }
+}
+
+#[gpui_kit::test]
 async fn what_is_unread_stands_for_a_network_kept_after_its_last_notice(cx: &mut TestAppContext) {
     center().lock().hold(AWAY);
     let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);

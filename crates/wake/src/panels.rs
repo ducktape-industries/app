@@ -18,7 +18,7 @@ use crate::pieces::{Drawer, Look, Sketches, drawn, in_tongue, seconds, sketched}
 use crate::read::{self, Who};
 use crate::said::linked;
 use crate::talks::Told;
-use crate::{Items, Network, enrolled, followed, pictures, talks};
+use crate::{Items, Network, Own, enrolled, followed, highlight, pictures, talks};
 
 const ASKS: &str = "asks";
 const WORK: &str = "work";
@@ -44,6 +44,7 @@ pub struct Glance {
     /// `unread`, the conversations with something new. Its `id` is the use. What is left of what runs out (`levels`) is
     /// of a thing of its own on each network, so it stands among the panels alone.
     pub uses: Vec<Shown>,
+    pub highlight: Option<Own>,
 }
 
 /// A shell's folder holds these as an older build wrote them.
@@ -124,6 +125,7 @@ pub async fn glance(
                 joined: Joined::Unread,
                 panels: Vec::new(),
                 uses: Vec::new(),
+                highlight: highlight(items).await,
             };
         }
     };
@@ -165,6 +167,7 @@ pub async fn glance(
         joined,
         uses: uses.collect(),
         panels,
+        highlight: highlight(items).await,
     }
 }
 

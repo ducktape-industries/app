@@ -16,7 +16,7 @@ use push_contract::{
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use wake::{Network, Sealing, Talk};
+use wake::{Network, Own, Sealing, Talk};
 
 use crate::{Address, Device, Here, Kept, Off, Reached, cards};
 
@@ -150,10 +150,15 @@ impl Rows {
         &self,
         tongue: Tongue,
         names: BTreeMap<String, String>,
+        drawn_in: Option<Own>,
     ) -> Result<(), Phrase> {
         self.with(move |items| async move {
             wake::speaks(&*items, tongue).await?;
-            wake::calls(&*items, &names).await
+            wake::calls(&*items, &names).await?;
+            match drawn_in {
+                Some(highlight) => wake::draws_in(&*items, highlight).await,
+                None => Ok(()),
+            }
         })
         .await
     }

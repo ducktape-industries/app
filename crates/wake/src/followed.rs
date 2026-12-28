@@ -12,7 +12,7 @@ use store::progress::{Progress, ProgressAsk};
 use crate::panels::{faces, files, keep_in, kept_in};
 use crate::pieces::{Drawer, Look, drawn, moving};
 use crate::said::linked;
-use crate::{Items, Network, enrolled, read, tongue};
+use crate::{Items, Network, Own, enrolled, highlight, read, tongue};
 
 /// A shell's folder holds these as an older build wrote them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +23,8 @@ pub struct Followed {
     pub drawn: BTreeMap<String, Look>,
     /// Its network did not answer, and this is what it said last.
     pub earlier: bool,
+    #[serde(default)]
+    pub highlight: Option<Own>,
 }
 
 /// What a thing is known by from now on, whether or not a panel still shows it: its network, how its program is asked,
@@ -66,16 +68,19 @@ pub async fn followed(
     let whose = format!("{} {named}", network.account);
     let file = folder.join(format!("{}.thing", name_of(&whose)));
     let client = read::client(network);
+    let highlight = highlight(items).await;
     let asked = read::progress(&client, network, &thing.asks, thing.address).await;
     let Ok(progress) = asked else {
         let last: Followed = kept_in(&file)?;
         return Some(Followed {
             earlier: true,
+            highlight,
             ..last
         });
     };
     let spoken = tongue(items, languages).await;
-    let now = shown(&client, network, folder, spoken, (thing.address, progress?)).await;
+    let thing = (thing.address, progress?);
+    let now = shown(&client, network, folder, (spoken, highlight), thing).await;
     keep_in(folder, &file, &now);
     Some(now)
 }
@@ -84,7 +89,7 @@ async fn shown(
     client: &Client,
     network: &Network,
     folder: &Path,
-    tongue: Tongue,
+    (tongue, highlight): (Tongue, Option<Own>),
     (address, progress): (&str, Progress),
 ) -> Followed {
     let who = progress.who.into_iter().collect();
@@ -112,6 +117,7 @@ async fn shown(
         link: linked(&network.chain, Some(address)),
         drawn: drawn(looks, &by),
         earlier: false,
+        highlight,
     }
 }
 

@@ -54,6 +54,7 @@ pub(super) struct Stops {
     app_icon: FocusHandle,
     preset: FocusHandle,
     accent: FocusHandle,
+    highlight: FocusHandle,
     greys: FocusHandle,
     contrast: FocusHandle,
     emphasis: FocusHandle,
@@ -67,6 +68,7 @@ impl Stops {
             app_icon: stop(),
             preset: stop(),
             accent: stop(),
+            highlight: stop(),
             greys: stop(),
             contrast: stop(),
             emphasis: stop(),
@@ -851,7 +853,7 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
 }
 
 fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<Root>) -> Div {
-    use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
+    use design::look::{Accent, Contrast, Emphasis, Greys, Highlight, Preset};
     use ducktape_host::theme::hsla;
     let t = Tongue::of(cx);
     let prefs = shared.prefs.read(cx).get();
@@ -892,6 +894,23 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
             _ => accent.color(dark).unwrap_or(preset_accent),
         };
         (design::Look { accent, ..chosen }, title, Some(hsla(colour)))
+    });
+    let highlights = [
+        (crate::sentences::blue, Highlight::Blue),
+        (crate::sentences::purple, Highlight::Purple),
+        (crate::sentences::pink, Highlight::Pink),
+        (crate::sentences::cyan, Highlight::Cyan),
+    ]
+    .map(|(title, highlight)| {
+        let swatch = Some(hsla(highlight.color(dark)));
+        (
+            design::Look {
+                highlight,
+                ..chosen
+            },
+            title,
+            swatch,
+        )
     });
     let greys = [
         (crate::sentences::warm, Greys::Warm),
@@ -976,6 +995,19 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
                 chosen,
                 accents,
                 false,
+                palette,
+                set,
+                cx,
+            ),
+        ))
+        .child(row(
+            "look/highlight",
+            say!(t, highlight),
+            picker(
+                ("look/highlight", say!(t, highlight), &stops.highlight),
+                chosen,
+                highlights,
+                true,
                 palette,
                 set,
                 cx,

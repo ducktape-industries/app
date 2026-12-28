@@ -77,6 +77,7 @@ struct PanelEntry: TimelineEntry {
   let picked: Bool
   let many: Bool
   let size: PanelSize
+  let highlight: Color
 
   init(_ glance: Glance, _ panel: Glance.Panel?, picked: Bool = false, size: PanelSize) {
     date = Date()
@@ -85,6 +86,7 @@ struct PanelEntry: TimelineEntry {
     self.picked = picked
     many = glance.networks > 1
     self.size = size
+    highlight = glance.highlight?.color ?? .highlight
   }
 
   /// A widget is read again with each push, and where none comes, after this long.

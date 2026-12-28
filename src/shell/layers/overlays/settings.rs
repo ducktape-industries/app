@@ -419,7 +419,7 @@ impl OverlayLayer {
         ink: &Ink,
         cx: &gpui_kit::App,
     ) -> Vec<gpui_kit::Div> {
-        use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
+        use design::look::{Accent, Contrast, Emphasis, Greys, Highlight, Preset};
         use ducktape_host::theme::hsla;
         let dark = gpui_kit::component::Theme::global(cx).is_dark();
         let t = Tongue::of(cx);
@@ -475,6 +475,27 @@ impl OverlayLayer {
             "look/accent",
             say!(t, accent),
             accent_choices.into_iter().zip(accent_swatches).collect(),
+            ink,
+            cx,
+        );
+        let highlights = [
+            (say!(t, blue), Highlight::Blue),
+            (say!(t, purple), Highlight::Purple),
+            (say!(t, pink), Highlight::Pink),
+            (say!(t, cyan), Highlight::Cyan),
+        ]
+        .map(|(label, highlight)| {
+            let choice = (
+                label,
+                look.highlight == highlight,
+                self.pick_look(design::Look { highlight, ..look }),
+            );
+            (choice, Some(hsla(highlight.color(dark))))
+        });
+        let highlight = self.segmented_with(
+            "look/highlight",
+            say!(t, highlight),
+            highlights.into(),
             ink,
             cx,
         );
@@ -539,6 +560,12 @@ impl OverlayLayer {
                 say!(t, accent),
                 say!(t, colour_of_selected_items_links),
                 accent,
+                ink,
+            ),
+            setting_below(
+                say!(t, highlight),
+                say!(t, colour_of_tags_charts_and),
+                highlight,
                 ink,
             ),
             setting(

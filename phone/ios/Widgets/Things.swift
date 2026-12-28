@@ -8,6 +8,7 @@ struct Followed: Decodable {
   let drawn: [String: Drawn]
   /// Its network did not answer, and this is what it said last.
   let earlier: Bool
+  let highlight: Drawn.Ink.Own?
 
   /// The thing a row's `follows` names, as it stands now; none once there is nothing of it.
   static func now(_ thing: String) async -> Followed? {
@@ -108,8 +109,10 @@ struct ThingView: View {
 
   var body: some View {
     if let followed = entry.followed, let drawn = followed.drawn[entry.size.rawValue] {
+      let highlight = followed.highlight?.color ?? .highlight
       DrawnPanel(drawn: drawn, size: entry.size, earlier: followed.earlier)
-        .containerBackground(drawn.ground?.color ?? Color(.systemBackground), for: .widget)
+        .environment(\.highlight, highlight)
+        .containerBackground(drawn.ground?.color(highlight) ?? Color(.systemBackground), for: .widget)
         .widgetURL(URL(string: followed.link))
     } else {
       Nothing(joined: entry.joined, picked: entry.picked).containerBackground(Color(.systemBackground), for: .widget)

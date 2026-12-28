@@ -38,7 +38,8 @@ struct PanelView: View {
         home
       }
     }
-    .containerBackground(drawn?.ground?.color ?? Color(.systemBackground), for: .widget)
+    .environment(\.highlight, entry.highlight)
+    .containerBackground(drawn?.ground?.color(entry.highlight) ?? Color(.systemBackground), for: .widget)
     .widgetURL(URL(string: opens))
   }
 
@@ -256,6 +257,7 @@ struct Pressed<Label: View>: View {
 @available(iOS 17.0, *)
 struct PressButton: View {
   let press: Glance.Press
+  @Environment(\.highlight) private var highlight
 
   var body: some View {
     Pressed(press: press) {
@@ -265,18 +267,18 @@ struct PressButton: View {
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .multilineTextAlignment(.leading)
-        .foregroundStyle(Color.agent)
+        .foregroundStyle(highlight)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.agentSoft, in: .rect(cornerRadius: 12))
+        .background(highlight.opacity(Color.soft), in: .rect(cornerRadius: 12))
     }
   }
 }
 
 extension Color {
-  static let agent = both(0x6D3FD0, 0xB49EFA)
-  static let agentSoft = both(0xEDE7FB, 0x3A3252)
+  static let highlight = both(0x285BF5, 0x86A4FF)
+  static let soft = 0.12
   static let done = both(0x2E7D32, 0x70C593)
 
   static func both(_ light: UInt32, _ dark: UInt32) -> Color {
@@ -319,7 +321,16 @@ private struct FaceKey: EnvironmentKey {
   static let defaultValue: UIImage? = nil
 }
 
+private struct HighlightKey: EnvironmentKey {
+  static let defaultValue = Color.highlight
+}
+
 extension EnvironmentValues {
+  var highlight: Color {
+    get { self[HighlightKey.self] }
+    set { self[HighlightKey.self] = newValue }
+  }
+
   /// The picture of the one face shown, where it comes with what is drawn and not as a file.
   var face: UIImage? {
     get { self[FaceKey.self] }
@@ -332,15 +343,16 @@ struct Face: View {
   let who: Glance.Who
   let side: CGFloat
   @Environment(\.face) private var face
+  @Environment(\.highlight) private var highlight
 
   var body: some View {
     ZStack {
       if let picture = face ?? Pictured.image(who.picture, side: Int(side) * 3) {
         Image(uiImage: picture).resizable().scaledToFill()
       } else {
-        who.agent ? Color.agentSoft : Color(.secondarySystemFill)
+        who.agent ? highlight.opacity(Color.soft) : Color(.secondarySystemFill)
         Text(who.name.prefix(1).uppercased()).font(.system(size: side * 0.45, weight: .medium))
-          .foregroundStyle(who.agent ? Color.agent : .secondary)
+          .foregroundStyle(who.agent ? highlight : .secondary)
       }
     }
     .frame(width: side, height: side)
@@ -354,6 +366,7 @@ struct Face: View {
 struct PanelMark: View {
   let row: Glance.Row
   let place: Int
+  @Environment(\.highlight) private var highlight
 
   static func said(_ mark: String) -> LocalizedStringKey {
     switch mark {
@@ -374,7 +387,7 @@ struct PanelMark: View {
       .padding(2)
       .overlay {
         if row.mark == "works" {
-          Circle().trim(from: 0, to: 0.35).stroke(Color.agent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+          Circle().trim(from: 0, to: 0.35).stroke(highlight, style: StrokeStyle(lineWidth: 2, lineCap: .round))
             .rotationEffect(.degrees(Double(place) * 100 + 30))
         }
       }
@@ -384,7 +397,7 @@ struct PanelMark: View {
     Group {
       switch row.mark {
       case "done": DoneMark(side: 14)
-      case "works": Circle().trim(from: 0, to: 0.7).stroke(Color.agent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+      case "works": Circle().trim(from: 0, to: 0.7).stroke(highlight, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
       default: Circle().stroke(.secondary, lineWidth: 1.5)
       }
     }

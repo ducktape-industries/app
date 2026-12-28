@@ -32,6 +32,7 @@ struct DrawnCard {
     let link: String
     /// By the frame each is for.
     let drawn: [String: Drawn]
+    let highlight: Drawn.Ink.Own?
   }
 
   private let said: Said?
@@ -50,7 +51,8 @@ struct DrawnCard {
 
   private var card: Drawn? { said?.drawn["card"] }
   var opens: URL? { URL(string: said?.link ?? "") }
-  var ground: Color? { card?.ground?.color }
+  private var highlight: Color { said?.highlight?.color ?? .highlight }
+  var ground: Color? { card?.ground?.color(highlight) }
 
   @ViewBuilder var whole: some View {
     if let card { piece(card, opens: true).dynamicTypeSize(...DynamicTypeSize.accessibility1) } else { mark(40) }
@@ -69,7 +71,7 @@ struct DrawnCard {
   }
 
   private func piece(_ drawn: Drawn, opens: Bool) -> some View {
-    PieceView(piece: drawn.piece, opens: opens).environment(\.face, face)
+    PieceView(piece: drawn.piece, opens: opens).environment(\.face, face).environment(\.highlight, highlight)
   }
 
   private func mark(_ side: CGFloat) -> some View {

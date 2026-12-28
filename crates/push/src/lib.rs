@@ -28,7 +28,9 @@ use ducktape_host::contract::Lent;
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
 use ducktape_host::runtime::notify::{UNASKED, center, wall};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
-use ducktape_host::session::{KnownNetwork, Shared, names_beside_notices, networks_of, on_runtime};
+use ducktape_host::session::{
+    KnownNetwork, Prefs, Shared, names_beside_notices, networks_of, on_runtime,
+};
 use enroll::{Enrolled, Failed, Rows, Settled, Want};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use noded_client::hex::hex_decode;
@@ -36,7 +38,7 @@ use push_contract::{Query, ROLE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use wake::Talk;
+use wake::{Own, Talk};
 
 pub type Kept = Arc<dyn Items>;
 
@@ -96,6 +98,16 @@ pub async fn press(items: &dyn Items, chain: &str, program: &str, op: &str) -> R
     let op = hex_decode(op).map_err(|error| phrase!(what_this_press_sends_could, error))?;
     let sent = enroll::send(&network, program, op).await;
     sent.map_err(Failed::said)
+}
+
+fn highlight(prefs: &Prefs) -> Own {
+    let look = prefs.drawn_look();
+    let [light, dark] = [false, true].map(|dark| {
+        let highlight = look.palette(dark).highlight;
+        let [red, green, blue, _] = highlight.map(|part| (part * 255.).round() as u8);
+        u32::from_be_bytes([0, red, green, blue])
+    });
+    Own { light, dark }
 }
 
 /// The conversations of `chain` with something unread, among every notice up to the first of these.
@@ -245,6 +257,7 @@ pub struct Registrar {
     has_offered: bool,
     reading: Task<()>,
     speaking: Task<()>,
+    drawn_in: Own,
     standing: Task<()>,
     _moving: Task<()>,
     _hearing: Option<Task<()>>,
@@ -308,6 +321,12 @@ impl Registrar {
                     this.sync(cx);
                 }),
                 cx.observe(&shared.account, |this: &mut Self, _, cx| this.sync(cx)),
+                cx.observe(&shared.prefs, |this: &mut Self, prefs, cx| {
+                    let drawn_in = highlight(prefs.read(cx).get());
+                    if std::mem::replace(&mut this.drawn_in, drawn_in) != drawn_in {
+                        this.speak(cx);
+                    }
+                }),
                 cx.observe_global::<Backgrounded>(|this: &mut Self, cx| {
                     if !cx.global::<Backgrounded>().0 {
                         this.look_again(cx);
@@ -327,6 +346,7 @@ impl Registrar {
                 })
             });
             Self {
+                drawn_in: highlight(shared.prefs.read(cx).get()),
                 shared,
                 rows: device.items().map(Rows::new),
                 unread: None,
@@ -365,12 +385,13 @@ impl Registrar {
         };
         let tongue = Tongue::of(cx);
         let names = names_beside_notices(&self.shared.known.read(cx).get().networks);
+        let drawn_in = self.device.shows_unread().then_some(self.drawn_in);
         let before = std::mem::replace(&mut self.speaking, Task::ready(()));
         self.speaking = cx.spawn(async move |_, _| {
             before.await;
-            if let Err(error) = on_runtime(rows.speak(tongue, names)).await {
+            if let Err(error) = on_runtime(rows.speak(tongue, names, drawn_in)).await {
                 let error = error.english();
-                tracing::warn!(target: "ducktape::push", %error, "pushes are not said as the app says them yet");
+                tracing::warn!(target: "ducktape::push", %error, "pushes and widgets are not as the app is yet");
             }
         });
     }
