@@ -723,6 +723,7 @@ pub(super) fn answer(
             Ok(()) => spawn_asked(view, id, payload, node::lane_call, "host_call.lane.call"),
             Err(why) => view.refuse(id, refusal::MALFORMED_REQUEST, why),
         },
+        (Capability::Lane, "follow") => node::follow_lane(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "open") => voice::open(view, id, payload),
         #[cfg(feature = "call")]

@@ -8,7 +8,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::wire::{
-    Change, Outcome, SessionAsk, SessionAsked, SessionTold, Told, Watch, Writes, capabilities,
+    Change, LaneCall, Outcome, SessionAsk, SessionAsked, SessionTold, Told, Watch, Writes,
+    capabilities,
 };
 
 const FOLLOWED: usize = 12;
@@ -132,6 +133,15 @@ async fn answering(mut stream: TcpStream, node: Arc<Node>) {
                     }),
                 )]
             }
+            SessionAsked::Lane(call) => {
+                let ends = match call.lane.as_str() {
+                    "program/whole" => vec![(id, Told::Ended)],
+                    "program/cut" => vec![(id, Told::Cut("no longer read".to_owned()))],
+                    _ => Vec::new(),
+                };
+                let opens = vec![(id, Told::Status(200)), (id, Told::Body(call.body))];
+                [opens, ends].concat()
+            }
             _ => Vec::new(),
         };
         for (id, told) in told {
@@ -225,6 +235,40 @@ async fn a_programs_changes_are_told_on_the_session_with_their_values_or_their_k
     assert_eq!(keys.next().await.unwrap().unwrap(), told(None));
     assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
     assert_eq!(node.others.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_lane_says_how_its_far_end_ended_and_a_session_that_went_is_no_word_of_that() {
+    let (base, node) = serving().await;
+    let client = Client::new(&base);
+    let call = |lane: &str| LaneCall {
+        node: vec![7; 32],
+        lane: lane.to_owned(),
+        meta: Vec::new(),
+        body: b"said".to_vec(),
+    };
+    let ends = [
+        ("program/whole", Some(LaneSaid::Finished)),
+        (
+            "program/cut",
+            Some(LaneSaid::Broken("no longer read".to_owned())),
+        ),
+        ("program/open", None),
+    ];
+    for (lane, last) in ends {
+        let mut said = client.lane_said(&call(lane)).await.unwrap().unwrap();
+        let first = said.next().await.unwrap().unwrap();
+        assert_eq!(first, LaneSaid::Bytes(b"said".to_vec()), "{lane}");
+        if last.is_none() {
+            node.drops.notify_one();
+        }
+        assert_eq!(said.next().await.unwrap().ok(), last, "{lane}");
+        assert!(said.next().await.is_none(), "{lane}");
+    }
+    let (base, node) = serving().await;
+    node.older.store(true, Ordering::SeqCst);
+    let (client, whole) = (Client::new(&base), call("program/whole"));
+    assert!(client.lane_said(&whole).await.unwrap().is_none());
 }
 
 #[tokio::test]

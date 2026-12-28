@@ -1,7 +1,7 @@
 //! What this process keeps to a node, whichever clients ask: the connections its requests go over, and the one
-//! session (`/v1/session`). Every follow and every reader of the heads is on the session, it is opened once for
-//! all that wait, and it is open while any of them reads. A node that serves no follows on a session says so once
-//! to all that wait, each then on its own socket.
+//! session (`/v1/session`). Every follow, every lane listened on and every reader of the heads is on the session,
+//! it is opened once for all that wait, and it is open while any of them reads. A node that serves no follows on a
+//! session says so once to all that wait, each then on its own socket.
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::pin::pin;
@@ -15,7 +15,7 @@ use futures::{Stream, StreamExt as _};
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
 use crate::net::{self, Duplex, Lost, Net};
-use crate::wire::follows::{Ended, Following, Follows, Heads};
+use crate::wire::follows::{Ended, Following, Follows, Heads, Listening};
 use crate::wire::{Head, Pushed, route};
 use crate::words::own;
 use crate::{Client, Error, READ_CONNECT, READ_IDLE, Result, refusal, ws};
@@ -260,6 +260,39 @@ pub(crate) fn pushes(
                 pushed.map_err(|ended| loss.ended(ended)),
                 (session, following, loss),
             ))
+        },
+    )
+}
+
+/// What the far end of a lane says, as the node carries it here. That the session ended is an error instead, since
+/// it says nothing of the far end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaneSaid {
+    /// Bytes in the order they were written, cut anywhere.
+    Bytes(Vec<u8>),
+    /// The far end finished its stream: the last thing said.
+    Finished,
+    /// The way from the node to the far end broke first, in the node's words: the last thing said.
+    Broken(String),
+}
+
+/// What a lane is told, holding the session as [`pushes`] does.
+pub(crate) fn said(
+    session: Arc<Session>,
+    listening: Listening,
+    loss: Loss,
+) -> impl Stream<Item = Result<LaneSaid>> {
+    futures::stream::unfold(
+        (session, listening, loss),
+        |(session, mut listening, loss)| async move {
+            let told = poll_fn(|cx| listening.poll_next(cx)).await?;
+            let said = match told {
+                Ok(bytes) => Ok(LaneSaid::Bytes(bytes)),
+                Err(Ended::Finished) => Ok(LaneSaid::Finished),
+                Err(Ended::Cut(why)) => Ok(LaneSaid::Broken(why)),
+                Err(ended) => Err(loss.ended(ended)),
+            };
+            Some((said, (session, listening, loss)))
         },
     )
 }

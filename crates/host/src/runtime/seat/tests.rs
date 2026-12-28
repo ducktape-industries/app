@@ -1561,11 +1561,11 @@ fn a_load_that_moved_on_says_nothing_of_its_program() {
     let mut locked = lock(&seat);
     let late = locked.start();
     let current = locked.start();
-    assert!(!locked.says(late, PROGRAM, &asked_of, manifest));
+    assert!(!locked.says(late, PROGRAM, &asked_of, None, manifest));
     assert!(network.faces.of(PROGRAM).is_none());
-    assert!(locked.says(current, PROGRAM, &asked_of, manifest));
+    assert!(locked.says(current, PROGRAM, &asked_of, None, manifest));
     assert!(
-        !locked.says(current, PROGRAM, &asked_of, manifest),
+        !locked.says(current, PROGRAM, &asked_of, None, manifest),
         "said again is no other face"
     );
 }

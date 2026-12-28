@@ -19,7 +19,7 @@ mod lane;
 mod link;
 mod tells;
 pub(super) use door::door;
-pub(super) use lane::{lane_call, own_lane};
+pub(super) use lane::{follow as follow_lane, lane_call, own_lane};
 pub(super) use link::link_read;
 pub(super) use tells::told;
 mod outbox;
@@ -444,6 +444,7 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
             (Some(Follow::Session(follows)), Some(node)) => {
                 super::session::reopen(view, id, node, follows)
             }
+            (Some(Follow::Lane(ask)), Some(node)) => lane::open(view, id, node, ask),
             _ => view.refuse(id, refusal::STALE_CONNECTION, "network connection changed"),
         }
     }
@@ -1009,7 +1010,7 @@ fn waited_for(tasks: &[(u64, NodeTask)]) -> impl Iterator<Item = &(u64, NodeTask
             None | Some(Follow::Write(_)) => !task.claim.is_answered(),
             Some(Follow::Watch(_) | Follow::Turn) => !task.claim.has_said(),
             Some(Follow::Changes(_) | Follow::Heads | Follow::Live(_)) => false,
-            Some(Follow::Session(_) | Follow::Host) => false,
+            Some(Follow::Session(_) | Follow::Lane(_) | Follow::Host) => false,
         };
         is_awaited && !task.task.is_finished()
     };
@@ -1027,6 +1028,8 @@ pub(super) enum Follow {
     Live(super::live::LiveFollow),
     /// `session.watch` of a room.
     Session(super::session::Followed),
+    /// `lane.follow` of one node's stream.
+    Lane(methods::LaneFollow),
     /// The app's own feed: it goes on as it is.
     Host,
     /// A write its network's outbox holds: it goes on, through the new node. Told once nothing is left to ask the

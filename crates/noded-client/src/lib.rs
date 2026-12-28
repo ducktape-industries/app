@@ -36,6 +36,7 @@ pub mod words;
 pub use listing::Listing;
 #[cfg(not(target_family = "wasm"))]
 pub use net::{Settled, Socket};
+pub use session::LaneSaid;
 
 use abi::{BlobId, Refusal};
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -863,6 +864,38 @@ impl Client {
 
     pub async fn lane_call(&self, call: &wire::LaneCall) -> Result<Vec<u8>> {
         self.read_post(route::LANE_CALL, call).await
+    }
+
+    /// What the far end of `call`'s lane goes on saying, once the node opened a stream to it: `None` where the
+    /// node carries no lane on a session.
+    pub async fn lane_said(
+        &self,
+        call: &wire::LaneCall,
+    ) -> Result<Option<rt::BoxStream<'static, Result<LaneSaid>>>> {
+        let on = self
+            .passing(|pass| async move {
+                let asked = |follows: &wire::follows::Follows,
+                             serves: &capabilities::Capabilities| {
+                    match serves.serves(capabilities::SESSION_LANES) {
+                        true => follows.listen(pass.clone(), call.clone()).map(Some),
+                        false => Some(None),
+                    }
+                };
+                let on = self.session.on(self, asked).await?;
+                if let session::On::Session(Some(listening), loss) = &on {
+                    let opened = listening.opened().await;
+                    opened.map_err(|ended| loss.ended(ended))?;
+                }
+                Ok(on)
+            })
+            .await?;
+        Ok(match on {
+            session::On::Session(Some(listening), loss) => {
+                let said = session::said(self.session.clone(), listening, loss);
+                Some(Box::pin(said))
+            }
+            session::On::Session(None, _) | session::On::Socket(_) => None,
+        })
     }
 
     fn url(&self, route: &str) -> String {

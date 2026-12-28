@@ -55,7 +55,7 @@ fn a_browser_is_told_where_an_invite_is_made() {
     assert!(!makes_no_invite(true).contains("browser"));
 }
 
-fn status_at(anchor: noded::Tip) -> noded::Status {
+pub(super) fn status_at(anchor: noded::Tip) -> noded::Status {
     noded::Status {
         network: "test-network".into(),
         time: 1,
@@ -72,7 +72,7 @@ fn status_at(anchor: noded::Tip) -> noded::Status {
     }
 }
 
-const TIP: noded::Tip = noded::Tip {
+pub(super) const TIP: noded::Tip = noded::Tip {
     height: 7,
     id: [3; 32],
 };
@@ -416,7 +416,7 @@ fn flaky_changes_node() -> Flaky {
 
 /// The request line `stream` starts with, peeked: a socket's handshake
 /// still reads it whole.
-async fn request_line(stream: &tokio::net::TcpStream) -> String {
+pub(super) async fn request_line(stream: &tokio::net::TcpStream) -> String {
     let mut head = [0; 256];
     loop {
         let read = stream.peek(&mut head).await.unwrap_or(0);
@@ -432,7 +432,7 @@ async fn request_line(stream: &tokio::net::TcpStream) -> String {
 
 /// `status` and `body` for the request `stream` holds, read first so that
 /// the close does not reset it.
-async fn answer(stream: &mut tokio::net::TcpStream, status: &str, body: &[u8]) {
+pub(super) async fn answer(stream: &mut tokio::net::TcpStream, status: &str, body: &[u8]) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let mut head = Vec::new();
     let mut byte = [0; 1];
@@ -610,7 +610,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
 }
 
 /// What `view`'s replies hold once `count` have come, woken by each reply.
-fn drained(view: &View, count: usize) -> Vec<wire::Event> {
+pub(super) fn drained(view: &View, count: usize) -> Vec<wire::Event> {
     let mut changes = view.replies.changes();
     let mut items = Vec::new();
     handle().block_on(async {
@@ -624,7 +624,7 @@ fn drained(view: &View, count: usize) -> Vec<wire::Event> {
 }
 
 /// The connection to `node`, one rev on from the view's.
-fn connection_to(view: &View, node: Node) -> crate::runtime::Connection {
+pub(super) fn connection_to(view: &View, node: Node) -> crate::runtime::Connection {
     crate::runtime::Connection {
         components: None,
         client: Some(node.client),

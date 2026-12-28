@@ -1,11 +1,20 @@
 //! What each program of a network last said of its view: the name, icon, tint and places the rail, Home and the sidebar
 //! draw it with. A face outlives its seats and the code it was read from, until newer code says another; it is kept on
-//! this device beside the network's list, and read back with it.
+//! this device beside the network's list, and read back with it. What it shares holds for the code it was read from alone.
 use super::*;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(super) struct Faces(Mutex<BTreeMap<&'static str, Face>>);
+pub(super) struct Faces {
+    held: Mutex<BTreeMap<&'static str, Held>>,
+    read: tokio::sync::watch::Sender<()>,
+}
+
+struct Held {
+    face: Face,
+    /// The code that said it; none for one this device kept.
+    said_by: Option<(abi::BlobId, bool)>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Face {
@@ -35,16 +44,49 @@ impl Face {
 
 impl Faces {
     pub(super) fn of(&self, program: &str) -> Option<Face> {
-        lock(&self.0).get(program).cloned()
+        lock(&self.held).get(program).map(|held| held.face.clone())
     }
 
-    pub(super) fn say(&self, program: &'static str, chain: &str, manifest: Option<&str>) -> bool {
+    /// Told each time a program's code was read, or a program left the list.
+    pub(super) fn read(&self) -> tokio::sync::watch::Receiver<()> {
+        self.read.subscribe()
+    }
+
+    /// Whether `code` of `program` lets other programs' views follow its lane `name`; none until it was read.
+    pub(super) fn shares_lane(
+        &self,
+        program: &str,
+        code: (abi::BlobId, bool),
+        name: &str,
+    ) -> Option<bool> {
+        let held = lock(&self.held);
+        let held = held
+            .get(program)
+            .filter(|held| held.said_by == Some(code))?;
+        Some(match &held.face {
+            Face::View { listing, .. } => listing.shared_lanes.iter().any(|lane| lane == name),
+            Face::NoView => false,
+        })
+    }
+
+    pub(super) fn say(
+        &self,
+        program: &'static str,
+        chain: &str,
+        said_by: Option<(abi::BlobId, bool)>,
+        manifest: Option<&str>,
+    ) -> bool {
         let moved = {
-            let mut held = lock(&self.0);
+            let mut held = lock(&self.held);
             let face = Face::read(program, chain, manifest);
-            let before = held.insert(program, face.clone());
-            before != Some(face)
+            let said = Held {
+                face: face.clone(),
+                said_by,
+            };
+            let before = held.insert(program, said);
+            before.is_none_or(|before| before.face != face)
         };
+        self.read.send_replace(());
         if moved {
             rail_moved();
         }
@@ -52,39 +94,45 @@ impl Faces {
     }
 
     pub(super) fn recall(&self, chain: &str, kept: Vec<(String, Option<String>)>) {
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         for (program, manifest) in kept {
             let program = intern(&program);
-            held.entry(program)
-                .or_insert_with(|| Face::read(program, chain, manifest.as_deref()));
+            held.entry(program).or_insert_with(|| Held {
+                face: Face::read(program, chain, manifest.as_deref()),
+                said_by: None,
+            });
         }
     }
 
     pub(super) fn follow(&self, chain: &str, now: impl Fn(&str) -> String) {
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         let renamed: Vec<_> = held
             .extract_if(.., |program, _| now(program) != *program)
             .collect();
-        for (program, face) in renamed {
+        for (program, renamed) in renamed {
             let program = intern(&now(program));
             held.entry(program).or_insert_with(|| {
-                list_face(program, chain, face.manifest().unwrap_or_default());
-                face
+                list_face(program, chain, renamed.face.manifest().unwrap_or_default());
+                renamed
             });
         }
     }
 
     pub(super) fn drop_unlisted(&self, listed: &[&'static str]) {
-        lock(&self.0).retain(|program, _| listed.contains(program));
+        lock(&self.held).retain(|program, _| listed.contains(program));
+        self.read.send_replace(());
     }
 
     pub(super) fn keep(&self, asked_of: &Connection) {
         let Some(components) = &asked_of.components else {
             return;
         };
-        let held = lock(&self.0);
+        let held = lock(&self.held);
         let faces = (held.iter())
-            .map(|(program, face)| ((*program).to_owned(), face.manifest().map(str::to_owned)))
+            .map(|(program, held)| {
+                let manifest = held.face.manifest();
+                ((*program).to_owned(), manifest.map(str::to_owned))
+            })
             .collect();
         components.keep_faces(faces);
     }
@@ -95,7 +143,8 @@ impl Faces {
             manifest: String::new(),
             listing: Arc::new(listing),
         });
-        lock(&self.0).insert(program, face);
+        let said_by = None;
+        lock(&self.held).insert(program, Held { face, said_by });
     }
 }
 
@@ -120,7 +169,7 @@ mod tests {
     #[test]
     fn what_a_program_said_since_the_start_stands_over_what_was_kept() {
         let faces = Faces::default();
-        faces.say("faces-said", CHAIN, Some(&manifest("Now")));
+        faces.say("faces-said", CHAIN, None, Some(&manifest("Now")));
         let kept = |program: &str| (program.to_owned(), Some(manifest("Kept")));
         faces.recall(CHAIN, vec![kept("faces-said"), kept("faces-silent")]);
         assert_eq!(name_of(&faces, "faces-said").as_deref(), Some("Now"));
@@ -130,16 +179,16 @@ mod tests {
     #[test]
     fn a_program_that_stops_shipping_a_view_has_no_face_to_draw() {
         let faces = Faces::default();
-        assert!(faces.say("faces-gone", CHAIN, Some(&manifest("Gone"))));
-        assert!(faces.say("faces-gone", CHAIN, None));
+        assert!(faces.say("faces-gone", CHAIN, None, Some(&manifest("Gone"))));
+        assert!(faces.say("faces-gone", CHAIN, None, None));
         assert_eq!(faces.of("faces-gone"), Some(Face::NoView));
     }
 
     #[test]
     fn a_renamed_program_keeps_its_face_and_one_left_off_the_list_loses_it() {
         let faces = Faces::default();
-        faces.say("faces-old", CHAIN, Some(&manifest("Moved")));
-        faces.say("faces-left", CHAIN, Some(&manifest("Left")));
+        faces.say("faces-old", CHAIN, None, Some(&manifest("Moved")));
+        faces.say("faces-left", CHAIN, None, Some(&manifest("Left")));
         faces.follow(CHAIN, |program| {
             program.replace("faces-old", "owner/faces-new")
         });

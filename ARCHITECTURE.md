@@ -313,10 +313,10 @@ programs and then moves the pin here.
   Every message is core's `node-wire` crate, which the node links too, and none
   is written here. However many programs are followed, a node costs this
   process one session (`crates/noded-client/src/session.rs`, over
-  `node_wire::follows`): every follow and every reader of the heads is on it,
-  whoever finds none waits for the one opening of it, and at a quiet block it
-  hears one head. A connection nothing answers on says nothing, so that the
-  way to the node is gone is learned in two ways. A call that was sending
+  `node_wire::follows`): every follow, every lane listened on and every reader
+  of the heads is on it, whoever finds none waits for the one opening of it,
+  and at a quiet block it hears one head. A connection nothing answers on says
+  nothing, so that the way to the node is gone is learned in two ways. A call that was sending
   learns it, and tells it for the whole process (`Client::way_lost`), so every
   client of that node asks over new connections and what it followed is opened
   again. And a socket ends by itself once this computer loses the address it
@@ -379,6 +379,20 @@ programs and then moves the pin here.
   (`Workspace::stays`), stays; its node leaves and stops all the same.
   `walk_tests.rs` holds a walk at every step in every such state, and a new
   step joins it there.
+- **What a computer says beside the chain.** A view hears what another node goes
+  on saying on a halo lane with `lane.follow`
+  (`crates/host/src/runtime/kernel/node/lane.rs`): the connected node opens the
+  stream there and passes the bytes on over its session, reading none of them,
+  and the app knows neither the lane nor what is said on it. A view follows the
+  lanes of its own program, and another program's only where the manifest of
+  the code the network lists for it shares them (`shared_lanes`): that is asked
+  as the stream is, which waits for that code to be read, and not again while
+  the stream stands. The app signs the ask as the seated
+  account, in words good for that network, lane, node and ask alone
+  (`program::lane_follow`), so whoever is handed them reads nothing else with
+  them, and the lane's program judges who hears. A stream is no record: it opens
+  again with the way to the node, from its first byte, and what became of what
+  was said is the chain's to tell.
 - **When a write goes.** A network's outbox (`crates/host/src/runtime/kernel/node/outbox.rs`)
   signs a write on the newest head it heard and sends it as soon as it is held:
   it waits for no next head, and for no answer about the writes sent before it,

@@ -98,12 +98,13 @@ impl Mounted {
         generation: u64,
         program: &'static str,
         asked_of: &Connection,
+        code: Option<(abi::BlobId, bool)>,
         manifest: Option<&str>,
     ) -> bool {
         let network = asked_of.on.get();
         network
             .filter(|_| self.generation == generation)
-            .is_some_and(|network| network.faces.say(program, &asked_of.chain, manifest))
+            .is_some_and(|network| (network.faces).say(program, &asked_of.chain, code, manifest))
     }
 
     pub(super) fn show(&mut self, generation: u64, stage: Slot) {
@@ -1310,7 +1311,8 @@ fn read_face(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read {
 
 impl Load {
     fn says(&self, manifest: Option<&str>) -> bool {
-        lock(&self.seat).says(self.generation, self.program, &self.asked_of, manifest)
+        let (generation, program, code) = (self.generation, self.program, self.code);
+        lock(&self.seat).says(generation, program, &self.asked_of, code, manifest)
     }
 
     async fn until_it_waits_for_code(self) -> Option<rt::Fut<'static, ()>> {

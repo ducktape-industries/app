@@ -904,6 +904,7 @@ fn an_old_manifest_naming_targets_still_loads() {
             height: None,
             capabilities: vec![methods::Capability::Op, methods::Capability::Program],
             shortcuts: Vec::new(),
+            shared_lanes: Vec::new(),
             wire: "0123abcd".into(),
         }
     );

@@ -531,6 +531,7 @@ pub struct Listing {
     pub height: Option<u32>,
     pub capabilities: Vec<Capability>,
     pub shortcuts: Vec<view_wire::shortcuts::Declared>,
+    pub shared_lanes: Vec<String>,
     pub wire: String,
 }
 
@@ -563,6 +564,7 @@ fn said_by(text: &str) -> Listing {
             starts: view_wire::manifest::starts(text),
             notices: view_wire::manifest::notices(text),
             shortcuts: view_wire::manifest::shortcuts(text),
+            shared_lanes: view_wire::manifest::shared_lanes(text),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()

@@ -51,7 +51,7 @@ impl View {
             log_source(program, hash, state, generation, reason);
         };
         let says = |manifest: Option<&str>| {
-            let moved = lock(mounted).says(generation, program, asked_of, manifest);
+            let moved = lock(mounted).says(generation, program, asked_of, code, manifest);
             if let Some(network) = asked_of.on.get().filter(|_| moved) {
                 network.faces.keep(asked_of);
             }
