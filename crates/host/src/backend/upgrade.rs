@@ -1,7 +1,8 @@
 //! Which key this device seats on a network, and an earlier build's device's move off its classical one: its
-//! ML-DSA-65 key joins the account on the classical key's consent, the classical key removes itself, and the seat
-//! moves. Of two kept keys the account's own keys say which is seated, so a move cut short goes on at the next
-//! seat; a device that only ever had the one is seated on it with no node asked.
+//! ML-DSA-65 key joins the account on the classical key's consent, the seat moves to it, and from there the classical
+//! key removes itself, so the seated key is on the account at every step. Of two kept keys the account's own keys say
+//! which is seated, so a move cut short goes on at the next seat; a device that only ever had the one is seated on it
+//! with no node asked.
 
 use ducktape_locale::Phrase;
 use std::sync::Arc;
@@ -125,6 +126,7 @@ pub async fn move_key(
     }
 }
 
+/// Takes the classical key off, from the seat [`start`] moved.
 async fn finish(
     client: &RpcClient,
     seat: &NetworkSeat,
@@ -147,6 +149,7 @@ async fn finish(
     }
 }
 
+/// Puts the ML-DSA-65 key on the account and seats it, which has the move asked for again, to [`finish`].
 async fn start(
     client: &RpcClient,
     seat: &NetworkSeat,
@@ -167,7 +170,7 @@ async fn start(
         Step::Gone => {
             return Err(phrase!(this_devices_key_is_on));
         }
-        Step::Done => {}
+        Step::Remove | Step::Done => {}
         Step::Add => {
             let label = held
                 .keys()
@@ -198,9 +201,7 @@ async fn start(
                 },
             };
             landed(client, seat.network(), &*moved, &add).await?;
-            remove(client, seat.network(), account, classical).await?;
         }
-        Step::Remove => remove(client, seat.network(), account, classical).await?,
     }
     seat.seat_key(moved).await;
     Ok(())
@@ -291,8 +292,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_moved_key_is_known_where_its_account_is_told_to_nobody_outside() {
+    async fn a_node() -> (tokio::net::TcpListener, RpcClient) {
         let node = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", node.local_addr().unwrap());
         let client = crate::backend::rpc_client(origin);
@@ -301,6 +301,49 @@ mod tests {
             height: 7,
             id: [3; 32],
         });
+        (node, client)
+    }
+
+    #[tokio::test]
+    async fn the_seat_moves_before_the_key_it_leaves_is_taken_off_the_account() {
+        let (node, client) = a_node().await;
+        let (classical, moved) = (signer(1), signer(2));
+        let held = [&classical, &moved].map(|signer| Key {
+            key: signer.public_key(),
+            ..key(0)
+        });
+        let account = identity::Account {
+            number: 18,
+            card: identity::Card {
+                name: "eddy".into(),
+                avatar: None,
+                bio: None,
+                updated_at: 0,
+            },
+            control: identity::Control::User { keys: held.into() },
+        };
+        let chain = crate::runtime::chain_named("home", &[7; 32]);
+        let seat = crate::backend::KeySeats::default().of(&chain, "home");
+        seat.seat_key(classical.clone()).await;
+        let answers_once = async move {
+            let account = identity::Reply::Account(Some(account));
+            crate::session::tests::a_query_answered(&node, &account).await;
+        };
+        let opened = NetworkKeys {
+            classical: Some(classical),
+            moved: Some(moved.clone()),
+            ..NetworkKeys::default()
+        };
+        let moves = move_key(&client, &seat, "home", 18, Some(opened));
+        let (over, ()) = futures::join!(moves, answers_once);
+        assert_eq!(over, Ok(()), "it asked for more than the account's keys");
+        let onto = crate::backend::KeySeat::Open(hex_encode(&moved.public_key()));
+        assert_eq!(seat.key_seat(), onto);
+    }
+
+    #[tokio::test]
+    async fn a_moved_key_is_known_where_its_account_is_told_to_nobody_outside() {
+        let (node, client) = a_node().await;
         let (moved, reader) = (signer(2), signer(9));
         let key = moved.public_key();
         let told = async move {

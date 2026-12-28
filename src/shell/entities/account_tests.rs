@@ -396,7 +396,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "a later block after a passkey",
             passkeyed,
-            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
+            |a, cx| a.resolved_to_none(UNREACHABLE_NODE, AB, None, cx),
             "Desk",
         ),
         (
@@ -516,10 +516,10 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         ),
         ("approve a device", desk, |a, cx| a.approve_open(cx), "Desk"),
         (
-            "a later block's answer",
+            "a later block's answer, the key taken off its account",
             desk,
-            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
-            "Desk",
+            |a, cx| a.resolved_to_none(UNREACHABLE_NODE, AB, Some(7), cx),
+            "Account",
         ),
     ];
     for picked in [false, true] {

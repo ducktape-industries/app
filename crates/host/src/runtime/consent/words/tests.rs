@@ -455,9 +455,12 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
         "the app's own words"
     );
     let labels: Vec<&str> = (junior.facts.iter()).map(|f| f.label.as_str()).collect();
-    assert_eq!(labels, ["Key", "Added", "Asked by", "Signs as"]);
+    assert_eq!(labels, ["Fingerprint", "Added", "Asked by", "Signs as"]);
 
-    let own = asked(&[3], &three).said(Tongue::brought("ko")).clone();
+    let own = asked(&[3], &three);
+    let before_it_happens = "This device will be signed out.";
+    assert_eq!(own.said(Tongue::ENGLISH).body, before_it_happens);
+    let own = own.said(Tongue::brought("ko")).clone();
     assert_eq!(own.verb, "제거");
     assert_eq!(own.head, "내 계정에서 이 기기의 키가 빠집니다");
     assert_eq!(own.body, "이 기기는 로그아웃됩니다.");

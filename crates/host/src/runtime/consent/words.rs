@@ -417,7 +417,7 @@ impl Removed {
             ),
             Standing::SignsThisDeviceOut => (
                 say!(t, this_devices_key_leaves_your),
-                say!(t, this_device_is_signed_out),
+                say!(t, this_device_will_be_signed),
                 remove,
             ),
             Standing::WaitsForDevices(needed) => (
@@ -431,7 +431,7 @@ impl Removed {
             body,
             source: None,
             facts: vec![
-                identifier(say!(t, key), self.fingerprint),
+                identifier(say!(t, fingerprint), self.fingerprint),
                 fact(say!(t, added), date(t, self.added_at)),
                 asked_by(t, &signing.program),
                 signing.signs(t, names),

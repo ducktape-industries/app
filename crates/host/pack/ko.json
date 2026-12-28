@@ -375,6 +375,10 @@
     "Fetching the screen…",
     "화면을 받는 중…"
   ],
+  "fingerprint": [
+    "Fingerprint",
+    "지문"
+  ],
   "forget_name": [
     "Forget {name}?",
     "{name} 네트워크를 잊을까요?"
@@ -538,10 +542,6 @@
   "jun": [
     "Jun",
     "6월"
-  ],
-  "key": [
-    "Key",
-    "키"
   ],
   "key_is_being_deleted": [
     "The key is being deleted.",
@@ -1328,8 +1328,8 @@
     "이 기기는 이제 다른 계정에 있습니다."
   ],
   "this_device_is_signed_out": [
-    "This device is signed out.",
-    "이 기기는 로그아웃됩니다."
+    "This device is signed out of {network}.",
+    "이 기기는 {network}에서 로그아웃되었습니다."
   ],
   "this_device_no_longer_holds": [
     "This device no longer holds the key it founded {network} with, so this founding can't go on here. Forget it to found again.",
@@ -1338,6 +1338,10 @@
   "this_device_s_network_or": [
     "This {device}'s network or the node's may not allow one.",
     "이 {device}의 네트워크나 노드의 네트워크가 직접 연결을 막고 있을 수 있습니다."
+  ],
+  "this_device_will_be_signed": [
+    "This device will be signed out.",
+    "이 기기는 로그아웃됩니다."
   ],
   "this_devices_key_holds_no": [
     "This device's key holds no account yet.",

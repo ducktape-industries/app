@@ -2193,19 +2193,15 @@ fn on_no_account_where_people_come_by_invite(asked: &[u8]) -> Vec<u8> {
     }
 }
 
-#[gpui_kit::test]
-async fn the_account_step_comes_up_saying_that_people_come_by_invite(cx: &mut TestAppContext) {
-    use super::slice::on_runtime;
+async fn a_key_opened_at(
+    origin: &str,
+    holds: Option<(u64, String)>,
+    account: &Entity<super::Account>,
+    cx: &mut TestAppContext,
+) {
     use commonware_cryptography::{Signer as _, ed25519};
-    use futures::StreamExt as _;
-    cx.executor().allow_parking();
-    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
-    let node = node.await.unwrap();
-    let origin = format!("http://{}", node.local_addr().unwrap());
-    let session = cx.update(session);
-    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
     let seat = account.update(cx, |account, _| {
-        account.seed_network(&origin, "session-test", "");
+        account.seed_network(origin, "session-test", "");
         let client = account.client();
         client.heard_roles(&abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]));
         client.heard(noded_client::wire::Tip {
@@ -2218,9 +2214,23 @@ async fn the_account_step_comes_up_saying_that_people_come_by_invite(cx: &mut Te
     seat.seat_key(std::sync::Arc::new(key)).await;
     let opened = AccountState {
         key: seat.key_seat(),
+        account: holds.map(Some),
         ..AccountState::default()
     };
     account.update(cx, |account, cx| account.seed(opened, None, None, cx));
+}
+
+#[gpui_kit::test]
+async fn the_account_step_comes_up_saying_that_people_come_by_invite(cx: &mut TestAppContext) {
+    use super::slice::on_runtime;
+    use futures::StreamExt as _;
+    cx.executor().allow_parking();
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let origin = format!("http://{}", node.local_addr().unwrap());
+    let session = cx.update(session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    a_key_opened_at(&origin, None, &account, cx).await;
     screen.update(cx, |screen, cx| {
         screen.set(Screen::Unlock { awaiting: true }, cx)
     });
@@ -2242,6 +2252,110 @@ async fn the_account_step_comes_up_saying_that_people_come_by_invite(cx: &mut Te
     .await;
     let knew = steps.next().await;
     assert_eq!(knew, Some(true), "it offered a name to a new account first");
+}
+
+#[gpui_kit::test]
+async fn an_account_made_after_the_question_outlives_the_answer_that_there_was_none(
+    cx: &mut TestAppContext,
+) {
+    use super::slice::on_runtime;
+    use futures::StreamExt as _;
+    cx.executor().allow_parking();
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let origin = format!("http://{}", node.local_addr().unwrap());
+    let session = cx.update(session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    a_key_opened_at(&origin, None, &account, cx).await;
+    screen.update(cx, |screen, cx| {
+        let step = AccountStep::Name;
+        screen.set(Screen::Account { step }, cx)
+    });
+    let mina = || (4, "mina".to_owned());
+    account.update(cx, |account, cx| {
+        account.resolve(cx);
+        account.account_created(Ok(mina()), cx)
+    });
+    let (told, mut landed) = futures::channel::mpsc::unbounded();
+    let _observing = cx.update(|cx| {
+        cx.observe(&account, move |account, cx| {
+            if account.read(cx).get().uninvited {
+                let _ = told.unbounded_send(());
+            }
+        })
+    });
+    on_runtime(async move {
+        for _ in 0..3 {
+            a_query_answered_by(&node, on_no_account_where_people_come_by_invite).await;
+        }
+    })
+    .await;
+    assert_eq!(landed.next().await, Some(()));
+    assert!(on_desk(screen.read_with(cx, |screen, _| *screen.get())));
+    let held = account.read_with(cx, |account, _| account.get().account.clone());
+    assert_eq!(held, Some(Some(mina())));
+}
+
+#[gpui_kit::test]
+async fn a_device_whose_key_left_its_account_shows_that_it_is_signed_out(cx: &mut TestAppContext) {
+    use super::slice::on_runtime;
+    use futures::StreamExt as _;
+    cx.executor().allow_parking();
+    WATCHED.with(|watched| watched.borrow_mut().clear());
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let origin = format!("http://{}", node.local_addr().unwrap());
+    let session = cx.update(session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let (source, _) = source(|_| {
+        Ok(NodeStatus {
+            roles: abi::Roles::from_iter([
+                (abi::role::PROGRAMS, "programs"),
+                (abi::role::IDENTITY, "identity"),
+            ]),
+            ..testnet(7)
+        })
+    });
+    session.update(cx, |session, cx| {
+        session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
+        session.seed_connected(on_node(), source, cx);
+        session.node_watched(true, cx);
+        session.node_watched(false, cx);
+    });
+    cx.run_until_parked();
+    a_key_opened_at(&origin, Some((4, "mina".to_owned())), &account, cx).await;
+    screen.update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+    let (told, mut said) = futures::channel::mpsc::unbounded();
+    let _telling = cx.update(|cx| {
+        cx.subscribe(&account, move |_, event: &super::AccountEvent, _| {
+            if let super::AccountEvent::Done(words) = event {
+                let _ = told.unbounded_send(words.said(Tongue::ENGLISH).to_string());
+            }
+        })
+    });
+    assert!(watching().contains(&("identity".to_owned(), true)));
+    WATCHED.with(|watched| watched.borrow_mut().clear());
+    cx.run_until_parked();
+    on_runtime(async move {
+        a_query_answered(&node, &identity::Reply::Number(None)).await;
+        a_query_answered(&node, &identity::Reply::Account(None)).await;
+        for _ in 0..2 {
+            a_query_answered_by(&node, on_no_account_where_people_come_by_invite).await;
+        }
+    })
+    .await;
+    let words = said.next().await;
+    let signed_out = "This device is signed out of session-test.";
+    assert_eq!(words.as_deref(), Some(signed_out));
+    let named = Screen::Account {
+        step: AccountStep::Name,
+    };
+    assert_eq!(screen.read_with(cx, |screen, _| *screen.get()), named);
+    assert_eq!(
+        account.read_with(cx, |account, _| account.get().number()),
+        None
+    );
 }
 
 fn written(program: &str) {

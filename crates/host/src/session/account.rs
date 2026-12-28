@@ -1030,6 +1030,7 @@ impl Account {
         );
         let chain = network.chain().to_owned();
         let last = self.last_account(cx);
+        let asked_of = self.state.number();
         let work = async move {
             let held = backend::identity::holds(&client, &network, key, last).await?;
             let told = match held {
@@ -1063,7 +1064,7 @@ impl Account {
                         this.codes_taken(codes, cx);
                         this.invite_wanted(uninvited, cx);
                     }
-                    this.resolved(&node, &signer, None, cx)
+                    this.resolved_to_none(&node, &signer, asked_of, cx)
                 }
                 Ok((Holds::Deleted, _)) => this.deleted(&node, cx),
                 Err(error) => {
@@ -1129,12 +1130,30 @@ impl Account {
         }
     }
 
+    /// The node's word that `key` is on no account, to a question asked with
+    /// `asked_of` in hand. An account in hand that it was not asked of came
+    /// since, as from a passkey, and the word says nothing of that one.
+    pub fn resolved_to_none(
+        &mut self,
+        node: &str,
+        key: &str,
+        asked_of: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let came_since = (self.state.number()).is_some_and(|number| asked_of != Some(number));
+        if !came_since {
+            self.resolved(node, key, None, cx)
+        }
+    }
+
     /// The node's word on `key`'s account, asked of `node`: an answer from
     /// before a switch or for another key is not this one's. After a
     /// sign-in the key screen stays up (`Screen::Unlock { awaiting }`) until
     /// this lands: a key with no account goes on to the account step, one
     /// with an account to the console, and neither shows the other first.
-    /// Later answers move no screen.
+    /// A later answer moves the screen where the key is off the account it
+    /// was on, here or from another device: the desk gives way to the account
+    /// step, which says so.
     pub fn resolved(
         &mut self,
         node: &str,
@@ -1159,8 +1178,11 @@ impl Account {
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);
         let presumed_without_account = was_presumed && account.is_none();
-        let awaited = self.screen(cx) == (Screen::Unlock { awaiting: true });
-        if presumed_without_account || awaited {
+        let screen = self.screen(cx);
+        let awaited = screen == (Screen::Unlock { awaiting: true });
+        let on_the_desk = matches!(screen, Screen::Desk | Screen::Layout);
+        let signed_out = on_the_desk && self.state.number().is_some() && account.is_none();
+        if presumed_without_account || awaited || signed_out {
             let to_the_desk = account.is_some() || self.known.read(cx).get().without_account(node);
             self.show(
                 match to_the_desk {
@@ -1171,6 +1193,13 @@ impl Account {
                 },
                 cx,
             );
+        }
+        if signed_out {
+            let network = self.seat.network();
+            cx.emit(AccountEvent::Done(phrase!(
+                this_device_is_signed_out,
+                network
+            )));
         }
         let reader = account.as_ref().map(|(number, _)| *number);
         let another = reader != self.state.number();

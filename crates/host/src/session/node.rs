@@ -639,17 +639,19 @@ impl Session {
         let writes = |role| roles.bound(role).ok().map(|program| watch(client, program));
         let (programs, identity) = (writes(abi::role::PROGRAMS), writes(abi::role::IDENTITY));
         let programs = programs.map(|heard| {
-            Self::hear(heard, cx, |this, cx| {
+            let moved = |this: &mut Self, cx: &mut Context<Self>| {
                 this.network.deployments_checked();
                 this.ask_status(cx);
                 this.account
                     .update(cx, |account, cx| account.programs_moved(cx));
-            })
+            };
+            Self::hear(heard, cx, moved, |_, _| {})
         });
         let identity = identity.map(|heard| {
-            Self::hear(heard, cx, |this, cx| {
+            let asks_whose_the_key_is = |this: &mut Self, cx: &mut Context<Self>| {
                 this.account.update(cx, |account, cx| account.resolve(cx))
-            })
+            };
+            Self::hear(heard, cx, asks_whose_the_key_is, asks_whose_the_key_is)
         });
         self.heard = programs.into_iter().chain(identity).collect();
     }
@@ -683,10 +685,13 @@ impl Session {
         self.hand_runtime(&client, &seat, cx);
     }
 
+    /// Follows a program's writes: `heard` at each, and `refused` once the node answers this reader no more, as when the
+    /// last write it could have heard took its key off the account.
     fn hear(
         mut writes: crate::runtime::Writes,
         cx: &mut Context<Self>,
         heard: fn(&mut Self, &mut Context<Self>),
+        refused: fn(&mut Self, &mut Context<Self>),
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
             while writes.next().await.is_some() {
@@ -699,6 +704,7 @@ impl Session {
                 reason = "writes_unheard",
                 "the node refused a changes socket the session follows"
             );
+            let _ = this.update(cx, refused);
         })
     }
 
