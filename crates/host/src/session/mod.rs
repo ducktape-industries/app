@@ -137,7 +137,7 @@ impl Common {
         let language = prefs.read(cx).get().language.clone();
         crate::locale::choose(language.as_deref(), cx);
         crate::runtime::slot::publish_choices(&prefs.read(cx).get().choices);
-        let toast = cx.new(|_| Toast::new());
+        let toast = cx.new(Toast::new);
         let known = cx.new(Known::load);
         let names = |known: &Known| names_beside_notices(&known.get().networks);
         center.lock().calls(names(known.read(cx)));

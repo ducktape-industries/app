@@ -802,10 +802,12 @@ fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &m
     }
 }
 
-/// A link that opens nothing says so until the reader has read it, and the same link again while
+/// A link that opens nothing says so until there was time to read it, and the same link again while
 /// that is up draws nothing.
 #[gpui_kit::test]
-fn a_bad_links_notice_stays_and_the_same_one_again_is_no_news(cx: &mut TestAppContext) {
+fn a_bad_links_notice_goes_once_it_was_read_and_the_same_one_again_is_no_news(
+    cx: &mut TestAppContext,
+) {
     let (app, _) = console(cx);
     app.session.update(cx, |session, cx| {
         let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
@@ -832,12 +834,14 @@ fn a_bad_links_notice_stays_and_the_same_one_again_is_no_news(cx: &mut TestAppCo
     let said = toast(cx);
     assert!(said.contains("notice-test-nowhere"), "{said:?}");
     cx.executor()
-        .advance_clock(ducktape_host::session::SHOWN_FOR * 10);
-    cx.run_until_parked();
-    assert_eq!(toast(cx), said, "a failure went by itself");
+        .advance_clock(ducktape_host::session::SHOWN_FOR);
     open(cx);
     cx.run_until_parked();
     assert_eq!((toast(cx), seen.get()), (said, 1));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(16));
+    cx.run_until_parked();
+    assert_eq!((toast(cx).as_str(), seen.get()), ("", 2));
 }
 
 /// A pick and a link both land in the console's desk at once, each of
@@ -942,10 +946,10 @@ fn what_was_done_is_said_for_3_6_s_with_two_notifies(cx: &mut TestAppContext) {
     assert_eq!(seen.get(), 3, "the same notice again is no news");
 }
 
-/// What failed is said until the reader dismisses it, however long that is and whatever is done
-/// meanwhile; a node not reached is said until a node is reached for again.
+/// What failed is said, whatever is done meanwhile, until the reader dismisses it; a node not
+/// reached is said no longer once a node is reached for again.
 #[gpui_kit::test]
-fn a_failure_stays_until_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext) {
+fn a_failure_goes_at_once_where_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext) {
     use ducktape_host::session::{SHOWN_FOR, SessionEvent};
     let app = cx.update(entities);
     let up = |cx: &TestAppContext| {
@@ -956,14 +960,14 @@ fn a_failure_stays_until_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext
         app.session.update(cx, |_, cx| cx.emit(event));
         cx.run_until_parked();
     };
-    let long_after = |cx: &mut TestAppContext| {
+    let something_is_done = |cx: &mut TestAppContext| {
         app.toast
             .update(cx, |toast, cx| toast.done(Phrase::as_is("Copied"), cx));
-        cx.executor().advance_clock(SHOWN_FOR * 10);
+        cx.executor().advance_clock(SHOWN_FOR);
         cx.run_until_parked();
     };
     say(SessionEvent::Failed(Phrase::as_is("Not saved.")), cx);
-    long_after(cx);
+    something_is_done(cx);
     assert_eq!(up(cx), "Not saved.");
     say(SessionEvent::Reaching, cx);
     assert_eq!(up(cx), "Not saved.", "reaching a node saved nothing");
@@ -973,10 +977,41 @@ fn a_failure_stays_until_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext
     let missed = "Nothing answered.";
     app.toast
         .update(cx, |toast, cx| toast.unreached(Phrase::as_is(missed), cx));
-    long_after(cx);
+    something_is_done(cx);
     assert_eq!(up(cx), "Nothing answered.");
     say(SessionEvent::Reaching, cx);
     assert_eq!(up(cx), "", "a node is being reached for");
+}
+
+/// The app runs on with no window open, and what failed meanwhile waits for one to be read in.
+#[gpui_kit::test]
+fn what_failed_with_no_window_open_has_its_time_once_one_is(cx: &mut TestAppContext) {
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        entities(cx)
+    });
+    let up = |cx: &TestAppContext| {
+        app.toast
+            .read_with(cx, |toast, _| english(toast.standing()))
+    };
+    let pass = |seconds: u64, cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(seconds));
+        cx.run_until_parked();
+    };
+    app.toast.update(cx, |toast, cx| {
+        toast.failed(Phrase::as_is("Not saved."), cx)
+    });
+    pass(60, cx);
+    assert_eq!(up(cx), "Not saved.", "it went with no window to read it in");
+    let at = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.)));
+    app.windows.update(cx, |windows, cx| {
+        windows.open(WindowKind::Console, Some(at), None, cx)
+    });
+    pass(4, cx);
+    assert_eq!(up(cx), "Not saved.");
+    pass(2, cx);
+    assert_eq!(up(cx), "");
 }
 
 fn close_console(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {

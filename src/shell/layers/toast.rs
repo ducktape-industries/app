@@ -1,6 +1,6 @@
 //! What a window says of the node and of what a person pressed. A node only a press brings back, where the
-//! window's chrome does not say it, and what failed (until it is dismissed) stand under the title bar, the page
-//! beginning under them; what was done passes over the page, moving nothing and taking no press.
+//! window's chrome does not say it, and what failed (until it was read or is dismissed) stand under the title bar,
+//! the page beginning under them; what was done passes over the page, moving nothing and taking no press.
 
 use super::super::WindowKey;
 use super::super::entities::{

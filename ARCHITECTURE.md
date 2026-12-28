@@ -514,10 +514,12 @@ waits until the next one reached lists its programs.
 
 A notice (`Toast`, `crates/host/src/session/toast.rs`) is only words, and
 nothing is decided on one. Whoever raises it says which kind it is: what
-failed stands until the reader dismisses it, a node not reached also until
-one is reached for again (`Reaching`), a thing still failing also until whoever
-said so says it is mended (`Toast::failing`, `Toast::mended`), and what was
-done passes. What stands
+failed stands until there was time to read it or the reader dismisses it, a
+node not reached at most until one is reached for again (`Reaching`), a thing
+still failing at most until whoever said so says it is mended (`Toast::failing`,
+`Toast::mended`), and what was done passes. The time to read it runs only while
+somebody can: not with the app in the background, nor on a desktop with no
+window in sight (`Toast::in_sight`, which `Windows` says). What stands
 takes room of its own, since the host cannot see which of a view's parts a
 person types in or presses, and any it covered could be one; what passes takes
 no room and no press.
@@ -1171,9 +1173,9 @@ both   (<updates> = <config>/ducktape/updates, the app's config dir):
 The doctrine's rule holds: no state or logic reacts to time, and motion runs
 only as gpui animation, which moves no state. orthory made one exception
 (page 1797461594, blocks 43 and 44): a clock the screen or a connection
-itself needs is allowed, such as a notice of something done taken down after
-its time (`SHOWN_FOR` in `crates/host/src/session/toast.rs`; what failed has
-no time and stays until the reader dismisses it), the wait before a live
+itself needs is allowed, such as a notice taken down after its time (in
+`crates/host/src/session/toast.rs`: `SHOWN_FOR` for something done,
+`time_to_read` for what failed, eddy, QA 7725), the wait before a live
 connection tries again, the periodic check for an app update, and a view's own
 clock through `clock.ticks`. Each belongs to the entity whose value it moves
 and ends with it. A live feed, a call's track and a device that were lost are

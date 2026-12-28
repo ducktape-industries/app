@@ -411,10 +411,12 @@ impl Windows {
         for net in held {
             this.hear(&net, cx);
         }
+        this.says_whether_one_is_in_sight(cx);
         this.subscriptions.push(cx.observe_self(|this, cx| {
             let console = this.console();
             this.front_console_window
                 .update(cx, |slice, cx| _ = slice.set(console, cx));
+            this.says_whether_one_is_in_sight(cx);
         }));
         let settings = this.settings.clone();
         this.subscriptions
@@ -434,6 +436,16 @@ impl Windows {
             }
         }));
         this
+    }
+
+    /// Whether a window that draws notices is up and not covered, which their time waits for.
+    fn says_whether_one_is_in_sight(&self, cx: &mut App) {
+        let draws_notices = |key: &WindowKey| !self.is_spotlight(*key);
+        let mut in_sight = (self.handles.keys()).filter(|key| !self.hidden.contains(key));
+        let in_sight = in_sight.any(draws_notices);
+        self.common
+            .toast
+            .update(cx, |toast, cx| toast.in_sight(in_sight, cx));
     }
 
     fn hear(&mut self, net: &Net, cx: &mut Context<Self>) {

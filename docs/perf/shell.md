@@ -124,7 +124,7 @@ value it moves, and a layer draws only for the entities it observes:
   to that node (`crates/noded-client/src/session.rs`; `/v1/heads` on a node that
   names no `session_follows`), not on a timer: each head it hears (`head_heard`,
   `crates/host/src/session/node.rs`) is written to `Chain` (`Chain::set`).
-- A notice of something done takes itself down on its own timer (`Toast::done`,
+- A notice takes itself down on its own timer (`Toast::done`, `Toast::failed`,
   `crates/host/src/session/toast.rs`).
 - An open node or bell menu draws again when the first of its shown ages is
   due to change (`Chrome::words_stand`), only while its window is the one in

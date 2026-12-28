@@ -195,8 +195,8 @@ fn a_badge_or_a_notice_draws_the_tools_alone(cx: &mut TestAppContext) {
     }
 }
 
-/// A failure stands until it is read, however long that is: a view waking under it neither
-/// measures nor draws its rows, and the page keeps the room it was given.
+/// A failure stands until it was read: a view waking under it meanwhile neither measures nor
+/// draws its rows, and the page keeps the room it was given.
 #[gpui_kit::test]
 fn a_view_waking_under_a_standing_failure_leaves_it_alone(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();

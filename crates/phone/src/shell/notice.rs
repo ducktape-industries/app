@@ -1,6 +1,6 @@
 //! The notices. What failed stands across the screen under the status bar, the page begins under it,
-//! and its cross takes it down. What was done passes over the page's foot, above the tabs or a
-//! composer, so it covers no heading; it moves nothing and takes no press.
+//! until there was time to read it or its cross takes it down. What was done passes over the page's
+//! foot, above the tabs or a composer, so it covers no heading; it moves nothing and takes no press.
 
 use super::Root;
 use super::look::{self, Palette};

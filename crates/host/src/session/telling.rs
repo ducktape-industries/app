@@ -1,7 +1,7 @@
 //! What this device owes the person a word on, as a row of the host's own in the notification centre for as long as it
-//! holds: files it does not keep (`disk::unkept`), a failure, so its toast stands while it does; an account whose one
-//! key it may clear, whose toast passes; a founder's account whose one key is here; and once another computer joins, a
-//! copy of the first node's key.
+//! holds, whatever its toast does: files it does not keep (`disk::unkept`), a failure, so its toast goes once it was
+//! read or every file is kept; an account whose one key it may clear, whose toast passes; a founder's account whose one
+//! key is here; and once another computer joins, a copy of the first node's key.
 
 use super::{
     Account, AccountEvent, Arrived, Chain, Founding, KeySettled, LocalNodes, Toast, on_runtime,
