@@ -199,6 +199,7 @@ impl ViewTree {
                         super::interactivity::mark_key(this, event)
                     }))
                     .child(unconfined::beside(page, cx))
+                    .children(self.mark_page())
                     .into_any_element();
             }
         }
@@ -226,17 +227,41 @@ impl ViewTree {
                 "이 화면은 브라우저에서 볼 수 없습니다. ducktape 앱에서 열어 주세요.",
             ),
         };
-        div()
+        self.said_in_a_pages_place(id, said)
             .refine_style(&self.style(style))
-            .id(native_id(id))
             .flex()
             .items_center()
             .justify_center()
             .p(px(design::spacing::BLOCK as f32))
             .text_center()
             .text_color(crate::theme::hsla(crate::theme::palette(cx).muted))
-            .child(said)
+            .children(self.mark_page())
             .into_any_element()
+    }
+
+    fn unopened(&self, id: &wire::ElementIdWire, cx: &App) -> gpui_kit::Stateful<Div> {
+        let said = crate::locale::says(
+            cx,
+            "This page could not be opened.",
+            "이 페이지를 열 수 없습니다.",
+        );
+        self.said_in_a_pages_place(id, said)
+            .size_full()
+            .bg(ground(cx))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(crate::theme::hsla(crate::theme::palette(cx).muted))
+    }
+
+    /// What stands where a page would, drawn there and read out there.
+    fn said_in_a_pages_place(
+        &self,
+        id: &wire::ElementIdWire,
+        said: Words,
+    ) -> gpui_kit::Stateful<Div> {
+        let place = crate::a11y::read_as(div().id(native_id(id)), said.clone());
+        self.named(place).child(said)
     }
 
     pub(super) fn artifact(
@@ -312,7 +337,7 @@ impl ViewTree {
             && (share.is_some() || crate::runtime::artifact::is_a_blob(link));
         let shows_nowhere_else = open && its_card_opens_nothing;
         if shows_nowhere_else {
-            return content.child(unopened(cx)).into_any_element();
+            return content.child(self.unopened(id, cx)).into_any_element();
         }
         let author = self.author_of(&native_id(id));
         let card = artifact_card(id, link, author, self.flows, key, cx);
@@ -590,22 +615,6 @@ fn share_of_its_room(style: &gpui_kit::StyleRefinement) -> Option<f32> {
     share(style.size.height).or_else(|| share(style.min_size.height))
 }
 
-fn unopened(cx: &App) -> gpui_kit::Div {
-    let muted = crate::theme::hsla(crate::theme::palette(cx).muted);
-    div()
-        .size_full()
-        .bg(ground(cx))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(muted)
-        .child(crate::locale::says(
-            cx,
-            "This page could not be opened.",
-            "이 페이지를 열 수 없습니다.",
-        ))
-}
-
 fn opens_outside_the_app(url: &str, serves: &[String]) -> bool {
     serves.is_empty() & !url.starts_with("data:")
 }
@@ -711,7 +720,6 @@ impl ViewTree {
 mod tests {
     use super::*;
 
-    #[cfg(not(feature = "web"))]
     fn web(url: &str, serves: Vec<String>) -> wire::Node {
         wire::Node::Web {
             id: wire::ElementIdWire::Name("page".into()),
@@ -840,7 +848,7 @@ mod tests {
             (artifact(), Some(PLAN)),
             (web(site, Vec::new()), Some(site)),
             (web(site, its_view_serves), None),
-            (web("data:text/html;base64,PGh0bWw+", Vec::new()), None),
+            (web(DOCUMENT, Vec::new()), None),
         ] {
             let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
                 ViewTree::new(holder(vec![node]))
@@ -870,6 +878,74 @@ mod tests {
             native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
             assert_eq!(heard.borrow().as_slice(), opens.as_slice());
         }
+    }
+
+    const DOCUMENT: &str = "data:text/html;base64,PGh0bWw+";
+
+    #[gpui_kit::test]
+    fn what_stands_in_a_pages_place_is_read_out(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::px;
+        cx.update(gpui_kit::init);
+        let not_shown = match cfg!(feature = "web") {
+            true => "This can't be shown on this device.",
+            false => "This can't be shown in a browser. Open it in the ducktape app.",
+        };
+        for (piece, said) in [
+            (web(DOCUMENT, Vec::new()), not_shown),
+            (page_of(div().size_full()), "This page could not be opened."),
+        ] {
+            let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+                ViewTree::new(holder(vec![piece]))
+            });
+            let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+            native.update(|window, _| window.simulate_a11y());
+            native.run_until_parked();
+            let read = native.update(|window, cx| {
+                crate::render::draw_frame(window, cx);
+                let tree = window.sent_a11y_tree().expect("a tree");
+                let labels = (tree.nodes.iter())
+                    .filter(|(_, node)| node.role() == gpui_kit::Role::Label)
+                    .filter_map(|(_, node)| node.value().map(str::to_owned));
+                labels.collect::<Vec<_>>()
+            });
+            assert_eq!(read, [said]);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_finger_dragged_on_a_web_page_is_the_pages_while_it_is_drawn(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::px;
+        crate::contract::testing::touch_first_for_test(true);
+        cx.update(gpui_kit::init);
+        let mut page = web(DOCUMENT, Vec::new());
+        if let wire::Node::Web { style, .. } = &mut page {
+            *style = crate::render::test_style(div().w(px(200.)).h(px(100.)).style().clone());
+        }
+        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(holder(vec![page]))
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut taken = |at: [f32; 2]| {
+            native.update(|window, cx| {
+                crate::render::draw_frame(window, cx);
+                let drags = tree.read(cx).sideways(window, cx);
+                let at = gpui_kit::point(px(at[0]), px(at[1]));
+                [-20., 20.].map(|moving| drags.iter().any(|drag| drag.takes(at, px(moving))))
+            })
+        };
+        assert_eq!(taken([100., 50.]), [true, true], "on the page");
+        assert_eq!(taken([300., 50.]), [false, false], "beside it");
+        native
+            .update(|_, cx| tree.update(cx, |tree, cx| tree.replace(holder(Vec::new()), &[], cx)));
+        let left = native.update(|window, cx| {
+            crate::render::draw_frame(window, cx);
+            tree.read(cx).sideways(window, cx)
+        });
+        assert!(left.is_empty(), "what is gone still takes the drag");
+        crate::contract::testing::touch_first_for_test(false);
     }
 
     const PAGE: &str = "duck://testnet-0a1b2c3d/blobs/\

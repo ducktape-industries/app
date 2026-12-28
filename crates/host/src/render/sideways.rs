@@ -1,7 +1,9 @@
 //! What takes a sideways drag itself in a tree's last draw, the frames it drew included, for the
 //! phone's swipe from anywhere: a sideways scroller takes the ways it has room left to scroll, a node
 //! hearing the wheel (a finger's pan) the way its `pans` declares, either way when it declares none,
-//! as does a resize handle that is dragged sideways (`sensors.rs`). One pulled down takes neither.
+//! as does a resize handle that is dragged sideways (`sensors.rs`). One pulled down takes neither. A web
+//! page takes both ways: what it does with a finger it says to nobody outside it, and no page can stop a
+//! swipe begun over it.
 //! And what hears a pinch, for the two fingers the phone's launcher reads.
 use super::*;
 use gpui_kit::{DrawnBounds, Overflow};
@@ -80,6 +82,22 @@ fn shown(at: DrawnBounds, window: &Window) -> Option<Bounds<Pixels>> {
 }
 
 impl ViewTree {
+    /// The box a web page stands in, laid over it.
+    pub(super) fn mark_page(&self) -> Option<impl IntoElement + use<>> {
+        if !crate::contract::os().facts().touch_first {
+            return None;
+        }
+        let owner = self.standing();
+        let mark = canvas(
+            move |bounds, window, _| {
+                let at = window.drawn_bounds(bounds);
+                owner.drags_sideways(Some(TakesDrags { at, only: None }));
+            },
+            |_, _, _, _| {},
+        );
+        Some(mark.moving_along().absolute().inset_0())
+    }
+
     pub(super) fn mark_sideways(
         &mut self,
         mut element: Stateful<Div>,

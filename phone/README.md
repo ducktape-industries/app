@@ -358,8 +358,13 @@ UIKit asks the view under the finger too before any of these begins, or the pinc
 from it (`gestureRecognizerShouldBegin:`), and its no stops them. gpui's view gives no answer (`vendor/gpui-ios`
 README, No view answers whether a gesture begins).
 
+Over a web page a view shows (a canvas, a tab of the Browser) the swipe begins at the edge alone, as in a browser. The OS
+lays the page over gpui's view, and a page that pans under a finger neither stops a recognizer of the window nor says
+that it pans. So the box of every page takes both ways (`ViewTree::mark_page`), of one that is only read too.
+
 `crates/phone/src/shell/tests/back_swipe.rs` ends each thing that holds a swipe every way it can end; what can hold
-one next goes there too.
+one next goes there too. A web page is held to it in the host instead (`render/web.rs`): a seat's page starts
+the browser engine in the test program, which it can take down with it.
 
 ## A view's own whole screen
 
