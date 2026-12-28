@@ -871,6 +871,7 @@ impl WebWindowInner {
                 && !modifiers.alt
                 && (keystroke.key_char.is_some()
                     || matches!(key.as_str(), "backspace" | "delete" | "enter"))
+                && !this.ime_mirror.has_nothing_to_erase(&key)
             {
                 return;
             }

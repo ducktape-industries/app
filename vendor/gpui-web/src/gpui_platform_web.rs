@@ -57,6 +57,8 @@ pub use gpui_renderer_wgpu::WebBackendPreference;
 #[cfg(target_family = "wasm")]
 pub use http_client::{FetchCredentials, FetchHttpClient};
 #[cfg(target_family = "wasm")]
+pub use ime_mirror::has_nothing_to_erase;
+#[cfg(target_family = "wasm")]
 pub use input_method::InputMethodKeys;
 #[cfg(target_family = "wasm")]
 pub use keyboard::WebKeyboardLayout;

@@ -127,6 +127,14 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/viewport.rs`, `src/gpui_platform_web.rs`.
   Tests: `crates/web-shell/src/page.rs`:
   `a_keyboard_over_the_page_takes_its_height_from_it_and_a_zoom_takes_none`.
+- **Backspace at the start of a line reaches the app on a phone.** Where a keyboard is drawn on the screen, the
+  published crate leaves Backspace and Delete to the browser, which edits the hidden field and brings what it erased
+  by `beforeinput`. With nothing before the caret it erases nothing and brings nothing, so the app never heard of the
+  key: on a page an empty line could not be taken away, nor two paragraphs made one, nor a bullet dropped. Such a key
+  (`has_nothing_to_erase`) is now told to the app, as a real keyboard's is.
+  Files: `src/events.rs`, `src/ime_mirror.rs`, `src/gpui_platform_web.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `a_key_that_erases_nothing_of_the_field_is_the_apps`, of which keys those
+  are. That the page's listeners go by it is seen by hand, as for the drop above.
 - **The browser's answer to a copy is heard, and a picture is copied.** The published crate drops what
   `clipboard.writeText` answers and writes nothing for an item without text. `write_to_clipboard_async` waits for the
   answer, and `write_to_clipboard` goes through it and logs a refusal. A PNG is the one picture every browser takes,

@@ -570,6 +570,33 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_key_that_erases_nothing_of_the_field_is_the_apps() {
+        use gpui_kit::web::has_nothing_to_erase;
+        for (key, value, caret) in [
+            ("backspace", "", 0),
+            ("backspace", "two lines", 0),
+            ("delete", "", 0),
+            ("delete", "오리 🦆", 5),
+        ] {
+            assert!(
+                has_nothing_to_erase(key, value, caret),
+                "{key} in {value:?}"
+            );
+        }
+        for (key, value, caret) in [
+            ("backspace", "two lines", 3),
+            ("delete", "오리 🦆", 3),
+            ("enter", "", 0),
+            ("a", "", 0),
+        ] {
+            assert!(
+                !has_nothing_to_erase(key, value, caret),
+                "{key} in {value:?}"
+            );
+        }
+    }
+
+    #[wasm_bindgen_test]
     fn a_press_in_a_composition_is_told_to_the_app_once() {
         use gpui_kit::web::InputMethodKeys;
         use web_sys::{KeyboardEvent, KeyboardEventInit};

@@ -270,6 +270,12 @@ impl ImeMirror {
         self.typed_in().selection_end().ok().flatten()
     }
 
+    pub(crate) fn has_nothing_to_erase(&self, key: &str) -> bool {
+        let caret = self.selection_start().unwrap_or(0);
+        let is_caret = self.element_selection_end().unwrap_or(caret) == caret;
+        is_caret && has_nothing_to_erase(key, &self.value(), caret)
+    }
+
     pub(crate) fn stored_text(&self) -> String {
         self.text.borrow().clone()
     }
@@ -496,6 +502,16 @@ impl TypingField for ImeMirror {
         waiting.set_value("");
         waiting.set_tab_index(-1);
         waiting.set_attribute("aria-hidden", "true").ok();
+    }
+}
+
+/// Whether a browser writes nothing for `key` with the caret at `caret` of a field that holds `value`:
+/// it then tells of the key alone, and `beforeinput` never comes.
+pub fn has_nothing_to_erase(key: &str, value: &str, caret: u32) -> bool {
+    match key {
+        "backspace" => caret == 0,
+        "delete" => caret as usize == value.encode_utf16().count(),
+        _ => false,
     }
 }
 
