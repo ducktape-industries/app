@@ -72,8 +72,17 @@ pub enum NetworkPage {
     Logo(&'static str),
 }
 
+/// The page of the computer the app runs on, a place the view of the network's computers names: what
+/// each program may do on this computer is switched there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnComputerPage {
+    pub program: &'static str,
+    pub route: &'static str,
+}
+
 /// The route of the place a view names for the network's settings (`view_wire::manifest::Place`).
 const SETTINGS: &str = "settings";
+const THIS_COMPUTER: &str = "this-computer";
 
 impl NetworkPage {
     pub fn program(self) -> &'static str {
@@ -136,14 +145,54 @@ fn network_page(
     settings.or_else(logo)
 }
 
+fn own_computer_page(
+    rows: &[RailRow],
+    roles: &abi::Roles,
+    names_this_computer: impl Fn(&str) -> bool,
+) -> Option<OwnComputerPage> {
+    let program = view_at(rows, roles, abi::role::HALO)?.program;
+    names_this_computer(program).then_some(OwnComputerPage {
+        program,
+        route: THIS_COMPUTER,
+    })
+}
+
 fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> {
     let halo = view_at(rows, roles, abi::role::HALO);
     let page = halo.or_else(|| view_at(rows, roles, abi::role::VALIDATORS));
     page.map(|row| row.program)
 }
 
+/// Where the app's own rows about this network lead: read with the rows, from the roles its programs
+/// fill and the places their views name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pages {
+    network: Option<NetworkPage>,
+    own_computer: Option<OwnComputerPage>,
+    computers: Option<&'static str>,
+}
+
+impl Pages {
+    fn read(network: &Network, roster: &Roster, rows: &[RailRow]) -> Self {
+        let Some(roles) = roster.roles() else {
+            return Self::default();
+        };
+        let names = |program: &str, route: &str| {
+            let listing = crate::runtime::listing(network, program);
+            let mut places = listing.into_iter().flat_map(|listing| listing.places);
+            places.any(|place| place.route == route)
+        };
+        Self {
+            network: network_page(rows, &roles, |program| names(program, SETTINGS)),
+            own_computer: own_computer_page(rows, &roles, |program| names(program, THIS_COMPUTER)),
+            computers: computers_page(rows, &roles),
+        }
+    }
+}
+
 pub struct Rail {
     rows: Vec<RailRow>,
+    pages: Pages,
     spotlights: Vec<SpotlightOffer>,
     start: Start,
     shortcuts: Vec<Hears>,
@@ -195,8 +244,10 @@ impl Rail {
                 }
             }
         });
+        let rows = rows(&network, &roster, cx.asset_source().as_ref());
         Self {
-            rows: rows(&network, &roster, cx.asset_source().as_ref()),
+            pages: Pages::read(&network, &roster, &rows),
+            rows,
             spotlights: network.spotlights(&roster),
             start: network.start(&roster),
             shortcuts: network.shortcuts(&roster),
@@ -298,15 +349,15 @@ impl Rail {
     }
 
     pub fn network_page(&self) -> Option<NetworkPage> {
-        network_page(&self.rows, &self.roster.roles()?, |program| {
-            let listing = crate::runtime::listing(&self.network, program);
-            let mut places = listing.into_iter().flat_map(|listing| listing.places);
-            places.any(|place| place.route == SETTINGS)
-        })
+        self.pages.network
+    }
+
+    pub fn own_computer_page(&self) -> Option<OwnComputerPage> {
+        self.pages.own_computer
     }
 
     pub fn computers_page(&self) -> Option<&'static str> {
-        computers_page(&self.rows, &self.roster.roles()?)
+        self.pages.computers
     }
 
     pub(super) fn slotted(&self) -> Option<&'static str> {
@@ -387,17 +438,18 @@ impl Rail {
         self.badges.get(program).copied().unwrap_or(0)
     }
 
-    /// The rows read off the roster again; notifies only when they moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
+        let pages = Pages::read(&self.network, &self.roster, &rows);
         let spotlights = self.network.spotlights(&self.roster);
         let start = self.network.start(&self.roster);
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
         let names = self.roster.names();
-        let unmoved = (&rows, &spotlights, &start, &shortcuts, &names)
+        let unmoved = (&rows, pages, &spotlights, &start, &shortcuts, &names)
             == (
                 &self.rows,
+                self.pages,
                 &self.spotlights,
                 &self.start,
                 &self.shortcuts,
@@ -407,8 +459,9 @@ impl Rail {
         if unmoved {
             return false;
         }
-        (self.rows, self.spotlights) = (rows, spotlights);
-        (self.start, self.shortcuts) = (start, shortcuts);
+        (self.rows, self.pages) = (rows, pages);
+        (self.spotlights, self.start) = (spotlights, start);
+        self.shortcuts = shortcuts;
         (self.list, self.recalls) = (list, recalls);
         self.names = Arc::new(names);
         cx.notify();
@@ -694,6 +747,28 @@ mod tests {
             network_page(&listed, &roles, names_settings),
             settings(Some("settings")),
             "a view with a door of its own opens at the place it names"
+        );
+    }
+
+    #[test]
+    fn this_computers_page_is_there_only_where_the_view_of_computers_names_it() {
+        let roles = |halo: Option<&'static str>| {
+            let validators = Some((abi::role::VALIDATORS, "valset"));
+            let halo = halo.map(|program| (abi::role::HALO, program));
+            abi::Roles::from_iter(validators.into_iter().chain(halo))
+        };
+        let rows = [view("valset", Door::Rail), view("halo", Door::Rail)];
+        let page = |halo, names: fn(&str) -> bool| own_computer_page(&rows, &roles(halo), names);
+        let named = OwnComputerPage {
+            program: "halo",
+            route: "this-computer",
+        };
+        assert_eq!(page(Some("halo"), |program| program == "halo"), Some(named));
+        assert_eq!(page(Some("halo"), |_| false), None);
+        assert_eq!(
+            page(None, |_| true),
+            None,
+            "the validators' view switches nothing"
         );
     }
 

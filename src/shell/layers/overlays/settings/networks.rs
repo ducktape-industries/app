@@ -239,8 +239,9 @@ impl OverlayLayer {
                         )
                         .child(sans(400, 18.).text_color(ink.muted).child("›"))
                         .on_click(move |_, _, cx| {
-                            windows
-                                .update(cx, |windows, cx| windows.open_network_page(page, &net, cx))
+                            windows.update(cx, |windows, cx| {
+                                windows.open_place(page.program(), page.route(), &net, cx)
+                            })
                         }),
                     ink.ink,
                 ))
@@ -270,9 +271,18 @@ impl OverlayLayer {
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
             let windows = self.app.windows.clone();
-            let open_log =
+            let own_computer = states.own_computer.map(|page| {
+                let (windows, net) = (windows.clone(), self.net.clone());
+                move |cx: &mut App| {
+                    windows.update(cx, |windows, cx| {
+                        windows.open_place(page.program, Some(page.route), &net, cx)
+                    })
+                }
+            });
+            let log =
                 move |cx: &mut App| windows.update(cx, |windows, cx| windows.open_halo_log(cx));
-            halo::section(&self.net.halo, states, open_log, ink, t)
+            let opens = halo::Opens { log, own_computer };
+            halo::section(&self.net.halo, states, opens, ink, t)
         });
         let leave = self.leave(network, states, acts, ink, t);
         [div().child(back), head]

@@ -14,8 +14,8 @@ use crate::shell::shortcuts::Listed;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
-    AccountState, Derived, KnownNetwork, KnownState, NetworkPage, Reads, Standing, TeardownState,
-    networks_of,
+    AccountState, Derived, KnownNetwork, KnownState, NetworkPage, OwnComputerPage, Reads, Standing,
+    TeardownState, networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 use std::rc::Rc;
@@ -62,6 +62,7 @@ pub(crate) struct NetworksShown {
     pub(crate) networks: Vec<KnownNetwork>,
     pub(crate) name: String,
     pub(crate) page: Option<NetworkPage>,
+    pub(crate) own_computer: Option<OwnComputerPage>,
     pub(crate) teardown: TeardownState,
     pub(crate) halo: ducktape_host::session::HaloState,
     pub(crate) halo_on: bool,
@@ -210,8 +211,9 @@ impl OverlaySources {
                     networks: networks_of(known, session),
                     name: session.network.clone(),
                     page: rail.network_page(),
+                    own_computer: rail.own_computer_page(),
                     teardown: reads.read(&self.teardown).get().clone(),
-                    halo: (reads.read(&self.halo).get()).shown(|program| rail.runs(program)),
+                    halo: reads.read(&self.halo).get().clone(),
                     halo_on: known.halo_on(&session.chain),
                     nodes: reads.read(&self.nodes).shown(),
                     network: reads.read(&self.overlays).network().cloned(),

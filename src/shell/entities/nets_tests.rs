@@ -1032,7 +1032,9 @@ fn a_networks_page_opened_from_settings_brings_the_console_forward(cx: &mut Test
         })
     });
     let page = NetworkPage::Logo("nets-page");
-    (app.windows).update(cx, |windows, cx| windows.open_network_page(page, &a, cx));
+    (app.windows).update(cx, |windows, cx| {
+        windows.open_place(page.program(), page.route(), &a, cx)
+    });
     cx.run_until_parked();
     assert_eq!(raised.borrow().last(), Some(&console), "behind Settings");
 }

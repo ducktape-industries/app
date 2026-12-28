@@ -28,7 +28,7 @@ use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList, Until, pages, slot};
 use ducktape_host::session::slot_feed::has_no_sidebar;
-use ducktape_host::session::{Elsewhere, Identified, NetworkPage, Opening, StatusSource};
+use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{
@@ -3045,16 +3045,14 @@ impl Windows {
         self.open_seat(program, None, None, on, cx);
     }
 
-    /// The page a network's own row in Settings opens, at the route its view names for it. Settings may stand in a
-    /// window over the console, so the console that shows the page comes forward.
-    pub(crate) fn open_network_page(
+    pub(crate) fn open_place(
         &mut self,
-        page: NetworkPage,
+        program: &'static str,
+        route: Option<&'static str>,
         on: &Net,
         cx: &mut Context<Self>,
     ) {
-        let route = page.route().map(str::to_owned);
-        self.open_seat(page.program(), route, None, on, cx);
+        self.open_seat(program, route.map(str::to_owned), None, on, cx);
         let shows_it = !self.headless() & (on == self.home());
         if let Some(console) = self.console().filter(|_| shows_it) {
             self.raise(console, cx);

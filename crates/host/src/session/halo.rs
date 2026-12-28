@@ -19,7 +19,6 @@ use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos
 
 const HALO: &str = "halo";
 const SHELL: &str = "shell";
-const PAGE: u64 = 100;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Run {
@@ -45,18 +44,6 @@ pub enum NodeHalo {
     Unsaid(Phrase),
     /// This computer's nodes did not read, so one of the network's may be here, and why they did not.
     Unread(Phrase),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Slot {
-    pub id: u64,
-    pub by_owner: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hosted {
-    pub program: String,
-    pub slot: Option<Slot>,
 }
 
 /// Why the halo program did not say, or do, what was asked of it.
@@ -90,23 +77,12 @@ impl From<Unanswered> for Refused {
 pub struct Ruled {
     pub attached: bool,
     pub allowed: Vec<String>,
-    pub programs: Vec<Hosted>,
     pub no_account: Option<String>,
 }
 
 impl Ruled {
     pub fn shell(&self) -> bool {
         self.allowed.iter().any(|grant| grant == SHELL)
-    }
-
-    /// Without the programs the network does not run: the chain takes a slot for one of them, lists it nowhere and no
-    /// halo runs anything in it, so its switch would do nothing a person could see.
-    fn installed(self, runs: impl Fn(&str) -> bool) -> Self {
-        let programs = self.programs.into_iter();
-        Self {
-            programs: programs.filter(|it| runs(&it.program)).collect(),
-            ..self
-        }
     }
 
     fn allowed_with_shell(&self, on: bool) -> Vec<String> {
@@ -121,11 +97,10 @@ impl Ruled {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
     Attach(bool),
     Shell(bool),
-    Program(String, bool),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -251,15 +226,6 @@ impl HaloState {
         self.sending = switching;
     }
 
-    /// As Settings shows it: of the programs the network allows halo code, those it runs, as `runs` says.
-    pub fn shown(&self, runs: impl Fn(&str) -> bool) -> Self {
-        let ruled = self.ruled.clone();
-        Self {
-            ruled: ruled.map(|ruled| ruled.map(|ruled| ruled.installed(runs))),
-            ..self.clone()
-        }
-    }
-
     pub fn starts(&self, on: bool) -> bool {
         on && self.run == Run::Off
     }
@@ -273,13 +239,6 @@ impl HaloState {
             Switch::Attach(on) => json!({"attach": {"node": key, "attached": on}}),
             Switch::Shell(on) => {
                 json!({"allow": {"node": key, "grants": ruled.allowed_with_shell(*on)}})
-            }
-            Switch::Program(program, true) => {
-                json!({"place_on": {"node": key, "program": program, "folder": null}})
-            }
-            Switch::Program(program, false) => {
-                let hosted = ruled.programs.iter().find(|it| it.program == *program)?;
-                json!({"unplace": {"id": hosted.slot?.id}})
             }
         };
         Some(op)
@@ -784,33 +743,10 @@ async fn ruled_of(seat: &Seat, key: &str, me: u64) -> Result<Ruled, Refused> {
         }
     }
     let hosting = asked(seat, json!({"hosting": {"key": key}})).await?;
-    let mut placements = Vec::new();
-    let mut after = Value::Null;
-    loop {
-        let page = json!({"placements": {"node": key, "after": after, "limit": PAGE}});
-        let reply = asked(seat, page).await?;
-        let read = &reply["placements"];
-        placements.extend(read["placements"].as_array().cloned().unwrap_or_default());
-        after = read["next"].clone();
-        if after.is_null() {
-            break;
-        }
-    }
-    let mut granted = Vec::new();
-    let mut after = Value::Null;
-    loop {
-        let reply = asked(seat, json!({"grants_of": {"after": after, "limit": PAGE}})).await?;
-        let read = &reply["grants_of"];
-        granted.extend(read["grants"].as_array().cloned().unwrap_or_default());
-        after = read["next"].clone();
-        if after.is_null() {
-            break;
-        }
-    }
     let writes = asked(seat, json!({"writes": {"key": key}})).await;
     Ok(Ruled {
         no_account: writes.ok().and_then(|reply| no_account(&reply["writes"])),
-        ..ruled_from(&hosting["hosting"], &placements, &granted, me)
+        ..ruled_from(&hosting["hosting"])
     })
 }
 
@@ -842,25 +778,10 @@ fn words(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-fn ruled_from(hosting: &Value, placements: &[Value], granted: &[Value], me: u64) -> Ruled {
-    let slot_of = |program: &str| {
-        let placed = placements.iter().find(|it| it["program"] == program)?;
-        Some(Slot {
-            id: placed["id"].as_u64()?,
-            by_owner: placed["by"].as_u64() == Some(me),
-        })
-    };
-    let programs = (granted.iter())
-        .filter_map(|row| row["program"].as_str())
-        .map(|program| Hosted {
-            program: program.to_owned(),
-            slot: slot_of(program),
-        })
-        .collect();
+fn ruled_from(hosting: &Value) -> Ruled {
     Ruled {
         attached: hosting["chain_places"].as_bool().unwrap_or(false),
         allowed: words(&hosting["allowed"]),
-        programs,
         no_account: None,
     }
 }
@@ -1533,30 +1454,12 @@ mod tests {
     }
 
     #[test]
-    fn each_program_with_a_grants_row_is_a_row_marked_by_who_placed_its_slot() {
+    fn what_its_owner_rules_is_read_off_the_hosting_the_chain_answers() {
         let hosting = json!({"chain_places": true, "allowed": ["process", "shell"]});
-        let placements = [
-            json!({"id": 4, "program": "compute", "by": 21}),
-            json!({"id": 9, "program": "model", "by": 17}),
-        ];
-        let row =
-            |program| json!({"program": program, "grants": {"grants": ["submit"], "targets": []}});
-        let granted = [row("compute"), row("model"), row("rank")];
-        let ruled = ruled_from(&hosting, &placements, &granted, 21);
+        let ruled = ruled_from(&hosting);
         assert!(ruled.attached);
         assert!(ruled.shell());
-        let slot = |id, by_owner| Some(Slot { id, by_owner });
-        let rows: Vec<(&str, Option<Slot>)> = (ruled.programs.iter())
-            .map(|it| (it.program.as_str(), it.slot))
-            .collect();
-        assert_eq!(
-            rows,
-            vec![
-                ("compute", slot(4, true)),
-                ("model", slot(9, false)),
-                ("rank", None)
-            ]
-        );
+        assert_eq!(ruled_from(&Value::Null), Ruled::default());
     }
 
     #[test]
@@ -1573,13 +1476,6 @@ mod tests {
         let ruled = Ruled {
             attached: false,
             allowed: vec!["process".to_owned(), "shell".to_owned()],
-            programs: vec![Hosted {
-                program: "compute".to_owned(),
-                slot: Some(Slot {
-                    id: 4,
-                    by_owner: true,
-                }),
-            }],
             no_account: None,
         };
         let state = listed_with(ruled);
@@ -1592,15 +1488,6 @@ mod tests {
         assert_eq!(
             shell,
             Some(json!({"allow": {"node": "0c6f", "grants": ["process"]}}))
-        );
-        let place = state.op_of(&Switch::Program("rank".to_owned(), true));
-        let placed = json!({"place_on": {"node": "0c6f", "program": "rank", "folder": null}});
-        assert_eq!(place, Some(placed));
-        let unplace = state.op_of(&Switch::Program("compute".to_owned(), false));
-        assert_eq!(unplace, Some(json!({"unplace": {"id": 4}})));
-        assert_eq!(
-            state.op_of(&Switch::Program("rank".to_owned(), false)),
-            None
         );
         assert_eq!(HaloState::default().op_of(&Switch::Attach(true)), None);
     }

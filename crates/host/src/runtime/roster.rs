@@ -1927,9 +1927,10 @@ fn list(
     }
     let (first_listing, said) = (!roster.was_read(), roster.list());
     let mut bound = roster.bound();
+    let mut roles_moved = false;
     if let Some(roles) = roles {
         bound.asked_of = due.map(|_| asked_of.rev);
-        bound.roles = Some(roles);
+        roles_moved = bound.roles.replace(roles.clone()) != Some(roles);
     }
     if let Some(renames) = renames {
         let moved = bound.renames != renames;
@@ -1986,9 +1987,10 @@ fn list(
         bound.due = due;
         bound.listed = Listed::Read;
     }
+    let says_otherwise = roles_moved | (roster.list() != said);
     if previous != programs {
         listing_moved();
-    } else if roster.list() != said {
+    } else if says_otherwise {
         rail_moved();
     }
     let mut loads = Vec::new();

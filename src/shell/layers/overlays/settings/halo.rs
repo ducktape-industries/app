@@ -1,6 +1,6 @@
-//! Settings › Networks' section for this computer's halo of the current network: the app's, with the one local switch,
-//! its state and the halos' log as it is written (`feed.rs`), or the one this computer's own node runs, as that node
-//! stands; then its key and what its owner rules for it, each switch the owner's op.
+//! Settings › Networks' section for this computer's halo of the current network: the app's, with its switch, state and
+//! log (`feed.rs`), or the one this computer's own node runs; then its key, what its owner rules for all that runs
+//! there, and the way to this computer's page in the network's own view, where that view names one.
 use super::networks::eyebrow;
 use super::{beside, setting};
 use crate::shell::entities::NetworksShown;
@@ -8,16 +8,21 @@ use crate::shell::halo_log::drawn::show_file;
 use crate::shell::ink::{self, Ink, sans, words};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Halo, HaloRefused, HaloRun, Hosted, NodeHalo, Ruled, Switch};
-use gpui_kit::prelude::FluentBuilder as _;
+use ducktape_host::session::{Halo, HaloRefused, HaloRun, NodeHalo, Ruled, Switch};
 use gpui_kit::*;
 
 mod feed;
 
+/// What a press in the section opens beside it: the halo's log, and this computer's page.
+pub(super) struct Opens<L, C> {
+    pub(super) log: L,
+    pub(super) own_computer: Option<C>,
+}
+
 pub(super) fn section(
     halo: &Entity<Halo>,
     states: &NetworksShown,
-    open_log: impl Fn(&mut App) + 'static,
+    opens: Opens<impl Fn(&mut App) + 'static, impl Fn(&mut App) + 'static>,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
@@ -29,7 +34,7 @@ pub(super) fn section(
             .flex_col()
             .child(title)
             .child(of_the_node(halo, stands, network, ink, t))
-            .children(rules(halo, states, ink, t));
+            .children(rules(halo, states, opens.own_computer, ink, t));
     }
     let run_here = t.says("Run a halo here", "여기서 halo 실행");
     let run = setting(
@@ -50,13 +55,19 @@ pub(super) fn section(
     let mut rows = vec![title, run];
     if on {
         rows.push(running(halo, states, ink, t));
-        rows.push(log_row(&state.run, open_log, ink, t));
-        rows.extend(rules(halo, states, ink, t));
+        rows.push(log_row(&state.run, opens.log, ink, t));
+        rows.extend(rules(halo, states, opens.own_computer, ink, t));
     }
     div().flex().flex_col().children(rows)
 }
 
-fn rules(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) -> Vec<Div> {
+fn rules(
+    halo: &Entity<Halo>,
+    states: &NetworksShown,
+    own_computer: Option<impl Fn(&mut App) + 'static>,
+    ink: &Ink,
+    t: Tongue,
+) -> Vec<Div> {
     let (state, network) = (&states.halo, states.name.as_str());
     let mut rows: Vec<Div> = Vec::new();
     rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
@@ -91,7 +102,8 @@ fn rules(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) -> V
                 )
                 .py(px(8.))
             }));
-            rows.extend(ruled_rows(halo, ruled, network, ink, t))
+            rows.extend(ruled_rows(halo, ruled, network, ink, t));
+            rows.extend(own_computer.map(|open| what_runs(open, ink, t)));
         }
     }
     rows
@@ -446,7 +458,7 @@ fn key_row(key: &str, ink: &Ink, t: Tongue) -> Div {
         )
 }
 
-fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink, t: Tongue) -> Vec<Div> {
+fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink, t: Tongue) -> [Div; 2] {
     let attached = ruled.attached;
     let shell = ruled.shell();
     let let_place = t.says(
@@ -485,78 +497,28 @@ fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink, t: T
         ),
         ink,
     );
-    let programs = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .pt(px(16.))
-        .pb(px(8.))
-        .child(sans(500, 14.).child(words(
-            "settings/halo/programs",
-            t.says("Programs", "프로그램"),
-        )))
-        .child(
-            sans(400, 13.)
-                .line_height(px(13. * 1.5))
-                .text_color(ink.muted)
-                .child(words("settings/halo/programs/hint", t.says(
-                    format!("Programs with halo code {network} approved. On places one here; off takes it off."),
-                    format!("{network}이(가) 승인한 halo 코드가 있는 프로그램입니다. 켜면 여기에 배치하고, 끄면 내립니다."),
-                ))),
-        );
-    let rows = (ruled.programs.iter()).map(|hosted| program_row(halo, hosted, network, ink, t));
-    [attach, shell, programs].into_iter().chain(rows).collect()
+    [attach, shell]
 }
 
-fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t: Tongue) -> Div {
-    let placed = hosted.slot.is_some();
-    let by = match hosted.slot {
-        Some(slot) if slot.by_owner => Some(t.says("placed by you", "내가 배치함")),
-        Some(_) => Some(t.says(
-            format!("placed by {network}"),
-            format!("{network}이(가) 배치함"),
-        )),
-        None => None,
-    };
-    let named =
-        |part: &str| SharedString::from(format!("settings/halo/program/{}{part}", hosted.program));
-    let program = hosted.program.clone();
-    let flip = sent(halo, move |halo, cx| {
-        halo.switch(Switch::Program(program.clone(), !placed), cx)
-    });
-    (div().flex().flex_wrap().items_center())
-        .gap_x(px(12.))
-        .gap_y(px(4.))
-        .pl(px(16.))
-        .py(px(10.))
-        .border_b_1()
-        .border_color(ink.line)
-        .child(
-            sans(400, 14.)
-                .w(px(200.))
-                .flex_shrink_0()
-                .child(words(named("/name"), Words::as_is(hosted.program.clone()))),
-        )
-        .child(
-            sans(400, 12.)
-                .flex_1()
-                .min_w(px(80.))
-                .text_color(ink.muted)
-                .children(by.clone().map(|by| words(named("/by"), by))),
-        )
-        .child(
-            ink::switch(
-                named(""),
-                t.says(
-                    format!("Place {}", hosted.program),
-                    format!("{} 배치", hosted.program),
-                ),
-                placed,
-                flip,
-                ink,
-            )
-            .when_some(by, |switch, by| switch.aria_description(by)),
-        )
+fn what_runs(open: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
+    let title = t.says("What runs here", "여기서 하는 일");
+    let open = ink::button_named(
+        "settings/halo/own-computer",
+        t.says("Open", "열기"),
+        t.says("Open this computer's page", "이 컴퓨터의 페이지 열기"),
+        ink::Kind::Small,
+        open,
+        ink,
+    );
+    beside(
+        title,
+        t.says(
+            "This computer's page has what each program may do here, and who may use it.",
+            "각 프로그램이 여기서 무엇을 해도 되는지, 누가 쓸 수 있는지는 이 컴퓨터의 페이지에서 정합니다.",
+        ),
+        open,
+        ink,
+    )
 }
 
 #[cfg(test)]
