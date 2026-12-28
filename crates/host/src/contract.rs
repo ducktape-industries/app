@@ -97,12 +97,16 @@ pub trait OsServices: Send + Sync + 'static {
     /// person before a key is read asks again at the next read. Where no
     /// store asks: nothing.
     fn keys_locked(&self) {}
-    /// Whether this device keeps its keys until the person removes them:
-    /// asked once there is an account to keep. A browser may clear them
-    /// with the rest of what a page keeps unless it promised not to, and
-    /// asks the person where it needs to; everywhere else they are kept.
+    /// Whether this device keeps its keys until the person removes them. A
+    /// browser may clear them with the rest of what a page keeps unless it
+    /// promised not to; everywhere else they are kept. Nobody is asked.
     fn keeps_keys(&self) -> rt::Fut<'static, bool> {
         Box::pin(std::future::ready(true))
+    }
+    /// The same once a browser was asked to promise it, which it may put to
+    /// the person: sent when there is an account to keep.
+    fn asked_to_keep_keys(&self) -> rt::Fut<'static, bool> {
+        self.keeps_keys()
     }
     /// Where that key is kept, in the store's own words (the Settings row
     /// "Key storage").

@@ -138,6 +138,10 @@ impl OsServices for WebOs {
     }
 
     fn keeps_keys(&self) -> rt::Fut<'static, bool> {
+        keeping::says_so()
+    }
+
+    fn asked_to_keep_keys(&self) -> rt::Fut<'static, bool> {
         keeping::asked()
     }
 

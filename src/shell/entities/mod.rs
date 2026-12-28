@@ -42,12 +42,11 @@ pub(crate) use chrome_drawn::{
 };
 pub(crate) use desk::Desk;
 pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
-#[cfg(test)]
-pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, Chain, Common, Derived, Founding, Known, Net, NodeAt, Notifications,
-    Observed, Phase, Prefs, Progress, Rail, Reads, Screen, Seats, Session, SessionEvent,
-    SessionState, Shared, Slice, Teardown, TeardownState, Toast, permission, spawn_on_runtime,
+    Account, AccountEvent, AccountStep, Chain, Common, Derived, Founding, Known, Net, NodeAt,
+    Notifications, Observed, Phase, Prefs, Progress, Rail, Reads, Screen, Seats, Session,
+    SessionEvent, SessionState, Shared, Slice, Teardown, TeardownState, Toast, permission,
+    spawn_on_runtime,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use ducktape_host::session::{AccountState, KnownState, Secret};

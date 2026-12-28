@@ -22,8 +22,8 @@
 //! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, Entities, Founding, Known, Net, NetworkShown, Observed, Overlay, Overlays, Prefs,
-    Progress, Screen, Session, Slice, Teardown, WayBack, Windows,
+    Account, AccountStep, Entities, Founding, Known, Net, NetworkShown, Observed, Overlay,
+    Overlays, Prefs, Progress, Screen, Session, Slice, Teardown, WayBack, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -370,6 +370,7 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     asked: Option<u64>,
+    asks_names: bool,
     choices: founding::Choices,
     arranging: bool,
     forgets: Option<NetworkShown>,
@@ -537,7 +538,8 @@ impl LauncherLayer {
         fields.endpoint.set(endpoint.clone(), window, cx);
         let subscriptions = [
             cx.observe_in(&screen, window, |this, _, window, cx| {
-                this.screen_moved(window, cx)
+                this.screen_moved(window, cx);
+                this.names_moved(window, cx)
             }),
             cx.observe(&prefs, |this, _, cx| this.draw_figure(cx)),
             cx.observe(&overlays, |this, _, cx| this.draw_figure(cx)),
@@ -545,7 +547,8 @@ impl LauncherLayer {
                 this.session_moved(window, cx)
             }),
             cx.observe_in(&founding, window, |this, founding, window, cx| {
-                this.founding_moved(&founding, window, cx)
+                this.founding_moved(&founding, window, cx);
+                this.names_moved(window, cx)
             }),
             cx.subscribe_in(&fields.places, window, |this, _, event, window, cx| {
                 this.places_moved(*event, window, cx)
@@ -575,6 +578,7 @@ impl LauncherLayer {
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             asked: None,
+            asks_names: false,
             choices: founding::Choices::new(cx),
             arranging: false,
             forgets: None,
@@ -661,6 +665,15 @@ impl LauncherLayer {
         if !matches!(now, Screen::Account { .. } | Screen::Recover { .. }) {
             fields.name.wipe(window, cx);
         }
+        let names_an_account = matches!(
+            now,
+            Screen::Account {
+                step: AccountStep::Name
+            }
+        );
+        if names_an_account {
+            fields.name.focus(window, cx);
+        }
         let recovers = matches!(now, Screen::Recover { .. });
         fields.places.update(cx, |places, cx| {
             places.wipe(window, cx);
@@ -668,6 +681,16 @@ impl LauncherLayer {
                 places.focus(0, window, cx);
             }
         });
+    }
+
+    fn names_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let founds = *self.screen.read(cx).get() == Screen::Founding;
+        let asks = founds && walk::asks_names(self.founding.read(cx).get());
+        let asked = std::mem::replace(&mut self.asks_names, asks);
+        let comes_up = asks && !asked;
+        if comes_up {
+            self.fields.network_name.focus(window, cx);
+        }
     }
 
     fn session_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {

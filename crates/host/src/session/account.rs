@@ -79,11 +79,13 @@ const WHO_HOLDS_THEM: Phrase = crate::sentences::who_has_these_words_gets_in;
 const WHO_OPENS_MESSAGES: Phrase = crate::sentences::who_has_these_words_reads_old_messages;
 
 /// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
-/// A browser may put the question to the person, so it waits until this device's key has an account or is about to.
+/// A browser is asked to promise it once this device's key has an account, since it may put that to the person.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeysKept {
     #[default]
     Unasked,
+    /// An account is about to be made, and nothing says that its key will stay.
+    Unpromised,
     Kept,
     /// Asked, and not answered yet.
     Asking,
@@ -93,7 +95,7 @@ pub enum KeysKept {
 
 impl KeysKept {
     fn may_go(self) -> bool {
-        matches!(self, Self::Asking | Self::MayGo)
+        matches!(self, Self::Unpromised | Self::Asking | Self::MayGo)
     }
 }
 
@@ -396,7 +398,7 @@ impl Account {
             current.set(screen, cx);
         });
         if makes_an_account {
-            self.ask_keys_kept(cx);
+            self.look_whether_keys_stay(cx);
         }
         if !was_at_the_key {
             self.ask_whether_it_answers_without_key(cx);
@@ -712,18 +714,43 @@ impl Account {
         self.seat_moved(cx);
     }
 
-    fn ask_keys_kept(&mut self, cx: &mut Context<Self>) {
-        use futures::FutureExt as _;
-        let is_asked_already = self.state.keys_kept != KeysKept::Unasked;
-        if self.guest.is_some() | is_asked_already {
+    fn look_whether_keys_stay(&mut self, cx: &mut Context<Self>) {
+        let was_looked_at = self.state.keys_kept != KeysKept::Unasked;
+        if self.guest.is_some() | was_looked_at {
             return;
         }
-        let mut asked = contract::os().keeps_keys();
-        if let Some(kept) = (&mut asked).now_or_never() {
-            return self.keys_kept(kept, cx);
+        self.edit(|state| state.keys_kept = KeysKept::Unpromised, cx);
+        let stay = |this: &mut Self, kept: bool, cx: &mut Context<Self>| {
+            if kept {
+                this.keys_kept(kept, cx);
+            }
+        };
+        self.once_told(contract::os().keeps_keys(), stay, cx);
+    }
+
+    fn ask_to_keep_keys(&mut self, cx: &mut Context<Self>) {
+        let is_unasked = matches!(
+            self.state.keys_kept,
+            KeysKept::Unasked | KeysKept::Unpromised
+        );
+        if self.guest.is_some() | !is_unasked {
+            return;
         }
         self.edit(|state| state.keys_kept = KeysKept::Asking, cx);
-        spawn_on_runtime(cx, asked, |this, kept, cx| this.keys_kept(kept, cx)).detach();
+        self.once_told(contract::os().asked_to_keep_keys(), Self::keys_kept, cx);
+    }
+
+    fn once_told(
+        &mut self,
+        mut told: rt::Fut<'static, bool>,
+        then: fn(&mut Self, bool, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        use futures::FutureExt as _;
+        if let Some(kept) = (&mut told).now_or_never() {
+            return then(self, kept, cx);
+        }
+        spawn_on_runtime(cx, told, then).detach();
     }
 
     fn keys_kept(&mut self, kept: bool, cx: &mut Context<Self>) {
@@ -851,7 +878,8 @@ impl Account {
         let may_go = match (self.state.keys_kept, self.key_elsewhere()) {
             (KeysKept::Kept, _) | (_, Some(true)) => false,
             (KeysKept::MayGo, Some(false)) => true,
-            (KeysKept::Unasked | KeysKept::Asking, _) | (KeysKept::MayGo, None) => return,
+            (KeysKept::Unasked | KeysKept::Unpromised | KeysKept::Asking, _)
+            | (KeysKept::MayGo, None) => return,
         };
         cx.emit(AccountEvent::OnlyKeyMayGo(may_go));
     }
@@ -1213,7 +1241,7 @@ impl Account {
             cx,
         );
         if let Some(reader) = reader {
-            self.ask_keys_kept(cx);
+            self.ask_to_keep_keys(cx);
             self.move_key(reader, cx);
             self.read_recovery_words(cx);
             self.add_shown_words(cx);

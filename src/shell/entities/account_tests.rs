@@ -1164,13 +1164,16 @@ fn an_account_made_where_its_key_may_go_is_led_to_a_passkey_or_a_recovery_key(
             opened(account, 0xab, cx);
         });
         resolved(&account, None, cx);
-        assert_eq!(state(&account, cx).keys_kept, kept);
+        let before = state(&account, cx).keys_kept;
+        assert_eq!(before, KeysKept::Unpromised, "asked with no account");
         account.update(cx, |account, cx| {
             account.account_created(Ok((9, "ada".into())), cx)
         });
         assert_eq!(shown(&screen, cx), "Phrase", "left with one key");
         account.update(cx, Account::phrase_close);
         assert_eq!(shown(&screen, cx), "Desk", "held to it");
+        resolved(&account, Some((9, "ada".into())), cx);
+        assert_eq!(state(&account, cx).keys_kept, kept);
     }
     keeps_keys_for_test(Some(true));
 }

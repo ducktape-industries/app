@@ -1646,7 +1646,7 @@ fn a_visitor_is_asked_to_keep_keys_only_once_there_is_an_account_to_keep(cx: &mu
     let (_visits, visitor) = opened(None, cx);
     assert_eq!(kept(&visitor, cx), KeysKept::Unasked);
     visitor.update(cx, |account, cx| account.create_account(cx));
-    assert_eq!(kept(&visitor, cx), KeysKept::MayGo);
+    assert_eq!(kept(&visitor, cx), KeysKept::Unpromised);
 
     let (_stays, member) = opened(Some((18, "eddy".into())), cx);
     assert_eq!(kept(&member, cx), KeysKept::MayGo);

@@ -10,10 +10,18 @@ thread_local! {
     static ASKED: RefCell<Option<js_sys::Promise>> = const { RefCell::new(None) };
 }
 
+fn storage() -> StorageManager {
+    crate::node::page().navigator().storage()
+}
+
+pub(super) fn says_so() -> rt::Fut<'static, bool> {
+    Box::pin(async { yes(storage().persisted()).await })
+}
+
 pub(super) fn asked() -> rt::Fut<'static, bool> {
     let promised = ASKED.with_borrow_mut(|asked| {
         let ask = || {
-            let storage = crate::node::page().navigator().storage();
+            let storage = storage();
             future_to_promise(async move { Ok(promised(&storage).await.into()) })
         };
         asked.get_or_insert_with(ask).clone()

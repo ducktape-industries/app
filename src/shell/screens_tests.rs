@@ -674,6 +674,11 @@ fn the_account_name_goes_only_with_the_account_steps(cx: &mut TestAppContext) {
         "",
         "a new account step kept the old name"
     );
+    let takes_the_keys = native.update(|window, cx| {
+        let field = &view.read(cx).launcher().read(cx).fields.name;
+        field.focused(window, cx)
+    });
+    assert!(takes_the_keys, "a name typed at once went nowhere");
 }
 
 #[gpui_kit::test]

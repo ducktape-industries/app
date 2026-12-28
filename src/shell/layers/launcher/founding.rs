@@ -1527,6 +1527,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_name_of_a_network_is_typed_at_once(cx: &mut TestAppContext) {
+        let (app, _, root, mut native) = open_console(Seed::boot(), cx);
+        show(Stage::Names, &app, &mut native);
+        (app.net.screen).update(&mut native, |screen, cx| screen.set(Screen::Founding, cx));
+        let launcher = root.read_with(&native, |root, _| root.launcher().clone());
+        let takes_the_keys = |native: &mut VisualTestContext| {
+            drawn(native);
+            native.update(|window, cx| {
+                let network = &launcher.read(cx).fields.network_name;
+                network.focused(window, cx)
+            })
+        };
+        assert!(
+            takes_the_keys(&mut native),
+            "opened, and typing went nowhere"
+        );
+        show(Stage::Attached(Box::new(pond())), &app, &mut native);
+        native.update(|window, cx| window.blur(cx));
+        assert!(!takes_the_keys(&mut native), "taken where no name is asked");
+        show(Stage::Names, &app, &mut native);
+        assert!(
+            takes_the_keys(&mut native),
+            "asked again on the same screen"
+        );
+        native.update(|window, cx| {
+            launcher.update(cx, |launcher, cx| {
+                launcher.fields.founder_name.focus(window, cx)
+            })
+        });
+        app.net.founding.update(&mut native, |_, cx| cx.notify());
+        assert!(!takes_the_keys(&mut native), "taken from another field");
+    }
+
+    #[gpui_kit::test]
     fn a_name_the_node_would_refuse_is_refused_while_it_is_typed(cx: &mut TestAppContext) {
         let (app, _, root, mut native) = open_console(founding(), cx);
         show(Stage::Names, &app, &mut native);
