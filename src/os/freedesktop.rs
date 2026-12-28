@@ -4,7 +4,11 @@
 //!
 //! A thread waits for each answer of the bus itself, in a `zbus::block_on`,
 //! which panics inside another one. So each wraps one wait and nothing else:
-//! [`call`], and [`listen`]'s for the next message, never what is done with it.
+//! [`Bus::call`], and [`listen`]'s for the next message, never what is done with it.
+//!
+//! A banner's number is its daemon's: one that died and was started again numbers from 1 again, so
+//! a number kept from before would name what someone has up now and hasn't read. A [`Banner`] is
+//! the number and its daemon together, and the number is said to no other.
 
 use super::{ANSWER, DECLINE, DEFAULT};
 use ducktape_host::locale::Tongue;
@@ -29,10 +33,33 @@ const NOTIFICATIONS: Address = Address {
     interface: "org.freedesktop.Notifications",
 };
 
-struct Address {
-    destination: &'static str,
+const BUS: Address = Address {
+    destination: "org.freedesktop.DBus",
+    path: "/org/freedesktop/DBus",
+    interface: "org.freedesktop.DBus",
+};
+
+struct Address<'a> {
+    destination: &'a str,
     path: &'static str,
     interface: &'static str,
+}
+
+/// A banner that was raised: the daemon that raised it, by the name the bus gave that connection
+/// alone, and the number it has there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Banner {
+    daemon: String,
+    number: u32,
+}
+
+impl Banner {
+    fn at(&self) -> Address<'_> {
+        Address {
+            destination: &self.daemon,
+            ..NOTIFICATIONS
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,29 +78,16 @@ fn sounding(kind: NoticeKind, daemon_sounds: bool) -> Sounding {
 }
 
 trait Bus {
-    fn flag(&self, at: &Address, method: &str) -> Option<bool>;
-    fn property(&self, at: &Address, name: &str) -> Option<zbus::OwnedVariant>;
-}
+    /// One method of `at` called with `asked`, and the bus's answer waited for.
+    fn call(
+        &self,
+        at: &Address,
+        method: &str,
+        asked: &(impl serde::Serialize + zbus::DynamicType),
+    ) -> zbus::Result<zbus::Message>;
 
-/// One method of `at` called with `asked`, and the bus's answer waited for.
-fn call(
-    bus: &zbus::Connection,
-    at: &Address,
-    method: &str,
-    asked: &(impl serde::Serialize + zbus::DynamicType),
-) -> zbus::Result<zbus::Message> {
-    zbus::block_on(bus.call_method(
-        Some(at.destination),
-        at.path,
-        Some(at.interface),
-        method,
-        asked,
-    ))
-}
-
-impl Bus for zbus::Connection {
     fn flag(&self, at: &Address, method: &str) -> Option<bool> {
-        let reply = call(self, at, method, &()).ok()?;
+        let reply = self.call(at, method, &()).ok()?;
         reply.body().deserialize::<bool>().ok()
     }
 
@@ -82,19 +96,43 @@ impl Bus for zbus::Connection {
             interface: "org.freedesktop.DBus.Properties",
             ..*at
         };
-        let reply = call(self, &properties, "Get", &(at.interface, name)).ok()?;
+        let reply = self.call(&properties, "Get", &(at.interface, name)).ok()?;
         reply.body().deserialize::<zbus::OwnedVariant>().ok()
     }
 }
 
-fn capabilities(bus: &zbus::Connection) -> Vec<String> {
-    call(bus, &NOTIFICATIONS, "GetCapabilities", &())
+impl Bus for zbus::Connection {
+    fn call(
+        &self,
+        at: &Address,
+        method: &str,
+        asked: &(impl serde::Serialize + zbus::DynamicType),
+    ) -> zbus::Result<zbus::Message> {
+        zbus::block_on(self.call_method(
+            Some(at.destination),
+            at.path,
+            Some(at.interface),
+            method,
+            asked,
+        ))
+    }
+}
+
+/// The daemon that answers for the service now, if one does.
+fn answering(bus: &impl Bus) -> Option<String> {
+    let asked = (NOTIFICATIONS.destination,);
+    let reply = bus.call(&BUS, "GetNameOwner", &asked).ok()?;
+    reply.body().deserialize::<String>().ok()
+}
+
+fn capabilities(bus: &impl Bus) -> Vec<String> {
+    bus.call(&NOTIFICATIONS, "GetCapabilities", &())
         .and_then(|reply| reply.body().deserialize::<Vec<String>>())
         .unwrap_or_default()
 }
 
-fn server(bus: &zbus::Connection) -> String {
-    call(bus, &NOTIFICATIONS, "GetServerInformation", &())
+fn server(bus: &impl Bus) -> String {
+    bus.call(&NOTIFICATIONS, "GetServerInformation", &())
         .and_then(|reply| {
             reply
                 .body()
@@ -230,8 +268,10 @@ fn session_bus() -> Option<&'static zbus::Connection> {
 /// The banner a chain's tag is standing under, so the next notice under
 /// that tag replaces it instead of stacking a second one: two networks'
 /// programs may share a tag, and each stands.
-fn standing() -> &'static Mutex<HashMap<(String, String), u32>> {
-    static STANDING: OnceLock<Mutex<HashMap<(String, String), u32>>> = OnceLock::new();
+type Standing = HashMap<(String, String), Banner>;
+
+fn standing() -> &'static Mutex<Standing> {
+    static STANDING: OnceLock<Mutex<Standing>> = OnceLock::new();
     STANDING.get_or_init(Mutex::default)
 }
 
@@ -244,25 +284,31 @@ pub(super) fn markup_escaped(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// What a click on each clickable banner opens, by banner id.
-fn clicks() -> &'static Mutex<HashMap<u32, Click>> {
-    static CLICKS: OnceLock<Mutex<HashMap<u32, Click>>> = OnceLock::new();
+/// What a click on each clickable banner opens.
+fn clicks() -> &'static Mutex<HashMap<Banner, Click>> {
+    static CLICKS: OnceLock<Mutex<HashMap<Banner, Click>>> = OnceLock::new();
     CLICKS.get_or_init(Mutex::default)
 }
 
 #[derive(Debug, PartialEq)]
 enum Said {
-    Token(u32, String),
-    Action(u32, String),
+    Token(Banner, String),
+    Action(Banner, String),
 }
 
-fn acted(tokens: &mut HashMap<u32, String>, said: Said) -> Option<(u32, String, Option<String>)> {
+fn acted(
+    tokens: &mut HashMap<Banner, String>,
+    said: Said,
+) -> Option<(Banner, String, Option<String>)> {
     match said {
         Said::Token(banner, token) => {
             tokens.insert(banner, token);
             None
         }
-        Said::Action(banner, action) => Some((banner, action, tokens.remove(&banner))),
+        Said::Action(banner, action) => {
+            let token = tokens.remove(&banner);
+            Some((banner, action, token))
+        }
     }
 }
 
@@ -296,9 +342,18 @@ fn listen(bus: &zbus::Connection) {
                     };
                     let header = message.header();
                     let told = message.body().deserialize::<(u32, String)>();
-                    let said = match (header.member().map(|member| member.as_str()), told) {
-                        (Some("ActivationToken"), Ok((banner, token))) => Said::Token(banner, token),
-                        (Some("ActionInvoked"), Ok((banner, action))) => Said::Action(banner, action),
+                    let (Some(member), Some(daemon), Ok((number, word))) =
+                        (header.member(), header.sender(), told)
+                    else {
+                        continue;
+                    };
+                    let banner = Banner {
+                        daemon: daemon.as_str().to_owned(),
+                        number,
+                    };
+                    let said = match member.as_str() {
+                        "ActivationToken" => Said::Token(banner, word),
+                        "ActionInvoked" => Said::Action(banner, word),
                         _ => continue,
                     };
                     let Some((banner, action, activation)) = acted(&mut tokens, said) else {
@@ -309,13 +364,13 @@ fn listen(bus: &zbus::Connection) {
                         .expect("banner clicks")
                         .get(&banner)
                         .cloned();
-                    tracing::info!(target: "ducktape::app", banner, %action, known = click.is_some(), activation = activation.is_some(), "the notification daemon said a banner was acted on");
+                    tracing::info!(target: "ducktape::app", banner = banner.number, %action, known = click.is_some(), activation = activation.is_some(), "the notification daemon said a banner was acted on");
                     let Some(click) = click else {
                         continue;
                     };
                     // a call's Decline is this device's alone (SPEC D11)
                     if action == DECLINE {
-                        declined(banner);
+                        declined(&banner);
                     } else if let Some(click) = super::pressed(click, &action) {
                         super::clicked(click, activation);
                     }
@@ -340,16 +395,16 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
     // the host's notice (a click opens Updates) replaces the one any of
     // this session's processes left standing
     let host = click == Some(Click::Updates);
-    let replaces = match host {
-        true => host_banner().unwrap_or(0),
-        false => replaced(&standing, notice),
+    let before = match host {
+        true => host_banner(bus),
+        false => replaced(&standing, notice).cloned(),
     };
-    match notify(bus, notice, replaces, click.is_some()) {
+    match notify(bus, notice, before.as_ref(), click.is_some()) {
         Ok(raised) => {
             if host {
-                keep_host_banner(Some(raised));
+                keep_host_banner(bus, Some(&raised));
             } else if !notice.tag.is_empty() {
-                standing.insert((notice.chain.clone(), notice.tag.clone()), raised);
+                standing.insert((notice.chain.clone(), notice.tag.clone()), raised.clone());
             }
             let mut clicks = clicks().lock().expect("banner clicks");
             match click {
@@ -371,12 +426,12 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
 }
 
 /// The banner `notice` replaces: the one standing under its chain's tag;
-/// none (0) with no tag.
-fn replaced(standing: &HashMap<(String, String), u32>, notice: &Notice) -> u32 {
+/// none with no tag.
+fn replaced<'a>(standing: &'a Standing, notice: &Notice) -> Option<&'a Banner> {
     let under = (notice.chain.clone(), notice.tag.clone());
     match notice.tag.is_empty() {
-        true => 0,
-        false => standing.get(&under).copied().unwrap_or(0),
+        true => None,
+        false => standing.get(&under),
     }
 }
 
@@ -384,12 +439,12 @@ fn replaced(standing: &HashMap<(String, String), u32>, notice: &Notice) -> u32 {
 /// that keeps a banner after its action would leave it up); the centre
 /// holding its chain's log hears it (the one in hand, or that network's
 /// followed set).
-fn declined(banner: u32) {
+fn declined(banner: &Banner) {
     let under = standing()
         .lock()
         .expect("standing notices")
         .iter()
-        .find(|(_, raised)| **raised == banner)
+        .find(|(_, raised)| *raised == banner)
         .map(|(under, _)| under.clone());
     if let Some((chain, tag)) = under {
         withdraw(&chain, std::slice::from_ref(&tag));
@@ -400,70 +455,76 @@ fn declined(banner: u32) {
 /// The banners standing under `tags` on `chain`, closed.
 pub(super) fn withdraw(chain: &str, tags: &[String]) {
     let mut standing = standing().lock().expect("standing notices");
-    let closed: Vec<u32> = (tags.iter())
+    let over: Vec<Banner> = (tags.iter())
         .filter_map(|tag| standing.remove(&(chain.to_owned(), tag.clone())))
         .collect();
     drop(standing);
-    closed.into_iter().for_each(close);
+    if let Some(bus) = session_bus() {
+        over.iter().for_each(|banner| taken_down(bus, banner));
+    }
 }
 
-/// One banner closed (`CloseNotification`).
-fn close(banner: u32) {
-    clicks().lock().expect("banner clicks").remove(&banner);
-    let Some(bus) = session_bus() else {
-        return;
-    };
-    if let Err(error) = call(bus, &NOTIFICATIONS, "CloseNotification", &(banner,)) {
+fn taken_down(bus: &impl Bus, banner: &Banner) {
+    clicks().lock().expect("banner clicks").remove(banner);
+    close(bus, banner);
+}
+
+/// One banner closed (`CloseNotification`) by the daemon that raised it:
+/// once that one is gone, so is the banner, and nobody is asked.
+fn close(bus: &impl Bus, banner: &Banner) {
+    if let Err(error) = bus.call(&banner.at(), "CloseNotification", &(banner.number,)) {
         tracing::debug!(target: "ducktape::app", %error, "a standing banner was not closed");
     }
 }
 
 /// The host's notice down, whichever of this session's processes raised it.
 pub(super) fn withdraw_host() {
-    let Some(banner) = host_banner() else {
-        return;
-    };
-    keep_host_banner(None);
-    clicks().lock().expect("banner clicks").remove(&banner);
     let Some(bus) = session_bus() else {
         return;
     };
-    if let Err(error) = call(bus, &NOTIFICATIONS, "CloseNotification", &(banner,)) {
-        tracing::debug!(target: "ducktape::app", %error, "the host's banner was not closed");
-    }
+    let Some(banner) = host_banner(bus) else {
+        return;
+    };
+    keep_host_banner(bus, None);
+    taken_down(bus, &banner);
 }
 
-/// Where the host's banner id is kept for the session's other processes:
-/// `<boot id> <banner id>` beside the app's log (whose dir `main` makes at
-/// its start). The daemon numbers banners per boot, so an id from another
-/// boot is none of ours.
-// ponytail: a daemon restarted within one boot numbers afresh, and a kept
-// id may then name another app's banner; the boot id guards a reboot only.
+/// Where the host's banner is kept for the session's other processes, beside
+/// the app's log (whose dir `main` makes at its start), as [`keeping`] writes it.
 fn host_banner_path() -> Option<std::path::PathBuf> {
     let log = crate::backend::app_log_path().ok()?;
     Some(log.with_file_name("update-notice"))
 }
 
-fn boot_id() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .unwrap_or_default()
-        .trim()
-        .to_string()
+/// `<bus> <daemon> <number>`: a daemon's name is its own on one bus alone, and
+/// the next login has another bus.
+fn keeping(bus: &str, banner: &Banner) -> String {
+    format!("{bus} {} {}\n", banner.daemon, banner.number)
 }
 
-/// The host's banner standing in this boot, if one is.
-fn host_banner() -> Option<u32> {
+/// The banner [`keeping`] wrote, if it was raised on `bus`.
+fn kept(text: &str, bus: &str) -> Option<Banner> {
+    let mut words = text.split_whitespace();
+    let (on, daemon, number) = (words.next()?, words.next()?, words.next()?);
+    let banner = Banner {
+        daemon: daemon.to_owned(),
+        number: number.parse().ok()?,
+    };
+    (on == bus).then_some(banner)
+}
+
+/// The host's banner standing on this session's bus, if one is.
+fn host_banner(bus: &zbus::Connection) -> Option<Banner> {
     let text = std::fs::read_to_string(host_banner_path()?).ok()?;
-    let (boot, banner) = text.trim().split_once(' ')?;
-    (boot == boot_id()).then(|| banner.parse().ok()).flatten()
+    kept(&text, bus.server_guid().as_str())
 }
 
-fn keep_host_banner(banner: Option<u32>) {
+fn keep_host_banner(bus: &zbus::Connection, banner: Option<&Banner>) {
     let Some(path) = host_banner_path() else {
         return;
     };
     let _ = match banner {
-        Some(banner) => std::fs::write(&path, format!("{} {banner}\n", boot_id())),
+        Some(banner) => std::fs::write(&path, keeping(bus.server_guid().as_str(), banner)),
         None => std::fs::remove_file(&path),
     };
 }
@@ -514,32 +575,17 @@ fn request(
     (actions, hints, if call { 0 } else { -1 })
 }
 
-/// One `Notify` request: `(app_name, replaces_id, app_icon, summary,
-/// body, actions, hints, expire_timeout)` → the banner's id.
 fn notify(
-    bus: &zbus::Connection,
+    bus: &impl Bus,
     notice: &Notice,
-    replaces: u32,
+    before: Option<&Banner>,
     clickable: bool,
-) -> zbus::Result<u32> {
+) -> zbus::Result<Banner> {
     let capabilities = capabilities(bus);
     let daemon_sounds = capabilities.iter().any(|capability| capability == "sound");
     let sounding = sounding(notice.kind, daemon_sounds || !cfg!(feature = "av"));
     let sound = (sounding == Sounding::Hint).then(sound_file).flatten();
-    let (actions, hints, timeout) = request(notice, clickable, sound, super::tongue());
-    let body = markup_escaped(&notice.body);
-    let asked = (
-        "Ducktape",
-        replaces,
-        "",
-        notice.headline(),
-        body.as_str(),
-        actions,
-        hints,
-        timeout,
-    );
-    let reply = call(bus, &NOTIFICATIONS, "Notify", &asked)?;
-    let raised = reply.body().deserialize::<u32>()?;
+    let raised = raise(bus, notice, before, clickable, sound)?;
     if sounding == Sounding::Itself && !quiet(bus, &server(bus), &capabilities) {
         #[cfg(feature = "av")]
         quack();
@@ -547,29 +593,68 @@ fn notify(
     Ok(raised)
 }
 
+/// One `Notify` request, `(app_name, replaces_id, app_icon, summary, body,
+/// actions, hints, expire_timeout)` → the banner's number: in place of
+/// `before` while the daemon that raised that one still answers for the
+/// service, and beside whatever is up otherwise.
+fn raise(
+    bus: &impl Bus,
+    notice: &Notice,
+    before: Option<&Banner>,
+    clickable: bool,
+    sound: Option<String>,
+) -> zbus::Result<Banner> {
+    let (actions, hints, timeout) = request(notice, clickable, sound, super::tongue());
+    let body = markup_escaped(&notice.body);
+    let replaces =
+        before.filter(|banner| answering(bus).as_deref() == Some(banner.daemon.as_str()));
+    let asked = (
+        "Ducktape",
+        replaces.map_or(0, |banner| banner.number),
+        "",
+        notice.headline(),
+        body.as_str(),
+        actions,
+        hints,
+        timeout,
+    );
+    let at = replaces.map_or(NOTIFICATIONS, Banner::at);
+    let reply = bus.call(&at, "Notify", &asked)?;
+    let header = reply.header();
+    let daemon = header.sender().ok_or(zbus::Error::MissingField)?;
+    Ok(Banner {
+        daemon: daemon.as_str().to_owned(),
+        number: reply.body().deserialize::<u32>()?,
+    })
+}
+
 #[cfg(test)]
 #[test]
 fn a_click_carries_the_token_the_daemon_sent_for_it() {
     let mut tokens = HashMap::new();
-    let token = |banner, token: &str| Said::Token(banner, token.into());
-    let action = |banner, action: &str| Said::Action(banner, action.into());
+    let banner = |number| Banner {
+        daemon: ":1.7".into(),
+        number,
+    };
+    let token = |number, token: &str| Said::Token(banner(number), token.into());
+    let action = |number, action: &str| Said::Action(banner(number), action.into());
     assert_eq!(acted(&mut tokens, token(5, "kwin-42")), None);
     assert_eq!(
         acted(&mut tokens, action(5, "default")),
-        Some((5, "default".into(), Some("kwin-42".into())))
+        Some((banner(5), "default".into(), Some("kwin-42".into())))
     );
     assert_eq!(
         acted(&mut tokens, action(5, "default")),
-        Some((5, "default".into(), None)),
+        Some((banner(5), "default".into(), None)),
         "a token is spent on the click it came for"
     );
     assert_eq!(acted(&mut tokens, token(6, "mako-7")), None);
     assert_eq!(
         acted(&mut tokens, action(7, "default")),
-        Some((7, "default".into(), None)),
+        Some((banner(7), "default".into(), None)),
         "another banner's token is not this one's"
     );
-    assert!(tokens.contains_key(&6));
+    assert!(tokens.contains_key(&banner(6)));
 }
 
 #[cfg(test)]
@@ -732,6 +817,15 @@ impl FakeBus {
 
 #[cfg(test)]
 impl Bus for FakeBus {
+    fn call(
+        &self,
+        _: &Address,
+        _: &str,
+        _: &(impl serde::Serialize + zbus::DynamicType),
+    ) -> zbus::Result<zbus::Message> {
+        Err(zbus::Error::Unsupported)
+    }
+
     fn flag(&self, at: &Address, method: &str) -> Option<bool> {
         let key = (
             at.destination.to_owned(),
@@ -856,16 +950,135 @@ fn one_tag_on_two_chains_stands_twice() {
         chain: chain.into(),
         ..Notice::default()
     };
-    let standing = HashMap::from([(("garage#01".into(), "chat/#general".into()), 5)]);
+    let garages = Banner {
+        daemon: ":1.7".into(),
+        number: 5,
+    };
+    let under = ("garage#01".into(), "chat/#general".into());
+    let standing = HashMap::from([(under, garages.clone())]);
     assert_eq!(
         replaced(&standing, &on("duckpond#02")),
-        0,
+        None,
         "garage's was replaced"
     );
-    assert_eq!(replaced(&standing, &on("garage#01")), 5);
+    assert_eq!(replaced(&standing, &on("garage#01")), Some(&garages));
     let untagged = Notice {
         tag: String::new(),
         ..on("garage#01")
     };
-    assert_eq!(replaced(&standing, &untagged), 0);
+    assert_eq!(replaced(&standing, &untagged), None);
+}
+
+#[cfg(test)]
+/// A bus with one notifications daemon on it, which has a new name there and
+/// numbers from 1 again each time it is started.
+#[derive(Default)]
+struct FakeDaemon {
+    started: std::cell::Cell<u32>,
+    last: std::cell::Cell<u32>,
+    up: std::cell::RefCell<std::collections::BTreeMap<u32, String>>,
+}
+
+#[cfg(test)]
+impl FakeDaemon {
+    fn starts_again(&self) {
+        self.started.set(self.started.get() + 1);
+        self.last.set(0);
+        self.up.borrow_mut().clear();
+    }
+
+    fn up(&self) -> Vec<String> {
+        self.up.borrow().values().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+impl Bus for FakeDaemon {
+    fn call(
+        &self,
+        at: &Address,
+        method: &str,
+        asked: &(impl serde::Serialize + zbus::DynamicType),
+    ) -> zbus::Result<zbus::Message> {
+        type Asked = (
+            String,
+            u32,
+            String,
+            String,
+            String,
+            Vec<String>,
+            HashMap<String, zbus::OwnedVariant>,
+            i32,
+        );
+        let daemon = format!(":1.{}", self.started.get());
+        let somebody_else = at.destination.starts_with(':') && at.destination != daemon;
+        if somebody_else {
+            return Err(zbus::Error::Failure("no such name on the bus".into()));
+        }
+        let said = zbus::Message::method_call(at.path, method).build(asked)?;
+        let answer = zbus::Message::method_return(&said.header()).sender(daemon.clone());
+        match method {
+            "GetNameOwner" => answer.build(&daemon),
+            "CloseNotification" => {
+                let number = said.body().deserialize::<u32>()?;
+                self.up.borrow_mut().remove(&number);
+                answer.build(&())
+            }
+            "Notify" => {
+                let (_, replaces, _, title, ..) = said.body().deserialize::<Asked>()?;
+                let number = match replaces {
+                    0 => self.last.get() + 1,
+                    standing => standing,
+                };
+                self.last.set(self.last.get().max(number));
+                self.up.borrow_mut().insert(number, title);
+                answer.build(&number)
+            }
+            _ => Err(zbus::Error::Unsupported),
+        }
+    }
+}
+
+#[cfg(test)]
+/// orthory's daemon died of a notice and was started again (task 2696). What
+/// the app raised before that is read later on, and gets a newer notice: what
+/// the daemon has up since, under the same number, is unread and stays.
+#[test]
+fn a_daemon_started_again_keeps_what_it_raised_since() {
+    let bus = FakeDaemon::default();
+    let up = |title: &str, before: Option<&Banner>| {
+        let notice = Notice {
+            title: title.into(),
+            ..Notice::default()
+        };
+        raise(&bus, &notice, before, false, None).unwrap()
+    };
+    let before = up("before it died", None);
+    bus.starts_again();
+    let unread = up("unread", None);
+    assert_eq!(before.number, unread.number, "it numbers from 1 again");
+
+    close(&bus, &before);
+    assert_eq!(bus.up(), ["unread"]);
+    let next = up("next", Some(&before));
+    assert_eq!(bus.up(), ["unread", "next"]);
+
+    up("newer", Some(&next));
+    assert_eq!(bus.up(), ["unread", "newer"], "one tag stands once");
+    close(&bus, &unread);
+    assert_eq!(bus.up(), ["newer"]);
+}
+
+#[cfg(test)]
+/// The host's banner is found again by this session's other processes, and by
+/// none of the next login's.
+#[test]
+fn the_hosts_banner_is_kept_for_its_own_bus() {
+    let banner = Banner {
+        daemon: ":1.7".into(),
+        number: 5,
+    };
+    let text = keeping("0fe1", &banner);
+    assert_eq!(kept(&text, "0fe1"), Some(banner));
+    assert_eq!(kept(&text, "93ab"), None);
 }
