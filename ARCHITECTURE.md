@@ -325,8 +325,12 @@ programs and then moves the pin here.
   again. And a socket ends by itself once this computer loses the address it
   left from (`ending_with_its_address`, `crates/rt/src/net.rs`): Apple's kernel
   ends it, and Linux's says which address went to whoever listens. A page's
-  sockets are the browser's to end. The connections its requests go over
-  are this process's to that node too (`Session`, in the same file), kept
+  sockets are the browser's to end. A page sends an upload as one `Blob`
+  gathered first (`post_stream`, `crates/noded-client/src/net/web.rs`), never as
+  a stream: browsers take a stream over https alone, and WebKit 27 says that it
+  takes one and then fails the request, so nothing asked beforehand can tell.
+  The connections this process's requests go over
+  are its own to that node too (`Session`, in the same file), kept
   however long they rest, so a press after a pause opens none. Over HTTP/2,
   spoken wherever a node offers it, requests made at one moment share one, and
   it is pinged as a live connection is (`live_wire::KEEP_ALIVE`), since what
@@ -863,7 +867,7 @@ are drawn with the faces of the first of them that writes in Han or Hangul
 
 The app's own sentences are data. Each crate that says something keeps its own in
 its `pack/`, a file a language, English and Korean, and its build script
-(programs' `crates/sdk/sentences`) gives code each by its name: `phrase!(left,
+(programs `crates/sdk/sentences`) gives code each by its name: `phrase!(left,
 by)` is the sentence before anyone reads it, `say!(t, left, by)` what it says to
 one reader, with its values and their names checked as it compiles. A label, a
 notice or a sheet takes `Words`, a state or an error a `Phrase`, and the layer

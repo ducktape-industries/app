@@ -8,7 +8,7 @@ use crate::{Error, Result, refusal};
 use bytes::Bytes;
 use futures::channel::{mpsc, oneshot};
 use futures::{Stream, StreamExt as _};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -67,7 +67,7 @@ impl Net {
     }
 
     pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
-        self.send(url, "GET", None, headers, false).await
+        self.send(url, "GET", None, headers).await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
@@ -81,7 +81,7 @@ impl Net {
         body: Vec<u8>,
     ) -> Result<Answer> {
         let body = js_sys::Uint8Array::from(&body[..]).into();
-        self.send(url, "POST", Some(body), headers, false).await
+        self.send(url, "POST", Some(body), headers).await
     }
 
     pub(crate) async fn post_stream(
@@ -89,17 +89,8 @@ impl Net {
         url: &str,
         body: impl Stream<Item = std::io::Result<Vec<u8>>> + 'static,
     ) -> Result<Answer> {
-        let streamed = url.starts_with("https://") && streams_requests();
-        if streamed {
-            let parts = body.map(|part| match part {
-                Ok(bytes) => Ok(JsValue::from(js_sys::Uint8Array::from(&bytes[..]))),
-                Err(error) => Err(JsValue::from_str(&error.to_string())),
-            });
-            let stream = wasm_streams::ReadableStream::from_stream(parts).into_raw();
-            return self.send(url, "POST", Some(stream.into()), &[], true).await;
-        }
         let blob = folded(body).await?;
-        self.send(url, "POST", Some(blob.into()), &[], false).await
+        self.send(url, "POST", Some(blob.into()), &[]).await
     }
 
     pub(crate) fn lost(&self, _: &str) {}
@@ -213,16 +204,12 @@ impl Net {
         method: &str,
         body: Option<JsValue>,
         headers: &[(String, String)],
-        duplex: bool,
     ) -> Result<Answer> {
         let init = web_sys::RequestInit::new();
         init.set_method(method);
         init.set_redirect(web_sys::RequestRedirect::Manual);
         if let Some(body) = &body {
             init.set_body(body);
-        }
-        if duplex {
-            js_sys::Reflect::set(&init, &"duplex".into(), &"half".into()).map_err(unsent)?;
         }
         let abort = web_sys::AbortController::new().map_err(unsent)?;
         init.set_signal(Some(&abort.signal()));
@@ -361,35 +348,6 @@ async fn folded(body: impl Stream<Item = std::io::Result<Vec<u8>>>) -> Result<we
         sofar = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(unsent)?;
     }
     Ok(sofar)
-}
-
-fn streams_requests() -> bool {
-    thread_local! {
-        static STREAMS: bool = asks_for_duplex();
-    }
-    STREAMS.with(|streams| *streams)
-}
-
-fn asks_for_duplex() -> bool {
-    let asked = Rc::new(Cell::new(false));
-    let getter = Closure::<dyn FnMut() -> JsValue>::new({
-        let asked = asked.clone();
-        move || {
-            asked.set(true);
-            JsValue::from_str("half")
-        }
-    });
-    let init = js_sys::Object::new();
-    let descriptor = js_sys::Object::new();
-    let built = web_sys::ReadableStream::new().ok().and_then(|stream| {
-        js_sys::Reflect::set(&init, &"method".into(), &"POST".into()).ok()?;
-        js_sys::Reflect::set(&init, &"body".into(), &stream).ok()?;
-        js_sys::Reflect::set(&descriptor, &"get".into(), getter.as_ref()).ok()?;
-        js_sys::Object::define_property(&init, &"duplex".into(), &descriptor);
-        web_sys::Request::new_with_str_and_init("", init.unchecked_ref()).ok()
-    });
-    let typed = built.is_none_or(|request| request.headers().has("content-type").unwrap_or(true));
-    asked.get() && !typed
 }
 
 fn said(error: &JsValue) -> String {
