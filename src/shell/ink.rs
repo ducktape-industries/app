@@ -512,7 +512,10 @@ impl RenderOnce for Copyable {
             text,
             ink,
         } = self;
-        let copies = Copies::of(&id, window, cx);
+        let copies = Copies::of_value(&id, shown.clone(), window, cx);
+        let drawn =
+            |shown: Words| (div().min_w_0().child(shown)).when(!whole, |shown| shown.truncate());
+        let value = copies.value(drawn, cx);
         let name = name.unwrap_or_else(|| {
             ducktape_host::locale::says(cx, format!("Copy {shown}"), format!("{shown} 복사"))
         });
@@ -524,10 +527,12 @@ impl RenderOnce for Copyable {
             cx,
         );
         let hover = ink.surface;
-        let value = reaching(div())
+        let control = reaching(div())
             .id(id)
             .control(Role::Button, name)
-            .when_some(beside.clone(), |value, said| value.aria_description(said))
+            .when_some(beside.clone(), |control, said| {
+                control.aria_description(said)
+            })
             .min_w_0()
             .px(px(4.))
             .mx(px(-4.))
@@ -540,13 +545,9 @@ impl RenderOnce for Copyable {
                 cx.stop_propagation();
                 super::spoken::copy(&copies, text.to_string(), cx)
             })
-            .child(marked(
-                (div().min_w_0().child(shown)).when(!whole, |shown| shown.truncate()),
-                beside,
-                &ink,
-            ))
+            .child(marked(value, beside, &ink))
             .child(mark);
-        crate::a11y::keyboard(value, ink.ring(false))
+        crate::a11y::keyboard(control, ink.ring(false))
     }
 }
 

@@ -213,6 +213,8 @@ pub enum Intent {
     /// minimum width and the width it asks are known, and the desk widens
     /// a window under them.
     Seated,
+    /// What a view was opened for stands whole ([`Seat::has_come`]): it has said all it had to say of it.
+    Came,
     /// `host.float`: its pane in a window of its own, at a press or key.
     Float(wire::methods::Float),
     /// `host.unfloat`: its pane back on the desk it left.

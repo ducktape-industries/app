@@ -22,8 +22,8 @@ fn session_key_path(keyring: &str) -> Result<PathBuf, Phrase> {
     keystore::wallet::active_user_key(&keystore_root(keyring)?).map_err(|error| {
         tracing::info!(target: "ducktape::keys", %error, "no password-locked key named");
         phrase(
-            "This device's key needs attention: try again, or read without a key.",
-            "이 기기의 키를 확인해야 합니다. 다시 시도하거나 키 없이 읽으세요.",
+            "This device's key needs attention: try again.",
+            "이 기기의 키를 확인해야 합니다. 다시 시도해 주세요.",
         )
     })
 }

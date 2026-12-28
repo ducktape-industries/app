@@ -5,8 +5,8 @@ use crate::locale::{Phrase, Words, phrase, says};
 use crate::motion::done_for_a_moment;
 use futures::FutureExt as _;
 use gpui_kit::{
-    App, ClipboardItem, ClipboardWriteError, Div, Entity, Hsla, ParentElement as _, SharedString,
-    Styled as _, Window, div,
+    AnimationClock, App, ClipboardItem, ClipboardWriteError, Div, Entity, Hsla,
+    InteractiveElement as _, ParentElement as _, SharedString, Stateful, Styled as _, Window, div,
 };
 
 /// Why a text is not on the clipboard, and what gets it there. The log keeps the platform's own
@@ -48,20 +48,36 @@ pub fn copy(
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Answered {
     times: u64,
     is_refused: bool,
+    value: Option<Words>,
+    mark: AnimationClock,
 }
 
 /// How often what was asked to be copied at a control was answered, and how the last was, known for as
-/// long as the control is drawn.
+/// long as the control is drawn. `value` is what stands there to be copied, as it is shown, where the
+/// control stands for one: the value that was copied stays in place of a newer one while its mark stands.
 #[derive(Clone)]
-pub struct Copies(Entity<Answered>);
+pub struct Copies {
+    answered: Entity<Answered>,
+    value: Option<Words>,
+}
 
 impl Copies {
     pub fn of(id: &SharedString, window: &mut Window, cx: &mut App) -> Self {
-        Self(window.use_keyed_state(id.clone(), cx, |_, _| Answered::default()))
+        Self {
+            answered: window.use_keyed_state(id.clone(), cx, |_, _| Answered::default()),
+            value: None,
+        }
+    }
+
+    pub fn of_value(id: &SharedString, shown: Words, window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            value: Some(shown),
+            ..Self::of(id, window, cx)
+        }
     }
 
     /// Copies `text`; `heard` is told as [`copy`] tells it.
@@ -71,24 +87,28 @@ impl Copies {
         cx: &mut App,
         heard: impl FnOnce(&Result<(), Phrase>, &mut App) + 'static,
     ) {
-        let answered = self.0.clone();
+        let Self { answered, value } = self.clone();
         copy(text, cx, move |written, cx| {
             heard(&written, cx);
             answered.update(cx, |answered, cx| {
-                answered.times += 1;
-                answered.is_refused = written.is_err();
+                *answered = Answered {
+                    times: answered.times + 1,
+                    is_refused: written.is_err(),
+                    value,
+                    mark: AnimationClock::default(),
+                };
                 cx.notify()
             });
         });
     }
 
     pub fn times(&self, cx: &App) -> u64 {
-        self.0.read(cx).times
+        self.answered.read(cx).times
     }
 
     /// The last answer in a word.
     pub fn said(&self, cx: &App) -> Words {
-        match self.0.read(cx).is_refused {
+        match self.answered.read(cx).is_refused {
             true => says(cx, "Failed", "실패"),
             false => says(cx, "Copied", "복사됨"),
         }
@@ -97,8 +117,30 @@ impl Copies {
     /// The last answer over what `rests` there, for a moment from each: `done`, or `failed` for one the
     /// clipboard refused.
     pub fn mark(&self, done: Div, failed: Div, rests: Div, cx: &App) -> Div {
-        let Answered { times, is_refused } = *self.0.read(cx);
-        done_for_a_moment(times, if is_refused { failed } else { done }, rests)
+        let answered = self.answered.read(cx);
+        let mark = match answered.is_refused {
+            true => failed,
+            false => done,
+        };
+        match answered.times {
+            0 => div().relative().flex_none().child(rests),
+            _ => done_for_a_moment(&answered.mark, mark, rests),
+        }
+    }
+
+    pub fn value(&self, drawn: impl Fn(Words) -> Div, cx: &App) -> Stateful<Div> {
+        let answered = self.answered.read(cx);
+        let copied = (answered.value.clone()).filter(|copied| Some(copied) != self.value.as_ref());
+        let stands = div().children(self.value.clone().map(&drawn));
+        let value = match copied {
+            Some(copied) => {
+                let copied = div().child(crate::a11y::said_otherwise(drawn(copied)));
+                done_for_a_moment(&answered.mark, copied, stands)
+            }
+            None => stands,
+        };
+        let shrinks = value.flex_initial().min_w_0();
+        div().id("value").min_w_0().child(shrinks)
     }
 
     /// The last answer in a word, drawn: the control's own name says what it copies.

@@ -218,6 +218,20 @@ pub async fn is_uninvited(client: &RpcClient, seat: &NetworkSeat) -> Result<bool
     }
 }
 
+pub async fn answers_without_a_persons_key(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+) -> Result<bool, Phrase> {
+    use noded_client::identity::{by_invite_alone, reads_as};
+    let (network, reader) = (seat.network(), crate::contract::os().reader());
+    if !by_invite_alone(client, network, &*reader).await? {
+        return Ok(true);
+    }
+    let key = noded_client::Signer::public_key(&*reader).to_vec();
+    let account = reads_as(client, network, key, &*reader).await?;
+    Ok(account.is_some())
+}
+
 #[cfg(feature = "reach")]
 pub fn invite_spent(client: &RpcClient) {
     super::spend_invite(client.endpoint());

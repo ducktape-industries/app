@@ -270,6 +270,19 @@ impl Client {
         }
     }
 
+    #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
+    pub fn unanswered(self, asked: impl Fn(&str) + Send + Sync + 'static) -> Client {
+        let asked: std::sync::Arc<dyn Fn(&str) + Send + Sync> = std::sync::Arc::new(asked);
+        let session = session::Session::over(|deadlines| {
+            let net = match deadlines {
+                Some(_) => self.reads(),
+                None => self.http(),
+            };
+            net.clone().unanswered(asked.clone())
+        });
+        Client { session, ..self }
+    }
+
     pub fn reading_as(mut self, readers: Readers) -> Client {
         self.readers = Some(readers);
         self

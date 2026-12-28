@@ -1,11 +1,14 @@
 //! What a person sees in a pane's place from the press that opens another screen there to that screen whole.
 use crate::runtime::{Intent, Roster, intent_for_test, seat_drawing_for_test};
-use crate::shell::entities::Spot;
-use crate::shell::layers::tests::{frame, line, pane, pop_out, run_spot, tree_renders};
+use crate::shell::entities::{Entities, Spot};
+use crate::shell::layers::tests::{self, frame, line, pane, pop_out, run_spot, tree_renders};
 use crate::shell::panes_tests::{bare_desk, console, key};
 use crate::shell::{PaneMessage, WindowRoot, layout};
+use ducktape_host::locale::Tongue;
 use ducktape_host::motion::LONGEST_KEPT;
-use gpui_kit::{Entity, Modifiers, Styled as _, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{
+    Entity, LOADING_DELAY, Modifiers, Styled as _, TestAppContext, VisualTestContext, point, px,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -32,6 +35,25 @@ fn seen<'a>(screens: &[&'a str], native: &mut VisualTestContext) -> Option<&'a s
     let painted = words(native);
     let screen_of = |words: &String| screens.iter().copied().find(|screen| screen == words);
     painted.iter().rev().find_map(screen_of)
+}
+
+fn last_tab_seen(
+    programs: &[&'static str],
+    app: &Entities,
+    native: &mut VisualTestContext,
+) -> Option<&'static str> {
+    let labels: Vec<_> = native.update(|_, cx| {
+        let rows = app.rail.read(cx).rows();
+        let label = |&program: &&'static str| {
+            let content = layout::Content::View(program);
+            crate::shell::panes::label(rows, content, Tongue::English).to_string()
+        };
+        programs.iter().map(label).collect()
+    });
+    let labels: Vec<_> = labels.iter().map(String::as_str).collect();
+    let last = seen(&labels, native)?;
+    let nth = labels.iter().position(|label| *label == last)?;
+    Some(programs[nth])
 }
 
 fn in_front(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> Option<&'static str> {
@@ -92,6 +114,67 @@ fn a_screen_that_takes_long_is_said_to_load(cx: &mut TestAppContext) {
     ducktape_host::frames::deliver(&mut native, 2 * LONGEST_KEPT.duration);
     assert_eq!(seen(&["first"], &mut native), None);
     assert!(!keeps_something(&view, &mut native));
+}
+
+#[gpui_kit::test]
+fn a_tab_and_its_screen_turn_in_one_step(cx: &mut TestAppContext) {
+    const FIRST: &str = "strip-one";
+    const NEXT: &str = "strip-two";
+    let (app, _, view, mut native) = console(cx);
+    seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    opens(FIRST, &view, &mut native);
+    let tab = |native: &mut VisualTestContext| last_tab_seen(&[FIRST, NEXT], &app, native);
+    assert_eq!(tab(&mut native), Some(FIRST));
+
+    opens(NEXT, &view, &mut native);
+    assert_eq!(in_front(&view, &mut native), Some(NEXT));
+    assert_eq!(seen(&["first", "next"], &mut native), Some("first"));
+    assert_eq!(tab(&mut native), Some(FIRST), "over the screen that stood");
+
+    seat_drawing_for_test(&app.net.network, NEXT, 400, line("next"));
+    frames(&mut native);
+    assert_eq!(seen(&["first", "next"], &mut native), Some("next"));
+    assert_eq!(tab(&mut native), Some(NEXT));
+}
+
+#[gpui_kit::test]
+fn a_tab_answers_the_press_ahead_of_a_screen_that_takes_long(cx: &mut TestAppContext) {
+    const FIRST: &str = "strip-stood";
+    const NEXT: &str = "strip-waited";
+    const LAST: &str = "strip-last";
+    let (app, _, view, mut native) = console(cx);
+    seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    opens(FIRST, &view, &mut native);
+    opens(NEXT, &view, &mut native);
+    let tab = |native: &mut VisualTestContext| last_tab_seen(&[FIRST, NEXT, LAST], &app, native);
+    assert_eq!(tab(&mut native), Some(FIRST));
+    ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
+    assert_eq!(tab(&mut native), Some(NEXT));
+    assert_eq!(seen(&["first"], &mut native), Some("first"));
+
+    opens(LAST, &view, &mut native);
+    assert_eq!(tab(&mut native), Some(LAST), "a tab that turned went back");
+    assert_eq!(seen(&["first"], &mut native), Some("first"));
+}
+
+#[gpui_kit::test]
+fn a_press_on_the_strip_meets_the_tab_that_came_ahead_of_its_screen(cx: &mut TestAppContext) {
+    const FIRST: &str = "strip-behind";
+    const NEXT: &str = "strip-closed-at-once";
+    let (app, _, view, mut native) = console(cx);
+    seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    opens(FIRST, &view, &mut native);
+    opens(NEXT, &view, &mut native);
+    let tab = last_tab_seen(&[FIRST, NEXT], &app, &mut native);
+    assert_eq!(tab, Some(FIRST), "what stood is seen still");
+    native.update(|window, cx| {
+        let front = view.read(cx).layout(cx).focused();
+        let close = tests::native(None, &format!("pane/{front}/close"), window, cx);
+        let pressed = ducktape_host::ax::natives::press(&close, "click", window, cx);
+        assert_eq!(pressed, Ok(()));
+    });
+    frames(&mut native);
+    assert_eq!(in_front(&view, &mut native), Some(FIRST));
 }
 
 #[gpui_kit::test]
@@ -170,6 +253,13 @@ fn a_tab_brought_up_by_a_link_is_seen_first_where_the_link_leads(cx: &mut TestAp
     );
     assert!(left_its_place.get());
     assert_eq!(seen(&["from", "linked"], &mut native), Some("linked"));
+    let its_name_is_out = native.update(|_, cx| {
+        let layout = view.read(cx).layout(cx);
+        let mut panes = layout.panes.iter();
+        let pane = panes.find(|pane| pane.instance == linked);
+        pane.expect("its pane is open").name_is_out()
+    });
+    assert!(!its_name_is_out, "it stands whole, and named nothing");
 }
 
 #[gpui_kit::test]
@@ -220,9 +310,21 @@ fn the_bare_desk_stays_until_a_screen_has_come_over_it(cx: &mut TestAppContext) 
         let painted = words(native);
         desk.iter().all(|words| painted.contains(words))
     };
+    let its_words = |native: &mut VisualTestContext| {
+        native.update(|window, _| {
+            let painted = window.painted_words();
+            let its_own = painted.filter(|(words, _)| desk.contains(&words.to_string()));
+            its_own
+                .map(|(words, at)| (words.to_string(), at))
+                .collect::<Vec<_>>()
+        })
+    };
     assert!(says_all(&mut native));
+    let stood = its_words(&mut native);
     opens(NEXT, &view, &mut native);
     assert_eq!(in_front(&view, &mut native), Some(NEXT));
+    assert_eq!(its_words(&mut native), stood, "nothing moved");
+    ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
     assert!(says_all(&mut native), "{desk:?}: {:?}", words(&mut native));
     seat_drawing_for_test(&app.net.network, NEXT, 400, line("next"));
     frames(&mut native);

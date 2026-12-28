@@ -1,7 +1,7 @@
 //! `Account`'s flows, as the reducer's tests had them: every way between
 //! the screens as one table, the key and account steps' guards, and what
-//! the desktop does on the account's events (a lock's toast, a new
-//! account's Help, a network left).
+//! the desktop does on the account's events (a new account's Help, a
+//! network left).
 use super::super::{WindowKey, WindowKind};
 use super::tests::{active, desk_of, programs, session};
 use super::{Account, AccountStep, Entities, Screen, Slice};
@@ -1127,17 +1127,45 @@ fn a_network_left_before_its_programs_are_read_greets_nobody(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
+fn a_lock_is_said_by_the_screen_it_leads_to_alone(cx: &mut TestAppContext) {
     let (entities, _) = desktop(cx);
     entities
         .account
         .update(cx, |account, cx| opened(account, 0xab, cx));
     entities.account.update(cx, |account, cx| account.lock(cx));
     cx.run_until_parked();
+    assert_eq!(shown(&entities.screen, cx), "Unlock");
     let toast = entities
         .toast
         .read_with(cx, |toast, _| toast.passing().clone());
-    assert_eq!(toast.of(Tongue::English), "Locked");
+    assert!(toast.is_empty(), "a notice stands over that screen");
+}
+
+#[gpui_kit::test]
+fn reading_is_offered_where_the_network_answers_and_no_account_is_on_its_way(
+    cx: &mut TestAppContext,
+) {
+    let (account, screen) = unlock(cx);
+    let offered =
+        |cx: &mut TestAppContext| account.read_with(cx, |account, cx| account.offers_reading(cx));
+    assert!(!offered(cx), "nothing said that it answers");
+    let unanswered = || Err(Phrase::as_is("no answer"));
+    for (said, offers) in [
+        (Ok(true), true),
+        (unanswered(), true),
+        (Ok(false), false),
+        (unanswered(), false),
+        (Ok(true), true),
+    ] {
+        account.update(cx, |account, cx| {
+            account.heard_whether_it_answers_without_key(said, cx)
+        });
+        assert_eq!(offered(cx), offers);
+    }
+    screen.update(cx, |screen, cx| {
+        screen.set(Screen::Unlock { awaiting: true }, cx);
+    });
+    assert!(!offered(cx), "the open key's account is on its way");
 }
 
 #[gpui_kit::test]

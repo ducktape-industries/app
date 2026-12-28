@@ -769,6 +769,10 @@ mod tests {
     #[gpui_kit::test]
     fn words_whose_network_does_not_answer_stay_to_be_sent_again(cx: &mut TestAppContext) {
         let (join, shared, cx) = typing_the_words(cx);
+        (shared.account).update(cx, |account, _| {
+            let chain = account.seat().chain().to_owned();
+            account.seed_network("", &chain, "")
+        });
         write(&join, PAPER, cx);
         for _ in 0..2 {
             press(cx, "join/recover-submit");

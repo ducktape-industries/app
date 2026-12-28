@@ -248,11 +248,7 @@ impl LauncherLayer {
                 id: "uninvited",
                 caption: self.node_caption(cx),
                 now: None,
-                footer: Footer {
-                    links: vec![self.not_now(&ink, cx)],
-                    actions: Vec::from_iter(open),
-                    ..Footer::default()
-                },
+                footer: self.back_to_networks(None, None, open, t),
                 label: t.says("Account", "계정"),
                 headline: uninvited.title,
                 lead: Some(uninvited.about),

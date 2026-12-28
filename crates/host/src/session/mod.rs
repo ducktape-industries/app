@@ -414,12 +414,11 @@ pub mod tests {
             let roster = network.roster().clone();
             let nodes = Nodes {
                 known,
-                reach: Reach::nodes(),
+                reach: still(),
                 keys,
             };
             let mut session = Session::new(chain, account, screen, network, roster, nodes, cx);
             session.apart_from_runtime();
-            session.heads_through(quiet());
             session
         })
     }
@@ -493,12 +492,16 @@ pub mod tests {
         let access = |_: &str| -> AccessSource {
             std::rc::Rc::new(|_| futures::future::pending().boxed_local())
         };
+        let client = |seat: &crate::backend::NetworkSeat, origin: &str| {
+            seat.client(origin).unanswered(|_| ())
+        };
         Reach {
             status: std::rc::Rc::new(status),
             address: std::rc::Rc::new(status),
             heads: std::rc::Rc::new(|_: &str| quiet()),
             access: std::rc::Rc::new(access),
             door: std::rc::Rc::new(|_: &str| futures::future::pending().boxed_local()),
+            client: std::rc::Rc::new(client),
         }
     }
 

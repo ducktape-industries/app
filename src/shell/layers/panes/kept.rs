@@ -1,7 +1,7 @@
-//! What stood in a pane's place, kept over the pane until that has come (`Seat::has_come`): a press turns one
-//! screen into the next, with nothing white or half drawn between them. It is the last frame's drawing, which
-//! no press, key or reader meets.
-use super::PaneView;
+//! What stood in a pane's place, kept over the pane until that has come (`Seat::has_come`): nothing white or half
+//! drawn is seen between them. The strip turns with the screen, or ahead of it once that is a wait. What is kept is
+//! the last frame's drawing, which no press, key or reader meets: on the strip they meet the pane that came.
+use super::{PaneView, Strip};
 use crate::ui::layout::Frame;
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::render::passed_by_tab;
@@ -17,6 +17,20 @@ fn over_the_page() -> Div {
 
 pub(super) fn meets_the_press() -> Div {
     over_the_page().occlude()
+}
+
+pub(super) fn unseen_over_what_stood(strip: AnyElement, stood: Entity<Strip>) -> AnyElement {
+    let picture = crate::a11y::leaving(over_the_page().id("stood"))
+        .overflow_hidden()
+        .child(AnyView::from(stood).cached(StyleRefinement::default().size_full()));
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(passed_by_tab(
+            crate::a11y::never_inspected(picture).into_any_element(),
+        ))
+        .child(div().occlude().opacity(0.).child(strip))
+        .into_any_element()
 }
 
 pub(super) fn bare_desk(desk: impl IntoElement) -> Stateful<Div> {
@@ -65,31 +79,53 @@ impl Stood {
     }
 }
 
-/// What stood in a place, for as long as it stays there.
+/// What stood in a place, for as long as it stays there and as its strip does.
 struct Keeps {
     stood: Stood,
+    strip_stays: Tween,
     stays: Tween,
     clock: AnimationClock,
 }
 
 impl Keeps {
     fn asked(stood: Stood, window: &Window, cx: &App) -> Self {
-        let stays = Tween::start(motion::LONGEST_KEPT, cx).as_asked(window, cx);
+        let stays_for = |motion| Tween::start(motion, cx).as_asked(window, cx);
+        let stays = stays_for(motion::LONGEST_KEPT);
         Self {
             stood,
+            strip_stays: stays_for(motion::UNTIL_A_WAIT),
             stays,
             clock: AnimationClock::begun(stays.started),
         }
     }
 
+    fn passes_to_the_next(self, window: &Window, cx: &App) -> Self {
+        Self {
+            strip_stays: self.strip_stays,
+            ..Self::asked(self.stood, window, cx)
+        }
+    }
+
+    fn strip_stands(&self, cx: &App) -> bool {
+        !self.strip_stays.done(motion::now(cx))
+    }
+
     // At the ids it stood at, by which gpui has its drawing still: at others its views would render again.
     fn element(&self, id_it_stood_at: impl Into<ElementId>, drawn: impl IntoElement) -> AnyElement {
-        let draws_again_at_its_end = Animation::new(self.stays.motion.duration)
-            .with_steps(1)
-            .essential();
+        let its_strip_turns = self.strip_stays.started + self.strip_stays.motion.duration;
+        let its_strip = its_strip_turns.saturating_duration_since(self.stays.started);
+        let the_rest = self.stays.motion.duration.saturating_sub(its_strip);
+        let legs = [its_strip, the_rest]
+            .into_iter()
+            .filter(|leg| !leg.is_zero());
+        let draws_again_after = |leg| Animation::new(leg).with_steps(1).essential();
         let drawn = over_the_page()
             .child(drawn)
-            .with_animation(id_it_stood_at, draws_again_at_its_end, |drawn, _| drawn)
+            .with_animations(
+                id_it_stood_at,
+                legs.map(draws_again_after).collect(),
+                |drawn, _, _| drawn,
+            )
             .on_clock(&self.clock);
         passed_by_tab(drawn.into_any_element())
     }
@@ -143,11 +179,12 @@ impl Kept {
                         if there.instance == pane.instance {
                             return over_it;
                         }
-                        let stood = match over_it {
-                            Some(over_one_passed_by) => over_one_passed_by.stood,
-                            None => Stood::Pane(there.clone()),
-                        };
-                        Some(Keeps::asked(stood, window, cx))
+                        Some(match over_it {
+                            Some(over_one_passed_by) => {
+                                over_one_passed_by.passes_to_the_next(window, cx)
+                            }
+                            None => Keeps::asked(Stood::Pane(there.clone()), window, cx),
+                        })
                     })
                 }
             };
@@ -164,25 +201,38 @@ impl Kept {
         }
     }
 
+    pub(super) fn strip_that_stood(&self, where_comes: u64, cx: &App) -> Option<Entity<Strip>> {
+        let keeps = self.over.get(&where_comes)?;
+        match &keeps.stood {
+            Stood::Pane(place) if keeps.strip_stands(cx) => Some(place.view.read(cx).strip.clone()),
+            Stood::Pane(_) | Stood::BareDesk => None,
+        }
+    }
+
     pub(super) fn desk_that_stood(
         &self,
         desk: impl IntoElement,
         strip_that_comes: f32,
         ground: Hsla,
+        cx: &App,
     ) -> Option<AnyElement> {
         let mut kept = self.over.values();
         let keeps = kept.find(|keeps| matches!(keeps.stood, Stood::BareDesk))?;
+        let above = match keeps.strip_stands(cx) {
+            true => 0.,
+            false => strip_that_comes,
+        };
         let desk = crate::a11y::leaving(div().id(BARE)).size_full().child(desk);
         let where_it_stood = over_the_page()
-            .top(px(-strip_that_comes))
+            .top(px(-above))
             .child(keeps.element(STANDS_BARE, desk));
-        let under_the_strip = over_the_page()
-            .top(px(strip_that_comes))
+        let what_is_kept = over_the_page()
+            .top(px(above))
             .overflow_hidden()
             .bg(ground)
             .child(where_it_stood)
-            .child(meets_the_press());
-        Some(under_the_strip.into_any_element())
+            .child(meets_the_press().top(px(strip_that_comes - above)));
+        Some(what_is_kept.into_any_element())
     }
 }
 

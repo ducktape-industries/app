@@ -1299,6 +1299,21 @@ fn a_pane_at_no_thing_waits_for_no_name() {
 }
 
 #[test]
+fn a_view_that_stands_whole_and_named_nothing_is_not_waited_for() {
+    let (mut layout, silent) = just_opened(true);
+    layout.came(silent);
+    assert!(!name_is_out(&layout, silent));
+
+    let (mut layout, names) = just_opened(true);
+    layout.say_title(names, String::new());
+    layout.came(names);
+    assert!(
+        name_is_out(&layout, names),
+        "its view names things, and not this one yet"
+    );
+}
+
+#[test]
 fn a_name_waits_unsaid_for_the_item_it_is_of_and_a_view_that_names_nothing_is_not_waited_for() {
     let (mut layout, names) = just_opened(true);
     layout.set_showing(names, Some("7".into()));

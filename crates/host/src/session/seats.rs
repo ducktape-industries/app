@@ -65,6 +65,8 @@ pub enum SeatsEvent {
     Title(u64, String),
     /// `program`'s view came: a window placed before it is widened to it.
     Seated(&'static str),
+    /// What the pane with this layout `instance` was opened for stands whole.
+    Came(u64),
     /// From the pane (`program`, `instance`): a link to open.
     OpenLink(&'static str, u64, String),
     OpenLinkFrom(&'static str, u64, String, u64),
@@ -380,6 +382,7 @@ impl Seats {
                 .session
                 .update(cx, |_, cx| cx.emit(SessionEvent::Failed(why))),
             Intent::Seated => cx.emit(SeatsEvent::Seated(program)),
+            Intent::Came => cx.emit(SeatsEvent::Came(instance)),
             Intent::OpenLink(link) => cx.emit(SeatsEvent::OpenLink(program, instance, link)),
             Intent::OpenLinkFrom(link, origin) => {
                 cx.emit(SeatsEvent::OpenLinkFrom(program, instance, link, origin))

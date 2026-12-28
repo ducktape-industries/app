@@ -312,9 +312,12 @@ pub type AccessSource =
 pub type DoorAnswer =
     LocalBoxFuture<'static, Result<Option<noded_client::wire::HaloDoor>, noded_client::Error>>;
 
-/// How a session reaches a node: the status asks, the heads, the access info and the door of the
-/// node this device follows at each origin, and the status of whatever node answers at an address
-/// itself.
+/// The client a network's account, runtime and halo ask the node at an origin through.
+pub type ClientSource = Rc<dyn Fn(&backend::NetworkSeat, &str) -> backend::RpcClient>;
+
+/// How a session reaches a node: the status asks, the heads, the access info, the door and the
+/// client of the node this device follows at each origin, and the status of whatever node answers
+/// at an address itself.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
@@ -322,6 +325,7 @@ pub struct Reach {
     pub heads: Rc<dyn Fn(&str) -> HeadsSource>,
     pub access: Rc<dyn Fn(&str) -> AccessSource>,
     pub door: Rc<dyn Fn(&str) -> DoorAnswer>,
+    pub client: ClientSource,
 }
 
 /// What every Net hands its Session from `Common`: the nodes this device knows and how it reaches
@@ -336,12 +340,14 @@ pub struct Nodes {
 impl Reach {
     /// The node's own `/v1/status` and heads.
     pub fn nodes() -> Self {
+        let client = |seat: &backend::NetworkSeat, origin: &str| seat.client(origin);
         Self {
             status: Rc::new(Session::status_source),
             address: Rc::new(Session::address_source),
             heads: Rc::new(Session::heads_source),
             access: Rc::new(Session::access_source),
             door: Rc::new(Session::door_answer),
+            client: Rc::new(client),
         }
     }
 
@@ -556,6 +562,14 @@ impl Session {
     #[cfg(any(test, feature = "test-support"))]
     pub fn door_through(&mut self, door: impl Fn() -> DoorAnswer + 'static) {
         self.reach.door = Rc::new(move |_: &str| door());
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn client_through(
+        &mut self,
+        client: impl Fn(&backend::NetworkSeat, &str) -> backend::RpcClient + 'static,
+    ) {
+        self.reach.client = Rc::new(client);
     }
 
     pub(super) fn hand_runtime(
@@ -865,7 +879,7 @@ impl Session {
             cx,
         );
         let seat = self.keys.of(&chain, &self.state.network);
-        let client = seat.client(origin);
+        let client = (self.reach.client)(&seat, &origin);
         self.hand_runtime(&client, &seat, cx);
     }
 
@@ -1226,7 +1240,7 @@ impl Session {
         };
         let network = saved.network.clone();
         let seat = self.keys.of(&chain, &network);
-        let client = seat.client(origin.to_owned());
+        let client = (self.reach.client)(&seat, origin);
         let kept = self.attempt_choice.is_none_or(|verified| {
             (self.known.clone()).update(cx, |known, cx| known.verify(&chain, origin, verified, cx))
         });
@@ -1416,7 +1430,7 @@ impl Session {
         let chain = crate::runtime::chain_of(&status);
         let network = status.network.clone();
         let seat = self.keys.of(&chain, &network);
-        let client = seat.client(origin.clone());
+        let client = (self.reach.client)(&seat, &origin);
         let reached = backend::RecentEndpoint {
             url: origin.clone(),
             network: network.clone(),

@@ -298,9 +298,7 @@ impl OverlayLayer {
             heading(t.says("Shortcuts", "단축키"), ink),
             note("settings/shortcuts/about", what, ink.muted),
         ];
-        if !shortcuts::any_changed(held, self.prefs.read(cx).get()) {
-            return head;
-        }
+        let differs = shortcuts::any_changed(held, self.prefs.read(cx).get());
         let layer = cx.entity().downgrade();
         let asks = move |asks: bool| {
             let layer = layer.clone();
@@ -312,13 +310,13 @@ impl OverlayLayer {
             }
         };
         let acts = div().flex().flex_wrap().items_center().gap(px(12.));
-        head.push(match self.asks_all_back {
+        head.push(match self.asks_all_back & differs {
             false => acts.pt(px(12.)).child(ink::button(
                 "settings/shortcuts/all-back",
                 t.says("Reset all", "모두 처음대로"),
                 ink::Kind::Small,
                 asks(true),
-                false,
+                !differs,
                 ink,
             )),
             true => {
@@ -848,6 +846,15 @@ mod tests {
         let (app, _, _, mut desk) = panes_tests::console(cx);
         let mut native = page(&app, &mut desk);
         let as_they_came = [Does::NewWindow, Does::CloseWindow].map(|does| row(does, &mut native));
+        let stands_at = |name: &str, native: &mut VisualTestContext| {
+            let shown = drawn(native);
+            let is_the_row = |role: &str, shown: &str| role == "Button" && shown == name;
+            let row = shown
+                .iter()
+                .find(|(role, shown, _)| is_the_row(role, shown));
+            row.unwrap_or_else(|| panic!("no {name} in {shown:?}")).2[1]
+        };
+        let stood_at = stands_at(&as_they_came[0], &mut native);
         press(&as_they_came[0], &mut native);
         presses("secondary-w", &mut native);
         assert!(
@@ -861,8 +868,14 @@ mod tests {
         presses("secondary-w", &mut native);
         press("Move it here", &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, &format!("New tab, {}", told_as("W"))));
+        let moved = format!("New tab, {}", told_as("W"));
+        assert!(named(&shown, &moved));
         assert!(named(&shown, "Close the tab, no key"));
+        assert_eq!(
+            stands_at(&moved, &mut native),
+            stood_at,
+            "the way back pushed the list down"
+        );
 
         press("Reset Close the tab", &mut native);
         press("Move it here", &mut native);
@@ -877,7 +890,11 @@ mod tests {
         for row in &as_they_came {
             assert!(named(&shown, row), "{row}");
         }
-        assert!(!named(&shown, "Reset all"), "there is nothing to reset");
+        press("Reset all", &mut native);
+        assert!(
+            !named(&drawn(&mut native), "Cancel"),
+            "there is nothing to reset"
+        );
     }
 
     /// Shift and ` as a platform hands it on.

@@ -4447,10 +4447,11 @@ impl Windows {
             let shown = self.consoles.all().map(|console| &console.net);
             shown.into_iter().find(waits).cloned()
         };
-        let net = match waiting {
-            Some(net) => net,
-            None => self.ask_net(None, cx),
-        };
+        let net = waiting.unwrap_or_else(|| {
+            let net = self.ask_net(None, cx);
+            (net.session).update(cx, |session, cx| session.set_endpoint(String::new(), cx));
+            net
+        });
         self.front_console(&net, cx);
     }
 

@@ -304,6 +304,7 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
 fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
+    seed.account.network_answers_without_key = true;
     let (view, mut native) = open(seed, cx);
     let nodes = native.update(draw);
     find(&nodes, "Button", "Read without a key");
@@ -536,6 +537,57 @@ fn a_password_the_model_wiped_leaves_the_field_empty(cx: &mut TestAppContext) {
         "",
         "the field kept a password the model wiped"
     );
+}
+
+fn is_named(nodes: &serde_json::Value, name: &str) -> bool {
+    let mut nodes = nodes.as_array().expect("the nodes drawn").iter();
+    nodes.any(|node| node["name"] == name)
+}
+
+fn is_painted(said: &str, native: &mut VisualTestContext) -> bool {
+    native.update(|window, _| {
+        let mut painted = window.painted_words();
+        painted.any(|(words, _)| &**words == said)
+    })
+}
+
+#[gpui_kit::test]
+fn a_network_that_answers_no_stranger_offers_no_reading_and_no_way_past_its_invite(
+    cx: &mut TestAppContext,
+) {
+    let mut seed = Seed::boot();
+    seed.screen = Screen::Unlock { awaiting: false };
+    seed.account.uninvited = true;
+    let (view, mut native) = open(seed, cx);
+    let nodes = native.update(draw);
+    assert!(is_named(&nodes, "Networks"));
+    assert!(!is_named(&nodes, "Read without a key"));
+
+    let its_name = Screen::Account {
+        step: AccountStep::Name,
+    };
+    set_screen(&view, its_name, &mut native);
+    let nodes = native.update(draw);
+    assert!(is_painted("New people come in by invite", &mut native));
+    assert!(is_named(&nodes, "Networks"));
+    assert!(!is_named(&nodes, "Not now"));
+}
+
+#[gpui_kit::test]
+fn a_key_handed_over_is_waited_for_no_more(cx: &mut TestAppContext) {
+    const WAITS: &str = "Waiting for the system to hand it over";
+    const DONE: &str = "The system handed it over";
+    let mut seed = Seed::boot();
+    seed.screen = Screen::Unlock { awaiting: false };
+    let (view, mut native) = open(seed, cx);
+    native.update(draw);
+    assert!(is_painted(WAITS, &mut native));
+    assert!(!is_painted(DONE, &mut native));
+
+    set_screen(&view, Screen::Unlock { awaiting: true }, &mut native);
+    native.update(draw);
+    assert!(is_painted(DONE, &mut native));
+    assert!(!is_painted(WAITS, &mut native));
 }
 
 #[gpui_kit::test]
@@ -985,6 +1037,17 @@ fn testpond_page(url: &str, cx: &mut TestAppContext) -> (Entity<WindowRoot>, Vis
 }
 
 #[gpui_kit::test]
+fn a_network_a_test_says_is_known_is_never_asked_anything_at_its_address(cx: &mut TestAppContext) {
+    let node = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = node.local_addr().unwrap();
+    let (_page, native) = testpond_page(&format!("http://{address}"), cx);
+    native.run_until_parked();
+    let tests_own = std::net::TcpStream::connect(address).unwrap();
+    let (_, first) = node.accept().unwrap();
+    assert_eq!(first, tests_own.local_addr().unwrap(), "the app came first");
+}
+
+#[gpui_kit::test]
 fn settings_leads_from_the_halo_to_this_computers_page_where_a_view_names_one(
     cx: &mut TestAppContext,
 ) {
@@ -1040,6 +1103,7 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     use super::layers::tests::{native as control, press, show};
     use ducktape_host::session::NodeRun;
     const URL: &str = "http://127.0.0.1:53244";
+    const MOVED: &str = "http://127.0.0.1:53245";
     let (view, mut native) = testpond_page(URL, cx);
     let nodes = entities(&view, &mut native).common.local_nodes.clone();
     nodes.update(&mut native, |nodes, cx| {
@@ -1066,6 +1130,21 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
         assert_eq!(shown(&mut native), nth + 1, "{address}");
         assert_eq!(said(&mut native).as_deref(), Some("Copied"), "{address}");
     }
+
+    nodes.update(&mut native, |nodes, cx| {
+        let run = NodeRun::Running {
+            address: MOVED.into(),
+            refused: None,
+        };
+        nodes.seed("/nodes/9".into(), ("testpond-9".into(), 9), run, cx)
+    });
+    let stands_with_what_it_marks = addresses.len() + 1;
+    assert_eq!(shown(&mut native), stands_with_what_it_marks);
+    let moved = "Copy the address of this computer's node, 127.0.0.1:53245";
+    press(moved, &mut native);
+    assert_eq!(copied(&mut native).as_deref(), Some(MOVED));
+    assert_eq!(shown(&mut native), addresses.len());
+
     let refusal = gpui_kit::ClipboardWriteError::Denied("NotAllowedError".into());
     native.refuse_clipboard_writes(Some(refusal));
     press(addresses[0], &mut native);
@@ -1076,7 +1155,7 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     native.refuse_clipboard_writes(None);
 
     roving::press_by_key(&mut native, "shell:settings/node/address");
-    assert_eq!(copied(&mut native).as_deref(), Some(URL));
+    assert_eq!(copied(&mut native).as_deref(), Some(MOVED));
 
     show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
     native.update(|window, cx| {

@@ -52,12 +52,14 @@ impl TabDrawn {
 
 /// What a pane's title strip shows: never its frame, so a line dragged leaves it still until another tab
 /// fits. `within` is the folders its item sits in, none until the view has said the item's name, which would
-/// push them aside, and `name_is_out` while that name is still to come. `alone` is the pane shown alone on a
+/// push them aside, and `name_is_out` while that name is still to come. `covered` is a pane whose place another
+/// has: only what stood there is drawn of its strip. `alone` is the pane shown alone on a
 /// desk that is split, none where nothing else would show; `tabs` are the windows it can turn to, itself among
 /// them, none where it is the only one, `fits` how many of them stand at once, and `open` which of its menus is.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct StripDrawn {
     pub(crate) here: bool,
+    pub(crate) covered: bool,
     pub(crate) index: usize,
     pub(crate) instance: u64,
     pub(crate) focused: bool,
@@ -239,6 +241,7 @@ impl PaneSources {
         let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
         let drawn = StripDrawn {
             here: true,
+            covered: layout.desk.is_some() && layout.covered(index),
             index,
             instance,
             focused: layout.front() == Some(index),

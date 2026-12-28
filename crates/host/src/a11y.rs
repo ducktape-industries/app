@@ -299,6 +299,16 @@ pub fn inspected<E: ParentElement>(element: E, _: impl FnOnce() -> Native) -> E 
     element
 }
 
+#[cfg(feature = "door")]
+pub fn never_inspected<E: ParentElement>(element: E) -> E {
+    element.child(crate::ax::natives::mask())
+}
+
+#[cfg(not(feature = "door"))]
+pub fn never_inspected<E: ParentElement>(element: E) -> E {
+    element
+}
+
 /// A control a keyboard reaches with Tab and presses with Enter or Space, as
 /// a pointer presses it. A pointer's press does not move focus to it, so
 /// pressing it leaves the caret where it was. Reached by Tab, it shows it
@@ -770,9 +780,9 @@ pub fn whole<E: InteractiveElement>(element: E) -> E {
 
 /// Marks the element's accessible node [`AX_PRIVATE`]: the recovery phrase.
 pub fn private<E: InteractiveElement + ParentElement>(element: E) -> E {
-    #[cfg(feature = "door")]
-    let element = element.child(crate::ax::natives::mask());
-    Patch::default().class_name(AX_PRIVATE).on(element)
+    Patch::default()
+        .class_name(AX_PRIVATE)
+        .on(never_inspected(element))
 }
 
 type Downs = Vec<(String, Option<WeakFocusHandle>)>;

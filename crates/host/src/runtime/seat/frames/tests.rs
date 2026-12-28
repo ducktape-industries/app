@@ -1083,6 +1083,7 @@ fn only_links_notices_failures_and_host_places_pass_up_from_a_frame() {
         Intent::Badge(1),
         Intent::Title("t".into()),
         Intent::Seated,
+        Intent::Came,
         Intent::Unfloat,
         Intent::Left(Default::default()),
         Intent::Showing("s".into()),

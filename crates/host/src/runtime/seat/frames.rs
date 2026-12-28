@@ -635,6 +635,7 @@ pub(super) fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::NetworkMark { .. }
         | Intent::Title(_)
         | Intent::Seated
+        | Intent::Came
         | Intent::Float(_)
         | Intent::Unfloat
         | Intent::Navigate(_)

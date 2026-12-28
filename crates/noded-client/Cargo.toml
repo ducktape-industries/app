@@ -23,6 +23,8 @@ publish = false
 
 [features]
 keyscheme = ["dep:keyscheme"]
+# a client whose node never answers (`Client::unanswered`), for tests in a process alone
+test-support = []
 
 [dependencies]
 abi.workspace = true

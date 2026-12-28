@@ -44,6 +44,7 @@ use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::ops::Range;
 use view_wire::methods::FrameLayout;
 
 mod kept;
@@ -82,50 +83,6 @@ fn strip_height(on_desk: bool) -> f32 {
         true => STRIP,
         false => TITLE,
     }
-}
-
-/// `label`, the program's name, where the name of what its pane shows would stand. While that name `is_out` the
-/// label is unseen until the wait is one, so of a thing named at once its own name is the only one read there.
-pub(in crate::shell) fn until_it_is_named(label: Div, is_out: bool) -> AnyElement {
-    match is_out {
-        true => ducktape_host::motion::once_it_is_a_wait(label, None),
-        false => label.into_any_element(),
-    }
-}
-
-pub(in crate::shell) fn strip_name(
-    label: &str,
-    (title, is_out): (Option<&str>, bool),
-    within: &[String],
-    ink: &super::super::ink::Ink,
-) -> AnyElement {
-    use super::super::ink::sans;
-    let name = || sans(500, 13.).text_color(ink.ink);
-    let label_drawn = match title {
-        Some(_) => sans(400, 13.).text_color(ink.muted),
-        None => name(),
-    };
-    let title = title.map(|title| name().min_w_0().truncate().child(title.to_owned()));
-    let folders_in_the_room_left = (!within.is_empty()).then(|| {
-        crate::a11y::said_otherwise(sans(400, 12.5))
-            .text_color(ink.muted)
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .child(within.join(" / "))
-    });
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .min_w_0()
-        .child(until_it_is_named(
-            label_drawn.flex_shrink_0().child(label.to_owned()),
-            is_out,
-        ))
-        .children(title)
-        .children(folders_in_the_room_left)
-        .into_any_element()
 }
 
 struct Drawn {
@@ -323,6 +280,7 @@ impl PaneLayer {
                 PaneView {
                     drawn: Observed::new(&slices.pane, cx),
                     drawn_as_it_stood: PaneDrawn::default(),
+                    strip_that_stood: None,
                     strip,
                     key,
                     kind,
@@ -536,6 +494,10 @@ impl Render for PaneLayer {
         let places: Vec<_> = places.collect();
         let desk_stood_bare = self.empty_desk.read(cx).stood_bare();
         self.kept.draws(&places, desk_stood_bare, window, cx);
+        for (instance, view) in &self.views {
+            let stood = self.kept.strip_that_stood(*instance, cx);
+            view.update(cx, |view, _| view.strip_that_stood = stood);
+        }
         let views = places.iter().enumerate().flat_map(|(rank, place)| {
             let what_stood = self.kept.pane_that_stood(place.instance);
             let drawn = std::iter::once(place.element()).chain(what_stood);
@@ -544,7 +506,7 @@ impl Render for PaneLayer {
         let ink =
             super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let strip = strip_height(console);
-        let desk_that_stood = self.kept.desk_that_stood(bare, strip, ink.bg);
+        let desk_that_stood = self.kept.desk_that_stood(bare, strip, ink.bg, cx);
         let desk_that_stood = desk_that_stood.map(|desk| crate::render::deferred::clipped(desk, 0));
         let over_the_panes = layout.panes.len();
         let lines = layout.lines().into_iter().enumerate();
@@ -676,6 +638,7 @@ pub(in crate::shell) struct PaneView {
     kind: WindowKind,
     drawn: Observed<Derived<PaneDrawn>>,
     drawn_as_it_stood: PaneDrawn,
+    strip_that_stood: Option<Entity<Strip>>,
     strip: Entity<Strip>,
     own: FocusHandle,
     body: Body,
@@ -827,6 +790,10 @@ impl Render for PaneView {
                 )
                 .into_any_element(),
         };
+        let strip = match self.strip_that_stood.clone() {
+            Some(stood) => kept::unseen_over_what_stood(strip, stood),
+            None => strip,
+        };
         self.place(&drawn, vec![strip, view.into_any_element()], &ink, cx)
     }
 }
@@ -836,6 +803,8 @@ pub(in crate::shell) struct Strip {
     kind: WindowKind,
     window: WeakEntity<WindowRoot>,
     drawn: Observed<Derived<StripDrawn>>,
+    drawn_as_it_stood: StripDrawn,
+    tabs_that_stand: Range<usize>,
     rows: Rows,
     stop: FocusHandle,
     overlays: Entity<Overlays>,
@@ -919,10 +888,13 @@ impl PaneAction {
         match self {
             Self::Another => (
                 "another",
-                t.says(
-                    format!("Open another {window}"),
-                    format!("{window} 하나 더 열기"),
-                ),
+                match content {
+                    Content::Empty => t.says("Open another empty tab", "빈 탭 하나 더 열기"),
+                    _ => t.says(
+                        format!("Open another {label} in a new tab"),
+                        format!("새 탭에 {label} 하나 더 열기"),
+                    ),
+                },
                 IconName::Plus,
             ),
             Self::Alone => (
@@ -995,6 +967,8 @@ impl Strip {
             kind,
             window: root,
             drawn: Observed::new(drawn, cx),
+            drawn_as_it_stood: StripDrawn::default(),
+            tabs_that_stand: 0..0,
             rows,
             stop: cx.focus_handle().tab_stop(true),
             overlays,
@@ -1060,12 +1034,12 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let hover = ink.surface;
-        let drawn = self.drawn.read(cx).get();
-        let (id, name, glyph) = action.parts(&drawn.label, drawn.content, Tongue::of(cx));
-        let known_as = format!("pane/{}/{id}", drawn.index);
+        let shown = &self.drawn_as_it_stood;
+        let (id, name, glyph) = action.parts(&shown.label, shown.content, Tongue::of(cx));
+        let known_as = format!("pane/{}/{id}", shown.index);
         let tip = ink::tip(name.clone());
         let name = match action.is_of_one_window() {
-            true => titled(name, drawn.title.as_deref()),
+            true => titled(name, shown.title.as_deref()),
             false => name,
         };
         let copies = copies.filter(|_| matches!(action, PaneAction::CopyLink | PaneAction::More));
@@ -1105,7 +1079,7 @@ impl Strip {
     }
 
     fn title_bar(&self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.drawn.read(cx).get().clone();
+        let shown = self.drawn_as_it_stood.clone();
         let StripDrawn {
             index,
             focused,
@@ -1141,7 +1115,7 @@ impl Strip {
             false => (lights.unwrap_or(12.), 2.),
         };
         let named = match shown.tabs.is_empty() {
-            true => Self::named(&shown, on_desk || handle, ink),
+            true => self.named(&shown, on_desk || handle, ink),
             false => self.tabs(&shown, ink, window, cx),
         };
         div()
@@ -1181,7 +1155,7 @@ impl Strip {
 
     /// The name of the window a strip shows, which carries it; in an OS window whose own title bar says it,
     /// room alone.
-    fn named(shown: &StripDrawn, says_it: bool, ink: &Ink) -> AnyElement {
+    fn named(&self, shown: &StripDrawn, says_it: bool, ink: &Ink) -> AnyElement {
         let title = div().flex().items_center().flex_1().min_w_0().h_full();
         let title = title.when(says_it, |title| {
             let said = std::iter::once(&*shown.label)
@@ -1190,19 +1164,40 @@ impl Strip {
             let said = Words::as_is(said.collect::<Vec<_>>().join(", "));
             let known_as = format!("pane/{}/title", shown.index);
             let named = div().id("title").flex_1().min_w_0();
-            title.child(
-                crate::a11y::read_as_known(named, known_as.into(), said).child(strip_name(
-                    &shown.label,
-                    (shown.title.as_deref(), shown.name_is_out),
-                    &shown.within,
-                    ink,
-                )),
-            )
+            let named = crate::a11y::read_as_known(named, known_as.into(), said);
+            title.child(named.child(self.name(shown, ink)))
         });
         let title_said = shown.title.clone();
         let words = title_said.unwrap_or_else(|| shown.label.to_string());
         let (id, load) = (("strip", shown.instance), Load::Own(shown.instance));
         lifts(id, load, words, title)
+    }
+
+    fn name(&self, shown: &StripDrawn, ink: &Ink) -> Div {
+        let name = || ink::sans(500, 13.).text_color(ink.ink);
+        let label = match shown.title {
+            Some(_) => ink::sans(400, 13.).text_color(ink.muted),
+            None => name(),
+        };
+        let label = label.flex_shrink_0().child(shown.label.clone());
+        let label = (self.rows).until_it_is_named(shown.instance, label, shown.name_is_out);
+        let title = (shown.title.clone()).map(|title| name().min_w_0().truncate().child(title));
+        let folders_in_the_room_left = (!shown.within.is_empty()).then(|| {
+            crate::a11y::said_otherwise(ink::sans(400, 12.5))
+                .text_color(ink.muted)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(shown.within.join(" / "))
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_w_0()
+            .child(label)
+            .children(title)
+            .children(folders_in_the_room_left)
     }
 
     fn permission_bar(
@@ -1214,7 +1209,7 @@ impl Strip {
         let t = Tongue::of(cx);
         use super::super::ink::*;
         use crate::runtime::notify::Permission;
-        let name = self.drawn.read(cx).get().label.clone();
+        let name = self.drawn_as_it_stood.label.clone();
         let at = crate::runtime::slug(program);
         let (notifications, prefs) = (self.notifications.clone(), self.prefs.clone());
         let button = |id: &str, text: Words, filled: bool, answer: Box<dyn Fn(&mut App)>| {
@@ -1352,7 +1347,15 @@ fn bar_button(
 
 impl Render for Strip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.drawn.read(cx).get().clone();
+        let drawn = self.drawn.read(cx).get();
+        let has_its_place = drawn.here & !drawn.covered;
+        match has_its_place {
+            true => {
+                self.drawn_as_it_stood = drawn.clone();
+                self.tabs_that_stand = self.rows.stand(&self.drawn_as_it_stood);
+            }
+            false => self.drawn_as_it_stood.open = None,
+        }
         let StripDrawn {
             here,
             index,
@@ -1360,7 +1363,7 @@ impl Render for Strip {
             asking,
             dark,
             ..
-        } = shown;
+        } = self.drawn_as_it_stood;
         if !here {
             return div().into_any_element();
         }

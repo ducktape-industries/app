@@ -3635,6 +3635,23 @@ fn folders_that_come_after_a_windows_title_do_not_move_it_and_are_cut_before_it(
     assert_eq!(drawn(FOLDERS, &mut native), None, "the names left no room");
 }
 
+fn a_screen_read_still() -> view_wire::Node {
+    use gpui_kit::Styled as _;
+    let is_busy = view_wire::Interactivity {
+        aria: view_wire::Aria {
+            busy: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    view_wire::Node::Container(view_wire::ContainerNode {
+        id: Some(view_wire::ElementIdWire::Name("read-still".into())),
+        style: crate::render::test_style(gpui_kit::div().size_full().style().clone()),
+        interactivity: Some(Box::new(is_busy)),
+        children: Vec::new(),
+    })
+}
+
 #[gpui_kit::test]
 fn a_tab_a_link_opens_is_called_by_its_program_only_once_its_name_is_a_wait(
     cx: &mut TestAppContext,
@@ -3658,7 +3675,7 @@ fn a_tab_a_link_opens_is_called_by_its_program_only_once_its_name_is_a_wait(
             windows.open_link_pane(&windows.home().clone(), &link, from, true, cx)
         });
         turn(&app, native);
-        crate::runtime::seat_for_test(&app.net.network, ROOMS, 560);
+        crate::runtime::seat_drawing_for_test(&app.net.network, ROOMS, 560, a_screen_read_still());
         turn(&app, native);
         let opened = desk.read_with(native, |desk, _| {
             let layout = desk.get();
@@ -3694,6 +3711,8 @@ fn a_tab_a_link_opens_is_called_by_its_program_only_once_its_name_is_a_wait(
         "its name is being read"
     );
     tells(Intent::Title("#general".into()), &mut native);
+    ducktape_host::frames::deliver(&mut native, Duration::from_millis(400));
+    turn(&app, &mut native);
     assert_eq!(says("#general", &mut native), 1);
     assert_eq!(says(&program, &mut native), others);
 

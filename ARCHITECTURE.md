@@ -151,8 +151,8 @@ programs and then moves the pin here.
   this device holds (`Rail::notices`): the app seats that program's view under the
   bell and in the phone's Notifications tab, or the copy it carries
   (`assets/notices`) where none is named or the network lists none of that name.
-  The whole contract is in the programs
-  repository, `crates/sdk/view-wire/README.md`, "The program in the `sidebar` role".
+  The whole contract is in programs `crates/sdk/view-wire/README.md`, "The program
+  in the `sidebar` role".
   That view also carries what the person chose about the app itself, its language,
   its colours and its shortcuts, between their devices (`slot.choices`,
   `slot.choices_taken`).
@@ -231,24 +231,28 @@ programs and then moves the pin here.
   only once it is drawn (`crates/host/src/runtime/seat/way.rs`).
   The program's name stands where a view named nothing, in a pane's strip and in the
   phone's own title row. Over a view on its way to a place it is unseen until the
-  load is a wait, so what is named at once is read by its own name alone
-  (`Pane::name_is_out`, `Seat::names_while_it_loads`).
+  load is a wait, or until that view stands whole and named nothing, so what is
+  named at once is read by its own name alone (`Pane::name_is_out`,
+  `Seat::names_while_it_loads`).
 - **What stood there stays.** On the desk nothing slides in, so what a press takes
   the place of, a pane or the bare desk, is kept over the new pane until that one
   stands whole, and goes at once (`src/shell/layers/panes/kept.rs`). Whether it does
   is the seat's to say (`Seat::has_come`): its view drew and marks no part as still
   read (`aria-busy`), or, where it marks none at all, waits for nothing it has to
   read since it was opened or sent; and so did each view framed in it as a part of
-  the screen and in sight. Or no view comes, and it says why. The strip is the new
-  pane's from the press on, which is the sign that the press was heard. After
-  `motion::LONGEST_KEPT`, a second, the pane shows what it has, or that it loads: as
-  long as a person waits on a press and still has in mind what they pressed. What is
-  kept is the last frame's drawing: no press, key or reader meets it, and the view
-  of a pane that closed goes to the next pane of its program all the same
-  (`Seat::gives_its_view_back`). Where nothing stood, as in a place just split off or
-  a window of its own, there is nothing to keep. Nor is there where the desk stood
-  for programs not listed yet: that is a sign of a load, whose end brought the pane.
-  A pane that went to another window is drawn there alone.
+  the screen and in sight. Or no view comes, and it says why. The strip is seen as
+  it stood until that is a wait (`LOADING_DELAY`), so a screen that comes sooner
+  turns with its tab and its name in one step; past that the new pane's is seen,
+  which is the sign that the press was heard. A pointer and a reader meet the new
+  strip from the press on, so a tab just opened closes at once. After
+  `motion::LONGEST_KEPT`, a second, the pane shows what it has, or that it loads:
+  as long as a person waits on a press and still has in mind what they pressed.
+  What is kept is the last frame's drawing: no press, key or reader meets it, and
+  the view of a pane that closed goes to the next pane of its program all the same
+  (`Seat::gives_its_view_back`). Where nothing stood, as in a place just split off
+  or a window of its own, there is nothing to keep. Nor is there where the desk
+  stood for programs not listed yet: that is a sign of a load, whose end brought
+  the pane. A pane that went to another window is drawn there alone.
 - **One wait.** What stands for a thing on its way is unseen for a moment, since
   one that comes sooner needs no sign. A screen has several in turn: its view's
   load, what the view reads, a view framed in it as a part that loads or is sent

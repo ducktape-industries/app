@@ -1456,6 +1456,99 @@ fn a_saved_network_never_signed_in_waits_on_the_key_step(cx: &mut TestAppContext
     );
 }
 
+fn asked_by(
+    session: &Entity<Session>,
+    cx: &mut TestAppContext,
+) -> std::sync::mpsc::Receiver<String> {
+    let (tell, asked) = std::sync::mpsc::channel();
+    session.update(cx, |session, _| {
+        session.client_through(move |seat, origin| {
+            let tell = tell.clone();
+            let asked = move |url: &str| _ = tell.send(url.to_owned());
+            seat.client(origin).unanswered(asked)
+        })
+    });
+    asked
+}
+
+#[gpui_kit::test]
+fn a_new_block_asks_whether_a_network_answers_without_a_key_only_where_that_failed(
+    cx: &mut TestAppContext,
+) {
+    const SAVED: &str = "http://127.0.0.1:54";
+    saved(SAVED, false, [0; 32]);
+    let keys = crate::backend::KeySeats::default();
+    let seat = keys.of(&crate::runtime::chain_named("testkit", &[0; 32]), "testkit");
+    let person = crate::backend::Asks::Person;
+    let _never_opens = seat.open_key(crate::backend::rpc_client(""), "", false, person);
+    let session = cx.update(|cx| session_of(keys, cx));
+    let asked = asked_by(&session, cx);
+    let (source, _) = source(|_| Ok(status(7)));
+    let (fed, heads) = heads();
+    session.update(cx, |session, cx| {
+        session.heads_through(fed);
+        session.connect_through(SAVED.into(), source, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
+    assert_ne!(asked.try_iter().count(), 0, "the key step came up unasked");
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    for (block, said, asks) in [
+        (8, None, 0),
+        (9, Some(Ok(true)), 0),
+        (10, Some(Err(Phrase::as_is("no answer"))), 1),
+        (11, None, 0),
+    ] {
+        let case = format!("block {block} after {said:?}");
+        if let Some(said) = said {
+            account.update(cx, |account, cx| {
+                account.heard_whether_it_answers_without_key(said, cx)
+            });
+        }
+        heads.send(block);
+        cx.run_until_parked();
+        assert_eq!(asked.try_iter().count(), asks, "{case}");
+    }
+}
+
+#[gpui_kit::test]
+fn whether_a_network_answers_without_a_key_is_asked_once_somebody_sees_its_key_step(
+    cx: &mut TestAppContext,
+) {
+    const SAVED: &str = "http://127.0.0.1:53";
+    let cases = [
+        (false, true, [1, 0]),
+        (false, false, [0, 1]),
+        (true, true, [0, 0]),
+    ];
+    for (signed_in, has_a_window, asks) in cases {
+        saved(SAVED, signed_in, [0; 32]);
+        let keys = crate::backend::KeySeats::default();
+        let seat = keys.of(&crate::runtime::chain_named("testkit", &[0; 32]), "testkit");
+        let person = crate::backend::Asks::Person;
+        let _never_opens = seat.open_key(crate::backend::rpc_client(""), "", false, person);
+        let session = cx.update(|cx| session_of(keys, cx));
+        let asked = asked_by(&session, cx);
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        if !has_a_window {
+            account.update(cx, |account, _| account.leave_unattended());
+        }
+        session.update(cx, |session, cx| session.connect(SAVED.into(), cx));
+        cx.run_until_parked();
+        assert_eq!(on_desk(screen(&session, cx)), signed_in);
+        let before: Vec<_> = asked.try_iter().collect();
+        account.update(cx, |account, cx| account.attend(cx));
+        cx.run_until_parked();
+        let after: Vec<_> = asked.try_iter().collect();
+        let case = format!("signed in {signed_in}, a window {has_a_window}");
+        assert_eq!(
+            [before.len(), after.len()],
+            asks,
+            "{case}: {before:?} {after:?}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

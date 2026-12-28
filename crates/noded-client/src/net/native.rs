@@ -58,11 +58,16 @@ impl Lost {
     }
 }
 
+#[cfg(feature = "test-support")]
+type Asked = Arc<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct Net {
     address: Arc<Mutex<reqwest::Client>>,
     lost: Arc<Lost>,
     routed: Arc<Routed>,
+    #[cfg(feature = "test-support")]
+    unanswered: Option<Asked>,
 }
 
 struct Routed {
@@ -87,6 +92,16 @@ impl Net {
                 base: None,
                 way: Mutex::default(),
             }),
+            #[cfg(feature = "test-support")]
+            unanswered: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn unanswered(self, asked: Asked) -> Self {
+        Self {
+            unanswered: Some(asked),
+            ..self
         }
     }
 
@@ -248,6 +263,11 @@ impl Net {
     }
 
     async fn over(&self, url: &str) -> Result<Option<Way>> {
+        #[cfg(feature = "test-support")]
+        if let Some(asked) = &self.unanswered {
+            asked(url);
+            std::future::pending::<()>().await;
+        }
         let base = self.routed.base.as_deref().filter(|base| under(base, url));
         let Some((base, way)) = base.and_then(|base| Some((base, self.way_of(base)?))) else {
             return Ok(None);

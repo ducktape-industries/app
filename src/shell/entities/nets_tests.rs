@@ -1193,6 +1193,26 @@ fn nets_held(app: &Entities, cx: &TestAppContext) -> usize {
 }
 
 #[gpui_kit::test]
+fn a_network_is_added_at_the_address_typed_for_it_alone(cx: &mut TestAppContext) {
+    const TYPED: &str = "http://127.0.0.1:3";
+    let two = two("nets-add-address", cx);
+    let address = |cx: &mut TestAppContext| {
+        let added = added(&two, cx);
+        let session = net_of(&two.app, added, cx).session;
+        let address = session.read_with(cx, |session, _| session.get().endpoint.clone());
+        (session, address)
+    };
+    let (session, stands) = address(cx);
+    assert_eq!(stands, "", "the address of a network this device is on");
+    session.update(cx, |session, cx| session.set_endpoint(TYPED.into(), cx));
+    assert_eq!(
+        address(cx).1,
+        TYPED,
+        "Add a network… took back what was typed"
+    );
+}
+
+#[gpui_kit::test]
 fn adding_another_node_of_a_network_held_moves_its_one_net_there(cx: &mut TestAppContext) {
     const A2: &str = "http://127.0.0.1:3";
     let two = two("nets-add-node", cx);

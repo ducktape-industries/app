@@ -20,7 +20,7 @@
 //! kept and drawn (`Pictured`, `Known`), an account whose one key this
 //! device may clear (`OnlyKeyMayGo`, `telling`).
 
-use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
+use super::{AccountStep, Known, Prefs, Screen, Slice, on_runtime, spawn_on_runtime};
 use crate::backend::{self, identity::Holds, join::Next};
 use crate::contract;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
@@ -48,6 +48,7 @@ pub struct AccountState {
     /// The network's identity is from before codes: no device gets on an account by one there.
     pub before_codes: bool,
     pub uninvited: bool,
+    pub network_answers_without_key: bool,
     /// A passkey ceremony is in the browser.
     pub passkey_waiting: bool,
     pub passkeys_refused: Option<Phrase>,
@@ -254,6 +255,7 @@ pub struct Account {
     approve_found: Option<Request>,
     let_in: Option<Task<()>>,
     seat_moves: Option<Task<()>>,
+    reading_asked: Option<Task<()>>,
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     link_request: Option<u64>,
@@ -305,6 +307,7 @@ impl Account {
             approve_found: None,
             let_in: None,
             seat_moves: None,
+            reading_asked: None,
             call: None,
             link: None,
             link_request: None,
@@ -365,7 +368,7 @@ impl Account {
         super::slice::edit_compared(&mut self.state, edit, cx)
     }
 
-    fn show(&self, screen: Screen, cx: &mut Context<Self>) {
+    fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         let asks_layout = self.prefs.read(cx).get().asks_layout();
         let key_shut = !matches!(
             self.state.key,
@@ -378,16 +381,24 @@ impl Account {
             Screen::Desk if asks_layout => Screen::Layout,
             screen => screen,
         };
+        let was_at_the_key = self.is_at_the_key(cx);
         self.screen.update(cx, |current, cx| {
             current.set(screen, cx);
         });
+        if !was_at_the_key {
+            self.ask_whether_it_answers_without_key(cx);
+        }
+    }
+
+    fn is_at_the_key(&self, cx: &Context<Self>) -> bool {
+        matches!(self.screen(cx), Screen::Unlock { .. })
     }
 
     fn node(&self) -> &str {
         self.client.endpoint()
     }
 
-    fn show_presumed_desk(&self, cx: &mut Context<Self>) {
+    fn show_presumed_desk(&mut self, cx: &mut Context<Self>) {
         if self.state.presumed_signed_in {
             self.show(Screen::Desk, cx);
         }
@@ -450,6 +461,7 @@ impl Account {
         self.client = client;
         self.seat = seat;
         self.seat.hold_seat(cx.entity_id().as_u64());
+        self.ask_whether_it_answers_without_key(cx);
         if self.seat_moves.is_none() {
             self.follow_seat(self.keys.seat_moves(), cx);
         }
@@ -563,6 +575,7 @@ impl Account {
     pub fn leave_network(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.seat_moves = None;
+        self.reading_asked = None;
         self.recovery_read = None;
         self.call = None;
         self.link = None;
@@ -609,6 +622,7 @@ impl Account {
         let attended = std::mem::replace(&mut self.attended, true);
         if !attended {
             self.ask_what_nobody_was_asked(cx);
+            self.ask_whether_it_answers_without_key(cx);
         }
     }
 
@@ -732,6 +746,48 @@ impl Account {
         }
     }
 
+    fn ask_whether_it_answers_without_key(&mut self, cx: &mut Context<Self>) {
+        self.reading_asked = Some(cx.spawn(async move |this, cx| {
+            let Ok(Some((client, network))) = this.update(cx, |this, cx| this.offering_reading(cx))
+            else {
+                return;
+            };
+            let answers = backend::identity::answers_without_a_persons_key(&client, &network);
+            let said = on_runtime(answers).await;
+            let _ = this.update(cx, |this, cx| {
+                this.heard_whether_it_answers_without_key(said, cx);
+            });
+        }));
+    }
+
+    fn offering_reading(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(backend::RpcClient, backend::NetworkSeat)> {
+        let is_seen_at_the_key = self.attended & self.is_at_the_key(cx);
+        let has_a_node = !self.node().is_empty();
+        (is_seen_at_the_key & has_a_node).then(|| (self.client(), self.seat.clone()))
+    }
+
+    pub fn heard_whether_it_answers_without_key(
+        &mut self,
+        said: Result<bool, Phrase>,
+        cx: &mut Context<Self>,
+    ) {
+        match said {
+            Ok(answers) => {
+                self.edit(|state| state.network_answers_without_key = answers, cx);
+            }
+            Err(_) => self.reading_asked = None,
+        }
+    }
+
+    pub fn offers_reading(&self, cx: &gpui_kit::App) -> bool {
+        let no_account_is_on_its_way =
+            *self.screen.read(cx).get() == Screen::Unlock { awaiting: false };
+        self.state.network_answers_without_key & no_account_is_on_its_way
+    }
+
     /// The network's programs moved: an identity from before codes may be a newer one now.
     pub(super) fn programs_moved(&mut self, cx: &mut Context<Self>) {
         if self.state.before_codes {
@@ -827,7 +883,6 @@ impl Account {
     fn put_away(&mut self, cx: &mut Context<Self>) {
         self.edit(|state| state.presumed_signed_in = false, cx);
         self.show(self.entry_screen(), cx);
-        cx.emit(AccountEvent::Done(phrase("Locked", "잠겼습니다")));
     }
 
     /// Reading opens the desk, unless the key is seated already and the
@@ -912,6 +967,9 @@ impl Account {
         }
         if self.unanswered.is_some() {
             self.resolve(cx);
+        }
+        if self.reading_asked.is_none() {
+            self.ask_whether_it_answers_without_key(cx);
         }
     }
 

@@ -188,6 +188,12 @@ pub const LONGEST_KEPT: Motion = Motion {
     slides: false,
 };
 
+#[cfg(feature = "ui")]
+pub const UNTIL_A_WAIT: Motion = Motion {
+    duration: LOADING_DELAY,
+    ..LONGEST_KEPT
+};
+
 /// How long `pulses` takes to go down and come back, as gpui-kit's own skeleton does.
 #[cfg(feature = "ui")]
 const PULSE: Duration = ms(2000);
@@ -209,13 +215,8 @@ pub(crate) fn pulses(shapes: impl Fn(&App) -> Div + 'static) -> impl IntoElement
 /// How long the answer to a press stands before what it took the place of is back.
 pub const DONE_STANDS: Duration = ms(1500);
 
-/// `done` over what `rests` there, for a moment from the last of `times` presses it answers.
 #[cfg(feature = "ui")]
-pub(crate) fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
-    let place = div().relative().flex_none();
-    if times == 0 {
-        return place.child(rests);
-    }
+pub(crate) fn done_for_a_moment(since_the_answer: &AnimationClock, done: Div, rests: Div) -> Div {
     let legs = || {
         let stands = Animation::new(DONE_STANDS).with_steps(1).essential();
         let goes = Animation::new(FADE.duration).with_easing(ease_in_out);
@@ -225,17 +226,20 @@ pub(crate) fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
         0 => 0.,
         _ => now,
     };
-    let rests = rests.with_animations(("rests", times), legs(), move |rests, leg, now| {
-        rests.opacity(gone(leg, now))
-    });
+    let rests = rests
+        .with_animations("rests", legs(), move |rests, leg, now| {
+            rests.opacity(gone(leg, now))
+        })
+        .on_clock(since_the_answer);
     let done = done
         .debug_selector(|| "done-for-a-moment".to_owned())
         .absolute()
         .inset_0()
-        .with_animations(("done", times), legs(), move |done, leg, now| {
+        .with_animations("done", legs(), move |done, leg, now| {
             done.opacity(1. - gone(leg, now))
-        });
-    place.child(rests).child(done)
+        })
+        .on_clock(since_the_answer);
+    (div().relative().flex_none()).child(rests).child(done)
 }
 
 /// How an OS moves a stack's screens and a sheet.

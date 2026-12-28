@@ -181,6 +181,9 @@ change is staged out of `main`'s line.
 - A gpui test fails when a thread of the app's own wakes one of its tasks, and only when it notices.
   A view's load runs on such a thread, so a test that opens a program seats code its roster lists
   (`seat_compiled_for_test` with `Roster::listing`), which starts in the call that opens it.
+- An answer off a socket wakes a gpui test from such a thread too, so a session in a test asks no node:
+  nothing answers whatever `still` (`crates/host/src/session/mod.rs`) reaches, its client included. A
+  test whose node answers hands its session that node (`Session::status_through`, `client_through`).
 - The headless browser's runner ends a run by time alone, and counts the module's loading, which a
   full machine makes slow. `ops/web/test.sh` sets that limit where only a page that never loads
   reaches it.

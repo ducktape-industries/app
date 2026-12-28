@@ -51,7 +51,7 @@ impl LauncherLayer {
             id: "sign-in",
             caption: self.node_caption(cx),
             now: None,
-            footer: self.back_to_networks(Vec::new(), next(down, t), press, t),
+            footer: self.back_to_networks(None, next(down, t), press, t),
             label: t.says("Node", "노드"),
             headline,
             lead: Some(not_about_the_key(down, how, t)),
@@ -70,7 +70,7 @@ impl LauncherLayer {
             id: "sign-in",
             caption: self.node_caption(cx),
             now: None,
-            footer: self.back_to_networks(vec![self.browse(ink, t)], None, press, t),
+            footer: self.back_to_networks(self.browse(ink, cx), None, press, t),
             label: t.says("Node", "노드"),
             headline,
             lead: Some(next),
@@ -92,7 +92,7 @@ impl LauncherLayer {
             id: "sign-in",
             caption: self.node_caption(cx),
             now: None,
-            footer: self.back_to_networks(vec![self.browse(ink, t)], None, Some(again), t),
+            footer: self.back_to_networks(self.browse(ink, cx), None, Some(again), t),
             label: t.says("Node", "노드"),
             headline: t.says(
                 format!("{network} didn't say which key is yours"),
@@ -106,19 +106,22 @@ impl LauncherLayer {
         }
     }
 
-    pub(super) fn browse(&self, ink: &Ink, t: Tongue) -> AnyElement {
-        link_running(
-            "browse",
-            t.says("Read without a key", "키 없이 읽기"),
-            self.on_account(Account::browse_without_key),
-            true,
-            ink,
-        )
+    pub(super) fn browse(&self, ink: &Ink, cx: &App) -> Option<AnyElement> {
+        let is_offered = self.account.read(cx).offers_reading(cx);
+        is_offered.then(|| {
+            link_running(
+                "browse",
+                Tongue::of(cx).says("Read without a key", "키 없이 읽기"),
+                self.on_account(Account::browse_without_key),
+                true,
+                ink,
+            )
+        })
     }
 
-    fn back_to_networks(
+    pub(super) fn back_to_networks(
         &self,
-        links: Vec<AnyElement>,
+        link: Option<AnyElement>,
         nudge: Option<Words>,
         press: Option<AnyElement>,
         t: Tongue,
@@ -129,7 +132,7 @@ impl LauncherLayer {
                 t.says("Networks", "네트워크"),
                 Box::new(self.leaves(WayBack::Networks)),
             )),
-            links,
+            links: Vec::from_iter(link),
             nudge,
             actions: press.into_iter().collect(),
         }

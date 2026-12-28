@@ -2,10 +2,10 @@
 //! behind a password from before. See launcher.rs for key vs account, and
 //! away.rs for the screen while the network, not this device, keeps it waiting.
 
-use super::super::super::entities::{Progress, Screen, WayBack, waited};
+use super::super::super::entities::{Progress, Screen, waited};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{Footer, LauncherLayer, LauncherScreen, progress, row, step_rows};
+use super::{LauncherLayer, LauncherScreen, progress, row, step_rows};
 use crate::a11y::Named as _;
 use ducktape_host::backend::KeySeat;
 use ducktape_host::locale::Tongue;
@@ -95,12 +95,16 @@ impl LauncherLayer {
         let no_key_seated = account.signer_key().is_empty();
         let opening = !(password_kept || locked || failed);
         let key_row = |progress| {
-            row(
-                t.says("This device's key", "이 기기의 키"),
-                t.says(
+            let waits_for = match progress {
+                Progress::Done => t.says("The system handed it over", "시스템이 넘겨주었습니다"),
+                _ => t.says(
                     "Waiting for the system to hand it over",
                     "시스템이 넘겨주기를 기다리는 중",
                 ),
+            };
+            row(
+                t.says("This device's key", "이 기기의 키"),
+                waits_for,
                 progress,
             )
         };
@@ -163,26 +167,18 @@ impl LauncherLayer {
                 format!("{network}의 내 계정"),
             )),
         };
+        let nudge = (opening && primary.is_none()).then(|| {
+            t.says(
+                "This screen moves on by itself.",
+                "이 화면은 저절로 넘어갑니다.",
+            )
+        });
         self.frame(
             LauncherScreen {
                 id: "sign-in",
                 caption: self.node_caption(cx),
                 now,
-                footer: Footer {
-                    back: Some((
-                        "disconnect",
-                        t.says("Networks", "네트워크"),
-                        Box::new(self.leaves(WayBack::Networks)),
-                    )),
-                    links: vec![self.browse(&ink, t)],
-                    nudge: (opening && primary.is_none()).then(|| {
-                        t.says(
-                            "This screen moves on by itself.",
-                            "이 화면은 저절로 넘어갑니다.",
-                        )
-                    }),
-                    actions: primary.into_iter().collect(),
-                },
+                footer: self.back_to_networks(self.browse(&ink, cx), nudge, primary, t),
                 label,
                 headline,
                 lead,

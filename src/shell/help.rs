@@ -374,10 +374,10 @@ fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
          다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.",
     );
     let desk_buttons = t.says(
-        "In a title bar, ⋯ copies the window's link, opens another window of the \
-         same program, shows the window alone, moves it out into one of its own (its arrow \
+        "In a title bar, ⋯ copies the window's link, opens the same program once \
+         more in a new tab, shows the window alone, moves it out into one of its own (its arrow \
          brings it back), or closes all of the bar's tabs at once, and × closes the window you see.",
-        "제목 막대의 ⋯에서는 창의 링크를 복사하고, 같은 프로그램의 창을 하나 더 열고, 그 창만 \
+        "제목 막대의 ⋯에서는 창의 링크를 복사하고, 같은 프로그램을 새 탭에 하나 더 열고, 그 창만 \
          보거나, 창을 따로 떼어 내거나(떼어 낸 창의 화살표로 되돌립니다), 그 막대의 탭을 한 번에 모두 \
          닫습니다. ×는 보던 창을 닫습니다.",
     );

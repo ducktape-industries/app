@@ -2665,6 +2665,7 @@ impl Root {
                 create::hand(&self.chain(cx), *ask, instance);
             }
             SeatsEvent::Turned(instance) => self.turned(*instance, cx),
+            SeatsEvent::Came(_) => {}
             SeatsEvent::Navigate(instance, step) => self.navigated(*instance, step, cx),
             SeatsEvent::Left(instance, stood) => {
                 (self.stack).update(cx, |stack, _| stack.left_at(*instance, stood.clone()));

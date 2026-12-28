@@ -689,6 +689,7 @@ impl Seat {
         if is_whole {
             self.has_come = true;
             self.tell_the_tree_of_the_wait(cx);
+            cx.emit(crate::runtime::Turn(vec![Intent::Came]));
             cx.notify();
         }
     }

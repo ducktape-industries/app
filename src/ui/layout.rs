@@ -132,7 +132,8 @@ enum Name {
     /// Its view has said nothing yet.
     #[default]
     Unsaid,
-    /// It was handed a route before that, and its view has said neither where it is nor what that is called.
+    /// It was handed a route before that, and its view has said neither where it is nor what that is called,
+    /// nor stands whole there.
     OnItsWay,
     /// Its view names things, and the name of the one it is at has not come.
     Out,
@@ -1213,6 +1214,16 @@ impl Layout {
         let settled = pane.filter(|pane| !pane.awaits_item);
         if let Some(title) = settled.and_then(|pane| pane.title_said.take()) {
             self.set_title(instance, Some(title));
+        }
+    }
+
+    pub(crate) fn came(&mut self, instance: u64) {
+        let mut on_their_way = self
+            .panes
+            .iter_mut()
+            .filter(|pane| pane.name == Name::OnItsWay);
+        if let Some(pane) = on_their_way.find(|pane| pane.instance == instance) {
+            pane.name = Name::Settled;
         }
     }
 

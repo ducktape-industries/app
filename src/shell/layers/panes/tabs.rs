@@ -13,6 +13,7 @@ use super::{BUTTON, GAP, PaneAction, Strip, sides};
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::motion::{Wait, once_it_is_a_wait};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -57,12 +58,13 @@ fn standing(began: usize, at: usize, fits: usize, count: usize) -> Range<usize> 
 }
 
 /// The rows of tabs of a desk, one for all its strips, since the tab a person turns to is drawn by the strip
-/// of its own window: which tab each begins with, by every window of the row, and where the strip of each
-/// window drew those that stand.
+/// of its own window: which tab each begins with, by every window of the row, where the strip of each
+/// window drew those that stand, and how long the name of a window has been waited for, by whichever strips.
 #[derive(Clone, Default)]
 pub(in crate::shell) struct Rows {
     begins: Rc<RefCell<HashMap<u64, usize>>>,
     drawn: Rc<RefCell<HashMap<u64, Row>>>,
+    waits: Rc<RefCell<HashMap<u64, Wait>>>,
 }
 
 /// Tabs drawn one after another, each as wide as the others.
@@ -72,14 +74,29 @@ struct Row {
 }
 
 impl Rows {
-    fn stand(&self, shown: &StripDrawn, at: usize) -> Range<usize> {
+    pub(super) fn stand(&self, shown: &StripDrawn) -> Range<usize> {
         let mut begins = self.begins.borrow_mut();
         let row = || shown.tabs.iter().map(|tab| tab.instance);
         let began = row().find_map(|instance| begins.get(&instance).copied());
         let count = shown.tabs.len();
-        let standing = standing(began.unwrap_or_default(), at, shown.fits, count);
+        let standing = standing(began.unwrap_or_default(), at(shown), shown.fits, count);
         begins.extend(row().map(|instance| (instance, standing.start)));
         standing
+    }
+
+    pub(super) fn until_it_is_named(
+        &self,
+        instance: u64,
+        label: Div,
+        name_is_out: bool,
+    ) -> AnyElement {
+        let mut waits = self.waits.borrow_mut();
+        if !name_is_out {
+            waits.remove(&instance);
+            return label.into_any_element();
+        }
+        let wait = waits.entry(instance).or_default();
+        once_it_is_a_wait(label, Some(wait))
     }
 
     /// Behind the tabs of the strip that shows `shown`, as wide as they are together.
@@ -121,7 +138,13 @@ impl Rows {
     pub(super) fn keep(&self, here: impl Fn(&u64) -> bool) {
         (self.begins.borrow_mut()).retain(|instance, _| here(instance));
         (self.drawn.borrow_mut()).retain(|instance, _| here(instance));
+        (self.waits.borrow_mut()).retain(|instance, _| here(instance));
     }
+}
+
+fn at(shown: &StripDrawn) -> usize {
+    let own = |tab: &TabDrawn| tab.index == shown.index;
+    shown.tabs.iter().position(own).unwrap_or_default()
 }
 
 pub(super) fn chord_of(shown: &StripDrawn, nth: usize, cx: &App) -> Option<String> {
@@ -145,9 +168,7 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = shown.tabs.len();
-        let own = |tab: &TabDrawn| tab.index == shown.index;
-        let at = shown.tabs.iter().position(own).unwrap_or_default();
-        let standing = self.rows.stand(shown, at);
+        let standing = self.tabs_that_stand.clone();
         let left_out = count - standing.len();
         let stand = shown.tabs[standing.clone()].iter();
         let stand = stand.map(|tab| tab.instance).collect();
@@ -171,7 +192,7 @@ impl Strip {
             list,
             &self.stop,
             accesskit::Orientation::Horizontal,
-            [at, count],
+            [at(shown), count],
             move |to, window, cx| {
                 let turns = PaneMessage::Focus(order[to]);
                 let _ = root.update(cx, |root, cx| root.pane_message(turns, window, cx));
@@ -219,7 +240,8 @@ impl Strip {
                 this.pane_message(PaneMessage::Focus(other), window, cx);
             }))
             .children(icon(tab).map(drawn_icon))
-            .child(super::until_it_is_named(
+            .child(self.rows.until_it_is_named(
+                instance,
                 div().flex_1().min_w_0().truncate().child(tab.said()),
                 tab.name_is_out,
             ));
@@ -310,10 +332,10 @@ impl Strip {
     ) -> AnyElement {
         let menu = Popover::Tabs(shown.instance);
         let more = match left_out {
-            1 => "1 more window".to_owned(),
-            count => format!("{count} more windows"),
+            1 => "1 more tab".to_owned(),
+            count => format!("{count} more tabs"),
         };
-        let name = Tongue::of(cx).says(more, format!("창 {left_out}개 더"));
+        let name = Tongue::of(cx).says(more, format!("탭 {left_out}개 더"));
         let surface = ink.surface;
         let button = div()
             .id("rest")

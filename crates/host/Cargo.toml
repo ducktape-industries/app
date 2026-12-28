@@ -99,7 +99,7 @@ recovery = ["dep:keystore", "dep:bip39", "dep:commonware-cryptography", "dep:com
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
-test-support = ["ui", "door", "catch", "page-reader", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support"]
+test-support = ["ui", "door", "catch", "page-reader", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support", "noded-client/test-support"]
 
 [dependencies]
 ducktape-locale.workspace = true
@@ -255,7 +255,7 @@ programs-program.workspace = true
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
-noded-client = { path = "../noded-client", features = ["keyscheme"] }
+noded-client = { path = "../noded-client", features = ["keyscheme", "test-support"] }
 # hand-written wasm for the describe method's hostile-section tests
 wat = "1"
 # gpui's path hash, re-derived by `render/tests/host_ids.rs` to forge ids against it
