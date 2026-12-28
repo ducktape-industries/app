@@ -951,10 +951,13 @@ impl Account {
                 return;
             }
             match result {
-                Ok(Holds::Account(number, card)) => {
-                    this.resolved(&node, &signer, Some((number, card.name)), cx);
-                    let picture = card.avatar.and_then(sha256_of);
-                    cx.emit(AccountEvent::Pictured { chain, picture })
+                Ok(Holds::Account(number, name, picture)) => {
+                    this.resolved(&node, &signer, Some((number, name)), cx);
+                    // One the network did not say leaves the last where it is.
+                    if let Ok(picture) = picture {
+                        let picture = picture.and_then(sha256_of);
+                        cx.emit(AccountEvent::Pictured { chain, picture })
+                    }
                 }
                 Ok(Holds::Nothing) => this.resolved(&node, &signer, None, cx),
                 Ok(Holds::Deleted) => this.deleted(&node, cx),

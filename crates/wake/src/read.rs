@@ -151,9 +151,11 @@ pub(crate) async fn who(client: &Client, network: &Network, account: u64) -> Opt
     let asked =
         noded_client::identity::account_by_number(client, &network.network, account, &reader);
     let found = asked.await.ok()?;
+    let shown = (account, &found.card);
+    let face = noded_client::identity::picture(client, &network.network, shown, &reader).await;
     Some(Who::from(SaidBy {
         name: found.card.name,
-        face: found.card.avatar,
+        face: face.ok().flatten(),
         agent: matches!(found.control, identity::Control::Program { .. }),
     }))
 }

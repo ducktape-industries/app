@@ -875,8 +875,10 @@ transport's own words go to the log. That a network is away is said once.
 What a network wears is its logo, or, where none is known of it, the app's own
 mark over a window and in its middle and a letter in the network's place
 (`crates/host/src/render/network_mark.rs`). What the account this device holds
-there wears is the picture on the card its network keeps of it, or, where it has
-none, the pattern its name makes, as the views draw every account. Both are
+there wears is the picture its network shows it with (`noded_client::identity::picture`):
+the one on its card, or, where it set none, the one the network lends it
+(identity's `Faces`). Where the network lends none it wears the pattern its name
+makes, as the views draw every account. Both are
 `Worn` (`crates/host/src/render/kept_picture.rs`), and `Known`
 (`crates/host/src/session/known.rs`) alone owns both, each under its `Wearer`:
 the digest in the network's record, the file among the blobs this device keeps,
@@ -887,14 +889,14 @@ connection (`Session::network_mark`), and identity the account's picture each
 time the app asks it whose this device's key is
 (`AccountEvent::Pictured`): on each connection and at every write of identity's.
 Another than the one shown takes its place, and is kept, only once it is read and
-decoded, so nothing comes between the two, and one that cannot be read leaves the
-last where it is.
+decoded, so nothing comes between the two, and one that cannot be read, or that the
+network did not say, leaves the last where it is.
 
 Nothing stands in for the picture of an account nobody has spoken of yet, or
 while the kept one is read as the app starts: its place is plain ground until the
-picture is drawn. The pattern is drawn once the network said the account has
-none, or named one that cannot be drawn, and stands from then on until a picture
-is there to take its place. The record keeps what was last said
+picture is drawn. The pattern is drawn once the network said that it shows the
+account with none, or named one that cannot be drawn, and stands from then on
+until a picture is there to take its place. The record keeps what was last said
 (`NetworkRecord::face`), and lets go of it with the account it was said of, as
 `Known` does of the picture and of every read of it under way.
 

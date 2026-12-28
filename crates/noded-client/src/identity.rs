@@ -153,6 +153,34 @@ async fn shown(
     }
 }
 
+/// The picture `network` shows account `number` with, whose card is `card`: its own, or, where it set
+/// none, the one the network lends it. None where the network lends none, as one does whose identity
+/// knows no such question yet; an error where it did not say, which is no answer that there is none.
+pub async fn picture(
+    client: &Client,
+    network: &str,
+    (number, card): (u64, &identity::Card),
+    signer: &dyn Signer,
+) -> Result<Option<abi::BlobId>, Phrase> {
+    if card.avatar.is_some() {
+        return Ok(card.avatar);
+    }
+    let accounts = vec![number];
+    let said = ask_if_known(client, network, Query::Faces { accounts }, signer).await?;
+    let shown = match said {
+        None => return Ok(None),
+        Some(Reply::Faces(faces)) => faces.into_iter().next().flatten(),
+        Some(_) => None,
+    };
+    match shown.and_then(|face| face.read()) {
+        Some(face) => Ok(face.avatar),
+        None => Err(phrase(
+            format!("identity on {network} did not say how it shows account {number}"),
+            format!("{network}의 identity가 계정 {number}의 모습을 알려 주지 않았습니다"),
+        )),
+    }
+}
+
 async fn numbered(
     client: &Client,
     network: &str,
@@ -177,8 +205,9 @@ fn unauthorized(asked: &Asked) -> bool {
 /// What `key` holds on `network`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holds {
-    /// An account: its number and the card its network shows of it.
-    Account(u64, identity::Card),
+    /// An account: its number, its name and the [`picture`] its network shows it with, or why the
+    /// network did not say which.
+    Account(u64, String, Result<Option<abi::BlobId>, Phrase>),
     /// Nothing: `last`, the account it held, is revoked.
     Deleted,
     Nothing,
@@ -200,7 +229,8 @@ pub async fn holds(
         None => Ok(None),
     };
     if let Some((number, card)) = held.map_err(Missed::from)? {
-        return Ok(Holds::Account(number, card));
+        let picture = picture(client, network, (number, &card), signer).await;
+        return Ok(Holds::Account(number, card.name, picture));
     }
     let Some(number) = last else {
         return Ok(Holds::Nothing);
@@ -776,13 +806,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_key_that_holds_nothing_is_told_from_one_whose_account_is_deleted() {
+        let own = Some(abi::BlobId::Sha256([7; 32]));
         let card = identity::Card {
             name: "mina".into(),
-            avatar: Some(abi::BlobId::Sha256([7; 32])),
+            avatar: own,
             bio: None,
             updated_at: 0,
         };
-        let shown = card.clone();
         let account = move |number, keys: Vec<Vec<u8>>| identity::Account {
             number,
             card: card.clone(),
@@ -811,7 +841,8 @@ mod tests {
         let (client, _) = node_serving(identity::PROGRAM, identity::PROGRAM, answers).await;
         let holds =
             async |key, last| holds(&client, "testkit", vec![key], last, &FixedSigner).await;
-        assert_eq!(holds(9, Some(4)).await, Ok(Holds::Account(9, shown)));
+        let mina = Holds::Account(9, "mina".into(), Ok(own));
+        assert_eq!(holds(9, Some(4)).await, Ok(mina));
         assert_eq!(holds(1, Some(4)).await, Ok(Holds::Deleted));
         assert_eq!(holds(1, Some(5)).await, Ok(Holds::Nothing), "a removed key");
         assert_eq!(
@@ -820,6 +851,52 @@ mod tests {
             "one told no more"
         );
         assert_eq!(holds(1, None).await, Ok(Holds::Nothing));
+    }
+
+    #[tokio::test]
+    async fn an_account_with_no_picture_is_told_of_the_one_its_network_lends_and_whether_it_said() {
+        let lent = abi::BlobId::Sha256([4; 32]);
+        let mina = identity::Account {
+            number: 9,
+            card: identity::Card {
+                name: "mina".into(),
+                avatar: None,
+                bio: None,
+                updated_at: 0,
+            },
+            control: identity::Control::User { keys: Vec::new() },
+        };
+        let shown = async |lends: Result<Option<abi::BlobId>, &'static str>| {
+            let mina = mina.clone();
+            let answers = move |query: Query| match query {
+                Query::OfKey { .. } => Ok(Reply::Number(Some(9))),
+                Query::Get { number: 9 } => Ok(Reply::Account(Some(mina.clone()))),
+                Query::Faces { accounts } if accounts == [9] => {
+                    let avatar = lends.map_err(|reason| abi::Refusal::new(reason, "not told"))?;
+                    let face = identity::Face {
+                        avatar,
+                        ..mina.face()
+                    };
+                    Ok(Reply::Faces(vec![Some(abi::open::Open::from(face))]))
+                }
+                query => panic!("{query:?}"),
+            };
+            let (client, _) = node_serving(identity::PROGRAM, identity::PROGRAM, answers).await;
+            match holds(&client, "testkit", vec![9], None, &FixedSigner).await {
+                Ok(Holds::Account(9, _, picture)) => picture.ok(),
+                other => panic!("the key is let in all the same: {other:?}"),
+            }
+        };
+        assert_eq!(shown(Ok(Some(lent))).await, Some(Some(lent)));
+        assert_eq!(shown(Ok(None)).await, Some(None));
+        let older_identity = Err(abi::reason::INVALID_INPUT);
+        assert_eq!(shown(older_identity).await, Some(None), "it lends none");
+        let failed = Err(abi::reason::PROTOCOL);
+        assert_eq!(
+            shown(failed).await,
+            None,
+            "it did not say that there is none"
+        );
     }
 
     #[tokio::test]

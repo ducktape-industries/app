@@ -127,11 +127,22 @@ impl Node {
     }
 
     fn knows(&self, number: u64, name: &str, control: identity::Control) {
+        let own = self.holds(name.as_bytes());
+        self.knows_wearing(number, name, control, Some(own));
+    }
+
+    fn knows_wearing(
+        &self,
+        number: u64,
+        name: &str,
+        control: identity::Control,
+        avatar: Option<BlobId>,
+    ) {
         let account = identity::Account {
             number,
             card: identity::Card {
                 name: name.into(),
-                avatar: Some(self.holds(name.as_bytes())),
+                avatar,
                 bio: None,
                 updated_at: 1,
             },
@@ -232,6 +243,16 @@ impl Node {
         match query {
             identity::Query::Get { number } => {
                 identity::Reply::Account(self.accounts.lock().unwrap().get(&number).cloned())
+            }
+            identity::Query::Faces { accounts } => {
+                let known = self.accounts.lock().unwrap();
+                let shown = |number: &u64| {
+                    let face = known.get(number)?.face();
+                    let lent = self.holds(b"lent");
+                    let avatar = face.avatar.or(Some(lent));
+                    Some(Open::from(identity::Face { avatar, ..face }))
+                };
+                identity::Reply::Faces(accounts.iter().map(shown).collect())
             }
             _ => panic!("identity is asked something else"),
         }
@@ -945,6 +966,17 @@ async fn a_picture_is_asked_for_with_the_key_its_network_reads_this_device_by() 
     assert!(!face.picture.is_empty());
     let reader = Some(reader_key(&[29; 32]));
     assert_eq!(*node.signers_of_blob_passes.lock().unwrap(), [reader]);
+}
+
+#[tokio::test]
+async fn one_who_set_no_picture_is_drawn_with_the_one_their_network_lends() {
+    let node = Node::started().await;
+    let user = identity::Control::User { keys: Vec::new() };
+    node.knows_wearing(5, "ada", user, None);
+    let folder = tempfile::tempdir().unwrap();
+    let face = card::face(&row(&node.url), 5, folder.path()).await.unwrap();
+    let drawn = std::fs::read(folder.path().join(face.picture)).unwrap();
+    assert_eq!(drawn, b"lent");
 }
 
 async fn stood(items: &dyn Items, push: &str, folder: &Path) -> Vec<super::Message> {
