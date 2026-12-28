@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, ducktape-sealed, and the web pack with each node, halo, ducktape-found and git-remote-duck binary, each binary with its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, ducktape-sealed, and the web pack with each node, halo, ducktape-found and git-remote-duck binary, each binary with its .sha256), release.signed.json (release.json's text under the release key, which nodes, foundings and the site's list of builds (landing) take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
 # The pack advances with what it was made from, the programs, the anchors and, when core's release.json names them, the released codes and the page's app, and the commands built of programs go with it; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -156,7 +156,6 @@ if [[ -z "$sequence" ]]; then
   exit 0
 fi
 RELEASE_SIGNING_KEY="$(secret release-signing-key)" "$sign_node_release" "$sequence" "$staged/release.json" > "$staged/release.signed.json"
-python3 "$here/download-page.py" "$staged" "$folder/release.json=$staged/release.json"
 while read -r name; do
   case "$name" in
     */objects/pack/*) cache="public, max-age=31536000, immutable" ;;
@@ -171,7 +170,6 @@ while read -r name; do
   esac
   r2 s3 cp "$staged/$name" "s3://$bucket/$folder/$name" --cache-control "$cache"
 done < <(sed '$d' "$staged/order")
-r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
 r2 s3 cp "$staged/release.signed.json" "s3://$bucket/$folder/release.signed.json" --cache-control "public, max-age=60"
 r2 s3 cp "$staged/release.json" "s3://$bucket/$folder/release.json" --cache-control "public, max-age=60"
 echo "ducktape-mirror: $mirror/release.json publishes the release of $sequence"

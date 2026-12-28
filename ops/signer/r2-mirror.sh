@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the Mac build's symbols, which a run keeps only until the next release, the archives and installers, then the download page (download-page.py) and last the channel file installed apps read.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the Mac build's symbols, which a run keeps only until the next release, the archives and installers, and last the channel file, which installed apps and the site's list of builds (landing) read.
 # It mirrors only over an older sequence, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -59,7 +59,6 @@ if [[ "$mirrored" -ge "$sequence" ]]; then
   echo "r2-mirror: $mirror/$channel.json already publishes $mirrored, not older than $sequence: not mirrored"
   exit 0
 fi
-python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel.json=$staged/$channel.json"
 r2_open
 immutable="public, max-age=31536000, immutable"
 r2 s3 cp "$symbols" "s3://$bucket/app/symbols/$(basename "$symbols")" --cache-control "$immutable"
@@ -70,6 +69,5 @@ while read -r name; do
   esac
   r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
 done < <(sed '$d' "$staged/order")
-r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
 r2 s3 cp "$staged/$channel.json" "s3://$bucket/app/$channel.json" --cache-control "public, max-age=60"
 echo "r2-mirror: $mirror/$channel.json publishes $sequence"
