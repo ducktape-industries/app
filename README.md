@@ -772,12 +772,16 @@ frame hands them over (`crates/host/src/runtime/view/older.rs`).
 A computer takes part in a network's halo work once. Where it runs a node of the network, that node
 runs a halo in itself (core's README), so the app starts none: `LocalNodes::here` says whether such a
 node is here, the app's or one started without it, and `session/halo.rs` asks it at `/v1/listed` which halo
-it runs. Settings › Networks then shows that halo, with its key and what its owner rules for it, in place
-of the switch, or why it does not run or is not known. What the owner rules there is halo's own: whether the
-network's placers may place on this computer, and whether what runs here may use its shell. Which programs run
-here, and who may call them, is switched on this computer's page in the network's own view alone. The section
-opens it at the place the view of the halo role names for it (route `this-computer`,
-`Rail::own_computer_page`), and draws no way there on a network whose view names none.
+it runs. Settings › Networks then shows that halo, with its key, in place of the switch, or why it does
+not run or is not known. Which programs run on this computer, who may call them and what its owner
+allows there is switched on this computer's page in the network's own view alone, so any device of the
+owner's switches it. The section opens it at the place the view of the halo role names for it (route
+`this-computer`, `Rail::own_computer`). On a network whose view names none the section says so, and that
+an agent can ask its person to sign the same op.
+
+One op of the halo program is the app's to send: `claim`. A halo asks the account it was started for to
+own it, and the person said yes by turning it on here; only the app knows that this halo is the one it
+started, so it sends their yes once the halo asks this account.
 
 A halo that joined stays on its network for good, so the app starts one only where there is certainly none:
 on a computer with no node of the network, once all of its nodes were read, and beside a node that says it

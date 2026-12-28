@@ -73,11 +73,31 @@ pub enum NetworkPage {
 }
 
 /// The page of the computer the app runs on, a place the view of the network's computers names: what
-/// each program may do on this computer is switched there.
+/// each program may do on this computer, and what its owner allows there, is switched on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnComputerPage {
     pub program: &'static str,
     pub route: &'static str,
+}
+
+/// Whether the network in hand has such a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OwnComputer {
+    /// The view that would name it is not read yet.
+    #[default]
+    Unread,
+    /// It has none, as a network from before there was one.
+    Nowhere,
+    At(OwnComputerPage),
+}
+
+impl OwnComputer {
+    pub fn page(self) -> Option<OwnComputerPage> {
+        match self {
+            OwnComputer::At(page) => Some(page),
+            OwnComputer::Unread | OwnComputer::Nowhere => None,
+        }
+    }
 }
 
 /// The route of the place a view names for the network's settings (`view_wire::manifest::Place`).
@@ -145,16 +165,30 @@ fn network_page(
     settings.or_else(logo)
 }
 
-fn own_computer_page(
+/// `names_this_computer` answers none of a view not read yet.
+fn own_computer(
     rows: &[RailRow],
     roles: &abi::Roles,
-    names_this_computer: impl Fn(&str) -> bool,
-) -> Option<OwnComputerPage> {
-    let program = view_at(rows, roles, abi::role::HALO)?.program;
-    names_this_computer(program).then_some(OwnComputerPage {
-        program,
-        route: THIS_COMPUTER,
-    })
+    names_this_computer: impl Fn(&str) -> Option<bool>,
+) -> OwnComputer {
+    let halo = roles.bound(abi::role::HALO).ok();
+    let row = halo.and_then(|program| rows.iter().find(|row| row.program == program));
+    let Some(row) = row else {
+        return OwnComputer::Nowhere;
+    };
+    let names = match row.ships {
+        Ships::View => names_this_computer(row.program),
+        Ships::Nothing => Some(false),
+        Ships::Unknown => None,
+    };
+    match names {
+        None => OwnComputer::Unread,
+        Some(false) => OwnComputer::Nowhere,
+        Some(true) => OwnComputer::At(OwnComputerPage {
+            program: row.program,
+            route: THIS_COMPUTER,
+        }),
+    }
 }
 
 fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> {
@@ -168,7 +202,7 @@ fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Pages {
     network: Option<NetworkPage>,
-    own_computer: Option<OwnComputerPage>,
+    own_computer: OwnComputer,
     computers: Option<&'static str>,
 }
 
@@ -178,13 +212,14 @@ impl Pages {
             return Self::default();
         };
         let names = |program: &str, route: &str| {
-            let listing = crate::runtime::listing(network, program);
-            let mut places = listing.into_iter().flat_map(|listing| listing.places);
-            places.any(|place| place.route == route)
+            let listing = crate::runtime::listing(network, program)?;
+            Some(listing.places.iter().any(|place| place.route == route))
         };
         Self {
-            network: network_page(rows, &roles, |program| names(program, SETTINGS)),
-            own_computer: own_computer_page(rows, &roles, |program| names(program, THIS_COMPUTER)),
+            network: network_page(rows, &roles, |program| {
+                names(program, SETTINGS).unwrap_or(false)
+            }),
+            own_computer: own_computer(rows, &roles, |program| names(program, THIS_COMPUTER)),
             computers: computers_page(rows, &roles),
         }
     }
@@ -352,7 +387,7 @@ impl Rail {
         self.pages.network
     }
 
-    pub fn own_computer_page(&self) -> Option<OwnComputerPage> {
+    pub fn own_computer(&self) -> OwnComputer {
         self.pages.own_computer
     }
 
@@ -757,18 +792,33 @@ mod tests {
             let halo = halo.map(|program| (abi::role::HALO, program));
             abi::Roles::from_iter(validators.into_iter().chain(halo))
         };
-        let rows = [view("valset", Door::Rail), view("halo", Door::Rail)];
-        let page = |halo, names: fn(&str) -> bool| own_computer_page(&rows, &roles(halo), names);
-        let named = OwnComputerPage {
+        let ships = |ships| {
+            let halo = RailRow {
+                ships,
+                ..view("halo", Door::Rail)
+            };
+            [view("valset", Door::Rail), halo]
+        };
+        let rows = ships(Ships::View);
+        let page = |halo, names: fn(&str) -> Option<bool>| own_computer(&rows, &roles(halo), names);
+        let named = OwnComputer::At(OwnComputerPage {
             program: "halo",
             route: "this-computer",
-        };
-        assert_eq!(page(Some("halo"), |program| program == "halo"), Some(named));
-        assert_eq!(page(Some("halo"), |_| false), None);
+        });
+        assert_eq!(page(Some("halo"), |program| Some(program == "halo")), named);
+        assert_eq!(page(Some("halo"), |_| Some(false)), OwnComputer::Nowhere);
+        assert_eq!(page(Some("halo"), |_| None), OwnComputer::Unread);
         assert_eq!(
-            page(None, |_| true),
-            None,
+            page(None, |_| Some(true)),
+            OwnComputer::Nowhere,
             "the validators' view switches nothing"
+        );
+        let without = |ships: [RailRow; 2]| own_computer(&ships, &roles(Some("halo")), |_| None);
+        assert_eq!(without(ships(Ships::Nothing)), OwnComputer::Nowhere);
+        assert_eq!(
+            without(ships(Ships::Unknown)),
+            OwnComputer::Unread,
+            "nobody is told there is none before its code is read"
         );
     }
 

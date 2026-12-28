@@ -1,6 +1,7 @@
 //! This computer's halo on one network: the one its own node runs in itself, else the run the shell keeps for the app, as
-//! its steps tell it; and what its owner rules for it on chain, read again at each write of the halo program: this
-//! owner's switches, another device's, a node reached again.
+//! its steps tell it; and whether its network has it as this person's, for whom the app says yes as it asks: a halo asks
+//! its owner on chain, and only the app knows that this one is the halo it started for them. What may run here and what
+//! its owner allows is the network's own page to say and to change (README, "Whose halo runs here").
 
 use ducktape_locale::{Phrase, Tongue, phrase};
 use noded_client::programs::Unanswered;
@@ -18,7 +19,6 @@ use crate::backend::{NetworkPlace, NetworkSeat, RpcClient, address_client};
 use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos, Vouch};
 
 const HALO: &str = "halo";
-const SHELL: &str = "shell";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Run {
@@ -46,7 +46,7 @@ pub enum NodeHalo {
     Unread(Phrase),
 }
 
-/// Why the halo program did not say, or do, what was asked of it.
+/// Why the halo program did not say whose the halo is, or did not take the yes to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// No node answered: the log has the transport's own words.
@@ -74,45 +74,14 @@ impl From<Unanswered> for Refused {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Ruled {
-    pub attached: bool,
-    pub allowed: Vec<String>,
-    pub no_account: Option<String>,
-}
-
-impl Ruled {
-    pub fn shell(&self) -> bool {
-        self.allowed.iter().any(|grant| grant == SHELL)
-    }
-
-    fn allowed_with_shell(&self, on: bool) -> Vec<String> {
-        let mut allowed: Vec<String> = (self.allowed.iter())
-            .filter(|grant| *grant != SHELL)
-            .cloned()
-            .collect();
-        if on {
-            allowed.push(SHELL.to_owned());
-        }
-        allowed
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Switch {
-    Attach(bool),
-    Shell(bool),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HaloState {
     pub by_node: Option<NodeHalo>,
     pub run: Run,
     /// The halo that runs says it holds no link to its network.
     pub away: bool,
     pub key: Option<String>,
-    pub ruled: Option<Result<Ruled, Refused>>,
-    pub sending: bool,
-    pub refused: Option<Refused>,
+    /// Its network has it as this person's, or why that is not known.
+    pub mine: Option<Result<(), Refused>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -120,7 +89,7 @@ pub enum Next {
     Nothing,
     Listen(String),
     Relaunch,
-    Read,
+    Claim,
     Consider,
     Stop(HaloStop),
 }
@@ -147,7 +116,7 @@ impl HaloState {
     fn ended(&mut self, end: HaloEnd) -> Next {
         match end {
             HaloEnd::Asked => {
-                self.ruled = None;
+                self.mine = None;
                 self.run = Run::Off;
                 Next::Consider
             }
@@ -157,7 +126,7 @@ impl HaloState {
             }
             HaloEnd::Stopped(stop) => {
                 self.run = Run::Stopped(stop);
-                self.ruled = None;
+                self.mine = None;
                 Next::Nothing
             }
         }
@@ -174,7 +143,7 @@ impl HaloState {
         match self.run {
             Run::Starting => {
                 self.run = Run::Listed;
-                Next::Read
+                Next::Claim
             }
             _ => Next::Nothing,
         }
@@ -191,7 +160,7 @@ impl HaloState {
             ..Self::default()
         };
         match self.is_listed() {
-            true => Next::Read,
+            true => Next::Claim,
             false => Next::Nothing,
         }
     }
@@ -203,45 +172,11 @@ impl HaloState {
 
     pub fn started(&mut self) {
         self.run = Run::Starting;
-        self.ruled = None;
-        self.refused = None;
-    }
-
-    pub fn switched(&mut self, sent: Result<(), Refused>) -> Next {
-        match sent {
-            Ok(()) => {
-                self.refused = None;
-                Next::Read
-            }
-            Err(why) => {
-                self.sending = false;
-                self.refused = Some(why);
-                Next::Nothing
-            }
-        }
-    }
-
-    pub fn read(&mut self, ruled: Result<Ruled, Refused>, switching: bool) {
-        self.ruled = Some(ruled);
-        self.sending = switching;
+        self.mine = None;
     }
 
     pub fn starts(&self, on: bool) -> bool {
         on && self.run == Run::Off
-    }
-
-    pub fn op_of(&self, switch: &Switch) -> Option<Value> {
-        let key = self.key.as_ref()?;
-        let Some(Ok(ruled)) = &self.ruled else {
-            return None;
-        };
-        let op = match switch {
-            Switch::Attach(on) => json!({"attach": {"node": key, "attached": on}}),
-            Switch::Shell(on) => {
-                json!({"allow": {"node": key, "grants": ruled.allowed_with_shell(*on)}})
-            }
-        };
-        Some(op)
     }
 }
 
@@ -277,9 +212,8 @@ pub struct Halo {
     told: mpsc::UnboundedSender<HaloTold>,
     _hearing: Task<()>,
     listen: Option<Task<()>>,
-    call: Option<Task<()>>,
-    reading: Option<Task<()>>,
-    /// No node answered the last read: it reads again once the network is reached.
+    claiming: Option<Task<()>>,
+    /// No node answered the last claim: it claims again once the network is reached.
     again: Option<Task<()>>,
     /// The node whose writes of the halo program it hears, until that node refuses the feed.
     hears: Option<(String, Task<()>)>,
@@ -291,13 +225,14 @@ pub struct Halo {
     _nodes: Option<Subscription>,
 }
 
-type Read = rt::Fut<'static, Result<Ruled, Refused>>;
+type Claimed = Result<(), Refused>;
 
-/// How it asks its node: the halo program's writes, and what its owner rules; and this computer's own node: its halo.
+/// How it asks its node: the halo program's writes, and that the halo be its person's; and this computer's own node: its
+/// halo.
 #[derive(Clone, Copy)]
 struct Ways {
     writes: fn(&RpcClient, &str) -> crate::runtime::Writes,
-    ruled: fn(Result<Seat, Phrase>, String, u64) -> Read,
+    claim: fn(Result<Seat, Phrase>, String, u64) -> rt::Fut<'static, Claimed>,
     halo_of_node: fn(String) -> rt::Fut<'static, HaloOfNode>,
 }
 
@@ -305,7 +240,7 @@ impl Default for Ways {
     fn default() -> Self {
         Self {
             writes: crate::runtime::writes,
-            ruled: |seat, key, me| Box::pin(async move { ruled_of(&seat?, &key, me).await }),
+            claim: |seat, key, me| Box::pin(async move { claimed(&seat?, &key, me).await }),
             halo_of_node: |address| {
                 Box::pin(async move {
                     let listed = address_client(address).listed().await;
@@ -353,8 +288,7 @@ impl Halo {
             told,
             _hearing: hearing,
             listen: None,
-            call: None,
-            reading: None,
+            claiming: None,
             again: None,
             hears: None,
             ways: Ways::default(),
@@ -402,26 +336,11 @@ impl Halo {
         }
     }
 
-    pub fn switch(&mut self, switch: Switch, cx: &mut Context<Self>) {
-        if self.state.sending {
-            return;
-        }
-        let Some(op) = self.state.op_of(&switch) else {
-            return;
-        };
-        let Some((seat, ..)) = self.seated(cx) else {
-            return;
-        };
-        self.edit(|state| state.sending = true, cx);
-        let job = async move { sent(&seat?, op).await };
-        self.call = Some(spawn_on_runtime(cx, job, Self::switched));
-    }
-
     fn consider(&mut self, cx: &mut Context<Self>) {
         let Some(halos) = self.halos else {
             return;
         };
-        self.reads_again_if_due(cx);
+        self.claims_again_if_due(cx);
         let on = self.on(cx);
         match self.run_by(halos, on, cx) {
             RunBy::Unread => return,
@@ -563,7 +482,7 @@ impl Halo {
                     self.edit(|state| state.run = Run::Off, cx);
                 }
             },
-            Next::Read => self.read(cx),
+            Next::Claim => self.claim(cx),
             Next::Consider => self.consider(cx),
             Next::Stop(stop) => {
                 if let (Some(halos), Some(asked)) = (self.halos, &self.asked) {
@@ -573,14 +492,15 @@ impl Halo {
         }
     }
 
-    /// Reads what its owner rules now, and hears the next write of it.
-    pub fn read(&mut self, cx: &mut Context<Self>) {
+    /// Has the halo be its person's, now and at the next write of the halo program: one that asked an earlier account
+    /// asks this one by a write of its own.
+    pub fn claim(&mut self, cx: &mut Context<Self>) {
         self.hear_writes(cx);
         let Some((seat, key, me)) = self.seated(cx) else {
             return;
         };
-        let job = (self.ways.ruled)(seat, key, me);
-        self.reading = Some(spawn_on_runtime(cx, job, Self::landed));
+        let job = (self.ways.claim)(seat, key, me);
+        self.claiming = Some(spawn_on_runtime(cx, job, Self::landed));
     }
 
     fn hear_writes(&mut self, cx: &mut Context<Self>) {
@@ -591,7 +511,7 @@ impl Halo {
         let mut writes = (self.ways.writes)(&client, HALO);
         let heard = cx.spawn(async move |this, cx| {
             while writes.next().await.is_some() {
-                if this.update(cx, Self::read).is_err() {
+                if this.update(cx, Self::claim).is_err() {
                     return;
                 }
             }
@@ -604,38 +524,30 @@ impl Halo {
         (self.hears.as_ref()).is_some_and(|(node, _)| node == endpoint)
     }
 
-    fn reads_again_if_due(&mut self, cx: &mut Context<Self>) {
+    fn claims_again_if_due(&mut self, cx: &mut Context<Self>) {
         let listed = self.state.is_listed();
         let node_moved =
             self.hears.is_some() && !self.hears_from(self.account.read(cx).client().endpoint());
-        let never_read = self.state.ruled.is_none() & self.reading.is_none();
-        if listed & (node_moved | never_read) {
-            self.read(cx);
+        let never_claimed = self.state.mine.is_none() & self.claiming.is_none();
+        if listed & (node_moved | never_claimed) {
+            self.claim(cx);
         }
     }
 
-    fn landed(&mut self, ruled: Result<Ruled, Refused>, cx: &mut Context<Self>) {
-        self.reading = None;
-        let unreached = matches!(ruled, Err(Refused::Unreached));
-        self.again = unreached.then(|| self.reads_when_reached(cx));
-        let switching = self.call.is_some();
-        self.edit(|state| state.read(ruled, switching), cx);
+    fn landed(&mut self, mine: Claimed, cx: &mut Context<Self>) {
+        self.claiming = None;
+        let unreached = matches!(mine, Err(Refused::Unreached));
+        self.again = unreached.then(|| self.claims_when_reached(cx));
+        self.edit(|state| state.mine = Some(mine), cx);
     }
 
-    fn reads_when_reached(&self, cx: &mut Context<Self>) -> Task<()> {
+    fn claims_when_reached(&self, cx: &mut Context<Self>) -> Task<()> {
         let reached = self.session.read(cx).network().when_reached();
         cx.spawn(async move |this, cx| {
             if reached.await {
-                let _ = this.update(cx, Self::read);
+                let _ = this.update(cx, Self::claim);
             }
         })
-    }
-
-    fn switched(&mut self, sent: Result<(), Refused>, cx: &mut Context<Self>) {
-        self.call = None;
-        let mut next = Next::Nothing;
-        self.edit(|state| next = state.switched(sent), cx);
-        self.go(next, cx);
     }
 
     /// What a halo of the app's is started with; none while nothing says whose it is or how it joins, and none for a
@@ -730,28 +642,15 @@ async fn sent(seat: &Seat, op: Value) -> Result<(), Refused> {
     Ok(())
 }
 
-async fn ruled_of(seat: &Seat, key: &str, me: u64) -> Result<Ruled, Refused> {
+async fn claimed(seat: &Seat, key: &str, me: u64) -> Claimed {
     let listed = asked(seat, json!({"node": {"key": key}})).await?;
-    match claim_of(&listed["node"], me) {
-        Claim::Owned => {}
-        Claim::Asked => sent(seat, json!({"claim": {"node": key}})).await?,
-        Claim::Other => {
-            return Err(Refused::Said(phrase(
-                "The chain lists this halo for another account.",
-                "체인에는 이 halo가 다른 계정의 것으로 올라 있습니다.",
-            )));
-        }
-    }
-    let hosting = asked(seat, json!({"hosting": {"key": key}})).await?;
-    let writes = asked(seat, json!({"writes": {"key": key}})).await;
-    Ok(Ruled {
-        no_account: writes.ok().and_then(|reply| no_account(&reply["writes"])),
-        ..ruled_from(&hosting["hosting"])
-    })
-}
-
-fn no_account(writes: &Value) -> Option<String> {
-    writes["why"].as_str().map(str::to_owned)
+    let why = match claim_of(&listed["node"], me) {
+        Claim::Owned => return Ok(()),
+        Claim::Asked => return sent(seat, json!({"claim": {"node": key}})).await,
+        Claim::Other => phrase("another account has it.", "다른 계정의 것입니다."),
+        Claim::Unlisted => phrase("it is not listed now.", "지금은 올라 있지 않습니다."),
+    };
+    Err(Refused::Said(why))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -759,30 +658,19 @@ enum Claim {
     Owned,
     Asked,
     Other,
+    Unlisted,
 }
 
 fn claim_of(node: &Value, me: u64) -> Claim {
+    if node.is_null() {
+        return Claim::Unlisted;
+    }
     if node["owner"].as_u64() == Some(me) {
         return Claim::Owned;
     }
     match node["asks"].as_u64() == Some(me) {
         true => Claim::Asked,
         false => Claim::Other,
-    }
-}
-
-fn words(listed: &Value) -> Vec<String> {
-    let listed = listed.as_array().cloned().unwrap_or_default();
-    (listed.iter())
-        .filter_map(|word| word.as_str().map(str::to_owned))
-        .collect()
-}
-
-fn ruled_from(hosting: &Value) -> Ruled {
-    Ruled {
-        attached: hosting["chain_places"].as_bool().unwrap_or(false),
-        allowed: words(&hosting["allowed"]),
-        no_account: None,
     }
 }
 
@@ -805,7 +693,7 @@ mod tests {
     thread_local! {
         static WRITES: RefCell<Vec<tokio::sync::mpsc::Sender<()>>> =
             const { RefCell::new(Vec::new()) };
-        static RULED: RefCell<VecDeque<Result<Ruled, Refused>>> =
+        static CLAIMED: RefCell<VecDeque<Claimed>> =
             const { RefCell::new(VecDeque::new()) };
         static ASKED: RefCell<Vec<(String, oneshot::Sender<HaloOfNode>)>> =
             const { RefCell::new(Vec::new()) };
@@ -819,9 +707,10 @@ mod tests {
                 WRITES.with(|kept| kept.borrow_mut().push(tell));
                 writes
             },
-            ruled: |_, _, _| {
-                let ruled = RULED.with(|ruled| ruled.borrow_mut().pop_front());
-                Box::pin(std::future::ready(ruled.expect("a read nothing asked for")))
+            claim: |_, _, _| {
+                let claimed = CLAIMED.with(|claimed| claimed.borrow_mut().pop_front());
+                let claimed = claimed.expect("a claim nothing asked for");
+                Box::pin(std::future::ready(claimed))
             },
             halo_of_node: |address| {
                 let (answer, said) = oneshot::channel();
@@ -831,24 +720,21 @@ mod tests {
         }
     }
 
-    fn answers(ruled: impl IntoIterator<Item = Result<Ruled, Refused>>) {
-        RULED.with(|kept| kept.borrow_mut().extend(ruled));
+    fn answers(claimed: impl IntoIterator<Item = Claimed>) {
+        CLAIMED.with(|kept| kept.borrow_mut().extend(claimed));
     }
 
     fn written(feed: usize) {
         WRITES.with(|kept| kept.borrow()[feed].try_send(()).expect("it hears the node"));
     }
 
-    fn attached(attached: bool) -> Ruled {
-        Ruled {
-            attached,
-            ..Ruled::default()
-        }
+    fn somebody_elses() -> Claimed {
+        Err(Refused::Said(Phrase::as_is("another account has it.")))
     }
 
     fn listed(cx: &mut TestAppContext) -> (Entity<Halo>, Entity<Account>) {
         WRITES.with(|kept| kept.borrow_mut().clear());
-        RULED.with(|kept| kept.borrow_mut().clear());
+        CLAIMED.with(|kept| kept.borrow_mut().clear());
         cx.update(|cx| {
             let session = super::super::tests::session(cx);
             let (_, account, _) = session.read(cx).parts();
@@ -873,100 +759,61 @@ mod tests {
         })
     }
 
-    fn ruled(halo: &Entity<Halo>, cx: &TestAppContext) -> Option<Result<Ruled, Refused>> {
-        halo.read_with(cx, |halo, _| halo.get().ruled.clone())
+    fn mine(halo: &Entity<Halo>, cx: &TestAppContext) -> Option<Claimed> {
+        halo.read_with(cx, |halo, _| halo.get().mine.clone())
     }
 
     #[gpui_kit::test]
-    fn rules_that_could_not_be_read_are_read_at_the_next_write_of_them(cx: &mut TestAppContext) {
+    fn a_halo_that_asks_later_is_claimed_at_the_write_by_which_it_asks(cx: &mut TestAppContext) {
         let (halo, _) = listed(cx);
-        answers([Err(Refused::Unreached)]);
-        halo.update(cx, Halo::read);
+        answers([somebody_elses()]);
+        halo.update(cx, Halo::claim);
         cx.run_until_parked();
-        assert_eq!(ruled(&halo, cx), Some(Err(Refused::Unreached)));
-        answers([Ok(attached(true))]);
+        assert_eq!(mine(&halo, cx), Some(somebody_elses()));
+        answers([Ok(())]);
         written(0);
         cx.run_until_parked();
-        assert_eq!(ruled(&halo, cx), Some(Ok(attached(true))));
-        answers([Ok(attached(false))]);
-        written(0);
-        cx.run_until_parked();
-        assert_eq!(
-            ruled(&halo, cx),
-            Some(Ok(attached(false))),
-            "another device's"
-        );
+        assert_eq!(mine(&halo, cx), Some(Ok(())));
     }
 
     #[gpui_kit::test]
-    fn rules_no_node_answered_for_come_by_themselves_once_the_network_is_reached(
+    fn a_claim_no_node_answered_goes_by_itself_once_the_network_is_reached(
         cx: &mut TestAppContext,
     ) {
         let (halo, _) = listed(cx);
         let network = halo.read_with(cx, |halo, cx| halo.session.read(cx).network().clone());
         answers([Err(Refused::Unreached)]);
-        halo.update(cx, Halo::read);
+        halo.update(cx, Halo::claim);
         cx.run_until_parked();
-        assert_eq!(ruled(&halo, cx), Some(Err(Refused::Unreached)));
+        assert_eq!(mine(&halo, cx), Some(Err(Refused::Unreached)));
         answers([Err(Refused::Unreached)]);
         network.head_reached(7);
         cx.run_until_parked();
-        answers([Ok(attached(true))]);
+        answers([Ok(())]);
         network.head_reached(8);
         cx.run_until_parked();
-        assert_eq!(ruled(&halo, cx), Some(Ok(attached(true))));
+        assert_eq!(mine(&halo, cx), Some(Ok(())));
         network.head_reached(9);
         cx.run_until_parked();
     }
 
     #[gpui_kit::test]
-    fn rules_are_read_again_off_the_node_the_app_moved_to(cx: &mut TestAppContext) {
+    fn a_halo_is_claimed_again_of_the_node_the_app_moved_to(cx: &mut TestAppContext) {
         let (halo, account) = listed(cx);
-        answers([Ok(attached(true))]);
-        halo.update(cx, Halo::read);
+        answers([Ok(())]);
+        halo.update(cx, Halo::claim);
         cx.run_until_parked();
-        answers([Ok(attached(false))]);
+        answers([somebody_elses()]);
         account.update(cx, |account, _| {
             account.seed_network("http://127.0.0.1:2", "halo-net", "ed25519:7")
         });
-        halo.update(cx, Halo::reads_again_if_due);
+        halo.update(cx, Halo::claims_again_if_due);
         cx.run_until_parked();
-        assert_eq!(ruled(&halo, cx), Some(Ok(attached(false))));
-        answers([Ok(attached(true))]);
+        assert_eq!(mine(&halo, cx), Some(somebody_elses()));
+        answers([Ok(())]);
         written(1);
         cx.run_until_parked();
-        assert_eq!(
-            ruled(&halo, cx),
-            Some(Ok(attached(true))),
-            "it hears that node"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn a_write_heard_while_a_switch_is_on_its_way_leaves_the_switch_on_its_way(
-        cx: &mut TestAppContext,
-    ) {
-        let (halo, _) = listed(cx);
-        answers([Ok(attached(false))]);
-        halo.update(cx, Halo::read);
-        cx.run_until_parked();
-        halo.update(cx, |halo, _| {
-            halo.state.sending = true;
-            halo.call = Some(Task::ready(()));
-        });
-        answers([Ok(attached(true))]);
-        written(0);
-        cx.run_until_parked();
-        assert_eq!(ruled(&halo, cx), Some(Ok(attached(true))));
-        let sending = halo.read_with(cx, |halo, _| halo.get().sending);
-        assert!(
-            sending,
-            "its own write ended the switch before it was answered"
-        );
-        answers([Ok(attached(true))]);
-        halo.update(cx, |halo, cx| halo.switched(Ok(()), cx));
-        cx.run_until_parked();
-        assert!(!halo.read_with(cx, |halo, _| halo.get().sending));
+        assert_eq!(mine(&halo, cx), Some(Ok(())), "it hears that node");
     }
 
     const NODE: &str = "http://127.0.0.1:8545";
@@ -1089,22 +936,22 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_halo_this_computers_own_node_runs_is_shown_and_ruled_in_place_of_a_second_one(
+    fn the_halo_this_computers_own_node_runs_is_shown_and_claimed_in_place_of_a_second_one(
         cx: &mut TestAppContext,
     ) {
         let (ran, nodes, halo) = beside(Some(NodeRun::Starting), cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Down));
         runs(&nodes, up(), cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Asked));
-        answers([Ok(attached(true))]);
+        answers([Ok(())]);
         node_says(named(), cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Runs));
         let key = halo.read_with(cx, |halo, _| halo.get().key.clone());
         assert_eq!(key.as_deref(), Some("0c6f"));
-        assert_eq!(ruled(&halo, cx), Some(Ok(attached(true))));
+        assert_eq!(mine(&halo, cx), Some(Ok(())));
         runs(&nodes, NodeRun::Stopped, cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Down));
-        assert_eq!(ruled(&halo, cx), None);
+        assert_eq!(mine(&halo, cx), None);
         assert!(ran.joined_by().is_empty(), "the app ran one beside it");
         let asked = ASKED.with(|asked| asked.borrow().len());
         runs(&nodes, up(), cx);
@@ -1312,7 +1159,7 @@ mod tests {
         assert_eq!(stands(&halo, cx), Some(why));
         halo.update(cx, Halo::ask_node_again);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Asked));
-        answers([Ok(attached(false))]);
+        answers([Ok(())]);
         cx.run_until_parked();
         node_says(named(), cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Runs));
@@ -1331,21 +1178,9 @@ mod tests {
         node_says(Ok(Listing::Listed(None)), cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Runs));
         halo.read_with(cx, |halo, _| {
-            assert_eq!((&halo.get().key, &halo.get().ruled), (&None, &None));
+            assert_eq!((&halo.get().key, &halo.get().mine), (&None, &None));
         });
         assert!(ran.joined_by().is_empty(), "the app ran one beside it");
-    }
-
-    fn listed_with(ruled: Ruled) -> HaloState {
-        HaloState {
-            by_node: None,
-            run: Run::Listed,
-            away: false,
-            key: Some("0c6f".to_owned()),
-            ruled: Some(Ok(ruled)),
-            sending: false,
-            refused: None,
-        }
     }
 
     fn serving() -> HaloTold {
@@ -1363,7 +1198,7 @@ mod tests {
         assert_eq!(state.told(serving()), listen);
         assert_eq!(state.run, Run::Starting);
         assert_eq!(state.key.as_deref(), Some("0c6f"));
-        assert_eq!(state.listed(), Next::Read);
+        assert_eq!(state.listed(), Next::Claim);
         assert_eq!(state.run, Run::Listed);
         assert_eq!(state.listed(), Next::Nothing);
         assert_eq!(
@@ -1390,7 +1225,7 @@ mod tests {
         assert_eq!(state.told(away.clone()), Next::Nothing);
         assert_eq!((&state.run, state.away), (&Run::Starting, true));
         assert_eq!(state.told(HaloTold::Reaches(true)), Next::Nothing);
-        assert_eq!(state.listed(), Next::Read);
+        assert_eq!(state.listed(), Next::Claim);
         assert_eq!((&state.run, state.away), (&Run::Listed, false));
         assert_eq!(state.told(away.clone()), Next::Nothing);
         assert_eq!((&state.run, state.away), (&Run::Listed, true));
@@ -1451,45 +1286,7 @@ mod tests {
             claim_of(&json!({"owner": 148, "asks": null}), 21),
             Claim::Other
         );
-    }
-
-    #[test]
-    fn what_its_owner_rules_is_read_off_the_hosting_the_chain_answers() {
-        let hosting = json!({"chain_places": true, "allowed": ["process", "shell"]});
-        let ruled = ruled_from(&hosting);
-        assert!(ruled.attached);
-        assert!(ruled.shell());
-        assert_eq!(ruled_from(&Value::Null), Ruled::default());
-    }
-
-    #[test]
-    fn a_node_that_got_no_account_says_why_and_one_that_writes_says_nothing() {
-        let why = "this key only reads as account 15";
-        let without = json!({"account": null, "why": why});
-        assert_eq!(no_account(&without).as_deref(), Some(why));
-        assert_eq!(no_account(&json!({"account": 40, "why": null})), None);
-        assert_eq!(no_account(&Value::Null), None);
-    }
-
-    #[test]
-    fn each_switch_sends_the_owners_op_over_what_the_chain_last_answered() {
-        let ruled = Ruled {
-            attached: false,
-            allowed: vec!["process".to_owned(), "shell".to_owned()],
-            no_account: None,
-        };
-        let state = listed_with(ruled);
-        let attach = state.op_of(&Switch::Attach(true));
-        assert_eq!(
-            attach,
-            Some(json!({"attach": {"node": "0c6f", "attached": true}}))
-        );
-        let shell = state.op_of(&Switch::Shell(false));
-        assert_eq!(
-            shell,
-            Some(json!({"allow": {"node": "0c6f", "grants": ["process"]}}))
-        );
-        assert_eq!(HaloState::default().op_of(&Switch::Attach(true)), None);
+        assert_eq!(claim_of(&Value::Null, 21), Claim::Unlisted);
     }
 
     #[test]
@@ -1499,28 +1296,5 @@ mod tests {
         let refusal = Unanswered::Refused(abi::Refusal::new("not_owner", "not the owner"));
         let said = Refused::Said(refusal.clone().said());
         assert_eq!(Refused::from(refusal), said);
-    }
-
-    #[test]
-    fn a_refused_switch_keeps_what_the_chain_last_answered_and_says_why() {
-        let ruled = Ruled {
-            attached: true,
-            ..Ruled::default()
-        };
-        let mut state = listed_with(ruled.clone());
-        state.sending = true;
-        let not_the_owner = Refused::Said(Phrase::as_is("not the owner"));
-        let refused = state.switched(Err(not_the_owner.clone()));
-        assert_eq!(refused, Next::Nothing);
-        assert!(!state.sending);
-        assert_eq!(state.ruled, Some(Ok(ruled)));
-        assert_eq!(state.refused, Some(not_the_owner));
-        state.sending = true;
-        assert_eq!(state.switched(Ok(())), Next::Read);
-        assert!(state.sending, "until what it changed is read");
-        state.read(Ok(Ruled::default()), false);
-        assert!(!state.sending);
-        assert_eq!(state.ruled, Some(Ok(Ruled::default())));
-        assert_eq!(state.refused, None);
     }
 }

@@ -1086,7 +1086,7 @@ The state names the event that leaves it, and no clock is one:
   file an artifact page shows says that no node could be reached and is
   loaded again there by the page's follower; the page's other reads wait
   (`artifact::read`, `crates/host/src/runtime/kernel/node/artifact.rs`). The
-  halo rows of Settings, too, are read again there (`Network::when_reached`). A
+  halo of Settings, too, is claimed again there (`Network::when_reached`). A
   view whose code could not be asked for has the next block read the list
   again, which asks for it again (`Roster::asks_at_the_next_block`), and so
   does a program's notifier (`Notifiers`,
@@ -1100,7 +1100,7 @@ The state names the event that leaves it, and no clock is one:
   stays known until a list without the code is taken up
   (`Components::take_layouts`, `crates/host/src/backend/views/components.rs`).
 - **The program writes.** `runtime::writes` follows one program, as the halo
-  rows of Settings follow the rules they show.
+  this computer runs is claimed once it asks its person (`session/halo.rs`).
 - **The person presses.** Try again, beside the one place that says why: it
   reaches for the node, whose link says so until it answers
   (`Session::poll_now`), and reads again. In a pane it stands only where no

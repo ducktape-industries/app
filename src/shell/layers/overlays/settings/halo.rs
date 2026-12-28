@@ -1,6 +1,6 @@
 //! Settings › Networks' section for this computer's halo of the current network: the app's, with its switch, state and
-//! log (`feed.rs`), or the one this computer's own node runs; then its key, what its owner rules for all that runs
-//! there, and the way to this computer's page in the network's own view, where that view names one.
+//! log (`feed.rs`), or the one this computer's own node runs; then its key, and the way to this computer's page in the
+//! network's own view, where what it may do is ruled, or that the network has no such page.
 use super::networks::eyebrow;
 use super::{beside, setting};
 use crate::shell::entities::NetworksShown;
@@ -8,7 +8,7 @@ use crate::shell::halo_log::drawn::show_file;
 use crate::shell::ink::{self, Ink, sans, words};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Halo, HaloRefused, HaloRun, NodeHalo, Ruled, Switch};
+use ducktape_host::session::{Halo, HaloRefused, HaloRun, NodeHalo, OwnComputer};
 use gpui_kit::*;
 
 mod feed;
@@ -34,7 +34,7 @@ pub(super) fn section(
             .flex_col()
             .child(title)
             .child(of_the_node(halo, stands, network, ink, t))
-            .children(rules(halo, states, opens.own_computer, ink, t));
+            .children(on_the_network(halo, states, opens.own_computer, ink, t));
     }
     let run_here = t.says("Run a halo here", "여기서 halo 실행");
     let run = setting(
@@ -56,12 +56,12 @@ pub(super) fn section(
     if on {
         rows.push(running(halo, states, ink, t));
         rows.push(log_row(&state.run, opens.log, ink, t));
-        rows.extend(rules(halo, states, opens.own_computer, ink, t));
+        rows.extend(on_the_network(halo, states, opens.own_computer, ink, t));
     }
     div().flex().flex_col().children(rows)
 }
 
-fn rules(
+fn on_the_network(
     halo: &Entity<Halo>,
     states: &NetworksShown,
     own_computer: Option<impl Fn(&mut App) + 'static>,
@@ -71,41 +71,26 @@ fn rules(
     let (state, network) = (&states.halo, states.name.as_str());
     let mut rows: Vec<Div> = Vec::new();
     rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
-    rows.extend(state.refused.as_ref().map(|why| {
-        ink::undone(
-            "settings/halo/refused",
-            not_done(why, network, t),
-            tone(why, ink),
-        )
-    }));
-    match &state.ruled {
-        None => {}
-        Some(Err(HaloRefused::Unreached)) => rows.push(beside(
-            t.says("What runs here", "배치 설정"),
-            t.says(
+    let doubt = match &state.mine {
+        None => return rows,
+        Some(Err(HaloRefused::Unreached)) => {
+            let hint = t.says(
                 "It shows here once the network connects.",
                 "연결되면 여기에 나옵니다.",
-            ),
-            Empty,
-            ink,
-        )),
-        Some(Err(HaloRefused::Said(why))) => rows.push(unread(halo, why, ink, t)),
-        Some(Ok(ruled)) => {
-            rows.extend(ruled.no_account.as_deref().map(|why| {
-                ink::note(
-                    "settings/halo/no-account",
-                    t.says(
-                        format!("This computer cannot write to {network}: {why}"),
-                        format!("이 컴퓨터는 {network}에 아무것도 쓸 수 없습니다: {why}"),
-                    ),
-                    ink.danger,
-                )
-                .py(px(8.))
-            }));
-            rows.extend(ruled_rows(halo, ruled, network, ink, t));
-            rows.extend(own_computer.map(|open| what_runs(open, ink, t)));
+            );
+            rows.push(beside(what_runs_here(t), hint, Empty, ink));
+            return rows;
         }
-    }
+        Some(Err(HaloRefused::Said(why))) => Some(not_mine(halo, network, why, ink, t)),
+        Some(Ok(())) => None,
+    };
+    let is_mine = doubt.is_none();
+    rows.extend(doubt);
+    rows.extend(match (own_computer, states.own_computer) {
+        (Some(open), _) => Some(what_runs(open, ink, t)),
+        (None, OwnComputer::Nowhere) if is_mine => Some(asked_for(network, ink, t)),
+        (None, _) => None,
+    });
     rows
 }
 
@@ -117,40 +102,26 @@ fn sent(
     move |cx: &mut App| halo.update(cx, |halo, cx| run(halo, cx))
 }
 
-fn tone(why: &HaloRefused, ink: &Ink) -> Hsla {
-    match why {
-        HaloRefused::Unreached => ink.muted,
-        HaloRefused::Said(_) => ink.danger,
-    }
-}
-
-fn not_done(why: &HaloRefused, network: &str, t: Tongue) -> Words {
-    match why {
-        HaloRefused::Unreached => t.says(
-            format!("Can't connect to {network}, so this may not be done. If it was, it shows here by itself."),
-            format!("{network}에 연결할 수 없어 바뀌었는지 알 수 없습니다. 바뀌었다면 여기에 저절로 나옵니다."),
-        ),
-        HaloRefused::Said(why) => t.says(
-            format!("Not done: {}", why.of(t)),
-            format!("하지 못했습니다: {}", why.of(t)),
-        ),
-    }
-}
-
-fn unread(halo: &Entity<Halo>, why: &Phrase, ink: &Ink, t: Tongue) -> Div {
+fn not_mine(halo: &Entity<Halo>, network: &str, why: &Phrase, ink: &Ink, t: Tongue) -> Div {
     let again = ink::button(
         "settings/halo/again",
         t.says("Try again", "다시 시도"),
         ink::Kind::Small,
-        sent(halo, Halo::read),
+        sent(halo, Halo::claim),
         false,
         ink,
     );
     let said = t.says(
-        format!("What you rule here could not be read: {}", why.of(t)),
-        format!("여기서 정한 설정을 읽지 못했습니다: {}", why.of(t)),
+        format!(
+            "This halo is not confirmed as yours on {network}: {}",
+            why.of(t)
+        ),
+        format!(
+            "{network}에서 이 halo가 내 것인지 확인되지 않았습니다: {}",
+            why.of(t)
+        ),
     );
-    let words = ink::note("settings/halo/unread", said, ink.danger);
+    let words = ink::note("settings/halo/not-mine", said, ink.danger);
     div()
         .flex()
         .items_center()
@@ -458,50 +429,11 @@ fn key_row(key: &str, ink: &Ink, t: Tongue) -> Div {
         )
 }
 
-fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink, t: Tongue) -> [Div; 2] {
-    let attached = ruled.attached;
-    let shell = ruled.shell();
-    let let_place = t.says(
-        format!("Let {network} place here"),
-        format!("{network}이(가) 여기에 배치하도록 허용"),
-    );
-    let attach = setting(
-        let_place.clone(),
-        t.says(
-            format!("On: each program's placers on {network} may also place here. Off: only you decide what runs here."),
-            format!("켜면 {network}에서 각 프로그램을 배치하는 이들도 여기에 배치할 수 있습니다. 끄면 여기서 무엇을 돌릴지 나만 정합니다."),
-        ),
-        ink::switch(
-            "settings/halo/attach",
-            let_place,
-            attached,
-            sent(halo, move |halo, cx| {
-                halo.switch(Switch::Attach(!attached), cx)
-            }),
-            ink,
-        ),
-        ink,
-    );
-    let shell = setting(
-        t.says("Shell", "셸"),
-        t.says(
-            "Lets programs placed here run shell commands on this computer.",
-            "여기에 배치된 프로그램이 이 컴퓨터에서 셸 명령을 실행하게 합니다.",
-        ),
-        ink::switch(
-            "settings/halo/shell",
-            t.says("Shell", "셸"),
-            shell,
-            sent(halo, move |halo, cx| halo.switch(Switch::Shell(!shell), cx)),
-            ink,
-        ),
-        ink,
-    );
-    [attach, shell]
+fn what_runs_here(t: Tongue) -> Words {
+    t.says("What runs here", "여기서 하는 일")
 }
 
 fn what_runs(open: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
-    let title = t.says("What runs here", "여기서 하는 일");
     let open = ink::button_named(
         "settings/halo/own-computer",
         t.says("Open", "열기"),
@@ -510,15 +442,21 @@ fn what_runs(open: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
         open,
         ink,
     );
-    beside(
-        title,
-        t.says(
-            "This computer's page has what each program may do here, and who may use it.",
-            "각 프로그램이 여기서 무엇을 해도 되는지, 누가 쓸 수 있는지는 이 컴퓨터의 페이지에서 정합니다.",
-        ),
-        open,
-        ink,
-    )
+    let hint = t.says(
+        "This computer's page has what may run here, for whom, and what you allow. Your other devices open it too.",
+        "여기서 무엇을 누구를 위해 돌릴지, 무엇을 허용할지는 이 컴퓨터의 페이지에서 정합니다. 다른 기기에서도 열 수 있습니다.",
+    );
+    beside(what_runs_here(t), hint, open, ink)
+}
+
+/// On a network from before there was such a page, what the switches here did is asked of an agent, whose op its person
+/// signs in approvals.
+fn asked_for(network: &str, ink: &Ink, t: Tongue) -> Div {
+    let hint = t.says(
+        format!("{network} has no page for this computer yet. Ask one of your agents to change what may run here, and you approve what it sends you."),
+        format!("{network}에는 아직 이 컴퓨터의 페이지가 없습니다. 여기서 돌릴 것을 바꾸려면 내 에이전트에게 말하고, 보내온 요청을 승인하면 됩니다."),
+    );
+    beside(what_runs_here(t), hint, Empty, ink)
 }
 
 #[cfg(test)]

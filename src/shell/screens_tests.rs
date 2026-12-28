@@ -989,7 +989,7 @@ fn settings_leads_from_the_halo_to_this_computers_page_where_a_view_names_one(
     cx: &mut TestAppContext,
 ) {
     use super::entities::DialogShown;
-    use ducktape_host::session::OwnComputerPage;
+    use ducktape_host::session::{OwnComputer, OwnComputerPage};
     const COMPUTERS: &str = "owner/computers";
     let (view, mut native) = testpond_page("http://127.0.0.1:1", cx);
     let app = entities(&view, &mut native);
@@ -1018,14 +1018,15 @@ fn settings_leads_from_the_halo_to_this_computers_page_where_a_view_names_one(
             networks.own_computer
         })
     };
-    let page = OwnComputerPage {
+    let page = OwnComputer::At(OwnComputerPage {
         program: COMPUTERS,
         route: "this-computer",
-    };
+    });
+    let nowhere = OwnComputer::Nowhere;
     let validators = abi::role::VALIDATORS;
-    assert_eq!(leads_to(abi::role::HALO, &unplaced, &mut native), None);
-    assert_eq!(leads_to(abi::role::HALO, &placed, &mut native), Some(page));
-    assert_eq!(leads_to(validators, &placed, &mut native), None);
+    assert_eq!(leads_to(abi::role::HALO, &unplaced, &mut native), nowhere);
+    assert_eq!(leads_to(abi::role::HALO, &placed, &mut native), page);
+    assert_eq!(leads_to(validators, &placed, &mut native), nowhere);
 }
 
 fn copied(native: &mut VisualTestContext) -> Option<String> {

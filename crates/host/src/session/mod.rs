@@ -47,7 +47,7 @@ pub use founding::{
     Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, WordsStand, courses,
     named,
 };
-pub use halo::{Halo, HaloState, NodeHalo, Refused as HaloRefused, Ruled, Run as HaloRun, Switch};
+pub use halo::{Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun};
 pub use known::{Known, KnownState, Wearer};
 pub use local_nodes::{
     KeySettled, LocalNodes, LocalNodesShown, NodeHere, NodeRun, Why as StopWhy,
@@ -67,7 +67,7 @@ pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TEXT_SIZE_REFUSED, TextSize, VIEW_MEMORY_REFUSED, stacked,
     text_scale, text_size_typed, view_bytes_typed, view_mib, window_zoom, windows_are_zoomed,
 };
-pub use rail::{NetworkPage, Opening, OwnComputerPage, Rail};
+pub use rail::{NetworkPage, Opening, OwnComputer, OwnComputerPage, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};

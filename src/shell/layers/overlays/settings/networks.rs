@@ -271,7 +271,7 @@ impl OverlayLayer {
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
             let windows = self.app.windows.clone();
-            let own_computer = states.own_computer.map(|page| {
+            let own_computer = states.own_computer.page().map(|page| {
                 let (windows, net) = (windows.clone(), self.net.clone());
                 move |cx: &mut App| {
                     windows.update(cx, |windows, cx| {
