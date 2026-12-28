@@ -645,6 +645,13 @@ impl LocalNodes {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn unseed(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+        self.networks.remove(workspace);
+        self.runs.remove(workspace);
+        cx.notify();
+    }
+
     pub fn here(&self, origin: &str, network: &(String, u64)) -> NodeHere {
         let own = (self.networks.iter()).filter(|(_, held)| *held == network);
         let own: Vec<_> = (own.map(|(workspace, _)| self.runs.get(workspace))).collect();

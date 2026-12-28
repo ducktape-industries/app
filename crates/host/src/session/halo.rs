@@ -12,9 +12,9 @@ use noded_client::Listing;
 use noded_client::hex::hex_encode;
 use serde_json::{Value, json};
 
-use super::{Account, Known, LocalNodes, NodeHere, Session, spawn_on_runtime};
+use super::{Account, Endings, Known, LocalNodes, NodeHere, Session, spawn_on_runtime};
 use crate::backend::programs::Seat;
-use crate::backend::{NetworkSeat, RpcClient, address_client};
+use crate::backend::{NetworkPlace, NetworkSeat, RpcClient, address_client};
 use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos, Vouch};
 
 const HALO: &str = "halo";
@@ -312,6 +312,7 @@ pub struct Halo {
     session: Entity<Session>,
     account: Entity<Account>,
     known: Entity<Known>,
+    endings: Entity<Endings>,
     nodes: Option<Entity<LocalNodes>>,
     node_asked: Option<NodeAsked>,
     told: mpsc::UnboundedSender<HaloTold>,
@@ -327,6 +328,7 @@ pub struct Halo {
     _session: Subscription,
     _account: Subscription,
     _known: Subscription,
+    _endings: Subscription,
     _nodes: Option<Subscription>,
 }
 
@@ -360,11 +362,13 @@ impl Halo {
         session: Entity<Session>,
         account: Entity<Account>,
         known: Entity<Known>,
+        endings: Entity<Endings>,
         cx: &mut Context<Self>,
     ) -> Self {
         let on_session = cx.observe(&session, |this, _, cx| this.consider(cx));
         let on_account = cx.observe(&account, |this, _, cx| this.consider(cx));
         let on_known = cx.observe(&known, |this, _, cx| this.consider(cx));
+        let on_endings = cx.observe(&endings, |this, _, cx| this.consider(cx));
         let nodes = LocalNodes::of(cx);
         let on_nodes =
             (nodes.as_ref()).map(|nodes| cx.observe(nodes, |this, _, cx| this.consider(cx)));
@@ -384,6 +388,7 @@ impl Halo {
             session,
             account,
             known,
+            endings,
             nodes,
             node_asked: None,
             told,
@@ -397,6 +402,7 @@ impl Halo {
             _session: on_session,
             _account: on_account,
             _known: on_known,
+            _endings: on_endings,
             _nodes: on_nodes,
         }
     }
@@ -673,12 +679,20 @@ impl Halo {
         self.go(next, cx);
     }
 
+    /// What a halo of the app's is started with; none while nothing says whose it is or how it joins, and none for a
+    /// network being taken off this computer, which would list it again.
     fn asked_now(&self, cx: &Context<Self>) -> Option<HaloAsked> {
         let owner = self.me(cx)?;
         let join = self.session.read(cx).joined_by()?;
         let session = self.session.read(cx).get();
+        let network = NetworkPlace {
+            network: session.network.clone(),
+            founded: session.founded,
+            genesis: session.genesis,
+        };
+        let stays = !self.endings.read(cx).takes_off(&network, cx);
         let named = !session.network.is_empty();
-        named.then(|| HaloAsked {
+        (named & stays).then(|| HaloAsked {
             network: session.network.clone(),
             founded: session.founded,
             join,
@@ -854,7 +868,12 @@ fn ruled_from(hosting: &Value, placements: &[Value], granted: &[Value], me: u64)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{NodeRun, SessionState};
+    use crate::runtime::Network;
+    use crate::session::{Net, NodeRun, SessionState, Shared, Teardown};
+    use crate::teardown::{
+        AccountKeys, Chain, Counted, Ended, OnChain, Place, Plan, Standing, Untold, Walk, What,
+        Workspace,
+    };
     use futures::channel::oneshot;
     use gpui_kit::{AppContext as _, TestAppContext};
     use std::cell::RefCell;
@@ -922,7 +941,8 @@ mod tests {
             });
             let known = cx.new(Known::load);
             let halo = cx.new(|cx| {
-                let mut halo = Halo::new(session, account.clone(), known, cx);
+                let endings = cx.new(|_| Endings::default());
+                let mut halo = Halo::new(session, account.clone(), known, endings, cx);
                 halo.ways = played();
                 halo.state.run = Run::Listed;
                 halo.state.key = Some("0c6f".to_owned());
@@ -1090,6 +1110,11 @@ mod tests {
             runs(&nodes, run, cx);
         }
         let (halo, _) = listed(cx);
+        reaches_home(&halo, ran, cx);
+        (ran, nodes, halo)
+    }
+
+    fn reaches_home(halo: &Entity<Halo>, ran: &'static Ran, cx: &mut TestAppContext) {
         halo.update(cx, |halo, cx| {
             halo.halos = Some(ran);
             halo.state = HaloState::default();
@@ -1106,7 +1131,6 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        (ran, nodes, halo)
     }
 
     fn runs(nodes: &Entity<LocalNodes>, run: NodeRun, cx: &mut TestAppContext) {
@@ -1216,6 +1240,145 @@ mod tests {
         });
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Asked));
         assert!(ran.joined_by().is_empty());
+    }
+
+    /// Two networks the app holds, the one behind being home, and this computer's halos as it runs them.
+    struct Two {
+        ran: &'static Ran,
+        front: Shared,
+        behind: Net,
+    }
+
+    fn two_networks(node: Option<NodeRun>, cx: &mut TestAppContext) -> Two {
+        let ran: &'static Ran = Box::leak(Box::default());
+        let (front, behind) = cx.update(|cx| {
+            let front = Shared::for_test(Default::default(), Default::default(), cx);
+            let behind = Net::new(&front.common, Network::new(), cx);
+            (front, behind)
+        });
+        if let Some(run) = node {
+            runs(&front.common.local_nodes, run, cx);
+        }
+        behind.account.update(cx, |account, cx| {
+            let me = super::super::AccountState {
+                account: Some(Some((7, "eddy".to_owned()))),
+                ..Default::default()
+            };
+            account.seed_network("http://127.0.0.1:1", "halo-net", "ed25519:7");
+            account.seed(me, None, None, cx);
+        });
+        behind.halo.update(cx, |halo, _| halo.ways = played());
+        reaches_home(&behind.halo, ran, cx);
+        Two { ran, front, behind }
+    }
+
+    fn leaves_home() -> Chain {
+        Chain {
+            name: home().0,
+            founded: home().1,
+            genesis: None,
+        }
+    }
+
+    fn plan(chain: OnChain, node: Option<Workspace>, places: Vec<Place>) -> Plan {
+        Plan {
+            network: leaves_home(),
+            chain,
+            account: AccountKeys::Unneeded,
+            node,
+            places,
+            untold: Untold::default(),
+        }
+    }
+
+    fn confirmed(teardown: &Entity<Teardown>, plan: Plan, cx: &mut TestAppContext) {
+        let mut walk = Walk::new(plan);
+        walk.confirm();
+        teardown.update(cx, |teardown, cx| teardown.seed(leaves_home(), walk, cx));
+        cx.run_until_parked();
+    }
+
+    fn walks(teardown: &Entity<Teardown>, edit: impl FnOnce(&mut Walk), cx: &mut TestAppContext) {
+        teardown.update(cx, |teardown, cx| {
+            let mut walk = teardown.get().walk().expect("a walk").clone();
+            edit(&mut walk);
+            teardown.seed(leaves_home(), walk, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn starts(walk: &mut Walk, at: usize) {
+        assert!(walk.started(at).is_some(), "{at} is not next: {walk:?}");
+    }
+
+    fn no_halo_takes_the_place_of_a_node_taken_off_from(
+        window: impl FnOnce(&Two) -> Entity<Teardown>,
+        cx: &mut TestAppContext,
+    ) {
+        let two = two_networks(Some(NodeRun::Stopped), cx);
+        let teardown = window(&two);
+        let node = Workspace {
+            path: "/node".into(),
+            bytes: 1,
+            stays: false,
+        };
+        let plan = plan(OnChain::Unstarted, Some(node), Vec::new());
+        confirmed(&teardown, plan, cx);
+        walks(&teardown, |walk| starts(walk, 0), cx);
+        (two.front.common.local_nodes).update(cx, |nodes, cx| nodes.unseed("/node".as_ref(), cx));
+        cx.run_until_parked();
+        assert!(two.ran.joined_by().is_empty(), "listed again as it leaves");
+        teardown.update(cx, Teardown::close);
+        cx.run_until_parked();
+        let started = two.ran.joined_by().len();
+        assert_eq!(started, 1, "a network that stayed after all");
+    }
+
+    #[gpui_kit::test]
+    fn a_node_taken_off_from_its_networks_window_leaves_no_halo_of_the_apps_in_its_place(
+        cx: &mut TestAppContext,
+    ) {
+        no_halo_takes_the_place_of_a_node_taken_off_from(|two| two.behind.teardown.clone(), cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_node_taken_off_from_another_networks_window_leaves_no_halo_of_the_apps_in_its_place(
+        cx: &mut TestAppContext,
+    ) {
+        no_halo_takes_the_place_of_a_node_taken_off_from(|two| two.front.net.teardown.clone(), cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_halo_of_the_apps_answers_as_its_network_is_left_and_does_not_start_again_once_deleted(
+        cx: &mut TestAppContext,
+    ) {
+        let two = two_networks(None, cx);
+        assert_eq!(two.ran.joined_by().len(), 1);
+        let counted = OnChain::Read(Standing {
+            counted: Counted::In,
+            links: Ok(Vec::new()),
+        });
+        let its_workspace = Place {
+            what: What::Halo("/halos/halo-net-7".into()),
+            present: true,
+            bytes: 1,
+        };
+        let teardown = two.front.net.teardown.clone();
+        confirmed(&teardown, plan(counted, None, vec![its_workspace]), cx);
+        walks(&teardown, |walk| starts(walk, 0), cx);
+        let stopped = two.ran.stopped.lock().unwrap().clone();
+        assert!(stopped.is_empty(), "the network is asked by its key");
+        let left = |walk: &mut Walk| {
+            walk.took(0, Ended::Done);
+            starts(walk, 1);
+        };
+        walks(&teardown, left, cx);
+        for end in [HaloEnd::Asked, HaloEnd::EndpointLost] {
+            let told = HaloTold::Ended(end);
+            (two.behind.halo).update(cx, |halo, cx| halo.heard(told, cx));
+            cx.run_until_parked();
+            assert!(two.ran.joined_by().is_empty(), "listed again as it leaves");
+        }
     }
 
     #[gpui_kit::test]

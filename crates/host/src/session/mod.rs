@@ -1,6 +1,7 @@
 //! The app-wide state every shell draws from, as entities the shell's
 //! layers observe, each written by its own methods and by nothing else:
-//! app-wide, `Known` (the networks this device knows, their rail order and the pictures worn there);
+//! app-wide, `Known` (the networks this device knows, their rail order and the pictures worn there) and
+//! `Endings` (those being taken off this computer);
 //! per network (`Net`), `Session` (its node), `Chain`, `Account` (this device's key and
 //! the account it holds), `Screen` (which launcher step, or the desk),
 //! `Rail` (the programs the network lists), `Notifications`, `Offers` (what
@@ -13,6 +14,7 @@
 mod account;
 mod chain;
 mod down;
+mod endings;
 mod founding;
 mod halo;
 mod known;
@@ -39,6 +41,7 @@ pub use account::{
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};
+pub use endings::Endings;
 pub use founding::{
     Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingState, Heard,
     Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, WordsStand, courses,
@@ -89,7 +92,8 @@ use std::sync::Arc;
 
 /// What every window draws from, whichever network it shows: the toast,
 /// the prefs, the networks this device knows, the notification centre,
-/// the rails' wakes and the views allowed the camera or microphone.
+/// the rails' wakes, the nodes on this computer, the networks being taken off
+/// it and the views allowed the camera or microphone.
 #[derive(Clone)]
 pub struct Common {
     pub toast: Entity<Toast>,
@@ -99,6 +103,7 @@ pub struct Common {
     pub center: CenterHandle,
     pub reach: Reach,
     pub local_nodes: Entity<LocalNodes>,
+    pub endings: Entity<Endings>,
     pub keys: crate::backend::KeySeats,
     pub allowed: Entity<Slice<Vec<Allowed>>>,
 }
@@ -164,6 +169,7 @@ impl Common {
             center,
             reach: Reach::nodes(),
             local_nodes,
+            endings: cx.new(|_| Endings::default()),
             keys: crate::backend::KeySeats::default(),
             allowed: allowed(cx),
         }
@@ -225,6 +231,7 @@ impl Net {
             let (account, session) = (account.clone(), session.clone());
             cx.new(|cx| Teardown::new(account, &session, cx))
         };
+        (common.endings).update(cx, |endings, cx| endings.follow(&teardown, cx));
         let founding = {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
             let (teardown, reach) = (teardown.clone(), common.reach.clone());
@@ -232,8 +239,8 @@ impl Net {
         };
         let halo = {
             let (session, account) = (session.clone(), account.clone());
-            let known = common.known.clone();
-            cx.new(|cx| Halo::new(session, account, known, cx))
+            let (known, endings) = (common.known.clone(), common.endings.clone());
+            cx.new(|cx| Halo::new(session, account, known, endings, cx))
         };
         let wake = common.wakes.update(cx, |wakes, _| wakes.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));

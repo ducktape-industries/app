@@ -431,6 +431,7 @@ flowchart LR
     Known
     Wakes
     LocalNodes
+    Endings
   end
   subgraph Net
     Session --> Chain
@@ -463,6 +464,8 @@ flowchart LR
   Rail --> Wakes
   LocalNodes --> Prefs
   Founding --> LocalNodes
+  Endings --> Teardown
+  Halo --> Endings
   Toast --> Session
   Toast --> Account
   subgraph Desktop

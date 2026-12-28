@@ -780,7 +780,9 @@ A halo that joined stays on its network for good, so the app starts one only whe
 on a computer with no node of the network, once all of its nodes were read, and beside a node that says it
 is set to run none (`node_wire::HALO_HEADER`; no other refusal says so). Where a halo of the app joined
 before, that one goes on beside the node's: programs may be placed on it. It runs while the app is open and
-its person leaves the switch on. When somebody asks on the network that this computer starts again (halo's
+its person leaves the switch on. While a network is being ended here, from whichever window, the app's halo answers for
+this computer until the network let it go, and from the first step on this computer the app starts none
+(`Endings::takes_off`): a halo started then would put the computer back on the list it just left. When somebody asks on the network that this computer starts again (halo's
 `start_again`, whose README says who may), the app runs it once more in its place, on the same thread and
 workspace, and tells it the height it was asked at (`Runs::served`, `src/backend/halos.rs`). A new halo joins by the way this app reaches the node
 (`Session::joined_by`): the node's access info where the app's own link to it is open, else its address. The

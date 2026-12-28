@@ -89,6 +89,13 @@ impl TeardownState {
         self.walk().is_some_and(|walk| walk.next() == Next::Over)
     }
 
+    /// Whether this ending has begun to take `network` off this computer. `Endings` answers for every one.
+    pub(super) fn takes_off(&self, network: &NetworkPlace) -> bool {
+        let ends = self.ends.as_ref().map(NetworkPlace::from);
+        let ends_it = ends.is_some_and(|ends| ends.is(network));
+        ends_it & self.walk().is_some_and(Walk::is_taking_off)
+    }
+
     pub fn ending(&self) -> Ending {
         match self.walk() {
             Some(walk) => walk.plan.ending(),

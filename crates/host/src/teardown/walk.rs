@@ -190,6 +190,13 @@ impl Walk {
         self.stopped_by().map(|(_, why)| why)
     }
 
+    /// Whether it has come to the steps on this computer: what the network had to hear is over, and nothing of it starts
+    /// here again.
+    pub fn is_taking_off(&self) -> bool {
+        let mut here = self.rows.iter().filter(|row| !row.step.on_the_network());
+        here.any(|row| row.state != State::Due)
+    }
+
     /// The step `next` answered, marked as running.
     pub fn started(&mut self, at: usize) -> Option<Step> {
         let ready = self.next() == Next::Run(at);
