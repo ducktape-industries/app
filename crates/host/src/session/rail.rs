@@ -6,7 +6,7 @@
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
 use crate::runtime::{
-    Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer, Start,
+    Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SidebarSays, SpotlightOffer,
 };
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
@@ -229,7 +229,8 @@ pub struct Rail {
     rows: Vec<RailRow>,
     pages: Pages,
     spotlights: Vec<SpotlightOffer>,
-    start: Start,
+    start: SidebarSays,
+    notices: Option<&'static str>,
     shortcuts: Vec<Hears>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
@@ -285,6 +286,7 @@ impl Rail {
             rows,
             spotlights: network.spotlights(&roster),
             start: network.start(&roster),
+            notices: network.notices(&roster),
             shortcuts: network.shortcuts(&roster),
             badges: BTreeMap::new(),
             list: roster.list(),
@@ -340,9 +342,9 @@ impl Rail {
     /// the view that names it was read, none where it names nothing.
     pub fn starting(&self, chain: &str, cx: &App) -> Option<Opening> {
         let path = match &self.start {
-            Start::Unread => return Some(Opening::Waiting),
-            Start::Nothing => return None,
-            Start::At(path) => path,
+            SidebarSays::Unread => return Some(Opening::Waiting),
+            SidebarSays::Nothing => return None,
+            SidebarSays::At(path) => path,
         };
         Some(self.opening(&link_of(chain, path)?, chain, cx))
     }
@@ -422,6 +424,15 @@ impl Rail {
         &self.spotlights
     }
 
+    /// The program whose view the shell seats as the person's list of notices ([`Network::notices`]),
+    /// where the one of `seated` stands now: it stays while the network's programs are on their way.
+    pub fn notices(&self, seated: Option<&'static str>) -> Option<&'static str> {
+        match seated {
+            Some(_) if self.list == ProgramList::Coming => seated,
+            _ => self.notices.or(seated),
+        }
+    }
+
     pub fn shortcuts(&self) -> &[Hears] {
         &self.shortcuts
     }
@@ -478,6 +489,7 @@ impl Rail {
         let pages = Pages::read(&self.network, &self.roster, &rows);
         let spotlights = self.network.spotlights(&self.roster);
         let start = self.network.start(&self.roster);
+        let notices = self.network.notices(&self.roster);
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
         let names = self.roster.names();
@@ -490,13 +502,13 @@ impl Rail {
                 &self.shortcuts,
                 &*self.names,
             )
-            && (list, recalls) == (self.list, self.recalls);
+            && (notices, list, recalls) == (self.notices, self.list, self.recalls);
         if unmoved {
             return false;
         }
         (self.rows, self.pages) = (rows, pages);
         (self.spotlights, self.start) = (spotlights, start);
-        self.shortcuts = shortcuts;
+        (self.notices, self.shortcuts) = (notices, shortcuts);
         (self.list, self.recalls) = (list, recalls);
         self.names = Arc::new(names);
         cx.notify();

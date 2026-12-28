@@ -411,7 +411,7 @@ fn a_founder_is_told_to_copy_the_nodes_key_once_and_only_when_another_computer_j
         cx.update(|cx| telling::members_heard(&nodes, &center, network, members, cx));
         cx.run_until_parked();
         let center = center.lock();
-        let rows = center.entries("");
+        let rows = center.entries("pond#0b0b0b0b");
         rows.map(|row| row.tag.clone()).collect::<Vec<String>>()
     };
     assert!(told(&pond, 1, cx).is_empty(), "told while it is alone");

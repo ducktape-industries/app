@@ -25,6 +25,7 @@ pub mod join;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
 mod networks;
+pub mod notices_view;
 pub mod passkey;
 mod prefs;
 pub mod programs;

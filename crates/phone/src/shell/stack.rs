@@ -23,7 +23,7 @@ pub enum Tab {
     #[default]
     #[serde(alias = "open")]
     Home,
-    /// The notices the programs posted, newest first.
+    /// The view that lists the notices this phone holds.
     Notifications,
     /// Who is reading, the way to the account, this phone, the network
     /// and the appearance.
@@ -118,6 +118,8 @@ pub struct Stack {
     showing: BTreeMap<&'static str, String>,
     main: Option<Main>,
     main_left: Option<KeptOpen>,
+    /// The view the Notifications tab shows, and its seat.
+    notices: Option<(&'static str, u64)>,
 }
 
 impl Default for Stack {
@@ -132,6 +134,7 @@ impl Default for Stack {
             showing: BTreeMap::new(),
             main: None,
             main_left: None,
+            notices: None,
         }
     }
 }
@@ -212,6 +215,20 @@ impl Stack {
             })
         });
         self.main()
+    }
+
+    pub(crate) fn notices(&self) -> Option<(&'static str, u64)> {
+        self.notices
+    }
+
+    /// Whether the seat moved.
+    pub(crate) fn seat_notices(&mut self, program: Option<&'static str>) -> bool {
+        if self.notices.map(|(seated, _)| seated) == program {
+            return false;
+        }
+        self.notices = program.map(|program| (program, self.next));
+        self.next += 1;
+        true
     }
 
     pub(crate) fn main_wakes(&mut self) -> Option<(&'static str, u64, String)> {
@@ -532,6 +549,7 @@ impl Stack {
         self.showing.clear();
         self.main = None;
         self.main_left = None;
+        self.notices = None;
         self.tab = Tab::Home;
         self.roots_ahead.clear();
     }

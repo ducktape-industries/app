@@ -72,9 +72,11 @@ pub(super) fn arrow(event: &KeyDownEvent) -> Option<bool> {
 /// The keys to the next control of the menu `held` holds, or the one before, and never out of it.
 pub(super) fn walk(held: &FocusHandle, down: bool, window: &mut Window, cx: &mut App) {
     cx.stop_propagation();
+    let had = window.focused(cx);
     step(down, window, cx);
-    if !held.contains_focused(window, cx) {
-        step(!down, window, cx);
+    let stays_in = held.contains_focused(window, cx);
+    if let Some(had) = had.filter(|_| !stays_in) {
+        had.focus(window, cx);
     }
 }
 

@@ -22,6 +22,7 @@
 2 crates/host/src/runtime/notifier.rs A notifier's own clock, asked for through `clock.ticks`.
 1 crates/host/src/runtime/notify.rs A ringing call's banner comes down at the time its notice names (`until`).
 1 crates/host/src/runtime/notify/center.rs A call rings until the time its notice names.
+1 crates/host/src/runtime/notify/held.rs A ringing call is told as over at the time its notice names (`until`), since nothing else says so.
 1 crates/host/src/runtime/seat/entity.rs A view's own clock, asked for through `clock.ticks`.
 1 crates/host/src/runtime/view.rs A press lets a view act for five seconds, the web's own rule (transient activation): a grant that never ran out would let a view open a link or read the clipboard on a press long past.
 1 crates/host/src/session/node.rs Connection: whether the node was silent for a minute before it was heard again, which has the views start over (orthory, #engineering 20948).
@@ -36,9 +37,8 @@
 1 ops/testflight-archive.sh A build is numbered by the time it was made, and one numbered ahead of the clock would hide every build after it.
 2 phone/ios/App.swift The ring test's, which plays a caller.
 2 src/backend/openh264.rs Connection: how long Cisco's server may take to connect and may stay silent.
-2 src/clock.rs Screen: how old a notice is, in words.
 1 src/shell/entities/windows.rs A window leaving full screen: X11 tells the state and the frame apart, in either order, and marks neither as the last, so the frame is taken once none follows.
-1 src/shell/layers/chrome.rs Screen: the ages in an open node or notifications menu count up while it is open, and go on counting when the chain stops, which is what they are there to show.
+1 src/shell/layers/chrome.rs Screen: the ages in an open node menu count up while it is open, and go on counting when the chain stops, which is what they are there to show.
 1 src/shell/layers/chrome/refused.rs Screen: whether the mark that steps out of its tile has come to rest.
 1 src/shell/spin.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
 2 src/tray.rs Notifications are paused until the time the person chose.

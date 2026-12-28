@@ -44,6 +44,7 @@ use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use view_wire::methods::FrameLayout;
 
 mod kept;
 mod menus;
@@ -580,25 +581,50 @@ impl Render for PaneLayer {
     }
 }
 
+fn counts_a_draw(seat: &Seat) {
+    let (program, instance) = (seat.program(), seat.instance());
+    let view = crate::perf::Key::View { program, instance };
+    crate::perf::count(view, "draws", 1);
+}
+
+/// What a seat's tree is drawn in: the keys bound to its view are, and a reader finds it by its mark.
+fn viewed(seat: &Seat) -> Stateful<Div> {
+    let mut context = KeyContext::default();
+    context.set("ducktape_view", format!("view{}", seat.instance()));
+    div().id(seat.ax_mark()).key_context(context)
+}
+
+/// As [`seat_element`], for a view as tall as what it holds (`FrameLayout::Fit`).
+pub(in crate::shell) fn fitted_seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElement {
+    let seat = entity.read(cx);
+    counts_a_draw(seat);
+    match (seat.standin(), seat.tree()) {
+        (Some(standin), _) if standin.loading => standin.in_its_frame(FrameLayout::Fit, seat, cx),
+        (Some(standin), _) => standin.element(entity.clone(), cx),
+        (None, Some(tree)) => {
+            let program = seat.program();
+            let tree = viewed(seat)
+                .debug_selector(move || format!("seat/{program}"))
+                .w_full()
+                .child(AnyView::from(tree).retained());
+            div()
+                .w_full()
+                .children(seat.notice().element(entity.clone(), cx))
+                .child(tree)
+                .into_any_element()
+        }
+        (None, None) => div().into_any_element(),
+    }
+}
+
 pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElement {
     let seat = entity.read(cx);
-    crate::perf::count(
-        crate::perf::Key::View {
-            program: seat.program(),
-            instance: seat.instance(),
-        },
-        "draws",
-        1,
-    );
+    counts_a_draw(seat);
     match (seat.standin(), seat.tree()) {
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
-            let mut context = KeyContext::default();
-            context.set("ducktape_view", format!("view{}", seat.instance()));
             let program = seat.program();
-            let drawn = div()
-                .id(seat.ax_mark())
-                .key_context(context)
+            let drawn = viewed(seat)
                 .w_full()
                 .flex_1()
                 .min_h_0()

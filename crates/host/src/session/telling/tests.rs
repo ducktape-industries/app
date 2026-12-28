@@ -4,8 +4,12 @@ use crate::session::Shared;
 use gpui_kit::TestAppContext;
 
 fn rows(center: &CenterHandle) -> Vec<(String, String)> {
+    rows_on("", center)
+}
+
+fn rows_on(chain: &str, center: &CenterHandle) -> Vec<(String, String)> {
     let center = center.lock();
-    let rows = center.entries("");
+    let rows = center.entries(chain);
     rows.map(|row| (row.tag.clone(), row.body.clone()))
         .collect()
 }
@@ -156,11 +160,12 @@ async fn a_nodes_key_is_settled_by_its_own_copy_alone_which_this_person_alone_re
     std::fs::write(&key, "05".repeat(32)).unwrap();
     post(&center, &node_key("pond", &key), worth_a_copy("pond"));
     let nodes = &shared.common.local_nodes;
+    let stand = || rows_on("pond#0b0b0b0b", &center).len();
     nodes.update(cx, |_, cx| {
         cx.emit(KeySettled(key.with_file_name("other.key")))
     });
     cx.run_until_parked();
-    assert_eq!(rows(&center).len(), 1, "another node's key");
+    assert_eq!(stand(), 1, "another node's key");
     let copy = dir.path().join("copy.key");
     let to = [
         None,
@@ -173,7 +178,7 @@ async fn a_nodes_key_is_settled_by_its_own_copy_alone_which_this_person_alone_re
         cx.simulate_new_path_selection(|_| to);
         let saved = copying.await.map_err(|_| "refused");
         cx.run_until_parked();
-        saves.push((saved, rows(&center).len()));
+        saves.push((saved, stand()));
     }
     assert_eq!(
         saves,

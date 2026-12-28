@@ -950,7 +950,7 @@ fn a_swap_refused_at_the_handover_stays_parked_and_swaps_with_the_state_once_the
         let retry = locked.retry.as_ref().expect("the refused swap is marked");
         assert_eq!(retry.code, None, "no code is held off");
         assert!(
-            locked.reload_due(true, true, code),
+            locked.reload_due(true, true, Some(code)),
             "the next roster read asks again"
         );
     }

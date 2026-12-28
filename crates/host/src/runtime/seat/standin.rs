@@ -190,7 +190,7 @@ impl Standin {
     /// What a frame draws where `seat`'s view is on its way: a list's rows down the box it fills, under
     /// the title its embedder draws, or one line where it stands as tall as its view, which may be no
     /// taller.
-    pub(crate) fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
+    pub fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
         self.told_by(a_frame_to_come(layout), Some(seat), Some(seat.waits()), cx)
     }
 

@@ -65,7 +65,6 @@ pub mod contract;
 pub mod copies;
 pub mod disk;
 #[cfg(feature = "ui")]
-pub mod emptied;
 pub mod files;
 #[cfg(feature = "ui")]
 pub mod fonts;

@@ -545,15 +545,6 @@ impl Rows {
         }
     }
 
-    pub(super) fn retain(&mut self, keep: impl Fn(&Entry) -> bool) {
-        let gone: Vec<u64> = (self.iter().filter(|entry| !keep(entry)))
-            .map(|entry| entry.id)
-            .collect();
-        for id in gone {
-            self.remove(id);
-        }
-    }
-
     fn place(&mut self, arrival: u64, entry: Arc<Entry>) {
         self.take(entry.id);
         if !entry.read {

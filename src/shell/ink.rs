@@ -41,7 +41,6 @@ pub(super) struct Ink {
     /// the ground of a row that tells a warning
     pub(super) warning_ground: Hsla,
     pub(super) ok: Hsla,
-    pub(super) agent_ground: Hsla,
     pub(super) card: Hsla,
 }
 
@@ -80,7 +79,6 @@ impl Ink {
             warning: colour(palette.warning),
             warning_ground: colour(palette.warning_soft),
             ok: colour(palette.success),
-            agent_ground: colour(palette.agent_soft),
             card: colour(match dark {
                 true => palette.surface_raised,
                 false => palette.background,

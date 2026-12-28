@@ -7,7 +7,8 @@
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`. What a
 //! covered network's view asks to have opened is not opened: nothing of its
-//! comes over the network in front.
+//! comes over the network in front. What the view under a window's bell opens closes the bell.
+use super::slot_feed::bell_is_open;
 use super::windows::Seating;
 use super::{Desk, Hosted, Nets, Seats, Windows};
 use crate::runtime::{ItemAsked, Placed, create, slot};
@@ -18,6 +19,7 @@ use ducktape_host::session::slot_feed::{Named, opening};
 use ducktape_host::session::{Place, SeatsEvent};
 use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
 use std::collections::{BTreeMap, HashMap};
+use view_wire::methods::FrameLayout;
 
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
@@ -64,9 +66,8 @@ impl DeskSeats {
         for seating in windows.read(cx).seatings() {
             self.follow(&seating.desk, &mut followed, cx);
             self.follow(&seating.sidebar, &mut followed, cx);
-            if pages_lie_over_the_window() {
-                self.follow(&seating.overlays, &mut followed, cx);
-            }
+            self.follow(&seating.bell, &mut followed, cx);
+            self.follow(&seating.overlays, &mut followed, cx);
         }
         self.followed = followed;
         let held = self.nets.read(cx).held();
@@ -110,7 +111,7 @@ impl DeskSeats {
                 Layout,
                 Placed,
                 Entity<Seats>,
-                Option<Hosted>,
+                [Option<Hosted>; 2],
                 String,
             );
             let layouts: Vec<Held> = (windows.seatings().into_iter())
@@ -125,12 +126,14 @@ impl DeskSeats {
                         screen_past: Default::default(),
                         home_bar: Default::default(),
                         before: false,
+                        notices: None,
                     };
                     let layout = seating.desk.read(cx).get().clone();
-                    let sidebar = seating.sidebar.read(cx).hosted();
+                    let hosted =
+                        [&seating.sidebar, &seating.bell].map(|slot| slot.read(cx).hosted());
                     let chain = seating.net.session.read(cx).get().chain.clone();
                     let seats = seating.net.seats.clone();
-                    (seating, layout, placed, seats, sidebar, chain)
+                    (seating, layout, placed, seats, hosted, chain)
                 })
                 .collect();
             let held = self.nets.read(cx).held();
@@ -143,7 +146,7 @@ impl DeskSeats {
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
             .collect();
-        for (seating, layout, placed, seats, sidebar, chain) in &layouts {
+        for (seating, layout, placed, seats, [sidebar, bell], chain) in &layouts {
             let (key, on_desk) = (seating.key, seating.kind == WindowKind::Console);
             let Some((_, places)) = wanted.iter_mut().find(|(held, _)| held == seats) else {
                 continue;
@@ -179,6 +182,17 @@ impl DeskSeats {
                 places.insert(sidebar.instance, (sidebar.program, window, placed));
                 let number = u32::try_from(key.0).unwrap_or(u32::MAX);
                 slotted.insert((sidebar.program, sidebar.instance), (chain.clone(), number));
+            }
+            if let Some(bell) = bell {
+                let is_open = bell_is_open(seating.overlays.read(cx));
+                let window = window.map(|window| (window, bell.body, in_front && is_open));
+                let placed = Placed {
+                    hidden: placed.hidden || !is_open,
+                    over_window: true,
+                    notices: Some(FrameLayout::Fit),
+                    ..*placed
+                };
+                places.insert(bell.instance, (bell.program, window, placed));
             }
         }
         for (program, instance) in self.slotted.keys() {
@@ -219,13 +233,16 @@ impl DeskSeats {
         let Some(on) = windows.read(cx).net_asking(seats, cx) else {
             return;
         };
+        if let Some(instance) = opens_from(event) {
+            if is_covered(&windows, instance, cx) {
+                return;
+            }
+            let shows_a_place = matches!(event, SeatsEvent::Show(..));
+            windows.update(cx, |windows, cx| {
+                windows.leave_the_bell(instance, shows_a_place, cx)
+            });
+        }
         match event {
-            SeatsEvent::OpenLink(_, instance, _)
-            | SeatsEvent::OpenLinkFrom(_, instance, ..)
-            | SeatsEvent::OpenWindow(_, instance, _)
-            | SeatsEvent::OpenPane(_, instance, ..)
-            | SeatsEvent::Show(_, instance, _)
-                if is_covered(&windows, *instance, cx) => {}
             SeatsEvent::Title(instance, title) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     self.turning_from(&windows, *instance, cx);
@@ -315,6 +332,11 @@ impl DeskSeats {
                     windows.open_link_pane(&on, link, Some((program, *instance)), *in_front, cx)
                 });
             }
+            SeatsEvent::OpenHeld(_, notice, place) => {
+                windows.update(cx, |windows, cx| {
+                    windows.open_listed(&on, notice, *place, cx)
+                });
+            }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 windows.update(cx, |windows, cx| windows.show_account_of(&on, cx));
             }
@@ -388,6 +410,19 @@ fn tell_opened(windows: &Entity<Windows>, instance: u64, before: Named, cx: &mut
     });
     if let Some((showing, origin)) = told {
         slot::opened(&chain, showing, origin);
+    }
+}
+
+/// The view that asks to have something opened.
+fn opens_from(event: &SeatsEvent) -> Option<u64> {
+    match event {
+        SeatsEvent::OpenLink(_, instance, _)
+        | SeatsEvent::OpenLinkFrom(_, instance, ..)
+        | SeatsEvent::OpenWindow(_, instance, _)
+        | SeatsEvent::OpenPane(_, instance, ..)
+        | SeatsEvent::OpenHeld(instance, ..)
+        | SeatsEvent::Show(_, instance, _) => Some(*instance),
+        _ => None,
     }
 }
 

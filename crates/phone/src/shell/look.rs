@@ -491,8 +491,7 @@ colours!(
     success,
     success_soft,
     danger,
-    danger_soft,
-    agent_soft
+    danger_soft
 );
 
 #[cfg(test)]

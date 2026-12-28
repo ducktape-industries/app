@@ -363,6 +363,9 @@ impl OverlayLayer {
             into.focus(window, cx);
             if into != self.card {
                 window.focus_next(cx);
+                if !into.contains_focused(window, cx) {
+                    into.focus(window, cx);
+                }
             }
         }
     }

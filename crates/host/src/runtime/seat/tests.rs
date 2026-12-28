@@ -26,7 +26,7 @@ fn a_roster_read_reloads_by_code_node_and_hold_off() {
         assert_eq!(
             seat.lock()
                 .unwrap()
-                .reload_due(same_code, asked_of_this_node, code),
+                .reload_due(same_code, asked_of_this_node, Some(code)),
             load,
             "row {nth}"
         );
@@ -439,11 +439,11 @@ fn a_failed_view_is_held_off_under_the_code_the_roster_names() {
     );
     assert!(matches!(locked.slot, Slot::Failed(..)));
     assert!(
-        !locked.reload_due(true, true, code),
+        !locked.reload_due(true, true, Some(code)),
         "held off: the same code is not asked again"
     );
     assert!(
-        locked.reload_due(true, true, [2; 32]),
+        locked.reload_due(true, true, Some([2; 32])),
         "another code is not held off"
     );
 
@@ -457,7 +457,7 @@ fn a_failed_view_is_held_off_under_the_code_the_roster_names() {
         },
     );
     assert_eq!(locked.retry.as_ref().unwrap().code, None);
-    assert!(locked.reload_due(true, true, code));
+    assert!(locked.reload_due(true, true, Some(code)));
 }
 
 /// The start a load parked on `seat`, once it is there, run as the

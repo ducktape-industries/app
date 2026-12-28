@@ -528,7 +528,7 @@ fn an_alert_is_seen_once_its_person_read_it_on_any_device_and_stays_to_be_told_u
     laptop.center.mark_all_read(DEV);
     assert_eq!(laptop.alerts_seen(), [61, 62, 63, 64]);
 
-    laptop.center.clear_read(DEV);
+    clears_read(&mut laptop.center, DEV);
     laptop.starts_again();
     assert_eq!(laptop.alerts_seen(), [61, 62, 63, 64]);
     laptop.center.alerts_told(DEV, &[61, 62, 64]);

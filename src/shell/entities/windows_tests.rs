@@ -459,6 +459,7 @@ fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContex
 fn what_a_founder_is_owed_opens_from_its_notice(cx: &mut TestAppContext) {
     use crate::runtime::notify::{Entry, wall};
     use ducktape_host::session::{Arrived, Screen};
+    use std::sync::Arc;
     let (app, _) = console(cx);
     let arrived = Arrived {
         network: "pond".to_owned(),
@@ -471,11 +472,12 @@ fn what_a_founder_is_owed_opens_from_its_notice(cx: &mut TestAppContext) {
         .lock()
         .post_host(Phrase::as_is("Copy it"), Phrase::default(), key, wall());
     cx.run_until_parked();
-    let open = |of: &str, cx: &mut TestAppContext| {
-        let tagged = |entry: &Entry| entry.tag.starts_with(of);
-        let rows = app
-            .notifications
-            .read_with(cx, |notifications, _| notifications.rows_where(tagged));
+    let open = |of: &str, on: &str, cx: &mut TestAppContext| {
+        let tagged = |entry: &&Arc<Entry>| entry.tag.starts_with(of);
+        let rows: Vec<_> = {
+            let center = app.common.center.lock();
+            center.entries(on).filter(tagged).cloned().collect()
+        };
         assert_eq!(rows.len(), 1, "{of}");
         app.windows.update(cx, |windows, cx| {
             windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
@@ -483,12 +485,12 @@ fn what_a_founder_is_owed_opens_from_its_notice(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     assert!(!cx.did_prompt_for_new_path());
-    open("node-key/", cx);
+    open("node-key/", "pond#0b0b0b0b", cx);
     assert!(cx.did_prompt_for_new_path(), "nowhere asked for the copy");
     (app.account).update(cx, |account, cx| {
         account.resolved("", "", Some((7, "ada".into())), cx)
     });
-    open("founder-key/", cx);
+    open("founder-key/", "", cx);
     let shown = (app.screen).read_with(cx, |screen, _| *screen.get());
     assert_eq!(shown, Screen::Phrase);
 }

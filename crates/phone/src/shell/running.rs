@@ -52,6 +52,12 @@ pub fn body(seat: Option<&Entity<Seat>>, cx: &App) -> AnyElement {
     }
 }
 
+/// Whether [`body`] shows the view of `seat`, and nothing in its place.
+pub fn is_drawn(seat: &Entity<Seat>, cx: &App) -> bool {
+    let seat = seat.read(cx);
+    seat.tree().is_some() && seat.standin().is_none()
+}
+
 /// Where the title row that rises into the header stands, in the view this seat shows
 /// ([`body`]), or nothing when what it shows has none.
 pub fn risen(seat: &Entity<Seat>, cx: &App) -> Option<Risen> {

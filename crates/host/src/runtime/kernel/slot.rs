@@ -129,7 +129,7 @@ pub fn seated_instances() -> Vec<(&'static str, u64)> {
     slot().seats.keys().copied().collect()
 }
 
-pub(super) fn seated(view: &View) -> bool {
+pub(in crate::runtime) fn seated(view: &View) -> bool {
     slot()
         .seats
         .get(&(view.program, view.instance))
@@ -164,6 +164,12 @@ pub fn publish_doorless(chain: &str, doorless: methods::SlotDoorless) {
 
 pub(super) fn rail(chain: &str) -> methods::SlotRail {
     watch(&mut slot().rails, chain).borrow().clone()
+}
+
+pub(in crate::runtime) fn rail_from(
+    chain: &str,
+) -> tokio::sync::watch::Receiver<methods::SlotRail> {
+    watch(&mut slot().rails, chain).subscribe()
 }
 
 pub fn publish_unread(chain: &str, unread: methods::SlotUnread) {
@@ -484,7 +490,11 @@ mod tests {
     #[test]
     fn host_methods_lists_the_slots_kinds_to_a_seated_view_alone() {
         let slot_kinds = |slotted| {
-            hosted(true, slotted, false)
+            let standing = hosted::Standing {
+                slotted,
+                ..Default::default()
+            };
+            hosted::hosted(standing)
                 .into_iter()
                 .filter(|kind| kind.starts_with("slot."))
                 .collect::<Vec<_>>()

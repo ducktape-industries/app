@@ -1204,7 +1204,7 @@ fn a_node_reached_without_an_address_offers_none_to_copy(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
+fn the_bell_says_what_is_unread_and_opens_and_closes_its_menu(cx: &mut TestAppContext) {
     use crate::runtime::notify::{CenterHandle, Permission, Settings};
     let mut seed = Seed::boot();
     let center = CenterHandle::default();
@@ -1219,9 +1219,6 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     let nodes = native.update(draw);
     find(&nodes, "Button", "Notifications");
     find(&nodes, "Dialog", "Notifications");
-    let empty = ducktape_host::emptied::words(ducktape_host::locale::Tongue::English);
-    let empty = ducktape_host::locale::Words::joined(empty, ". ").to_string();
-    find(&nodes, "Status", &empty);
 
     let silent = Settings {
         banners: true,
@@ -1275,10 +1272,6 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     });
     let nodes = native.update(draw);
     find(&nodes, "Button", "Notifications, 2 unread");
-    find(&nodes, "MenuItem", "Unread. Ada mentioned you: @grace look");
-    find(&nodes, "MenuItem", "Unread. Lin: @grace look");
-    find(&nodes, "Button", "Mark all read");
-    assert!(!nodes.to_string().contains("No new notifications"));
     let overlays = native.update(|_, cx| view.read(cx).overlays());
     for open in [false, true] {
         native.update(|_, cx| overlays.update(cx, |it, cx| it.toggle(bell, cx)));
@@ -1290,8 +1283,10 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
         native.update(draw);
     }
 
-    app.notifications
-        .update(&mut native, |it, cx| it.mark_all_read(cx));
+    center.lock().mark_all_read("");
+    app.notifications.update(&mut native, |it, cx| {
+        it.refresh(cx);
+    });
     let nodes = native.update(draw);
     find(&nodes, "Button", "Notifications");
 }

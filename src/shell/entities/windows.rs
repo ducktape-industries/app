@@ -9,7 +9,7 @@ use super::consoles::{Console, Consoles, Form, Trying, signed_in};
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
-    Overlays, Popped, Session, SessionEvent, SettingsPage, Shared, SidebarSlot, Slice, Spotlight,
+    Overlays, Popped, SeatSlot, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight,
     WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
@@ -39,7 +39,7 @@ use gpui_kit::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 use std::task::Poll;
-use view_wire::methods::{SlotEnd, SlotQuestion};
+use view_wire::methods::{LinkPlace, SlotEnd, SlotQuestion};
 
 fn tell_own_pages(cx: &App) {
     let settings = SettingsPage::EVERY.iter().map(|page| pages::Named {
@@ -229,8 +229,9 @@ pub(crate) struct Seating {
     pub(crate) kind: WindowKind,
     pub(crate) net: Net,
     pub(crate) desk: Entity<Desk>,
+    pub(crate) sidebar: Entity<SeatSlot>,
+    pub(crate) bell: Entity<SeatSlot>,
     pub(crate) overlays: Entity<Overlays>,
-    pub(crate) sidebar: Entity<SidebarSlot>,
     pub(crate) covered: bool,
 }
 
@@ -241,8 +242,9 @@ impl Seating {
             kind: own.kind,
             net: own.net.clone(),
             desk: own.desk.clone(),
-            overlays: own.overlays.clone(),
             sidebar: own.sidebar.clone(),
+            bell: own.bell.clone(),
+            overlays: own.overlays.clone(),
             covered: false,
         }
     }
@@ -250,17 +252,21 @@ impl Seating {
     pub(crate) fn holds(&self, instance: u64, cx: &App) -> bool {
         let layout = self.desk.read(cx).get();
         let on_desk = layout.panes.iter().any(|pane| pane.instance == instance);
-        let hosted = self.sidebar.read(cx).hosted();
-        on_desk | hosted.is_some_and(|hosted| hosted.instance == instance)
+        on_desk | self.hosted(cx).any(|hosted| hosted == instance)
     }
 
-    /// Whether the view `instance` stands here, on the desk or in the sidebar, or framed in one that
+    /// The views seated in its chrome.
+    fn hosted(&self, cx: &App) -> impl Iterator<Item = u64> + use<> {
+        let hosted = [&self.sidebar, &self.bell].map(|slot| slot.read(cx).hosted());
+        hosted.into_iter().flatten().map(|hosted| hosted.instance)
+    }
+
+    /// Whether the view `instance` stands here, on the desk or in the chrome, or framed in one that
     /// does.
     fn seats_the_view(&self, instance: u64, cx: &App) -> bool {
         let seats = self.net.seats.read(cx);
-        let hosted = self.sidebar.read(cx).hosted().map(|hosted| hosted.instance);
         let panes = self.desk.read(cx).get().panes.iter();
-        (panes.map(|pane| pane.instance).chain(hosted))
+        (panes.map(|pane| pane.instance).chain(self.hosted(cx)))
             .filter_map(|seated| seats.seat(seated))
             .any(|seat| seat.read(cx).seats_the_view(instance, cx))
     }
@@ -1289,8 +1295,8 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         net.account.update(cx, |account, cx| account.attend(cx));
-        let (desk, sidebar) = match back {
-            Some(seating) => (seating.desk, seating.sidebar),
+        let (desk, sidebar, bell) = match back {
+            Some(seating) => (seating.desk, seating.sidebar, seating.bell),
             None => {
                 let network = net.network.clone();
                 let desk = cx.new(|cx| {
@@ -1298,7 +1304,8 @@ impl Windows {
                     desk.follow(&net.rail, cx);
                     desk
                 });
-                (desk, cx.new(|_| SidebarSlot::default()))
+                let [sidebar, bell] = [(); 2].map(|()| cx.new(|_| SeatSlot::default()));
+                (desk, sidebar, bell)
             }
         };
         let session = net.session.clone();
@@ -1342,6 +1349,7 @@ impl Windows {
             front: front.clone(),
             popped: self.popped.clone(),
             sidebar: sidebar.clone(),
+            bell: bell.clone(),
             seats: net.seats.clone(),
             held_nets: self.nets.read(cx).slice(),
             known: self.common.known.clone(),
@@ -1423,6 +1431,7 @@ impl Windows {
                 })
             },
             sidebar,
+            bell,
             window_width,
             text_size_hovered: cx.new(|_| Slice::new(false)),
             layout,
@@ -3585,6 +3594,47 @@ impl Windows {
             session.switch(node, cx);
             session.waits_for_its_way(false, cx);
         });
+    }
+
+    /// A notice picked in a list of them, read by now, opened where the press asked.
+    pub(crate) fn open_listed(
+        &mut self,
+        on: &Net,
+        notice: &Entry,
+        place: LinkPlace,
+        cx: &mut Context<Self>,
+    ) {
+        match place {
+            LinkPlace::Beside if !notice.link.is_empty() => {
+                self.open_link_pane(on, &notice.link, None, true, cx)
+            }
+            LinkPlace::Window => self.open_notice(on, notice, Some(OpensIn::NewWindow), cx),
+            LinkPlace::Here | LinkPlace::Beside => self.open_notice(on, notice, None, cx),
+        }
+    }
+
+    /// Something opens from the view `instance`: the bell it is seated under closes. In the control
+    /// center, which opens everything in windows of their own, it stays, but for a place of the
+    /// app's own (`shows_a_place`).
+    pub(crate) fn leave_the_bell(
+        &mut self,
+        instance: u64,
+        shows_a_place: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let under = self.by_window.values().find(|own| {
+            let hosted = own.bell.read(cx).hosted();
+            hosted.is_some_and(|hosted| hosted.instance == instance)
+        });
+        let Some(own) = under else {
+            return;
+        };
+        let is_headless = *own.layout.read(cx).get() == layouts::DrawnLayout::Headless;
+        let is_the_control_center = is_headless & (own.kind == WindowKind::Console);
+        if shows_a_place | !is_the_control_center {
+            let bell = Overlay::Menu(super::Popover::Notifications);
+            (own.overlays.clone()).update(cx, |overlays, cx| overlays.close(bell, cx));
+        }
     }
 
     /// A notification centre row picked: its link opened, else its view's

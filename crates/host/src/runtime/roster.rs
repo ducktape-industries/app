@@ -547,15 +547,49 @@ impl Network {
     }
 
     /// What the view in `roster`'s `sidebar` role says a new window opens first.
-    pub fn start(&self, roster: &Roster) -> Start {
-        let Some(sidebar) = roster.slotted() else {
-            return Start::Nothing;
+    pub fn start(&self, roster: &Roster) -> SidebarSays {
+        self.sidebar_names(roster, |listing| listing.starts.clone())
+    }
+
+    /// The program whose view lists the person's notices here: the one the view in `roster`'s
+    /// `sidebar` role names, where the network lists it, else the one the app carries. None until
+    /// that view was read.
+    pub fn notices(&self, roster: &Roster) -> Option<&'static str> {
+        let named = match self.sidebar_names(roster, |listing| listing.notices.clone()) {
+            SidebarSays::Unread => return None,
+            SidebarSays::Nothing => None,
+            SidebarSays::At(path) => Some(roster.named(path.strip_prefix('@').unwrap_or(&path))),
         };
-        match self.view_says(sidebar, |listing| listing.starts.clone()) {
-            Some(Some(path)) => Start::At(path),
-            Some(None) => Start::Nothing,
-            None if self.faces.of(sidebar).is_some() || self.failed(sidebar) => Start::Nothing,
-            None => Start::Unread,
+        let listed = named.filter(|program| roster.lists(program));
+        Some(listed.map_or_else(|| self.carried_notices(), |program| intern(&program)))
+    }
+
+    /// A test hands the carried view over itself (`carry_notices_for_test`): code handed over there
+    /// is compiled in place, which every window opened in one would wait for.
+    fn carried_notices(&self) -> &'static str {
+        use crate::backend::notices_view;
+        let hands_it_over = !cfg!(any(test, feature = "test-support"));
+        if hands_it_over && self.given(notices_view::NAME).is_none() {
+            self.give(notices_view::NAME, notices_view::carried());
+        }
+        notices_view::NAME
+    }
+
+    fn sidebar_names(
+        &self,
+        roster: &Roster,
+        line: impl Fn(&Listing) -> Option<String>,
+    ) -> SidebarSays {
+        let Some(sidebar) = roster.slotted() else {
+            return SidebarSays::Nothing;
+        };
+        match self.view_says(sidebar, line) {
+            Some(Some(path)) => SidebarSays::At(path),
+            Some(None) => SidebarSays::Nothing,
+            None if self.faces.of(sidebar).is_some() || self.failed(sidebar) => {
+                SidebarSays::Nothing
+            }
+            None => SidebarSays::Unread,
         }
     }
 
@@ -1501,9 +1535,10 @@ impl RailRow {
     }
 }
 
-/// What a network's first window opens beside the app's own help ([`Network::start`]).
+/// What the view in a network's `sidebar` role names for a place of the shell's, such as what its
+/// first window opens beside the app's own help ([`Network::start`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Start {
+pub enum SidebarSays {
     /// The view that says so is still on its way.
     Unread,
     Nothing,
@@ -1952,7 +1987,12 @@ fn list(
             registry.insert((intern(&roster.current(renamed.0)), renamed.1), seat);
         }
     }
-    if let Some(network) = asked_of.on.get() {
+    let on = asked_of.on.get();
+    let given = |program: &str| {
+        let network = on.as_ref();
+        network.is_some_and(|network| network.given(program).is_some())
+    };
+    if let Some(network) = &on {
         network
             .faces
             .follow(&asked_of.chain, |program| roster.current(program));
@@ -1970,7 +2010,7 @@ fn list(
             if let Some(retired) = registry.get(&gone) {
                 lock(retired).retire();
             }
-            if gone.1 == 0 {
+            if gone.1 == 0 && !given(gone.0) {
                 registry.remove(&gone);
             }
         }
@@ -2000,16 +2040,22 @@ fn list(
         }
     }
     for ((program, _), seat) in registry.iter() {
-        let Some(listed) = programs.iter().find(|listed| listed.name == *program) else {
-            continue;
-        };
         let mut locked = lock(seat);
-        let same_code = previous
-            .iter()
-            .any(|old| old.name == listed.name && old.code == listed.code);
+        let code = match locked.is_given {
+            true => None,
+            false => {
+                let Some(listed) = programs.iter().find(|listed| listed.name == *program) else {
+                    continue;
+                };
+                Some((listed.code, listed.bare))
+            }
+        };
+        let same_code = code.is_none_or(|(code, _)| {
+            (previous.iter()).any(|old| old.name == *program && old.code == code)
+        });
         let asked_of_this_node = locked.generation > 0 && locked.rev == asked_of.rev;
-        let code = code_digest(&listed.code);
-        if !locked.reload_due(same_code, asked_of_this_node, code) {
+        let digest = code.map(|(code, _)| code_digest(&code));
+        if !locked.reload_due(same_code, asked_of_this_node, digest) {
             continue;
         }
         locked.rev = asked_of.rev;
@@ -2025,7 +2071,7 @@ fn list(
             seat: seat.clone(),
             generation,
             asked_of: asked_of.clone(),
-            code: Some((listed.code, listed.bare)),
+            code,
         });
     }
     loads.sort_by_key(|load| names.iter().position(|name| *name == load.program));
@@ -2423,9 +2469,9 @@ mod rail_tests {
         let network = Network::new();
         let roster = Roster::listing(&[SIDEBAR]);
         let start = || network.start(&roster);
-        assert_eq!(start(), Start::Nothing, "nothing holds the role");
+        assert_eq!(start(), SidebarSays::Nothing, "nothing holds the role");
         roster.bind(Some(abi::Roles::from_iter([(slot::ROLE, SIDEBAR)])));
-        assert_eq!(start(), Start::Unread);
+        assert_eq!(start(), SidebarSays::Unread);
         let says = |starts: Option<&str>| Listing {
             starts: starts.map(str::to_owned),
             ..Default::default()
@@ -2433,11 +2479,49 @@ mod rail_tests {
         network
             .faces
             .wear_for_test(SIDEBAR, Some(says(Some("@a/rooms"))));
-        assert_eq!(start(), Start::At("@a/rooms".into()));
+        assert_eq!(start(), SidebarSays::At("@a/rooms".into()));
         network.faces.wear_for_test(SIDEBAR, Some(says(None)));
-        assert_eq!(start(), Start::Nothing, "a sidebar from before the line");
+        assert_eq!(
+            start(),
+            SidebarSays::Nothing,
+            "a sidebar from before the line"
+        );
         network.faces.wear_for_test(SIDEBAR, None);
-        assert_eq!(start(), Start::Nothing, "it ships no view");
+        assert_eq!(start(), SidebarSays::Nothing, "it ships no view");
+    }
+
+    #[test]
+    fn the_notices_are_listed_by_the_view_the_sidebar_names_where_the_network_has_it() {
+        const SIDEBAR: &str = "rail-tests-notices-sidebar";
+        const NOTICES: &str = "rail-tests/notices";
+        const CARRIED: &str = crate::backend::notices_view::NAME;
+        let network = Network::new();
+        let (with, without) = (
+            Roster::listing(&[SIDEBAR, NOTICES]),
+            Roster::listing(&[SIDEBAR]),
+        );
+        let put_up = Roster::listing(&[SIDEBAR]);
+        put_up.list_for_test(crate::backend::views::Program {
+            name: "notices".into(),
+            code: abi::BlobId::Sha256([7; 32]),
+            bare: false,
+        });
+        put_up.written_for_test("notices", NOTICES);
+        assert_eq!(network.notices(&with), Some(CARRIED), "no sidebar");
+        for roster in [&with, &without, &put_up] {
+            roster.bind(Some(abi::Roles::from_iter([(slot::ROLE, SIDEBAR)])));
+        }
+        assert_eq!(network.notices(&with), None, "its sidebar is not read yet");
+        let says = |notices: Option<&str>| Listing {
+            notices: notices.map(str::to_owned),
+            ..Default::default()
+        };
+        (network.faces).wear_for_test(SIDEBAR, Some(says(Some("@rail-tests/notices"))));
+        assert_eq!(network.notices(&with), Some(NOTICES));
+        assert_eq!(network.notices(&without), Some(CARRIED), "it lists no such");
+        assert_eq!(network.notices(&put_up), Some("notices"), "by another name");
+        network.faces.wear_for_test(SIDEBAR, Some(says(None)));
+        assert_eq!(network.notices(&with), Some(CARRIED), "an older sidebar");
     }
 
     #[test]

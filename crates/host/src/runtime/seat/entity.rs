@@ -334,6 +334,16 @@ pub struct Placed {
     /// How much of `screen_past`'s bottom the system's home bar alone stands in.
     pub home_bar: gpui_kit::Pixels,
     pub before: bool,
+    /// The shell's list of what is held for the person (`notify.held`), its view laid out so.
+    pub notices: Option<wire::methods::FrameLayout>,
+}
+
+/// All that a shell draws of a seat, to compare by ([`Seat::shown`]).
+#[derive(Clone, PartialEq)]
+pub struct Shown {
+    tree: Option<Entity<crate::render::ViewTree>>,
+    standin: Option<Standin>,
+    notice: Notice,
 }
 
 fn why_no_view(network: &crate::runtime::Network, program: &str) -> Phrase {
@@ -703,6 +713,14 @@ impl Seat {
 
     pub fn notice(&self) -> &Notice {
         &self.notice
+    }
+
+    pub fn shown(&self) -> Shown {
+        Shown {
+            tree: self.tree(),
+            standin: self.standin.clone(),
+            notice: self.notice.clone(),
+        }
     }
 
     fn hear_the_load(&mut self, cx: &mut Context<Self>) {
@@ -1234,7 +1252,11 @@ impl Seat {
         if self.placed != placed {
             let sight_moved = self.placed.hidden != placed.hidden;
             let min_width_moved = self.placed.float_min != placed.float_min;
+            let list_moved = self.placed.notices != placed.notices;
             self.placed = placed;
+            if list_moved {
+                self.lists_notices(placed.notices, cx);
+            }
             if min_width_moved {
                 cx.notify();
             }
@@ -1257,6 +1279,22 @@ impl Seat {
             }
             self.wake(cx);
         }
+    }
+
+    fn lists_notices(
+        &mut self,
+        layout: Option<wire::methods::FrameLayout>,
+        cx: &mut Context<Self>,
+    ) {
+        match layout {
+            Some(_) => notify::seat_list(self.program, self.instance),
+            None => notify::unseat_list(self.program, self.instance),
+        }
+        let framed = wire::methods::Framing {
+            layout: layout.unwrap_or_default(),
+            ..Default::default()
+        };
+        self.set_framed(framed, cx);
     }
 
     pub(super) fn set_text_size(
@@ -1507,6 +1545,9 @@ impl Seat {
             last.extend(self.a_frame_said((&path, instance), said, cx));
         }
         self.pane = Pane::Closed { with_its_embedder };
+        if self.placed.notices.is_some() {
+            notify::unseat_list(self.program, self.instance);
+        }
         last.extend(self.hide_view(cx));
         self.closes_at_its_path(cx);
         self.forget_its_pane();

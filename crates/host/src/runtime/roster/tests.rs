@@ -87,7 +87,7 @@ fn a_view_its_node_let_go_of_waits_for_the_nodes_own_list() {
             "a kept list's code is no word of the node's"
         );
         assert!(
-            lock(&seat).reload_due(true, true, code),
+            lock(&seat).reload_due(true, true, Some(code)),
             "the node's list asks for it again, whichever code it names"
         );
         let unread = Failure::Unreachable(noded_client::words::own("no route"));

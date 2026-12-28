@@ -126,20 +126,8 @@ impl Moving {
         screen.update(cx, |screen, cx| screen.set(Screen::Desk, cx));
         run_out(cx);
         click("tab/notifications", cx);
-        let logged: Vec<_> = {
-            let center = self.center.lock();
-            let chains = [HERE, FAR].map(|(network, _)| chain_of(network));
-            (chains.iter())
-                .flat_map(|chain| center.entries(chain).cloned())
-                .collect()
-        };
-        let rows = (logged.iter())
-            .filter(|row| {
-                let drawn = format!("notifications/{}", row.id).leak();
-                cx.debug_bounds(drawn).is_some()
-            })
-            .map(|row| row.title.clone())
-            .collect();
+        let held = (self.in_hand(cx).notifications).read_with(cx, |it, _| it.rows_where(|_| true));
+        let rows = held.iter().map(|row| row.title.clone()).collect();
         let (network, unread) = self.root.read_with(cx, |root, cx| {
             (
                 root.drawn.heading(cx).network.clone(),

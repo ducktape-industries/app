@@ -125,9 +125,9 @@ value it moves, and a layer draws only for the entities it observes:
   `crates/host/src/session/node.rs`) is written to `Chain` (`Chain::set`).
 - A notice takes itself down on its own timer (`Toast::done`, `Toast::failed`,
   `crates/host/src/session/toast.rs`).
-- An open node or bell menu draws again when the first of its shown ages is
-  due to change (`Chrome::words_stand`), only while its window is the one in
-  front.
+- An open node menu draws again when the first of its shown ages is due to
+  change (`Chrome::words_stand`), only while its window is the one in front.
+  What the bell opens is a view's, whose ages move as the view follows time.
 - The status menu is built again when what it says moves and as it opens
   (`Tray::follow`, counted `tray.builds`), never for a block.
 - What the updater says reaches the page that shows it through the
@@ -167,10 +167,8 @@ still under a dialog. With
 motion reduced by the system neither the marks nor the figure move; the
 Animations switch holds the dot, the mark the app opens with and the figure. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
 for the next frame from the render that draws a motion while it runs and
-never after: a phone's, under a pointer the levels a view marks as
-pages itself (the sidebar's), and in both the notification list a person
-has just emptied (`Emptied::moment`, `crates/host/src/emptied.rs`), which
-the Animations switch holds too. Opened empty, that list asks for none. The
+never after: a phone's, and under a pointer the levels a view marks as
+pages itself (the sidebar's), which the Animations switch holds too. The
 mark the app opens with (`render::OpeningMark`) asks for its frames the same
 way, while the app's own has its strip of tape drawn out, and on its way to where
 it stands; standing, it asks for none, and a network's logo stands from its

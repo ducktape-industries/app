@@ -40,6 +40,15 @@ fn post(title: &str, tag: &str) -> Notification {
     }
 }
 
+/// The person is done with every read row that needs them no more.
+fn clears_read(center: &mut Center, chain: &str) {
+    let done: Vec<u64> = (center.entries(chain))
+        .filter(|entry| entry.read && !entry.waiting)
+        .map(|entry| entry.id)
+        .collect();
+    center.let_go(chain, &done);
+}
+
 fn asks(center: &Center, program: &str) -> bool {
     center
         .asking
@@ -123,7 +132,7 @@ fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
     };
     assert_eq!(waiting(&center), ["ask/r/1"]);
     center.mark_all_read(CHAIN);
-    center.clear_read(CHAIN);
+    clears_read(&mut center, CHAIN);
     assert_eq!(waiting(&center), ["ask/r/1"], "reading is not answering");
     assert_eq!(center.entries(CHAIN).count(), 1);
     assert!(center.read_tag(CHAIN, "chat", "ask/r/1"));
@@ -233,7 +242,7 @@ fn notices_under_one_tag_fold_into_one_row() {
     center.mark_all_read(CHAIN);
     assert_eq!(center.unread(CHAIN), 0);
     center.post(CHAIN, &silent, "chat", "Chat", post("new", ""), 5);
-    center.clear_read(CHAIN);
+    clears_read(&mut center, CHAIN);
     assert_eq!(center.entries(CHAIN).count(), 1);
 }
 
@@ -1926,11 +1935,11 @@ fn what_one_instance_reads_stays_read_and_what_it_clears_takes_nothing_newer() {
     assert_eq!(read("ada"), Some((1, true)), "read, then unread again");
 
     logs(&mut second, &path, "bob", "#room", 200);
-    first.clear_read(DEV);
+    clears_read(&mut first, DEV);
     flushed(&mut first, &path);
     assert_eq!(read("bob"), Some((2, false)), "cleared with an older one");
     second.mark_all_read(DEV);
-    second.clear_read(DEV);
+    clears_read(&mut second, DEV);
     flushed(&mut second, &path);
     assert_eq!(read("bob"), None);
 }
@@ -1958,7 +1967,7 @@ fn records_kept_twice_read_as_kept_once() {
     logs(&mut center, &path, "ada", "#room", 1);
     logs(&mut center, &path, "cy", "", 2);
     center.mark_all_read(DEV);
-    center.clear_read(DEV);
+    clears_read(&mut center, DEV);
     flushed(&mut center, &path);
     logs(&mut center, &path, "bob", "#room", 3);
     let once = rows_in(&an_instance(&path), DEV);
@@ -2079,6 +2088,14 @@ fn what_is_unread_everywhere_is_every_networks_and_the_devices_own_once() {
     center.mark_all_read(CHAIN);
     let device = center.unread(CHAIN);
     assert_eq!(center.unread_everywhere(), 1 + device);
+
+    let mut one_key = |chain: &str| {
+        let tag = format!("{}{chain}", super::ONLY_KEY);
+        center.post_host(Phrase::as_is("one key"), Phrase::default(), &tag, 7);
+        center.unread_everywhere()
+    };
+    assert_eq!(one_key("far#0c0c0c0c"), 1 + device, "no list here shows it");
+    assert_eq!(one_key("away#0b0b0b0b"), 2 + device);
 }
 
 #[test]

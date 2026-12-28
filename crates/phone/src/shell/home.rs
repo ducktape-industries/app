@@ -1,34 +1,29 @@
 //! The tab roots: Home (the network's programs, IA B, wasm-mobile SPEC
-//! §7.2: a tinted grid, four across, the ones with news first), Notifications
-//! (the notices the programs posted, as the host's centre logs them), and the tab bar under
-//! them (the Account tab is `account`'s). Drawn in the Expo kit's measures
-//! ([`look`]); the words are the shell boards' (`design/canvas/shell`).
+//! §7.2: a tinted grid, four across, the ones with news first), the heading that stands in for
+//! the Notifications tab's view until it draws, and the tab bar under them (the Account tab is
+//! `account`'s). Drawn in the Expo kit's measures ([`look`]); the words are the shell boards'
+//! (`design/canvas/shell`).
 
 use super::Root;
 use super::drawn::Heading;
 use super::look::{self, Palette, Spoken as _};
 use super::stack::Tab;
 use ducktape_host::a11y::{self, Control as _, Patch};
-use ducktape_host::emptied::{self, Emptied, Moment};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::render::Worn;
-use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
 use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships, name_as_read};
-use ducktape_host::session::{Cleared, Link, Notifications};
+use ducktape_host::session::Link;
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputMode, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintPose,
-    ParentElement as _, Pixels, PosedExt as _, Rgba, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div, list, part,
-    px, relative, svg,
+    IntoElement, PaintPose, ParentElement as _, Pixels, PosedExt as _, Rgba, Role, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    part, px, relative, svg,
 };
-use std::collections::{BTreeMap, HashMap};
-use std::ops::Range;
-use std::sync::Arc;
+use std::collections::BTreeMap;
 use std::time::Duration;
 use view_wire::manifest::Place;
 
@@ -795,492 +790,23 @@ pub fn home(
         })
 }
 
+/// The Notifications tab's heading until its view draws one of its own.
+pub(super) fn notices_on_their_way(heading: &Heading, palette: Palette, cx: &gpui_kit::App) -> Div {
+    let t = Tongue::of(cx);
+    root_header(
+        "notifications",
+        t.says("Notifications", "알림"),
+        caption(heading, Words::as_is(heading.network.clone()), t),
+        palette,
+    )
+}
+
 fn dot(palette: Palette) -> Div {
     div()
         .size(px(8.))
         .flex_none()
         .rounded_full()
         .bg(palette.accent())
-}
-
-/// How long ago `then` was, as a row's caption says it.
-pub fn ago(since: Duration, t: Tongue) -> Words {
-    let minutes = since.as_secs() / 60;
-    let (hours, days) = (minutes / 60, minutes / 1440);
-    match minutes {
-        0 => t.says("now", "방금"),
-        1..60 => t.says(format!("{minutes}m ago"), format!("{minutes}분 전")),
-        60..1440 => t.says(format!("{hours}h ago"), format!("{hours}시간 전")),
-        1440..2880 => t.says("yesterday", "어제"),
-        _ => t.says(format!("{days}d ago"), format!("{days}일 전")),
-    }
-}
-
-/// [`ago`] as it is read aloud: a voice reads "5m" as five metres.
-fn ago_aloud(since: Duration, t: Tongue) -> Words {
-    let minutes = since.as_secs() / 60;
-    let (count, unit) = match minutes {
-        1..60 => (minutes, "minute"),
-        60..1440 => (minutes / 60, "hour"),
-        2880.. => (minutes / 1440, "day"),
-        _ => return ago(since, t),
-    };
-    match (t, count) {
-        (Tongue::Korean, _) => ago(since, t),
-        (Tongue::English, 1) => Words::as_is(format!("1 {unit} ago")),
-        (Tongue::English, _) => Words::as_is(format!("{count} {unit}s ago")),
-    }
-}
-
-/// Notifications: the notices the programs posted, as the host's centre
-/// logs them (the desktop bell's list), newest first, each under its
-/// program's name and how long ago it came, an unread one in medium with a
-/// dot; a press reads it and opens what it is about as a tapped system
-/// notice does ([`Root::open_notice`]). "Mark all read" at the header's
-/// right while any is unread, "Clear read" under the rows while any is
-/// read. Which notices there are, their words, their grouping and their
-/// links are each program's own; this list carries them and decides none
-/// of it.
-pub(super) fn notifications(
-    heading: &Heading,
-    (unread, listing): (usize, Listing),
-    palette: Palette,
-    window: &Window,
-    cx: &mut Context<Root>,
-) -> Div {
-    let t = Tongue::of(cx);
-    let on = {
-        let network = heading.network.clone();
-        match unread {
-            0 => Words::as_is(network),
-            unread => t.says(
-                format!("{network} · {unread} unread"),
-                format!("{network} · 읽지 않음 {unread}개"),
-            ),
-        }
-    };
-    let mut header = root_header(
-        "notifications",
-        t.says("Notifications", "알림"),
-        caption(heading, on, t),
-        palette,
-    );
-    if unread > 0 {
-        let mark_all = t.says("Mark all read", "모두 읽음으로 표시");
-        let press = div()
-            .id("notifications/mark-all")
-            .control(Role::Button, mark_all.clone())
-            .debug_selector(|| "notifications/mark-all".to_owned())
-            .h(px(look::HIT))
-            .flex_none()
-            .px(px(look::gap::SM))
-            .flex()
-            .items_center()
-            .active(|style| style.opacity(look::PRESSED))
-            .child({
-                let palette = palette.in_a_bar();
-                let words = palette.text(look::BODY, FontWeight::MEDIUM, palette.foreground());
-                words.child(mark_all)
-            })
-            .on_press(cx.listener(|root, _, _, cx| root.mark_all_read(cx)));
-        header = header.child(a11y::keyboard(press, palette.foreground()));
-    }
-    let screen = div().flex_1().min_h_0().flex().flex_col().child(header);
-    let now = wall();
-    let root = cx.entity().downgrade();
-    let state = match listing {
-        Listing::Rows(state) => state,
-        Listing::Empty(emptied) => {
-            return screen.child(quiet(emptied, now, palette, window, cx));
-        }
-    };
-    let rows = list(state, move |index, _, cx| {
-        root.update(cx, |root, cx| {
-            let entry = root.notices.read(cx).entries.get(index).cloned();
-            match entry {
-                Some(entry) => {
-                    let row = row_of(root.drawn.rows(cx), &entry.program);
-                    notice(row, &entry, now, palette, cx).into_any_element()
-                }
-                None => clear_read(palette, cx).into_any_element(),
-            }
-        })
-        .unwrap_or_else(|_| div().into_any_element())
-    })
-    .with_sizing_behavior(ListSizingBehavior::Auto);
-    screen.child(rows.flex_1().min_h_0().w_full().min_w_0())
-}
-
-fn quiet(
-    emptied: Option<Emptied>,
-    now: i64,
-    palette: Palette,
-    window: &Window,
-    cx: &mut Context<Root>,
-) -> Stateful<Div> {
-    let t = Tongue::of(cx);
-    let moment = (emptied.as_ref()).map_or(Moment::STILL, |emptied| emptied.moment(window, cx));
-    let root = cx.entity().downgrade();
-    let leaving = emptied.and_then(|emptied| {
-        emptied.leaving(moment, move |rows, index, cx| match rows.get(index) {
-            Some(entry) => {
-                let row = root
-                    .read_with(cx, |root, cx| row_of(root.drawn.rows(cx), &entry.program))
-                    .unwrap_or_default();
-                notice_face(
-                    &name_in(row.as_ref(), &entry.program),
-                    &row,
-                    entry,
-                    now,
-                    palette,
-                    t,
-                )
-            }
-            None => clear_read_face(clear_read_words(t), palette),
-        })
-    });
-    let [quiet, here] = emptied::words(t);
-    let said = Words::joined([quiet.clone(), here.clone()], " ");
-    let lines = [
-        palette
-            .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-            .child(quiet),
-        palette
-            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-            .child(here),
-    ];
-    a11y::live(
-        div().id("notifications/empty"),
-        Role::Status,
-        accesskit::Live::Polite,
-        said,
-    )
-    .debug_selector(|| "notifications/empty".to_owned())
-    .flex_1()
-    .min_h_0()
-    .relative()
-    .flex()
-    .flex_col()
-    .justify_center()
-    .px(px(look::GUTTER))
-    .child(emptied::quiet(px(96.), palette.agent_soft(), lines, moment))
-    .children(leaving)
-}
-
-fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
-    let named = clear_read_words(Tongue::of(cx));
-    let press = clear_read_face(named.clone(), palette)
-        .id("notifications/clear-read")
-        .control(Role::Button, named)
-        .debug_selector(|| "notifications/clear-read".to_owned())
-        .active(|style| style.opacity(look::PRESSED))
-        .on_press(cx.listener(|root, _, _, cx| root.clear_read(cx)));
-    a11y::keyboard(press, palette.foreground())
-}
-
-fn clear_read_words(t: Tongue) -> Words {
-    t.says("Clear read", "읽은 알림 지우기")
-}
-
-fn clear_read_face(named: Words, palette: Palette) -> Div {
-    div()
-        .w_full()
-        .min_h(px(look::HIT))
-        .px(px(look::GUTTER))
-        .flex()
-        .items_center()
-        .child(
-            palette
-                .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
-                .child(named),
-        )
-}
-
-/// One item of the Notifications list: a centre row by its id, or Clear read under them.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Listed {
-    Notice(u64),
-    ClearRead,
-}
-
-/// The Notifications tab's list and its unread count: the centre's rows, shared with it, as they
-/// were when the tab last drew. They are taken in as it draws and at no other time, so a centre that
-/// moves often, or while another screen is up, costs that screen nothing.
-pub(super) struct Notices {
-    pub(super) state: ListState,
-    read_at: Option<EntriesRev>,
-    entries: Vec<Arc<Entry>>,
-    unread: usize,
-    listed: Vec<Listed>,
-    emptied: Option<Emptied>,
-    _following: Option<[Subscription; 2]>,
-}
-
-pub(super) enum Listing {
-    Rows(ListState),
-    Empty(Option<Emptied>),
-}
-
-fn unlisted() -> ListState {
-    ListState::new(0, ListAlignment::Top, px(0.))
-}
-
-impl Default for Notices {
-    fn default() -> Self {
-        Self {
-            state: unlisted(),
-            read_at: None,
-            entries: Vec::new(),
-            unread: 0,
-            listed: Vec::new(),
-            emptied: None,
-            _following: None,
-        }
-    }
-}
-
-impl Notices {
-    pub(super) fn following(notifications: &Entity<Notifications>, cx: &mut Context<Self>) -> Self {
-        Self {
-            _following: Some([
-                cx.subscribe(notifications, |notices, _, cleared: &Cleared, cx| {
-                    notices.cleared(cleared, cx)
-                }),
-                cx.observe(notifications, |_, _, cx| cx.notify()),
-            ]),
-            ..Self::default()
-        }
-    }
-
-    pub(super) fn listed(&mut self, notifications: &Notifications) -> (usize, Listing) {
-        self.follow(notifications);
-        let listing = match self.entries.is_empty() {
-            true => Listing::Empty(self.emptied.clone()),
-            false => Listing::Rows(self.state.clone()),
-        };
-        (self.unread, listing)
-    }
-
-    fn cleared(&mut self, cleared: &Cleared, cx: &App) {
-        let shown = self.entries.iter().map(|entry| entry.id);
-        if let Some(emptied) = Emptied::of(cleared, shown, &self.state, true, cx) {
-            self.state = unlisted();
-            self.entries.clear();
-            self.listed.clear();
-            self.emptied = Some(emptied);
-        }
-    }
-
-    fn follow(&mut self, notifications: &Notifications) {
-        let rev = notifications.entries_rev();
-        if self.read_at.as_ref() == Some(rev) {
-            return;
-        }
-        self.read_at = Some(rev.clone());
-        let entries = notifications.rows_where(|_| true);
-        self.unread = entries.iter().filter(|entry| !entry.read).count();
-        let any_read = self.unread < entries.len();
-        let listed: Vec<Listed> = entries
-            .iter()
-            .map(|entry| Listed::Notice(entry.id))
-            .chain(any_read.then_some(Listed::ClearRead))
-            .collect();
-        let kept = kept_in_order(&self.listed, &listed);
-        let mut was_kept = vec![false; self.listed.len()];
-        let mut is_kept = vec![false; listed.len()];
-        let mut is_drawn_alike = vec![true; listed.len()];
-        for (was, is) in kept {
-            (was_kept[was], is_kept[is]) = (true, true);
-            let of_a_row = self.entries.get(was).zip(entries.get(is));
-            is_drawn_alike[is] = of_a_row.is_none_or(|(was, is)| Arc::ptr_eq(was, is));
-        }
-        let at_newest = self.state.logical_scroll_top() == ListOffset::default();
-        for gone in runs_without(&was_kept).into_iter().rev() {
-            self.state.splice(gone, 0);
-        }
-        for came in runs_without(&is_kept) {
-            self.state.splice(came.start..came.start, came.len());
-        }
-        if at_newest {
-            self.state.scroll_to(ListOffset::default());
-        }
-        for changed in runs_without(&is_drawn_alike) {
-            self.state.remeasure_items(changed);
-        }
-        if !entries.is_empty() {
-            self.emptied = None;
-        }
-        (self.entries, self.listed) = (entries, listed);
-    }
-}
-
-fn alike<'a>(was: impl Iterator<Item = &'a Listed>, is: impl Iterator<Item = &'a Listed>) -> usize {
-    was.zip(is).take_while(|(was, is)| was == is).count()
-}
-
-/// The items of `was` that stand in `is` in the same order, by where each stood and stands: the most
-/// there are. Only what lies between the ends the two share is searched.
-fn kept_in_order(was: &[Listed], is: &[Listed]) -> Vec<(usize, usize)> {
-    let head = alike(was.iter(), is.iter());
-    let (was_after, is_after) = (&was[head..], &is[head..]);
-    let tail = alike(was_after.iter().rev(), is_after.iter().rev());
-    let (was_tail, is_tail) = (was.len() - tail, is.len() - tail);
-    let between = longest_in_order(&was[head..was_tail], &is[head..is_tail]);
-    let between = between.into_iter().map(|(was, is)| (head + was, head + is));
-    let ends = (0..tail).map(|at| (was_tail + at, is_tail + at));
-    (0..head)
-        .map(|at| (at, at))
-        .chain(between)
-        .chain(ends)
-        .collect()
-}
-
-fn longest_in_order(was: &[Listed], is: &[Listed]) -> Vec<(usize, usize)> {
-    let was_at: HashMap<Listed, usize> = was
-        .iter()
-        .enumerate()
-        .map(|(at, item)| (*item, at))
-        .collect();
-    let both: Vec<(usize, usize)> = is
-        .iter()
-        .enumerate()
-        .filter_map(|(is_at, item)| was_at.get(item).map(|&was_at| (was_at, is_at)))
-        .collect();
-    let mut tails: Vec<usize> = Vec::new();
-    let mut before: Vec<Option<usize>> = vec![None; both.len()];
-    for (index, &(was_at, _)) in both.iter().enumerate() {
-        let place = tails.partition_point(|&tail| both[tail].0 < was_at);
-        before[index] = place.checked_sub(1).map(|prior| tails[prior]);
-        match tails.get_mut(place) {
-            Some(tail) => *tail = index,
-            None => tails.push(index),
-        }
-    }
-    let mut kept = Vec::with_capacity(tails.len());
-    let mut next = tails.last().copied();
-    while let Some(index) = next {
-        kept.push(both[index]);
-        next = before[index];
-    }
-    kept.reverse();
-    kept
-}
-
-fn runs_without(marked: &[bool]) -> Vec<Range<usize>> {
-    let mut runs: Vec<Range<usize>> = Vec::new();
-    for (at, _) in marked.iter().enumerate().filter(|(_, marked)| !**marked) {
-        match runs.last_mut() {
-            Some(run) if run.end == at => run.end = at + 1,
-            _ => runs.push(at..at + 1),
-        }
-    }
-    runs
-}
-
-fn notice(
-    row: Option<RailRow>,
-    entry: &Entry,
-    now: i64,
-    palette: Palette,
-    cx: &mut Context<Root>,
-) -> Stateful<Div> {
-    let t = Tongue::of(cx);
-    let name = name_in(row.as_ref(), &entry.program);
-    let (title, body) = entry.said(t);
-    let came = [ago_aloud(since(entry, now), t), Words::as_is(body)];
-    let came = came.into_iter().filter(|said| !said.is_empty());
-    let came = SharedString::from(Words::joined(came, ". "));
-    let said = match entry.read {
-        true => Words::as_is(format!("{name}: {title}")),
-        false => t.says(
-            format!("Unread. {name}: {title}"),
-            format!("읽지 않음. {name}: {title}"),
-        ),
-    };
-    let id = entry.id;
-    let selector = format!("notifications/{id}");
-    let notice = notice_face(&name, &row, entry, now, palette, t)
-        .id(SharedString::from(selector.clone()))
-        .control(Role::Button, said)
-        .aria_description(came)
-        .debug_selector(move || selector.clone())
-        .active(|style| style.opacity(look::PRESSED))
-        .on_press(cx.listener(move |root, _, window, cx| {
-            window.blur(cx);
-            root.open_notice(id, cx);
-        }));
-    a11y::keyboard(ducktape_host::render::detent(notice), palette.foreground())
-}
-
-/// How long ago `entry` came.
-fn since(entry: &Entry, now: i64) -> Duration {
-    Duration::from_secs(u64::try_from(now - entry.at).unwrap_or(0))
-}
-
-fn notice_face(
-    name: &str,
-    row: &Option<RailRow>,
-    entry: &Entry,
-    now: i64,
-    palette: Palette,
-    t: Tongue,
-) -> Div {
-    let (title, body) = entry.said(t);
-    let lead = match row {
-        Some(row) => glyph(row, 32., look::ICON_ROW, palette),
-        None => avatar(name, 32., palette),
-    };
-    let when = ago(since(entry, now), t);
-    let (weight, ink) = match entry.read {
-        true => (FontWeight::NORMAL, palette.muted()),
-        false => (FontWeight::MEDIUM, palette.foreground()),
-    };
-    let body = Words::as_is(body.replace('\n', " "));
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(1.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(look::gap::SM))
-                .child(
-                    palette
-                        .line(look::CAPTION, FontWeight::MEDIUM, palette.muted())
-                        .flex_1()
-                        .min_w_0()
-                        .child(name.to_owned()),
-                )
-                .child(a11y::said_otherwise(
-                    palette
-                        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                        .flex_none()
-                        .child(when),
-                )),
-        )
-        .child(palette.line(look::BODY, weight, ink).child(title))
-        .children((!body.is_empty()).then(|| {
-            palette
-                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .when(!palette.larger(), |body| body.line_clamp(2).text_ellipsis())
-                .child(body)
-        }));
-    div()
-        .w_full()
-        .min_h(px(look::ROW_TALL))
-        .flex()
-        .items_center()
-        .gap(px(look::gap::LG))
-        .py(px(look::gap::MD))
-        .px(px(look::GUTTER))
-        .border_b_1()
-        .border_color(palette.border())
-        .children((!palette.stacked()).then_some(lead))
-        .child(words)
-        .children((!entry.read).then(|| dot(palette)))
 }
 
 /// The tab bar (Expo `TabBar`): 56 over the bottom inset, icon 22 over an 11
@@ -1478,25 +1004,6 @@ mod tests {
     use ducktape_host::locale::Phrase;
     use ducktape_host::runtime::Note;
     use view_wire::manifest::Tint;
-
-    #[test]
-    fn the_rows_a_list_keeps_are_found_by_where_each_stood_and_stands() {
-        let rows = |ids: &[u64]| -> Vec<Listed> {
-            let notices = ids.iter().map(|id| Listed::Notice(*id));
-            notices.chain([Listed::ClearRead]).collect()
-        };
-        let kept = |was: &[u64], is: &[u64]| kept_in_order(&rows(was), &rows(is));
-        let all = [(0, 0), (1, 1), (2, 2), (3, 3)];
-        assert_eq!(kept(&[3, 2, 1], &[3, 2, 1]), all);
-        let came = [(0, 1), (1, 2), (2, 3), (3, 4)];
-        assert_eq!(kept(&[3, 2, 1], &[4, 3, 2, 1]), came);
-        let gone = [(0, 0), (2, 1), (3, 2)];
-        assert_eq!(kept(&[3, 2, 1], &[3, 1]), gone);
-        let climbed = [(0, 0), (1, 2), (2, 3), (4, 4), (5, 5)];
-        assert_eq!(kept(&[5, 4, 3, 2, 1], &[5, 2, 4, 3, 1]), climbed);
-        assert_eq!(kept(&[], &[1]), [(0, 1)]);
-        assert_eq!(kept_in_order(&rows(&[1]), &[]), []);
-    }
 
     #[test]
     fn the_dock_draws_the_main_views_places_first_and_lights_the_one_it_shows() {
@@ -1777,25 +1284,5 @@ mod tests {
         assert!(answers(&row("Chat rooms", None), "rooms"));
         assert!(answers(&row("Rooms", None), "chat"));
         assert!(!answers(&row("Rooms", None), "forge"));
-    }
-
-    #[test]
-    fn ago_says_minutes_hours_then_days() {
-        let minutes = |m: u64| ago(Duration::from_secs(m * 60), Tongue::English);
-        assert_eq!(minutes(0), "now");
-        assert_eq!(minutes(4), "4m ago");
-        assert_eq!(minutes(130), "2h ago");
-        assert_eq!(minutes(1500), "yesterday");
-        assert_eq!(minutes(3 * 1440), "3d ago");
-        assert_eq!(
-            ago(Duration::from_secs(130 * 60), Tongue::Korean),
-            "2시간 전"
-        );
-        let aloud = |m: u64| ago_aloud(Duration::from_secs(m * 60), Tongue::English);
-        assert_eq!(aloud(0), "now");
-        assert_eq!(aloud(1), "1 minute ago");
-        assert_eq!(aloud(130), "2 hours ago");
-        assert_eq!(aloud(1500), "yesterday");
-        assert_eq!(aloud(3 * 1440), "3 days ago");
     }
 }

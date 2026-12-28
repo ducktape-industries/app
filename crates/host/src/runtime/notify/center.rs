@@ -257,6 +257,20 @@ impl Entry {
         Some((network, Path::new(key)))
     }
 
+    /// One of the host's own about a key of one network.
+    fn is_of_one_network(&self) -> bool {
+        self.opens_recovery_key().is_some() || self.opens_node_key().is_some()
+    }
+
+    /// Whether it is listed on `chain`: one of the host's own about a key of one network is that
+    /// network's alone, so that no other's programs learn of it.
+    fn concerns(&self, chain: &str) -> bool {
+        let network = chain.split_once('#').map_or(chain, |(name, _)| name);
+        let its_chain = self.opens_recovery_key();
+        let its_network = self.opens_node_key().map(|(name, _)| name);
+        its_chain.is_none_or(|its| its == chain) && its_network.is_none_or(|its| its == network)
+    }
+
     pub fn opens_the_question_whether_notices_show(&self) -> bool {
         self.host() & (self.tag == UNASKED)
     }
@@ -728,12 +742,18 @@ impl Center {
         }
     }
 
-    /// Newest first: `chain`'s rows and the device's, merged by when they
+    fn device_of(&self, chain: &str) -> impl DoubleEndedIterator<Item = &Arc<Entry>> {
+        self.device
+            .iter()
+            .filter(move |entry| entry.concerns(chain))
+    }
+
+    /// Newest first: `chain`'s rows and the device's that concern it, merged by when they
     /// came (each log in its own order). A reader keeps a row by sharing
     /// it: one that changed is another from then on.
     pub fn entries(&self, chain: &str) -> impl Iterator<Item = &Arc<Entry>> {
+        let mut device = self.device_of(chain).rev().peekable();
         let mut chain = self.rows_of(chain).rev().peekable();
-        let mut device = self.device.iter().rev().peekable();
         std::iter::from_fn(move || {
             let host = match (chain.peek(), device.peek()) {
                 (Some(view), Some(host)) => host.at > view.at,
@@ -753,16 +773,17 @@ impl Center {
 
     pub fn unread(&self, chain: &str) -> usize {
         let rows = self.chains.get(chain).map_or(0, |log| log.rows.unread());
-        rows + self.device_unread()
+        rows + self.device_of(chain).filter(|entry| !entry.read).count()
     }
 
+    /// What is unread in the lists of every network held here, a notice they all have once.
     pub fn unread_everywhere(&self) -> usize {
         let rows: usize = self.chains.values().map(|log| log.rows.unread()).sum();
-        rows + self.device_unread()
-    }
-
-    fn device_unread(&self) -> usize {
-        self.device.iter().filter(|entry| !entry.read).count()
+        let listed = |entry: &Entry| {
+            !entry.is_of_one_network() || self.chains.keys().any(|chain| entry.concerns(chain))
+        };
+        let device = self.device.iter().filter(|entry| !entry.read);
+        rows + device.filter(|entry| listed(entry)).count()
     }
 
     pub fn unread_items(&self, chain: &str) -> Vec<UnreadItem> {
@@ -812,35 +833,62 @@ impl Center {
     /// back to open. The log is read off disk when none holds it yet: a
     /// banner's click may start the app.
     pub fn open(&mut self, chain: &str, id: u64) -> Option<Entry> {
-        let of_device = id & DEVICE_ROW_ID_BIT != 0;
-        let entry = match of_device {
-            true => {
-                let entry = self.device.iter_mut().find(|entry| entry.id == id)?;
-                Arc::make_mut(entry).read = true;
-                entry.clone()
-            }
-            false => {
-                let log = self.log_of(chain);
-                let entry = log.rows.change(id, |entry| entry.read = true)?;
-                let of_a_change = entry.change.filter(|_| message_of(&entry.link).is_none());
-                if let Some(seen) = of_a_change {
-                    log.read_here(&ReadMark::Notice {
-                        program: entry.program.clone(),
-                        tag: entry.tag.clone(),
-                        seen,
-                    });
-                }
-                entry
-            }
-        };
-        match entry.host() {
-            true => self.device_moved(),
-            false => {
-                self.touch();
-                self.flush_chain(chain);
+        let entry = self.read_row(chain, id)?;
+        self.moved_by_hand(chain, entry.host());
+        Some(Arc::unwrap_or_clone(entry))
+    }
+
+    fn read_row(&mut self, chain: &str, id: u64) -> Option<Arc<Entry>> {
+        if id & DEVICE_ROW_ID_BIT != 0 {
+            let is_it = |entry: &&mut Arc<Entry>| entry.id == id && entry.concerns(chain);
+            let entry = self.device.iter_mut().find(is_it)?;
+            Arc::make_mut(entry).read = true;
+            return Some(entry.clone());
+        }
+        let log = self.log_of(chain);
+        let entry = log.rows.change(id, |entry| entry.read = true)?;
+        let of_a_change = entry.change.filter(|_| message_of(&entry.link).is_none());
+        if let Some(seen) = of_a_change {
+            log.read_here(&ReadMark::Notice {
+                program: entry.program.clone(),
+                tag: entry.tag.clone(),
+                seen,
+            });
+        }
+        Some(entry)
+    }
+
+    /// The person moved rows of `chain`'s, or of the device's too: written now.
+    fn moved_by_hand(&mut self, chain: &str, of_the_device: bool) {
+        self.touch();
+        self.flush_chain(chain);
+        if of_the_device {
+            self.device_moved();
+        }
+    }
+
+    /// The rows of these that are held on `chain`, read each as one picked is ([`Center::open`]).
+    pub fn read_rows(&mut self, chain: &str, ids: &[u64]) -> Vec<Arc<Entry>> {
+        let read: Vec<Arc<Entry>> = (ids.iter())
+            .filter_map(|id| self.read_row(chain, *id))
+            .collect();
+        self.moved_by_hand(chain, read.iter().any(|entry| entry.host()));
+        read
+    }
+
+    /// The rows of these that are held on `chain`, read and taken out.
+    pub fn let_go(&mut self, chain: &str, ids: &[u64]) -> Vec<Arc<Entry>> {
+        let gone: Vec<Arc<Entry>> = (ids.iter())
+            .filter_map(|id| self.read_row(chain, *id))
+            .collect();
+        for entry in &gone {
+            match entry.host() {
+                true => self.device.retain(|held| held.id != entry.id),
+                false => _ = self.log_of(chain).rows.remove(entry.id),
             }
         }
-        Some(Arc::unwrap_or_clone(entry))
+        self.moved_by_hand(chain, gone.iter().any(|entry| entry.host()));
+        gone
     }
 
     /// `program` says the reader has seen what it posted under `tag` on
@@ -1058,34 +1106,16 @@ impl Center {
         (counts, moves)
     }
 
-    /// Every row of `chain`'s and the device's read. The chain's it read.
+    /// Every row of `chain`'s and of the device's that concerns it read. The chain's it read.
     pub fn mark_all_read(&mut self, chain: &str) -> Vec<Arc<Entry>> {
         let log = self.chains.get_mut(chain);
         let read = log.map(Log::mark_all_read).unwrap_or_default();
-        for entry in self.device.iter_mut().filter(|entry| !entry.read) {
+        let unread = |entry: &&mut Arc<Entry>| !entry.read && entry.concerns(chain);
+        for entry in self.device.iter_mut().filter(unread) {
             Arc::make_mut(entry).read = true;
         }
-        self.touch();
-        self.flush_chain(chain);
-        self.device_moved();
+        self.moved_by_hand(chain, true);
         read
-    }
-
-    /// The rows the person is done with taken out, `chain`'s and the
-    /// device's: those, newest first.
-    pub fn clear_read(&mut self, chain: &str) -> Vec<Arc<Entry>> {
-        let goes = |entry: &Entry| entry.read && !entry.waiting;
-        let gone = (self.entries(chain).filter(|entry| goes(entry)))
-            .cloned()
-            .collect();
-        if let Some(log) = self.chains.get_mut(chain) {
-            log.rows.retain(|entry| !goes(entry));
-        }
-        self.device.retain(|entry| !goes(entry));
-        self.touch();
-        self.flush_chain(chain);
-        self.device_moved();
-        gone
     }
 
     fn ask(&mut self, chain: &str, program: &str) {

@@ -3,12 +3,11 @@
 //! them, and what the open menu shows), the network rail, the sidebar's head, and the frame that
 //! lays them out around its slot's seat.
 use super::{
-    Account, Chain, Front, Known, Listed, Net, Notifications, Overlay, Overlays, Popover, Popped,
-    Prefs, Rail, Seats, Session, SidebarSlot, Slice,
+    Account, Chain, Front, Hosted, Known, Listed, Net, Notifications, Overlay, Overlays, Popover,
+    Popped, Prefs, Rail, SeatSlot, Seats, Session, Slice,
 };
 use crate::backend::Retype;
-use crate::runtime::notify::EntriesRev;
-use crate::runtime::{Door, RailRow, Seat, Ships};
+use crate::runtime::{Door, RailRow, Seat, Ships, Shown};
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
 use ducktape_host::session::{
@@ -100,11 +99,23 @@ pub(crate) enum MenuStates {
         view: Option<&'static str>,
         others: Vec<(&'static str, String)>,
     },
-    Notifications {
-        rev: EntriesRev,
-        rows: Vec<RailRow>,
-    },
+    /// The view that lists them, none until it is seated.
+    Notifications(Option<Box<SeatDrawn>>),
     Networks(Vec<KnownNetwork>),
+}
+
+/// A seat in the open menu, and all that is drawn of it: the menu is drawn anew as any of it moves.
+#[derive(Clone, PartialEq)]
+pub(crate) struct SeatDrawn {
+    pub(crate) seat: Entity<Seat>,
+    shown: Shown,
+}
+
+impl SeatDrawn {
+    fn of(seat: Entity<Seat>, reads: &Reads) -> Self {
+        let shown = reads.read(&seat).shown();
+        Self { seat, shown }
+    }
 }
 
 /// Everything one window's tools draw.
@@ -157,7 +168,8 @@ pub(crate) struct ChromeSources {
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) front: Entity<Slice<Front>>,
     pub(crate) popped: Entity<Slice<Popped>>,
-    pub(crate) sidebar: Entity<SidebarSlot>,
+    pub(crate) sidebar: Entity<SeatSlot>,
+    pub(crate) bell: Entity<SeatSlot>,
     pub(crate) seats: Entity<Seats>,
     pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
     pub(crate) known: Entity<Known>,
@@ -269,11 +281,10 @@ impl ChromeSources {
                 }
             }
             Overlay::Menu(Popover::Notifications) => {
-                let notifications = reads.read(&self.notifications);
-                MenuStates::Notifications {
-                    rev: notifications.entries_rev().clone(),
-                    rows: reads.read(&self.rail).rows().to_vec(),
-                }
+                let listed = reads.read(&self.bell).hosted();
+                let seat = |hosted: Hosted| reads.read(&self.seats).seat(hosted.instance);
+                let listed = listed.and_then(seat);
+                MenuStates::Notifications(listed.map(|seat| Box::new(SeatDrawn::of(seat, reads))))
             }
             Overlay::Network => MenuStates::Networks(networks_of(
                 reads.read(&self.known).get(),

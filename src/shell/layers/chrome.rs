@@ -26,8 +26,8 @@
 
 use super::super::entities::{
     Account, Away, Bar, ChromeDrawn, ChromeFrame, Derived, DotSlot, Entities, HeadDrawn,
-    MenuStates, Net, NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs,
-    Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
+    MenuStates, Net, NetworksDrawn, Observed, Overlay, Overlays, Popover, Prefs, SeatSlot, Session,
+    Slice, Stands, WindowEntities, Windows,
 };
 use super::super::ink::{self, Copies, Ink, mono, sans, words};
 use super::super::layouts::DrawnLayout;
@@ -39,7 +39,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
 use ducktape_host::runtime::Seat;
-use ducktape_host::session::{Cleared, Link, Standing};
+use ducktape_host::session::{Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -136,7 +136,8 @@ pub(in crate::shell) struct Chrome {
     windows: Entity<Windows>,
     key: WindowKey,
     kind: crate::shell::WindowKind,
-    sidebar: Entity<SidebarSlot>,
+    sidebar: Entity<SeatSlot>,
+    bell: Entity<SeatSlot>,
     window: WeakEntity<WindowRoot>,
     drawn: Entity<Derived<ChromeDrawn>>,
     tools: Entity<Part<ChromeDrawn>>,
@@ -147,7 +148,6 @@ pub(in crate::shell) struct Chrome {
     net: Net,
     session: Entity<Session>,
     account: Entity<Account>,
-    notifications: Entity<Notifications>,
     overlays: Entity<Overlays>,
     stands: Stands,
     landing: Landing,
@@ -165,11 +165,14 @@ pub(in crate::shell) struct Chrome {
     slot_keys: FocusHandle,
     slot_has_the_keys: bool,
     ages: Option<Task<()>>,
-    bell_rows: Option<bell::BellRows>,
+    /// The view the open bell shows, which may move the keys while it does.
+    bell_seat: Option<Entity<Seat>>,
+    /// On the way to whatever under the bell has the keys.
+    bell_keys: FocusHandle,
     stepped_out: Option<SteppedOut>,
     was_away: bool,
     reached_again: Option<rt::time::Instant>,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 7],
 }
 
 impl Chrome {
@@ -181,12 +184,8 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (session, account, notifications, prefs) = (
-            app.session.clone(),
-            app.account.clone(),
-            app.notifications.clone(),
-            app.prefs.clone(),
-        );
+        let (session, account, prefs) =
+            (app.session.clone(), app.account.clone(), app.prefs.clone());
         let (stop, menu) = (cx.focus_handle().tab_stop(true), cx.focus_handle());
         let slot_keys = cx.focus_handle();
         let subscriptions = [
@@ -202,19 +201,8 @@ impl Chrome {
             cx.on_focus_out(&slot_keys, window, |this, _, _, cx| {
                 this.slot_met(false, cx)
             }),
-            cx.observe_in(&own.overlays, window, |this, overlays, window, cx| {
-                let open = *overlays.read(cx).get();
-                this.bell_follows(&open, window, cx);
-                this.slot_keys_follow(cx);
-            }),
-            cx.subscribe_in(
-                &notifications,
-                window,
-                |this, _, cleared: &Cleared, window, cx| this.bell_cleared(cleared, window, cx),
-            ),
-            cx.observe_in(&notifications, window, |this, _, window, cx| {
-                this.bell_rows_moved(window, cx)
-            }),
+            cx.observe(&own.overlays, |this, _, cx| this.slot_keys_follow(cx)),
+            cx.observe(&own.chrome, |this, _, cx| this.bell_keys_follow(cx)),
             cx.observe(&own.frame, |this, _, cx| {
                 this.mark_follows(cx);
                 this.slot_follows(cx);
@@ -237,10 +225,10 @@ impl Chrome {
             frame: Observed::new(&own.frame, cx),
             kind: own.kind,
             sidebar: own.sidebar.clone(),
+            bell: own.bell.clone(),
             net: own.net.clone(),
             session,
             account,
-            notifications,
             overlays: own.overlays.clone(),
             stands: own.stands.clone(),
             landing: own.landing.clone(),
@@ -257,14 +245,14 @@ impl Chrome {
             slot_keys,
             slot_has_the_keys: false,
             ages: None,
-            bell_rows: None,
+            bell_seat: None,
+            bell_keys: cx.focus_handle(),
             stepped_out: None,
             was_away: false,
             reached_again: None,
             _subscriptions: subscriptions,
         };
-        let open = *own.overlays.read(cx).get();
-        this.bell_follows(&open, window, cx);
+        this.bell_keys_follow(cx);
         this.slot_follows(cx);
         let frame = this.frame.read(cx).get();
         this.was_away = frame.away.is_some();
@@ -299,10 +287,6 @@ impl Chrome {
         let now = crate::runtime::notify::wall();
         let stand = match menu {
             MenuStates::Node(states) => menus::node_words_stand_for(states, now),
-            MenuStates::Notifications { .. } => (self.notifications.read(cx).row_times())
-                .into_iter()
-                .map(|at| crate::clock::compact_notification_age_stands_for(at, now))
-                .min(),
             _ => None,
         }?;
         let stand = std::time::Duration::from_secs(stand.unsigned_abs());
@@ -310,23 +294,6 @@ impl Chrome {
             cx.background_executor().timer(stand).await;
             let _ = this.update(cx, |this, cx| this.tools_moved(cx));
         }))
-    }
-
-    fn on_notifications<Moved: 'static>(
-        &self,
-        call: impl Fn(&mut Notifications, &mut Context<Notifications>) -> Moved + 'static,
-    ) -> impl Fn(&mut App) + 'static {
-        let notifications = self.notifications.clone();
-        move |cx| {
-            notifications.update(cx, |notifications, cx| call(notifications, cx));
-        }
-    }
-
-    fn says_after(&self, run: impl Fn(&mut App) + 'static, said: Words) -> Box<dyn Fn(&mut App)> {
-        Box::new(move |cx| {
-            run(cx);
-            crate::shell::spoken::say(said.clone(), cx);
-        })
     }
 
     fn on_windows(
@@ -494,7 +461,7 @@ impl Chrome {
         let Some(down) = hung::arrow(event) else {
             return;
         };
-        if self.bell_rows_take(event, down, window) {
+        if self.bell_keys.contains_focused(window, cx) {
             return;
         }
         hung::walk(&self.menu, down, window, cx);
@@ -870,7 +837,8 @@ impl Chrome {
                     )
                 }),
         );
-        let menu = (self.bell_rows.as_ref()).map(|rows| self.bell_menu(rows, ink, window, cx));
+        self.bell_is_measured(window, cx);
+        let menu = open.then(|| self.bell_menu(ink, window, cx));
         (button, menu)
     }
 

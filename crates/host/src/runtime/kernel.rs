@@ -287,7 +287,7 @@ pub(super) fn answer(
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
-                kinds: hosted(view.floats, slot::seated(view), slot::finds(view)),
+                kinds: hosted(hosted::Standing::of(view)),
             };
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }

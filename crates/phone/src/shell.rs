@@ -72,7 +72,9 @@ use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::{Landing, MarkStands, OpeningMark, RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
-use ducktape_host::runtime::{self, Back, ItemAsked, Placed, Ships, Until, consent, create};
+use ducktape_host::runtime::{
+    self, Back, ItemAsked, Placed, ProgramList, Ships, Until, consent, create,
+};
 use ducktape_host::session::{
     AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
     SeatsEvent, Session, SessionEvent, Shared, slot_feed,
@@ -97,7 +99,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use view_wire::methods::{Haptic, Navigation, SlotItem};
+use view_wire::methods::{FrameLayout, Haptic, LinkPlace, Navigation, SlotItem};
 
 /// The door's name for the phone's one window: its ids read
 /// `phone:home/<program>`.
@@ -271,23 +273,6 @@ fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
         waiting.push(notice);
     }
     log_os_notices(cx);
-}
-
-/// The OS's copies of each of `entries`, rows of `chain`'s log, out of its
-/// list, as its row is read or cleared here: a notice a push carried stands
-/// there under its banner tag (`<program>/<tag>`), and the next read of the
-/// list ([`os_notice`]) would log it again. The OS's list then says what the
-/// tab says. A row with no tag has no name there to take it down by.
-fn withdraw_shown(chain: &str, entries: Vec<Arc<Entry>>, cx: &App) {
-    let chain = chain.to_owned();
-    let withdrawing = async move {
-        let tags: Vec<String> = (entries.iter())
-            .filter(|entry| !entry.tag.is_empty() && !entry.host())
-            .map(|entry| format!("{}/{}", entry.program, entry.tag))
-            .collect();
-        crate::os::withdraw_notices(&chain, &tags);
-    };
-    cx.background_executor().spawn(withdrawing).detach();
 }
 
 /// A chain taken up opens its log: the OS's notices waiting for it go in.
@@ -647,7 +632,12 @@ fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
     let stack = stack.read(cx);
     let open = stack.open().iter().filter(|opened| opened.seated);
     let kept: Vec<u64> = (open.map(|opened| opened.instance))
-        .chain(stack.main().map(|(_, instance)| instance))
+        .chain(
+            [stack.main(), stack.notices()]
+                .into_iter()
+                .flatten()
+                .map(|(_, instance)| instance),
+        )
         .collect();
     seats.update(cx, |seats, cx| {
         seats.keep(|instance| kept.contains(&instance), cx)
@@ -903,7 +893,6 @@ pub struct Root {
     /// Debug mode's numbers, read while Settings is on screen.
     readout: debug::Readout,
     home_drawn: home::Drawn,
-    notices: Entity<home::Notices>,
     drawn: drawn::Drawn,
     _sidebar: Entity<Derived<(String, Option<&'static str>)>>,
     held: ducktape_host::a11y::HeldKeys,
@@ -1001,7 +990,10 @@ impl Root {
             cx.observe(&shared.notifications, |_, notifications, cx| {
                 slot_feed::publish_unread(notifications.read(cx))
             }),
-            cx.observe(&stack, |root, _, cx| root.publish_window(cx)),
+            cx.observe(&stack, |root, _, cx| {
+                root.notices_moved(cx);
+                root.publish_window(cx);
+            }),
             cx.observe_window_draws(window, Self::drew),
             cx.observe(&shared.screen, |root, _, cx| root.screen_moved(cx)),
             cx.observe(&shared.account, |root, _, cx| root.read_storage(cx)),
@@ -1100,7 +1092,6 @@ impl Root {
             let heard = cx.subscribe_in(&intro, window, Self::intro_steps);
             (intro, heard)
         });
-        let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
         let drawn = drawn::Drawn::new(&shared, cx);
         subscriptions.push(drawn.as_networks_change(Self::keep_listed_pages, cx));
         let mut root = Self {
@@ -1128,7 +1119,6 @@ impl Root {
             frame: None,
             readout: debug::Readout::default(),
             home_drawn: home::Drawn::default(),
-            notices,
             drawn,
             _sidebar: sidebar,
             held: Default::default(),
@@ -1177,6 +1167,7 @@ impl Root {
         };
         root.read_storage(cx);
         root.main_moved(cx);
+        root.notices_moved(cx);
         root
     }
 
@@ -1231,7 +1222,10 @@ impl Root {
             Tab::Home => self.home_scroll.set_offset(Default::default()),
             Tab::Account => self.settings_scroll.set_offset(Default::default()),
             Tab::Notifications => {
-                (self.notices.read(cx).state).scroll_to(Default::default());
+                if let Some((program, instance)) = self.stack.read(cx).notices() {
+                    let network = &self.shared.net.network;
+                    runtime::route_to(network, program, instance, String::new());
+                }
             }
             Tab::Main => {}
         }
@@ -1945,6 +1939,21 @@ impl Root {
         slot_feed::publish_unread(self.shared.notifications.read(cx));
     }
 
+    /// The view of the Notifications tab is seated once the network's programs are listed, ahead of
+    /// the person's first look at it, or as they look before that.
+    fn notices_moved(&mut self, cx: &mut Context<Self>) {
+        let (stack, rail) = (self.stack.read(cx), self.shared.rail.read(cx));
+        let seated = stack.notices().map(|(program, _)| program);
+        let is_looked_at = stack.tab() == Tab::Notifications;
+        let is_wanted = is_looked_at | seated.is_some() | (rail.list() != ProgramList::Coming);
+        let program = rail.notices(seated).filter(|_| is_wanted);
+        self.stack.update(cx, |stack, cx| {
+            if stack.seat_notices(program) {
+                cx.notify();
+            }
+        });
+    }
+
     fn chain(&self, cx: &App) -> String {
         self.shared.session.read(cx).get().chain.clone()
     }
@@ -2312,12 +2321,17 @@ impl Root {
         })
     }
 
-    /// The seat drawn on the stack: the program on top, or the main view
-    /// on its own root.
+    /// The seat drawn on the stack: the program on top, or the view a tab's
+    /// root shows.
     fn seat_on_screen(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
         let stack = self.stack.read(cx);
-        let main = (stack.main()).filter(|_| stack.tab() == Tab::Main);
-        let instance = (stack.top_instance()).or(main.map(|(_, instance)| instance))?;
+        let of_the_tab = match stack.tab() {
+            Tab::Main => stack.main(),
+            Tab::Notifications => stack.notices(),
+            Tab::Home | Tab::Account => None,
+        };
+        let of_the_tab = of_the_tab.map(|(_, instance)| instance);
+        let instance = stack.top_instance().or(of_the_tab)?;
         self.shared.seats.read(cx).seat(instance)
     }
 
@@ -2375,6 +2389,7 @@ impl Root {
     /// now, in the order they came.
     fn rail_moved(&mut self, cx: &mut Context<Self>) {
         self.main_moved(cx);
+        self.notices_moved(cx);
         self.run.follow(self.shared.rail.read(cx).rows());
         let sheet_over_unlisted = match self.sheet {
             Some(Sheet::Program(program)) => {
@@ -2418,22 +2433,16 @@ impl Root {
         });
     }
 
-    /// A row of the Notifications tab picked: read now, and what it is
-    /// about opened as a tapped system notice opens it (its link; with none,
-    /// its program, as `notify::clicked` has it), through the same routing.
-    fn open_notice(&mut self, id: u64, cx: &mut Context<Self>) {
-        let notifications = self.shared.notifications.clone();
-        let Some(entry) = notifications.update(cx, |notifications, cx| notifications.open(id, cx))
-        else {
-            return;
-        };
-        withdraw_shown(
-            notifications.read(cx).chain(),
-            vec![Arc::new(entry.clone())],
-            cx,
-        );
+    /// A notice picked in the Notifications tab, read by now: what it is
+    /// about opens as a tapped system notice opens it (its link; with none,
+    /// its program, as `notify::clicked` has it), through the same routing,
+    /// or in a new seat where the press asked for one beside.
+    fn open_held(&mut self, notice: &Entry, place: LinkPlace, cx: &mut Context<Self>) {
+        if place == LinkPlace::Beside && !notice.link.is_empty() {
+            return self.open_link_as(&notice.link, Opens::InANewSeat, cx);
+        }
         let chain = self.shared.session.read(cx).get().chain.clone();
-        match notify::row_opens(chain, entry, None) {
+        match notify::row_opens(chain, notice.clone(), None) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
             Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
             Some(Banner::Link { link, .. }) => self.take_link(link, cx),
@@ -2465,22 +2474,6 @@ impl Root {
     fn want_a_recovery_key(&mut self, cx: &mut Context<Self>) {
         let wanted = ducktape_host::session::Account::recovery_key_wanted;
         self.shared.account.update(cx, wanted);
-    }
-
-    /// "Mark all read" in the Notifications tab: every row read, and the
-    /// OS's copy of each unread one out of its list ([`withdraw_shown`]).
-    fn mark_all_read(&mut self, cx: &mut Context<Self>) {
-        let notifications = self.shared.notifications.clone();
-        let read = notifications.update(cx, |notifications, cx| notifications.mark_all_read(cx));
-        withdraw_shown(notifications.read(cx).chain(), read, cx);
-    }
-
-    /// "Clear read" in the Notifications tab: the read rows gone, and the
-    /// OS's copy of each out of its list too ([`withdraw_shown`]).
-    fn clear_read(&mut self, cx: &mut Context<Self>) {
-        let notifications = self.shared.notifications.clone();
-        let cleared = notifications.update(cx, |notifications, cx| notifications.clear_read(cx));
-        withdraw_shown(notifications.read(cx).chain(), cleared, cx);
     }
 
     /// A link, read as every shell reads it (`Rail::opening`): this chain's
@@ -2634,6 +2627,7 @@ impl Root {
                 self.open_link_as(link, Opens::ForALook(*origin), cx)
             }
             SeatsEvent::OpenPane(_, _, link, _) => self.open_link_as(link, Opens::InANewSeat, cx),
+            SeatsEvent::OpenHeld(_, notice, place) => self.open_held(notice, *place, cx),
             // the reader's account: the Account tab, as from a header's avatar
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 self.go_to(Tab::Account, cx)
@@ -2695,8 +2689,9 @@ impl Root {
             (None, Some(_)) => self.under(cx),
             (None, None) => None,
         };
-        let main_slides =
-            left == Some(Page::Root(Tab::Main)) || self.paged_in(cx) == Some(Tab::Main);
+        let paged_in = self.paged_in(cx);
+        let slides = |tab: Tab| left == Some(Page::Root(tab)) || paged_in == Some(tab);
+        let (main_slides, notices_slide) = (slides(Tab::Main), slides(Tab::Notifications));
         let left = left.and_then(Page::instance);
         let stack = self.stack.read(cx);
         // the shell's pages cover the program on top
@@ -2740,10 +2735,13 @@ impl Root {
                 (opened.instance, (opened.program, Some(place), placed))
             })
             .collect();
-        let on_main = top.is_none() && self.pages.is_empty() && stack.tab() == Tab::Main;
-        let main = (stack.main())
-            .filter(|_| on_main)
-            .map(|(_, instance)| instance);
+        let on_a_root = top.is_none() && self.pages.is_empty();
+        let on_tab = |tab: Tab, seat: Option<(&'static str, u64)>| {
+            seat.filter(|_| on_a_root && stack.tab() == tab)
+                .map(|(_, instance)| instance)
+        };
+        let main = on_tab(Tab::Main, stack.main());
+        let notices = on_tab(Tab::Notifications, stack.notices());
         if let Some((program, instance)) = stack.main() {
             let shown = main.is_some() || main_slides;
             let under_the_header =
@@ -2760,13 +2758,27 @@ impl Root {
             };
             wanted.insert(instance, (program, place, placed));
         }
+        if let Some((program, instance)) = stack.notices() {
+            let shown = notices.is_some() || notices_slide;
+            let over_the_bar = (body.0, (body.1 - look::TAB_BAR).max(0.));
+            let place = Some((handle, Some(over_the_bar), active && shown));
+            let placed = Placed {
+                hidden: !shown,
+                notices: Some(FrameLayout::Fill),
+                ..Placed::default()
+            };
+            wanted.insert(instance, (program, place, placed));
+        }
         let covered = self.stands_over();
-        let keys = top.or(main).filter(|_| !covered);
+        let keys = top.or(main).or(notices).filter(|_| !covered);
         // a page is the phone's own view over the whole app: it shows only for a program drawn
         // with nothing of the shell's over it
-        let slides = (stack.main()).filter(|_| main_slides);
-        let slides = slides.map(|(_, instance)| instance);
-        let pages: Vec<u64> = [top, main.or(slides), left]
+        let sliding = [
+            (stack.main(), main_slides),
+            (stack.notices(), notices_slide),
+        ]
+        .map(|(seat, slides)| seat.filter(|_| slides).map(|(_, instance)| instance));
+        let pages: Vec<u64> = [top, main.or(sliding[0]), notices.or(sliding[1]), left]
             .into_iter()
             .flatten()
             .filter(|_| !covered)
@@ -2785,7 +2797,9 @@ impl Root {
         self.panes.retain(|instance| wanted.contains_key(&instance));
         let seats = self.shared.seats.clone();
         let controls = self.controls.clone();
-        let main_seat = self.stack.read(cx).main().map(|(_, instance)| instance);
+        let stack = self.stack.read(cx);
+        let [main_seat, notices_seat] =
+            [stack.main(), stack.notices()].map(|seat| seat.map(|(_, instance)| instance));
         cx.defer(move |cx| {
             seats.update(cx, |seats, cx| seats.place(wanted.clone(), cx));
             for instance in wanted.keys() {
@@ -2795,9 +2809,10 @@ impl Root {
                     seat.update(cx, |seat, cx| {
                         seat.set_keys_free(free, cx);
                         seat.set_web_covered(covered, cx);
-                        match main_seat == Some(*instance) {
-                            true => seat.set_bar(networks::bar(), cx),
-                            false => seat.set_row_ends(&controls, cx),
+                        match Some(*instance) {
+                            it if it == main_seat => seat.set_bar(networks::bar(), cx),
+                            it if it == notices_seat => {}
+                            _ => seat.set_row_ends(&controls, cx),
                         }
                     });
                 }
@@ -3429,10 +3444,22 @@ impl Root {
                 home.child(TextInput::element(&self.search_keys))
             }),
             Tab::Notifications => {
-                let notifications = self.shared.notifications.clone();
-                let listed =
-                    (self.notices).update(cx, |notices, cx| notices.listed(notifications.read(cx)));
-                home::notifications(&shown.heading, listed, palette, window, cx)
+                let notices = self.stack.read(cx).notices();
+                let seat =
+                    notices.and_then(|(_, instance)| self.shared.seats.read(cx).seat(instance));
+                let is_drawn = seat
+                    .as_ref()
+                    .is_some_and(|seat| running::is_drawn(seat, cx));
+                let header =
+                    (!is_drawn).then(|| home::notices_on_their_way(&shown.heading, palette, cx));
+                let body = running::body(seat.as_ref(), cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .children(header)
+                    .child(div().flex_1().min_h_0().child(body))
             }
             Tab::Account => {
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
@@ -3687,6 +3714,7 @@ mod tests {
     mod network_drawer;
     mod network_page;
     mod notice;
+    mod notices_tab;
     mod notifications;
     mod one_move;
     mod own_pages;
@@ -3778,10 +3806,14 @@ mod tests {
         let page = root.page(cx);
         let instance = match page {
             Page::Root(Tab::Main) => root.stack.read(cx).main().map(|(_, instance)| instance),
+            Page::Root(Tab::Notifications) => {
+                root.stack.read(cx).notices().map(|(_, instance)| instance)
+            }
             page => page.instance(),
         };
         let seat = instance.and_then(|instance| root.shared.seats.read(cx).seat(instance));
         seat.is_some_and(|seat| match page {
+            Page::Root(Tab::Notifications) => running::is_drawn(&seat, cx),
             Page::Root(_) => running::risen(&seat, cx).is_some(),
             _ => {
                 let drawn = seat.read(cx).standin().is_none();
@@ -4851,408 +4883,6 @@ mod tests {
         frames(cx);
         assert!(cx.debug_bounds("sheet").is_none(), "a sheet came back");
     }
-    /// The Notifications tab lists the host's centre, newest first, a dot on
-    /// the tab while one is unread; a row pressed is read and opens its
-    /// program (no link: as a tapped system notice does); Mark all read
-    /// reads the rest and the dot goes; Clear read empties the list.
-    #[gpui_kit::test]
-    fn the_notifications_tab_lists_the_centre_and_opens_a_notice(cx: &mut TestAppContext) {
-        use ducktape_host::runtime::notify::Settings;
-        let (root, stack, cx) = phone(cx);
-        let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let chain = shared
-            .notifications
-            .read_with(cx, |it, _| it.chain().to_owned());
-        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
-        shared.rail.update(cx, |rail, cx| {
-            rail.read_off(Roster::listing(&[PROGRAM]), cx)
-        });
-        let dot = |cx: &mut VisualTestContext| cx.debug_bounds("tab/notifications/dot").is_some();
-        run_out(cx);
-        assert!(!dot(cx), "a dot with nothing logged");
-
-        let settings = Settings {
-            banners: true,
-            in_front: false,
-            views: Default::default(),
-            other_network: Default::default(),
-            unasked: None,
-        };
-        let center = shared
-            .notifications
-            .read_with(cx, |it, _| it.center().clone());
-        for (title, at) in [("Older", 100), ("Newer", 200)] {
-            let post = view_wire::methods::Notification {
-                title: title.into(),
-                body: "said".into(),
-                ..Default::default()
-            };
-            let _ = center
-                .lock()
-                .post(&chain, &settings, PROGRAM, "Test", post, at);
-        }
-        shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
-        run_out(cx);
-        assert!(dot(cx), "no dot with two unread");
-
-        let click = |id: &'static str, cx: &mut VisualTestContext| {
-            let at = cx.debug_bounds(id).expect(id);
-            cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
-            run_out(cx);
-        };
-        click("tab/notifications", cx);
-        let ids: Vec<u64> = center
-            .lock()
-            .entries(&chain)
-            .map(|entry| entry.id)
-            .collect();
-        let [newer, older] = ids[..] else {
-            panic!("{ids:?}");
-        };
-        let row_top = |id: u64, cx: &mut VisualTestContext| {
-            let row = format!("notifications/{id}").leak();
-            cx.debug_bounds(row).expect("the row drawn").top()
-        };
-        assert!(row_top(newer, cx) < row_top(older, cx), "not newest first");
-
-        click(format!("notifications/{older}").leak(), cx);
-        let read = |cx: &mut VisualTestContext| {
-            let entries = shared
-                .notifications
-                .read_with(cx, |it, _| it.rows_where(|_| true));
-            entries.iter().map(|entry| entry.read).collect::<Vec<_>>()
-        };
-        assert_eq!(read(cx), [false, true], "the row pressed was not read");
-        assert_eq!(top(&stack, cx), Some(PROGRAM), "its program did not open");
-
-        root.update(cx, |root, cx| root.back(cx));
-        run_out(cx);
-        assert!(dot(cx), "the dot went with one still unread");
-        click("notifications/mark-all", cx);
-        assert_eq!(read(cx), [true, true]);
-        assert!(!dot(cx), "the dot stayed with nothing unread");
-        click("notifications/clear-read", cx);
-        assert_eq!(read(cx), [] as [bool; 0], "Clear read kept a read row");
-    }
-
-    #[gpui_kit::test]
-    fn a_list_emptied_by_hand_plays_once(cx: &mut TestAppContext) {
-        let (root, _, cx) = phone(cx);
-        let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let post = |title: &str, cx: &mut VisualTestContext| {
-            shared.notifications.update(cx, |it, cx| {
-                let said = Phrase::as_is(title.to_owned());
-                it.center()
-                    .lock()
-                    .post_host(said, Phrase::default(), title, 100);
-                _ = it.refresh(cx);
-            });
-            run_out(cx);
-        };
-        let click = |id: &'static str, cx: &mut VisualTestContext| {
-            let at = cx.debug_bounds(id).expect(id);
-            cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
-            cx.run_until_parked();
-        };
-        let empty_by_hand = |title: &str, cx: &mut VisualTestContext| {
-            post(title, cx);
-            click("notifications/mark-all", cx);
-            run_out(cx);
-            assert_eq!(frames(cx), 0, "a list at rest asked for a frame");
-            click("notifications/clear-read", cx);
-            assert!(cx.debug_bounds("notifications/clear-read").is_none());
-            assert!(cx.debug_bounds("notifications/empty").is_some());
-        };
-        post("First", cx);
-        click("tab/notifications", cx);
-        run_out(cx);
-
-        empty_by_hand("Second", cx);
-        assert!(frames(cx) > 0, "the rows left at once");
-        click("tab/home", cx);
-        run_out(cx);
-        run_out(cx);
-        click("tab/notifications", cx);
-        run_out(cx);
-        assert!(cx.debug_bounds("notifications/empty").is_some());
-        assert_eq!(frames(cx), 0, "come back to, it moved");
-
-        empty_by_hand("Third", cx);
-        run_out(cx);
-        assert!(frames(cx) > 0, "the duck never nodded");
-        run_out(cx);
-        assert_eq!(frames(cx), 0, "it goes on past its end");
-
-        empty_by_hand("Fourth", cx);
-        post("Fifth", cx);
-        assert!(cx.debug_bounds("notifications/empty").is_none());
-        assert_eq!(frames(cx), 0, "the duck plays unseen");
-
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-        empty_by_hand("Sixth", cx);
-        assert_eq!(frames(cx), 0, "less motion was asked");
-    }
-
-    #[gpui_kit::test]
-    fn each_network_landed_on_lists_the_notices_kept_for_it(cx: &mut TestAppContext) {
-        use ducktape_host::runtime::notify::Settings;
-        use ducktape_host::session::Net;
-        const GARAGE: &str = "garage#1";
-        const ATTIC: &str = "attic#2";
-        let (root, _, cx) = phone(cx);
-        let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let settings = Settings {
-            banners: true,
-            in_front: false,
-            views: Default::default(),
-            other_network: Default::default(),
-            unasked: None,
-        };
-        let center = shared
-            .notifications
-            .read_with(cx, |it, _| it.center().clone());
-        let post = |chain: &str| {
-            let post = view_wire::methods::Notification {
-                title: format!("Kept for {chain}"),
-                body: "said".into(),
-                ..Default::default()
-            };
-            let mut center = center.lock();
-            let _ = center.post(chain, &settings, PROGRAM, "Test", post, 100);
-            center.logged(chain).expect("the row logged")
-        };
-        let (in_garage, in_attic) = (post(GARAGE), post(ATTIC));
-        assert_ne!(in_garage, in_attic, "two notices share an id");
-        let unread = |chain: &str| center.lock().unread(chain);
-        assert_eq!((unread(GARAGE), unread(ATTIC)), (1, 1));
-        shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
-        run_out(cx);
-
-        let listed = |cx: &mut VisualTestContext| {
-            [in_garage, in_attic].map(|id| {
-                cx.debug_bounds(format!("notifications/{id}").leak())
-                    .is_some()
-            })
-        };
-        let open_the_tab = |cx: &mut VisualTestContext| {
-            let tab = cx.debug_bounds("tab/notifications").expect("the tab");
-            cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
-            run_out(cx);
-        };
-        let land = |shared: &Shared, chain: &str, cx: &mut VisualTestContext| {
-            shared.net.network.bind_for_test(chain);
-            shared.session.update(cx, |_, cx| {
-                cx.emit(SessionEvent::Connected {
-                    origin: String::new(),
-                })
-            });
-            run_out(cx);
-            assert!(
-                cx.debug_bounds("notifications/mark-all").is_some(),
-                "{chain}: its unread notice is not counted"
-            );
-        };
-        open_the_tab(cx);
-        assert_eq!(listed(cx), [false, false], "listed before the connect");
-        land(&shared, GARAGE, cx);
-        assert_eq!(listed(cx), [true, false], "launched on the garage");
-        for (chain, rows) in [(ATTIC, [false, true]), (GARAGE, [true, false])] {
-            let there = cx.update(|window, cx| {
-                let net = Net::new(&shared.common, ducktape_host::runtime::Network::new(), cx);
-                let there = Shared::of(&shared.common, &net);
-                root.update(cx, |root, cx| root.move_over(there.clone(), window, cx));
-                there
-            });
-            there
-                .screen
-                .update(cx, |screen, cx| screen.set(Screen::Desk, cx));
-            run_out(cx);
-            open_the_tab(cx);
-            assert_eq!(listed(cx), [false, false], "listed before {chain} answered");
-            land(&there, chain, cx);
-            assert_eq!(listed(cx), rows, "moved to {chain}");
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_notice_wider_than_the_screen_truncates_inside_it(cx: &mut TestAppContext) {
-        use ducktape_host::runtime::notify::Settings;
-        let (root, _, cx) = phone(cx);
-        let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let chain = shared
-            .notifications
-            .read_with(cx, |it, _| it.chain().to_owned());
-        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
-        shared.rail.update(cx, |rail, cx| {
-            rail.read_off(Roster::listing(&[PROGRAM]), cx)
-        });
-        let settings = Settings {
-            banners: true,
-            in_front: false,
-            views: Default::default(),
-            other_network: Default::default(),
-            unasked: None,
-        };
-        let center = shared
-            .notifications
-            .read_with(cx, |it, _| it.center().clone());
-        let long = "a notice far wider than any phone ".repeat(40);
-        let post = view_wire::methods::Notification {
-            title: long.clone(),
-            body: long,
-            ..Default::default()
-        };
-        let _ = center
-            .lock()
-            .post(&chain, &settings, PROGRAM, "Test", post, 100);
-        shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
-        run_out(cx);
-        let tab = cx.debug_bounds("tab/notifications").expect("the tab");
-        cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
-        run_out(cx);
-        let width = cx.update(|window, _| window.viewport_size().width);
-        let id = center
-            .lock()
-            .entries(&chain)
-            .map(|entry| entry.id)
-            .next()
-            .expect("the notice");
-        let row = cx
-            .debug_bounds(format!("notifications/{id}").leak())
-            .expect("the row drawn");
-        assert!(
-            row.right() <= width,
-            "the row ran to {:?} on a {width:?} screen",
-            row.right()
-        );
-        let mark = cx
-            .debug_bounds("notifications/mark-all")
-            .expect("Mark all read");
-        assert!(
-            mark.right() <= width,
-            "Mark all read sat at {:?} on a {width:?} screen",
-            mark.right()
-        );
-    }
-
-    #[gpui_kit::test]
-    fn a_long_notifications_list_draws_the_rows_on_screen_and_keeps_its_place(
-        cx: &mut TestAppContext,
-    ) {
-        use ducktape_host::runtime::notify::Settings;
-        let (root, _, cx) = phone(cx);
-        let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
-        shared.rail.update(cx, |rail, cx| {
-            rail.read_off(Roster::listing(&[PROGRAM]), cx)
-        });
-        let settings = Settings {
-            banners: true,
-            in_front: false,
-            views: Default::default(),
-            other_network: Default::default(),
-            unasked: None,
-        };
-        let center = shared
-            .notifications
-            .read_with(cx, |it, _| it.center().clone());
-        let chain = shared
-            .notifications
-            .read_with(cx, |it, _| it.chain().to_owned());
-        let notice = |at: i64, tag: &str| view_wire::methods::Notification {
-            title: format!("Notice {at}"),
-            body: "said".into(),
-            tag: tag.into(),
-            ..Default::default()
-        };
-        let post = |at: i64, tag: &str, cx: &mut VisualTestContext| {
-            let _ = center
-                .lock()
-                .post(&chain, &settings, PROGRAM, "Test", notice(at, tag), at);
-            shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
-            run_out(cx);
-        };
-        for at in 1..300 {
-            let tag = match at {
-                10 => "room",
-                _ => "",
-            };
-            let _ = center
-                .lock()
-                .post(&chain, &settings, PROGRAM, "Test", notice(at, tag), at);
-        }
-        post(300, "", cx);
-        let tab = cx.debug_bounds("tab/notifications").expect("the tab");
-        cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
-        run_out(cx);
-        let ids = || -> Vec<u64> {
-            center
-                .lock()
-                .entries(&chain)
-                .map(|entry| entry.id)
-                .collect()
-        };
-        let top = |id: u64, cx: &mut VisualTestContext| {
-            let row = format!("notifications/{id}").leak();
-            cx.debug_bounds(row).map(|bounds| bounds.top())
-        };
-        let listed = ids();
-        assert_eq!(listed.len(), 300);
-        let newest = top(listed[0], cx).expect("the newest row not drawn");
-        assert_eq!(top(listed[299], cx), None, "a row far off screen was drawn");
-
-        post(301, "", cx);
-        let listed = ids();
-        assert_eq!(
-            top(listed[0], cx),
-            Some(newest),
-            "a notice arriving at the top did not show there"
-        );
-
-        root.update(cx, |root, cx| {
-            root.notices.read(cx).state.scroll_to(gpui_kit::ListOffset {
-                item_ix: 150,
-                offset_in_item: gpui_kit::px(0.),
-            });
-            cx.notify();
-        });
-        run_out(cx);
-        let placed = top(listed[150], cx).expect("the row scrolled to not drawn");
-        assert_eq!(
-            top(listed[0], cx),
-            None,
-            "the newest row drawn while scrolled away"
-        );
-
-        post(302, "", cx);
-        assert_eq!(
-            top(listed[150], cx),
-            Some(placed),
-            "a notice arriving moved the rows under the finger"
-        );
-
-        let tagged = center
-            .lock()
-            .entries(&chain)
-            .position(|entry| entry.tag.ends_with("room"));
-        assert!(
-            tagged.is_some_and(|at| at > 151),
-            "the tagged row is not below the reader: {tagged:?}"
-        );
-        let tagged_id = ids()[tagged.unwrap_or_default()];
-        post(303, "room", cx);
-        assert_eq!(
-            ids().len(),
-            302,
-            "the tagged notice did not fold into its row"
-        );
-        assert_eq!(ids()[0], tagged_id, "the folded row is not the newest");
-        assert_eq!(
-            top(listed[150], cx),
-            Some(placed),
-            "a notice folding into a row below moved the rows under the finger"
-        );
-    }
 
     #[gpui_kit::test]
     fn a_pushed_notice_is_one_row_in_the_notifications_tab(cx: &mut TestAppContext) {
@@ -5327,140 +4957,6 @@ mod tests {
             1,
             "the other chain's did not wait, or waited twice"
         );
-    }
-
-    fn phone_on_garage(cx: &mut TestAppContext) -> (Entity<Root>, Shared, &mut VisualTestContext) {
-        use ducktape_host::session::SessionState;
-        let (root, _, cx) = phone(cx);
-        let shared = root.read_with(cx, |root, _| root.shared.clone());
-        shared.net.network.bind_for_test("garage#1");
-        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
-        shared.rail.update(cx, |rail, cx| {
-            rail.read_off(Roster::listing(&[PROGRAM]), cx)
-        });
-        shared.session.update(cx, |session, cx| {
-            let state = SessionState {
-                connected: true,
-                chain: "garage#1".into(),
-                ..Default::default()
-            };
-            session.seed(state, cx);
-        });
-        crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow_mut().clear());
-        (root, shared, cx)
-    }
-
-    fn os_lists(tag: &str, at: i64, cx: &mut VisualTestContext) {
-        let payload = serde_json::json!({
-            "kind": "notice", "chain": "garage#1", "program": PROGRAM, "tag": tag,
-            "title": tag, "body": "said", "link": "",
-        });
-        let notice = crate::os::OsNotice::of(&payload.to_string(), at, false, false);
-        cx.update(|_, cx| os_notice(notice.expect("a notice"), cx));
-    }
-
-    /// A pushed notice's row read or cleared in the Notifications tab takes
-    /// the OS's copy out of its list, so the next read of the list (each
-    /// return to the front) does not log it again: "Clear read" takes the
-    /// read ones (read elsewhere: its program saw it), a row opened and
-    /// "Mark all read" take theirs as they are read.
-    #[gpui_kit::test]
-    fn a_row_read_or_cleared_here_leaves_the_os_list_too(cx: &mut TestAppContext) {
-        let (root, shared, cx) = phone_on_garage(cx);
-        // the OS's list: what it shows, by its banner tag
-        let list = [("room", 100), ("desk", 110), ("hall", 120)];
-        let withdrawn = || -> Vec<(String, String)> {
-            let of = |(chain, tags): &(String, Vec<String>)| {
-                let under = tags.iter().map(|tag| (chain.clone(), tag.clone()));
-                under.collect::<Vec<_>>()
-            };
-            crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow().iter().flat_map(of).collect())
-        };
-        let read_list = |cx: &mut VisualTestContext| {
-            let withdrawn = withdrawn();
-            for (tag, at) in list {
-                let tag = format!("{PROGRAM}/{tag}");
-                if withdrawn.contains(&("garage#1".to_owned(), tag.clone())) {
-                    continue;
-                }
-                os_lists(&tag, at, cx);
-            }
-            run_out(cx);
-            let entries = shared
-                .notifications
-                .read_with(cx, |it, _| it.rows_where(|_| true));
-            entries
-                .iter()
-                .map(|entry| (entry.tag.clone(), entry.read))
-                .collect::<Vec<_>>()
-        };
-        let unread = |tag: &str| (tag.to_owned(), false);
-        assert_eq!(
-            read_list(cx),
-            [unread("hall"), unread("desk"), unread("room")]
-        );
-        // its program saw "room" (`notify.seen`) where no withdraw reached this list
-        let center = shared
-            .notifications
-            .read_with(cx, |it, _| it.center().clone());
-        center.lock().read_tag("garage#1", PROGRAM, "room");
-        shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
-        click("tab/notifications", cx);
-        click("notifications/clear-read", cx);
-        assert_eq!(
-            read_list(cx),
-            [unread("hall"), unread("desk")],
-            "cleared, then back from the OS's list"
-        );
-        let entries = shared
-            .notifications
-            .read_with(cx, |it, _| it.rows_where(|_| true));
-        let hall = entries
-            .iter()
-            .find(|entry| entry.tag == "hall")
-            .expect("hall")
-            .id;
-        click(format!("notifications/{hall}").leak(), cx);
-        assert!(
-            withdrawn().contains(&("garage#1".to_owned(), format!("{PROGRAM}/hall"))),
-            "opened, still in the OS's list"
-        );
-        root.update(cx, |root, cx| root.back(cx));
-        run_out(cx);
-        click("notifications/mark-all", cx);
-        assert!(
-            withdrawn().contains(&("garage#1".to_owned(), format!("{PROGRAM}/desk"))),
-            "read, still in the OS's list"
-        );
-        click("notifications/clear-read", cx);
-        assert_eq!(
-            read_list(cx),
-            [],
-            "read and cleared, then back from the OS's list"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn all_marked_read_asks_the_os_for_its_list_once(cx: &mut TestAppContext) {
-        let (_, shared, cx) = phone_on_garage(cx);
-        let tags: Vec<String> = (0..40).map(|row| format!("{PROGRAM}/room-{row}")).collect();
-        for (at, tag) in (100..).zip(&tags) {
-            os_lists(tag, at, cx);
-        }
-        run_out(cx);
-        click("tab/notifications", cx);
-        click("notifications/mark-all", cx);
-        let unread = shared
-            .notifications
-            .read_with(cx, |it, _| it.rows_where(|entry| !entry.read));
-        assert!(unread.is_empty());
-        let mut asked = crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow().clone());
-        assert_eq!(asked.len(), 1, "one question for each row: {asked:?}");
-        let (chain, mut taken) = asked.remove(0);
-        taken.sort();
-        let mut tags = tags;
-        tags.sort();
-        assert_eq!((chain.as_str(), taken), ("garage#1", tags));
     }
 
     fn sidebar_role(shared: &Shared, program: &'static str, cx: &mut VisualTestContext) {

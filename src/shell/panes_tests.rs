@@ -3,15 +3,14 @@
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
-    CONSOLES_VIEW, DESK_AT, draw_as, drawn, frame, its_view_comes, line, named, open_help,
-    open_now, pane, polled, pop_out, popped, reconnecting, run_spot, select_view, set_motion, show,
-    toast, tree_renders,
+    CONSOLES_VIEW, DESK_AT, draw_as, drawn, frame, line, named, open_help, open_now, pane, polled,
+    pop_out, popped, reconnecting, run_spot, select_view, set_motion, show, toast, tree_renders,
 };
 use super::layouts::DrawnLayout;
-use super::screens_tests::told::{told, word};
 use super::*;
 use ducktape_host::locale::Phrase;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::{Entity, Styled as _, TestAppContext, VisualTestContext, Window, px, size};
+use view_wire::methods::LinkPlace;
 
 pub(super) fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
     ducktape_host::render::draw_frame(window, cx);
@@ -2220,557 +2219,284 @@ fn a_window_carried_by_its_strip_changes_sides(cx: &mut TestAppContext) {
     assert_eq!(pane_box(&mut native, 0), before[1]);
 }
 
-/// A row of the bell's list clicked closes the menu and opens what the
-/// notice is about: its program's seat on the console (`Windows::open_notice`).
-#[gpui_kit::test]
-fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "pane-bell-row-view";
-    let (app, _, view, mut native) = console(cx);
-    let id = in_the_open_bell(&app, &view, PROGRAM, &mut native);
-    native.update(|window, cx| press(&format!("notif/{id}"), window, cx));
+/// The view under a bell in these tests, where no sidebar names one: the app's own.
+const LIST: &str = crate::backend::notices_view::NAME;
+const BELL: Overlay = Overlay::Menu(Popover::Notifications);
+
+/// A console whose network lists `programs`, a view that draws `root` standing in for the list of
+/// notices.
+pub(super) fn bell_over(
+    programs: &[&'static str],
+    root: view_wire::Node,
+    cx: &mut TestAppContext,
+) -> (Entities, WindowKey, Entity<WindowRoot>, VisualTestContext) {
+    let (app, key, view, mut native) = console(cx);
+    crate::runtime::seat_drawing_for_test(&app.net.network, LIST, 280, root);
+    let roster = crate::runtime::Roster::listing(programs);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     settle(&mut native);
-    assert_eq!(
-        native.update(|_, cx| *view.read(cx).overlays().read(cx).get()),
-        None,
-        "the bell stayed open"
-    );
+    (app, key, view, native)
+}
+
+fn under_the_bell(app: &Entities, key: WindowKey, native: &VisualTestContext) -> Option<u64> {
+    app.windows.read_with(native, |windows, cx| {
+        let hosted = windows.own(key).unwrap().bell.read(cx).hosted();
+        hosted.map(|hosted| hosted.instance)
+    })
+}
+
+/// What the view under the bell of `key` asks next, done as that turn of it ends.
+pub(super) fn the_list_asks_at_once(
+    app: &Entities,
+    key: WindowKey,
+    asks: crate::runtime::Intent,
+    native: &mut VisualTestContext,
+) {
+    let list = under_the_bell(app, key, native).expect("a view under the bell");
+    crate::runtime::intent_for_test(&app.net.network, LIST, list, asks);
+    app.seats.update(native, |seats, cx| seats.settle(cx));
+}
+
+/// [`the_list_asks_at_once`], and all that comes of it drawn.
+fn the_list_asks(
+    app: &Entities,
+    key: WindowKey,
+    asks: crate::runtime::Intent,
+    native: &mut VisualTestContext,
+) {
+    the_list_asks_at_once(app, key, asks, native);
+    settle(native);
+}
+
+/// A notice of `program`'s with no link, picked in the list.
+fn picked(program: &'static str, place: LinkPlace) -> crate::runtime::Intent {
+    let entry = crate::runtime::notify::Entry {
+        program: program.into(),
+        view: "Bell".into(),
+        ..Default::default()
+    };
+    crate::runtime::Intent::OpenHeld(entry.into(), place)
+}
+
+fn windows_of(app: &Entities, program: &'static str, native: &VisualTestContext) -> usize {
+    app.windows.read_with(native, |windows, _| {
+        let windows = windows.by_window().values();
+        let of_its_own = windows.filter(|own| own.kind == WindowKind::View(program.into()));
+        of_its_own.count()
+    })
+}
+
+#[gpui_kit::test]
+fn a_notice_picked_under_the_bell_closes_it_and_opens_its_program(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-bell-row-view";
+    let (app, key, view, mut native) = bell_over(&[PROGRAM], line("A notice"), cx);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    assert_eq!(open_now(&view, &mut native), Some(BELL));
+    the_list_asks(&app, key, picked(PROGRAM, LinkPlace::Here), &mut native);
+    assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
     assert!(
         native.update(|_, cx| view.read(cx).desk.read(cx).holds(PROGRAM)),
         "the notice's program never opened"
     );
 }
 
-/// The key that opens a view's link in a window of its own does the same for a row of the bell.
+/// The key that opens a view's link in a window of its own does the same for a notice.
 #[gpui_kit::test]
-fn a_bell_row_clicked_with_the_secondary_key_opens_in_a_window_of_its_own(cx: &mut TestAppContext) {
+fn a_notice_picked_for_a_window_opens_in_one_of_its_own(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-bell-row-apart";
-    let (app, _, view, mut native) = console(cx);
-    let id = in_the_open_bell(&app, &view, PROGRAM, &mut native);
-    let nodes = native.update(draw);
-    let [x, y, ..] = bell_node(&nodes, &format!("console:notif/{id}"));
-    let secondary = native.update(|_, cx| gpui_kit::Modifiers::secondary_key(cx));
-    native.simulate_click(
-        gpui_kit::point(px(x as f32 + 40.), px(y as f32 + 10.)),
-        secondary,
-    );
+    let (app, key, view, mut native) = bell_over(&[PROGRAM], line("A notice"), cx);
+    show(&view, Some(BELL), &mut native);
     settle(&mut native);
-    let (on_the_desk, windows) = native.update(|_, cx| {
-        let windows = app.windows.read(cx).by_window().values();
-        let of_its_own = windows.filter(|own| own.kind == WindowKind::View(PROGRAM.into()));
-        (
-            view.read(cx).desk.read(cx).holds(PROGRAM),
-            of_its_own.count(),
-        )
-    });
-    assert!(!on_the_desk, "it opened on the console's desk");
-    assert_eq!(windows, 1, "it opened no window of its own");
+    the_list_asks(&app, key, picked(PROGRAM, LinkPlace::Window), &mut native);
+    assert!(
+        !native.update(|_, cx| view.read(cx).desk.read(cx).holds(PROGRAM)),
+        "it opened on the console's desk"
+    );
+    assert_eq!(windows_of(&app, PROGRAM, &native), 1);
 }
 
-/// A notice of `program`'s posted, and the bell opened on it: its row.
-fn in_the_open_bell(
-    app: &Entities,
-    view: &Entity<WindowRoot>,
-    program: &'static str,
-    native: &mut VisualTestContext,
-) -> u64 {
-    let roster = crate::runtime::Roster::listing(&[program]);
-    app.rail
-        .update(native, |rail, cx| rail.read_off(roster, cx));
-    let id = native.update(|_, cx| {
-        let notifications = app.notifications.read(cx);
-        let settings = app.prefs.read(cx).get().notify.clone();
-        let post = view_wire::methods::Notification {
-            title: "Ping".into(),
-            body: "From the bell".into(),
-            tag: String::new(),
-            link: String::new(),
-            ..Default::default()
-        };
-        let _ = notifications.center().lock().post(
-            notifications.chain(),
-            &settings,
-            program,
-            "Bell",
-            post,
-            0,
-        );
-        notifications.row_at(0).unwrap().0.id
-    });
-    app.notifications
-        .update(native, |notifications, cx| _ = notifications.refresh(cx));
-    show(view, Some(Overlay::Menu(Popover::Notifications)), native);
-    id
-}
-
-fn post_bell_rows(
-    app: &Entities,
-    rows: std::ops::Range<i64>,
-    native: &mut VisualTestContext,
-) -> Vec<u64> {
-    let posted: Vec<u64> = native.update(|_, cx| {
+/// The updater's own notice, of a program the network does not list: Settings opens on its Updates
+/// page.
+#[gpui_kit::test]
+fn the_updaters_notice_opens_settings_updates(cx: &mut TestAppContext) {
+    let (app, key, view, mut native) = bell_over(&[], line("A notice"), cx);
+    let update = native.update(|_, cx| {
         let notifications = app.notifications.read(cx);
         let mut center = notifications.center().lock();
-        rows.map(|n| {
-            let title = Phrase::as_is(format!("Row {n}"));
-            center.post_host(title, Phrase::as_is("A notice."), &format!("row-{n}"), n);
-            center.entries(notifications.chain()).next().unwrap().id
-        })
-        .collect()
+        let ready = Phrase::as_is("Ducktape 0.2.0 is ready.");
+        center.post_host(ready, Phrase::as_is("Restart to update."), "update", 0);
+        let mut entries = center.entries(notifications.chain());
+        entries.next().cloned().expect("the update's notice")
     });
-    app.notifications
-        .update(native, |notifications, cx| _ = notifications.refresh(cx));
-    posted
-}
-
-fn bell_edges(node: &serde_json::Value) -> [i64; 4] {
-    std::array::from_fn(|at| node["bounds"][at].as_i64().unwrap())
-}
-
-fn bell_node(nodes: &serde_json::Value, id: &str) -> [i64; 4] {
-    let node = (nodes.as_array().unwrap().iter()).find(|node| node["id"] == id);
-    bell_edges(node.unwrap_or_else(|| panic!("no {id}: {nodes}")))
-}
-
-fn bell_list(nodes: &serde_json::Value) -> [i64; 4] {
-    bell_node(nodes, "console:notif-rows")
-}
-
-fn bell_top_row(nodes: &serde_json::Value) -> String {
-    let top = bell_list(nodes)[1];
-    nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|node| {
-            node["id"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("console:notif/"))
-        })
-        .filter(|node| bell_edges(node)[3] > top)
-        .min_by_key(|node| bell_edges(node)[1])
-        .and_then(|node| node["id"].as_str())
-        .unwrap_or_else(|| panic!("no bell row drawn: {nodes}"))
-        .to_owned()
-}
-
-#[gpui_kit::test]
-fn a_long_log_opens_the_bell_with_only_the_rows_on_screen_drawn(cx: &mut TestAppContext) {
-    let (app, _, view, mut native) = console(cx);
-    let posted = post_bell_rows(&app, 0..400, &mut native);
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    let nodes = native.update(draw);
-    let drawn: Vec<String> = ids(&nodes)
-        .into_iter()
-        .filter(|id| id.starts_with("console:notif/"))
-        .collect();
-    let row = |id: u64| format!("console:notif/{id}");
-    assert!(
-        drawn.contains(&row(posted[399])),
-        "the newest row is not drawn: {drawn:?}"
-    );
-    assert!(!drawn.contains(&row(posted[0])), "the oldest row was drawn");
-    assert!(drawn.len() < posted.len(), "every row was drawn");
-    let (list, card) = (
-        bell_list(&nodes),
-        bell_node(&nodes, "console:notifications"),
-    );
-    let footer = bell_node(&nodes, "console:notif-settings");
-    assert!(
-        list[3] <= footer[1] && footer[3] <= card[3],
-        "the bell's rows ran past its card: {list:?} {footer:?} in {card:?}"
-    );
-    let newest = bell_node(&nodes, &row(posted[399]));
-    assert_eq!(
-        (newest[0], newest[2]),
-        (list[0], list[2]),
-        "a row is narrower than the bell"
-    );
-}
-
-/// The bell's row that has the keys, in sight as it has them.
-fn bell_row_with_keys(native: &mut VisualTestContext) -> Option<String> {
-    let nodes = native.update(draw);
-    let held = native.update(crate::shell::layers::tests::holding)?;
-    let id = format!("console:{}", held.borrow().id);
-    if !id.starts_with("console:notif/") {
-        return None;
-    }
-    let ([_, top, _, bottom], [_, y0, _, y1]) = (bell_list(&nodes), bell_node(&nodes, &id));
-    let in_sight = top - 1..=bottom + 1;
-    assert!(
-        in_sight.contains(&y0) && in_sight.contains(&y1),
-        "{id} is out of sight: {nodes}"
-    );
-    Some(id)
-}
-
-#[gpui_kit::test]
-fn the_keys_walk_the_bell_past_the_rows_on_screen_and_on_to_its_other_controls(
-    cx: &mut TestAppContext,
-) {
-    let (app, _, view, mut native) = console(cx);
-    let posted = post_bell_rows(&app, 0..40, &mut native);
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    let row = |nth: usize| Some(format!("console:notif/{}", posted[39 - nth]));
-    native.update(draw);
-    assert_eq!(bell_row_with_keys(&mut native), None, "Mark all read");
-    native.simulate_keystrokes("tab");
-    assert_eq!(bell_row_with_keys(&mut native), row(0));
-    for nth in 1..20 {
-        native.simulate_keystrokes("down");
-        assert_eq!(bell_row_with_keys(&mut native), row(nth), "{nth} down");
-    }
-    native.simulate_keystrokes("up");
-    assert_eq!(bell_row_with_keys(&mut native), row(18));
-    native.simulate_keystrokes("home");
-    assert_eq!(bell_row_with_keys(&mut native), row(0));
-    native.simulate_keystrokes("end");
-    assert_eq!(bell_row_with_keys(&mut native), row(39));
-    native.simulate_keystrokes("down");
-    assert_eq!(bell_row_with_keys(&mut native), None, "past the last row");
-    native.simulate_keystrokes("up");
-    assert_eq!(bell_row_with_keys(&mut native), row(39));
-    native.simulate_keystrokes("shift-tab");
-    assert_eq!(bell_row_with_keys(&mut native), None, "Mark all read");
-    assert_eq!(
-        open_now(&view, &mut native),
-        Some(Overlay::Menu(Popover::Notifications))
-    );
-}
-
-#[gpui_kit::test]
-fn the_keys_stay_in_sight_as_the_bell_scrolls_under_them(cx: &mut TestAppContext) {
-    let (app, _, view, mut native) = console(cx);
-    let posted = post_bell_rows(&app, 0..400, &mut native);
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    native.update(draw);
-    native.simulate_keystrokes("tab down");
-    let second = Some(format!("console:notif/{}", posted[398]));
-    assert_eq!(bell_row_with_keys(&mut native), second);
-    post_bell_rows(&app, 400..401, &mut native);
-    assert_eq!(bell_row_with_keys(&mut native), second, "a notice came");
-    scroll_the_bell(&mut native);
-    let scrolled = bell_row_with_keys(&mut native);
-    assert!(scrolled.is_some_and(|row| Some(row) != second));
-    native.simulate_keystrokes("shift-tab");
-    assert_eq!(bell_row_with_keys(&mut native), None, "Mark all read");
-}
-
-fn scroll_the_bell(native: &mut VisualTestContext) {
-    let [left, top, right, bottom] = bell_list(&native.update(draw));
-    let middle = gpui_kit::point(
-        px((left + right) as f32 / 2.),
-        px((top + bottom) as f32 / 2.),
-    );
-    native.simulate_event(gpui_kit::MouseMoveEvent {
-        position: middle,
-        pressed_button: None,
-        modifiers: Default::default(),
-    });
-    frame(native);
-    native.simulate_event(gpui_kit::ScrollEvent {
-        position: middle,
-        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1500.))),
-        ..Default::default()
-    });
-}
-
-#[gpui_kit::test]
-fn a_notice_arriving_keeps_the_scrolled_bell_where_it_was(cx: &mut TestAppContext) {
-    let (app, _, view, mut native) = console(cx);
-    let posted = post_bell_rows(&app, 0..400, &mut native);
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    let nodes = native.update(draw);
-    let newest = format!("console:notif/{}", posted[399]);
-    assert_eq!(bell_top_row(&nodes), newest);
-    scroll_the_bell(&mut native);
-    let scrolled = bell_top_row(&native.update(draw));
-    assert_ne!(scrolled, newest, "the wheel never scrolled the bell");
-    post_bell_rows(&app, 400..401, &mut native);
-    assert_eq!(
-        bell_top_row(&native.update(draw)),
-        scrolled,
-        "a notice arriving moved the scrolled bell"
-    );
-}
-
-fn bell_open_on_read_rows(
-    rows: std::ops::Range<i64>,
-    cx: &mut TestAppContext,
-) -> (Entities, Entity<WindowRoot>, VisualTestContext) {
-    let (app, _, view, mut native) = console(cx);
-    native.update(|_, cx| cx.set_reduce_motion(false));
-    set_motion(&app, true, &mut native);
-    its_view_comes(&app, &mut native);
-    post_bell_rows(&app, rows, &mut native);
-    app.notifications.update(&mut native, |notifications, cx| {
-        notifications.mark_all_read(cx)
-    });
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    native.update(draw);
-    assert_eq!(bell_frames(1000, &mut native), 0, "a bell at rest moves");
-    (app, view, native)
-}
-
-fn bell_frames(millis: u64, native: &mut VisualTestContext) -> usize {
-    ducktape_host::frames::deliver(native, std::time::Duration::from_millis(millis))
-}
-
-fn clear_bell(native: &mut VisualTestContext) {
-    native.update(|window, cx| press("notif-clear-read", window, cx));
-    native.run_until_parked();
-}
-
-fn bell_is_empty(native: &mut VisualTestContext) -> bool {
-    let ids = ids(&native.update(draw));
-    let rows = ids.iter().any(|id| id.starts_with("console:notif/"));
-    let empty = ids.iter().any(|id| id == "console:notif-empty");
-    assert_ne!(rows, empty, "{ids:?}");
-    empty
-}
-
-#[gpui_kit::test]
-fn a_bell_emptied_by_hand_plays_once_and_is_still_when_opened_again(cx: &mut TestAppContext) {
-    let (_, view, mut native) = bell_open_on_read_rows(0..40, cx);
-    let card =
-        |native: &mut VisualTestContext| bell_node(&native.update(draw), "console:notifications");
-    let stood = card(&mut native);
-    clear_bell(&mut native);
-    assert!(bell_is_empty(&mut native), "a row was left to press");
-    assert_eq!(card(&mut native), stood, "the card shrank under the press");
-    assert!(bell_frames(400, &mut native) > 0, "the rows left at once");
-    assert!(bell_frames(1000, &mut native) > 0, "the duck never nodded");
-    bell_frames(400, &mut native);
-    assert_eq!(bell_frames(1000, &mut native), 0, "it goes on past its end");
-    assert_eq!(card(&mut native), stood, "the card shrank at the end");
-
-    show(&view, None, &mut native);
-    native.update(draw);
-    let bell = Some(Overlay::Menu(Popover::Notifications));
-    show(&view, bell, &mut native);
-    assert!(bell_is_empty(&mut native));
-    assert_eq!(bell_frames(1000, &mut native), 0, "opened again, it moved");
-}
-
-#[gpui_kit::test]
-fn a_bell_is_still_when_asked_to_be_or_when_no_one_emptied_it(cx: &mut TestAppContext) {
-    let (app, _, mut native) = bell_open_on_read_rows(0..3, cx);
-    let refill = |unread: std::ops::Range<i64>, native: &mut VisualTestContext| {
-        post_bell_rows(&app, 0..3, native);
-        app.notifications
-            .update(native, |notifications, cx| notifications.mark_all_read(cx));
-        post_bell_rows(&app, unread, native);
-        native.update(draw);
-    };
-
-    native.update(|_, cx| cx.set_reduce_motion(true));
-    clear_bell(&mut native);
-    assert!(bell_is_empty(&mut native));
-    assert_eq!(bell_frames(1000, &mut native), 0, "less motion was asked");
-
-    native.update(|_, cx| cx.set_reduce_motion(false));
-    set_motion(&app, false, &mut native);
-    refill(0..0, &mut native);
-    clear_bell(&mut native);
-    assert!(bell_is_empty(&mut native));
-    assert_eq!(bell_frames(1000, &mut native), 0, "animations are off");
-
-    set_motion(&app, true, &mut native);
-    refill(3..4, &mut native);
-    clear_bell(&mut native);
-    assert!(!bell_is_empty(&mut native), "an unread row went");
-    assert_eq!(bell_frames(1000, &mut native), 0, "a row was left");
-
-    app.notifications.update(&mut native, |notifications, cx| {
-        notifications.center().lock().withdraw_host("row-3");
-        _ = notifications.refresh(cx);
-    });
-    assert!(bell_is_empty(&mut native));
-    assert_eq!(bell_frames(1000, &mut native), 0, "no one emptied it");
-}
-
-#[gpui_kit::test]
-fn a_notice_arriving_while_the_rows_leave_brings_the_bell_back(cx: &mut TestAppContext) {
-    let (app, view, mut native) = bell_open_on_read_rows(0..3, cx);
-    clear_bell(&mut native);
-    assert!(bell_frames(300, &mut native) > 0);
-    let came = post_bell_rows(&app, 9..10, &mut native);
-    let row = format!("console:notif/{}", came[0]);
-    assert!(ids(&native.update(draw)).contains(&row), "the notice waits");
-    assert!(!bell_is_empty(&mut native));
-    assert_eq!(bell_frames(1000, &mut native), 0, "the duck plays unseen");
-    open_the_bell_again(&view, &mut native);
-}
-
-/// Opens the bell anew, so the keys stand on its first row: one that opened with no rows had them on
-/// what is under where the rows came.
-fn open_the_bell_again(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
-    show(view, None, native);
-    show(view, Some(Overlay::Menu(Popover::Notifications)), native);
-}
-
-#[gpui_kit::test]
-fn a_bell_row_says_how_many_notices_are_folded_in_it(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "pane-bell-folded-view";
-    const KEPT: &str = "bell-folded#1";
-    let (app, _, view, mut native) = console(cx);
-    app.net.network.bind_for_test(KEPT);
-    app.session.update(&mut native, |_, cx| {
-        cx.emit(super::entities::SessionEvent::Connected {
-            origin: String::new(),
-        })
-    });
-    native.run_until_parked();
-    native.update(|_, cx| {
-        let settings = app.prefs.read(cx).get().notify.clone();
-        let mut center = app.notifications.read(cx).center().lock();
-        for (at, body) in [(0, "Two files"), (1, "Three files")] {
-            let post = view_wire::methods::Notification {
-                title: "Uploads".into(),
-                body: body.into(),
-                tag: "uploads".into(),
-                ..Default::default()
-            };
-            let _ = center.post(KEPT, &settings, PROGRAM, "Bell", post, at);
-        }
-    });
-    app.notifications.update(&mut native, |notifications, cx| {
-        _ = notifications.refresh(cx)
-    });
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    let nodes = told(&mut native);
-    let holds_both = |node: &serde_json::Value| {
-        let is_the_row = word(node, "name").contains("Uploads: Three files");
-        is_the_row & word(node, "description").contains("2 notifications")
-    };
-    assert!(nodes.iter().any(holds_both), "{nodes:?}");
-}
-
-#[gpui_kit::test]
-fn a_bell_open_through_the_connect_lists_the_rows_it_counts(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "pane-bell-kept-view";
-    const KEPT: &str = "bell-kept#1";
-    let (app, _, view, mut native) = console(cx);
-    let id = native.update(|_, cx| {
-        let settings = app.prefs.read(cx).get().notify.clone();
-        let post = view_wire::methods::Notification {
-            title: "Kept".into(),
-            body: "From the last launch".into(),
-            ..Default::default()
-        };
-        let mut center = app.notifications.read(cx).center().lock();
-        let _ = center.post(KEPT, &settings, PROGRAM, "Bell", post, 0);
-        center.logged(KEPT).unwrap()
-    });
-    app.notifications.update(&mut native, |notifications, cx| {
-        _ = notifications.refresh(cx)
-    });
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    let row = format!("console:notif/{id}");
-    let nodes = native.update(draw);
-    assert!(
-        !ids(&nodes).contains(&row),
-        "listed before its network was known"
-    );
-
-    app.net.network.bind_for_test(KEPT);
-    app.session.update(&mut native, |_, cx| {
-        cx.emit(super::entities::SessionEvent::Connected {
-            origin: String::new(),
-        })
-    });
-    native.run_until_parked();
-    let nodes = native.update(draw);
-    assert!(
-        ids(&nodes).contains(&row),
-        "counted and not listed: {nodes}"
-    );
-    open_the_bell_again(&view, &mut native);
-}
-
-/// The updater's own row in the bell, a program the roster does not list:
-/// named by its words and where it is from, never blank; clicked, the bell
-/// closes and Settings opens on its Updates page.
-#[gpui_kit::test]
-fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
-    let (app, _, view, mut native) = console(cx);
-    let id = native.update(|_, cx| {
-        let notifications = app.notifications.read(cx);
-        let mut center = notifications.center().lock();
-        let at = crate::runtime::notify::wall();
-        center.post_host(
-            Phrase::as_is("Ducktape 0.2.0 is ready."),
-            Phrase::as_is("Restart to update."),
-            "update",
-            at,
-        );
-        center.entries(notifications.chain()).next().unwrap().id
-    });
-    app.notifications.update(&mut native, |notifications, cx| {
-        _ = notifications.refresh(cx)
-    });
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    let nodes = native.update(draw);
-    let row = nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["id"] == format!("console:notif/{id}"))
-        .unwrap_or_else(|| panic!("no row: {nodes}"));
-    assert_eq!(
-        row["name"],
-        "Unread. Ducktape 0.2.0 is ready.: Restart to update."
-    );
-    native.update(|window, cx| press(&format!("notif/{id}"), window, cx));
+    show(&view, Some(BELL), &mut native);
     settle(&mut native);
+    let asks = crate::runtime::Intent::OpenHeld(update, LinkPlace::Here);
+    the_list_asks(&app, key, asks, &mut native);
+    assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
     assert_eq!(
-        native.update(|_, cx| *view.read(cx).overlays().read(cx).get()),
-        None,
-        "the bell stayed open"
+        settings_in_a_window(&app, &native),
+        Some(SettingsPage::Updates)
     );
-    let settings = native.update(|_, cx| {
-        let windows = app.windows.read(cx);
+}
+
+#[gpui_kit::test]
+fn the_page_of_what_may_notify_opens_from_the_bell(cx: &mut TestAppContext) {
+    let (app, key, view, mut native) = bell_over(&[], line("A notice"), cx);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    let page = view_wire::methods::Place::Page("notifications".into());
+    the_list_asks(&app, key, crate::runtime::Intent::Show(page), &mut native);
+    assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
+    let shown = settings_in_a_window(&app, &native);
+    assert_eq!(shown, Some(SettingsPage::Notifications));
+}
+
+/// The page Settings shows in a window of its own, where it has one.
+fn settings_in_a_window(app: &Entities, native: &VisualTestContext) -> Option<SettingsPage> {
+    app.windows.read_with(native, |windows, cx| {
         let settings = WindowKind::View(layout::Content::Settings);
         let (key, _) = (windows.by_window().iter()).find(|(_, own)| own.kind == settings)?;
-        Some(*windows.settings_over(*key)?.read(cx).get())
+        match windows.settings_over(*key)?.read(cx).get() {
+            Some(Overlay::Settings(page)) => Some(*page),
+            _ => None,
+        }
+    })
+}
+
+#[gpui_kit::test]
+fn the_control_center_keeps_its_bell_open_but_for_a_page_of_the_apps_own(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-bell-row-headless";
+    let (app, key, view, mut native) = bell_over(&[PROGRAM], line("A notice"), cx);
+    draw_as(&app, DrawnLayout::Headless, &mut native);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    the_list_asks(&app, key, picked(PROGRAM, LinkPlace::Here), &mut native);
+    assert_eq!(windows_of(&app, PROGRAM, &native), 1);
+    assert_eq!(open_now(&view, &mut native), Some(BELL));
+    let page = view_wire::methods::Place::Page("notifications".into());
+    the_list_asks(&app, key, crate::runtime::Intent::Show(page), &mut native);
+    assert_eq!(open_now(&view, &mut native), None);
+}
+
+/// A view draws nothing before it knows its body: one that heard it only as the bell opens would
+/// open on nothing.
+#[gpui_kit::test]
+fn the_view_under_a_bell_knows_its_body_before_it_opens_and_stays_as_its_network_goes(
+    cx: &mut TestAppContext,
+) {
+    let (app, key, view, mut native) = bell_over(&["pane-bell-any"], line("A notice"), cx);
+    assert_eq!(open_now(&view, &mut native), None);
+    let body = crate::runtime::viewport_for_test(&app.net.network, LIST);
+    let (width, height) = body.expect("it was told no body");
+    assert_eq!(width, 398.);
+    assert!((500. ..800.).contains(&height), "{height}");
+    let seated = under_the_bell(&app, key, &native);
+    app.rail.update(&mut native, |rail, cx| {
+        rail.read_off(Default::default(), cx)
     });
+    settle(&mut native);
+    assert_eq!(under_the_bell(&app, key, &native), seated);
+}
+
+/// It would shrink as the list came, were it as tall as a pane is while its view is on its way.
+#[gpui_kit::test]
+fn a_bell_opened_before_its_list_has_come_is_as_short_as_one_of_a_single_notice(
+    cx: &mut TestAppContext,
+) {
+    let (app, key, view, mut native) = console(cx);
+    let roster = crate::runtime::Roster::listing(&["pane-bell-on-its-way"]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    settle(&mut native);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    assert!(under_the_bell(&app, key, &native).is_some());
+    let [_, top, _, bottom] = bounds(&mut native, "notifications");
+    assert!(bottom - top < 200, "{} tall", bottom - top);
+}
+
+#[gpui_kit::test]
+fn a_bell_whose_view_drew_no_control_yet_has_the_keys_and_stays_open(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = bell_over(&[], line("A notice"), cx);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    for arrow in ["down", "up"] {
+        native.simulate_keystrokes(arrow);
+        settle(&mut native);
+        assert_eq!(
+            open_now(&view, &mut native),
+            Some(BELL),
+            "{arrow} closed it"
+        );
+    }
+    native.simulate_keystrokes("escape");
     assert_eq!(
-        settings,
-        Some(Some(Overlay::Settings(SettingsPage::Updates))),
-        "Settings did not open on Updates in a window of its own"
+        open_now(&view, &mut native),
+        None,
+        "the keys were elsewhere"
     );
+}
+
+#[gpui_kit::test]
+fn an_arrow_the_view_under_a_bell_does_not_take_goes_on_through_the_menu(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = bell_over(&[], two_controls(), cx);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    let held = |native: &mut VisualTestContext| native.update(|window, cx| window.focused(cx));
+    let first = held(&mut native);
+    assert!(first.is_some());
+    native.simulate_keystrokes("down");
+    let second = held(&mut native);
+    assert!(second.is_some());
+    assert_ne!(second, first);
+    native.simulate_keystrokes("up");
+    assert_eq!(held(&mut native), first);
+    assert_eq!(open_now(&view, &mut native), Some(BELL));
+}
+
+fn two_controls() -> view_wire::Node {
+    let styled = |mut drawn: gpui_kit::Div| crate::render::test_style(drawn.style().clone());
+    let named = |name: &str| Some(view_wire::ElementIdWire::Name(name.to_owned().into()));
+    let control = |name: &str| {
+        view_wire::Node::Container(view_wire::ContainerNode {
+            id: named(name),
+            style: styled(gpui_kit::div().w(px(200.)).h(px(24.))),
+            interactivity: Some(Box::new(view_wire::Interactivity {
+                role: Some(gpui_kit::Role::Button),
+                on_click: Some(3),
+                focusable: true,
+                tab_stop: Some(true),
+                aria: view_wire::Aria {
+                    label: Some(name.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })),
+            children: Vec::new(),
+        })
+    };
+    view_wire::Node::Container(view_wire::ContainerNode {
+        id: named("list"),
+        style: styled(gpui_kit::div().w_full().flex().flex_col()),
+        interactivity: Default::default(),
+        children: ["first", "second"].map(control).to_vec(),
+    })
+}
+
+/// The app's own list of notices, as every network without one shows it.
+#[gpui_kit::test]
+fn the_list_the_app_carries_opens_under_the_bell(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (app, key, view, mut native) = console(cx);
+    crate::runtime::carry_notices_for_test(&app.net.network);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    let body = crate::runtime::viewport_for_test(&app.net.network, LIST);
+    assert_eq!(body.map(|(width, _)| width), Some(398.));
+    assert!(under_the_bell(&app, key, &native).is_some());
+    assert_eq!(open_now(&view, &mut native), Some(BELL));
 }
 
 /// A pane that leaves the desk with an intent still to hand over (a badge

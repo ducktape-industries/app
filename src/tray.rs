@@ -1,9 +1,8 @@
-//! The status item: you and your network, what needs you (a ringing call, the asks waiting
-//! longest), the unread places, Open, Do Not Disturb and Quit, one line a row. Built when what it
-//! says moves, and once more as it opens (`Pick::Opening`), which is when its ages are worked out.
+//! The status item: you and your network, the rows its notifier picks of the notices held here
+//! (`notify.menu`), Open, Do Not Disturb and Quit, one line a row. Built when what it says moves, and
+//! once more as it opens (`Pick::Opening`), which is when its ages are worked out.
 
 use crate::runtime::WindowKey;
-use crate::runtime::notify::Entry;
 use crate::shell::entities::{
     AccountState, Entities, Known, KnownState, Net, Prefs, SessionState, Slice, Windows,
 };
@@ -11,10 +10,9 @@ use crate::shell::shortcuts::Held;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{Link, Standing};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
-use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::sync::Arc;
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
+use tokio::sync::watch;
+use view_wire::methods::{NoticeMenu, NoticeMenuRow};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -25,8 +23,6 @@ mod shortcut;
 #[cfg(test)]
 mod tests;
 
-const NEEDS_YOU_SHOWN: usize = 3;
-const PLACES_SHOWN: usize = 4;
 const WIDTH: usize = 40;
 const MORNING: i64 = 8 * 3_600;
 
@@ -171,31 +167,18 @@ fn clip(text: &str) -> Words {
     })
 }
 
-fn said(entry: &Entry, t: Tongue) -> Words {
-    let (title, body) = entry.said(t);
-    match body.trim().is_empty() {
-        true => title,
-        false => Words::as_is(format!("{title}: {body}")),
-    }
-}
-
 pub(crate) struct Seen<'a> {
     pub(crate) session: &'a SessionState,
     pub(crate) known: &'a KnownState,
     pub(crate) account: &'a AccountState,
-    pub(crate) entries: &'a [Arc<Entry>],
+    pub(crate) menu: &'a NoticeMenu,
+    pub(crate) unread: usize,
     pub(crate) paused_until: u64,
     pub(crate) now: i64,
     pub(crate) named: bool,
     pub(crate) headless: bool,
     pub(crate) windows: &'a [(u64, Words)],
     pub(crate) tongue: Tongue,
-}
-
-impl Seen<'_> {
-    fn rows(&self) -> impl Iterator<Item = &Entry> {
-        self.entries.iter().map(Arc::as_ref)
-    }
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -236,8 +219,7 @@ impl Snapshot {
         };
         let now = u64::try_from(seen.now).unwrap_or(0);
         let mut items = vec![you(seen, &place), Item::Line];
-        items.extend(needs_you(seen));
-        items.extend(unread(seen));
+        items.extend(notices(seen));
         items.push(Item::Row(Row {
             key: "o",
             ..row(t.says("Open Ducktape", "Ducktape 열기"), Pick::Open)
@@ -316,97 +298,64 @@ fn you(seen: &Seen, place: &str) -> Item {
     )
 }
 
-fn needs_you(seen: &Seen) -> Vec<Item> {
-    let t = seen.tongue;
-    let now = u64::try_from(seen.now).unwrap_or(0);
-    let mut ringing: Vec<&Entry> = (seen.rows()).filter(|entry| entry.ringing(now)).collect();
-    ringing.sort_by_key(|entry| Reverse((entry.at, entry.id)));
-    let mut waiting: Vec<&Entry> = seen.rows().filter(|entry| entry.waiting).collect();
-    waiting.sort_by_key(|entry| (entry.at, entry.id));
-    let calls = ringing.into_iter().map(|entry| (entry, entry.said(t).0));
-    let asks = waiting.into_iter().map(|entry| (entry, entry.said(t).1));
-    let needing: Vec<(&Entry, Words)> = calls.chain(asks).collect();
-    if needing.is_empty() {
-        return Vec::new();
-    }
-    let mut items = vec![Item::Header(t.says("Needs you", "확인이 필요한 것"))];
-    items.extend(needing.iter().take(NEEDS_YOU_SHOWN).map(|(entry, what)| {
-        Item::Row(Row {
-            tip: said(entry, t),
-            trailing: crate::clock::compact_notification_age(entry.at, seen.now, t),
-            ..row(clip(what), Pick::Row(entry.id))
-        })
-    }));
-    let more = needing.len().saturating_sub(NEEDS_YOU_SHOWN);
-    if more > 0 {
-        items.push(Item::Row(row(
-            t.says(format!("{more} more…"), format!("{more}개 더…")),
-            Pick::Notifications,
-        )));
-    }
-    items.push(Item::Line);
-    items
-}
-
-struct Place<'a> {
-    label: String,
-    newest: &'a Entry,
-    count: u32,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-enum PlaceKey<'a> {
-    Item(&'a str, &'a str),
-    Row(u64),
-}
-
-fn place_of(entry: &Entry, t: Tongue) -> (PlaceKey<'_>, String) {
-    let is_of_an_item = !entry.item.is_empty() && !entry.item_title.is_empty();
-    match is_of_an_item && !entry.attention {
-        true => {
-            let key = PlaceKey::Item(&entry.program, &entry.item);
-            (key, entry.item_title.clone())
-        }
-        false => (PlaceKey::Row(entry.id), entry.said(t).0.into()),
-    }
-}
-
-fn unread(seen: &Seen) -> Vec<Item> {
-    let mut newest_first: Vec<&Entry> = (seen.rows())
-        .filter(|entry| !entry.read && !entry.waiting && !entry.rings)
-        .collect();
-    newest_first.sort_by_key(|entry| Reverse((entry.at, entry.id)));
-    let mut places: Vec<Place> = Vec::new();
-    let mut at: HashMap<PlaceKey<'_>, usize> = HashMap::new();
-    for newest in newest_first {
-        let (key, label) = place_of(newest, seen.tongue);
-        let place = *at.entry(key).or_insert_with(|| {
-            places.push(Place {
-                label,
-                newest,
-                count: 0,
-            });
-            places.len() - 1
-        });
-        places[place].count += newest.count.max(1);
-    }
+/// The rows the network's notifier picked of the notices held here, part by part, then the way to all
+/// of them, which says how many are unread where no row does.
+fn notices(seen: &Seen) -> Vec<Item> {
     let mut items = Vec::new();
-    if !places.is_empty() {
-        items.push(Item::Header(seen.tongue.says("Unread", "읽지 않음")));
+    for part in &seen.menu.parts {
+        if !items.is_empty() {
+            items.push(Item::Line);
+        }
+        if !part.title.is_empty() {
+            items.push(Item::Header(clip(&part.title)));
+        }
+        items.extend(part.rows.iter().map(|row| Item::Row(notice(row, seen))));
     }
-    items.extend(places.iter().take(PLACES_SHOWN).map(|place| {
-        Item::Row(Row {
-            tip: said(place.newest, seen.tongue),
-            trailing: Words::as_is(place.count.to_string()),
-            ..row(clip(&place.label), Pick::Row(place.newest.id))
-        })
+    let count = match seen.menu.parts.is_empty() {
+        true => seen.unread,
+        false => 0,
+    };
+    let label = seen.tongue.says("All notifications…", "모든 알림…");
+    items.push(Item::Row(Row {
+        trailing: counted(count),
+        ..row(label, Pick::Notifications)
     }));
-    items.push(Item::Row(row(
-        seen.tongue.says("All notifications…", "모든 알림…"),
-        Pick::Notifications,
-    )));
     items.push(Item::Line);
     items
+}
+
+fn notice(picked: &NoticeMenuRow, seen: &Seen) -> Row {
+    let pick = picked.opens.map_or(Pick::Notifications, Pick::Row);
+    let since = picked.since.and_then(|since| i64::try_from(since).ok());
+    let age = |at| age(at, seen.now, seen.tongue);
+    Row {
+        tip: Words::as_is(picked.tip.clone()),
+        trailing: since.map_or_else(|| counted(picked.count as usize), age),
+        ..row(clip(&picked.words), pick)
+    }
+}
+
+/// How long since `at`, as it reads at the end of a row.
+fn age(at: i64, now: i64, t: Tongue) -> Words {
+    let counted = |count: i64, english: &str, korean: &str| {
+        t.says(format!("{count}{english}"), format!("{count}{korean}"))
+    };
+    let today = crate::clock::local_midnight(now);
+    let seconds = (now - at).max(0);
+    match seconds {
+        ..60 => t.says("now", "방금"),
+        60..3_600 => counted(seconds / 60, "m", "분"),
+        _ if at >= today => counted(seconds / 3_600, "h", "시간"),
+        _ if at >= today - 86_400 => t.says("Yesterday", "어제"),
+        _ => counted(seconds / 86_400, "d", "일"),
+    }
+}
+
+fn counted(count: usize) -> Words {
+    match count {
+        0 => Words::default(),
+        _ => Words::as_is(count.to_string()),
+    }
 }
 
 fn open_windows(listed: &[(u64, Words)], t: Tongue) -> Item {
@@ -545,6 +494,32 @@ pub(crate) struct Machine {
     docked: Option<bool>,
 }
 
+/// The rows picked for one network, followed while its console's is the menu.
+struct Listed {
+    chain: String,
+    menu: watch::Receiver<NoticeMenu>,
+    _follows: Task<()>,
+}
+
+impl Listed {
+    fn on(chain: &str, cx: &mut Context<Tray>) -> Self {
+        let menu = crate::runtime::notify::menu_of(chain);
+        let mut moves = menu.clone();
+        let follows = cx.spawn(async move |tray, cx| {
+            while moves.changed().await.is_ok() {
+                if tray.update(cx, |tray, cx| tray.follow(cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            chain: chain.to_owned(),
+            menu,
+            _follows: follows,
+        }
+    }
+}
+
 pub struct Tray {
     snapshot: Option<Snapshot>,
     #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
@@ -556,6 +531,7 @@ pub struct Tray {
     #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     toast: Entity<ducktape_host::session::Toast>,
     named: bool,
+    listed: Listed,
     _follows: [Subscription; 3],
     _windows: Subscription,
     _prefs: Subscription,
@@ -621,6 +597,7 @@ impl Tray {
             known: app.known.clone(),
             toast: app.toast.clone(),
             named: !crate::backend::config_is_default(),
+            listed: Listed::on("", cx),
             _windows: cx.observe(&app.windows, |tray: &mut Tray, windows, cx| {
                 tray.console_moved(&windows, cx)
             }),
@@ -646,8 +623,13 @@ impl Tray {
 
     pub(crate) fn follow(&mut self, cx: &mut Context<Self>) {
         crate::perf::count(crate::perf::Key::Shell, "tray.builds", 1);
+        let chain = self.net.notifications.read(cx).chain().to_owned();
+        if self.listed.chain != chain {
+            self.listed = Listed::on(&chain, cx);
+        }
+        let menu = self.listed.menu.borrow().clone();
         let notifications = self.net.notifications.read(cx);
-        let entries = notifications.rows_where(|entry| !entry.read || entry.waiting);
+        let unread = notifications.unread();
         let paused_until = notifications.center().lock().paused_until;
         let prefs = self.prefs.read(cx).get();
         let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
@@ -658,7 +640,8 @@ impl Tray {
             session: self.net.session.read(cx).get(),
             known: self.known.read(cx).get(),
             account: self.net.account.read(cx).get(),
-            entries: &entries,
+            menu: &menu,
+            unread,
             paused_until,
             now: crate::runtime::notify::wall(),
             named: self.named,

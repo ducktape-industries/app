@@ -288,6 +288,10 @@ impl OsServices for DesktopOs {
             .map(|_| teardown as &dyn ducktape_host::teardown::Computer)
     }
 
+    fn menu_bar(&self) -> bool {
+        cfg!(any(target_os = "macos", target_os = "linux"))
+    }
+
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn halos(&self) -> Option<&dyn ducktape_host::contract::Halos> {
         crate::backend::halos::here()

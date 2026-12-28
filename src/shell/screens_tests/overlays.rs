@@ -190,8 +190,7 @@ fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
-    use crate::runtime::notify::{CenterHandle, Permission, Settings};
+fn a_menu_opened_from_another_takes_the_keys(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     native.update(draw);
     show(&view, &mut native, Some(Overlay::Menu(Popover::Account)));
@@ -207,95 +206,6 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
             focused_node(window, cx)
         )
     });
-
-    let mut seed = seeds::desk();
-    let center = CenterHandle::default();
-    seed.center = center.clone();
-    let silent = Settings {
-        banners: true,
-        in_front: false,
-        views: [(
-            String::new(),
-            [("chat".to_owned(), Permission::Silent)].into(),
-        )]
-        .into(),
-        other_network: Default::default(),
-        unasked: None,
-    };
-    center.lock().post(
-        "",
-        &silent,
-        "chat",
-        "Chat",
-        view_wire::methods::Notification {
-            title: "Ada".into(),
-            body: "look".into(),
-            tag: String::new(),
-            link: String::new(),
-            ..Default::default()
-        },
-        crate::runtime::notify::wall(),
-    );
-    let (view, mut native) = open((seed, bell), cx);
-    native.update(draw);
-    native.update(draw);
-    native.update(|window, cx| press("notifications", "notif-mark-all", window, cx));
-    native.update(draw);
-    native.update(draw);
-    assert_eq!(open_now(&view, &mut native), Some(bell));
-    native.update(|window, cx| {
-        assert!(
-            focus_inside(window, cx, Role::Dialog, "Notifications"),
-            "{:?}",
-            focused_node(window, cx)
-        )
-    });
-
-    native.update(|window, cx| press("notifications", "notif-settings", window, cx));
-    native.update(draw);
-    native.update(draw);
-    assert_eq!(open_now(&view, &mut native), None, "the bell closed");
-    let app = entities(&view, &mut native);
-    let settings = native.update(|_, cx| {
-        let windows = app.windows.read(cx);
-        let console = windows.console();
-        let shown = (windows.by_window().keys())
-            .filter(|key| Some(**key) != console)
-            .find_map(|key| windows.settings_over(*key));
-        shown.and_then(|overlays| *overlays.read(cx).get())
-    });
-    assert_eq!(
-        settings,
-        Some(Overlay::Settings(SettingsPage::Notifications)),
-        "Settings opened on its page in a window of its own"
-    );
-}
-
-#[gpui_kit::test]
-fn an_empty_bell_is_read_to_its_end_where_a_window_has_no_room_for_it(cx: &mut TestAppContext) {
-    let (view, mut native) = open(two_networks(), cx);
-    native.simulate_resize(size(px(353.), px(244.)));
-    native.update(draw);
-    show(
-        &view,
-        &mut native,
-        Some(Overlay::Menu(Popover::Notifications)),
-    );
-    let past_the_footer = |window: &mut Window, cx: &mut gpui_kit::App| {
-        let shown = |id| {
-            let native = super::super::layers::tests::native(None, id, window, cx);
-            let bounds = native.borrow().shown.bounds(window);
-            (bounds.top(), bounds.bottom())
-        };
-        shown("notif-empty").1 - shown("notif-settings").0
-    };
-    let opened = native.update(past_the_footer);
-    assert!(opened > px(0.), "its last words are out of sight");
-    native.simulate_keystrokes("end");
-    native.update(draw);
-    native.update(draw);
-    let read = native.update(past_the_footer);
-    assert!(read <= px(0.), "{read:?} still under the footer");
 }
 
 #[gpui_kit::test]
@@ -523,47 +433,6 @@ fn web_settings_draws_controls_over_the_same_desk_and_reopens_the_last_page(
 }
 
 #[gpui_kit::test]
-fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) {
-    let (view, mut native) = open(seeds::desk(), cx);
-    super::activate(&mut native);
-    native.update(draw);
-    show(
-        &view,
-        &mut native,
-        Some(Overlay::Settings(SettingsPage::About)),
-    );
-    show(&view, &mut native, None);
-    show(
-        &view,
-        &mut native,
-        Some(Overlay::Menu(Popover::Notifications)),
-    );
-    native.update(|window, cx| press("notifications", "notif-settings", window, cx));
-    native.update(draw);
-    native.run_until_parked();
-    native.update(draw);
-    assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
-    let settings = native.update(|_, cx| {
-        let windows = view.read(cx).app.windows.read(cx);
-        let settings = crate::shell::WindowKind::View(crate::ui::layout::Content::Settings);
-        let (key, _) = (windows.by_window().iter()).find(|(_, own)| own.kind == settings)?;
-        Some((
-            windows.handles()[key],
-            *windows.settings_over(*key)?.read(cx).get(),
-        ))
-    });
-    let (handle, shown) = settings.expect("Settings opened in a window of its own");
-    assert_eq!(shown, Some(Overlay::Settings(SettingsPage::Notifications)));
-    let nodes = gpui_kit::AppContext::update_window(&mut native, handle, |_, window, cx| {
-        draw(window, cx);
-        crate::shell::layers::tests::natives("shell", window, cx)
-    })
-    .unwrap();
-    find(&nodes, "Switch", "Desktop banners");
-    find(&nodes, "RadioGroup", "While Ducktape is in front");
-}
-
-#[gpui_kit::test]
 fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext) {
     for (overlay, name) in [
         (Overlay::Menu(Popover::Node), "node-status"),
@@ -574,17 +443,9 @@ fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext
         for scale in [1., 2.] {
             let window = native.update(|window, _| window.window_handle());
             native.simulate_window_scale_factor_change(window, scale);
-            let nodes = native.update(|window, cx| {
-                draw(window, cx);
-                crate::shell::layers::tests::natives("shell", window, cx)
-            });
+            native.update(draw);
             let card = crate::shell::layers::tests::edges(&mut native, name);
             assert_eq!(card[1], 40, "{name} at {scale}x: {card:?}");
-            if overlay == Overlay::Menu(Popover::Notifications) && scale == 1. {
-                let footer = find(&nodes, "Button", "Notification settings");
-                let edges = [1, 3].map(|edge| footer["bounds"][edge].as_i64().unwrap());
-                assert_eq!(edges[0] + edges[1], 305 + 326, "{edges:?}");
-            }
         }
     }
 }

@@ -380,14 +380,6 @@ impl RasterFit {
     }
 }
 
-pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage> {
-    decoded(bytes, Some(fit))
-}
-
-pub(crate) fn decode_square(bytes: &[u8], side: u32) -> Option<RenderImage> {
-    decode_fitted(bytes, inside(side))
-}
-
 pub(super) fn decode_sides(bytes: &[u8], sides: &[u32]) -> Option<Vec<RenderImage>> {
     let largest = sides.iter().copied().max()?;
     let pixels = encoded(bytes, Some(inside(largest)))?;
@@ -418,6 +410,10 @@ fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage 
 #[cfg(test)]
 mod resource_limits {
     use super::*;
+
+    fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage> {
+        decoded(bytes, Some(fit))
+    }
 
     #[test]
     fn rgba_expansion_is_bounded_before_allocation() {

@@ -12,6 +12,7 @@ use super::{Intent, Props, View, slot, wire};
 mod alerts;
 mod center;
 mod chain_log;
+mod held;
 mod reads;
 mod settings;
 #[cfg(test)]
@@ -23,6 +24,8 @@ pub use center::{
 };
 #[cfg(feature = "ui")]
 pub(crate) use center::{FOUNDER_KEY, NODE_KEY, ONLY_KEY};
+pub use held::{menu_of, seat_list, unseat_list};
+pub(super) use held::{picks, tells};
 pub use settings::{
     OpensIn, Permission, Settings, carry_permissions, not_now, save_banners, save_in_front,
     save_other_network, set_permission,
@@ -74,6 +77,11 @@ pub(super) fn answer(
         }
         (Capability::Notify, "change") if slot::finds(view) => told(view, id, told_before(payload)),
         (Capability::Notify, "seen_all") => seen_all(view, id, payload),
+        (Capability::Notify, "held") if held::tells(view) => held::follow(view, id, payload),
+        (Capability::Notify, "open") if held::tells(view) => held::open(view, id, payload),
+        (Capability::Notify, "read") if held::tells(view) => held::read(view, id, payload),
+        (Capability::Notify, "clear") if held::tells(view) => held::clear(view, id, payload),
+        (Capability::Notify, "menu") if held::picks(view) => held::pick(view, id, payload),
         _ => return false,
     }
     true

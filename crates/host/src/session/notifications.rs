@@ -4,7 +4,7 @@
 use super::{Prefs, Session, SessionEvent, Slice};
 use crate::runtime::Network;
 use crate::runtime::notify::{self, CenterHandle, EntriesRev, Entry, Permission};
-use gpui_kit::{App, Context, Entity, EventEmitter};
+use gpui_kit::{App, Context, Entity};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -45,11 +45,6 @@ pub struct Notifications {
     center: CenterHandle,
     network: Arc<Network>,
 }
-
-/// The person cleared these rows, newest first; heard before the rows left are read again.
-pub struct Cleared(pub Vec<Arc<Entry>>);
-
-impl EventEmitter<Cleared> for Notifications {}
 
 impl Notifications {
     pub fn new(center: CenterHandle, network: Arc<Network>) -> Self {
@@ -111,10 +106,6 @@ impl Notifications {
         self.last_read.unread
     }
 
-    pub fn entries_rev(&self) -> &EntriesRev {
-        &self.last_read.entries_rev
-    }
-
     /// The views waiting for a word on their notices.
     pub fn asking(&self, program: &str) -> bool {
         self.last_read.asking.contains(program)
@@ -124,26 +115,7 @@ impl Notifications {
         self.center.lock().unread_items(self.chain())
     }
 
-    pub fn row_ids(&self) -> Vec<u64> {
-        let center = self.center.lock();
-        center.entries(self.chain()).map(|entry| entry.id).collect()
-    }
-
-    pub fn row_times(&self) -> Vec<i64> {
-        let center = self.center.lock();
-        center.entries(self.chain()).map(|entry| entry.at).collect()
-    }
-
-    pub fn row_at(&self, ix: usize) -> Option<(Arc<Entry>, Option<i64>)> {
-        let center = self.center.lock();
-        let mut rows = center.entries(self.chain()).skip(ix.saturating_sub(1));
-        let above = match ix {
-            0 => None,
-            _ => Some(rows.next()?.at),
-        };
-        rows.next().map(|row| (row.clone(), above))
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rows_where(&self, keep: impl Fn(&Entry) -> bool) -> Vec<Arc<Entry>> {
         let center = self.center.lock();
         center
@@ -159,7 +131,7 @@ impl Notifications {
         self.center.lock().this_week(self.chain(), program, wall)
     }
 
-    /// A row picked in the bell: read, and handed back for the link or
+    /// A row picked in the menu bar or by its banner: read, and handed back for the link or
     /// the seat it is about to open (`Windows::open_notice`).
     pub fn open(&mut self, id: u64, cx: &mut Context<Self>) -> Option<Entry> {
         let _timed = timed();
@@ -183,25 +155,6 @@ impl Notifications {
         let settings = notify::Settings::kept();
         self.center.lock().carried(&settings, notice, at, opened);
         self.refresh(cx);
-    }
-
-    /// Every row read; the chain's it read ([`notify::Center::mark_all_read`]).
-    pub fn mark_all_read(&mut self, cx: &mut Context<Self>) -> Vec<Arc<Entry>> {
-        let _timed = timed();
-        let chain = self.chain().to_owned();
-        let read = self.center.lock().mark_all_read(&chain);
-        self.refresh(cx);
-        read
-    }
-
-    /// The rows the person is done with gone; those, newest first.
-    pub fn clear_read(&mut self, cx: &mut Context<Self>) -> Vec<Arc<Entry>> {
-        let _timed = timed();
-        let chain = self.chain().to_owned();
-        let cleared = self.center.lock().clear_read(&chain);
-        cx.emit(Cleared(cleared.clone()));
-        self.refresh(cx);
-        cleared
     }
 
     fn permission(&mut self, program: &str, permission: Permission, cx: &mut Context<Self>) {
@@ -262,67 +215,21 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn clear_read_moves_the_notifications_slice(cx: &mut TestAppContext) {
+    fn a_read_row_let_go_of_moves_the_notifications_slice(cx: &mut TestAppContext) {
         let center = CenterHandle::default();
         post(&center);
-        center.lock().mark_all_read("");
+        let rows: Vec<u64> = (center.lock().mark_all_read("").iter())
+            .map(|row| row.id)
+            .collect();
         let slice = cx.new(|_| Notifications::new(center.clone(), Network::new()));
         let (seen, _observing) = crate::session::tests::notifies(&slice, cx);
         assert!(!slice.update(cx, |slice, cx| slice.refresh(cx)));
         assert_eq!(seen.get(), 0, "a centre that moved nothing notified");
 
-        center.lock().clear_read("");
+        center.lock().let_go("", &rows);
         assert!(slice.update(cx, |slice, cx| slice.refresh(cx)));
-        assert_eq!(seen.get(), 1, "the bell's list lost a row and said nothing");
+        assert_eq!(seen.get(), 1, "a row went and the slice said nothing");
         assert_eq!(slice.read_with(cx, |slice, _| slice.unread()), 0);
-    }
-
-    #[gpui_kit::test]
-    fn what_the_person_clears_is_told_before_the_rows_left_are_read(cx: &mut TestAppContext) {
-        let center = CenterHandle::default();
-        for _ in 0..2 {
-            post(&center);
-        }
-        center.lock().mark_all_read("");
-        let slice = cx.new(|_| Notifications::new(center.clone(), Network::new()));
-        let shown = slice.read_with(cx, |slice, _| slice.row_ids());
-        post(&center);
-        slice.update(cx, |slice, cx| slice.refresh(cx));
-        let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let _subscribed = cx.update(|cx| {
-            let heard = told.clone();
-            cx.subscribe(&slice, move |_, Cleared(rows): &Cleared, _| {
-                heard
-                    .borrow_mut()
-                    .push(rows.iter().map(|row| row.id).collect::<Vec<_>>());
-            })
-        });
-        let (seen, _observing) = crate::session::tests::notifies(&slice, cx);
-        slice.update(cx, |slice, cx| slice.clear_read(cx));
-        assert_eq!(*told.borrow(), [shown], "not the read rows, newest first");
-        assert_eq!(seen.get(), 1);
-        assert_eq!(slice.read_with(cx, |slice, _| slice.row_ids().len()), 1);
-    }
-
-    #[gpui_kit::test]
-    fn a_row_is_read_alone_with_when_the_row_above_it_came(cx: &mut TestAppContext) {
-        let center = CenterHandle::default();
-        for _ in 0..3 {
-            post(&center);
-        }
-        let newest_first: Vec<u64> = center.lock().entries("").map(|entry| entry.id).collect();
-        let slice = cx.new(|_| Notifications::new(center.clone(), Network::new()));
-        slice.read_with(cx, |slice, _| {
-            assert_eq!(slice.row_ids().len(), 3);
-            let read = |ix| slice.row_at(ix).map(|(row, above)| (row.id, above));
-            assert_eq!(read(0), Some((newest_first[0], None)));
-            assert_eq!(read(2), Some((newest_first[2], Some(0))));
-            assert_eq!(read(3), None, "a row past the log was read");
-        });
-        center.lock().mark_all_read("");
-        center.lock().clear_read("");
-        assert!(slice.update(cx, |slice, cx| slice.refresh(cx)));
-        assert_eq!(slice.read_with(cx, |slice, _| slice.row_ids().len()), 0);
     }
 
     #[gpui_kit::test]

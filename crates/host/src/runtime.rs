@@ -72,7 +72,7 @@ pub use roster::{
     Door, Link, Note, Prep, Props, RailRow, Ships, key_props, link_to, props, valid_route,
 };
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SpotlightOffer, Start,
+    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SidebarSays, SpotlightOffer,
     chain_named, chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
 };
 #[cfg(feature = "ui")]
@@ -80,8 +80,8 @@ pub(crate) use seat::Stop;
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{
-    Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, Settled, Standin, Until,
-    serve_starts,
+    Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, Settled, Shown, Standin,
+    Until, serve_starts,
 };
 
 pub(crate) use owners::owners as memory_owners;
@@ -204,6 +204,8 @@ pub enum Intent {
     Show(view_wire::methods::Place),
     /// A notice was posted: the bell and the permission bar redraw.
     Notified,
+    /// `notify.open`: a held notice, read by now, whose link or page the shell opens there.
+    OpenHeld(Arc<notify::Entry>, view_wire::methods::LinkPlace),
     /// What the person did in the view came to nothing, where the view hears
     /// nothing of it: said where every failure is.
     Failed(ducktape_locale::Phrase),
@@ -520,6 +522,7 @@ pub struct Listing {
     pub doorless: bool,
     pub places: Vec<view_wire::manifest::Place>,
     pub starts: Option<String>,
+    pub notices: Option<String>,
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
@@ -556,6 +559,7 @@ fn said_by(text: &str) -> Listing {
             doorless: view_wire::manifest::doorless(text),
             places: view_wire::manifest::places(text),
             starts: view_wire::manifest::starts(text),
+            notices: view_wire::manifest::notices(text),
             shortcuts: view_wire::manifest::shortcuts(text),
             wire: manifest.wire_id,
         })
@@ -955,6 +959,14 @@ pub fn name_places_for_test(network: &Network, program: &str, places: &[wire::ma
         };
         view.listing.places = places.to_vec();
     }
+}
+
+/// The app's own list of notices, handed over as it is outside a test: `carried_notices` says why it
+/// is not in one.
+#[cfg(any(test, feature = "test-support"))]
+pub fn carry_notices_for_test(network: &Network) {
+    use crate::backend::notices_view;
+    network.give(notices_view::NAME, notices_view::carried());
 }
 
 /// An intent `program`'s seat `instance` will hand over on its next update,

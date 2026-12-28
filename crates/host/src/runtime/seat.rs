@@ -7,6 +7,9 @@ use std::task::Poll;
 
 pub(super) struct Mounted {
     pub(super) instance: u64,
+    /// Its code is this device's own to hand over ([`Network::given`]): no list of the network's
+    /// programs loads it or retires it.
+    pub(super) is_given: bool,
     pub(super) rev: u64,
     pub(super) slot: Slot,
     pub(super) props: Option<Props>,
@@ -72,6 +75,7 @@ impl Mounted {
     pub(super) fn seat() -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self {
             instance: 0,
+            is_given: false,
             rev: 0,
             slot: Slot::Loading,
             props: None,
@@ -136,11 +140,11 @@ impl Mounted {
         &self,
         same_code: bool,
         asked_of_this_node: bool,
-        code: [u8; 32],
+        code: Option<[u8; 32]>,
     ) -> bool {
         match &self.retry {
             None => !(same_code && asked_of_this_node),
-            Some(held_off) => held_off.code != Some(code),
+            Some(held_off) => held_off.code.is_none() || held_off.code != code,
         }
     }
 
@@ -159,7 +163,7 @@ impl Mounted {
     /// The network's programs could not be listed, so nothing says which code to load here.
     pub(super) fn list_unread(&mut self, failure: &Failure) {
         let shows_no_view = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
-        if shows_no_view {
+        if shows_no_view && !self.is_given {
             self.slot = Slot::Failed(failure.clone());
             self.wake.send_replace(());
         }
@@ -284,6 +288,9 @@ impl Mounted {
     }
 
     pub(super) fn retire(&mut self) {
+        if self.is_given {
+            return;
+        }
         self.generation += 1;
         self.slot = Slot::Empty;
         self.wake.send_replace(());
@@ -735,7 +742,8 @@ pub(super) fn mounted(
     instance: u64,
 ) -> Arc<Mutex<Mounted>> {
     let program = current_id(network, program);
-    if instance != 0 {
+    let is_given = network.given(program).is_some();
+    if instance != 0 && !is_given {
         network.opens(program);
     }
     let snapshot = lock(&network.connection).clone();
@@ -751,6 +759,7 @@ pub(super) fn mounted(
         locked.starts_again();
     }
     locked.instance = instance;
+    locked.is_given = is_given;
     if let Slot::Ready(view) = &mut locked.slot {
         view.placed_in(instance);
     }
@@ -2079,7 +2088,7 @@ mod visits;
 mod way;
 
 #[cfg(feature = "ui")]
-pub use entity::{Backgrounded, MayEnd, Placed, Seat, Settled, serve_starts};
+pub use entity::{Backgrounded, MayEnd, Placed, Seat, Settled, Shown, serve_starts};
 #[cfg(feature = "ui")]
 pub use frames::{Framed, MOST_NESTED, Opener};
 #[cfg(feature = "ui")]

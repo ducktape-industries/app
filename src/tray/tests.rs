@@ -1,62 +1,42 @@
 use super::*;
 use crate::shell::entities::{AccountState, SessionState};
+use view_wire::methods::NoticeMenuPart;
 
-fn entry(id: u64, program: &str, tag: &str, at: i64) -> Entry {
-    Entry {
-        id,
-        program: program.into(),
-        title: format!("row {id}"),
-        body: format!("body {id}"),
-        tag: tag.into(),
-        at,
-        count: 1,
-        ..Entry::default()
+fn picks(opens: Option<u64>, words: &str) -> NoticeMenuRow {
+    NoticeMenuRow {
+        opens,
+        words: words.into(),
+        ..NoticeMenuRow::default()
     }
 }
 
-fn asked(id: u64, at: i64) -> Entry {
-    Entry {
-        title: "chief asks you in #j-779".into(),
-        body: format!("Merge #{id} now?"),
-        attention: true,
-        waiting: true,
-        ..entry(id, "chat", &format!("ask/r/{id}"), at)
+fn menu(parts: Vec<(&str, Vec<NoticeMenuRow>)>) -> NoticeMenu {
+    let part = |(title, rows): (&str, _)| NoticeMenuPart {
+        title: title.into(),
+        rows,
+    };
+    NoticeMenu {
+        parts: parts.into_iter().map(part).collect(),
     }
 }
 
-fn ringing(id: u64, at: i64, until: u64) -> Entry {
-    Entry {
-        title: "orthory is calling".into(),
-        body: "Huddle".into(),
-        rings: true,
-        until,
-        ..entry(id, "chat", &format!("call/{id}"), at)
-    }
-}
-
-fn said_in(id: u64, item: &str, at: i64) -> Entry {
-    Entry {
-        title: "kevin".into(),
-        body: format!("message {id}"),
-        item: item.into(),
-        item_title: format!("Room {item}"),
-        ..entry(id, "chat", &format!("message/{id}"), at)
-    }
-}
-
-fn snapshot_as(account: &AccountState, entries: &[Entry], paused_until: u64, now: i64) -> Snapshot {
+fn snapshot_as(
+    account: &AccountState,
+    (menu, unread): (&NoticeMenu, usize),
+    paused_until: u64,
+) -> Snapshot {
     let session = SessionState {
         network: "dognet".into(),
         ..SessionState::default()
     };
-    let entries: Vec<Arc<Entry>> = entries.iter().cloned().map(Arc::new).collect();
     Snapshot::of(&Seen {
         session: &session,
         known: &crate::shell::entities::KnownState::default(),
         account,
-        entries: &entries,
+        menu,
+        unread,
         paused_until,
-        now,
+        now: 100,
         named: false,
         headless: false,
         windows: &[],
@@ -64,8 +44,8 @@ fn snapshot_as(account: &AccountState, entries: &[Entry], paused_until: u64, now
     })
 }
 
-fn snapshot(entries: &[Entry], paused_until: u64, now: i64) -> Snapshot {
-    snapshot_as(&AccountState::default(), entries, paused_until, now)
+fn snapshot(menu: &NoticeMenu, unread: usize) -> Snapshot {
+    snapshot_as(&AccountState::default(), (menu, unread), 0)
 }
 
 fn label(item: &Item) -> &str {
@@ -127,123 +107,88 @@ fn every_pick_reads_back_from_its_id() {
 }
 
 #[test]
-fn needs_you_shows_a_ringing_call_then_the_three_waiting_longest_one_line_each() {
-    let entries: Vec<Entry> = [(1, 50), (2, 10), (3, 40), (4, 20), (5, 30)]
-        .map(|(id, at)| asked(id, at))
-        .into_iter()
-        .chain([ringing(7, 60, 200), entry(6, "forge", "", 5)])
-        .collect();
-    let menu = snapshot(&entries, 0, 100);
+fn the_picked_rows_stand_part_by_part_over_the_way_to_all_of_them() {
+    let ask = NoticeMenuRow {
+        tip: "chief asks you in #j-779: Merge #2 now?".into(),
+        since: Some(40),
+        ..picks(Some(2), "Merge #2 now?")
+    };
+    let room = NoticeMenuRow {
+        count: 3,
+        ..picks(Some(5), "dm-kevin")
+    };
+    let parts = vec![
+        ("Needs you", vec![ask, picks(None, "3 more…")]),
+        ("Unread", vec![room]),
+    ];
+    let menu = snapshot(&menu(parts), 9);
     assert_eq!(
-        after(&menu.items, "Needs you", 5),
+        after(&menu.items, "Needs you", 7),
         [
-            "orthory is calling",
             "Merge #2 now?",
-            "Merge #4 now?",
             "3 more…",
+            "—",
+            "Unread",
+            "dm-kevin",
+            "All notifications…",
             "—"
         ]
     );
-    assert_eq!(
-        row_of(&menu.items, "3 more…").pick,
-        Some(Pick::Notifications)
-    );
     let ask = row_of(&menu.items, "Merge #2 now?");
-    assert_eq!(ask.pick, Some(Pick::Row(2)), "an ask opens its thread");
+    assert_eq!(ask.pick, Some(Pick::Row(2)));
     assert_eq!(ask.tip, "chief asks you in #j-779: Merge #2 now?");
-    assert_eq!(ask.trailing, "1m");
-    let call = row_of(&menu.items, "orthory is calling");
-    assert_eq!(call.tip, "orthory is calling: Huddle");
+    assert_eq!(ask.trailing, "1m", "how long since, as the menu opens");
+    let more = row_of(&menu.items, "3 more…");
+    assert_eq!(more.pick, Some(Pick::Notifications));
+    assert_eq!(more.trailing, "");
+    assert_eq!(row_of(&menu.items, "dm-kevin").trailing, "3");
+    assert_eq!(row_of(&menu.items, "All notifications…").trailing, "");
 }
 
 #[test]
-fn a_call_leaves_the_menu_once_its_ring_is_over() {
-    let entries = [ringing(7, 60, 200)];
-    let over = labels(&snapshot(&entries, 0, 300).items).join("|");
-    assert!(!over.contains("Needs you"), "{over}");
-    assert!(!over.contains("orthory is calling"), "{over}");
-    let answered = [Entry {
-        read: true,
-        ..ringing(7, 60, 200)
-    }];
-    assert!(!labels(&snapshot(&answered, 0, 100).items).contains(&"Needs you"));
+fn an_age_reads_short() {
+    let now = crate::clock::local_midnight(1_790_121_600) + 12 * 3_600;
+    for (ago, english, korean) in [
+        (5, "now", "방금"),
+        (14 * 60, "14m", "14분"),
+        (2 * 3_600, "2h", "2시간"),
+        (20 * 3_600, "Yesterday", "어제"),
+        (4 * 86_400, "4d", "4일"),
+    ] {
+        assert_eq!(age(now - ago, now, Tongue::English), english);
+        assert_eq!(age(now - ago, now, Tongue::Korean), korean);
+    }
 }
 
 #[test]
-fn a_call_with_no_until_stays_in_the_menu_until_it_is_read_or_declined() {
-    let needs_you = |call: Entry| {
-        labels(&snapshot(&[call], 0, 1_000_000).items).contains(&"orthory is calling")
-    };
-    let standing = ringing(7, 60, 0);
-    assert!(needs_you(standing.clone()));
-    let read = Entry {
-        read: true,
-        ..standing.clone()
-    };
-    assert!(!needs_you(read));
-    let declined = Entry {
-        rings: false,
-        read: true,
-        ..standing
-    };
-    assert!(!needs_you(declined));
-}
-
-#[test]
-fn unread_names_each_item_once_newest_first() {
-    let entries = [
-        said_in(1, "j-738", 10),
-        said_in(2, "engineering", 20),
-        said_in(3, "engineering", 30),
-        Entry {
-            count: 2,
-            ..said_in(4, "dm-kevin", 40)
-        },
-        said_in(5, "dm-kevin", 50),
-        entry(6, "forge", "", 45),
-        said_in(7, "quiet", 5),
-        Entry {
-            read: true,
-            ..said_in(8, "read", 60)
-        },
+fn a_part_of_no_title_has_no_heading() {
+    let parts = vec![
+        ("Needs you", vec![picks(Some(1), "Merge now?")]),
+        ("", vec![]),
     ];
-    let menu = snapshot(&entries, 0, 100);
+    let menu = snapshot(&menu(parts), 1);
     assert_eq!(
-        after(&menu.items, "Unread", 5),
-        [
-            "Room dm-kevin",
-            "row 6",
-            "Room engineering",
-            "Room j-738",
-            "All notifications…"
-        ]
+        after(&menu.items, "Needs you", 3),
+        ["Merge now?", "—", "All notifications…"]
     );
-    let kevin = row_of(&menu.items, "Room dm-kevin");
-    assert_eq!(kevin.trailing, "3");
-    assert_eq!(kevin.pick, Some(Pick::Row(5)), "the place opens its newest");
-    assert_eq!(kevin.tip, "kevin: message 5");
-    assert_eq!(row_of(&menu.items, "Room engineering").trailing, "2");
 }
 
 #[test]
-fn nothing_unread_leaves_only_all_notifications() {
-    let menu = snapshot(&[], 0, 100);
+fn where_no_row_is_picked_the_way_to_all_of_them_says_how_many_are_unread() {
+    let none = NoticeMenu::default();
+    let menu = snapshot(&none, 12);
     let shown = labels(&menu.items);
-    assert!(!shown.contains(&"Unread"));
-    assert!(!shown.contains(&"Needs you"));
-    assert!(shown.contains(&"All notifications…"));
+    assert_eq!(shown[1..4], ["—", "All notifications…", "—"]);
+    assert_eq!(row_of(&menu.items, "All notifications…").trailing, "12");
+    let quiet = snapshot(&none, 0);
+    assert_eq!(row_of(&quiet.items, "All notifications…").trailing, "");
 }
 
 #[test]
 fn a_long_label_is_clipped_to_one_line() {
-    let long = Entry {
-        title: "someone".into(),
-        body: "a question that runs on well past the width of any status menu row".into(),
-        attention: true,
-        waiting: true,
-        ..entry(1, "chat", "ask/r/1", 10)
-    };
-    let menu = snapshot(&[long], 0, 100);
+    let long = "a question that runs on well past the width of any status menu row";
+    let parts = vec![("Needs you", vec![picks(Some(1), long)])];
+    let menu = snapshot(&menu(parts), 1);
     let shown = after(&menu.items, "Needs you", 1)[0];
     assert_eq!(shown.chars().count(), WIDTH);
     assert!(shown.ends_with('…'));
@@ -252,7 +197,8 @@ fn a_long_label_is_clipped_to_one_line() {
 #[test]
 fn do_not_disturb_checks_the_pause() {
     let checked = |paused_until: u64| -> (String, Vec<String>) {
-        let menu = snapshot(&[], paused_until, 100);
+        let none = (&NoticeMenu::default(), 0);
+        let menu = snapshot_as(&AccountState::default(), none, paused_until);
         let Item::Menu(head, choices) = picked(&menu.items, "Do Not Disturb") else {
             panic!("a menu")
         };
@@ -282,7 +228,7 @@ fn the_first_row_is_you_on_your_network_and_holds_the_account() {
         key: ducktape_host::backend::KeySeat::Open("ab".into()),
         ..AccountState::default()
     };
-    let menu = snapshot_as(&eddy, &[], 0, 100);
+    let menu = snapshot_as(&eddy, (&NoticeMenu::default(), 0), 0);
     let Item::Menu(head, inside) = &menu.items[0] else {
         panic!("a menu")
     };
@@ -299,7 +245,7 @@ fn the_first_row_is_you_on_your_network_and_holds_the_account() {
             "Lock"
         ]
     );
-    let locked = snapshot(&[], 0, 100);
+    let locked = snapshot(&NoticeMenu::default(), 0);
     let Item::Menu(head, inside) = &locked.items[0] else {
         panic!("a menu")
     };
@@ -319,7 +265,8 @@ fn headless_offers_open_and_the_open_windows_beside_open_ducktape() {
         session: &session,
         known: &crate::shell::entities::KnownState::default(),
         account: &AccountState::default(),
-        entries: &[],
+        menu: &NoticeMenu::default(),
+        unread: 0,
         paused_until: 0,
         now: 100,
         named: false,
@@ -346,7 +293,8 @@ fn the_menu_speaks_korean_once_korean_is_chosen() {
         session: &session,
         known: &crate::shell::entities::KnownState::default(),
         account: &AccountState::default(),
-        entries: &[],
+        menu: &NoticeMenu::default(),
+        unread: 0,
         paused_until: 0,
         now: 100,
         named: false,

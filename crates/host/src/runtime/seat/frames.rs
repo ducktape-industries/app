@@ -631,6 +631,7 @@ pub(super) fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Notified
         | Intent::Failed(_) => true,
         Intent::Badge(_)
+        | Intent::OpenHeld(..)
         | Intent::NetworkMark { .. }
         | Intent::Title(_)
         | Intent::Seated

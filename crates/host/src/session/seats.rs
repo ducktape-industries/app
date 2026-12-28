@@ -13,6 +13,7 @@
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
 use super::{Account, Notifications, Prefs, Rail, Session, SessionEvent, Slice, Trails};
+use crate::runtime::notify::Entry;
 use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Settled, Turn};
 use futures::StreamExt as _;
 use futures::future::LocalBoxFuture;
@@ -32,7 +33,11 @@ struct Routed {
 fn outlives_its_pane(intent: &Intent) -> bool {
     matches!(
         intent,
-        Intent::Notified | Intent::Failed(_) | Intent::Chosen(_) | Intent::NetworkMark { .. }
+        Intent::Notified
+            | Intent::OpenHeld(..)
+            | Intent::Failed(_)
+            | Intent::Chosen(_)
+            | Intent::NetworkMark { .. }
     )
 }
 
@@ -68,6 +73,8 @@ pub enum SeatsEvent {
     /// From the pane (`program`, `instance`): one of the host's places to
     /// bring up (`host.show`).
     Show(&'static str, u64, view_wire::methods::Place),
+    /// From the list `instance`, or a notifier: a notice of its network's, read by now, to open.
+    OpenHeld(u64, Arc<Entry>, view_wire::methods::LinkPlace),
     Navigate(u64, view_wire::methods::Navigation),
     Left(u64, crate::history::Stood),
     Showing(u64, String),
@@ -385,6 +392,9 @@ impl Seats {
                 cx.emit(SeatsEvent::OpenPane(program, instance, link, true))
             }
             Intent::Show(place) => cx.emit(SeatsEvent::Show(program, instance, place)),
+            Intent::OpenHeld(notice, place) => {
+                cx.emit(SeatsEvent::OpenHeld(instance, notice, place))
+            }
             Intent::Float(float) => cx.emit(SeatsEvent::Float(instance, float)),
             Intent::Unfloat => cx.emit(SeatsEvent::Unfloat(instance)),
             Intent::Navigate(step) => cx.emit(SeatsEvent::Navigate(instance, step)),

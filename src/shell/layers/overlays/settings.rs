@@ -2089,12 +2089,14 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_bell_offers_notices_nobody_asked_about_and_the_press_on_that_row_alone_asks(
+    fn the_bell_offers_notices_nobody_asked_about_and_that_row_picked_alone_asks(
         cx: &mut TestAppContext,
     ) {
         use crate::shell::entities::Popover;
+        use crate::shell::layers::tests::{line, show};
+        use crate::shell::panes_tests::{bell_over, settle, the_list_asks_at_once};
         cx.executor().allow_parking();
-        let (app, _, view, mut native) = crate::shell::panes_tests::console(cx);
+        let (app, key, view, mut native) = bell_over(&[], line("A notice"), cx);
         let device = Unasked::default();
         let asked = device.0.clone();
         native.update(|_, cx| {
@@ -2117,15 +2119,12 @@ mod tests {
             panic!("not one offer: {offers:?}");
         };
         let bell = Some(Overlay::Menu(Popover::Notifications));
-        crate::shell::layers::tests::show(&view, bell, &mut native);
-        native.update(crate::shell::panes_tests::draw);
+        show(&view, bell, &mut native);
+        settle(&mut native);
         assert_eq!(asked.load(Ordering::Relaxed), 0, "asked with no press");
-        native.update(|window, cx| {
-            let row = format!("notif/{}", offer.id);
-            let row = crate::shell::layers::tests::native(None, &row, window, cx);
-            ducktape_host::ax::natives::press(&row, "click", window, cx)
-                .unwrap_or_else(|(_, why)| panic!("{why}"));
-        });
+        let here = view_wire::methods::LinkPlace::Here;
+        let picked = crate::runtime::Intent::OpenHeld(offer.clone(), here);
+        the_list_asks_at_once(&app, key, picked, &mut native);
         assert_eq!(
             asked.load(Ordering::Relaxed),
             1,

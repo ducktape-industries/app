@@ -456,8 +456,8 @@ fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
 }
 
 /// An open menu draws when a word in it is due to change and not before: the node's last block
-/// each second while it is seconds old, a notice each minute, an empty bell never; and nothing
-/// while the menu is shut or its window is not the one in front.
+/// each second while it is seconds old; and nothing while the menu is shut or its window is not the
+/// one in front.
 #[gpui_kit::test]
 fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) {
     use crate::shell::entities::{Overlay, Popover};
@@ -510,32 +510,10 @@ fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) 
     );
     shut(Popover::Node, &mut native);
 
-    open(Popover::Notifications, &mut native);
     assert_eq!(
         drawn_over(61, &mut native),
         0,
-        "an empty bell has no age to show"
-    );
-    shut(Popover::Notifications, &mut native);
-    let at = crate::runtime::notify::wall();
-    app.notifications.update(&mut native, |it, cx| {
-        let title = ducktape_host::locale::Phrase::as_is("A notice.");
-        it.center()
-            .lock()
-            .post_host(title, Default::default(), "aged", at);
-        let _ = it.refresh(cx);
-    });
-    open(Popover::Notifications, &mut native);
-    assert_eq!(
-        drawn_over(61, &mut native),
-        1,
-        "a notice's age moves once in its first minute"
-    );
-    shut(Popover::Notifications, &mut native);
-    assert_eq!(
-        drawn_over(61, &mut native),
-        0,
-        "the menus shut and their clock kept drawing"
+        "the menu shut and its clock kept drawing"
     );
 }
 

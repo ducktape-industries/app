@@ -1087,6 +1087,7 @@ fn only_links_notices_failures_and_host_places_pass_up_from_a_frame() {
         Intent::Left(Default::default()),
         Intent::Showing("s".into()),
         Intent::Item(1, "i".into()),
+        Intent::OpenHeld(Default::default(), view_wire::methods::LinkPlace::Window),
         Intent::MeasureText(1, Vec::new()),
         Intent::Stopped("s".into()),
     ];

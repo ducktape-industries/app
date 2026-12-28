@@ -1,7 +1,6 @@
 //! What the shell still draws while it goes, a screen, a tab, a sheet, the drawer or a notice, a screen reader
 //! no longer meets.
 use super::*;
-use gpui_kit::Modifiers;
 
 fn hidden(cx: &mut VisualTestContext) -> Vec<String> {
     let json = cx.update(|window, cx| {
@@ -104,30 +103,5 @@ fn the_tab_beside_the_one_on_screen_is_not_met(cx: &mut TestAppContext) {
     hides("screen::notifications", cx);
     let_go(&root, cx);
     hides("screen::home", cx);
-    at_rest(cx);
-}
-
-#[gpui_kit::test]
-fn the_rows_of_a_list_emptied_by_hand_are_met_no_more(cx: &mut TestAppContext) {
-    let (_, shared, cx) = read_out(cx);
-    shared.notifications.update(cx, |it, cx| {
-        let said = Phrase::as_is("First");
-        it.center()
-            .lock()
-            .post_host(said, Phrase::default(), "First", 100);
-        _ = it.refresh(cx);
-    });
-    let click = |id: &'static str, cx: &mut VisualTestContext| {
-        let at = cx.debug_bounds(id).expect(id);
-        cx.simulate_click(at.center(), Modifiers::none());
-        cx.run_until_parked();
-    };
-    at_rest(cx);
-    click("tab/notifications", cx);
-    at_rest(cx);
-    click("notifications/mark-all", cx);
-    at_rest(cx);
-    click("notifications/clear-read", cx);
-    hides("emptied/leaving", cx);
     at_rest(cx);
 }

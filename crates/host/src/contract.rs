@@ -224,6 +224,11 @@ pub trait OsServices: Send + Sync + 'static {
     fn cards(&self) -> Option<&dyn Cards> {
         None
     }
+    /// Whether this device's menu bar or system tray has the app's item, which lists some of the
+    /// person's notices; `false`, the default, where it has none (a phone, a browser).
+    fn menu_bar(&self) -> bool {
+        false
+    }
     /// The list of where the person has been that the OS keeps beside the app's own; `None`, the
     /// default, where it keeps none (a computer, a phone).
     #[cfg(feature = "ui")]

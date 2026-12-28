@@ -23,10 +23,10 @@ mod overlays;
 mod pane_drawn;
 mod programs_drawn;
 mod root_drawn;
+mod seat_slot;
 mod seats;
 #[cfg(not(target_arch = "wasm32"))]
 mod sessions;
-mod sidebar_slot;
 mod slot_feed;
 mod spotlight;
 mod spotlight_view;
@@ -68,10 +68,10 @@ pub(crate) use overlays::{
 pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn, TabDrawn};
 pub(crate) use programs_drawn::{ProgramsDrawn, ProgramsSources};
 pub(crate) use root_drawn::{RootDrawn, RootSources};
+pub(crate) use seat_slot::SeatSlot;
 pub(crate) use seats::DeskSeats;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use sessions::Sessions;
-pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
 #[cfg(test)]
 pub(crate) use spotlight::AskNetwork;
@@ -164,7 +164,8 @@ pub(crate) struct WindowEntities {
     pub(crate) desk: Entity<Desk>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) dot: Entity<DotSlot>,
-    pub(crate) sidebar: Entity<SidebarSlot>,
+    pub(crate) sidebar: Entity<SeatSlot>,
+    pub(crate) bell: Entity<SeatSlot>,
     pub(crate) window_width: Entity<Slice<f32>>,
     pub(crate) text_size_hovered: Entity<Slice<bool>>,
     pub(crate) layout: Entity<Derived<DrawnLayout>>,

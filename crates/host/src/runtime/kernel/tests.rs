@@ -307,6 +307,11 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "notify.unfiled"
                 | "notify.told"
                 | "notify.change"
+                | "notify.held"
+                | "notify.open"
+                | "notify.read"
+                | "notify.clear"
+                | "notify.menu"
                 | "host.reads_owed"
                 | "host.reads_taken"
                 | "host.reads_told"
@@ -321,7 +326,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
                 Some(refusal::UNKNOWN_REQUEST),
-                "{kind} to a view that is no notifier"
+                "{kind} to a view that is no notifier and lists no notices"
             );
             continue;
         }

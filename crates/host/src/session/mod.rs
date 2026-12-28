@@ -61,7 +61,7 @@ pub use node::{
     AccessSource, Direct, DoorAnswer, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach,
     Session, SessionEvent, SessionState, StatusSource, Typed,
 };
-pub use notifications::{Cleared, Notifications, permission};
+pub use notifications::{Notifications, permission};
 pub use offers::Offers;
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TEXT_SIZE_REFUSED, TextSize, VIEW_MEMORY_REFUSED, stacked,

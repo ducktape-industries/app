@@ -1,13 +1,44 @@
 //! What this host does on this device, as `host.methods` lists it (`methods::Hosted`): the kinds it
 //! answers, by the names older views ask by too, the nodes it draws, the commands its web pages
 //! carry out, whether it keeps a take and that it puts what the node offers.
+use super::slot;
 use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
+use crate::runtime::{View, notify};
 
 const CATCHES: bool = cfg!(feature = "catch");
 const READS_PAGES: bool = cfg!(feature = "page-reader");
 
-pub(super) fn hosted(floats: bool, slotted: bool, finds: bool) -> Vec<String> {
+/// Where a view stands, as far as that decides which kinds it is answered.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Standing {
+    pub(super) floats: bool,
+    pub(super) slotted: bool,
+    pub(super) finds: bool,
+    pub(super) lists_notices: bool,
+    pub(super) picks_the_menu: bool,
+}
+
+impl Standing {
+    pub(super) fn of(view: &View) -> Self {
+        Self {
+            floats: view.floats,
+            slotted: slot::seated(view),
+            finds: slot::finds(view),
+            lists_notices: notify::tells(view),
+            picks_the_menu: notify::picks(view),
+        }
+    }
+}
+
+pub(super) fn hosted(standing: Standing) -> Vec<String> {
+    let Standing {
+        floats,
+        slotted,
+        finds,
+        lists_notices,
+        picks_the_menu,
+    } = standing;
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let carded = ["host.card", "host.card_lower", "host.cards"];
     let keeps_cards = crate::contract::os().cards().is_some();
@@ -33,6 +64,12 @@ pub(super) fn hosted(floats: bool, slotted: bool, finds: bool) -> Vec<String> {
         methods::NotifyTold::KIND,
         methods::NotifyChange::KIND,
     ];
+    let held = [
+        methods::WatchNotifyHeld::KIND,
+        methods::NotifyOpen::KIND,
+        methods::NotifyRead::KIND,
+        methods::NotifyClear::KIND,
+    ];
     (methods::ALL.iter())
         .chain(methods::former::ALL)
         .filter(|kind| floats || !floating.contains(kind))
@@ -46,6 +83,8 @@ pub(super) fn hosted(floats: bool, slotted: bool, finds: bool) -> Vec<String> {
             crate::runtime::store::SHARED_ACROSS_INSTANCES || **kind != methods::StoreTurn::KIND
         })
         .filter(|kind| finds || !files.contains(kind))
+        .filter(|kind| lists_notices || !held.contains(kind))
+        .filter(|kind| picks_the_menu || **kind != methods::SetNotifyMenu::KIND)
         .filter(|kind| slotted || !kind.starts_with("slot."))
         .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
         .filter(|kind| READS_PAGES || **kind != methods::LinkPage::KIND)

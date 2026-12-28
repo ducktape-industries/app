@@ -134,7 +134,7 @@ use canvas::{canvas_svg, native_canvas_commands, paint_canvas_commands};
 pub use commands::dialog_entry;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
-pub(crate) use picture_resources::{decode_square, shrunk, viewer_item};
+pub(crate) use picture_resources::{shrunk, viewer_item};
 pub use pictures::PictureBytes;
 use pictures::Rasters;
 use sensors::SensorState;

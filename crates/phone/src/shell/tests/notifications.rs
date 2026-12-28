@@ -78,7 +78,9 @@ fn drawn(id: &'static str, cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui_kit::test]
-fn a_press_on_the_offer_of_notices_asks_whether_they_show(cx: &mut TestAppContext) {
+fn the_offer_of_notices_picked_in_the_list_asks_whether_they_show_before_that_turn_is_over(
+    cx: &mut TestAppContext,
+) {
     let device = Arc::new(Refusing {
         allowed: Mutex::new(Allowed::Unasked),
         locked: Arc::default(),
@@ -88,6 +90,7 @@ fn a_press_on_the_offer_of_notices_asks_whether_they_show(cx: &mut TestAppContex
     cx.update(gpui_kit::init);
     let (shared, stack) = cx.update(seated);
     let of_the_phone = device.clone();
+    notices_tab::draws_rows(&shared);
     cx.update(|cx| {
         let registrar = push::Registrar::start(shared.clone(), of_the_phone.clone(), cx);
         let phone = cx.global_mut::<Phone>();
@@ -101,19 +104,16 @@ fn a_press_on_the_offer_of_notices_asks_whether_they_show(cx: &mut TestAppContex
             account.seed(found, None, None, cx);
         });
     });
-    let notifications = shared.notifications.clone();
-    let (_, _, cx) = shown(true, shared, stack, cx);
+    let (_, stack, cx) = shown(true, shared.clone(), stack, cx);
     click("tab/notifications", cx);
-    run_out(cx);
-    let offers = notifications.read_with(cx, |it, _| {
+    let offers = shared.notifications.read_with(cx, |it, _| {
         it.rows_where(|entry| entry.title == "Get notifications on this phone")
     });
     let [offer] = &offers[..] else {
         panic!("not one offer: {offers:?}");
     };
     assert_eq!(device.pressed.load(Ordering::Relaxed), 0);
-    let row = Box::leak(format!("notifications/{}", offer.id).into_boxed_str());
-    click(row, cx);
+    notices_tab::pick(offer.clone(), &shared, &stack, cx);
     assert_eq!(device.pressed.load(Ordering::Relaxed), 1);
 }
 

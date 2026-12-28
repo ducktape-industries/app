@@ -147,7 +147,11 @@ programs and then moves the pin here.
   and sends their questions and their reports of a view that stopped
   (`runtime/kernel/slot/errands.rs`). The app draws each and offers only what that
   notifier answers. What a new window opens beside the app's help is that view's to
-  say, in its manifest (`Rail::starting`). The whole contract is in the programs
+  say, in its manifest (`Rail::starting`), and so is which program lists the notices
+  this device holds (`Rail::notices`): the app seats that program's view under the
+  bell and in the phone's Notifications tab, or the copy it carries
+  (`assets/notices`) where none is named or the network lists none of that name.
+  The whole contract is in the programs
   repository, `crates/sdk/view-wire/README.md`, "The program in the `sidebar` role".
   That view also carries what the person chose about the app itself, its language,
   its colours and its shortcuts, between their devices (`slot.choices`,
@@ -678,7 +682,7 @@ counts, withdraws or opens one asks the notice, never which network is on screen
 a banner is still in its queue, and an OS still lists it, after the person went to
 another network. What an OS hands back of its list goes in the log of the chain it
 says, and nowhere where its link is of another network (`Center::carried`). A list
-and its heading are read off one `Net`, whose chain never changes.
+hears the rows of the chain its own network is bound to, which never changes.
 
 A view asks for a notice and the host decides (`crates/host/src/runtime/notify.rs`).
 What a view hands over (`notify.post`) goes in the centre, its chain's log on this
@@ -718,6 +722,17 @@ The app's own notices, an update ready or installed, are the device's and no vie
 word on a view is asked, each stands in the centre beside every network's rows under the
 program `HOST`, and opens Settings › Updates. An installed update, or a ready one that
 is dropped, takes the ready one's row out.
+
+The app keeps what a device holds, and a network's program says what a person is
+shown of it. The centre says its rows as they come, change and go
+(`crates/host/src/runtime/notify/held.rs`) to the view the shell seats as the list and to
+the notifier of the program in the `sidebar` role, and to no other, that program's own view
+among them, since they carry the words of every program. The list orders and groups them and
+says which are read or let go of; the app does that to its rows, takes their banners down and
+opens what one is about (`SeatsEvent::OpenHeld`). The notifier says which of them the
+computer's menu bar lists (`notify.menu`); the app draws those over one row of its own for all
+of them, which stands alone where the notifier says nothing. A row about a key for another network is
+said to that network's programs alone.
 
 How far a person read is one record for all of their devices, which the
 notifications role keeps and only those devices open. The notice centre
