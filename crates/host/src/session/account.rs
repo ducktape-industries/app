@@ -98,14 +98,22 @@ const WHO_OPENS_MESSAGES: Both<&str> = Both::new(
 );
 
 /// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
+/// A browser may put the question to the person, so it waits until this device's key has an account or is about to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeysKept {
     #[default]
+    Unasked,
     Kept,
     /// Asked, and not answered yet.
     Asking,
     /// It may clear them: an account needs another way in than this device's key.
     MayGo,
+}
+
+impl KeysKept {
+    fn may_go(self) -> bool {
+        matches!(self, Self::Asking | Self::MayGo)
+    }
 }
 
 /// This device asking to be let onto an account by another one.
@@ -402,9 +410,13 @@ impl Account {
             screen => screen,
         };
         let was_at_the_key = self.is_at_the_key(cx);
+        let makes_an_account = matches!(screen, Screen::Account { .. });
         self.screen.update(cx, |current, cx| {
             current.set(screen, cx);
         });
+        if makes_an_account {
+            self.ask_keys_kept(cx);
+        }
         if !was_at_the_key {
             self.ask_whether_it_answers_without_key(cx);
         }
@@ -694,7 +706,6 @@ impl Account {
             (false, Some(_)) => backend::Asks::Nobody,
             (false, None) => return,
         };
-        self.ask_keys_kept(cx);
         self.ask_passkeys(cx);
         let Some(work) = (self.seat).open_key(self.client(), &self.keyring, unlock, asks) else {
             return;
@@ -709,6 +720,10 @@ impl Account {
 
     fn ask_keys_kept(&mut self, cx: &mut Context<Self>) {
         use futures::FutureExt as _;
+        let is_asked_already = self.state.keys_kept != KeysKept::Unasked;
+        if self.guest.is_some() | is_asked_already {
+            return;
+        }
         let mut asked = contract::os().keeps_keys();
         if let Some(kept) = (&mut asked).now_or_never() {
             return self.keys_kept(kept, cx);
@@ -842,7 +857,7 @@ impl Account {
         let may_go = match (self.state.keys_kept, self.key_elsewhere()) {
             (KeysKept::Kept, _) | (_, Some(true)) => false,
             (KeysKept::MayGo, Some(false)) => true,
-            (KeysKept::Asking, _) | (KeysKept::MayGo, None) => return,
+            (KeysKept::Unasked | KeysKept::Asking, _) | (KeysKept::MayGo, None) => return,
         };
         cx.emit(AccountEvent::OnlyKeyMayGo(may_go));
     }
@@ -1175,6 +1190,7 @@ impl Account {
             cx,
         );
         if let Some(reader) = reader {
+            self.ask_keys_kept(cx);
             self.move_key(reader, cx);
             self.read_recovery_words(cx);
             self.add_shown_words(cx);
@@ -1870,7 +1886,7 @@ impl Account {
     /// Whether a new account is first offered a passkey: one that only this
     /// device's key opens may be lost with it.
     pub fn passkey_first(&self) -> bool {
-        self.state.keys_kept != KeysKept::Kept && self.offers_passkeys()
+        self.state.keys_kept.may_go() && self.offers_passkeys()
     }
 
     pub fn told_before_a_new_account(&self, tongue: Tongue) -> Option<Words> {
@@ -1986,7 +2002,7 @@ impl Account {
     }
 
     fn make_another_way_in(&mut self, cx: &mut Context<Self>) {
-        let key_may_go = self.state.keys_kept != KeysKept::Kept;
+        let key_may_go = self.state.keys_kept.may_go();
         let needs_another_way_in = key_may_go || self.state.passkeys_refused.is_some();
         if needs_another_way_in {
             self.back_up(cx);

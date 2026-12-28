@@ -1247,8 +1247,9 @@ fn an_account_whose_keys_are_not_counted_yet_is_told_nothing_of_them(cx: &mut Te
         });
         account.update(cx, |account, cx| {
             account.seed_network(UNREACHABLE_NODE, "testkit", "testkit");
-            account.open_device_key(cx);
+            opened(account, 0xab, cx);
         });
+        resolved(&account, Some((7, "ada".into())), cx);
     }
     assert_eq!(
         *told.borrow(),

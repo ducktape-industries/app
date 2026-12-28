@@ -1620,6 +1620,43 @@ fn a_network_told_not_now_opens_on_its_desk_until_it_names_an_account(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn a_visitor_is_asked_to_keep_keys_only_once_there_is_an_account_to_keep(cx: &mut TestAppContext) {
+    use super::KeysKept;
+    use crate::contract::testing::keeps_keys_for_test;
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:61";
+    keeps_keys_for_test(Some(false));
+    saved(SAVED, true, [0; 32]);
+    crate::backend::note_without_account(SAVED);
+    let opened = |named: Option<(u64, String)>, cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        cx.run_until_parked();
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        account.update(cx, |account, cx| {
+            let key = account.get().signer_key().to_owned();
+            account.resolved(SAVED, &key, named, cx)
+        });
+        assert!(on_desk(screen(&session, cx)));
+        (session, account)
+    };
+    let kept = |account: &Entity<super::Account>, cx: &TestAppContext| {
+        account.read_with(cx, |account, _| account.get().keys_kept)
+    };
+    let (_visits, visitor) = opened(None, cx);
+    assert_eq!(kept(&visitor, cx), KeysKept::Unasked);
+    visitor.update(cx, |account, cx| account.create_account(cx));
+    assert_eq!(kept(&visitor, cx), KeysKept::MayGo);
+
+    let (_stays, member) = opened(Some((18, "eddy".into())), cx);
+    assert_eq!(kept(&member, cx), KeysKept::MayGo);
+    keeps_keys_for_test(Some(true));
+}
+
+#[gpui_kit::test]
 fn a_network_whose_node_is_away_stands_on_the_account_last_named_there(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:44";

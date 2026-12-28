@@ -98,9 +98,9 @@ pub trait OsServices: Send + Sync + 'static {
     /// store asks: nothing.
     fn keys_locked(&self) {}
     /// Whether this device keeps its keys until the person removes them:
-    /// asked before the first is made. A browser may clear them with the
-    /// rest of what a page keeps unless it promised not to, and asks the
-    /// person where it needs to; everywhere else they are kept.
+    /// asked once there is an account to keep. A browser may clear them
+    /// with the rest of what a page keeps unless it promised not to, and
+    /// asks the person where it needs to; everywhere else they are kept.
     fn keeps_keys(&self) -> rt::Fut<'static, bool> {
         Box::pin(std::future::ready(true))
     }
