@@ -1309,11 +1309,11 @@ fn copyable(id: &'static str, text: String, label: Words, name: Words, ink: &Ink
 }
 
 fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
-    (SettingsPage::EVERY.iter())
-        .filter(|page| lists_devices | (**page != SettingsPage::Devices))
+    SettingsPage::every()
+        .filter(|page| lists_devices | (*page != SettingsPage::Devices))
         .map(|page| {
             let id = format!("settings/{}", page.slug()).into();
-            (id, page.name().said(t), *page)
+            (id, page.name().said(t), page)
         })
         .collect()
 }

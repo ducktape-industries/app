@@ -8,6 +8,7 @@ use ducktape_host::locale::Tongue;
 use ducktape_host::session::Shared;
 use ducktape_web_store::idb::{self, Update};
 use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
+use noded_client::fs::Disk;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -168,22 +169,31 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 
 async fn boot() {
     crate::tab_history::follow();
+    load_again_for_another_link();
+    let reads = crate::node::reads_asked();
     let setup_asked = crate::node::setup_asked();
     let path = crate::node::page()
         .location()
         .pathname()
         .unwrap_or_default();
-    let links = opened_by(&path);
+    let mut links = opened_by(&path);
+    if reads.is_some() && ducktape_app::asks_for_a_network(&links) {
+        links.clear();
+    }
     let asks_for_a_network = ducktape_app::asks_for_a_network(&links);
     if asks_for_a_network {
         crate::tab_history::stand_at(&format!("{PAGE_PATH}/"));
     }
-    let disk = match kept_files().await {
-        Ok(disk) => disk,
-        Err(error) => return show_unread(&error),
+    let disk: Box<dyn Disk> = match &reads {
+        Some(_) => Box::new(crate::os::disk::Passing::default()),
+        None => match kept_files().await {
+            Ok(disk) => Box::new(disk),
+            Err(error) => return show_unread(&error),
+        },
     };
+    let is_this_browsers = !asks_for_a_network & reads.is_none();
     let setup = match setup_asked {
-        None if !asks_for_a_network => crate::node::setup_left().await,
+        None if is_this_browsers => crate::node::setup_left().await,
         asked => asked,
     };
     let shell = Shell::of(crate::os::touch_is_the_primary_pointer(), setup.is_some());
@@ -211,7 +221,7 @@ async fn boot() {
         ))),
         Shell::Desk => application.with_assets(crate::icons::PageIcons),
     };
-    let os = crate::os::WebOs::new(disk, shell);
+    let os = crate::os::WebOs::new(disk, reads, shell);
     let handle = application
         .run_embedded(move |cx: &mut App| launch(node, links, os, setup, shell, reader, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
@@ -221,6 +231,15 @@ async fn kept_files() -> Result<crate::os::disk::WebDisk, JsValue> {
     idb::hear(hear_of_an_update);
     idb::open().await?;
     crate::os::disk::WebDisk::load().await
+}
+
+/// Another link typed over the one this page was opened by, alike but for what follows its `#`, moves nothing by itself.
+fn load_again_for_another_link() {
+    let changed = Closure::<dyn Fn()>::new(|| {
+        let _ = crate::node::page().location().reload();
+    });
+    crate::node::page().set_onhashchange(Some(changed.as_ref().unchecked_ref()));
+    changed.forget();
 }
 
 fn follow_visibility(inbound: Inbound) {
@@ -267,6 +286,7 @@ fn launch(
         );
     }
     ducktape_host::theme::configure_native_theme(cx);
+    let reads_only = os.reads_only();
     let os: Arc<dyn OsServices> = Arc::new(os);
     ducktape_host::contract::install(os.clone());
     crate::reader::offer(reader);
@@ -277,7 +297,10 @@ fn launch(
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
     };
-    let device = Arc::new(crate::push::Browser);
+    let device: Arc<dyn push::Device> = match reads_only {
+        true => Arc::new(crate::push::Unreached),
+        false => Arc::new(crate::push::Browser),
+    };
     let (shared, inbound) = match shell {
         Shell::Phone => {
             let started = ducktape_phone::shell::started(boot.os, boot.runner, device, node, cx);
@@ -297,9 +320,11 @@ fn launch(
     };
     crate::os::hear(inbound.clone());
     crate::tab_history::hear(inbound.clone());
-    crate::push::follow(inbound.clone());
+    if !reads_only {
+        crate::push::follow(inbound.clone());
+        crate::push::tell_of_the_home_screen(&shared, cx);
+    }
     follow_visibility(inbound);
-    crate::push::tell_of_the_home_screen(&shared, cx);
     crate::update::follow(shared, cx);
     crate::tab::follow(cx);
     cx.activate(true);

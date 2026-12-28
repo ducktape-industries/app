@@ -685,6 +685,7 @@
     "leave": "Leave",
     "lets_network_use_this_computer": "Lets {network} use this computer for what you allow, while the app is open.",
     "letting_your_recovery_words_open": "Letting your recovery words open messages on {network}",
+    "link": "Link",
     "links_are_closed_node_stays": "The links are closed. The node stays on until the other networks have heard it.",
     "links_could_not_be_closed": "The links could not be closed.",
     "lock": "Lock",

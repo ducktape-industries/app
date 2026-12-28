@@ -11,7 +11,7 @@ use crate::shell::entities::{
 use crate::shell::ink::{self, Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SWITCHER_TAIL, Standing, Surface};
+use ducktape_host::session::{KnownNetwork, Link, NetworkAction, Standing, Surface, switcher_tail};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use noded_client::endpoint::has_address;
@@ -459,7 +459,7 @@ impl Chrome {
                 )
             })
             .collect();
-        let tail = SWITCHER_TAIL.map(|action| {
+        let tail = switcher_tail().into_iter().map(|action| {
             let (id, label) = match action {
                 NetworkAction::Manage => (
                     "network-menu/manage",
@@ -488,6 +488,7 @@ impl Chrome {
                     .child(label),
             )
         });
+        let tail: Vec<_> = tail.collect();
         let count = networks.len();
         let body = div()
             .flex()
@@ -503,17 +504,19 @@ impl Chrome {
                     )),
             )
             .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .px(px(16.))
-                    .py(px(12.))
-                    .gap(px(8.))
-                    .border_t_1()
-                    .border_color(ink.line)
-                    .children(tail),
-            );
+            .when(!tail.is_empty(), |body| {
+                body.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .px(px(16.))
+                        .py(px(12.))
+                        .gap(px(8.))
+                        .border_t_1()
+                        .border_color(ink.line)
+                        .children(tail),
+                )
+            });
         if self.alone(cx) {
             return self.alone_card(
                 "network-menu",

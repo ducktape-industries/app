@@ -391,6 +391,10 @@ impl Join {
         matches!(self.shared.screen.read(cx).get(), Screen::Unlock { .. })
     }
 
+    fn link_has_ended(&self, cx: &App) -> bool {
+        self.unlocking(cx) & self.shared.account.read(cx).get().reads_only
+    }
+
     /// Why the address step got nowhere, as its field says it.
     fn problem(&self, cx: &App) -> Option<Phrase> {
         let session = self.shared.session.read(cx).get();
@@ -455,6 +459,43 @@ impl Join {
                     .child(words)
                     .child(self.stops_reaching(palette, cx)),
             )
+    }
+
+    fn ended_step(&self, cx: &mut Context<Self>) -> Div {
+        let palette = look::palette(cx);
+        let network = &self.shared.session.read(cx).get().network;
+        let [title, said] = ducktape_host::session::link_ended(network, Tongue::of(cx));
+        let title = palette
+            .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+            .text_center()
+            .heads("join/link-ended", 1, title)
+            .debug_selector(|| "join/link-ended".to_owned());
+        let said = palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+            .text_center()
+            .says("join/link-ended/next", said);
+        let again = button(
+            "join/link-ended/again",
+            say!(Tongue::of(cx), try_again),
+            Kind::Small,
+            None,
+            false,
+            palette,
+        )
+        .on_press(|_, _, _| _ = ducktape_host::contract::os().starts_over());
+        div()
+            .flex_grow(1.)
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(look::gap::SM))
+            .px(px(look::GUTTER))
+            .child(title)
+            .child(said)
+            .child(again)
     }
 
     fn stops_reaching(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1171,6 +1212,7 @@ impl Render for Join {
             Some(Step::Name) => self.name_step(window, cx),
             Some(Step::Recover) => self.recover_step(window, cx),
             Some(Step::Phrase) => self.phrase_step(cx),
+            Some(Step::Node) if self.link_has_ended(cx) => self.ended_step(cx),
             Some(Step::Node) => match self.reached_unasked(cx) {
                 Some(host) => self.reaching_step(&host, cx),
                 None => {

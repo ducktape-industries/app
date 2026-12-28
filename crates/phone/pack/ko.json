@@ -503,6 +503,10 @@
     "A light tap as you send, react or finish something.",
     "보내거나 반응을 붙이거나 일을 끝낼 때 손끝에 가볍게 톡 합니다."
   ],
+  "link_is_for_another_network": [
+    "This link is for {chain}, you're on {here}.",
+    "{chain}의 링크입니다. 지금 연결된 네트워크: {here}."
+  ],
   "link_or_qr_code_that": [
     "A link or QR code that lets one person in.",
     "한 사람이 들어올 수 있는 링크나 QR 코드를 만듭니다."

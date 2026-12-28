@@ -1,7 +1,7 @@
 //! Two tabs of the page are two `WebDisk`s over the one IndexedDB: neither's change puts back what the other's replaced,
 //! each reads what the other kept, and a change that did not land is answered so and read by no one.
 
-use super::WebDisk;
+use super::{Passing, WebDisk};
 use ducktape_web_store::idb;
 use noded_client::fs::{Bytes, Change, Disk as _};
 use std::path::Path;
@@ -191,4 +191,27 @@ async fn a_path_one_tab_holds_waits_in_the_other_until_it_is_let_go() {
     assert!(futures::poll!(&mut waiting).is_pending(), "held twice");
     drop(held);
     waiting.await.expect("held once the first let go");
+}
+
+#[wasm_bindgen_test]
+async fn the_files_of_a_page_that_only_reads_are_its_own_and_go_with_it() {
+    let (page, path) = (Passing::default(), Path::new("/web/config/known.json"));
+    for more in [b"one".to_vec(), b" two".to_vec()] {
+        assert!(page.append(path, more).await.expect("kept"));
+    }
+    let kept = page.read(path).expect("read");
+    assert_eq!(kept.as_deref(), Some(b"one two".as_slice()));
+    assert_eq!(page.latest(path).await.expect("read"), kept);
+    assert_eq!(super::kept_now(path).await.expect("read"), None);
+    assert_eq!(Passing::default().read(path).expect("read"), None);
+}
+
+#[wasm_bindgen_test]
+async fn a_file_held_by_one_reader_of_a_page_waits_for_it() {
+    let (page, path) = (Passing::default(), Path::new("/web/config/turn"));
+    let held = page.hold(path).await.expect("held");
+    let mut other = page.hold(path);
+    assert!(futures::poll!(&mut other).is_pending());
+    drop(held);
+    assert!(futures::poll!(&mut other).is_ready());
 }

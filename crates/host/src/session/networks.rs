@@ -251,8 +251,19 @@ impl KnownNetwork {
     }
 }
 
+/// Whether this app keeps the networks it reaches, so that they are added, ordered and left here. One that only reads was
+/// given one network by a link and keeps none.
+pub fn keeps_networks() -> bool {
+    !crate::contract::os().reads_only()
+}
+
 /// The actions every switcher ends its list with.
-pub const SWITCHER_TAIL: [NetworkAction; 2] = [NetworkAction::Add, NetworkAction::Manage];
+pub fn switcher_tail() -> Vec<NetworkAction> {
+    match keeps_networks() {
+        true => vec![NetworkAction::Add, NetworkAction::Manage],
+        false => Vec::new(),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -278,6 +289,14 @@ mod tests {
 
     fn known(recent: Vec<RecentEndpoint>) -> KnownState {
         KnownState::reached(recent)
+    }
+
+    #[test]
+    fn an_app_that_only_reads_offers_no_network_to_add_and_none_to_manage() {
+        assert_eq!(switcher_tail(), [NetworkAction::Add, NetworkAction::Manage]);
+        crate::contract::testing::reads_only_for_test(true);
+        assert_eq!(switcher_tail(), []);
+        crate::contract::testing::reads_only_for_test(false);
     }
 
     #[test]

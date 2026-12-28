@@ -22,7 +22,7 @@ mod tests;
 pub use cards::{Cards, Last, Shown, Up, lower, raise};
 pub use notices::{Kind, Notices, Off, Refusal};
 pub use push_contract::{Address, RelayAt};
-pub use wake::{Items, Woken};
+pub use wake::{Change, Items, Woken};
 
 use ducktape_host::contract::Lent;
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words};

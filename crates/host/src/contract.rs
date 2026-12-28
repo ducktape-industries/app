@@ -125,6 +125,11 @@ pub trait OsServices: Send + Sync + 'static {
     /// Not in SPEC §4.2's list: §4.8 leaves the throwaway in the desktop
     /// impl, and the host's query path needs a way to reach it.
     fn reader(&self) -> Arc<dyn noded_client::Signer>;
+    /// Whether a link that only reads opened this app: [`Self::reader`] is the key the link carries, whatever account
+    /// this device has, and no key of the device's own opens or is made.
+    fn reads_only(&self) -> bool {
+        false
+    }
     /// OS banners: post and withdraw. A click comes back as
     /// [`Signal::BannerClick`].
     fn banners(&self) -> &dyn Banners;
@@ -245,11 +250,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn videos(&self) -> Option<&dyn Videos> {
         None
     }
-    /// The host's update notice picked (its row or its banner): the newest
-    /// build runs in place of this one where the shell takes it at a word (a
-    /// page loads itself again), and `true`. `false`, the default: the app's
-    /// own updater says how (the desktop's Settings › Updates).
-    fn take_update(&self) -> bool {
+    /// The newest build starts in place of this one, from its beginning, where
+    /// the shell can at a word (a page loads itself again), and `true`: the
+    /// host's update notice picked (its row or its banner), or a link that only
+    /// reads tried again. `false`, the default: the app's own updater says how
+    /// it is updated (the desktop's Settings › Updates).
+    fn starts_over(&self) -> bool {
         false
     }
     /// Whether the person can be made to feel `haptic` by this device, whatever they chose
@@ -1579,6 +1585,15 @@ pub mod testing {
         static REVIVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
+    thread_local! {
+        static READS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// [`OsServices::reads_only`] on this test thread from now on.
+    pub fn reads_only_for_test(reads_only: bool) {
+        READS_ONLY.set(reads_only);
+    }
+
     /// `Limits::revives` on this test thread from now on.
     pub fn revives_for_test(revives: bool) {
         REVIVES.set(revives);
@@ -2341,6 +2356,10 @@ pub mod testing {
 
         fn reader(&self) -> Arc<dyn noded_client::Signer> {
             self.reader.clone()
+        }
+
+        fn reads_only(&self) -> bool {
+            READS_ONLY.get()
         }
 
         fn banners(&self) -> &dyn Banners {

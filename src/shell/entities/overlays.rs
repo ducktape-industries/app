@@ -108,7 +108,7 @@ pub(crate) enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(crate) const EVERY: &[Self] = &[
+    const EVERY: &[Self] = &[
         Self::Appearance,
         Self::Notifications,
         Self::Spotlight,
@@ -121,6 +121,11 @@ impl SettingsPage {
         Self::Networks,
         Self::About,
     ];
+
+    pub(crate) fn every() -> impl Iterator<Item = Self> {
+        let keeps_networks = ducktape_host::session::keeps_networks();
+        (Self::EVERY.iter().copied()).filter(move |page| keeps_networks | (*page != Self::Networks))
+    }
 
     pub(crate) fn slug(self) -> &'static str {
         match self {
@@ -138,7 +143,7 @@ impl SettingsPage {
     }
 
     pub(crate) fn of_slug(slug: &str) -> Option<Self> {
-        Self::EVERY.iter().copied().find(|page| page.slug() == slug)
+        Self::every().find(|page| page.slug() == slug)
     }
 
     pub(crate) fn name(self) -> Phrase {

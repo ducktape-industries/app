@@ -36,8 +36,8 @@ mod trails;
 mod wakes;
 
 pub use account::{
-    Account, AccountEvent, AccountState, Approving, KeysKept, Linking, Secret, Standing, Uninvited,
-    Visit,
+    Account, AccountEvent, AccountState, Approving, KeysKept, Linking, READ_ONLY, Secret, Standing,
+    Uninvited, Visit, link_ended,
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};
@@ -56,8 +56,8 @@ pub use local_nodes::{
     forgotten as node_forgotten, removed as node_removed,
 };
 pub use networks::{
-    ForgetAsk, KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
-    names_beside_notices, networks_of, node_of_chain, nodes_of_chain,
+    ForgetAsk, KnownNetwork, NetworkAction, Surface, chain_of_node, keeps_networks, known_networks,
+    names_beside_notices, networks_of, node_of_chain, nodes_of_chain, switcher_tail,
 };
 pub use node::{
     AccessSource, Direct, DoorAnswer, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach,

@@ -97,6 +97,11 @@ impl Part {
         Self::About,
     ];
 
+    fn every() -> impl Iterator<Item = Self> {
+        let keeps_networks = ducktape_host::session::keeps_networks();
+        (Self::EVERY.into_iter()).filter(move |part| keeps_networks | (*part != Self::Networks))
+    }
+
     fn named(self) -> Named {
         let (key, name, beside) = match self {
             Self::Account => (
@@ -139,7 +144,7 @@ impl Part {
     }
 
     pub(super) fn of_key(key: &str) -> Option<Self> {
-        Self::EVERY.into_iter().find(|part| part.named().key == key)
+        Self::every().find(|part| part.named().key == key)
     }
 
     fn heading(self, palette: Palette, t: Tongue) -> Div {
@@ -154,8 +159,8 @@ impl Part {
 }
 
 pub(super) fn tell_own_pages(cx: &gpui_kit::App) {
-    let named = Part::EVERY.map(Part::named).into_iter();
-    pages::publish(named.chain([pages::RECOVERY_WORDS]), Tongue::of(cx));
+    let named = Part::every().map(Part::named);
+    pages::publish(named.chain(pages::recovery_words()), Tongue::of(cx));
 }
 
 const THE_MOST: Phrase = crate::sentences::this_phones_most;
@@ -357,6 +362,7 @@ pub fn tab(
     let lists_devices = devices_shown || !drawn.allowed.is_empty();
     let costs = memory.costs.take();
     let me = heading.me.clone();
+    let reads_only = shared.account.read(cx).get().reads_only;
     let (face, name, under) = match me.clone() {
         Some((number, name)) => (
             home::person(&name, &heading.face, 40., palette)
@@ -366,7 +372,10 @@ pub fn tab(
         ),
         None => (
             home::avatar("", 40., palette),
-            say!(t, no_account_yet),
+            match reads_only {
+                true => ducktape_host::session::READ_ONLY.said(t),
+                false => say!(t, no_account_yet),
+            },
             Words::as_is(heading.network.clone()),
         ),
     };
@@ -398,7 +407,8 @@ pub fn tab(
         );
     let account_program = drawn.view_of(abi::role::PROGRAMS, &rows);
     let mut program: Vec<Stateful<Div>> = Vec::new();
-    let of_an_account = account_program.filter(|_| !drawn.without_an_account);
+    let of_nobody = reads_only | drawn.without_an_account;
+    let of_an_account = account_program.filter(|_| !of_nobody);
     if let Some(view) = of_an_account {
         let sections = [
             (
@@ -567,12 +577,13 @@ pub fn tab(
         .child(Part::Phone.heading(palette, t))
         .children(notifications::refused(palette, cx))
         .child(phone)
-        .child(storage)
+        .children((!reads_only).then_some(storage))
         .children(share_log);
-    let networks = div()
-        .child(Part::Networks.heading(palette, t))
-        .children(network_rows(&drawn, palette, cx))
-        .child(add_network);
+    let networks = div().when(ducktape_host::session::keeps_networks(), |page| {
+        page.child(Part::Networks.heading(palette, t))
+            .children(network_rows(&drawn, palette, cx))
+            .child(add_network)
+    });
     let looks = div()
         .child(Part::Appearance.heading(palette, t))
         .child(appearance(shared, &stops, palette, cx))

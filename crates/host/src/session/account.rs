@@ -54,6 +54,8 @@ pub struct AccountState {
     pub welcome: bool,
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
+    /// [`contract::OsServices::reads_only`].
+    pub reads_only: bool,
     pub recovery: backend::RecoveryWords,
     pub keys_kept: KeysKept,
 }
@@ -65,6 +67,17 @@ pub struct Uninvited {
     pub about: Words,
     pub opens_here: bool,
 }
+
+/// What a person reads, and what they do about it, where the link that opened this app no longer opens `network`.
+pub fn link_ended(network: &str, t: Tongue) -> [Words; 2] {
+    [
+        say!(t, link_no_longer_opens_network, network),
+        say!(t, ask_who_gave_it_for),
+    ]
+}
+
+/// What stands where an account would, in an app that a link opened only to read.
+pub const READ_ONLY: Phrase = crate::sentences::read_only;
 
 const MADE_WITHOUT_A_PASSKEY: Phrase = crate::sentences::create_your_account_without_one;
 
@@ -166,6 +179,8 @@ pub enum Standing {
     NoAccount,
     /// The key's account, its number and name, as a node last named it.
     Account(u64, String),
+    /// A link that only reads opened this app: no account is here, and none is made or opened.
+    ReadsOnly,
 }
 
 impl AccountState {
@@ -173,6 +188,9 @@ impl AccountState {
         let seat_open = matches!(self.key, backend::KeySeat::Open(_));
         let signs_here = seat_open || self.guest_signs_with_home_key;
         let opening = self.key == backend::KeySeat::Opening;
+        if self.reads_only {
+            return Standing::ReadsOnly;
+        }
         match (signs_here, opening, &self.account) {
             (true, _, None) => Standing::Checking,
             (true, _, Some(None)) if self.guest_signs_with_home_key => Standing::Checking,
@@ -237,6 +255,13 @@ pub enum AccountEvent {
     OnlyKeyMayGo(bool),
 }
 
+/// How far this app is in learning whether the network answers its reads with no key of a person's open.
+enum Reading {
+    Unasked,
+    Asked { _asking: Task<()> },
+    Answered,
+}
+
 struct KeyMove {
     ended: async_channel::Receiver<()>,
     _moving: Task<()>,
@@ -265,7 +290,7 @@ pub struct Account {
     approve_found: Option<Request>,
     let_in: Option<Task<()>>,
     seat_moves: Option<Task<()>>,
-    reading_asked: Option<Task<()>>,
+    reading: Reading,
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     link_request: Option<u64>,
@@ -304,7 +329,10 @@ impl Account {
         keys: backend::KeySeats,
     ) -> Self {
         Self {
-            state: AccountState::default(),
+            state: AccountState {
+                reads_only: contract::os().reads_only(),
+                ..AccountState::default()
+            },
             screen,
             prefs,
             known,
@@ -320,7 +348,7 @@ impl Account {
             approve_found: None,
             let_in: None,
             seat_moves: None,
-            reading_asked: None,
+            reading: Reading::Unasked,
             call: None,
             link: None,
             link_request: None,
@@ -420,9 +448,9 @@ impl Account {
     }
 
     fn entry_screen(&self) -> Screen {
-        match self.guest {
-            Some(_) => Screen::Desk,
-            None => Screen::Unlock { awaiting: false },
+        match self.guest.is_some() | self.state.reads_only {
+            true => Screen::Desk,
+            false => Screen::Unlock { awaiting: false },
         }
     }
 
@@ -591,7 +619,7 @@ impl Account {
     pub fn leave_network(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.seat_moves = None;
-        self.reading_asked = None;
+        self.reading = Reading::Unasked;
         self.recovery_read = None;
         self.call = None;
         self.link = None;
@@ -610,10 +638,12 @@ impl Account {
         self.let_in = None;
         let welcome = self.state.welcome;
         let passkeys_refused = self.state.passkeys_refused.clone();
+        let reads_only = self.state.reads_only;
         self.edit(
             |state| {
                 *state = AccountState {
                     welcome,
+                    reads_only,
                     passkeys_refused,
                     ..AccountState::default()
                 }
@@ -694,7 +724,7 @@ impl Account {
 
     fn open_key(&mut self, unlock: bool, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.guest.is_some() || self.keyring.is_empty() {
+        if self.guest.is_some() || self.state.reads_only || self.keyring.is_empty() {
             return;
         }
         let asks = match (self.attended, self.keys.answer()) {
@@ -805,7 +835,7 @@ impl Account {
     }
 
     fn ask_whether_it_answers_without_key(&mut self, cx: &mut Context<Self>) {
-        self.reading_asked = Some(cx.spawn(async move |this, cx| {
+        let asking = cx.spawn(async move |this, cx| {
             let Ok(Some((client, network))) = this.update(cx, |this, cx| this.offering_reading(cx))
             else {
                 return;
@@ -815,16 +845,28 @@ impl Account {
             let _ = this.update(cx, |this, cx| {
                 this.heard_whether_it_answers_without_key(said, cx);
             });
-        }));
+        });
+        self.reading = Reading::Asked { _asking: asking };
+    }
+
+    /// The node refused a read by the key this app reads with. An app that reads by a link has only that key, which may
+    /// have been taken back since the network answered it, so the network is asked again.
+    pub(super) fn refused_as_it_reads(&mut self, cx: &mut Context<Self>) {
+        let reads_by_a_link = self.state.reads_only & self.guest.is_none();
+        let answered = matches!(self.reading, Reading::Answered);
+        if reads_by_a_link & answered & self.state.network_answers_without_key {
+            self.ask_whether_it_answers_without_key(cx);
+        }
     }
 
     fn offering_reading(
         &self,
         cx: &Context<Self>,
     ) -> Option<(backend::RpcClient, backend::NetworkSeat)> {
-        let is_seen_at_the_key = self.attended & self.is_at_the_key(cx);
+        let decides_the_screen = self.is_at_the_key(cx) | self.state.reads_only;
         let has_a_node = !self.node().is_empty();
-        (is_seen_at_the_key & has_a_node).then(|| (self.client(), self.seat.clone()))
+        (self.attended & decides_the_screen & has_a_node)
+            .then(|| (self.client(), self.seat.clone()))
     }
 
     pub fn heard_whether_it_answers_without_key(
@@ -834,9 +876,13 @@ impl Account {
     ) {
         match said {
             Ok(answers) => {
+                self.reading = Reading::Answered;
                 self.edit(|state| state.network_answers_without_key = answers, cx);
+                if self.state.reads_only & self.guest.is_none() & !answers {
+                    self.show(Screen::Unlock { awaiting: false }, cx);
+                }
             }
-            Err(_) => self.reading_asked = None,
+            Err(_) => self.reading = Reading::Unasked,
         }
     }
 
@@ -982,7 +1028,7 @@ impl Account {
                 Some(backend::KeySeat::Open(visit.signer.clone()))
             }
             Some(_) => None,
-            None => Some(self.state.key.clone()),
+            None => (!self.state.reads_only).then(|| self.state.key.clone()),
         }
     }
 
@@ -1027,7 +1073,7 @@ impl Account {
         if self.unanswered.is_some() {
             self.resolve(cx);
         }
-        if self.reading_asked.is_none() {
+        if matches!(self.reading, Reading::Unasked) {
             self.ask_whether_it_answers_without_key(cx);
         }
         let asks_again = std::mem::take(&mut self.shown_phrases_unanswered);
@@ -2432,6 +2478,22 @@ mod tests {
                 ..AccountState::default()
             };
             assert_eq!(state.standing(), standing, "{key:?} {account:?}");
+        }
+    }
+
+    #[test]
+    fn whoever_came_by_a_link_that_only_reads_has_no_account_whatever_this_device_holds() {
+        for key in [
+            backend::KeySeat::Closed,
+            backend::KeySeat::Open("ab".into()),
+        ] {
+            let state = AccountState {
+                key: key.clone(),
+                account: Some(Some((7, "ada".to_string()))),
+                reads_only: true,
+                ..AccountState::default()
+            };
+            assert_eq!(state.standing(), Standing::ReadsOnly, "{key:?}");
         }
     }
 

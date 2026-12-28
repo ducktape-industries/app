@@ -12,6 +12,7 @@ mod key;
 mod passkeys;
 pub mod secrets;
 
+use crate::node::ReadsLink;
 use crate::shell::Shell;
 pub use banners::{bannered, hear, permission};
 use ducktape_host::contract::{
@@ -22,6 +23,7 @@ use ducktape_host::contract::{
 use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::memory::{Figure, OsMemory};
 use ducktape_web_store::{idb, turns::UNGRANTED};
+use noded_client::fs::Disk;
 use std::path::PathBuf;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -40,14 +42,16 @@ pub(crate) fn tongue() -> Tongue {
 
 pub struct WebOs {
     dirs: Dirs,
-    disk: disk::WebDisk,
+    disk: Box<dyn Disk>,
+    reads: Option<ReadsLink>,
     reader: Arc<dyn noded_client::Signer>,
     shell: Shell,
 }
 
 impl WebOs {
-    pub fn new(disk: disk::WebDisk, shell: Shell) -> Self {
+    pub fn new(disk: Box<dyn Disk>, reads: Option<ReadsLink>, shell: Shell) -> Self {
         let root = PathBuf::from("/web");
+        let given = reads.as_ref().and_then(|link| link.seed);
         Self {
             dirs: Dirs {
                 cache: root.join("cache"),
@@ -58,7 +62,8 @@ impl WebOs {
                 views_override: None,
             },
             disk,
-            reader: Arc::new(reader_key()),
+            reads,
+            reader: Arc::new(reader_key(given.unwrap_or_else(thrown_away))),
             shell,
         }
     }
@@ -70,13 +75,17 @@ pub fn kept_secrets() -> Option<&'static dyn Secrets> {
     sealing.then_some(&secrets::WebSecrets as &dyn Secrets)
 }
 
-fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
-    use commonware_codec::{Copying, DecodeExt as _};
+fn thrown_away() -> [u8; 32] {
     use rand::RngCore as _;
     let mut seed = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut seed);
+    seed
+}
+
+fn reader_key(seed: [u8; 32]) -> commonware_cryptography::ed25519::PrivateKey {
+    use commonware_codec::{Copying, DecodeExt as _};
     commonware_cryptography::ed25519::PrivateKey::decode(Copying(seed.as_slice()))
-        .expect("32 random bytes decode")
+        .expect("any 32 bytes are a seed")
 }
 
 /// Why the browser refused: in the shell's words where it has them, else in the browser's own.
@@ -100,7 +109,7 @@ pub(crate) fn touch_is_the_primary_pointer() -> bool {
 
 impl WebOs {
     fn chain_of(&self, keyring: &str) -> Result<String, KeyRefusal> {
-        noded_client::keyring::chain(&self.disk, &self.dirs.remotes, keyring)
+        noded_client::keyring::chain(&*self.disk, &self.dirs.remotes, keyring)
             .map_err(|error| KeyRefusal::Broken(phrase!(this_browser_cant_tell_which, error)))
     }
 }
@@ -110,8 +119,8 @@ impl OsServices for WebOs {
         &self.dirs
     }
 
-    fn disk(&self) -> &dyn noded_client::fs::Disk {
-        &self.disk
+    fn disk(&self) -> &dyn Disk {
+        &*self.disk
     }
 
     fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
@@ -153,7 +162,7 @@ impl OsServices for WebOs {
     }
 
     fn secrets(&self) -> Option<&dyn Secrets> {
-        kept_secrets()
+        kept_secrets().filter(|_| !self.reads_only())
     }
 
     fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
@@ -176,6 +185,10 @@ impl OsServices for WebOs {
         self.reader.clone()
     }
 
+    fn reads_only(&self) -> bool {
+        self.reads.is_some()
+    }
+
     fn open_web_page(&self, url: &str) -> bool {
         open_in_a_tab_of_its_own(url);
         true
@@ -183,7 +196,8 @@ impl OsServices for WebOs {
 
     fn open_window(&self, address: &str) -> NewWindow {
         ducktape_app::open_web_window(address, |address| {
-            open_in_a_tab_of_its_own(&crate::page::page_of(address))
+            let hash = self.reads.as_ref().map_or("", |link| &link.hash);
+            open_in_a_tab_of_its_own(&format!("{}{hash}", crate::page::page_of(address)))
         })
     }
 
@@ -206,7 +220,7 @@ impl OsServices for WebOs {
         Some(&passkeys::WebPasskeys)
     }
 
-    fn take_update(&self) -> bool {
+    fn starts_over(&self) -> bool {
         crate::node::page().location().reload().is_ok()
     }
 
@@ -319,7 +333,7 @@ mod tests {
     use wasm_bindgen_test::wasm_bindgen_test;
 
     async fn seated(os: &WebOs, genesis: [u8; 32]) -> Vec<u8> {
-        let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", 1, &genesis);
+        let keyring = noded_client::keyring::bind(&*os.disk, &os.dirs.remotes, "tabs", 1, &genesis);
         let keyring = keyring.await.expect("bound");
         let key = os.make_device_key(&keyring).await.expect("a key");
         key.public_key()
@@ -346,8 +360,11 @@ mod tests {
     async fn two_tabs_binding_one_name_to_two_chains_seat_two_keys() {
         key::tests::on_the_pages_own_workers();
         idb::open().await.expect("IndexedDB opens");
-        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), Shell::Desk);
-        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), Shell::Desk);
+        let tab = async || {
+            let mirror = disk::WebDisk::load().await.expect("a mirror");
+            WebOs::new(Box::new(mirror), None, Shell::Desk)
+        };
+        let (first_tab, second_tab) = (tab().await, tab().await);
         let first = seated(&first_tab, [1; 32]).await;
         let second = seated(&second_tab, [2; 32]).await;
         assert_ne!(first, second, "one key crossed two chains");

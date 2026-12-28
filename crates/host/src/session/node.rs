@@ -662,13 +662,20 @@ impl Session {
             let asks_whose_the_key_is = |this: &mut Self, cx: &mut Context<Self>| {
                 this.account.update(cx, |account, cx| account.resolve(cx))
             };
-            Self::hear(heard, cx, asks_whose_the_key_is, asks_whose_the_key_is)
+            let refused = |this: &mut Self, cx: &mut Context<Self>| {
+                this.account.update(cx, |account, cx| {
+                    account.resolve(cx);
+                    account.refused_as_it_reads(cx);
+                })
+            };
+            Self::hear(heard, cx, asks_whose_the_key_is, refused)
         });
         self.heard = programs.into_iter().chain(identity).collect();
     }
 
     /// Has everything asked again, as at a first connect, once the node refused who read before: another key, or this
-    /// one while it held another account or none. `refused`: whom a node refused just now.
+    /// one while it held another account or none. `refused`: whom a node refused just now, which the account hears where
+    /// it is who reads still.
     fn hears_as_its_reader(
         &mut self,
         refused: Option<backend::RefusedReader>,
@@ -681,6 +688,9 @@ impl Session {
         let account = self.account.read(cx).get().number();
         self.readers.entry(key.clone()).or_default();
         let refused = refused.filter(|refused| refused.chain == seat.chain());
+        if refused.as_ref().is_some_and(|refused| refused.key == key) {
+            (self.account).update(cx, |account, cx| account.refused_as_it_reads(cx));
+        }
         if let Some(held) = refused.and_then(|refused| self.readers.get_mut(&refused.key)) {
             held.get_or_insert(account);
         }

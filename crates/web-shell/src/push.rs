@@ -8,7 +8,7 @@ use ducktape_host::runtime::notify::Click;
 use ducktape_host::session::Shared;
 use gpui_kit::App;
 use noded_client::hex::hex_encode;
-use push::{Address, Allowed, Device, Kept, Kind, RelayAt, Woken};
+use push::{Address, Allowed, Change, Device, Items, Kept, Kind, RelayAt, Woken};
 use std::sync::{Arc, OnceLock};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
@@ -80,6 +80,54 @@ impl Device for Browser {
 }
 
 type Moves = (async_channel::Sender<()>, async_channel::Receiver<()>);
+
+/// A page opened by a link that only reads: no push comes to it, and what this browser keeps for the pushes of a person
+/// who has an account in it is neither read nor changed.
+pub struct Unreached;
+
+impl Device for Unreached {
+    fn kind(&self) -> Kind {
+        Kind::Browser
+    }
+
+    fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
+        Box::pin(std::future::ready(None))
+    }
+
+    fn allowed(&self) -> Allowed {
+        Allowed::Yes
+    }
+
+    fn moved(&self) -> async_channel::Receiver<()> {
+        moves().1.clone()
+    }
+
+    fn items(&self) -> Option<Kept> {
+        Some(Arc::new(NothingKept))
+    }
+
+    fn reads_unwoken(&self) -> bool {
+        false
+    }
+
+    fn show(&self, _: Woken) {}
+
+    fn allow(&self) -> Option<Box<dyn Fn()>> {
+        None
+    }
+}
+
+struct NothingKept;
+
+impl Items for NothingKept {
+    fn get<'a>(&'a self, _: &'a str) -> rt::Fut<'a, Result<Option<Vec<u8>>, Phrase>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
+    fn change<'a>(&'a self, _: &'a str, _: Change<'a>) -> rt::Fut<'a, Result<(), Phrase>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
 
 fn moves() -> &'static Moves {
     static MOVES: OnceLock<Moves> = OnceLock::new();

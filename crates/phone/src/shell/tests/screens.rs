@@ -128,4 +128,17 @@ pub(super) fn the_steps_of_joining(
         run_out(cx);
         visit(&format!("{screen:?}"), cx);
     }
+    shared.account.update(cx, |account, cx| {
+        let mut state = account.get().clone();
+        state.reads_only = true;
+        account.seed(state, None, None, cx);
+    });
+    let ended = Screen::Unlock { awaiting: false };
+    shared.screen.update(cx, |shown, cx| shown.set(ended, cx));
+    run_out(cx);
+    for held in ["join/link-ended", "join/link-ended/again"] {
+        assert!(cx.debug_bounds(held).is_some(), "{held} is not drawn");
+    }
+    assert!(cx.debug_bounds("join/node").is_none());
+    visit("a link that opens nothing any more", cx);
 }

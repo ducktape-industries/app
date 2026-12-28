@@ -2447,7 +2447,7 @@ impl Root {
         }
         let chain = self.shared.session.read(cx).get().chain.clone();
         match notify::row_opens(chain, notice.clone(), None) {
-            Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
+            Some(Banner::Updates) => _ = ducktape_host::contract::os().starts_over(),
             Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
             Some(Banner::Link { link, .. }) => self.take_link(link, cx),
             Some(Banner::WhetherNoticesShow) => {
@@ -2567,11 +2567,11 @@ impl Root {
         } else {
             Phrase::as_is(network)
         };
-        self.alert(
-            phrase!(another_network),
-            phrase!(this_link_is_for_chain, chain, here),
-            cx,
-        );
+        let said = match ducktape_host::session::keeps_networks() {
+            true => phrase!(this_link_is_for_chain, chain, here),
+            false => phrase!(link_is_for_another_network, chain, here),
+        };
+        self.alert(phrase!(another_network), said, cx);
     }
 
     fn refused(&self, said: Phrase, cx: &mut App) {
@@ -3072,7 +3072,7 @@ impl Root {
                     .justify_end()
                     .gap(px(look::gap::XXS))
                     .child(ok)
-                    .child(add),
+                    .children(ducktape_host::session::keeps_networks().then_some(add)),
             );
         let scrim = div()
             .id("alert/scrim")

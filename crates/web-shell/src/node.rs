@@ -18,6 +18,30 @@ pub fn setup_asked() -> Option<String> {
     (!code.is_empty()).then_some(code)
 }
 
+const READS: &str = "#reads=";
+
+/// A link that only reads: the key it carries, as the 32 bytes of its seed in hex after `#reads=`. The words stay in
+/// the address, so a page loaded again or an address sent on reads too, and every tab this page opens is given them.
+/// Where they name no key, no key of this browser's is used for them either: a network that answers its own accounts
+/// alone then says the link opens nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadsLink {
+    pub seed: Option<[u8; 32]>,
+    pub hash: String,
+}
+
+impl ReadsLink {
+    fn of(hash: String) -> Option<Self> {
+        let seed = noded_client::hex::hex_decode(hash.strip_prefix(READS)?);
+        let seed = seed.ok().and_then(|seed| seed.try_into().ok());
+        Some(Self { seed, hash })
+    }
+}
+
+pub fn reads_asked() -> Option<ReadsLink> {
+    ReadsLink::of(page().location().hash().ok()?)
+}
+
 /// The code of the founding this browser keeps for the node that serves the page: one left halfway is gone on with, as
 /// its setup link would, since the network's desk stands empty until it is over.
 pub async fn setup_left() -> Option<String> {
@@ -64,7 +88,7 @@ pub fn of_link(link: &str, networks: &[NetworkRecord]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::reached_before;
+    use super::{READS, reached_before};
     use ducktape_host::backend::{NetworkRecord, NodeRecord};
     use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -78,6 +102,27 @@ mod tests {
                 ..NodeRecord::default()
             }],
             ..NetworkRecord::default()
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn the_push_worker_knows_a_link_that_only_reads() {
+        let worker = include_str!("../www/push.js");
+        assert!(worker.contains(&format!("const READS = \"{READS}\";")));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_link_that_only_reads_carries_its_key_after_its_hash() {
+        let read = |hash: &str| super::ReadsLink::of(hash.to_owned());
+        let given = format!("#reads={}", "0a".repeat(32));
+        let link = read(&given).expect("a link that reads");
+        assert_eq!((link.seed, link.hash), (Some([10; 32]), given));
+        for cut_short in ["#reads=", "#reads=0a0a", "#reads=words"] {
+            let link = read(cut_short).expect("a link that reads");
+            assert_eq!((link.seed, link.hash.as_str()), (None, cut_short));
+        }
+        for other in ["", "#", "#setup=0a"] {
+            assert_eq!(read(other), None, "{other}");
         }
     }
 

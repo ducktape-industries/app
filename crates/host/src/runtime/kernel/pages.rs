@@ -18,6 +18,12 @@ pub const RECOVERY_WORDS: Named = Named {
     beside: crate::sentences::recovery_key_for_when_no,
 };
 
+/// [`RECOVERY_WORDS`], which no app that only reads has: it opens no key.
+pub fn recovery_words() -> Option<Named> {
+    let opens_a_key = !crate::contract::os().reads_only();
+    opens_a_key.then_some(RECOVERY_WORDS)
+}
+
 type Watch = tokio::sync::watch::Sender<HostPages>;
 
 fn pages() -> &'static Watch {

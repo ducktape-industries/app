@@ -1468,6 +1468,66 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_link_that_only_reads_offers_no_account_and_no_other_network(cx: &mut TestAppContext) {
+    ducktape_host::contract::testing::reads_only_for_test(true);
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
+        let mut seed = seeds::desk().drawn_as(layout);
+        seed.account.key = crate::backend::KeySeat::Closed;
+        seed.account.reads_only = true;
+        let (_view, mut native) = open(seed, cx);
+        let nodes = native.update(draw);
+        let drawn = |id: &str| {
+            let nodes = nodes.as_array().expect("nodes");
+            nodes.iter().any(|node| node["id"] == format!("shell:{id}"))
+        };
+        assert!(drawn("settings"), "{layout:?}: no bar in {nodes}");
+        assert!(
+            nodes.to_string().contains("Read only"),
+            "{layout:?}: {nodes}"
+        );
+        for gone in [
+            "sign-in",
+            "rail-account",
+            "network-rail/add",
+            "network-rail/manage",
+        ] {
+            assert!(!drawn(gone), "{layout:?}: {gone} in {nodes}");
+        }
+    }
+    ducktape_host::contract::testing::reads_only_for_test(false);
+}
+
+#[gpui_kit::test]
+fn an_app_that_only_reads_has_no_page_for_networks_in_its_settings(cx: &mut TestAppContext) {
+    let settings = Overlay::Settings(SettingsPage::Appearance);
+    for reads_only in [false, true] {
+        ducktape_host::contract::testing::reads_only_for_test(reads_only);
+        let (_view, mut native) = open((seeds::desk(), settings), cx);
+        let nodes = native.update(draw);
+        find(&nodes, "Tab", "Appearance");
+        let mut nodes = nodes.as_array().expect("nodes").iter();
+        let has_networks = nodes.any(|node| node["role"] == "Tab" && node["name"] == "Networks");
+        assert_eq!(has_networks, !reads_only);
+    }
+    ducktape_host::contract::testing::reads_only_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_link_that_opens_nothing_any_more_says_so_and_asks_for_no_key(cx: &mut TestAppContext) {
+    let mut seed = Seed::boot();
+    seed.screen = Screen::Unlock { awaiting: false };
+    seed.account.reads_only = true;
+    let (_view, mut native) = open(seed, cx);
+    let nodes = native.update(draw);
+    find(&nodes, "Button", "Try again");
+    let said = nodes.to_string();
+    assert!(said.contains("This link no longer opens"), "{said}");
+    for asks in ["Unlock", "Sign in to", "Read without a key"] {
+        assert!(!said.contains(asks), "{asks}: {said}");
+    }
+}
+
+#[gpui_kit::test]
 fn the_account_button_waits_until_the_account_is_known(cx: &mut TestAppContext) {
     use crate::backend::KeySeat;
     let opened = || KeySeat::Open("ab".into());

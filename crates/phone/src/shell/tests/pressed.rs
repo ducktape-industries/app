@@ -332,6 +332,32 @@ fn the_alert_of_another_networks_link_leads_to_adding_it(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_phone_that_only_reads_offers_no_network_to_add_or_manage(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::reads_only_for_test;
+    let (root, _, cx) = connected(cx);
+    let shown = |id: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(id).is_some();
+    for reads_only in [false, true] {
+        reads_only_for_test(reads_only);
+        let (title, line) = (Phrase::as_is("Another network"), Phrase::as_is("Far."));
+        root.update(cx, |root, cx| root.alert(title, line, cx));
+        run_out(cx);
+        assert_eq!(shown("alert/add", cx), !reads_only);
+        click("alert/ok", cx);
+        taps("tab/account", cx);
+        assert_eq!(shown("account/add-network", cx), !reads_only);
+        taps("tab/home", cx);
+        taps("home/networks", cx);
+        assert!(shown("networks", cx));
+        for offered in ["networks/add", "networks/manage"] {
+            assert_eq!(shown(offered, cx), !reads_only, "{offered}");
+        }
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+    }
+    reads_only_for_test(false);
+}
+
+#[gpui_kit::test]
 fn a_tab_pressed_shows_its_page_from_its_top(cx: &mut TestAppContext) {
     let (root, _, cx) = connected(cx);
     short(cx);

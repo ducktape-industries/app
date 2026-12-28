@@ -42,12 +42,12 @@ use std::task::Poll;
 use view_wire::methods::{LinkPlace, SlotEnd, SlotQuestion};
 
 fn tell_own_pages(cx: &App) {
-    let settings = SettingsPage::EVERY.iter().map(|page| pages::Named {
+    let settings = SettingsPage::every().map(|page| pages::Named {
         key: page.slug(),
         name: page.name(),
         beside: page.beside(),
     });
-    let named = settings.chain([pages::RECOVERY_WORDS]);
+    let named = settings.chain(pages::recovery_words());
     pages::publish(named, ducktape_host::locale::Tongue::of(cx));
 }
 
@@ -2160,7 +2160,7 @@ impl Windows {
             Standing::NoAccount => {
                 account.update(cx, |account, cx| account.create_account(cx));
             }
-            Standing::Checking | Standing::SignedOut => {}
+            Standing::Checking | Standing::SignedOut | Standing::ReadsOnly => {}
         }
     }
 
@@ -4185,7 +4185,7 @@ impl Windows {
                 None
             }
             Opened::Updates => {
-                if !ducktape_host::contract::os().take_update() {
+                if !ducktape_host::contract::os().starts_over() {
                     self.open_settings(Some(SettingsPage::Updates), cx)
                 }
                 None

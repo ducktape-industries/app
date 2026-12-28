@@ -26,6 +26,60 @@ pub struct WebDisk {
     tab: u64,
 }
 
+/// The files of a page opened by a link that only reads, kept no longer than the page: what this browser keeps for a
+/// person who has an account in it is neither read nor changed.
+#[derive(Default)]
+pub struct Passing {
+    kept: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    turns: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Passing {
+    fn keeps(&self, path: &Path, next: impl FnOnce(Bytes) -> Result<Rows>) -> Answer<bool> {
+        let mut kept = locked(&self.kept);
+        let rows = next(kept.get(path).cloned());
+        let moved = rows.map(|rows| {
+            let moves = !rows.is_empty();
+            for (path, bytes) in rows {
+                match bytes {
+                    Some(bytes) => kept.insert(path, bytes),
+                    None => kept.remove(&path),
+                };
+            }
+            moves
+        });
+        Box::pin(std::future::ready(moved))
+    }
+}
+
+impl Disk for Passing {
+    fn read(&self, path: &Path) -> Result<Bytes> {
+        Ok(locked(&self.kept).get(path).cloned())
+    }
+
+    fn latest(&self, path: &Path) -> Answer<Bytes> {
+        Box::pin(std::future::ready(self.read(path)))
+    }
+
+    fn change(&self, path: &Path, _private: bool, change: Change) -> Answer<bool> {
+        self.keeps(path, |kept| changed(path, &change, kept))
+    }
+
+    fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool> {
+        self.keeps(path, |kept| {
+            Ok(vec![(path.to_owned(), Some(appended(kept, &bytes)))])
+        })
+    }
+
+    fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
+        let turn = locked(&self.turns)
+            .entry(path.to_owned())
+            .or_default()
+            .clone();
+        Box::pin(async move { Ok(Box::new(turn.lock_owned().await) as Box<dyn Send>) })
+    }
+}
+
 #[derive(Default)]
 struct Mirror {
     landed: HashMap<PathBuf, Row>,
@@ -199,8 +253,8 @@ impl Disk for WebDisk {
     }
 }
 
-fn locked(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
-    mirror.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn ended<T: 'static>(told: oneshot::Receiver<Result<T>>) -> Answer<T> {

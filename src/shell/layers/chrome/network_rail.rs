@@ -12,7 +12,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Curve};
 use ducktape_host::render::{Worn, breathing, mark_place, network_mark};
 use ducktape_host::runtime::notify::OpensIn;
-use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface};
+use ducktape_host::session::{KnownNetwork, NetworkAction, Surface, switcher_tail};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -175,7 +175,7 @@ impl Chrome {
                 windows.update(cx, |windows, cx| windows.act(action, &from, cx));
             });
         let t = Tongue::of(cx);
-        let tail: Vec<Stateful<Div>> = SWITCHER_TAIL
+        let tail: Vec<Stateful<Div>> = switcher_tail()
             .into_iter()
             .map(|action| self.tail_tile(action, ink, t).mx(px(GAP)))
             .collect();
@@ -225,8 +225,10 @@ impl Chrome {
                     .children(tiles)
                     .child(end),
             )
-            .child(div().mx(px(GAP)).h(px(1.)).flex_shrink_0().bg(ink.line))
-            .children(tail)
+            .when(!tail.is_empty(), |rail| {
+                rail.child(div().mx(px(GAP)).h(px(1.)).flex_shrink_0().bg(ink.line))
+                    .children(tail)
+            })
             .into_any_element()
     }
 

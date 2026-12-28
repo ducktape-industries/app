@@ -220,6 +220,7 @@
     "key_store_names_where_this": "The key store names where this key is kept as `{other}`, which this app does not read yet.",
     "key_store_refused": "The key store refused: {why}",
     "key_stores_work_did_not": "the key store's work did not finish",
+    "link_is_for_another_network": "This link is for {chain}, you're on {here}.",
     "link_or_qr_code_that": "A link or QR code that lets one person in.",
     "most_places_still_connect": "Most places still connect.",
     "most_program_may_use": "the most a program may use",

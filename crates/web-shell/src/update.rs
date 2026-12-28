@@ -1,6 +1,6 @@
 //! A newer page than the one running: on each return to the tab and each return online the page's own index is
 //! read again, and once it imports another build of this script the host's update notice goes up, whose row
-//! loads the page again (`OsServices::take_update`).
+//! loads the page again (`OsServices::starts_over`).
 
 use ducktape_host::locale::Phrase;
 use ducktape_host::session::Shared;

@@ -506,7 +506,7 @@ impl Halo {
         let run = match self.account.read(cx).get().standing() {
             Standing::SignedOut => Run::Waits(WaitsFor::SignIn),
             Standing::NoAccount => Run::Waits(WaitsFor::Account),
-            Standing::Checking | Standing::Account(..) => Run::Off,
+            Standing::Checking | Standing::Account(..) | Standing::ReadsOnly => Run::Off,
         };
         self.edit(|state| state.run = run, cx);
     }

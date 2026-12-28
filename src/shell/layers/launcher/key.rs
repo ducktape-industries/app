@@ -5,13 +5,44 @@
 use super::super::super::entities::{Progress, Screen, waited};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, progress, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, progress, row, step_rows};
 use crate::a11y::Named as _;
 use ducktape_host::backend::KeySeat;
 use ducktape_host::locale::Tongue;
 use gpui_kit::*;
 
 impl LauncherLayer {
+    fn link_ended(&self, network: &str, window: &mut Window, cx: &App) -> AnyElement {
+        let t = Tongue::of(cx);
+        let [headline, lead] = ducktape_host::session::link_ended(network, t);
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
+        let again = ink::button(
+            "link-again",
+            say!(t, try_again),
+            Kind::Primary,
+            |_| _ = ducktape_host::contract::os().starts_over(),
+            false,
+            &ink,
+        );
+        let screen = LauncherScreen {
+            id: "link-ended",
+            caption: self.node_caption(cx),
+            now: None,
+            footer: Footer {
+                actions: vec![again],
+                ..Footer::default()
+            },
+            label: say!(t, link),
+            headline,
+            lead: Some(lead),
+            body: Vec::new(),
+        };
+        self.frame(screen, window, cx)
+    }
+
     pub(super) fn unlock(&self, window: &mut Window, cx: &App) -> AnyElement {
         let t = Tongue::of(cx);
         let (session, account) = (self.session.read(cx).get(), self.account.read(cx).get());
@@ -20,6 +51,9 @@ impl LauncherLayer {
             self.prefs.read(cx).get().dark(),
         );
         let network = &session.network;
+        if account.reads_only {
+            return self.link_ended(network, window, cx);
+        }
         let awaiting = matches!(
             *self.screen.read(cx).get(),
             Screen::Unlock { awaiting: true }

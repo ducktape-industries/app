@@ -877,6 +877,21 @@ impl Chrome {
         let t = Tongue::of(cx);
         match &bar.standing {
             Standing::Checking => None,
+            Standing::ReadsOnly => Some((
+                sans(400, 13.)
+                    .id("reads-only")
+                    .h(px(BAR))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .text_color(ink.muted)
+                    .child(words(
+                        "reads-only/said",
+                        ducktape_host::session::READ_ONLY.said(t),
+                    )),
+                None,
+            )),
             Standing::SignedOut => Some((
                 item(
                     "sign-in",

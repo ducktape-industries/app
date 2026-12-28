@@ -512,9 +512,9 @@ pub(crate) fn listed(
         Spot::Settings,
         None,
     ));
-    rows.extend(SettingsPage::EVERY.iter().map(|page| {
+    rows.extend(SettingsPage::every().map(|page| {
         let (name, beside) = (page.name().said(t), page.beside().said(t));
-        row(SETTINGS, name, beside, Spot::Page(*page), None)
+        row(SETTINGS, name, beside, Spot::Page(page), None)
     }));
     if headless {
         rows.push(row(
@@ -609,7 +609,7 @@ pub(crate) fn listed(
         let spot = Spot::Appearance(mode);
         rows.push(row(COMMAND, title, Words::default(), spot, None));
     }
-    for action in ducktape_host::session::SWITCHER_TAIL {
+    for action in ducktape_host::session::switcher_tail() {
         let title = match action {
             NetworkAction::Manage => say!(t, manage_networks),
             _ => say!(t, add_network_dots),
@@ -1099,6 +1099,20 @@ mod tests {
             0,
             "no window in front"
         );
+    }
+
+    #[test]
+    fn an_app_that_only_reads_finds_no_networks_to_add_or_manage() {
+        let found = || {
+            let offered = listed(&[], Tongue::ENGLISH, false, None, None);
+            let titles: Vec<String> = offered.rows().map(|row| row.title.to_string()).collect();
+            ["Networks", "Add a network…", "Manage networks…", "Help"]
+                .map(|title| titles.iter().any(|listed| listed == title))
+        };
+        assert_eq!(found(), [true; 4]);
+        ducktape_host::contract::testing::reads_only_for_test(true);
+        assert_eq!(found(), [false, false, false, true]);
+        ducktape_host::contract::testing::reads_only_for_test(false);
     }
 
     #[test]

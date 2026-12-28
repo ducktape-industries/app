@@ -8,6 +8,7 @@ importScripts("ducktape_wake_web.js");
 
 const WASM = new URL("ducktape_wake_web_bg.wasm", self.location).href;
 const KEPT = `ducktape-wake ${self.registration.scope}`;
+const READS = "#reads=";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -45,8 +46,12 @@ async function read(how, carried) {
   }
 }
 
-function openPages() {
-  return self.clients.matchAll({ type: "window", includeUncontrolled: true });
+// A page opened by a link that only reads is nobody's: it shows no notice and opens none, so no push takes it for one of
+// the person's. A client's url is the address its page was loaded at, wherever the page has gone since, and a page given
+// another link is loaded again (crates/web-shell/src/page.rs, load_again_for_another_link).
+async function ownPages() {
+  const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return pages.filter((page) => !new URL(page.url).hash.startsWith(READS));
 }
 
 function standing(id) {
@@ -69,7 +74,7 @@ async function pushed(carried) {
 // A browser takes its subscription back when pushes show nothing while no page is in front, so there an end stands in
 // the place of what it ends.
 async function told(said, again) {
-  const pages = await openPages();
+  const pages = await ownPages();
   const front = pages.some((page) => page.visibilityState === "visible");
   if (said.kind !== "over") {
     await show(said, front || again);
@@ -109,7 +114,7 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 async function pressed(said) {
-  const pages = await openPages();
+  const pages = await ownPages();
   const page = pages.find((page) => new URL(page.url).pathname.startsWith("/app")) || pages[0];
   if (page) await page.focus().catch(() => {});
   const link = said.kind === "ring" ? await answering(said.id) : said.link;

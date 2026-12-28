@@ -1597,6 +1597,50 @@ fn whether_a_network_answers_without_a_key_is_asked_once_somebody_sees_its_key_s
 }
 
 #[gpui_kit::test]
+fn a_link_that_only_reads_opens_the_desk_with_no_key_until_the_network_answers_it_no_more(
+    cx: &mut TestAppContext,
+) {
+    use crate::session::Standing;
+    const SAVED: &str = "http://127.0.0.1:52";
+    saved(SAVED, false, [0; 32]);
+    crate::contract::testing::reads_only_for_test(true);
+    crate::contract::testing::floats_for_test(false);
+    let session = cx.update(|cx| session_of(crate::backend::KeySeats::default(), cx));
+    let asked = asked_by(&session, cx);
+    let (source, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(SAVED.into(), source, cx)
+    });
+    cx.run_until_parked();
+    assert_ne!(asked.try_iter().count(), 0, "the network was not asked");
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let unanswered = Err(Phrase::as_is("no answer"));
+    let ended = Screen::Unlock { awaiting: false };
+    for (said, shows) in [
+        (None, Screen::Desk),
+        (Some(Ok(true)), Screen::Desk),
+        (Some(unanswered), Screen::Desk),
+        (Some(Ok(false)), ended),
+    ] {
+        let case = format!("{said:?}");
+        if let Some(said) = said {
+            account.update(cx, |account, cx| {
+                account.heard_whether_it_answers_without_key(said, cx)
+            });
+        }
+        account.update(cx, |account, cx| account.resolve_unanswered(cx));
+        cx.run_until_parked();
+        assert_eq!(screen(&session, cx), shows, "{case}");
+        account.read_with(cx, |account, _| {
+            assert_eq!(account.get().standing(), Standing::ReadsOnly, "{case}");
+            assert_eq!((account.key(), account.signer()), (None, ""), "{case}");
+        });
+    }
+    crate::contract::testing::reads_only_for_test(false);
+    crate::contract::testing::floats_for_test(true);
+}
+
+#[gpui_kit::test]
 fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:15";
@@ -2165,6 +2209,57 @@ async fn a_refusal_that_comes_once_another_key_reads_has_it_ask_again(cx: &mut T
     assert_eq!(times_handed_again(), 0, "another network's refusal");
     refused_to(&stand_in, &client, cx);
     assert_eq!(times_handed_again(), 1, "what was refused stays refused");
+}
+
+#[gpui_kit::test]
+fn an_app_that_reads_by_a_link_asks_whether_it_still_may_as_a_read_is_refused(
+    cx: &mut TestAppContext,
+) {
+    crate::contract::testing::reads_only_for_test(true);
+    crate::contract::testing::floats_for_test(false);
+    let (session, seat, client) = handed(cx);
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let (tell, asked) = std::sync::mpsc::channel();
+    let node = seat
+        .client(ORIGIN)
+        .unanswered(move |url: &str| _ = tell.send(url.to_owned()));
+    account.update(cx, |account, cx| {
+        account.take_up("the-link".into(), node, seat.clone(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(asked.try_iter().count(), 1, "the network was not asked");
+    let link = seat.query_signer().public_key();
+    let hears = |answers: bool, cx: &mut TestAppContext| {
+        account.update(cx, |account, cx| {
+            account.heard_whether_it_answers_without_key(Ok(answers), cx)
+        });
+        cx.run_until_parked();
+    };
+    refused_to(&link, &client, cx);
+    assert_eq!(asked.try_iter().count(), 0, "it asked while it asks");
+    hears(true, cx);
+    refused_to(&[1], &client, cx);
+    assert_eq!(asked.try_iter().count(), 0, "another key was refused");
+    refused_to(&link, &client, cx);
+    assert_eq!(asked.try_iter().count(), 1, "the link's key was refused");
+    hears(true, cx);
+    session.update(cx, |session, cx| session.hand_runtime(&client, &seat, cx));
+    cx.run_until_parked();
+    assert_eq!(asked.try_iter().count(), 0, "nothing was refused");
+    WATCHED.with(|watched| watched.borrow_mut().clear());
+    cx.run_until_parked();
+    assert_eq!(asked.try_iter().count(), 1, "identity is heard no more");
+    assert_eq!(screen(&session, cx), Screen::Desk);
+    hears(false, cx);
+    let shown = Screen::Unlock { awaiting: false };
+    assert_eq!(screen(&session, cx), shown);
+    assert_eq!(asked.try_iter().count(), 1, "the key screen asks too");
+    hears(false, cx);
+    refused_to(&link, &client, cx);
+    assert_eq!(asked.try_iter().count(), 0, "the link has ended");
+    assert_eq!(screen(&session, cx), shown);
+    crate::contract::testing::reads_only_for_test(false);
+    crate::contract::testing::floats_for_test(true);
 }
 
 #[gpui_kit::test]

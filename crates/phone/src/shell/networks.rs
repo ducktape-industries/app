@@ -11,7 +11,7 @@ use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::render::{Bar, Risen, breathing, detent};
-use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
+use ducktape_host::session::{KnownNetwork, NetworkAction, networks_of, switcher_tail};
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -547,7 +547,7 @@ impl Root {
                     .heads("networks/title", 1, say!(t, networks)),
             )
             .child(a11y::keyboard(close, palette.foreground()));
-        let tail: Vec<_> = SWITCHER_TAIL
+        let tail: Vec<_> = switcher_tail()
             .into_iter()
             .map(|action| tail_row(action, &self.network_keys.manage, palette, cx))
             .collect();
@@ -587,13 +587,15 @@ impl Root {
                     .flex_1()
                     .children(rows),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .border_t_1()
-                    .border_color(palette.border())
-                    .children(tail),
-            );
+            .when(!tail.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .flex_none()
+                        .border_t_1()
+                        .border_color(palette.border())
+                        .children(tail),
+                )
+            });
         let scrim = div()
             .id("networks/scrim")
             .debug_selector(|| "networks/scrim".to_owned())

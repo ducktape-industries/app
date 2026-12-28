@@ -95,6 +95,10 @@
     "Ask someone on {network} for one, then open its link in the Ducktape app.",
     "{network}에 있는 사람에게 초대를 부탁하고, 받은 링크를 Ducktape 앱에서 여세요."
   ],
+  "ask_who_gave_it_for": [
+    "Ask whoever gave it to you for a new one.",
+    "링크를 준 사람에게 새 링크를 받으세요."
+  ],
   "asked_and_described_by_program": [
     "Asked and described by the program {target}",
     "{target} 프로그램이 요청하고 설명한 내용입니다"
@@ -567,6 +571,10 @@
     "Let {screen} use your {named}?",
     "{screen} 화면이 {named}를 쓰도록 허용할까요?"
   ],
+  "link_no_longer_opens_network": [
+    "This link no longer opens {network}",
+    "이 링크로는 이제 {network}에 들어갈 수 없습니다"
+  ],
   "load_of_chat": [
     "chat",
     "대화"
@@ -934,6 +942,10 @@
   "read_of_networks_programs_stopped": [
     "the read of the network's programs stopped",
     "네트워크의 프로그램을 읽다가 멈췄습니다"
+  ],
+  "read_only": [
+    "Read only",
+    "읽기 전용"
   ],
   "read_stopped_before_it_answered": [
     "the read stopped before it answered",
