@@ -211,6 +211,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             None => element.on_scroll(hears),
             Some(wire::Pans::Left) => element.on_pan(PanWay::Left, hears),
             Some(wire::Pans::Right) => element.on_pan(PanWay::Right, hears),
+            Some(wire::Pans::Down) => element.on_pan(PanWay::Down, hears),
         };
     }
     if let Some(handler) = interactivity.on_pinch {

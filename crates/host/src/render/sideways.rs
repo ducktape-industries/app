@@ -1,7 +1,7 @@
 //! What takes a sideways drag itself in a tree's last draw, the frames it drew included, for the
 //! phone's swipe from anywhere: a sideways scroller takes the ways it has room left to scroll, a node
 //! hearing the wheel (a finger's pan) the way its `pans` declares, either way when it declares none,
-//! as does a resize handle that is dragged sideways (`sensors.rs`).
+//! as does a resize handle that is dragged sideways (`sensors.rs`). One pulled down takes neither.
 //! And what hears a pinch, for the two fingers the phone's launcher reads.
 use super::*;
 use gpui_kit::{DrawnBounds, Overflow};
@@ -18,6 +18,7 @@ impl SidewaysDrag {
             None => true,
             Some(wire::Pans::Left) => moving_x < px(0.),
             Some(wire::Pans::Right) => moving_x > px(0.),
+            Some(wire::Pans::Down) => false,
         };
         goes_its_way && self.bounds.contains(&start)
     }
@@ -38,10 +39,13 @@ struct Ways {
 
 impl Ways {
     fn of_a_pan(only: Option<wire::Pans>) -> Self {
-        Self {
-            left: only != Some(wire::Pans::Right),
-            right: only != Some(wire::Pans::Left),
-        }
+        let (left, right) = match only {
+            None => (true, true),
+            Some(wire::Pans::Left) => (true, false),
+            Some(wire::Pans::Right) => (false, true),
+            Some(wire::Pans::Down) => (false, false),
+        };
+        Self { left, right }
     }
 
     fn left_to_scroll(handle: &ScrollHandle) -> Self {

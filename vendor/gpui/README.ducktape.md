@@ -111,7 +111,7 @@ Published sources and the Apache-2.0 license retained.
   alone pulls it (a wheel or a trackpad scrolls what is in it), and what scrolls inside it hands a pull
   down over once it stands at its start. One that can grow takes a pull up before a scroller inside that
   stands at its start (`ScrollOffer::grows`), as UIKit's sheet grows to its next detent before its list
-  scrolls.
+  scrolls. A page of a view pulled down from its start (`Pans::Down`) contends by the same `PanWay::Down`.
   `Window::is_scrolled_by_a_gesture`, asked while an element is prepainted, says whether a gesture
   or its glide is moving a scroller around that element up or down, and so tells what a finger moved
   from what the program did; `div`, `list` and `uniform_list` say what stands in them
@@ -156,6 +156,8 @@ Published sources and the Apache-2.0 license retained.
   `a_pull_by_the_finger_that_caught_a_glide_starts_as_any_other`,
   `a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap`,
   `a_finger_that_lands_after_a_swipe_a_list_had_no_room_for_can_tap`,
+  `a_finger_pulls_a_page_down_from_the_start_of_its_list_and_back_up`,
+  `a_scroll_that_comes_to_the_start_of_the_list_pulls_no_page`, `a_wheel_pulls_no_page_down`,
   `a_node_that_names_no_way_hears_every_scroll_over_it`, `crates/host/src/render/tests/detents.rs`:
   `each_row_that_passes_the_top_edge_under_a_finger_clicks_once_either_way`,
   `a_list_the_program_scrolls_clicks_nothing`,

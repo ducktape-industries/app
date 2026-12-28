@@ -1,5 +1,6 @@
 //! A row a finger pulls aside, around a block that scrolls sideways and inside a list that scrolls
-//! down: each gesture is one node's, and the view hears of the row's own alone.
+//! down, and a page it pulls down around such a list: each gesture is one node's, and the view hears
+//! of the row's or the page's own alone.
 use super::axis_lock::finger;
 use super::*;
 use gpui_kit::TouchPhase::{Ended, Moved, Started};
@@ -47,6 +48,7 @@ fn listed(row: wire::Node) -> wire::Node {
 type Heard = Rc<RefCell<Vec<(wire::interactivity::TouchPhase, f32, f32)>>>;
 
 struct Seated {
+    tree: Entity<ViewTree>,
     native: gpui_kit::VisualTestContext,
     heard: Heard,
     presses: Rc<std::cell::Cell<usize>>,
@@ -54,8 +56,11 @@ struct Seated {
 }
 
 fn seated(pans: Option<wire::Pans>, cx: &mut gpui_kit::TestAppContext) -> Seated {
+    drawn(listed(pulled_row(pans)), cx)
+}
+
+fn drawn(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Seated {
     cx.update(gpui_kit::init);
-    let root = listed(pulled_row(pans));
     let window = cx.open_window(size(px(200.), px(100.)), |_, _| ViewTree::new(root));
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -78,6 +83,7 @@ fn seated(pans: Option<wire::Pans>, cx: &mut gpui_kit::TestAppContext) -> Seated
     });
     native.update(crate::render::draw_frame);
     Seated {
+        tree,
         native,
         heard,
         presses,
@@ -263,4 +269,87 @@ fn a_finger_that_lands_after_a_swipe_a_list_had_no_room_for_can_tap(
 fn a_node_that_names_no_way_hears_every_scroll_over_it(cx: &mut gpui_kit::TestAppContext) {
     let pull = pulled(None, &UP_OVER_THE_ROW, cx);
     assert!(pull.heard.iter().any(|(_, _, y)| *y < 0.));
+}
+
+fn page_pulled_down(cx: &mut gpui_kit::TestAppContext) -> Seated {
+    let row = div().w_full().h(px(40.)).flex_none().style().clone();
+    let page = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("page")),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            on_scroll_wheel: Some(PULLED),
+            pans: Some(wire::Pans::Down),
+            ..Default::default()
+        })),
+        children: vec![listed(container_with_style("row", row, []))],
+    });
+    drawn(page, cx)
+}
+
+fn drags(page: &mut Seated, ys: &[f32]) {
+    let at = |y: f32| point(px(100.), px(y));
+    let (first, rest) = ys.split_first().expect("a way");
+    finger(&mut page.native, Started, at(*first));
+    for y in rest {
+        finger(&mut page.native, Moved, at(*y));
+    }
+    let up = gpui_kit::TouchPhase::Cancelled;
+    finger(&mut page.native, up, at(*ys.last().expect("a way")));
+}
+
+#[gpui_kit::test]
+fn a_finger_pulls_a_page_down_from_the_start_of_its_list_and_back_up(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut page = page_pulled_down(cx);
+    drags(&mut page, &[10., 30., 60., 90., 70.]);
+    let heard = page.heard.take();
+    let first = heard.first().map(|(phase, ..)| *phase);
+    assert_eq!(first, Some(wire::interactivity::TouchPhase::Started));
+    assert!(heard.iter().all(|(_, x, _)| *x == 0.), "{heard:?}");
+    assert!(heard.iter().any(|(_, _, y)| *y >= 30.), "{heard:?}");
+    assert!(heard.iter().any(|(_, _, y)| *y <= -20.), "{heard:?}");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_scroll_that_comes_to_the_start_of_the_list_pulls_no_page(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut page = page_pulled_down(cx);
+    drags(&mut page, &[90., 60., 30.]);
+    drags(&mut page, &[10., 40., 70., 99.]);
+    let heard = page.heard.take();
+    assert!(heard.is_empty(), "{heard:?}");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_wheel_pulls_no_page_down(cx: &mut gpui_kit::TestAppContext) {
+    let mut page = page_pulled_down(cx);
+    for (phase, by) in [(Started, 0.), (Moved, 60.), (Ended, 0.)] {
+        let event = gpui_kit::ScrollEvent {
+            position: point(px(100.), px(20.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+            touch_phase: phase,
+            ..Default::default()
+        };
+        page.native.update(|window, cx| {
+            let _ = window.dispatch_event(event.to_platform_input(), cx);
+        });
+    }
+    assert!(page.heard.take().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_page_that_is_pulled_down_leaves_a_sideways_swipe_to_the_host(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let Seated {
+        tree, mut native, ..
+    } = page_pulled_down(cx);
+    let taken = native.update(|window, cx| tree.read(cx).sideways(window, cx).len());
+    assert_eq!(taken, 0);
+    crate::contract::testing::touch_first_for_test(false);
 }
