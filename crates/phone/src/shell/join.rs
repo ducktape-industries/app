@@ -44,7 +44,7 @@ pub enum Step {
     Code,
     /// A recovery key's words typed, to add this device.
     Recover,
-    /// A new recovery key's words to write down, then three of them asked back.
+    /// Backing the account up: why, then a new recovery key's words, once.
     Phrase,
 }
 
@@ -1215,7 +1215,7 @@ impl Render for Join {
             Some(Step::Code) => self.code_step(cx),
             Some(Step::Name) => self.name_step(window, cx),
             Some(Step::Recover) => self.recover_step(window, cx),
-            Some(Step::Phrase) => self.phrase_step(window, cx),
+            Some(Step::Phrase) => self.phrase_step(cx),
             Some(Step::Node) => match self.reached_unasked(cx) {
                 Some(host) => self.reaching_step(&host, cx),
                 None => {

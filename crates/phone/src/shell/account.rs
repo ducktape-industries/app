@@ -1201,7 +1201,7 @@ fn make_a_recovery_key(
         .on_press(cx.listener(|root, _, _, cx| {
             root.shared
                 .account
-                .update(cx, |account, cx| account.recovery_key_make(cx))
+                .update(cx, |account, cx| account.back_up(cx))
         }))
     })
 }

@@ -1306,6 +1306,8 @@ pub mod testing {
         Workspace,
     };
     use ducktape_locale::phrase;
+    use noded_client::fs::{self, Disk, Native};
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1496,6 +1498,34 @@ pub mod testing {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push((part.to_owned(), refusal));
+    }
+
+    /// The file system, on which a path nobody holds is held at once: no thread then wakes a gpui test for it.
+    struct TestDisk;
+
+    impl Disk for TestDisk {
+        fn read(&self, path: &Path) -> std::io::Result<fs::Bytes> {
+            Native.read(path)
+        }
+
+        fn latest(&self, path: &Path) -> fs::Answer<fs::Bytes> {
+            Native.latest(path)
+        }
+
+        fn change(&self, path: &Path, private: bool, change: fs::Change) -> fs::Answer<bool> {
+            Native.change(path, private, change)
+        }
+
+        fn append(&self, path: &Path, bytes: Vec<u8>) -> fs::Answer<bool> {
+            Native.append(path, bytes)
+        }
+
+        fn hold(&self, path: &Path) -> fs::Answer<Box<dyn Send>> {
+            match fs::held_if_free(path) {
+                Some(held) => Box::pin(std::future::ready(Ok(held))),
+                None => Native.hold(path),
+            }
+        }
     }
 
     /// The test services' key store: secrets in memory, shared by every test.
@@ -2214,7 +2244,7 @@ pub mod testing {
         }
 
         fn disk(&self) -> &dyn noded_client::fs::Disk {
-            &noded_client::fs::Native
+            &TestDisk
         }
 
         fn memory_limit(&self) -> Option<u64> {

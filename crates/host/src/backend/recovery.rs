@@ -12,11 +12,12 @@ use mls_keys::recovery::{Opened, SCHEME, SECRET};
 use noded_client::Signer;
 use noded_client::hex::hex_encode;
 use noded_client::identity::{
-    Unlanded, account_by_number, admission, ask, recovery_keys, recovery_seals,
+    Unlanded, account_by_number, admission, ask, recovery_keys, recovery_seals, settled,
 };
+use zeroize::Zeroizing;
 
-use super::identity::{landed, named, settled_seated};
-use super::{NetworkSeat, RecoveryWords, Retype, RpcClient};
+use super::identity::{named, settled_seated};
+use super::{NetworkSeat, RecoveryWords, Retype, RpcClient, ShownWords};
 use crate::contract::KeyRefusal;
 use crate::secrets::{self, Owner};
 
@@ -142,14 +143,92 @@ impl Seated {
     }
 }
 
-pub async fn add_recovery_key(
+fn shown_slot(chain: &str, account: u64) -> String {
+    let chain = crate::runtime::escaped(chain);
+    format!("host-secret:recovery-words:{chain}:{account}")
+}
+
+fn words_in(kept: Option<Vec<u8>>) -> Vec<Zeroizing<String>> {
+    let kept = Zeroizing::new(kept.unwrap_or_default());
+    let lines = String::from_utf8_lossy(&kept);
+    let words = lines.lines().map(str::to_owned);
+    words.map(Zeroizing::new).collect()
+}
+
+async fn change_shown(slot: &str, change: impl FnOnce(&mut Vec<Zeroizing<String>>)) {
+    let changed = secrets::change(slot, |kept| {
+        let mut words = words_in(kept);
+        change(&mut words);
+        let lines: Vec<&str> = words.iter().map(|words| words.as_str()).collect();
+        (!lines.is_empty()).then(|| lines.join("\n").into_bytes())
+    });
+    if let Err(refused) = changed.await {
+        unkept(refused);
+    }
+}
+
+fn unkept(refused: KeyRefusal) {
+    let why = refused.sentence();
+    let why = why.of(Tongue::English);
+    tracing::info!(target: "ducktape::app", %why, "recovery words shown here are known to this run alone");
+}
+
+pub async fn keep_shown(chain: &str, account: u64, shown: &Zeroizing<String>) {
+    let keeps = |words: &mut Vec<Zeroizing<String>>| {
+        if !words.contains(shown) {
+            words.push(shown.clone());
+        }
+    };
+    change_shown(&shown_slot(chain, account), keeps).await;
+}
+
+pub async fn add_shown(
     client: &RpcClient,
     seat: &NetworkSeat,
+    account: u64,
+    shown: Option<Zeroizing<String>>,
+) -> ShownWords {
+    let slot = shown_slot(seat.chain(), account);
+    let kept = secrets::read(&slot).await.unwrap_or_else(|refused| {
+        unkept(refused);
+        None
+    });
+    let mut words = words_in(kept);
+    let only_here = shown.filter(|shown| !words.contains(shown));
+    words.extend(only_here);
+    let mut became = ShownWords::default();
+    for phrase in words {
+        let added = match add_recovery_key(client, seat, account, &phrase).await {
+            Ok(()) => Ok(()),
+            Err(Unlanded::Refused(refusal)) => Err(Unlanded::Refused(refusal).said()),
+            Err(unlanded) => {
+                became.waits = Some(unlanded.said());
+                continue;
+            }
+        };
+        change_shown(&slot, |words| words.retain(|kept| *kept != phrase)).await;
+        became.settled.push((phrase, added));
+    }
+    became
+}
+
+async fn add_recovery_key(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
     phrase: &str,
-) -> Result<(), Phrase> {
-    let words = words_of_phrase(phrase)?;
-    let (device, account) = device_account(client, seat).await?;
-    let seated = Seated::read(client, seat, &words).await?;
+) -> Result<(), Unlanded> {
+    let words = words_of_phrase(phrase).map_err(Unlanded::Unsent)?;
+    let device = device_account(client, seat).await;
+    let (device, on) = device.map_err(Unlanded::Unsent)?;
+    if on != account {
+        return Err(Unlanded::Unsent(ducktape_locale::phrase(
+            "This device is on another account now.",
+            "이 기기는 이제 다른 계정에 있습니다.",
+        )));
+    }
+    let seated = Seated::read(client, seat, &words).await;
+    let seated = seated.map_err(Unlanded::Unsent)?;
     settle(client, seat, (device, account), &words, seated).await
 }
 
@@ -167,7 +246,9 @@ pub async fn retype_recovery_key(
             "이 계정의 복구 단어가 아닙니다.",
         ));
     }
-    settle(client, seat, (device, account), &words, seated).await
+    settle(client, seat, (device, account), &words, seated)
+        .await
+        .map_err(Unlanded::said)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -199,10 +280,12 @@ async fn settle(
     (device, account): (Vec<u8>, u64),
     words: &Words,
     seated: Seated,
-) -> Result<(), Phrase> {
+) -> Result<(), Unlanded> {
     let network = seat.network();
-    let opening = recovery_keys(client, network, account, &*seat.query_signer()).await?;
-    let steps = steps(&seated, account, opening.is_some(), is_moved(seat)?);
+    let opening = recovery_keys(client, network, account, &*seat.query_signer()).await;
+    let opening = opening.map_err(Unlanded::Unsent)?;
+    let moved = is_moved(seat).map_err(Unlanded::Unsent)?;
+    let steps = steps(&seated, account, opening.is_some(), moved);
     match steps.adds {
         Some(abi::Scheme::MlDsa65) => {
             add_words(client, seat, device, account, &words.moved).await?;
@@ -215,7 +298,7 @@ async fn settle(
             account,
             key: Signer::public_key(&words.classical),
         };
-        landed(client, network, &words.classical, &remove).await?;
+        settled(client, network, &words.classical, &remove).await?;
     }
     match opening {
         Some(known) => publish(client, network, words, &known).await,
@@ -228,7 +311,7 @@ async fn publish(
     network: &str,
     words: &Words,
     known: &[RecoveryKey],
-) -> Result<(), Phrase> {
+) -> Result<(), Unlanded> {
     let (key, sealing_key) = (Signer::public_key(&words.moved), words.opens.sealing_key());
     let mut known = known.iter();
     if known.any(|published| published.key == key && published.sealing_key == sealing_key) {
@@ -238,7 +321,7 @@ async fn publish(
         scheme: SCHEME.into(),
         sealing_key,
     };
-    landed(client, network, &words.moved, &publish)
+    settled(client, network, &words.moved, &publish)
         .await
         .map(drop)
 }
@@ -249,7 +332,7 @@ async fn add_words(
     device: Vec<u8>,
     account: u64,
     recovery: &dyn Signer,
-) -> Result<(), Phrase> {
+) -> Result<(), Unlanded> {
     let held = || account_of(client, seat, recovery.public_key());
     let add = admit_words(client, seat, device, account, recovery);
     added(account, held, add).await
@@ -258,8 +341,8 @@ async fn add_words(
 async fn added<H>(
     account: u64,
     held: impl Fn() -> H,
-    add: impl Future<Output = Result<(), Phrase>>,
-) -> Result<(), Phrase>
+    add: impl Future<Output = Result<(), Unlanded>>,
+) -> Result<(), Unlanded>
 where
     H: Future<Output = Result<Option<u64>, Phrase>>,
 {
@@ -278,7 +361,7 @@ async fn admit_words(
     device: Vec<u8>,
     account: u64,
     recovery: &dyn Signer,
-) -> Result<(), Phrase> {
+) -> Result<(), Unlanded> {
     let admitted = admission(
         client,
         seat.network(),
@@ -287,11 +370,12 @@ async fn admit_words(
         account,
         &*seat.query_signer(),
     )
-    .await?;
+    .await
+    .map_err(Unlanded::Unsent)?;
     let proof = (seat.seats())
         .seated_sign(&device, CONSENT_NAMESPACE, &admitted.preimage())
         .await
-        .map_err(|refusal| refusal.0)?;
+        .map_err(|refusal| Unlanded::Unsent(refusal.0))?;
     let add = Op::AddKey {
         scheme: recovery.scheme(),
         label: Some(LABEL.into()),
@@ -302,7 +386,7 @@ async fn admit_words(
             proof,
         },
     };
-    landed(client, seat.network(), recovery, &add)
+    settled(client, seat.network(), recovery, &add)
         .await
         .map(drop)
 }
@@ -351,6 +435,7 @@ pub async fn join_with_recovery_key(
         }
     }
     if let Err(error) = settle(client, seat, (device, account), &words, seated).await {
+        let error = error.said();
         let error = error.of(Tongue::English);
         tracing::info!(target: "ducktape::app", %error, "the recovery key typed opens no later messages yet");
     }
@@ -476,8 +561,8 @@ mod tests {
     #[tokio::test]
     async fn words_whose_answer_was_lost_are_added_once_the_account_holds_them_and_never_on_another()
      {
-        let refused = || Err(Phrase::as_is("spent"));
-        let tries = async |holder: Option<u64>, add: Result<(), Phrase>| {
+        let refused = || Err(Unlanded::Unknown(Phrase::as_is("spent")));
+        let tries = async |holder: Option<u64>, add: Result<(), Unlanded>| {
             let held = || std::future::ready(Ok(holder));
             added(7, held, std::future::ready(add)).await
         };

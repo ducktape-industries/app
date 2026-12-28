@@ -61,14 +61,25 @@ pub trait Disk: Send + Sync {
 }
 
 fn locked(path: &Path) -> std::io::Result<Held> {
+    let file = lock_file(path)?;
+    file.lock()?;
+    Ok(Held(file))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn held_if_free(path: &Path) -> Option<Box<dyn Send>> {
+    let file = lock_file(path).ok()?;
+    file.try_lock().ok()?;
+    Some(Box::new(Held(file)))
+}
+
+fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
     folder_of(path)?;
-    let file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(path)?;
-    file.lock()?;
-    Ok(Held(file))
+        .open(path)
 }
 
 struct Held(std::fs::File);

@@ -1022,8 +1022,7 @@ impl Root {
                     | AccountEvent::Welcome
                     | AccountEvent::Deleted
                     | AccountEvent::Pictured { .. }
-                    | AccountEvent::OnlyKeyMayGo(_)
-                    | AccountEvent::WordsWritten => {}
+                    | AccountEvent::OnlyKeyMayGo(_) => {}
                 },
             ),
             cx.subscribe(
@@ -2472,7 +2471,7 @@ impl Root {
     }
 
     fn want_a_recovery_key(&mut self, cx: &mut Context<Self>) {
-        let wanted = ducktape_host::session::Account::recovery_key_wanted;
+        let wanted = ducktape_host::session::Account::back_up_once_the_account_is_known;
         self.shared.account.update(cx, wanted);
     }
 

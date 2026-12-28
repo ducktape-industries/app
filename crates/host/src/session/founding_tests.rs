@@ -561,16 +561,13 @@ fn every_founding_state_has_a_way_on_or_out() {
         }
     }
     for stopped in &stops {
-        for words_refused in [false, true] {
-            stages.push(Stage::Opening(Founded {
-                network: "pond".to_owned(),
-                endpoint: endpoint.clone(),
-                steps: Vec::new(),
-                stopped: stopped.clone(),
-                missing: false,
-                words_refused,
-            }));
-        }
+        stages.push(Stage::Opening(Founded {
+            network: "pond".to_owned(),
+            endpoint: endpoint.clone(),
+            steps: Vec::new(),
+            stopped: stopped.clone(),
+            missing: false,
+        }));
     }
     let nodes = [
         Found::Nowhere,
@@ -610,11 +607,7 @@ fn way_on_or_out(state: &FoundingState, open: &[Course]) {
                 attached.stopped.is_some(),
             )
         }
-        Stage::Opening(opening) => {
-            let offered = open.contains(&Course::WithoutWords);
-            assert_eq!(offered, opening.words_refused, "{state:?}");
-            (false, opening.stopped.is_some())
-        }
+        Stage::Opening(opening) => (false, opening.stopped.is_some()),
         _ => (false, false),
     };
     assert!(!failed || open.contains(&Course::StartOver), "{state:?}");
@@ -680,345 +673,41 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     };
     assert_eq!(*arrived.borrow(), [left], "what is left to do is told once");
     assert_eq!(at.stage(cx), Stage::Closed);
-    let shown = at.screen.read_with(cx, |screen, _| *screen.get());
-    assert!(matches!(shown, Screen::Layout | Screen::Desk), "{shown:?}");
     let welcomed = at.account.read_with(cx, |account, _| account.get().welcome);
     assert!(welcomed, "the founder arrives as every new account does");
 }
 
-#[cfg(feature = "recovery")]
-use super::{Words, WordsStand};
-
-#[cfg(feature = "recovery")]
-const PAPER: [&str; 4] = ["canoe", "pond", "forest", "lamp"];
-
-#[cfg(feature = "recovery")]
-impl Attaching {
-    fn with_words(&self, written: bool, cx: &mut TestAppContext) {
-        self.founding.update(cx, |founding, cx| {
-            founding.write_record = |_| Box::pin(std::future::ready(Ok(())));
-            founding.record = Some(Record {
-                consent: Some((self.network.clone(), 7)),
-                keyring: Some("a keyring".to_owned()),
-                words: Some(Words {
-                    phrase: PAPER.join(" ").into(),
-                    written,
-                }),
-                ..record(&self.node)
-            });
-            founding.words_moved(cx);
-        });
-    }
-
-    fn words(&self, cx: &mut TestAppContext) -> (WordsStand, bool) {
-        let shown = self
-            .account
-            .read_with(cx, |account, _| account.phrase().is_some());
-        let stand = self.founding.read_with(cx, |this, _| this.state.words);
-        (stand, shown)
-    }
-
-    fn write_words(&self, cx: &mut TestAppContext) {
-        self.account.update(cx, |account, cx| {
-            account.phrase_written_down(cx);
-            let asked = account.get().quiz.expect("three words asked back");
-            account.recovery_words_typed(asked.map(|nth| PAPER[nth].to_owned()), cx);
-        });
-        cx.run_until_parked();
-    }
-}
-
-#[cfg(feature = "recovery")]
 #[gpui_kit::test]
-fn words_are_made_only_for_a_node_elsewhere_and_kept_before_they_are_shown(
+fn a_founder_is_told_to_back_up_only_where_the_network_outlives_this_device(
     cx: &mut TestAppContext,
 ) {
-    let keyed = || ducktape_founding::keyed(&crate::contract::testing::FakeKey([5; 32]));
-    let made = |workspace: Option<&str>, cx: &mut TestAppContext| {
+    let elsewhere = cfg!(feature = "recovery");
+    for (node, led) in [
+        (Found::Nowhere, elsewhere),
+        (Found::Here("/nodes/a".into()), false),
+    ] {
         let at = Attaching::new(cx);
-        let kept = Record {
-            workspace: workspace.map(std::path::PathBuf::from),
-            ..record(&at.node)
-        };
-        let shown = |cx: &mut TestAppContext| {
-            at.account
-                .read_with(cx, |account, _| account.phrase().cloned())
-        };
-        at.founding.update(cx, |founding, cx| {
-            founding.record = Some(kept);
-            founding.keep_keyring("a keyring".to_owned(), keyed(), cx);
-        });
-        assert_eq!(shown(cx), None, "shown before this device keeps them");
-        at.founding.update(cx, |founding, cx| {
-            founding.write_record = |_| Box::pin(std::future::ready(Ok(())));
-            founding.keep_keyring("a keyring".to_owned(), keyed(), cx);
-        });
-        cx.run_until_parked();
-        let words = at.founding.read_with(cx, |founding, _| {
-            founding.words().map(|words| words.phrase.0.clone())
-        });
-        assert_eq!(shown(cx), words);
-        words.is_some()
-    };
-    assert!(made(None, cx));
-    assert!(!made(Some("/nodes/a"), cx));
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn words_written_while_the_record_is_being_kept_stop_nothing_and_are_kept_with_it(
-    cx: &mut TestAppContext,
-) {
-    static KEPT: std::sync::Mutex<Vec<Option<bool>>> = std::sync::Mutex::new(Vec::new());
-    let at = Attaching::new(cx);
-    at.with_words(false, cx);
-    let went_on = std::rc::Rc::new(std::cell::Cell::new(false));
-    let going = went_on.clone();
-    at.founding.update(cx, |founding, cx| {
-        founding.write_record = |record| {
-            let words = record.and_then(|record| record.words);
-            KEPT.lock().unwrap().push(words.map(|words| words.written));
-            Box::pin(std::future::ready(Ok(())))
-        };
-        founding.keep(move |_, _| going.set(true), cx);
-    });
-    at.write_words(cx);
-    assert_eq!(*KEPT.lock().unwrap(), [Some(false), Some(true)]);
-    assert_eq!(at.words(cx), (WordsStand::Written, false));
-    assert!(went_on.get(), "what waited on the record went no further");
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn words_not_written_yet_come_back_with_the_founding_and_are_never_lost_from_the_screen(
-    cx: &mut TestAppContext,
-) {
-    let at = Attaching::new(cx);
-    at.with_words(false, cx);
-    assert_eq!(at.words(cx), (WordsStand::ToWrite, true));
-    let held = at
-        .founding
-        .read_with(cx, |founding, _| founding.record.clone());
-    at.founding
-        .update(cx, |founding, cx| founding.take(Course::Leave, cx));
-    assert_eq!(at.words(cx), (WordsStand::Unmade, false));
-    at.founding
-        .update(cx, |founding, cx| founding.opened(Ok(held), cx));
-    assert_eq!(at.words(cx), (WordsStand::ToWrite, true));
-    at.account
-        .update(cx, |account, cx| account.put_words_away(cx));
-    assert_eq!(at.words(cx), (WordsStand::ToWrite, true));
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn the_desk_waits_for_the_words_and_the_account_holds_them_before_it_opens(
-    cx: &mut TestAppContext,
-) {
-    let at = Attaching::new(cx);
-    let arrived = at.arrivals(cx);
-    at.with_words(false, cx);
-    at.opening(cx);
-    at.known(Some(4), cx);
-    assert!(matches!(at.stage(cx), Stage::Opening(_)));
-    assert_eq!(at.words(cx), (WordsStand::ToWrite, true));
-    at.write_words(cx);
-    assert_eq!(at.words(cx), (WordsStand::Written, false));
-    assert!(arrived.borrow().is_empty(), "the account has no words yet");
-    at.founding.update(cx, |founding, cx| {
-        founding.call = None;
-        founding.words_refused(Phrase::as_is("The node went away."), cx);
-        let offered = [Course::TryAgain, Course::WithoutWords];
-        assert_eq!(courses(&founding.state)[..2], offered);
-        founding.clear_error(cx);
-        founding.words_added(cx);
-    });
-    assert_eq!(arrived.borrow().len(), 1);
-    let made = at
-        .account
-        .read_with(cx, |account, _| account.get().recovery_made);
-    assert!(made);
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn words_put_off_or_refused_never_keep_the_founder_from_the_desk(cx: &mut TestAppContext) {
-    let put_off = Attaching::new(cx);
-    let arrived = put_off.arrivals(cx);
-    put_off.with_words(false, cx);
-    put_off
-        .founding
-        .update(cx, |founding, cx| founding.words_later(cx));
-    assert_eq!(put_off.words(cx), (WordsStand::PutOff, false));
-    cx.run_until_parked();
-    put_off.opening(cx);
-    put_off.known(Some(4), cx);
-    assert_eq!(arrived.borrow().len(), 1);
-
-    let refused = Attaching::new(cx);
-    let arrived = refused.arrivals(cx);
-    refused.with_words(true, cx);
-    refused.opening(cx);
-    refused.known(Some(4), cx);
-    assert!(arrived.borrow().is_empty());
-    refused.founding.update(cx, |founding, cx| {
-        founding.call = None;
-        founding.words_refused(Phrase::as_is("The network refused it."), cx);
-        founding.take(Course::WithoutWords, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(arrived.borrow().len(), 1);
-    let made = refused
-        .account
-        .read_with(cx, |account, _| account.get().recovery_made);
-    assert!(!made, "a refused key is not a way back in");
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn the_founders_device_may_move_its_key_wherever_the_words_stand(cx: &mut TestAppContext) {
-    let public = |byte: u8| format!("{byte:02x}").repeat(32);
-    let opened = |written: bool, seated: u8, cx: &mut TestAppContext| {
-        let at = Attaching {
-            node: String::new(),
-            key: public(seated),
-            ..Attaching::new(cx)
-        };
-        at.with_words(written, cx);
         at.opening(cx);
-        let seat = at
-            .account
-            .read_with(cx, |account, _| account.seat().clone());
-        seat.seat_device_keys(vec![public(5), public(6)]);
-        at.known(Some(4), cx);
-        at
-    };
-    let moves = |at: &Attaching, cx: &mut TestAppContext| {
-        let key = std::sync::Arc::new(crate::contract::testing::FakeKey([6; 32]));
-        let seat = at
-            .account
-            .read_with(cx, |account, _| account.seat().clone());
-        futures::executor::block_on(seat.seat_key(key));
-        at.account.update(cx, |account, cx| account.seat_moved(cx));
-        let signer = at
-            .account
-            .read_with(cx, |account, _| account.get().signer_key().to_owned());
-        assert_eq!(signer, public(6));
-    };
-    let goes_on = |at: &Attaching, cx: &mut TestAppContext| match at.stage(cx) {
-        Stage::Opening(opening) => assert_eq!(opening.stopped, None),
-        other => panic!("not opening: {other:?}"),
-    };
-
-    let writing = opened(false, 5, cx);
-    let arrived = writing.arrivals(cx);
-    moves(&writing, cx);
-    goes_on(&writing, cx);
-    assert_eq!(writing.words(cx), (WordsStand::ToWrite, true));
-    writing.write_words(cx);
-    goes_on(&writing, cx);
-    writing.founding.update(cx, |founding, cx| {
-        founding.call = None;
-        founding.clear_error(cx);
-        founding.words_added(cx);
-    });
-    assert_eq!(arrived.borrow().len(), 1, "written, then added");
-
-    let refused = opened(true, 5, cx);
-    let arrived = refused.arrivals(cx);
-    refused.founding.update(cx, |founding, cx| {
-        founding.call = None;
-        founding.words_refused(Phrase::as_is("The network refused it."), cx);
-    });
-    moves(&refused, cx);
-    refused.founding.update(cx, |founding, cx| {
-        founding.take(Course::WithoutWords, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(arrived.borrow().len(), 1, "refused, then gone without");
-
-    let resumed = opened(true, 6, cx);
-    let arrived = resumed.arrivals(cx);
-    goes_on(&resumed, cx);
-    resumed.founding.update(cx, |founding, cx| {
-        founding.call = None;
-        founding.words_added(cx);
-    });
-    assert_eq!(arrived.borrow().len(), 1, "taken up after the move");
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn going_in_without_the_words_is_pressed_again_when_this_device_could_not_keep_it(
-    cx: &mut TestAppContext,
-) {
-    let at = Attaching::new(cx);
-    let arrived = at.arrivals(cx);
-    at.with_words(true, cx);
-    at.opening(cx);
-    at.known(Some(4), cx);
-    let without = |keeps: bool, cx: &mut TestAppContext| {
-        at.founding.update(cx, |founding, cx| {
-            founding.write_record = match keeps {
-                true => |_| Box::pin(std::future::ready(Ok(()))),
-                false => |_| {
-                    Box::pin(std::future::ready(Err(Phrase::as_is(
-                        "The keychain is shut.",
-                    ))))
-                },
-            };
-            founding.take(Course::WithoutWords, cx);
-        });
-        cx.run_until_parked();
         at.founding
-            .read_with(cx, |founding, _| founding.state.error.clone())
-    };
-    at.founding.update(cx, |founding, cx| {
-        founding.call = None;
-        founding.words_refused(Phrase::as_is("The network refused it."), cx);
-    });
-    assert_eq!(without(false, cx), Phrase::as_is("The keychain is shut."));
-    assert!(arrived.borrow().is_empty());
-    assert!(without(true, cx).is_empty());
-    assert_eq!(arrived.borrow().len(), 1);
-}
-
-#[cfg(feature = "recovery")]
-#[gpui_kit::test]
-fn the_words_finish_by_themselves_once_the_three_asked_are_right(cx: &mut TestAppContext) {
-    let at = Attaching::new(cx);
-    let words = ["canoe", "pond", "forest", "lamp"];
-    at.account.update(cx, |account, cx| {
-        account.recovery_key_start(words.join(" ").into(), cx);
-        account.phrase_written_down(cx);
-        let asked = account.get().quiz.expect("three words asked back");
-        let right = asked.map(|nth| words[nth].to_owned());
-        let mut wrong = right.clone();
-        wrong[2] = "river".to_owned();
-        account.recovery_words_typed(wrong.clone(), cx);
-        assert!(
-            account.get().error.is_empty(),
-            "nothing is refused as it is typed"
-        );
-        assert!(!account.words_match(&wrong));
-        assert!(account.words_match(&right));
-        assert!(account.phrase_check(wrong, cx).is_none());
-        assert!(!account.get().error.is_empty(), "asked with Enter, it says");
-        assert!(account.phrase_check(right, cx).is_some());
-    });
+            .update(cx, |founding, _| founding.state.node = node.clone());
+        at.known(Some(4), cx);
+        let shown = |cx: &mut TestAppContext| at.screen.read_with(cx, |screen, _| *screen.get());
+        assert_eq!(shown(cx) == Screen::Phrase, led, "{node:?}");
+        at.account.update(cx, |account, cx| {
+            assert!(account.phrase().is_none(), "nobody asked for words");
+            account.phrase_close(cx);
+        });
+        let shown = shown(cx);
+        assert!(matches!(shown, Screen::Layout | Screen::Desk), "{shown:?}");
+    }
 }
 
 #[gpui_kit::test]
-fn a_key_this_device_moves_keeps_the_words_and_only_another_key_puts_them_away(
+fn a_key_this_device_moves_keeps_the_founders_account_and_only_another_key_lets_go_of_it(
     cx: &mut TestAppContext,
 ) {
     let at = Attaching::new(cx);
     let shown = |cx: &mut TestAppContext| at.screen.read_with(cx, |screen, _| *screen.get());
-    let words = |cx: &mut TestAppContext| {
-        at.account.read_with(cx, |account, _| {
-            (account.phrase().is_some(), account.get().quiz.is_some())
-        })
-    };
     let public = |byte: u8| format!("{byte:02x}").repeat(32);
     let seat = at.account.update(cx, |account, _| {
         account.seed_network("", "moving", "");
@@ -1034,25 +723,15 @@ fn a_key_this_device_moves_keeps_the_words_and_only_another_key_puts_them_away(
     let founder = Some((4, "eddy".to_owned()));
     at.account.update(cx, |account, cx| {
         account.resolved("", &public(1), founder.clone(), cx);
-        account.words_shown("four words of it".to_owned().into(), cx);
     });
-    assert_eq!(words(cx), (true, false));
     seated(2, cx);
     assert_eq!(shown(cx), Screen::Founding);
-    assert_eq!(
-        words(cx),
-        (true, false),
-        "the words left the screen as they were written down"
-    );
-    at.account.update(cx, |account, cx| {
+    at.account.read_with(cx, |account, _| {
         assert_eq!(account.get().signer_key(), public(2));
         assert_eq!(account.get().account, Some(founder));
-        account.phrase_written_down(cx);
     });
-    assert_eq!(words(cx), (true, true), "the words were dropped");
     seated(3, cx);
     assert_eq!(shown(cx), Screen::Founding, "the network is still opened");
-    assert_eq!(words(cx), (false, false), "another key, another's words");
     at.account.read_with(cx, |account, _| {
         assert_eq!(account.get().account, None, "another key, another account");
     });
@@ -1247,7 +926,6 @@ fn record(endpoint: &str) -> Record {
         consent: None,
         workspace: None,
         keyring: None,
-        words: None,
     }
 }
 
@@ -1277,7 +955,6 @@ fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &m
         consent: None,
         workspace: None,
         keyring: None,
-        words: None,
     };
     founding.update(cx, |founding, cx| {
         founding.taken_on(kept.clone(), Ok(()), cx)
@@ -1512,7 +1189,6 @@ fn a_saved_network_is_looked_up_on_this_computer_regardless_of_its_endpoint() {
         code: String::new(),
         workspace: None,
         keyring: None,
-        words: None,
     };
     assert!(saved.chain_to_locate().is_none());
     saved.consent = Some(("pond".into(), 7));

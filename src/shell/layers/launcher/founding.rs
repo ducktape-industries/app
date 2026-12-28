@@ -1,5 +1,5 @@
-//! The founding's screens, drawn from its stage: the names and where the node runs; where that is another
-//! computer, the words that bring the founder back; and the network being made, with what it asks on the way.
+//! The founding's screens, drawn from its stage: the names and where the node runs, and the network being made,
+//! with what it asks on the way.
 
 use super::super::super::entities::{Founding, NodeAt, Phase};
 use super::super::super::ink::{self, *};
@@ -216,7 +216,6 @@ impl LauncherLayer {
         let shown = match (walk::unmade(&state, t), &state.stage) {
             _ if walk::asks_names(&state) => self.names(window, cx),
             (Some(unmade), _) => stopped(unmade, &state, &ink, t),
-            _ if walk::asks_words(&state) => self.words(window, cx),
             (None, Stage::Attached(attached)) => self.attached(attached, window, cx),
             _ => self.waited(cx),
         };
@@ -282,13 +281,6 @@ impl LauncherLayer {
                     let kind = Kind::Secondary;
                     let desk = ink::button("founding-open-desk", desk, kind, act, press, ink);
                     footer.actions.insert(0, desk);
-                }
-                Course::WithoutWords => {
-                    let without = t.says("Go in without them", "단어 없이 들어가기");
-                    let kind = Kind::Secondary;
-                    let without =
-                        ink::button("founding-without-words", without, kind, act, press, ink);
-                    footer.actions.insert(0, without);
                 }
                 Course::StartOver => {
                     let over = t.says("Start over", "처음부터 다시");
@@ -484,47 +476,6 @@ impl LauncherLayer {
             lead: wait.said.lead,
             body,
             actions: Vec::new(),
-        }
-    }
-
-    fn words(&self, window: &mut Window, cx: &App) -> Shown {
-        let t = Tongue::of(cx);
-        let ink = self.ink(cx);
-        let (headline, lead) = match self.account.read(cx).get().quiz {
-            Some(_) => (
-                t.says("Fill in the three blanks", "빈칸 세 개를 채우세요"),
-                t.says(
-                    "Look at your paper and fill in the three blanks. It goes on by itself once they are right.",
-                    "적어 둔 종이를 보고 빈칸 세 개를 채우세요. 다 맞으면 저절로 넘어갑니다.",
-                ),
-            ),
-            None => (
-                t.says("Write these words down", "이 단어들을 적어 두세요"),
-                t.says(
-                    "The network is on another computer, so these words bring you back even if you lose this device. Whoever knows them can get in: write them on paper and keep it to yourself.",
-                    "네트워크는 다른 컴퓨터에 있어, 이 기기를 잃어도 이 단어로 다시 들어옵니다. 단어를 아는 사람은 누구나 들어올 수 있으니, 종이에 적어 혼자만 보세요.",
-                ),
-            ),
-        };
-        let put_off = t.says(
-            "Write them later, and a notice on your desk brings you back to it.",
-            "나중에 적기를 누르면 데스크의 알림에서 다시 적을 수 있습니다.",
-        );
-        let put_off = note("founding-words-put-off", put_off, ink.muted).into_any_element();
-        let later = ink::button(
-            "founding-words-later",
-            t.says("Write them later", "나중에 적기"),
-            Kind::Secondary,
-            self.on_founding(Founding::words_later),
-            false,
-            &ink,
-        );
-        let sheet = self.words_sheet(window, cx, &ink);
-        Shown {
-            headline,
-            lead: Some(lead),
-            body: sheet.into_iter().chain([put_off]).collect(),
-            actions: vec![later, self.words_act(Kind::Primary, cx, &ink)],
         }
     }
 
@@ -1277,7 +1228,7 @@ mod tests {
     use super::{Attached, Choice, Input, InputKind, NodeAt, Progress, Stage, Waiting};
     use crate::shell::entities::{Entities, Screen};
     use crate::shell::layers::tests::{Seed, WINDOW, drawn, named, open_console, press};
-    use ducktape_host::session::{FoundingState, Heard, Part, Step, WordsStand};
+    use ducktape_host::session::{FoundingState, Heard, Part, Step};
     use gpui_kit::{TestAppContext, VisualTestContext, point, px};
 
     type Drawn = Vec<(String, String, [f32; 4])>;
@@ -1682,49 +1633,6 @@ mod tests {
         for wanted in ["pond", "Open the desk", "Try again"] {
             assert!(named(&shown, wanted), "{wanted} in {shown:?}");
         }
-    }
-
-    #[gpui_kit::test]
-    fn the_words_stand_before_anything_the_founding_asks_and_are_checked_in_their_places(
-        cx: &mut TestAppContext,
-    ) {
-        let words = "river lamp cotton ocean ladder window candle garden";
-        let seed = Seed {
-            phrase: Some(crate::shell::entities::Secret::from(words.to_owned())),
-            ..founding()
-        };
-        let (app, _, _, mut native) = open_console(seed, cx);
-        let mut attached = pond();
-        attached.accept(heard(1, choices("Which AI?", &["Claude"], None)));
-        let state = |words: WordsStand| FoundingState {
-            stage: Stage::Attached(attached.clone()),
-            words,
-            ..FoundingState::default()
-        };
-        let founding = app.net.founding.clone();
-        let seeded = |words: WordsStand, native: &mut VisualTestContext| {
-            let state = state(words);
-            founding.update(native, |founding, cx| founding.seed(state, cx));
-            drawn(native);
-            drawn(native)
-        };
-        let shown = seeded(WordsStand::ToWrite, &mut native);
-        assert!(named(&shown, "Write these words down"), "{shown:?}");
-        assert!(named(&shown, "Write them later"), "{shown:?}");
-        assert!(!named(&shown, "Claude"), "{shown:?}");
-        press("I wrote them down", &mut native);
-        let account = app.net.account.clone();
-        let quiz = account.read_with(&native, |account, _| account.get().quiz);
-        let shown = drawn(&mut native);
-        for asked in quiz.expect("the words are asked back") {
-            let blank = format!("Word {}", asked + 1);
-            assert!(named(&shown, &blank), "{blank} in {shown:?}");
-        }
-        press("See the words again", &mut native);
-        let quiz = account.read_with(&native, |account, _| account.get().quiz);
-        assert_eq!(quiz, None);
-        let shown = seeded(WordsStand::Written, &mut native);
-        assert!(named(&shown, "Claude"), "{shown:?}");
     }
 
     #[gpui_kit::test]

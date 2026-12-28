@@ -143,7 +143,9 @@ fn a_founders_only_key_is_told_by_where_the_node_runs_until_another_key_is_made(
         cx.run_until_parked();
         let stands = rows(&center).len();
         assert_eq!(stands, 1, "a device that keeps its keys is no second key");
-        (shared.account).update(cx, |account, cx| account.recovery_key_added(Ok(()), cx));
+        (shared.account).update(cx, |account, cx| {
+            account.recovery_key_added(&Default::default(), Ok(()), cx)
+        });
         cx.run_until_parked();
         assert!(rows(&center).is_empty(), "told after it was done");
     }

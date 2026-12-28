@@ -90,8 +90,7 @@ impl Toast {
                 | AccountEvent::Approved
                 | AccountEvent::Deleted
                 | AccountEvent::Pictured { .. }
-                | AccountEvent::OnlyKeyMayGo(_)
-                | AccountEvent::WordsWritten => {}
+                | AccountEvent::OnlyKeyMayGo(_) => {}
             }),
         ];
         self.followed.push((session.downgrade(), heard));

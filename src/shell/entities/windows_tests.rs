@@ -411,7 +411,7 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContext) {
+fn an_only_keys_notice_opens_backing_the_account_up(cx: &mut TestAppContext) {
     use crate::runtime::notify::Entry;
     use ducktape_host::session::{AccountEvent, Screen};
     let (app, _) = console(cx);
@@ -421,7 +421,7 @@ fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContex
         let only_key = |entry: &Entry| entry.tag.starts_with("only-key/");
         (app.notifications).read_with(cx, |notifications, _| notifications.rows_where(only_key))
     };
-    let shows_words = |cx: &mut TestAppContext| {
+    let advises = |cx: &mut TestAppContext| {
         (app.screen).read_with(cx, |screen, _| matches!(screen.get(), Screen::Phrase))
     };
     let rows = told(true, cx);
@@ -438,20 +438,26 @@ fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContex
         })
     };
     open(cx);
-    assert!(!shows_words(cx), "before the account here is known");
+    assert!(!advises(cx), "before the account here is known");
     (app.account).update(cx, |account, cx| {
         account.resolved("", "", Some((7, "ada".into())), cx)
     });
-    assert!(shows_words(cx));
-    (app.account).update(cx, |account, cx| account.phrase_cancel(cx));
+    assert!(advises(cx));
+    (app.account).update(cx, |account, cx| account.phrase_close(cx));
     open(cx);
-    assert!(shows_words(cx), "opened once alone");
+    assert!(advises(cx), "opened once alone");
+    assert_eq!(words(cx), None, "shown before they were asked for");
+    (app.account).update(cx, |account, cx| {
+        account.recovery_words_show(cx);
+        let words = account.phrase().cloned().expect("on the page");
+        account.recovery_key_added(&words, Ok(()), cx);
+    });
     let shown = words(cx);
     assert!(shown.is_some());
     open(cx);
     assert_eq!(words(cx), shown, "the words on the paper were replaced");
-    (app.account).update(cx, |account, cx| account.phrase_cancel(cx));
-    assert!(!shows_words(cx), "no way out of the words");
+    (app.account).update(cx, |account, cx| account.phrase_close(cx));
+    assert!(!advises(cx), "no way out of the words");
     assert!(told(false, cx).is_empty());
 }
 

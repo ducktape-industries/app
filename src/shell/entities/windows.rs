@@ -623,8 +623,7 @@ impl Windows {
             | AccountEvent::Failed(_)
             | AccountEvent::Deleted
             | AccountEvent::Pictured { .. }
-            | AccountEvent::OnlyKeyMayGo(_)
-            | AccountEvent::WordsWritten => {}
+            | AccountEvent::OnlyKeyMayGo(_) => {}
         }
     }
 
@@ -3686,7 +3685,7 @@ impl Windows {
         };
         self.show_for_a_notice(&net, opens_in, cx);
         self.front_console(&net, cx);
-        let wanted = ducktape_host::session::Account::recovery_key_wanted;
+        let wanted = ducktape_host::session::Account::back_up_once_the_account_is_known;
         net.account.update(cx, wanted);
     }
 

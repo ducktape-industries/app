@@ -12,7 +12,6 @@ pub enum Course {
     RetryStep,
     StartOver,
     OpenDesk,
-    WithoutWords,
     Forget,
     Remove,
 }
@@ -54,7 +53,6 @@ pub struct Founded {
     pub steps: Vec<Step>,
     pub stopped: Option<Phrase>,
     pub missing: bool,
-    pub words_refused: bool,
 }
 
 impl Choosing {
@@ -196,9 +194,6 @@ impl Stage {
                 if opening.stopped.is_some() | failed {
                     actions.push(TryAgain);
                 }
-                if opening.words_refused {
-                    actions.push(WithoutWords);
-                }
                 if opening.missing && local {
                     actions.push(Forget);
                 }
@@ -290,30 +285,6 @@ mod tests {
             [RetryStep, OpenDesk, Leave, Forget]
         );
         assert_eq!(stage.courses(true, true), [TryAgain, Leave, Remove]);
-    }
-
-    #[test]
-    fn words_an_account_refused_never_hold_the_founder_at_the_door() {
-        let opening = |words_refused| {
-            Stage::Opening(Founded {
-                network: "pond".into(),
-                endpoint: "http://10.0.0.7:8545".into(),
-                steps: Vec::new(),
-                stopped: None,
-                missing: false,
-                words_refused,
-            })
-        };
-        use Course::*;
-        assert_eq!(
-            opening(true).courses(false, true),
-            [TryAgain, WithoutWords, Leave, Forget]
-        );
-        assert_eq!(
-            opening(false).courses(false, true),
-            [TryAgain, Leave, Forget]
-        );
-        assert_eq!(opening(false).courses(false, false), [Leave, Forget]);
     }
 
     #[test]

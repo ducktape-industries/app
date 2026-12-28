@@ -11,7 +11,7 @@ pub enum Screen {
     Unlock {
         awaiting: bool,
     },
-    /// A new recovery key's words, then the three `AccountState::quiz` asks back.
+    /// Backing the account up: why, then a new recovery key's words, once.
     Phrase,
     Recover {
         retype: Option<Retype>,

@@ -1,14 +1,12 @@
 //! Founding a network from this app, drawn from the founding its node runs and shows: where the node
-//! runs, its install, the setup channel watched, each thing the founding waits on answered, and, where
-//! the node is another computer's, the founder's recovery words, kept here until the account holds them.
+//! runs, its install, the setup channel watched and each thing the founding waits on answered.
 
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use std::sync::Arc;
 
-use super::account::Secret;
 use super::{
-    Account, AccountEvent, GivenUp, Identified, Link, Screen, Session, SessionState, Slice,
-    Teardown, TeardownEvent, on_runtime, spawn_on_runtime,
+    Account, GivenUp, Identified, Link, Screen, Session, SessionState, Slice, Teardown,
+    TeardownEvent, on_runtime, spawn_on_runtime,
 };
 use crate::backend::address_client;
 use crate::backend::founding::{founder_key, held_founder_key};
@@ -74,17 +72,6 @@ pub struct FoundingState {
     pub network: String,
     pub asking: bool,
     pub node: Found,
-    pub words: WordsStand,
-}
-
-/// Where the recovery words of a founder whose node is another computer's stand.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WordsStand {
-    #[default]
-    Unmade,
-    ToWrite,
-    Written,
-    PutOff,
 }
 
 /// A founding that is over, its desk opening: what its founder is owed a word on goes by where the node runs.
@@ -120,37 +107,6 @@ struct Record {
     workspace: Option<std::path::PathBuf>,
     #[serde(default)]
     keyring: Option<String>,
-    #[serde(default)]
-    words: Option<Words>,
-}
-
-/// The founder's recovery words, from their making until the account holds them; put off, there are none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Words {
-    phrase: Held,
-    written: bool,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-struct Held(Secret);
-
-impl std::fmt::Debug for Held {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Held")
-    }
-}
-
-impl From<String> for Held {
-    fn from(phrase: String) -> Self {
-        Self(phrase.into())
-    }
-}
-
-impl From<Held> for String {
-    fn from(held: Held) -> Self {
-        held.0.as_str().to_owned()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,7 +149,7 @@ pub struct Founding {
     finding: Option<Task<()>>,
     teardown: Entity<Teardown>,
     giving_up: bool,
-    _account: [Subscription; 2],
+    _account: Subscription,
     _session: Subscription,
     _teardown: Subscription,
 }
@@ -211,19 +167,7 @@ impl Founding {
         reach: super::Reach,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observing = cx.observe(&account, |this, account, cx| {
-            let shown = this.state.words == WordsStand::ToWrite;
-            let taken = shown & account.read(cx).phrase().is_none();
-            if taken {
-                this.words_moved(cx);
-            }
-            this.arrival(cx)
-        });
-        let written = cx.subscribe(&account, |this, _, event: &AccountEvent, cx| {
-            if matches!(event, AccountEvent::WordsWritten) {
-                this.words_written(cx);
-            }
-        });
+        let observing = cx.observe(&account, |this, _, cx| this.arrival(cx));
         let hearing = cx.observe(&session, |this, _, cx| this.arrival(cx));
         let ending = cx.subscribe(&teardown, |this, _, event, cx| {
             this.teardown_said(*event, cx)
@@ -249,7 +193,7 @@ impl Founding {
             finding: None,
             teardown,
             giving_up: false,
-            _account: [observing, written],
+            _account: observing,
             _session: hearing,
             _teardown: ending,
         }
@@ -398,7 +342,6 @@ impl Founding {
             Course::RetryStep | Course::StartOver => self.restart(cx),
             Course::Remove | Course::Forget => self.remove_node(course, cx),
             Course::OpenDesk => self.open_desk(cx),
-            Course::WithoutWords => self.words_later(cx),
         }
     }
 
@@ -528,8 +471,6 @@ impl Founding {
         self.opening = None;
         self.asking = None;
         self.edit(|state| *state = FoundingState::default(), cx);
-        self.account
-            .update(cx, |account, cx| account.put_words_away(cx));
     }
 
     pub fn pick_place(&mut self, place: NodeAt, cx: &mut Context<Self>) {
@@ -759,7 +700,6 @@ impl Founding {
                 consent: None,
                 workspace,
                 keyring: None,
-                words: None,
             },
         };
         self.resume(record, cx);
@@ -813,7 +753,6 @@ impl Founding {
 
     fn go_on(&mut self, record: Record, cx: &mut Context<Self>) {
         self.record = Some(record);
-        self.words_moved(cx);
         self.watch(first_watch(), cx);
     }
 
@@ -835,7 +774,6 @@ impl Founding {
             if this.record != written {
                 return this.keep(then, cx);
             }
-            this.words_moved(cx);
             then(this, cx)
         }));
     }
@@ -844,7 +782,6 @@ impl Founding {
         if self.record.take().is_none() {
             return;
         }
-        self.words_moved(cx);
         let forgetting = (self.write_record)(None);
         cx.spawn(async move |this, cx| {
             let forgotten = on_runtime(forgetting).await;
@@ -1304,100 +1241,11 @@ impl Founding {
         let Some(record) = self.record.clone() else {
             return;
         };
-        let here = record.workspace.is_some() | self.state.node.here().is_some();
-        let words = record.words.clone();
         self.record = Some(Record {
             keyring: Some(keyring),
-            words: words.or_else(|| new_words().filter(|_| !here)),
             ..record
         });
         self.keep(move |this, cx| this.tell(keyed, cx), cx);
-    }
-
-    fn words(&self) -> Option<&Words> {
-        self.record.as_ref()?.words.as_ref()
-    }
-
-    fn words_stand(&self) -> WordsStand {
-        let keyed = |record: &Record| record.keyring.is_some();
-        match self.words() {
-            Some(words) if words.written => WordsStand::Written,
-            Some(_) => WordsStand::ToWrite,
-            None if self.record.as_ref().is_some_and(keyed) => WordsStand::PutOff,
-            None => WordsStand::Unmade,
-        }
-    }
-
-    fn words_moved(&mut self, cx: &mut Context<Self>) {
-        let stand = self.words_stand();
-        let shown = self
-            .words()
-            .filter(|_| stand == WordsStand::ToWrite)
-            .map(|words| words.phrase.0.clone());
-        self.edit(|state| state.words = stand, cx);
-        self.account.update(cx, |account, cx| match shown {
-            Some(phrase) => account.words_shown(phrase, cx),
-            None => account.put_words_away(cx),
-        });
-    }
-
-    fn words_written(&mut self, cx: &mut Context<Self>) {
-        let Some(words) = self.words().cloned() else {
-            return;
-        };
-        let written = Words {
-            written: true,
-            ..words
-        };
-        self.answer_words(Some(written), cx);
-    }
-
-    pub fn words_later(&mut self, cx: &mut Context<Self>) {
-        self.clear_error(cx);
-        self.answer_words(None, cx);
-    }
-
-    fn answer_words(&mut self, words: Option<Words>, cx: &mut Context<Self>) {
-        let Some(record) = &mut self.record else {
-            return;
-        };
-        record.words = words;
-        self.words_moved(cx);
-        if self.keeping.is_none() {
-            self.keep(Self::arrival, cx);
-        }
-    }
-
-    fn add_words(&mut self, phrase: Secret, cx: &mut Context<Self>) {
-        let adding = self.account.read(cx).adding_words(phrase);
-        self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, adding, |this, added, cx| {
-            this.call = None;
-            match added {
-                Ok(()) => this.words_added(cx),
-                Err(error) => this.words_refused(error, cx),
-            }
-        }));
-    }
-
-    fn words_added(&mut self, cx: &mut Context<Self>) {
-        if let Some(record) = &mut self.record {
-            record.words = None;
-        }
-        self.edit(|state| state.busy = false, cx);
-        self.account
-            .update(cx, |account, cx| account.words_added(cx));
-        self.arrival(cx);
-    }
-
-    fn words_refused(&mut self, why: Phrase, cx: &mut Context<Self>) {
-        let refused = |state: &mut FoundingState| {
-            if let Stage::Opening(opening) = &mut state.stage {
-                opening.words_refused = true;
-            }
-        };
-        self.edit(refused, cx);
-        self.fail(why, cx);
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
@@ -1448,7 +1296,6 @@ impl Founding {
             steps,
             stopped: None,
             missing: false,
-            words_refused: false,
         };
         self.asking = None;
         self.opening = None;
@@ -1528,7 +1375,6 @@ impl Founding {
             there.record = record;
             there.founder = founder;
             there.opening = opening;
-            there.words_moved(cx);
             there.look_up(cx);
         });
     }
@@ -1552,7 +1398,6 @@ impl Founding {
                 if let Stage::Opening(opening) = &mut state.stage {
                     opening.stopped = why;
                     opening.missing = false;
-                    opening.words_refused = false;
                 }
             },
             cx,
@@ -1610,13 +1455,6 @@ impl Founding {
     }
 
     fn arrive(&mut self, cx: &mut Context<Self>) {
-        if let Some(words) = self.words().cloned() {
-            self.opening_reason(None, cx);
-            if words.written {
-                self.add_words(words.phrase.0, cx);
-            }
-            return;
-        }
         let Stage::Opening(founded) = &self.state.stage else {
             return;
         };
@@ -1624,24 +1462,18 @@ impl Founding {
             network: founded.network.clone(),
             node: self.state.node.here(),
         };
+        let kept_here = self.record.as_ref().is_some_and(Record::is_of_a_node_here);
+        let outlives_this_device = !(kept_here | arrived.node.is_some());
         self.forget(cx);
         self.closed(cx);
         cx.emit(arrived);
-        self.account.update(cx, |account, cx| account.arrived(cx));
+        self.account.update(cx, |account, cx| {
+            account.arrived(cx);
+            if outlives_this_device {
+                account.back_up(cx)
+            }
+        });
     }
-}
-
-#[cfg(feature = "recovery")]
-fn new_words() -> Option<Words> {
-    Some(Words {
-        phrase: crate::backend::recovery::new_recovery_phrase().into(),
-        written: false,
-    })
-}
-
-#[cfg(not(feature = "recovery"))]
-fn new_words() -> Option<Words> {
-    None
 }
 
 fn chain_of(record: &Record) -> Option<crate::teardown::Chain> {
@@ -1654,6 +1486,10 @@ fn chain_of(record: &Record) -> Option<crate::teardown::Chain> {
 }
 
 impl Record {
+    fn is_of_a_node_here(&self) -> bool {
+        self.workspace.is_some()
+    }
+
     fn chain_to_locate(&self) -> Option<crate::teardown::Chain> {
         if self.workspace.is_some() {
             return None;

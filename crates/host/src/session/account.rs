@@ -1,7 +1,7 @@
 //! This device's key and the account it holds, and every way of signing
 //! in: the key opened or made on reaching a network (an old
 //! password-locked one moved into the OS), locked, and reading without
-//! it; a new recovery key's words and their quiz; the account step (a name
+//! it; a new recovery key's words, seen once; the account step (a name
 //! for a new account, a passkey that makes or joins one, "From another
 //! device", a recovery key typed); approving another device; and, once
 //! per device, the layout step standing in for the desk until Continue.
@@ -10,8 +10,8 @@
 //!
 //! Secrets never enter the compared value: a typed password, phrase or
 //! word stays in the field that shows it and comes in the submit call. The
-//! new recovery key's words are held here uncompared while their screens
-//! show, and go with them.
+//! new recovery key's words are held here uncompared, until their page is
+//! closed and the account holds their key.
 //!
 //! What other entities do for it follows through events: a notice
 //! (`AccountEvent::Done` or `Failed`, `Toast`), Help opened greeted for a new
@@ -27,6 +27,7 @@ use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use noded_client::identity::Missed;
 use noded_client::join::{self, Joining, Landed, Request, Unjoined};
+use noded_client::words::because;
 use view_wire::methods::Haptic;
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
@@ -41,8 +42,6 @@ pub struct AccountState {
     /// A sign-in call is out (any step's); a second submit is ignored.
     pub busy: bool,
     pub error: Phrase,
-    /// Which of a new recovery key's words are asked back.
-    pub quiz: Option<[usize; 3]>,
     pub approve: Approving,
     pub link: Linking,
     /// The network's identity is from before codes: no device gets on an account by one there.
@@ -57,7 +56,6 @@ pub struct AccountState {
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
     pub recovery: backend::RecoveryWords,
-    pub recovery_made: bool,
     pub keys_kept: KeysKept,
 }
 
@@ -77,6 +75,26 @@ const MADE_WITHOUT_A_PASSKEY: Both<&str> = Both::new(
 const KEY_MAY_GO: Both<&str> = Both::new(
     "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down recovery words next.",
     "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 단어를 적어 두세요.",
+);
+
+const BACK_UP: [Both<&str>; 2] = [
+    Both::new("Back up your account", "계정을 백업해 두세요"),
+    Both::new(
+        "With recovery words you can get back into your account even if you lose this device. The button below shows them once, for you to write down.",
+        "이 기기를 잃어버려도 복구 단어가 있으면 내 계정에 다시 들어올 수 있습니다. 아래 버튼을 누르면 적어 둘 단어가 이번 한 번만 보입니다.",
+    ),
+];
+
+const WRITE_DOWN: Both<&str> = Both::new("Write these words down", "이 단어들을 적어 두세요");
+
+const WHO_HOLDS_THEM: Both<&str> = Both::new(
+    "Write them on paper, in order. You can't see them again once you close this. Whoever has these words can get into your account.",
+    "순서대로 종이에 적으세요. 이 화면을 닫으면 다시 볼 수 없습니다. 이 단어를 가진 사람은 누구나 내 계정에 들어올 수 있습니다.",
+);
+
+const WHO_OPENS_MESSAGES: Both<&str> = Both::new(
+    "Write them on paper, in order. You can't see them again once you close this. Whoever has these words can get into your account and open its old encrypted messages.",
+    "순서대로 종이에 적으세요. 이 화면을 닫으면 다시 볼 수 없습니다. 이 단어를 가진 사람은 누구나 내 계정에 들어와 예전 암호화 메시지까지 열 수 있습니다.",
 );
 
 /// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
@@ -226,8 +244,6 @@ pub enum AccountEvent {
     },
     /// Whether the account's one key is on a device that may clear it.
     OnlyKeyMayGo(bool),
-    /// A founder wrote the recovery words down, before there is an account to add them to.
-    WordsWritten,
 }
 
 struct KeyMove {
@@ -247,6 +263,8 @@ pub struct Account {
     prefs: Entity<Slice<Prefs>>,
     known: Entity<Known>,
     phrase: Option<Secret>,
+    phrase_not_added_yet: Option<Secret>,
+    shown_phrases_are_added: bool,
     phrase_from: Screen,
     client: backend::RpcClient,
     keys: backend::KeySeats,
@@ -270,7 +288,7 @@ pub struct Account {
     rode: Option<u64>,
     /// The key this device signs with, and whether its account holds one that is not this device's, once read.
     elsewhere: Option<(String, bool)>,
-    recovery_key_due: bool,
+    back_up_due: bool,
 }
 
 impl EventEmitter<AccountEvent> for Account {}
@@ -299,6 +317,8 @@ impl Account {
             prefs,
             known,
             phrase: None,
+            phrase_not_added_yet: None,
+            shown_phrases_are_added: false,
             phrase_from: Screen::Desk,
             client: backend::rpc_client(""),
             seat: keys.of("", ""),
@@ -321,7 +341,7 @@ impl Account {
             attended: true,
             rode: None,
             elsewhere: None,
-            recovery_key_due: false,
+            back_up_due: false,
         }
     }
 
@@ -352,8 +372,6 @@ impl Account {
         *self.screen.read(cx).get()
     }
 
-    /// A sign-in call a shell's own step holds out: `busy` until it lands
-    /// (`unlocked`, `joined`, `recovery_key_added`, ...).
     pub fn begin_call(&mut self, call: Task<()>, cx: &mut Context<Self>) {
         self.call = Some(call);
         self.edit(|state| state.busy = true, cx);
@@ -523,6 +541,7 @@ impl Account {
         if self.state.signer_key() != shown {
             self.unanswered = None;
             self.put_words_away(cx);
+            self.forget_shown_words();
         }
         match key {
             backend::KeySeat::Open(_) => self.opened(cx),
@@ -582,13 +601,14 @@ impl Account {
         self.link_request = None;
         self.passkey = None;
         self.unanswered = None;
-        self.phrase = None;
+        self.put_words_away(cx);
+        self.forget_shown_words();
         self.client = backend::rpc_client("");
         self.seat.unseat(cx.entity_id().as_u64());
         self.seat = self.keys.of("", "");
         self.keyring.clear();
         self.elsewhere = None;
-        self.recovery_key_due = false;
+        self.back_up_due = false;
         self.approve_found = None;
         self.let_in = None;
         let welcome = self.state.welcome;
@@ -1151,10 +1171,11 @@ impl Account {
         if let Some(reader) = reader {
             self.move_key(reader, cx);
             self.read_recovery_words(cx);
+            self.add_shown_words(cx);
         }
-        let due = std::mem::take(&mut self.recovery_key_due);
+        let due = std::mem::take(&mut self.back_up_due);
         if due {
-            self.recovery_key_wanted(cx);
+            self.back_up_once_the_account_is_known(cx);
         }
     }
 
@@ -1238,124 +1259,133 @@ impl Account {
         }
     }
 
-    pub fn recovery_key_start(&mut self, phrase: Secret, cx: &mut Context<Self>) {
+    pub fn back_up_says(&self, tongue: Tongue) -> [Words; 2] {
+        let says = match (&self.phrase, self.state.recovery.open_messages) {
+            (None, _) => BACK_UP,
+            (Some(_), true) => [WRITE_DOWN, WHO_OPENS_MESSAGES],
+            (Some(_), false) => [WRITE_DOWN, WHO_HOLDS_THEM],
+        };
+        says.map(|said| said.said(tongue))
+    }
+
+    #[cfg(feature = "recovery")]
+    pub fn back_up(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.read_recovery_words(cx);
         let from = self.screen(cx);
-        let shown = self.phrase.is_some() & matches!(from, Screen::Phrase | Screen::Founding);
-        if shown {
+        if from == Screen::Phrase {
             return;
         }
-        self.words_shown(phrase, cx);
-        if from != Screen::Phrase {
-            self.phrase_from = from;
-            self.show(Screen::Phrase, cx)
+        self.put_words_away(cx);
+        self.phrase_from = from;
+        self.show(Screen::Phrase, cx);
+    }
+
+    #[cfg(not(feature = "recovery"))]
+    pub fn back_up(&mut self, _cx: &mut Context<Self>) {}
+
+    pub fn back_up_once_the_account_is_known(&mut self, cx: &mut Context<Self>) {
+        match self.state.account {
+            Some(Some(_)) => self.back_up(cx),
+            Some(None) => {}
+            None => self.back_up_due = true,
         }
     }
 
-    /// The words of a founding under way, drawn on its own screen, which the account does not hold yet.
-    pub fn words_shown(&mut self, phrase: Secret, cx: &mut Context<Self>) {
-        if self.phrase.as_ref() == Some(&phrase) {
+    #[cfg(feature = "recovery")]
+    pub fn recovery_words_show(&mut self, cx: &mut Context<Self>) {
+        let _timed = timed();
+        let unasked = self.screen(cx) != Screen::Phrase;
+        if unasked | self.phrase.is_some() {
             return;
         }
         self.clear_error(cx);
-        self.phrase = Some(phrase);
-        self.edit(|state| state.quiz = None, cx);
+        let made = || backend::recovery::new_recovery_phrase().into();
+        let words = self.phrase_not_added_yet.get_or_insert_with(made).clone();
+        self.phrase = Some(words);
+        self.shown_phrases_are_added = false;
         cx.notify();
+        self.add_shown_words(cx);
     }
 
-    pub fn phrase_cancel(&mut self, cx: &mut Context<Self>) {
-        let _timed = timed();
-        if self.screen(cx) == Screen::Phrase {
-            self.drop_call(cx);
+    pub(super) fn add_shown_words(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.state.number().filter(|_| self.guest.is_none()) else {
+            return;
+        };
+        if self.shown_phrases_are_added {
+            return;
         }
-        self.leave_phrase(cx);
+        let (chain, network) = (self.seat.chain().to_owned(), self.seat.network().to_owned());
+        let moving = self.key_move.as_ref().map(|moving| moving.ended.clone());
+        let adding = self.adding_words(account, self.phrase_not_added_yet.clone(), moving);
+        spawn_on_runtime(cx, adding, move |this, became, cx| {
+            let here = (this.seat.chain() == chain) & (this.state.number() == Some(account));
+            for (words, added) in became.settled {
+                let added = added.map_err(|why| {
+                    because(
+                        format!("The recovery words you wrote down don't open your account on {network}"),
+                        format!("적어 둔 복구 단어로는 {network} 계정을 열 수 없습니다"),
+                        &why,
+                    )
+                });
+                if here {
+                    this.recovery_key_added(&words, added, cx);
+                } else if let Err(said) = added {
+                    cx.emit(AccountEvent::Failed(said));
+                }
+            }
+            if let Some(why) = &became.waits {
+                let why = why.of(Tongue::English);
+                tracing::info!(target: "ducktape::app", %why, "recovery words shown here wait for the network");
+            }
+            let none_waits = became.waits.is_none() & this.phrase_not_added_yet.is_none();
+            if here & none_waits {
+                this.shown_phrases_are_added = true;
+            }
+        })
+        .detach();
     }
 
-    /// "I wrote them down": three of the words asked back.
-    pub fn phrase_written_down(&mut self, cx: &mut Context<Self>) {
+    pub fn recovery_key_added(
+        &mut self,
+        words: &Secret,
+        added: Result<(), Phrase>,
+        cx: &mut Context<Self>,
+    ) {
         let _timed = timed();
-        if let Some(phrase) = &self.phrase {
-            let quiz = Some(quiz_positions(phrase.split_whitespace().count()));
-            self.edit(|state| state.quiz = quiz, cx);
+        if self.phrase_not_added_yet.as_ref() == Some(words) {
+            self.phrase_not_added_yet = None;
         }
-        self.clear_error(cx);
-    }
-
-    /// The words typed back, checked: the phrase, for `recovery_key_confirm`
-    /// to put the key it makes onto the account (`recovery_key_added`
-    /// lands it); `None` when they do not match, the step saying so.
-    pub fn phrase_check(&mut self, answers: [String; 3], cx: &mut Context<Self>) -> Option<Secret> {
-        let _timed = timed();
-        let asked = self.phrase.clone().filter(|_| self.state.quiz.is_some());
-        let adding = self.state.busy & (self.screen(cx) != Screen::Founding);
-        let phrase = asked.filter(|_| !adding)?;
-        if !self.words_match(&answers) {
-            let wrong = ducktape_locale::phrase(
-                "Those words are not the ones you were shown. Look at your paper, or see the words again.",
-                "보여 드린 단어와 다릅니다. 종이를 확인하거나 단어를 다시 보세요.",
-            );
-            self.fail(wrong, cx);
-            return None;
-        }
-        Some(phrase)
-    }
-
-    pub fn words_match(&self, answers: &[String; 3]) -> bool {
-        match (&self.phrase, self.state.quiz) {
-            (Some(phrase), Some(asked)) => quiz_matches(phrase, asked, answers),
-            _ => false,
-        }
-    }
-
-    pub fn recovery_key_added(&mut self, added: Result<(), Phrase>, cx: &mut Context<Self>) {
-        let _timed = timed();
-        self.call = None;
-        self.edit(|state| state.busy = false, cx);
         match added {
             Ok(()) => {
-                self.words_added(cx);
-                self.leave_phrase(cx);
-                cx.emit(AccountEvent::Done(phrase(
-                    "Recovery words added. Keep the paper somewhere safe.",
-                    "복구 단어를 추가했습니다. 종이를 안전한 곳에 보관하세요.",
-                )));
+                self.elsewhere = Some((self.state.signer_key().to_owned(), true));
+                self.tell_an_only_key(cx);
             }
-            Err(error) => match self.phrase.is_some() {
-                true => self.fail(error, cx),
-                false => cx.emit(AccountEvent::Failed(noded_client::words::because(
-                    "The recovery words were not added",
-                    "복구 단어를 추가하지 못했습니다",
-                    &error,
-                ))),
-            },
+            Err(said) if self.phrase.as_ref() == Some(words) => {
+                self.phrase = None;
+                self.fail(said, cx)
+            }
+            Err(said) => cx.emit(AccountEvent::Failed(said)),
         }
     }
 
-    pub fn words_added(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.recovery_made = true, cx);
-        self.elsewhere = Some((self.state.signer_key().to_owned(), true));
-        self.tell_an_only_key(cx);
+    fn forget_shown_words(&mut self) {
+        self.phrase_not_added_yet = None;
+        self.shown_phrases_are_added = false;
     }
 
-    /// "See the words again": the sheet, and the quiz starts over.
-    pub fn phrase_show_again(&mut self, cx: &mut Context<Self>) {
+    pub fn phrase_close(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.edit(|state| state.quiz = None, cx);
-        self.clear_error(cx);
-    }
-
-    fn leave_phrase(&mut self, cx: &mut Context<Self>) {
         if self.screen(cx) == Screen::Phrase {
             self.show(self.phrase_from, cx);
         }
         self.put_words_away(cx);
     }
 
-    pub fn put_words_away(&mut self, cx: &mut Context<Self>) {
+    fn put_words_away(&mut self, cx: &mut Context<Self>) {
         if self.phrase.take().is_some() {
             cx.notify();
         }
-        self.edit(|state| state.quiz = None, cx);
         self.clear_error(cx);
     }
 
@@ -1403,73 +1433,33 @@ impl Account {
         ))
     }
 
-    /// The making of a recovery key, where a notice leads to it: once this device's account here is known.
     #[cfg(feature = "recovery")]
-    pub fn recovery_key_wanted(&mut self, cx: &mut Context<Self>) {
-        match self.state.account {
-            Some(Some(_)) => self.recovery_key_make(cx),
-            Some(None) => {}
-            None => self.recovery_key_due = true,
-        }
-    }
-
-    #[cfg(not(feature = "recovery"))]
-    pub fn recovery_key_wanted(&mut self, _cx: &mut Context<Self>) {}
-
-    #[cfg(feature = "recovery")]
-    pub fn recovery_key_make(&mut self, cx: &mut Context<Self>) {
-        self.read_recovery_words(cx);
-        self.recovery_key_start(backend::recovery::new_recovery_phrase().into(), cx);
-    }
-
-    #[cfg(feature = "recovery")]
-    pub fn recovery_words_typed(&mut self, answers: [String; 3], cx: &mut Context<Self>) {
-        self.clear_error(cx);
-        if self.words_match(&answers) {
-            self.recovery_key_confirm(answers, cx);
-        }
-    }
-
-    #[cfg(feature = "recovery")]
-    pub fn recovery_key_confirm(&mut self, answers: [String; 3], cx: &mut Context<Self>) {
-        let Some(phrase) = self.phrase_check(answers, cx) else {
-            return;
-        };
-        if self.screen(cx) == Screen::Founding {
-            return cx.emit(AccountEvent::WordsWritten);
-        }
-        let adding = self.adding_words(phrase);
-        let call = spawn_on_runtime(cx, adding, |this, added, cx| {
-            this.recovery_key_added(added, cx)
-        });
-        self.begin_call(call, cx);
-    }
-
-    pub fn adding_words(&self, phrase: Secret) -> rt::Fut<'static, Result<(), Phrase>> {
-        let moving = self.key_move.as_ref().map(|moving| moving.ended.clone());
-        let add = self.add_words(phrase);
+    fn adding_words(
+        &self,
+        account: u64,
+        shown: Option<Secret>,
+        moving: Option<async_channel::Receiver<()>>,
+    ) -> rt::Fut<'static, backend::ShownWords> {
+        let (client, seat) = (self.client(), self.seat.clone());
         Box::pin(async move {
+            if let Some(shown) = &shown {
+                backend::recovery::keep_shown(seat.chain(), account, shown).await;
+            }
             if let Some(ended) = moving {
                 let _ = ended.recv().await;
             }
-            add.await
+            backend::recovery::add_shown(&client, &seat, account, shown).await
         })
-    }
-
-    #[cfg(feature = "recovery")]
-    fn add_words(&self, phrase: Secret) -> rt::Fut<'static, Result<(), Phrase>> {
-        let (client, seat) = (self.client(), self.seat.clone());
-        Box::pin(async move { backend::recovery::add_recovery_key(&client, &seat, &phrase).await })
     }
 
     #[cfg(not(feature = "recovery"))]
-    fn add_words(&self, _phrase: Secret) -> rt::Fut<'static, Result<(), Phrase>> {
-        Box::pin(async {
-            Err(phrase(
-                "This app makes no recovery words.",
-                "이 앱은 복구 단어를 만들지 않습니다.",
-            ))
-        })
+    fn adding_words(
+        &self,
+        _account: u64,
+        _shown: Option<Secret>,
+        _moving: Option<async_channel::Receiver<()>>,
+    ) -> rt::Fut<'static, backend::ShownWords> {
+        Box::pin(std::future::ready(backend::ShownWords::default()))
     }
 
     #[cfg(feature = "recovery")]
@@ -1987,17 +1977,13 @@ impl Account {
         }
     }
 
-    #[cfg(feature = "recovery")]
     fn make_another_way_in(&mut self, cx: &mut Context<Self>) {
         let key_may_go = self.state.keys_kept != KeysKept::Kept;
         let needs_another_way_in = key_may_go || self.state.passkeys_refused.is_some();
         if needs_another_way_in {
-            self.recovery_key_make(cx);
+            self.back_up(cx);
         }
     }
-
-    #[cfg(not(feature = "recovery"))]
-    fn make_another_way_in(&mut self, _cx: &mut Context<Self>) {}
 
     pub fn arrived(&mut self, cx: &mut Context<Self>) {
         self.show(Screen::Desk, cx);
@@ -2197,21 +2183,6 @@ impl Account {
     }
 }
 
-fn quiz_positions(words: usize) -> [usize; 3] {
-    let mut picked = rand::seq::index::sample(&mut rand::thread_rng(), words.max(3), 3).into_vec();
-    picked.sort_unstable();
-    [picked[0], picked[1], picked[2]]
-}
-
-fn quiz_matches(phrase: &str, asked: [usize; 3], answers: &[impl AsRef<str>; 3]) -> bool {
-    let words: Vec<&str> = phrase.split_whitespace().collect();
-    asked.iter().zip(answers).all(|(&nth, answer)| {
-        words
-            .get(nth)
-            .is_some_and(|word| word.eq_ignore_ascii_case(answer.as_ref().trim()))
-    })
-}
-
 fn normalize_bip39_case_and_whitespace(raw: &str) -> String {
     raw.split_whitespace()
         .map(str::to_lowercase)
@@ -2269,39 +2240,136 @@ mod tests {
         use futures::FutureExt as _;
         let session = cx.update(super::super::tests::session);
         let (_, account, _) = session.read_with(cx, |session, _| session.parts());
-        let words = || "four words of it".to_owned().into();
+        let words = Some("four words of it".to_owned().into());
         let mut adding = account.update(cx, |account, cx| {
             account.seed_network("", "pond", "a keyring");
             let key = backend::KeySeat::Open("05".repeat(32));
             account.edit(|state| state.key = key, cx);
             account.resolved("", &"05".repeat(32), Some((4, "ada".to_owned())), cx);
-            account.adding_words(words())
+            let moving = account.key_move.as_ref().map(|moving| moving.ended.clone());
+            account.adding_words(4, words, moving)
         });
         assert!((&mut adding).now_or_never().is_none(), "the move goes on");
         cx.run_until_parked();
-        assert!(adding.now_or_never().is_some_and(|added| added.is_err()));
+        let became = adding.now_or_never().expect("the move has ended");
+        assert!(became.waits.is_some() & became.settled.is_empty());
     }
 
-    #[test]
-    fn the_quiz_takes_the_asked_words_in_any_case() {
-        let phrase = (1..=24)
-            .map(|n| format!("w{n}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let answers = |a: &str, b: &str, c: &str| [a.to_string(), b.to_string(), c.to_string()];
-        assert!(quiz_matches(
-            &phrase,
-            [4, 11, 19],
-            &answers("w5", " W12 ", "w20")
-        ));
-        assert!(!quiz_matches(
-            &phrase,
-            [4, 11, 19],
-            &answers("w5", "w12", "w21")
-        ));
-        assert!(!quiz_matches(&phrase, [4, 11, 19], &answers("", "", "")));
-        let asked = quiz_positions(24);
-        assert!(asked[0] < asked[1] && asked[1] < asked[2] && asked[2] < 24);
+    #[cfg(feature = "recovery")]
+    fn on_the_page_with_no_node(
+        chain: &str,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<Account>, impl Fn() -> Vec<String> + use<>) {
+        let session = cx.update(super::super::tests::session);
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        account.update(cx, |account, cx| {
+            account.seed_network("", chain, "");
+            let key = backend::KeySeat::Open("05".repeat(32));
+            account.edit(|state| state.key = key, cx);
+            account.resolved("", &"05".repeat(32), Some((4, "ada".to_owned())), cx);
+            account.back_up(cx);
+        });
+        cx.run_until_parked();
+        let slot = format!("host-secret:recovery-words:{chain}:4");
+        let kept = move || {
+            let kept = crate::contract::testing::secrets_kept().remove(&slot);
+            let kept = String::from_utf8(kept.unwrap_or_default()).expect("words");
+            kept.lines().map(str::to_owned).collect()
+        };
+        (account, kept)
+    }
+
+    #[cfg(feature = "recovery")]
+    fn shown_words(account: &Entity<Account>, cx: &mut gpui_kit::TestAppContext) -> String {
+        account.update(cx, Account::recovery_words_show);
+        let words = account.read_with(cx, |account, _| {
+            assert!(!account.get().busy);
+            assert!(account.get().error.is_empty());
+            account.phrase().map(|words| words.as_str().to_owned())
+        });
+        cx.run_until_parked();
+        words.expect("shown at the press")
+    }
+
+    #[cfg(feature = "recovery")]
+    #[gpui_kit::test]
+    fn words_show_at_the_press_with_no_node_and_wait_here_for_their_account(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (account, kept) = on_the_page_with_no_node("words-wait", cx);
+        assert!(kept().is_empty(), "made before they were asked for");
+        let first = shown_words(&account, cx);
+        assert_eq!(kept(), std::slice::from_ref(&first));
+        assert_eq!(shown_words(&account, cx), first, "replaced under the pen");
+        account.update(cx, |account, cx| {
+            account.phrase_close(cx);
+            assert!(account.phrase().is_none());
+            account.back_up(cx);
+        });
+        assert_eq!(
+            shown_words(&account, cx),
+            first,
+            "a second paper while the first opens nothing yet"
+        );
+        account.update(cx, |account, cx| {
+            account.phrase_close(cx);
+            account.forget_shown_words();
+            account.back_up(cx);
+        });
+        let next_run = shown_words(&account, cx);
+        assert_ne!(next_run, first);
+        assert_eq!(kept(), [first, next_run.clone()]);
+        let on_the_page: Secret = next_run.clone().into();
+        account.update(cx, |account, cx| {
+            account.recovery_key_added(&on_the_page, Ok(()), cx);
+            assert!(account.phrase().is_some(), "gone from under the pen");
+            account.phrase_close(cx);
+            account.back_up(cx);
+        });
+        assert_ne!(shown_words(&account, cx), next_run, "shown twice");
+    }
+
+    #[cfg(feature = "recovery")]
+    #[gpui_kit::test]
+    fn words_the_network_turned_down_are_taken_from_the_page_or_told_of_after_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::{cell::RefCell, rc::Rc};
+        let (account, _) = on_the_page_with_no_node("words-refused", cx);
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let heard = told.clone();
+        cx.update(|cx| {
+            cx.subscribe(&account, move |_, event: &AccountEvent, _| {
+                if let AccountEvent::Failed(said) = event {
+                    heard.borrow_mut().push(said.clone());
+                }
+            })
+            .detach()
+        });
+        let no = || Err(Phrase::as_is("no"));
+        let first: Secret = shown_words(&account, cx).into();
+        account.update(cx, |account, cx| {
+            account.recovery_key_added(&"an older paper".to_owned().into(), no(), cx);
+            assert_eq!(account.phrase(), Some(&first), "another paper's refusal");
+            assert_eq!(account.phrase_not_added_yet.as_ref(), Some(&first));
+        });
+        cx.run_until_parked();
+        assert_eq!(told.borrow().len(), 1);
+        account.update(cx, |account, cx| {
+            account.recovery_key_added(&first, no(), cx);
+            assert!(account.phrase().is_none());
+            assert_eq!(account.get().error, Phrase::as_is("no"));
+        });
+        cx.run_until_parked();
+        assert_eq!(told.borrow().len(), 1, "said twice");
+        let second: Secret = shown_words(&account, cx).into();
+        assert_ne!(second, first);
+        account.update(cx, |account, cx| {
+            account.phrase_close(cx);
+            account.recovery_key_added(&second, no(), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(told.borrow().len(), 2);
     }
 
     #[test]

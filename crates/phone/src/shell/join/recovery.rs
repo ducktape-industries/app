@@ -1,6 +1,6 @@
 //! The recovery words on a touch screen, over the host's own account steps: an account's words typed to
-//! add this device, or once more on the account (`Step::Recover`), and a new key's to write down and check
-//! in place (`Step::Phrase`).
+//! add this device, or once more on the account (`Step::Recover`), and the account backed up (`Step::Phrase`):
+//! why, then a new key's words, once.
 
 use super::*;
 use ducktape_host::backend::Retype;
@@ -8,16 +8,13 @@ use ducktape_host::backend::recovery::typed::Sheet;
 use ducktape_host::word_places::{self, PLACE_IDS, PlacesEvent, WordPlaces};
 use gpui_kit::base::input::Backspace;
 
-const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
 const RECOVERY_WORDS: Both<&'static str> = Both::new("Recovery words", "복구 단어");
 
 pub(super) struct Fields {
     places: Entity<WordPlaces>,
     place_keys: Vec<Entity<TextInput<InputMode>>>,
     page: ScrollHandle,
-    words: [Entity<InputState>; 3],
-    word_keys: [Entity<TextInput<InputMode>>; 3],
-    _subscriptions: Vec<Subscription>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Fields {
@@ -28,46 +25,16 @@ impl Fields {
             .iter()
             .map(|input| TextInput::new(input, TextInputConfiguration::default(), cx))
             .collect();
-        let words = [
-            cx.new(|cx| InputState::new(window, cx)),
-            cx.new(|cx| InputState::new(window, cx)),
-            cx.new(|cx| InputState::new(window, cx)),
-        ];
-        let word_keys = [
-            TextInput::new(&words[0], TextInputConfiguration::default(), cx),
-            TextInput::new(&words[1], TextInputConfiguration::default(), cx),
-            TextInput::new(&words[2], TextInputConfiguration::default(), cx),
-        ];
-        let mut subscriptions = vec![
+        let subscriptions = [
             cx.subscribe_in(&places, window, |this, _, event, window, cx| {
                 this.places_moved(*event, window, cx)
             }),
             cx.observe(&places, |_, _, cx| cx.notify()),
         ];
-        for word in &words {
-            subscriptions.push(cx.subscribe_in(
-                word,
-                window,
-                |this, word, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        let answers = this.answers(cx);
-                        let account = this.shared.account.clone();
-                        account.update(cx, |account, cx| account.recovery_words_typed(answers, cx))
-                    }
-                    InputEvent::PressEnter { .. } => this.confirm(cx),
-                    InputEvent::Focus => {
-                        soft_keyboard::raise(word.entity_id(), word_places::keyboard(), window)
-                    }
-                    InputEvent::Blur => soft_keyboard::let_go(word.entity_id(), window, cx),
-                },
-            ));
-        }
         Self {
             places,
             place_keys,
             page: ScrollHandle::new(),
-            words,
-            word_keys,
             _subscriptions: subscriptions,
         }
     }
@@ -94,17 +61,6 @@ impl Join {
         }
     }
 
-    fn answers(&self, cx: &App) -> [String; 3] {
-        std::array::from_fn(|nth| self.recovery.words[nth].read(cx).value().to_string())
-    }
-
-    fn confirm(&mut self, cx: &mut Context<Self>) {
-        let answers = self.answers(cx);
-        self.shared
-            .account
-            .update(cx, |account, cx| account.recovery_key_confirm(answers, cx));
-    }
-
     pub(super) fn recovery_back(&mut self, cx: &mut Context<Self>) -> bool {
         match self.shown(cx) {
             Some(Step::Recover) => self
@@ -114,7 +70,7 @@ impl Join {
             Some(Step::Phrase) => self
                 .shared
                 .account
-                .update(cx, |account, cx| account.phrase_cancel(cx)),
+                .update(cx, |account, cx| account.phrase_close(cx)),
             _ => return false,
         }
         true
@@ -128,21 +84,6 @@ impl Join {
         }
         if !matches!(shown, Some(Step::Recover | Step::Phrase)) {
             self.recovery.page.set_offset(Default::default());
-        }
-        let quizzing = self.shared.account.read(cx).get().quiz.is_some();
-        let left = (self.recovery.words.iter())
-            .map(|word| (word, quizzing))
-            .filter(|(_, shown)| !shown)
-            .map(|(field, _)| field.clone())
-            .collect::<Vec<_>>();
-        for field in left {
-            if field.read(cx).focus_handle(cx).is_focused(window) {
-                window.blur(cx);
-                soft_keyboard::lower(window);
-            }
-            if !field.read(cx).value().is_empty() {
-                field.update(cx, |field, cx| field.set_value("", window, cx));
-            }
         }
     }
 
@@ -392,71 +333,18 @@ impl Join {
         }))
     }
 
-    pub(super) fn phrase_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn phrase_step(&self, cx: &mut Context<Self>) -> Div {
         let palette = look::palette(cx);
         let t = Tongue::of(cx);
-        let account = self.shared.account.read(cx).get();
-        let checking = account.quiz.is_some();
-        let title = match checking {
-            true => t.says("Fill in the three blanks", "빈칸 세 개를 채우세요"),
-            false => t.says("Write these words down", "이 단어들을 적어 두세요"),
-        };
-        let says = match (checking, account.recovery.open_messages) {
-            (true, _) => t.says(
-                "Look at your paper and fill in the three blanks. It finishes by itself once they are right.",
-                "적어 둔 종이를 보고 빈칸 세 개를 채우세요. 다 맞으면 저절로 끝납니다.",
-            ),
-            (false, true) => t.says(
-                "Write them on paper, in order. Whoever has these words can get into your account and open its old encrypted messages.",
-                "순서대로 종이에 적으세요. 이 단어를 가진 사람은 누구나 내 계정에 들어와 예전 암호화 메시지까지 열 수 있습니다.",
-            ),
-            (false, false) => t.says(
-                "Write them on paper, in order. Whoever has these words can get into your account.",
-                "순서대로 종이에 적으세요. 이 단어를 가진 사람은 누구나 내 계정에 들어올 수 있습니다.",
-            ),
-        };
-        let act = match checking {
-            true => {
-                let again = t.says("See the words again", "단어 다시 보기");
-                button("join/phrase-show", again, Kind::Quiet, None, false, palette).on_press(
-                    cx.listener(|this, _, _, cx| {
-                        this.shared
-                            .account
-                            .update(cx, |account, cx| account.phrase_show_again(cx))
-                    }),
-                )
-            }
-            false => {
-                let written = t.says("I wrote them down", "적어 두었습니다");
-                button(
-                    "join/phrase-done",
-                    written,
-                    Kind::Primary,
-                    None,
-                    false,
-                    palette,
-                )
-                .on_press(cx.listener(|this, _, _, cx| {
-                    this.shared
-                        .account
-                        .update(cx, |account, cx| account.phrase_written_down(cx))
-                }))
-            }
-        };
-        let later = button(
-            "join/phrase-cancel",
-            t.says("Not now", "나중에"),
-            Kind::Quiet,
-            None,
-            false,
-            palette,
-        )
-        .on_press(cx.listener(|this, _, _, cx| {
-            this.shared
-                .account
-                .update(cx, |account, cx| account.phrase_cancel(cx))
-        }));
-        let body = div()
+        let account = self.shared.account.read(cx);
+        let [title, says] = account.back_up_says(t);
+        let words = account
+            .phrase()
+            .map(|phrase| words_grid(phrase, palette, t));
+        let error = &account.get().error;
+        let refused =
+            (!error.is_empty()).then(|| notice("join/problem", error.of(t).clone(), palette));
+        let asked = div()
             .p(px(look::GUTTER))
             .flex()
             .flex_col()
@@ -470,160 +358,106 @@ impl Join {
                 palette
                     .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .says("join/how", says),
-            )
-            .child(self.words_grid(window, palette, cx))
-            .children(self.words_status(palette, cx))
-            .child(act.w_full())
-            .child(later);
+            );
+        let body = match words {
+            Some(words) => {
+                let done = t.says("Done", "완료");
+                let done = button(
+                    "join/phrase-done",
+                    done,
+                    Kind::Primary,
+                    None,
+                    false,
+                    palette,
+                )
+                .on_press(cx.listener(|this, _, _, cx| {
+                    this.recovery_back(cx);
+                }));
+                asked.child(words).child(done.w_full())
+            }
+            None => {
+                let show = t.says("Show recovery words", "복구 단어 보기");
+                let show = button(
+                    "join/phrase-show",
+                    show,
+                    Kind::Primary,
+                    None,
+                    false,
+                    palette,
+                )
+                .on_press(cx.listener(|this, _, _, cx| {
+                    this.shared
+                        .account
+                        .update(cx, |account, cx| account.recovery_words_show(cx))
+                }));
+                let later = t.says("Not now", "나중에");
+                let later = button(
+                    "join/phrase-cancel",
+                    later,
+                    Kind::Quiet,
+                    None,
+                    false,
+                    palette,
+                )
+                .on_press(cx.listener(|this, _, _, cx| {
+                    this.recovery_back(cx);
+                }));
+                asked
+                    .children(refused)
+                    .child(show.w_full())
+                    .child(later.w_full())
+            }
+        };
         let session = self.shared.session.read(cx).get();
         let header = header(session, palette, cx);
         self.page("join/phrase", title, header, body, palette)
     }
+}
 
-    fn words_grid(&self, window: &Window, palette: Palette, cx: &App) -> Stateful<Div> {
-        let t = Tongue::of(cx);
-        let account = self.shared.account.read(cx);
-        let quiz = account.get().quiz;
-        let words: Vec<String> = account
-            .phrase()
-            .map(|phrase| phrase.split_whitespace().map(str::to_owned).collect())
-            .unwrap_or_default();
-        let half = words.len().div_ceil(2).max(1);
-        let columns: Vec<Div> = words
-            .chunks(half)
-            .enumerate()
-            .map(|(column, chunk)| {
-                let cells = chunk.iter().enumerate();
-                let cells: Vec<AnyElement> = cells
-                    .map(|(row, word)| {
-                        self.word(column * half + row, word, quiz, window, palette, cx)
-                    })
-                    .collect();
-                div().flex_1().min_w_0().flex().flex_col().children(cells)
-            })
-            .collect();
-        div()
-            .id("join/phrase-words")
-            .control(Role::Group, RECOVERY_WORDS.said(t))
-            .flex()
-            .map(|grid| match palette.stacked() {
-                true => grid.flex_col(),
-                false => grid.gap(px(look::gap::LG)),
-            })
-            .children(columns)
-    }
+fn words_grid(phrase: &str, palette: Palette, t: Tongue) -> Stateful<Div> {
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    let half = words.len().div_ceil(2).max(1);
+    let columns = words.chunks(half).enumerate().map(|(column, chunk)| {
+        let cells = chunk.iter().enumerate();
+        let cells = cells.map(|(row, word)| word_cell(column * half + row, word, palette));
+        div().flex_1().min_w_0().flex().flex_col().children(cells)
+    });
+    let columns: Vec<_> = columns.collect();
+    div()
+        .id("join/phrase-words")
+        .control(Role::Group, RECOVERY_WORDS.said(t))
+        .flex()
+        .map(|grid| match palette.stacked() {
+            true => grid.flex_col(),
+            false => grid.gap(px(look::gap::LG)),
+        })
+        .children(columns)
+}
 
-    fn word(
-        &self,
-        nth: usize,
-        word: &str,
-        quiz: Option<[usize; 3]>,
-        window: &Window,
-        palette: Palette,
-        cx: &App,
-    ) -> AnyElement {
-        let t = Tongue::of(cx);
-        let number = palette
-            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-            .font_family(ducktape_host::fonts::FAMILY_MONO)
-            .min_w(px(24.))
-            .flex_none()
-            .child((nth + 1).to_string());
-        let cell = div()
-            .min_h(px(look::HIT))
-            .flex()
-            .items_center()
-            .gap(px(look::gap::SM))
-            .child(number);
-        let blank = quiz.and_then(|asked| asked.iter().position(|asked| *asked == nth));
-        let Some(blank) = blank else {
-            let (drawn, color, said) = match quiz {
-                Some(_) => (HIDDEN.to_owned(), palette.muted(), t.says("hidden", "가림")),
-                None => {
-                    let word = Words::as_is(word.to_owned());
-                    (word.to_string(), palette.foreground(), word)
-                }
-            };
-            let number = Words::as_is((nth + 1).to_string());
-            let said = cell
-                .id(("join/phrase-said", nth))
-                .label(Words::joined([number, said], ". "))
-                .child(
-                    palette
-                        .text(look::BODY, FontWeight::NORMAL, color)
-                        .child(drawn),
-                );
-            return match quiz {
-                Some(_) => said.into_any_element(),
-                None => a11y::private(said).into_any_element(),
-            };
-        };
-        let ids = [
-            "join/phrase-word-1",
-            "join/phrase-word-2",
-            "join/phrase-word-3",
-        ];
-        let input = &self.recovery.words[blank];
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        let field = Field {
-            input,
-            keys: word_places::keyboard(),
-            id: ids[blank],
-            label: WordPlaces::name_of(nth, t),
-            placeholder: None,
-            mono: false,
-            focused,
-            required: true,
-            private: true,
-            under: Under::Nothing,
-        };
-        let keys = TextInput::element(&self.recovery.word_keys[blank]);
-        let typed = div()
-            .flex_1()
-            .min_w_0()
-            .child(field.boxed(palette))
-            .child(keys);
-        field.spoken(cell.child(typed), cx).into_any_element()
-    }
-
-    fn words_status(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
-        let t = Tongue::of(cx);
-        let account = self.shared.account.read(cx);
-        let state = account.get();
-        if state.busy {
-            let adding = t.says(
-                "Adding the words to your account…",
-                "내 계정에 복구 단어를 더하는 중…",
-            );
-            let line = palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted());
-            let line = line.id("join/adding");
-            let live = a11y::live(line, Role::Status, Live::Polite, adding.clone());
-            return Some(div().child(live.child(adding)));
-        }
-        if state.error.is_empty() {
-            return None;
-        }
-        let problem = notice("join/problem", state.error.of(t).clone(), palette);
-        let again = account.words_match(&self.answers(cx)).then(|| {
-            button(
-                "join/phrase-check",
-                t.says("Try again", "다시 시도"),
-                Kind::Small,
-                None,
-                false,
-                palette,
-            )
-            .on_press(cx.listener(|this, _, _, cx| this.confirm(cx)))
-        });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(look::gap::SM))
-                .child(problem)
-                .children(again),
-        )
-    }
+fn word_cell(nth: usize, word: &str, palette: Palette) -> Stateful<Div> {
+    let number = Words::as_is((nth + 1).to_string());
+    let word = Words::as_is(word.to_owned());
+    let said = Words::joined([number.clone(), word.clone()], ". ");
+    let number = palette
+        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+        .font_family(ducktape_host::fonts::FAMILY_MONO)
+        .min_w(px(24.))
+        .flex_none()
+        .child(number);
+    let cell = div()
+        .min_h(px(look::HIT))
+        .flex()
+        .items_center()
+        .gap(px(look::gap::SM))
+        .child(number)
+        .id(("join/phrase-said", nth))
+        .label(said)
+        .child(
+            palette
+                .text(look::BODY, FontWeight::NORMAL, palette.foreground())
+                .child(word),
+        );
+    a11y::private(cell)
 }
 
 fn says_what_is_wrong(problem: Words, palette: Palette) -> Stateful<Div> {
@@ -645,7 +479,7 @@ fn says_what_is_wrong(problem: Words, palette: Palette) -> Stateful<Div> {
 mod tests {
     use super::super::tests::{on_the_account_step, paste_over, press, until};
     use super::*;
-    use ducktape_host::backend::recovery::{new_recovery_phrase, not_a_recovery_phrase};
+    use ducktape_host::backend::recovery::not_a_recovery_phrase;
     use ducktape_host::contract::SoftKeyboard;
     use ducktape_host::contract::testing::{
         keyboards_asked_for_test, os_edits_touched_text_for_test, touch_first_for_test,
@@ -840,26 +674,51 @@ mod tests {
 
     #[gpui_kit::test]
     fn every_recovery_word_is_typed_on_a_keyboard_that_learns_nothing(cx: &mut TestAppContext) {
-        let (join, shared, cx) = typing_the_words(cx);
+        let (_, _, cx) = typing_the_words(cx);
         let secret = a_keyboard_that_learns_nothing();
         assert_eq!(keyboards_asked_for_test().last(), Some(&secret));
         press(cx, PLACE_IDS[0]);
         assert_eq!(keyboards_asked_for_test(), [secret], "a tap in the place");
+    }
 
-        join.update(cx, |join, cx| join.back(cx));
-        shared.account.update(cx, |account, cx| {
-            account.recovery_key_start(new_recovery_phrase().into(), cx)
+    #[gpui_kit::test]
+    fn an_account_is_backed_up_by_one_press_that_asks_nothing_back(cx: &mut TestAppContext) {
+        let (join, shared, cx) = on_the_account_step(cx);
+        (shared.account).update(cx, |account, cx| {
+            account.joined(Ok(Some((7, "mina".into()))), cx);
+            let chain = account.seat().chain().to_owned();
+            account.seed_network("", &chain, "");
+            account.back_up(cx)
         });
         cx.run_until_parked();
+        let shows_words = |cx: &mut VisualTestContext| {
+            let shown = cx.debug_bounds("join/phrase-done").is_some();
+            let held = (shared.account).read_with(cx, |account, _| account.phrase().is_some());
+            assert_eq!(shown, held);
+            shown
+        };
+        press(cx, "join/phrase-show");
+        assert!(shows_words(cx), "held back while no node answers");
+        assert!(refused(&shared, cx).is_empty());
+        assert!(cx.debug_bounds("join/problem").is_none());
+        assert!(cx.debug_bounds("join/phrase-cancel").is_none());
+        let no = Err(Phrase::as_is("no"));
+        (shared.account).update(cx, |account, cx| {
+            let words = account.phrase().cloned().expect("on the page");
+            account.recovery_key_added(&words, no, cx)
+        });
+        cx.run_until_parked();
+        assert!(!shows_words(cx), "words that open nothing");
+        assert!(cx.debug_bounds("join/problem").is_some());
+        press(cx, "join/phrase-show");
+        assert!(shows_words(cx));
         press(cx, "join/phrase-done");
-        for word in [
-            "join/phrase-word-1",
-            "join/phrase-word-2",
-            "join/phrase-word-3",
-        ] {
-            keyboards_asked_for_test();
-            press(cx, word);
-            assert_eq!(keyboards_asked_for_test().last(), Some(&secret), "{word}");
-        }
+        assert!(!shows_words(cx));
+        assert_ne!(shown(&join, cx), Some(Step::Phrase));
+
+        shared.account.update(cx, |account, cx| account.back_up(cx));
+        cx.run_until_parked();
+        press(cx, "join/phrase-cancel");
+        assert_ne!(shown(&join, cx), Some(Step::Phrase), "held to it");
     }
 }

@@ -128,3 +128,44 @@ fn a_secret_another_instance_set_meanwhile_is_never_carried_over() {
     block_on(carry_in(Some(&store), "now", &["was".to_owned()])).unwrap();
     assert_eq!(store.kept.lock().unwrap()["now"], b"newer");
 }
+
+#[test]
+fn a_change_of_a_secret_waits_for_the_instance_whose_turn_it_is_and_builds_on_what_it_kept() {
+    let named = "host-secret:changed-in-turn";
+    let more = |word: &'static str| {
+        move |kept: Option<Vec<u8>>| Some([kept.unwrap_or_default(), word.into()].concat())
+    };
+    block_on(change(named, more("one "))).unwrap();
+    let another = block_on(turn()).unwrap();
+    let mut waits = Box::pin(change(named, more("three")));
+    assert!(futures::FutureExt::now_or_never(&mut waits).is_none());
+    block_on(keep(named, Some(b"one two ".to_vec()))).unwrap();
+    drop(another);
+    block_on(waits).unwrap();
+    assert_eq!(
+        block_on(read(named)).unwrap(),
+        Some(b"one two three".to_vec())
+    );
+    block_on(change(named, |_| None)).unwrap();
+    assert_eq!(block_on(read(named)).unwrap(), None);
+}
+
+/// A store whose secrets are there and do not open; one is never set anew.
+struct Shut;
+
+impl Secrets for Shut {
+    fn get(&self, _: &str) -> rt::Fut<'static, Result<Option<Vec<u8>>, KeyRefusal>> {
+        let shut = ducktape_locale::Phrase::as_is("shut");
+        Box::pin(std::future::ready(Err(KeyRefusal::Denied(shut))))
+    }
+
+    fn set(&self, _: &str, _: Option<Vec<u8>>) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+        panic!("written over a secret nobody read")
+    }
+}
+
+#[test]
+fn a_secret_that_does_not_open_is_never_written_over() {
+    let changed = block_on(change_in(Some(&Shut), "shut", |_| Some(b"new".to_vec())));
+    assert!(matches!(changed, Err(KeyRefusal::Denied(_))));
+}

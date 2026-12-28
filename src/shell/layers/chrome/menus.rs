@@ -294,7 +294,7 @@ impl Chrome {
             .child(self.menu_row(
                 "recovery-key",
                 t.says("Make recovery words…", "복구 단어 만들기…"),
-                self.closing(menu, self.on_account(Account::recovery_key_make)),
+                self.closing(menu, self.on_account(Account::back_up)),
                 ink,
             ));
         if let Some(retype) = retype {

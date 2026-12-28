@@ -51,6 +51,14 @@ pub struct RecoveryWords {
     pub retype: Option<Retype>,
 }
 
+/// What became of the recovery words this device showed and its account had yet to hold: each phrase whose key is on
+/// it now or was turned down, and why the last of the others waits.
+#[derive(Default)]
+pub struct ShownWords {
+    pub settled: Vec<(zeroize::Zeroizing<String>, Result<(), Phrase>)>,
+    pub waits: Option<Phrase>,
+}
+
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).
 pub fn dirs() -> &'static crate::contract::Dirs {
     crate::contract::os().dirs()

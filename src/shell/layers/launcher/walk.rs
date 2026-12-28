@@ -2,12 +2,11 @@
 //! unmade, and what exists by now, all drawn from the steps the founding's stage holds.
 
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{FoundingState, NodeAt, Progress, Stage, Step, Waiting, WordsStand};
+use ducktape_host::session::{FoundingState, Progress, Stage, Step, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     Names,
-    Words,
     Making,
     Desk,
 }
@@ -16,7 +15,6 @@ impl Phase {
     pub(super) fn name(self, t: Tongue) -> Words {
         match self {
             Self::Names => t.says("Names", "이름"),
-            Self::Words => t.says("Recovery words", "복구 단어"),
             Self::Making => t.says("Making", "만들기"),
             Self::Desk => t.says("Desk", "데스크"),
         }
@@ -25,7 +23,6 @@ impl Phase {
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::Names => "founding-names",
-            Self::Words => "founding-words",
             Self::Making => "founding-making",
             Self::Desk => "founding-desk",
         }
@@ -34,7 +31,6 @@ impl Phase {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Walk<'a> {
-    pub(super) path: Vec<Phase>,
     pub(super) at: Phase,
     pub(super) network: Option<&'a str>,
 }
@@ -51,42 +47,10 @@ pub(super) fn asks_names(state: &FoundingState) -> bool {
     }
 }
 
-pub(super) fn asks_words(state: &FoundingState) -> bool {
-    let clear = match &state.stage {
-        Stage::Attached(attached) => {
-            let going = match state.stage.waiting() {
-                Some(Waiting::Working | Waiting::Sign { .. } | Waiting::Input(_)) => true,
-                Some(Waiting::Done) => true,
-                Some(Waiting::Key { .. }) => state.busy,
-                _ => false,
-            };
-            going & attached.stopped.is_none() & attached.refused.is_none()
-        }
-        Stage::Opening(opening) => opening.stopped.is_none(),
-        Stage::Closed | Stage::Names | Stage::Installing(_) => false,
-    };
-    clear & state.error.is_empty() & (state.words == WordsStand::ToWrite)
-}
-
-fn elsewhere(state: &FoundingState) -> bool {
-    match &state.stage {
-        Stage::Closed | Stage::Names | Stage::Installing(_) => {
-            !state.here | (state.place == NodeAt::Elsewhere)
-        }
-        Stage::Attached(_) | Stage::Opening(_) => state.node.here().is_none(),
-    }
-}
-
 pub(super) fn shown(state: &FoundingState) -> Walk<'_> {
-    let at = match (asks_names(state), asks_words(state)) {
-        (true, _) => Phase::Names,
-        (false, true) => Phase::Words,
-        (false, false) => Phase::Making,
-    };
-    let words = elsewhere(state) & (state.words != WordsStand::PutOff);
-    let path = match words {
-        true => vec![Phase::Names, Phase::Words, Phase::Making, Phase::Desk],
-        false => vec![Phase::Names, Phase::Making, Phase::Desk],
+    let at = match asks_names(state) {
+        true => Phase::Names,
+        false => Phase::Making,
     };
     let network = match &state.stage {
         Stage::Closed | Stage::Names | Stage::Installing(_) => None,
@@ -95,7 +59,7 @@ pub(super) fn shown(state: &FoundingState) -> Walk<'_> {
     };
     let named = Some(state.network.as_str()).filter(|network| !network.is_empty());
     let network = named.or(network).filter(|_| at != Phase::Names);
-    Walk { path, at, network }
+    Walk { at, network }
 }
 
 #[derive(Debug, PartialEq)]
@@ -145,13 +109,6 @@ pub(super) fn unmade(state: &FoundingState, t: Tongue) -> Option<Said> {
             }
         }
         Stage::Opening(opening) => {
-            if opening.words_refused {
-                let words = t.says(
-                    "Your account doesn’t have the recovery words yet",
-                    "복구 단어가 아직 내 계정에 더해지지 않았습니다",
-                );
-                return Some(says(words, None));
-            }
             let shut = t.says(
                 "The desk hasn’t opened yet",
                 "데스크를 아직 열지 못했습니다",
@@ -266,12 +223,12 @@ pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made<'_>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Made, Phase, Said, Wait, asks_words, made, shown, unmade, wait};
+    use super::{Made, Phase, Said, Wait, made, shown, unmade, wait};
     use super::{asks_names, in_the_last_stage};
     use ducktape_host::locale::{Both, Phrase, Tongue, Words};
     use ducktape_host::session::{
-        Attached, Founded, FoundingState, Heard, Input, InputKind, NodeAt, Part, Progress, Stage,
-        Step, Waiting, WordsStand,
+        Attached, Founded, FoundingState, Heard, Input, InputKind, Part, Progress, Stage, Step,
+        Waiting,
     };
     use ducktape_host::teardown::Found;
 
@@ -328,7 +285,6 @@ mod tests {
             steps,
             stopped: None,
             missing: false,
-            words_refused: false,
         }
     }
 
@@ -346,66 +302,6 @@ mod tests {
             why: "The account is at its limit".into(),
             node: vec![3; 32],
         }
-    }
-
-    #[test]
-    fn the_words_are_on_the_path_only_of_a_network_on_another_computer_until_put_off() {
-        use Phase::{Desk, Making, Names, Words as Written};
-        let mut here = on(Stage::Names);
-        assert_eq!(shown(&here).path, [Names, Making, Desk]);
-        here.place = NodeAt::Elsewhere;
-        assert_eq!(shown(&here).path, [Names, Written, Making, Desk]);
-        let mut phone = on(Stage::Names);
-        phone.here = false;
-        assert_eq!(shown(&phone).path, [Names, Written, Making, Desk]);
-        let mut away = on(attached(Vec::new(), Waiting::Working));
-        for (words, at) in [
-            (WordsStand::Unmade, Making),
-            (WordsStand::ToWrite, Written),
-            (WordsStand::Written, Making),
-        ] {
-            away.words = words;
-            let walked = shown(&away);
-            assert_eq!(walked.path, [Names, Written, Making, Desk]);
-            assert_eq!((walked.at, walked.network), (at, Some("pond")));
-        }
-        away.words = WordsStand::PutOff;
-        assert_eq!(shown(&away).path, [Names, Making, Desk]);
-        away.words = WordsStand::Unmade;
-        away.node = Found::Here("/nodes/a".into());
-        assert_eq!(shown(&away).path, [Names, Making, Desk]);
-    }
-
-    #[test]
-    fn a_stop_is_shown_before_the_words_and_the_words_before_a_question() {
-        let asks = |stage: Stage, error: &str| {
-            let state = FoundingState {
-                words: WordsStand::ToWrite,
-                error: Phrase::as_is(error.to_owned()),
-                ..on(stage)
-            };
-            asks_words(&state)
-        };
-        let question = Waiting::Input(Input {
-            title: "Which AI?".into(),
-            caption: String::new(),
-            kind: InputKind::Secret,
-        });
-        assert!(asks(attached(Vec::new(), question), ""));
-        assert!(asks(attached(Vec::new(), Waiting::Working), ""));
-        assert!(asks(Stage::Opening(founded(Vec::new())), ""));
-        assert!(!asks(attached(Vec::new(), Waiting::Working), "Refused"));
-        assert!(!asks(attached(Vec::new(), stopped()), ""));
-        let gone = Attached {
-            stopped: Some(Phrase::as_is("the node went away")),
-            ..Attached::default()
-        };
-        assert!(!asks(Stage::Attached(gone), ""));
-        let shut = Founded {
-            stopped: Some(Phrase::as_is("the node went away")),
-            ..founded(Vec::new())
-        };
-        assert!(!asks(Stage::Opening(shut), ""));
     }
 
     #[test]
@@ -533,17 +429,6 @@ mod tests {
         assert_eq!(
             unmade(&opening, T),
             Some(said("The desk hasn’t opened yet", None))
-        );
-        opening.stage = Stage::Opening(Founded {
-            words_refused: true,
-            ..founded(Vec::new())
-        });
-        assert_eq!(
-            unmade(&opening, T),
-            Some(said(
-                "Your account doesn’t have the recovery words yet",
-                None
-            ))
         );
     }
 

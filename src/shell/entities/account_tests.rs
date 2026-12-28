@@ -82,9 +82,9 @@ fn stands(
     screen: &Entity<Slice<Screen>>,
     cx: &mut TestAppContext,
 ) -> &'static str {
-    let asked = account.read_with(cx, |account, _| account.get().quiz.is_some());
-    match (shown(screen, cx), asked) {
-        ("Phrase", true) => "Phrase/quiz",
+    let words = account.read_with(cx, |account, _| account.phrase().is_some());
+    match (shown(screen, cx), words) {
+        ("Phrase", true) => "Phrase/words",
         (step, _) => step,
     }
 }
@@ -172,15 +172,23 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         account.update(cx, |account, cx| account.browse_without_key(cx));
         (account, screen)
     }
-    fn phrase(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
+    fn advised(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = desk(cx);
-        account.update(cx, Account::recovery_key_make);
+        account.update(cx, Account::back_up);
         (account, screen)
     }
-    fn quiz(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
-        let (account, screen) = phrase(cx);
-        account.update(cx, |account, cx| account.phrase_written_down(cx));
+    fn words(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
+        let (account, screen) = advised(cx);
+        account.update(cx, Account::recovery_words_show);
         (account, screen)
+    }
+    fn added(
+        account: &mut Account,
+        added: Result<(), Phrase>,
+        cx: &mut gpui_kit::Context<Account>,
+    ) {
+        let words = account.phrase().cloned().expect("on the page");
+        account.recovery_key_added(&words, added, cx)
     }
     fn later(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = account_step(cx);
@@ -456,42 +464,31 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             "Recover",
         ),
         (
-            "recovery key from the menu",
+            "backing up, from the menu",
             desk,
-            |a, cx| a.recovery_key_make(cx),
+            Account::back_up,
             "Phrase",
         ),
+        ("backed up later", advised, Account::phrase_close, "Desk"),
         (
-            "written down",
-            phrase,
-            |a, cx| a.phrase_written_down(cx),
-            "Phrase/quiz",
+            "recovery words asked for",
+            advised,
+            Account::recovery_words_show,
+            "Phrase/words",
         ),
-        ("not now", phrase, |a, cx| a.phrase_cancel(cx), "Desk"),
         (
-            "see them again",
-            quiz,
-            |a, cx| a.phrase_show_again(cx),
+            "recovery words added",
+            words,
+            |a, cx| added(a, Ok(()), cx),
+            "Phrase/words",
+        ),
+        (
+            "recovery words turned down",
+            words,
+            |a, cx| added(a, Err(Phrase::as_is("no")), cx),
             "Phrase",
         ),
-        (
-            "wrong words",
-            quiz,
-            |a, cx| a.recovery_key_confirm(["x".into(), "y".into(), "z".into()], cx),
-            "Phrase/quiz",
-        ),
-        (
-            "added",
-            quiz,
-            |a, cx| a.recovery_key_added(Ok(()), cx),
-            "Desk",
-        ),
-        (
-            "not added",
-            quiz,
-            |a, cx| a.recovery_key_added(Err(Phrase::as_is("no")), cx),
-            "Phrase/quiz",
-        ),
+        ("recovery words seen", words, Account::phrase_close, "Desk"),
         ("lock", desk, |a, cx| a.lock(cx), "Unlock"),
         (
             "unlock",
@@ -903,15 +900,7 @@ fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext)
         account.update(cx, |account, cx| account.recover_show(cx));
         (account, screen)
     }
-    fn quiz(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
-        let (account, screen) = desk(cx);
-        account.update(cx, |account, cx| {
-            account.recovery_key_make(cx);
-            account.phrase_written_down(cx);
-        });
-        (account, screen)
-    }
-    let table: [(&str, Build, Call, &str); 4] = [
+    let table: [(&str, Build, Call, &str); 3] = [
         (
             "Create account, then Not now",
             account_step,
@@ -928,15 +917,6 @@ fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext)
             "Add a device, then closed",
             desk,
             |a, cx| a.approve_closed(cx),
-            "Desk",
-        ),
-        (
-            "a new recovery key checked, then See the words again and Not now",
-            quiz,
-            |a, cx| {
-                a.phrase_show_again(cx);
-                a.phrase_cancel(cx);
-            },
             "Desk",
         ),
     ];
@@ -1189,7 +1169,7 @@ fn an_account_made_where_its_key_may_go_is_led_to_a_passkey_or_a_recovery_key(
             account.account_created(Ok((9, "ada".into())), cx)
         });
         assert_eq!(shown(&screen, cx), "Phrase", "left with one key");
-        account.update(cx, Account::phrase_cancel);
+        account.update(cx, Account::phrase_close);
         assert_eq!(shown(&screen, cx), "Desk", "held to it");
     }
     keeps_keys_for_test(Some(true));
@@ -1211,7 +1191,7 @@ fn an_account_made_where_no_passkey_works_is_led_to_a_recovery_key(cx: &mut Test
         account.account_created(Ok((9, "ada".into())), cx)
     });
     assert_eq!(shown(&screen, cx), "Phrase");
-    account.update(cx, Account::phrase_cancel);
+    account.update(cx, Account::phrase_close);
     assert_eq!(shown(&screen, cx), "Desk", "held to it");
 }
 
@@ -1223,8 +1203,10 @@ fn a_key_this_device_moves_keeps_the_recovery_words_and_only_another_key_signs_i
     let (account, screen) = desk(cx);
     account.update(cx, |account, cx| {
         account.seat().seat_device_keys(vec![AB.into(), CD.into()]);
-        account.recovery_key_make(cx);
-        account.phrase_written_down(cx);
+        account.back_up(cx);
+        account.recovery_words_show(cx);
+        let words = account.phrase().cloned().expect("on the page");
+        account.recovery_key_added(&words, Ok(()), cx);
     });
     let seated = |head: u8, cx: &mut TestAppContext| {
         account.update(cx, |account, cx| {
@@ -1235,7 +1217,7 @@ fn a_key_this_device_moves_keeps_the_recovery_words_and_only_another_key_signs_i
     seated(0xcd, cx);
     assert_eq!(
         stands(&account, &screen, cx),
-        "Phrase/quiz",
+        "Phrase/words",
         "the words left the screen as they were written down"
     );
     let moved = state(&account, cx);

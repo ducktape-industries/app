@@ -1910,6 +1910,8 @@ impl Session {
         self.edit(|state| state.link = Link::Connected, cx);
         if was_lost {
             self.look_at_its_node(cx);
+            self.account
+                .update(cx, |account, cx| account.add_shown_words(cx));
         }
         if self.starts_views_over_after_a_long_silence() {
             self.network.deployments_checked();

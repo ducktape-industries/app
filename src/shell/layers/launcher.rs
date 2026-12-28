@@ -65,9 +65,10 @@ fn sides(window: &Window) -> f32 {
 type Back = (&'static str, Words, Box<dyn Fn(&mut App)>);
 
 fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Stateful<Div> {
-    let at = walked.path.iter().position(|phase| *phase == walked.at);
+    let path = [walk::Phase::Names, walk::Phase::Making, walk::Phase::Desk];
+    let at = path.iter().position(|phase| *phase == walked.at);
     let at = at.unwrap_or_default();
-    let phases = walked.path.iter().enumerate().map(|(nth, phase)| {
+    let phases = path.iter().enumerate().map(|(nth, phase)| {
         let (here, phase) = (nth == at, phase.name(t));
         let place = nth.cmp(&at);
         let stands = match place {
@@ -339,7 +340,6 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) endpoint: NativeInput,
     pub(in crate::shell) password: NativeInput,
     places: Entity<WordPlaces>,
-    pub(in crate::shell) words: [NativeInput; 3],
     pub(in crate::shell) name: NativeInput,
     pub(in crate::shell) setup_endpoint: NativeInput,
     pub(in crate::shell) setup_code: NativeInput,
@@ -371,11 +371,10 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     asked: Option<u64>,
-    quiz: Option<[usize; 3]>,
     choices: founding::Choices,
     arranging: bool,
     forgets: Option<NetworkShown>,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 7],
 }
 
 impl LauncherLayer {
@@ -418,26 +417,6 @@ impl LauncherLayer {
                     .entity()
                     .update(cx, |account, cx| submit(account, text, cx));
             }
-        };
-        let word = |window: &mut Window, cx: &mut Context<Self>| {
-            NativeInput::new(
-                Words::default(),
-                false,
-                |this: &mut Self, _: String, cx: &mut Context<Self>| {
-                    let answers = this.answers(cx);
-                    this.account
-                        .entity()
-                        .update(cx, |account, cx| account.recovery_words_typed(answers, cx));
-                },
-                |this: &mut Self, cx| {
-                    let answers = this.answers(cx);
-                    this.account
-                        .entity()
-                        .update(cx, |account, cx| account.recovery_key_confirm(answers, cx));
-                },
-                window,
-                cx,
-            )
         };
         let founding_typed = |this: &mut Self, _: String, cx: &mut Context<Self>| {
             this.founding
@@ -482,7 +461,6 @@ impl LauncherLayer {
                 cx,
             ),
             places: cx.new(|cx| WordPlaces::new(window, cx)),
-            words: [word(window, cx), word(window, cx), word(window, cx)],
             name: NativeInput::new(
                 Words::default(),
                 false,
@@ -570,9 +548,6 @@ impl LauncherLayer {
             cx.observe_in(&founding, window, |this, founding, window, cx| {
                 this.founding_moved(&founding, window, cx)
             }),
-            cx.observe_in(&account, window, |this, account, window, cx| {
-                this.account_moved(&account, window, cx)
-            }),
             cx.subscribe_in(&fields.places, window, |this, _, event, window, cx| {
                 this.places_moved(*event, window, cx)
             }),
@@ -601,7 +576,6 @@ impl LauncherLayer {
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             asked: None,
-            quiz: None,
             choices: founding::Choices::new(cx),
             arranging: false,
             forgets: None,
@@ -650,19 +624,6 @@ impl LauncherLayer {
         }
     }
 
-    fn answers(&self, cx: &App) -> [String; 3] {
-        std::array::from_fn(|nth| self.fields.words[nth].state.read(cx).value().to_string())
-    }
-
-    fn check_phrase(&self) -> impl Fn(&mut App) + 'static {
-        let account = self.account.entity().clone();
-        let words: [_; 3] = std::array::from_fn(|nth| self.fields.words[nth].state.clone());
-        move |cx| {
-            let answers = std::array::from_fn(|nth| words[nth].read(cx).value().to_string());
-            account.update(cx, |account, cx| account.recovery_key_confirm(answers, cx))
-        }
-    }
-
     fn draw_figure(&mut self, cx: &mut Context<Self>) {
         let prefs = self.prefs.read(cx).get();
         let (motion, ink) = (
@@ -695,10 +656,7 @@ impl LauncherLayer {
             &fields.setup_code,
             &fields.secret,
             &fields.pasted,
-        ]
-        .into_iter()
-        .chain(&fields.words)
-        {
+        ] {
             field.wipe(window, cx);
         }
         if !matches!(now, Screen::Account { .. } | Screen::Recover { .. }) {
@@ -777,24 +735,6 @@ impl LauncherLayer {
             _ => return,
         };
         typed.focus(window, cx);
-    }
-
-    fn account_moved(
-        &mut self,
-        account: &Entity<Account>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let quiz = account.read(cx).get().quiz;
-        if std::mem::replace(&mut self.quiz, quiz) == quiz {
-            return;
-        }
-        for word in &self.fields.words {
-            word.wipe(window, cx);
-        }
-        if quiz.is_some() {
-            self.fields.words[0].focus(window, cx);
-        }
     }
 
     fn frame(&self, screen: LauncherScreen, window: &mut Window, cx: &App) -> AnyElement {

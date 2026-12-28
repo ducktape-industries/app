@@ -44,8 +44,7 @@ pub use down::{Down, Failure, Outside, Renewal};
 pub use endings::Endings;
 pub use founding::{
     Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingState, Heard,
-    Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, WordsStand, courses,
-    named,
+    Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, courses, named,
 };
 pub use halo::{Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun};
 pub use known::{Known, KnownState, Wearer};
