@@ -437,6 +437,8 @@ pub struct HaloAsked {
     pub join: String,
     /// The account that owns the halo and rules what runs on it.
     pub owner: u64,
+    /// Its person pressed for this start: the one kind that brings back a computer its network took off the list.
+    pub its_person_asks: bool,
 }
 
 /// Where a halo this computer runs serves its own HTTP.
@@ -500,6 +502,8 @@ pub enum HaloStop {
     Ended,
     /// Its network did not list it, so the host ended it: the node's answer.
     Unlisted(String),
+    /// Its network took this computer off the list, from whichever device: it stays out until its person asks.
+    TakenOut,
 }
 
 /// The nodes this computer runs for the app, each by its workspace's own `ducktape`: the signed release a founding is

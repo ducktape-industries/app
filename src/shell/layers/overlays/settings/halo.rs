@@ -228,17 +228,27 @@ fn running(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) ->
         }
         HaloRun::Stopped(stop) => {
             let (title, detail) = stopped(stop, &states.name, t);
+            let (color, start, start_named) = match stop {
+                HaloStop::TakenOut => (
+                    ink.ink,
+                    t.says("Add again", "다시 넣기"),
+                    t.says("Add this computer again", "이 컴퓨터 다시 넣기"),
+                ),
+                _ => (
+                    ink.danger,
+                    t.says("Start", "시작"),
+                    t.says("Start the halo", "halo 시작"),
+                ),
+            };
             let start = ink::button_named(
                 "settings/halo/start",
-                t.says("Start", "시작"),
-                t.says("Start the halo", "halo 시작"),
+                start,
+                start_named,
                 ink::Kind::Small,
                 sent(halo, |halo, cx| halo.start_again(cx)),
                 ink,
             );
-            Said::settled(title, detail, ink.danger)
-                .row(ink)
-                .child(start)
+            Said::settled(title, detail, color).row(ink).child(start)
         }
     }
 }
@@ -330,6 +340,16 @@ fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (Words, Words) {
                 format!("멈춤: {network}이(가) 올려 주지 않았습니다"),
             ),
             Words::as_is(why.clone()),
+        ),
+        HaloStop::TakenOut => (
+            t.says(
+                format!("Removed from {network}"),
+                format!("{network}에서 빠졌습니다"),
+            ),
+            t.says(
+                format!("This computer is off {network}'s list, so it does nothing there. Add it again and it comes back as a new computer: what it may do has to be switched on again."),
+                format!("{network}의 목록에서 이 컴퓨터가 빠져서 지금은 아무 일도 하지 않습니다. 다시 넣으면 새 컴퓨터로 들어가므로, 맡길 일은 다시 켜야 합니다."),
+            ),
         ),
     }
 }

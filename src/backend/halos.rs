@@ -318,6 +318,7 @@ impl Runs {
                 })
             };
             let by = RunBy::Host {
+                its_person_asks: asked.its_person_asks,
                 stop,
                 vouch: vouch.clone(),
                 serving,
@@ -355,7 +356,7 @@ impl Runs {
 }
 
 fn joined_in(folder: &Path) -> bool {
-    matches!(Workspace::at(folder).halo_node(), Ok(Some(_)))
+    matches!(Workspace::at(folder).listed_halo_node(), Ok(Some(_)))
 }
 
 fn proven_by(vouch: Vouch) -> halo_node::Vouch {
@@ -399,6 +400,7 @@ fn end_of(ran: Result<(), Ended>) -> ControlFlow<HaloEnd, u64> {
         Ok(()) => HaloEnd::Stopped(HaloStop::Ended),
         Err(Ended::AskedAgain { at }) => return ControlFlow::Continue(at),
         Err(Ended::EndpointLost) => HaloEnd::EndpointLost,
+        Err(Ended::Unlisted(_)) => HaloEnd::Stopped(HaloStop::TakenOut),
         Err(Ended::Failed(said)) => HaloEnd::Stopped(HaloStop::Failed(said)),
     })
 }
@@ -526,11 +528,46 @@ mod tests {
         let why = HaloStop::Failed("no owner".to_owned());
         assert_eq!(ends(Err(failed)), Some(HaloEnd::Stopped(why)));
         assert_eq!(ends(Ok(())), Some(returned()));
+        let taken_out = HaloEnd::Stopped(HaloStop::TakenOut);
+        let gone = Ended::Unlisted(halo_node::GONE.to_owned());
+        assert_eq!(ends(Err(gone)), Some(taken_out));
         assert_eq!(ends(Err(Ended::AskedAgain { at: 91 })), None);
         assert_eq!(
             end_of(Err(Ended::AskedAgain { at: 91 })),
             ControlFlow::Continue(91)
         );
+    }
+
+    #[test]
+    fn a_computer_its_network_took_off_joins_only_by_a_start_its_person_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let joined = "chain_id = \"home-7\"\npeers = []\nowner = 7\n";
+        std::fs::write(dir.path().join("halo-node.toml"), joined).unwrap();
+        assert!(joined_in(dir.path()));
+        let workspace = Workspace::at(dir.path());
+        workspace.mark_unlisted(halo_node::GONE).unwrap();
+        assert!(!joined_in(dir.path()));
+        let nobody_listens = tokio::net::TcpSocket::new_v4().unwrap();
+        nobody_listens.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let join = format!("http://{}", nobody_listens.local_addr().unwrap());
+        let ends = |its_person_asks| {
+            let asked = HaloAsked {
+                network: "home".to_owned(),
+                founded: 7,
+                join: join.clone(),
+                owner: 7,
+                its_person_asks,
+            };
+            let vouch: Vouch = Arc::new(|_, _| panic!("no node answered, so none is vouched to"));
+            let (_stop, stopped) = oneshot::channel();
+            RUNS.served(&asked, dir.path(), vouch, stopped)
+        };
+        let taken_out = HaloEnd::Stopped(HaloStop::TakenOut);
+        assert_eq!(ends(false), taken_out);
+        let pressed = ends(true);
+        let tried = matches!(pressed, HaloEnd::Stopped(HaloStop::Failed(_)));
+        assert!(tried, "{pressed:?}");
+        assert_eq!(ends(false), taken_out, "the join was not made");
     }
 
     #[test]

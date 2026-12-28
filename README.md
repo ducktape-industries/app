@@ -785,11 +785,21 @@ One op of the halo program is the app's to send: `claim`. A halo asks the accoun
 own it, and the person said yes by turning it on here; only the app knows that this halo is the one it
 started, so it sends their yes once the halo asks this account.
 
-A halo that joined stays on its network for good, so the app starts one only where there is certainly none:
-on a computer with no node of the network, once all of its nodes were read, and beside a node that says it
-is set to run none (`node_wire::HALO_HEADER`; no other refusal says so). Where a halo of the app joined
+A halo that joined stays on its network's list until somebody takes it off, so the app starts one only where
+there is certainly none: on a computer with no node of the network, once all of its nodes were read, and
+beside a node that says it is set to run none (`node_wire::HALO_HEADER`; no other refusal says so). Where a halo of the app joined
 before, that one goes on beside the node's: programs may be placed on it. It runs while the app is open and
-its person leaves the switch on. While a network is being ended here, from whichever window, the app's halo answers for
+its person leaves the switch on.
+
+Once the network takes this computer off its list, from whichever device, the app's halo ends there
+(`HaloStop::TakenOut`) and stays out at every later start: Settings › Networks says that the computer was
+removed, with Add again. Core keeps that in the halo's workspace, and only a start its person pressed for
+(`HaloAsked::its_person_asks`: that button, or the switch turned on) joins once more, under a new key and
+so as a new computer. The app opening and a relaunch never do, and the window the switch was pressed in
+starts the halo in that press, before another window hears of the switch and starts one nobody asked for.
+Where a node of the network runs here, its halo takes that place.
+
+While a network is being ended here, from whichever window, the app's halo answers for
 this computer until the network let it go, and from the first step on this computer the app starts none
 (`Endings::takes_off`): a halo started then would put the computer back on the list it just left. When somebody asks on the network that this computer starts again (halo's
 `start_again`, whose README says who may), the app runs it once more in its place, on the same thread and

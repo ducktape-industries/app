@@ -125,9 +125,16 @@ impl HaloState {
                 Next::Relaunch
             }
             HaloEnd::Stopped(stop) => {
-                self.run = Run::Stopped(stop);
                 self.mine = None;
-                Next::Nothing
+                let next = match stop {
+                    HaloStop::TakenOut => {
+                        self.key = None;
+                        Next::Consider
+                    }
+                    _ => Next::Nothing,
+                };
+                self.run = Run::Stopped(stop);
+                next
             }
         }
     }
@@ -317,6 +324,7 @@ impl Halo {
         let chain = self.session.read(cx).get().chain.clone();
         self.known
             .update(cx, |known, cx| known.set_halo_on(&chain, on, cx));
+        self.pressed(cx);
     }
 
     pub fn start_again(&mut self, cx: &mut Context<Self>) {
@@ -324,7 +332,7 @@ impl Halo {
             return;
         };
         self.edit(|state| state.run = Run::Off, cx);
-        self.consider(cx);
+        self.pressed(cx);
     }
 
     pub fn ask_node_again(&mut self, cx: &mut Context<Self>) {
@@ -337,6 +345,14 @@ impl Halo {
     }
 
     fn consider(&mut self, cx: &mut Context<Self>) {
+        self.follow(false, cx);
+    }
+
+    fn pressed(&mut self, cx: &mut Context<Self>) {
+        self.follow(true, cx);
+    }
+
+    fn follow(&mut self, its_person_asks: bool, cx: &mut Context<Self>) {
         let Some(halos) = self.halos else {
             return;
         };
@@ -351,7 +367,7 @@ impl Halo {
             self.edit(|state| *state = HaloState::default(), cx);
         }
         if self.state.starts(on) {
-            if let Some(asked) = self.asked_now(cx) {
+            if let Some(asked) = self.asked_now(its_person_asks, cx) {
                 self.start(asked, cx);
             }
             return;
@@ -476,7 +492,7 @@ impl Halo {
                 let job = async move { (RpcClient::new(http).listed().await).map_err(said) };
                 self.listen = Some(spawn_on_runtime(cx, job, Self::heard_listed));
             }
-            Next::Relaunch => match self.asked_now(cx) {
+            Next::Relaunch => match self.asked_now(false, cx) {
                 Some(asked) => self.start(asked, cx),
                 None => {
                     self.edit(|state| state.run = Run::Off, cx);
@@ -552,7 +568,7 @@ impl Halo {
 
     /// What a halo of the app's is started with; none while nothing says whose it is or how it joins, and none for a
     /// network being taken off this computer, which would list it again.
-    fn asked_now(&self, cx: &Context<Self>) -> Option<HaloAsked> {
+    fn asked_now(&self, its_person_asks: bool, cx: &Context<Self>) -> Option<HaloAsked> {
         let owner = self.me(cx)?;
         let join = self.session.read(cx).joined_by()?;
         let session = self.session.read(cx).get();
@@ -568,6 +584,7 @@ impl Halo {
             founded: session.founded,
             join,
             owner,
+            its_person_asks,
         })
     }
 
@@ -828,9 +845,17 @@ mod tests {
     }
 
     impl Ran {
+        fn starts(&self) -> Vec<HaloAsked> {
+            std::mem::take(&mut *self.started.lock().unwrap())
+        }
+
         fn joined_by(&self) -> Vec<String> {
-            let started = std::mem::take(&mut *self.started.lock().unwrap());
-            started.into_iter().map(|asked| asked.join).collect()
+            self.starts().into_iter().map(|asked| asked.join).collect()
+        }
+
+        fn pressed_for(&self) -> Vec<bool> {
+            let started = self.starts().into_iter();
+            started.map(|asked| asked.its_person_asks).collect()
         }
     }
 
@@ -1008,6 +1033,63 @@ mod tests {
         });
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Asked));
         assert!(ran.joined_by().is_empty());
+    }
+
+    fn is_taken_out(halo: &Entity<Halo>, cx: &mut TestAppContext) {
+        halo.update(cx, |halo, cx| {
+            halo.state.run = Run::Listed;
+            halo.state.key = Some("0c6f".to_owned());
+            let taken_out = HaloEnd::Stopped(HaloStop::TakenOut);
+            halo.heard(HaloTold::Ended(taken_out), cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_computer_taken_off_the_list_comes_back_by_its_persons_press_and_by_nothing_else(
+        cx: &mut TestAppContext,
+    ) {
+        let node = crate::backend::RecentEndpoint {
+            url: "https://home.example".to_owned(),
+            network: home().0,
+            founded: home().1,
+            genesis: Some(GENESIS),
+            signed_in: true,
+        };
+        crate::backend::note_endpoint(node, None);
+        let (ran, _, halo) = beside(None, cx);
+        assert_eq!(ran.pressed_for(), [false], "the app opened");
+        is_taken_out(&halo, cx);
+        halo.update(cx, Halo::consider);
+        halo.read_with(cx, |halo, _| {
+            let shown = (&halo.get().run, &halo.get().key);
+            assert_eq!(shown, (&Run::Stopped(HaloStop::TakenOut), &None));
+        });
+        assert!(ran.pressed_for().is_empty(), "nobody asked");
+        halo.update(cx, Halo::start_again);
+        cx.run_until_parked();
+        assert_eq!(ran.pressed_for(), [true]);
+        is_taken_out(&halo, cx);
+        halo.update(cx, |halo, cx| halo.set_on(false, cx));
+        cx.run_until_parked();
+        assert!(ran.pressed_for().is_empty(), "it was switched off");
+        halo.update(cx, |halo, cx| halo.set_on(true, cx));
+        cx.run_until_parked();
+        assert_eq!(ran.pressed_for(), [true]);
+        let lost = HaloTold::Ended(HaloEnd::EndpointLost);
+        halo.update(cx, |halo, cx| halo.heard(lost, cx));
+        assert_eq!(ran.pressed_for(), [false], "the app starts it over");
+    }
+
+    #[gpui_kit::test]
+    fn a_halo_of_the_apps_that_was_taken_off_gives_way_to_the_nodes(cx: &mut TestAppContext) {
+        let (ran, nodes, halo) = beside(Some(NodeRun::Stopped), cx);
+        ran.joined.store(true, Ordering::Relaxed);
+        runs(&nodes, up(), cx);
+        assert_eq!(stands(&halo, cx), None);
+        ran.joined.store(false, Ordering::Relaxed);
+        is_taken_out(&halo, cx);
+        assert_eq!(stands(&halo, cx), Some(NodeHalo::Asked));
     }
 
     /// Two networks the app holds, the one behind being home, and this computer's halos as it runs them.

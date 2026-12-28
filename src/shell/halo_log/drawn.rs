@@ -3,7 +3,7 @@
 use super::{Asked, Least, Reader, Showing};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, Kind, sans, words};
-use ducktape_host::contract::HaloLog;
+use ducktape_host::contract::{HaloLog, HaloStop};
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::motion::FADE;
 use ducktape_host::session::HaloRun;
@@ -54,6 +54,7 @@ pub(in crate::shell) fn state(run: &HaloRun, ink: &Ink, t: Tongue) -> Div {
         HaloRun::Off => (ink.muted, t.says("Off", "꺼짐")),
         HaloRun::Starting => (ink.muted, t.says("Starting", "시작하는 중")),
         HaloRun::Listed => (ink.ok, t.says("Live", "실시간")),
+        HaloRun::Stopped(HaloStop::TakenOut) => (ink.muted, t.says("Stopped", "멈춤")),
         HaloRun::Stopped(_) => (ink.danger, t.says("Stopped", "멈춤")),
     };
     div()
