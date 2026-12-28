@@ -15,6 +15,8 @@
 //! `file.save`: blobs kept on this device as one file. Only the person's
 //! press or key opens the system's save dialog; the blobs go from the
 //! node to the file chosen (`kernel::spawn_save`), never through the view.
+//! `file.save_bytes` keeps bytes the view holds itself the same way, with no
+//! node asked and nothing sent.
 #[cfg(feature = "ui")]
 use super::Seat;
 use super::kernel;
@@ -37,9 +39,15 @@ use {ducktape_locale::Phrase, noded_client::words};
 #[derive(Default)]
 pub(super) struct Picker {
     pending: Vec<(u64, methods::Pick)>,
-    saves: Vec<(u64, methods::SaveFile)>,
+    saves: Vec<(u64, Saving)>,
     previews: Vec<(u64, methods::PreviewFiles)>,
     held: Held,
+}
+
+/// What a view asked to save: blobs of the node's, or bytes of its own.
+enum Saving {
+    Blobs(methods::SaveFile),
+    Bytes(methods::SaveBytes),
 }
 
 #[derive(Clone, Default)]
@@ -128,7 +136,8 @@ pub(super) fn answer(
         (Capability::File, "preview") => preview_request(view, id, payload),
         (Capability::File, "read") => read_file(view, id, payload),
         (Capability::File, "release") => release(view, id, payload),
-        (Capability::File, "save") => save(view, id, payload),
+        (Capability::File, "save") => save(view, id, payload, Saving::Blobs),
+        (Capability::File, "save_bytes") => save(view, id, payload, Saving::Bytes),
         (Capability::File, "shrink") => shrink(view, id, payload),
         _ => return false,
     }
@@ -215,14 +224,17 @@ fn preview_request(view: &mut View, id: u64, payload: &[u8]) {
     view.picker.previews.push((id, ask));
 }
 
-fn save(view: &mut View, id: u64, payload: &[u8]) {
-    match wire::decode_asked::<methods::SaveFile>(payload) {
-        Ok(_) if !view.take_activation() => view.refuse(
-            id,
-            refusal::NEEDS_GESTURE,
-            "`file.save` needs a press or key",
-        ),
-        Ok(save) => view.picker.saves.push((id, save)),
+fn save<T: serde::de::DeserializeOwned>(
+    view: &mut View,
+    id: u64,
+    payload: &[u8],
+    saving: fn(T) -> Saving,
+) {
+    match wire::decode_asked::<T>(payload) {
+        Ok(_) if !view.take_activation() => {
+            view.refuse(id, refusal::NEEDS_GESTURE, "a save needs a press or key")
+        }
+        Ok(save) => view.picker.saves.push((id, saving(save))),
         Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
     }
 }
@@ -282,23 +294,103 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
             Ok(wire::encode(&held.hold(files)))
         });
     }
-    for (id, save) in std::mem::take(&mut view.picker.saves) {
-        if !kernel::reaches_node(view, id) {
-            continue;
-        }
-        if let Some(files) = crate::contract::os().files() {
-            kernel::spawn_keep(view, id, save, files);
-            continue;
-        }
-        let prompt = cx.prompt_for_new_path(&crate::files::downloads(), Some(&save.name));
-        kernel::spawn_save(view, id, save, async move {
-            match prompt.await {
-                Err(_) => Ok(None),
-                Ok(Err(error)) => Err(fault(error.to_string())),
-                Ok(Ok(path)) => Ok(path),
+    for (id, saving) in std::mem::take(&mut view.picker.saves) {
+        match saving {
+            Saving::Blobs(save) if kernel::reaches_node(view, id) => {
+                match crate::contract::os().files() {
+                    Some(files) => kernel::spawn_keep(view, id, save, files),
+                    None => {
+                        let chosen = new_path(&save.name, cx);
+                        kernel::spawn_save(view, id, save, chosen);
+                    }
+                }
             }
+            Saving::Blobs(_) => {}
+            Saving::Bytes(save) => save_bytes(view, id, save, cx),
+        }
+    }
+}
+
+#[cfg(feature = "ui")]
+fn new_path(
+    name: &str,
+    cx: &mut Context<Seat>,
+) -> impl std::future::Future<Output = Result<Option<PathBuf>, wire::Error>> + use<> {
+    let prompt = cx.prompt_for_new_path(&crate::files::downloads(), Some(name));
+    async move {
+        match prompt.await {
+            Err(_) => Ok(None),
+            Ok(Err(error)) => Err(fault(error.to_string())),
+            Ok(Ok(path)) => Ok(path),
+        }
+    }
+}
+
+#[cfg(feature = "ui")]
+fn save_bytes(view: &mut View, id: u64, save: methods::SaveBytes, cx: &mut Context<Seat>) {
+    let methods::SaveBytes { name, bytes } = save;
+    let whole: crate::contract::Parts = Box::pin(futures::stream::iter([Ok(bytes)]));
+    if let Some(files) = crate::contract::os().files() {
+        return kernel::spawn_reply(view, id, async move {
+            keep(files, &name, whole, Failed::default()).await
         });
     }
+    let chosen = new_path(&name, cx);
+    kernel::spawn_reply(view, id, async move {
+        match chosen.await? {
+            Some(path) => write(path, &name, whole, Failed::default()).await,
+            None => Ok(wire::encode(&false)),
+        }
+    });
+}
+
+/// Writes `parts` on a blocking thread to a new file beside `path`, which
+/// takes its place once every one is written (`true`). A write that fails or
+/// is dropped leaves what was there as it was, and nothing beside it. A part
+/// that could not be read is refused as `failed` says, a file that cannot be
+/// written `host_fault`, naming it by its name alone.
+#[cfg(feature = "ui")]
+pub(in crate::runtime) async fn write(
+    path: PathBuf,
+    name: &str,
+    mut parts: crate::contract::Parts,
+    failed: Failed,
+) -> Result<Vec<u8>, wire::Error> {
+    use futures::StreamExt as _;
+    use std::io::Write as _;
+    let named = |error: std::io::Error| fault(format!("{name}: {error}"));
+    let lost = |error: rt::task::Lost| fault(error.to_string());
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf();
+    let beside = rt::task::blocking(move || beside(&folder)).await;
+    let mut file = beside.map_err(lost)?.map_err(named)?;
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(|error| refused_by(&failed, error))?;
+        let written = rt::task::blocking(move || file.write_all(&part).map(|()| file)).await;
+        file = written.map_err(lost)?.map_err(named)?;
+    }
+    let kept = rt::task::blocking(move || file.persist(path)).await;
+    kept.map_err(lost)?
+        .map_err(|persisting| named(persisting.error))?;
+    Ok(wire::encode(&true))
+}
+
+/// A new file in `folder` for a save to write, made as `File::create`
+/// makes one (the umask applied, not a temporary file's 0600), and removed
+/// if it is dropped before it takes the chosen file's place.
+#[cfg(feature = "ui")]
+fn beside(folder: &std::path::Path) -> std::io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(".ducktape-save-")
+        .make_in(folder, |path| {
+            std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        })
 }
 
 #[cfg(feature = "ui")]
@@ -401,7 +493,7 @@ pub(in crate::runtime) async fn keep(
     files: &dyn Files,
     name: &str,
     parts: crate::contract::Parts,
-    failed: Arc<Mutex<Option<wire::Error>>>,
+    failed: Failed,
 ) -> Result<Vec<u8>, wire::Error> {
     let (kept, answer) = tokio::sync::oneshot::channel();
     let unkeep = files.keep(
@@ -415,11 +507,19 @@ pub(in crate::runtime) async fn keep(
     match answer.await {
         Err(_) => Ok(wire::encode(&false)),
         Ok(Ok(done)) => Ok(wire::encode(&done)),
-        Ok(Err(error)) => {
-            let refusal = failed.lock().expect("a keep's refusal").take();
-            Err(refusal.unwrap_or_else(|| fault(error)))
-        }
+        Ok(Err(error)) => Err(refused_by(&failed, error)),
     }
+}
+
+/// Why the parts of a file stopped, where they were read from a node: what a
+/// save of them is then refused with.
+#[cfg(any(feature = "ui", test))]
+pub(in crate::runtime) type Failed = Arc<Mutex<Option<wire::Error>>>;
+
+#[cfg(any(feature = "ui", test))]
+fn refused_by(failed: &Failed, error: String) -> wire::Error {
+    let refusal = failed.lock().expect("a save's refusal").take();
+    refusal.unwrap_or_else(|| fault(error))
 }
 
 pub(super) fn fault(message: String) -> wire::Error {
@@ -679,6 +779,29 @@ mod tests {
             "the shell still holds the keep"
         );
     }
+    #[cfg(feature = "ui")]
+    #[test]
+    fn a_write_takes_the_files_place_only_once_all_of_it_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("receipt.pdf");
+        std::fs::write(&path, b"kept").unwrap();
+        let alone = || std::fs::read_dir(dir.path()).unwrap().count() == 1;
+        let written = |pieces| {
+            let parts = parts_of(pieces);
+            run(write(path.clone(), "receipt.pdf", parts, Failed::default()))
+        };
+
+        let cut_short = written(vec![Ok(b"ne".to_vec()), Err("cut short".into())]);
+        assert_eq!(cut_short, Err(fault("cut short".into())));
+        assert_eq!(std::fs::read(&path).unwrap(), b"kept");
+        assert!(alone(), "nothing is left beside it");
+
+        let whole = written(vec![Ok(b"ne".to_vec()), Ok(b"w".to_vec())]);
+        assert_eq!(whole, Ok(wire::encode(&true)));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(alone(), "the new file took the old one's place");
+    }
+
     fn preview_items() -> Vec<(String, Parts)> {
         vec![
             ("first.png".into(), parts_of(Vec::new())),

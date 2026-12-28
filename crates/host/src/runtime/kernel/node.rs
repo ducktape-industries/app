@@ -1599,7 +1599,7 @@ async fn kept(
     files: &'static dyn crate::contract::Files,
 ) -> Answer {
     let methods::SaveFile { name, blobs } = save;
-    let failed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let failed = crate::runtime::picker::Failed::default();
     let parts = blob_bodies(node, blobs, failed.clone());
     crate::runtime::picker::keep(files, &name, parts, failed).await
 }
@@ -1608,7 +1608,7 @@ async fn kept(
 fn blob_bodies(
     node: Node,
     blobs: Vec<[u8; 32]>,
-    failed: std::sync::Arc<std::sync::Mutex<Option<wire::Error>>>,
+    failed: crate::runtime::picker::Failed,
 ) -> crate::contract::Parts {
     let state = (node, blobs.into_iter(), failed);
     Box::pin(futures::stream::unfold(
@@ -1639,12 +1639,9 @@ async fn blob_body(node: &Node, digest: [u8; 32]) -> Result<Vec<u8>, wire::Error
 }
 
 /// `file.save`'s task: the file the person chose (none: cancelled, `false`),
-/// and each blob of `save` read from the node in order and written on a
-/// blocking thread to a new file beside it, which takes its place once
-/// every one is written (`true`). A save that fails or goes with the view
-/// leaves what was there as it was, and nothing beside it. A blob the node
-/// does not hold is refused `node_failed`, a file that cannot be written
-/// `host_fault`, naming it by its name alone.
+/// and each blob of `save` read from the node in order into it
+/// (`picker::write`). A blob the node does not hold is refused
+/// `node_failed`.
 #[cfg(feature = "ui")]
 async fn saved(
     node: Node,
@@ -1654,47 +1651,9 @@ async fn saved(
     let Some(path) = chosen.await? else {
         return Ok(wire::encode(&false));
     };
-    let methods::SaveFile { name, blobs } = save;
-    let named = move |error: std::io::Error| host_fault(format!("{name}: {error}"));
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."))
-        .to_path_buf();
-    let mut file = rt::task::blocking(move || beside(&folder))
-        .await
-        .map_err(host_fault)?
-        .map_err(named.clone())?;
-    for digest in blobs {
-        let body = blob_body(&node, digest).await?;
-        file = rt::task::blocking(move || {
-            use std::io::Write as _;
-            file.write_all(&body).map(|()| file)
-        })
-        .await
-        .map_err(host_fault)?
-        .map_err(named.clone())?;
-    }
-    rt::task::blocking(move || file.persist(path))
-        .await
-        .map_err(host_fault)?
-        .map_err(|persisting| named(persisting.error))?;
-    Ok(wire::encode(&true))
-}
-
-/// A new file in `folder` for a save to write, made as `File::create`
-/// makes one (the umask applied, not a temporary file's 0600), and removed
-/// if it is dropped before it takes the chosen file's place.
-#[cfg(feature = "ui")]
-fn beside(folder: &std::path::Path) -> std::io::Result<tempfile::NamedTempFile> {
-    tempfile::Builder::new()
-        .prefix(".ducktape-save-")
-        .make_in(folder, |path| {
-            std::fs::File::options()
-                .write(true)
-                .create_new(true)
-                .open(path)
-        })
+    let failed = crate::runtime::picker::Failed::default();
+    let parts = blob_bodies(node, save.blobs, failed.clone());
+    crate::runtime::picker::write(path, &save.name, parts, failed).await
 }
 
 /// An event the host makes for the view on [`handle`], counted in flight

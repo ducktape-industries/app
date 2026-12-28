@@ -1391,6 +1391,32 @@ fn one_activation_admits_one_gated_call_and_a_stale_one_none() {
     assert!(view.activation.is_none(), "a stale activation is gone");
 }
 
+/// `file.save_bytes` opens the system's save dialog only on a press or key,
+/// and with no node: nothing of it is the network's.
+#[test]
+fn bytes_are_saved_on_a_press_and_with_no_node() {
+    let save = |id| wire::Request {
+        id,
+        kind: "file.save_bytes".into(),
+        payload: wire::encode(&methods::SaveBytes {
+            name: "receipt.pdf".into(),
+            bytes: b"paid".to_vec(),
+        }),
+    };
+    let mut view = view();
+    view.answer(save(1), &None);
+    assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
+    view.activation = Some(crate::runtime::view::Press::now());
+    view.answer(save(2), &None);
+    assert_eq!(refusal_code(&mut view), None, "it waits for the dialog");
+    view.answer(save(3), &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some("needs_gesture"),
+        "the first save took the press"
+    );
+}
+
 /// `file.pick` opens the system's picker only on a press or key, and
 /// takes the activation: a view on a clock picks nothing.
 #[test]
