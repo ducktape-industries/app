@@ -265,6 +265,7 @@ pub struct Account {
     phrase: Option<Secret>,
     phrase_not_added_yet: Option<Secret>,
     shown_phrases_are_added: bool,
+    shown_phrases_unanswered: bool,
     phrase_from: Screen,
     client: backend::RpcClient,
     keys: backend::KeySeats,
@@ -319,6 +320,7 @@ impl Account {
             phrase: None,
             phrase_not_added_yet: None,
             shown_phrases_are_added: false,
+            shown_phrases_unanswered: false,
             phrase_from: Screen::Desk,
             client: backend::rpc_client(""),
             seat: keys.of("", ""),
@@ -991,6 +993,10 @@ impl Account {
         if self.reading_asked.is_none() {
             self.ask_whether_it_answers_without_key(cx);
         }
+        let asks_again = std::mem::take(&mut self.shown_phrases_unanswered);
+        if asks_again {
+            self.add_shown_words(cx);
+        }
     }
 
     /// Asks the node which account the seated key belongs to, and for a key on none what the network
@@ -1308,7 +1314,7 @@ impl Account {
         self.add_shown_words(cx);
     }
 
-    pub(super) fn add_shown_words(&mut self, cx: &mut Context<Self>) {
+    fn add_shown_words(&mut self, cx: &mut Context<Self>) {
         let Some(account) = self.state.number().filter(|_| self.guest.is_none()) else {
             return;
         };
@@ -1342,6 +1348,7 @@ impl Account {
             if here & none_waits {
                 this.shown_phrases_are_added = true;
             }
+            this.shown_phrases_unanswered |= here & became.waits.is_some();
         })
         .detach();
     }
@@ -1372,6 +1379,7 @@ impl Account {
     fn forget_shown_words(&mut self) {
         self.phrase_not_added_yet = None;
         self.shown_phrases_are_added = false;
+        self.shown_phrases_unanswered = false;
     }
 
     pub fn phrase_close(&mut self, cx: &mut Context<Self>) {
@@ -2327,6 +2335,24 @@ mod tests {
             account.back_up(cx);
         });
         assert_ne!(shown_words(&account, cx), next_run, "shown twice");
+    }
+
+    #[cfg(feature = "recovery")]
+    #[gpui_kit::test]
+    fn words_whose_add_went_unanswered_are_added_again_at_the_next_block(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (account, _) = on_the_page_with_no_node("words-asked-again", cx);
+        let unanswered = |cx: &mut gpui_kit::TestAppContext| {
+            account.read_with(cx, |account, _| account.shown_phrases_unanswered)
+        };
+        assert!(!unanswered(cx), "nothing was shown yet");
+        shown_words(&account, cx);
+        assert!(unanswered(cx));
+        account.update(cx, Account::resolve_unanswered);
+        assert!(!unanswered(cx), "the next block asked nothing");
+        cx.run_until_parked();
+        assert!(unanswered(cx), "given up after a second try");
     }
 
     #[cfg(feature = "recovery")]
