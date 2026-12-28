@@ -130,10 +130,6 @@ impl Halos for Runs {
         }
     }
 
-    fn serving(&self, network: &str, founded: u64) -> Option<HaloServing> {
-        self.served_at(&folder_of(network, founded).ok()?)
-    }
-
     fn joined(&self, network: &str, founded: u64) -> bool {
         folder_of(network, founded).is_ok_and(|folder| joined_in(&folder))
     }
@@ -187,12 +183,6 @@ impl Runs {
         self.folders
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    pub(crate) fn served_at(&self, folder: &Path) -> Option<HaloServing> {
-        let folders = self.folders();
-        let running = folders.get(folder)?.run.as_ref()?;
-        running.serving.clone()
     }
 
     /// The door of the halo that serves in `folder`.
@@ -619,7 +609,7 @@ mod tests {
         assert_eq!(RUNS.hear(&folder, told, unstopped()), Heard::Fresh);
         RUNS.tell(&folder, serving());
         let mut stopped = RUNS.runs_again(&folder).unwrap();
-        assert_eq!(RUNS.served_at(&folder), None);
+        assert!(RUNS.door_of(&folder).is_none());
         assert_eq!(told_so_far(&mut hearing), vec![serving()]);
         assert_eq!(stopped.try_recv(), Ok(None));
         RUNS.ended(&mut RUNS.folders(), &folder, HaloEnd::Asked);
@@ -725,19 +715,6 @@ mod tests {
         assert_eq!(started(), first);
     }
 
-    #[test]
-    fn a_halos_address_is_told_only_while_it_serves() {
-        let folder = std::env::temp_dir().join("halo-served-at");
-        assert_eq!(RUNS.served_at(&folder), None);
-        let (told, _hearing) = unbounded();
-        assert_eq!(RUNS.hear(&folder, told, unstopped()), Heard::Fresh);
-        assert_eq!(RUNS.served_at(&folder), None);
-        RUNS.tell(&folder, serving());
-        assert_eq!(RUNS.served_at(&folder), Some(at_its_door()));
-        RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
-        assert_eq!(RUNS.served_at(&folder), None);
-    }
-
     #[tokio::test]
     async fn what_a_halos_door_holds_ends_once_the_halo_is_away_or_its_run_is_over() {
         let folder = std::env::temp_dir().join("halo-door");
@@ -763,6 +740,7 @@ mod tests {
         assert!(futures::poll!(&mut waits).is_pending(), "it is back");
         RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
         assert_eq!(waits.await, Err(Why::HaloOff));
+        assert!(RUNS.door_of(&folder).is_none(), "it serves no more");
     }
 
     #[test]
@@ -776,7 +754,8 @@ mod tests {
             RUNS.tell(&folder, step);
         }
         assert_eq!(told_so_far(&mut first_heard), steps);
-        assert_eq!(RUNS.served_at(&folder), Some(at_its_door()));
+        let door = RUNS.door_of(&folder).unwrap();
+        assert_eq!(door.http, at_its_door().http);
         let (second, mut second_heard) = unbounded();
         assert_eq!(RUNS.hear(&folder, second, unstopped()), Heard::Running);
         assert_eq!(told_so_far(&mut second_heard), [serving(), away]);

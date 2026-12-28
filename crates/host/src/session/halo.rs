@@ -10,8 +10,9 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, Subscription, Task};
 use noded_client::Listing;
-use noded_client::hex::hex_encode;
+use noded_client::hex::{hex_decode, hex_encode};
 use serde_json::{Value, json};
+use view_wire::methods::HaloDoor;
 
 use super::{Account, Endings, Known, LocalNodes, NodeHere, Session, Standing, spawn_on_runtime};
 use crate::backend::programs::Seat;
@@ -91,6 +92,8 @@ pub struct HaloState {
     /// The halo that runs says it holds no link to its network.
     pub away: bool,
     pub key: Option<String>,
+    /// Where the one that runs answers plain HTTP on this computer.
+    pub address: Option<String>,
     /// Its network has it as this person's, or why that is not known.
     pub mine: Option<Result<(), Refused>>,
 }
@@ -111,6 +114,7 @@ impl HaloState {
             HaloTold::Serving(HaloServing { key, http }) => {
                 self.run = Run::Starting;
                 self.key = Some(key);
+                self.address = Some(http.clone());
                 Next::Listen(http)
             }
             HaloTold::Reaches(reaches) => {
@@ -125,6 +129,7 @@ impl HaloState {
     }
 
     fn ended(&mut self, end: HaloEnd) -> Next {
+        self.address = None;
         match end {
             HaloEnd::Asked => {
                 self.mine = None;
@@ -167,20 +172,32 @@ impl HaloState {
         }
     }
 
-    pub fn of_the_node(&mut self, stands: NodeHalo, key: Option<String>) -> Next {
-        let is_unmoved = self.by_node.as_ref() == Some(&stands) && self.key == key;
-        if is_unmoved {
+    pub fn of_the_node(&mut self, node: OfNode) -> Next {
+        let stood = (self.by_node.as_ref(), &self.key, &self.address);
+        if stood == (Some(&node.stands), &node.key, &node.address) {
             return Next::Nothing;
         }
         *self = Self {
-            by_node: Some(stands),
-            key,
+            by_node: Some(node.stands),
+            key: node.key,
+            address: node.address,
             ..Self::default()
         };
         match self.is_listed() {
             true => Next::Claim,
             false => Next::Nothing,
         }
+    }
+
+    /// What a view of its network is told of it while it runs, whoever runs it.
+    pub fn door(&self) -> Option<HaloDoor> {
+        let address = self.address.clone()?;
+        let key = self.key.as_ref();
+        Some(HaloDoor {
+            address: Some(address),
+            halo: key.and_then(|key| hex_decode(key).ok()),
+            ends_with_app: Some(self.by_node.is_none()),
+        })
     }
 
     fn is_listed(&self) -> bool {
@@ -204,8 +221,26 @@ enum RunBy {
     Unread,
     /// The app's, once its person switches it on.
     App,
-    /// Its own node's, which stands so, and its key.
-    Node(NodeHalo, Option<String>),
+    /// Its own node's.
+    Node(OfNode),
+}
+
+/// The halo this computer's own node runs in itself: how it stands, and while it runs its key, which an older node does
+/// not name, and where it answers.
+pub struct OfNode {
+    stands: NodeHalo,
+    key: Option<String>,
+    address: Option<String>,
+}
+
+impl From<NodeHalo> for RunBy {
+    fn from(stands: NodeHalo) -> Self {
+        Self::Node(OfNode {
+            stands,
+            key: None,
+            address: None,
+        })
+    }
 }
 
 type HaloOfNode = Result<Listing, Phrase>;
@@ -371,7 +406,7 @@ impl Halo {
         let on = self.on(cx);
         match self.run_by(halos, on, cx) {
             RunBy::Unread => return,
-            RunBy::Node(stands, key) => return self.follow_node(stands, key, cx),
+            RunBy::Node(node) => return self.follow_node(node, cx),
             RunBy::App => {}
         }
         if self.state.by_node.is_some() {
@@ -415,9 +450,9 @@ impl Halo {
             NodeHere::At(address) => self.asked_at(address, cx),
             NodeHere::Down => {
                 self.node_asked = None;
-                RunBy::Node(NodeHalo::Down, None)
+                NodeHalo::Down.into()
             }
-            NodeHere::Unread(Some(why)) => RunBy::Node(NodeHalo::Unread(why), None),
+            NodeHere::Unread(Some(why)) => NodeHalo::Unread(why).into(),
             NodeHere::Unread(None) | NodeHere::None => RunBy::Unread,
         }
     }
@@ -429,7 +464,7 @@ impl Halo {
             None => {
                 let asking = (self.ways.halo_of_node)(address.clone());
                 self.node_asked = Some(NodeAsked {
-                    at: address,
+                    at: address.clone(),
                     said: None,
                     _asking: spawn_on_runtime(cx, asking, Self::node_said),
                 });
@@ -437,15 +472,17 @@ impl Halo {
             }
         };
         match said {
-            None => RunBy::Node(NodeHalo::Asked, None),
-            Some(Ok(Listing::Listed(key))) => {
-                RunBy::Node(NodeHalo::Runs, key.map(|key| hex_encode(&key)))
-            }
+            None => NodeHalo::Asked.into(),
+            Some(Ok(Listing::Listed(key))) => RunBy::Node(OfNode {
+                stands: NodeHalo::Runs,
+                key: key.map(|key| hex_encode(&key)),
+                address: Some(address),
+            }),
             Some(Ok(Listing::Unlisted {
                 runs_none: true, ..
             })) => RunBy::App,
-            Some(Ok(Listing::Unlisted { why, .. })) => RunBy::Node(NodeHalo::Unlisted(why), None),
-            Some(Err(why)) => RunBy::Node(NodeHalo::Unsaid(why), None),
+            Some(Ok(Listing::Unlisted { why, .. })) => NodeHalo::Unlisted(why).into(),
+            Some(Err(why)) => NodeHalo::Unsaid(why).into(),
         }
     }
 
@@ -456,9 +493,9 @@ impl Halo {
         self.consider(cx);
     }
 
-    fn follow_node(&mut self, stands: NodeHalo, key: Option<String>, cx: &mut Context<Self>) {
+    fn follow_node(&mut self, node: OfNode, cx: &mut Context<Self>) {
         let mut next = Next::Nothing;
-        self.edit(|state| next = state.of_the_node(stands, key), cx);
+        self.edit(|state| next = state.of_the_node(node), cx);
         self.go(next, cx);
     }
 
@@ -908,10 +945,6 @@ mod tests {
 
         fn leave(&self, _: &HaloAsked, _: &mpsc::UnboundedSender<HaloTold>) {}
 
-        fn serving(&self, _: &str, _: u64) -> Option<HaloServing> {
-            None
-        }
-
         fn log(&self) -> Result<std::sync::Arc<dyn crate::contract::HaloLog>, Phrase> {
             Err(Phrase::as_is("no log here"))
         }
@@ -1002,6 +1035,18 @@ mod tests {
         })
     }
 
+    fn door(halo: &Entity<Halo>, cx: &TestAppContext) -> Option<HaloDoor> {
+        halo.read_with(cx, |halo, _| halo.get().door())
+    }
+
+    fn door_at(address: &str) -> HaloDoor {
+        HaloDoor {
+            address: Some(address.to_owned()),
+            halo: Some(vec![0x0c, 0x6f]),
+            ends_with_app: Some(false),
+        }
+    }
+
     fn stands(halo: &Entity<Halo>, cx: &TestAppContext) -> Option<NodeHalo> {
         halo.read_with(cx, |halo, _| halo.get().by_node.clone())
     }
@@ -1020,8 +1065,10 @@ mod tests {
         let key = halo.read_with(cx, |halo, _| halo.get().key.clone());
         assert_eq!(key.as_deref(), Some("0c6f"));
         assert_eq!(mine(&halo, cx), Some(Ok(())));
+        assert_eq!(door(&halo, cx), Some(door_at(NODE)));
         runs(&nodes, NodeRun::Stopped, cx);
         assert_eq!(stands(&halo, cx), Some(NodeHalo::Down));
+        assert_eq!(door(&halo, cx), None);
         assert_eq!(mine(&halo, cx), None);
         assert!(ran.joined_by().is_empty(), "the app ran one beside it");
         let asked = ASKED.with(|asked| asked.borrow().len());
@@ -1358,6 +1405,11 @@ mod tests {
         assert_eq!(state.told(serving()), listen);
         assert_eq!(state.run, Run::Starting);
         assert_eq!(state.key.as_deref(), Some("0c6f"));
+        let apps = HaloDoor {
+            ends_with_app: Some(true),
+            ..door_at("http://127.0.0.1:4000")
+        };
+        assert_eq!(state.door(), Some(apps));
         assert_eq!(state.listed(), Next::Claim);
         assert_eq!(state.run, Run::Listed);
         assert_eq!(state.listed(), Next::Nothing);
@@ -1366,6 +1418,7 @@ mod tests {
             Next::Relaunch
         );
         assert_eq!(state.run, Run::Starting);
+        assert_eq!(state.door(), None, "it serves nowhere until it is up again");
         let failed = HaloStop::Failed("no owner".to_owned());
         let told = HaloTold::Ended(HaloEnd::Stopped(failed.clone()));
         assert_eq!(state.told(told), Next::Nothing);

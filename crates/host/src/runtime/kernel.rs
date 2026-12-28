@@ -402,9 +402,16 @@ pub(super) fn answer(
             spawn_asked(view, id, payload, block, "host_call.chain.block")
         }
         (Capability::Chain, "tx") => spawn_asked(view, id, payload, tx, "host_call.chain.tx"),
-        (Capability::Chain, "door") => {
-            spawn_asked(view, id, payload, node::door, "host_call.chain.door")
-        }
+        (Capability::Chain, "door") => match methods::ChainDoor::decode_request(payload) {
+            Ok(methods::HaloAt::Node) => {
+                spawn_asked(view, id, payload, node::door, "host_call.chain.door")
+            }
+            Ok(methods::HaloAt::Computer) => {
+                let here = props.as_ref().and_then(Props::halo);
+                view.reply(id, Ok(methods::ChainDoor::encode_reply(&here)));
+            }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         (Capability::Chain, "facts") => {
             spawn_asked(view, id, payload, facts, "host_call.chain.facts")
         }

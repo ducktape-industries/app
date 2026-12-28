@@ -2,7 +2,7 @@
 //! per view pane the shell's windows hold, placed where the shell says
 //! (`place`: its window, and where it sits beyond it), told when it left
 //! every window, and handed the session as
-//! its props (`Session`, `Account` and the names `Rail` reads, observed here; a
+//! its props (`Session`, `Account`, this computer's `Halo` and the names `Rail` reads, observed here; a
 //! seat turns only when they moved). It routes what a seat asks for:
 //! a badge to `Rail`, a notice to `Notifications`, a slot view's trails to
 //! `Trails`; what concerns the shell's windows (a title, a view seated, a
@@ -12,7 +12,7 @@
 //! program's notifier on its network (`runtime::notifier`) is handed the
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
-use super::{Account, Notifications, Prefs, Rail, Session, SessionEvent, Slice, Trails};
+use super::{Account, Halo, Notifications, Prefs, Rail, Session, SessionEvent, Slice, Trails};
 use crate::runtime::notify::Entry;
 use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Settled, Turn};
 use futures::StreamExt as _;
@@ -94,6 +94,7 @@ fn props_of(
     session: &Entity<Session>,
     account: &Entity<Account>,
     rail: &Entity<Rail>,
+    halo: &Entity<Halo>,
     cx: &App,
 ) -> Props {
     let session = session.read(cx).get();
@@ -107,6 +108,7 @@ fn props_of(
         &session.connected_rpc,
     )
     .with_names(rail.read(cx).names().clone())
+    .with_halo(halo.read(cx).get().door())
 }
 
 pub struct Seats {
@@ -117,6 +119,7 @@ pub struct Seats {
     session: Entity<Session>,
     account: Entity<Account>,
     rail: Entity<Rail>,
+    halo: Entity<Halo>,
     notifications: Entity<Notifications>,
     trails: Entity<Trails>,
     prefs: Entity<Slice<Prefs>>,
@@ -133,6 +136,7 @@ impl Seats {
     pub fn new(
         session: &Entity<Session>,
         account: &Entity<Account>,
+        halo: &Entity<Halo>,
         (rail, notifications, trails): (&Entity<Rail>, &Entity<Notifications>, &Entity<Trails>),
         prefs: &Entity<Slice<Prefs>>,
         network: Arc<Network>,
@@ -150,19 +154,21 @@ impl Seats {
         let mut this = Self {
             map: BTreeMap::new(),
             leaving: BTreeMap::new(),
-            props: props_of(session, account, rail, cx),
+            props: props_of(session, account, rail, halo, cx),
             key: Vec::new(),
             _intents,
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
                 cx.observe(rail, |this, _, cx| this.props_moved(cx)),
+                cx.observe(halo, |this, _, cx| this.props_moved(cx)),
                 cx.observe_global::<MayEnd>(|this, cx| this.may_end(cx.global::<MayEnd>().0, cx)),
                 cx.observe_global::<crate::locale::Languages>(|this, cx| this.key_moved(cx)),
             ],
             session: session.clone(),
             account: account.clone(),
             rail: rail.clone(),
+            halo: halo.clone(),
             notifications: notifications.clone(),
             trails: trails.clone(),
             prefs: prefs.clone(),
@@ -220,7 +226,7 @@ impl Seats {
 
     fn props_moved(&mut self, cx: &mut Context<Self>) {
         self.key_moved(cx);
-        let props = props_of(&self.session, &self.account, &self.rail, cx);
+        let props = props_of(&self.session, &self.account, &self.rail, &self.halo, cx);
         if props == self.props {
             return;
         }

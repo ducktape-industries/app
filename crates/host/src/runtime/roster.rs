@@ -7,13 +7,15 @@ use super::*;
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words};
 
-/// What every view is handed: its session, whether a node has said which account its key holds, and which
-/// programs the network runs under another id, which each view is told as its own program sees it.
+/// What every view is handed: its session, whether a node has said which account its key holds, which
+/// programs the network runs under another id, which each view is told as its own program sees it, and
+/// where the network's halo that runs on this computer answers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Props {
     session: wire::methods::Session,
     account_learned: bool,
     names: Arc<Names>,
+    halo: Option<wire::methods::HaloDoor>,
 }
 
 /// Whose a view's things on this device are.
@@ -32,6 +34,14 @@ pub(super) enum Reader<'a> {
 impl Props {
     pub fn with_names(self, names: Arc<Names>) -> Self {
         Self { names, ..self }
+    }
+
+    pub fn with_halo(self, halo: Option<wire::methods::HaloDoor>) -> Self {
+        Self { halo, ..self }
+    }
+
+    pub(super) fn halo(&self) -> Option<wire::methods::HaloDoor> {
+        self.halo.clone()
     }
 
     pub(super) fn session(&self) -> &wire::methods::Session {
@@ -79,6 +89,7 @@ pub fn props(
         },
         account_learned: account.is_some(),
         names: Arc::default(),
+        halo: None,
     }
 }
 

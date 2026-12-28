@@ -90,3 +90,27 @@ async fn an_address_the_node_no_longer_answers_at_is_none_however_the_node_is_re
         ways::let_go(&base);
     }
 }
+
+#[test]
+fn the_halo_on_this_computer_is_the_one_its_views_are_handed_and_none_waits_for_it() {
+    let here = methods::HaloDoor {
+        address: Some("http://127.0.0.1:4000".into()),
+        halo: Some(HALO.to_vec()),
+        ends_with_app: Some(true),
+    };
+    for halo in [Some(here), None] {
+        let mut view = view();
+        let session = crate::runtime::props(true, "test-network", "", None, "");
+        let asked = wire::Request {
+            id: 9,
+            kind: "chain.door".into(),
+            payload: methods::ChainDoor::encode_request(&methods::HaloAt::Computer),
+        };
+        view.answer(asked, &Some(session.with_halo(halo.clone())));
+        let Some(wire::Event::Response { result, .. }) = view.pending.pop() else {
+            panic!("the view is told nothing")
+        };
+        let told = methods::ChainDoor::decode_reply(&result.unwrap()).unwrap();
+        assert_eq!(told, halo);
+    }
+}

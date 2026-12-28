@@ -368,9 +368,6 @@ pub trait Halos: Send + Sync {
     fn stop(&self, asked: &HaloAsked, end: HaloEnd);
     /// `told` hears the halo `asked` names no more; it ends once no one hears it.
     fn leave(&self, asked: &HaloAsked, told: &futures::channel::mpsc::UnboundedSender<HaloTold>);
-    /// The halo of `network`, founded at `founded`, while it runs and serves its HTTP; `None`
-    /// before it does and once it ended.
-    fn serving(&self, network: &str, founded: u64) -> Option<HaloServing>;
     /// The log they all write, or why there is none.
     fn log(&self) -> Result<std::sync::Arc<dyn HaloLog>, ducktape_locale::Phrase>;
 }
