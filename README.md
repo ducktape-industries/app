@@ -798,7 +798,9 @@ an agent can ask its person to sign the same op.
 
 One op of the halo program is the app's to send: `claim`. A halo asks the account it was started for to
 own it, and the person said yes by turning it on here; only the app knows that this halo is the one it
-started, so it sends their yes once the halo asks this account.
+started, so it sends their yes once the halo asks this account. Where nobody is signed in, or the key
+that is open has no account on the network, a halo would have nobody to ask, so one that is switched on
+waits (`Run::Waits`), Settings says for which of the two, and it starts by itself as the account comes.
 
 A halo that joined stays on its network's list until somebody takes it off, so the app starts one only where
 there is certainly none: on a computer with no node of the network, once all of its nodes were read, and

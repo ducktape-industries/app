@@ -51,7 +51,7 @@ pub(in crate::shell) fn marked(
 
 pub(in crate::shell) fn state(run: &HaloRun, ink: &Ink, t: Tongue) -> Div {
     let (dot, said) = match run {
-        HaloRun::Off => (ink.muted, t.says("Off", "꺼짐")),
+        HaloRun::Off | HaloRun::Waits(_) => (ink.muted, t.says("Off", "꺼짐")),
         HaloRun::Starting => (ink.muted, t.says("Starting", "시작하는 중")),
         HaloRun::Listed => (ink.ok, t.says("Live", "실시간")),
         HaloRun::Stopped(HaloStop::TakenOut) => (ink.muted, t.says("Stopped", "멈춤")),

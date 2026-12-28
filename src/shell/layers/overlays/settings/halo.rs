@@ -9,7 +9,7 @@ use crate::shell::ink::{self, Ink, sans, words};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
-use ducktape_host::session::{Halo, HaloRefused, HaloRun, NodeHalo, OwnComputer};
+use ducktape_host::session::{Halo, HaloRefused, HaloRun, HaloWaitsFor, NodeHalo, OwnComputer};
 use gpui_kit::*;
 
 /// What a press in the section opens beside it: the halo's log, and this computer's page.
@@ -181,6 +181,9 @@ fn of_the_app(
         )
     });
     let stands = match (&state.run, &state.mine) {
+        (HaloRun::Waits(what), _) => {
+            return Stands::new(Tone::Idle, waits(*what, network, t), None);
+        }
         (HaloRun::Off | HaloRun::Starting, _) => Stands::new(Tone::Waits, starting(t), away),
         (HaloRun::Stopped(stop), _) => at_a_stop(halo, stop, network, ink, t),
         (HaloRun::Listed, Some(Err(HaloRefused::Said(why)))) => {
@@ -204,6 +207,19 @@ fn of_the_app(
     Stands {
         log: Some(log),
         ..stands
+    }
+}
+
+fn waits(what: HaloWaitsFor, network: &str, t: Tongue) -> Words {
+    match what {
+        HaloWaitsFor::SignIn => t.says(
+            format!("Starts once you sign in to {network}"),
+            format!("{network}에 로그인하면 시작합니다"),
+        ),
+        HaloWaitsFor::Account => t.says(
+            format!("Starts once you have an account on {network}"),
+            format!("{network}에 계정을 만들면 시작합니다"),
+        ),
     }
 }
 

@@ -6,7 +6,7 @@ use crate::shell::layers::tests::{Seed, drawn, open_console};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::{
-    Halo, HaloRefused, HaloRun, HaloState, NodeHalo, OwnComputer, OwnComputerPage,
+    Halo, HaloRefused, HaloRun, HaloState, HaloWaitsFor, NodeHalo, OwnComputer, OwnComputerPage,
 };
 use gpui_kit::{
     App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
@@ -170,7 +170,15 @@ fn what_keeps_it_from_running_stands_in_the_one_row_with_what_mends_it(cx: &mut 
         "Try again",
         LOG,
     ];
-    let cases: [(HaloState, &[&str], &[&str]); 4] = [
+    let waits = |what| HaloState {
+        run: HaloRun::Waits(what),
+        ..HaloState::default()
+    };
+    let signs_in = "Starts once you sign in to testpond";
+    let makes_one = "Starts once you have an account on testpond";
+    let cases: [(HaloState, &[&str], &[&str]); 6] = [
+        (waits(HaloWaitsFor::SignIn), &[signs_in], &[]),
+        (waits(HaloWaitsFor::Account), &[makes_one], &[]),
         (out_of_reach, &["Running", away, LOG], &PAGE),
         (starts, &["Starting", away, LOG], &[]),
         (

@@ -47,7 +47,9 @@ pub use founding::{
     Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, code_kept_for,
     courses, named,
 };
-pub use halo::{Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun};
+pub use halo::{
+    Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun, WaitsFor as HaloWaitsFor,
+};
 pub use known::{Known, KnownState, Wearer};
 pub use local_nodes::{
     KeySettled, LocalNodes, LocalNodesShown, NodeHere, NodeRun, Why as StopWhy,

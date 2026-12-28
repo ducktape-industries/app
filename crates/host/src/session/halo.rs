@@ -13,7 +13,7 @@ use noded_client::Listing;
 use noded_client::hex::hex_encode;
 use serde_json::{Value, json};
 
-use super::{Account, Endings, Known, LocalNodes, NodeHere, Session, spawn_on_runtime};
+use super::{Account, Endings, Known, LocalNodes, NodeHere, Session, Standing, spawn_on_runtime};
 use crate::backend::programs::Seat;
 use crate::backend::{NetworkPlace, NetworkSeat, RpcClient, address_client};
 use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos, Vouch};
@@ -24,9 +24,20 @@ const HALO: &str = "halo";
 pub enum Run {
     #[default]
     Off,
+    /// Switched on where no account of its person's can own it yet: it starts by itself once one can.
+    Waits(WaitsFor),
     Starting,
     Listed,
     Stopped(HaloStop),
+}
+
+/// What its person does before a halo that waits has an account to ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitsFor {
+    /// No key is open here.
+    SignIn,
+    /// The key that is open holds no account on the network.
+    Account,
 }
 
 /// Where the halo this computer's own node runs in itself stands.
@@ -183,7 +194,7 @@ impl HaloState {
     }
 
     pub fn starts(&self, on: bool) -> bool {
-        on && self.run == Run::Off
+        on && matches!(self.run, Run::Off | Run::Waits(_))
     }
 }
 
@@ -367,9 +378,7 @@ impl Halo {
             self.edit(|state| *state = HaloState::default(), cx);
         }
         if self.state.starts(on) {
-            if let Some(asked) = self.asked_now(its_person_asks, cx) {
-                self.start(asked, cx);
-            }
+            self.start_or_wait(its_person_asks, cx);
             return;
         }
         if on {
@@ -377,7 +386,7 @@ impl Halo {
         }
         match &self.state.run {
             Run::Off => {}
-            Run::Stopped(_) => {
+            Run::Waits(_) | Run::Stopped(_) => {
                 self.edit(|state| state.run = Run::Off, cx);
             }
             Run::Starting | Run::Listed => {
@@ -453,6 +462,18 @@ impl Halo {
         self.go(next, cx);
     }
 
+    fn start_or_wait(&mut self, its_person_asks: bool, cx: &mut Context<Self>) {
+        if let Some(asked) = self.asked_now(its_person_asks, cx) {
+            return self.start(asked, cx);
+        }
+        let run = match self.account.read(cx).get().standing() {
+            Standing::SignedOut => Run::Waits(WaitsFor::SignIn),
+            Standing::NoAccount => Run::Waits(WaitsFor::Account),
+            Standing::Checking | Standing::Account(..) => Run::Off,
+        };
+        self.edit(|state| state.run = run, cx);
+    }
+
     fn start(&mut self, asked: HaloAsked, cx: &mut Context<Self>) {
         let Some(halos) = self.halos else {
             return;
@@ -492,12 +513,7 @@ impl Halo {
                 let job = async move { (RpcClient::new(http).listed().await).map_err(said) };
                 self.listen = Some(spawn_on_runtime(cx, job, Self::heard_listed));
             }
-            Next::Relaunch => match self.asked_now(false, cx) {
-                Some(asked) => self.start(asked, cx),
-                None => {
-                    self.edit(|state| state.run = Run::Off, cx);
-                }
-            },
+            Next::Relaunch => self.start_or_wait(false, cx),
             Next::Claim => self.claim(cx),
             Next::Consider => self.consider(cx),
             Next::Stop(stop) => {
@@ -697,6 +713,7 @@ fn claim_of(node: &Value, me: u64) -> Claim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::KeySeat;
     use crate::runtime::Network;
     use crate::session::{Net, NodeRun, SessionState, Shared, Teardown};
     use crate::teardown::{
@@ -904,6 +921,18 @@ mod tests {
         ("halo-net".to_owned(), 7)
     }
 
+    /// This device has been on the network, so what its person switches there is kept.
+    fn knows_home() {
+        let node = crate::backend::RecentEndpoint {
+            url: "https://home.example".to_owned(),
+            network: home().0,
+            founded: home().1,
+            genesis: Some(GENESIS),
+            signed_in: true,
+        };
+        crate::backend::note_endpoint(node, None);
+    }
+
     fn beside(
         seeded: Option<NodeRun>,
         cx: &mut TestAppContext,
@@ -1018,6 +1047,45 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_halo_switched_on_where_no_account_can_own_it_waits_and_starts_as_one_can(
+        cx: &mut TestAppContext,
+    ) {
+        knows_home();
+        let (halo, account) = listed(cx);
+        let open = || KeySeat::Open("ab".into());
+        let has = |key: KeySeat, mine: Option<Option<(u64, String)>>, cx: &mut TestAppContext| {
+            let state = super::super::AccountState {
+                key,
+                account: mine,
+                ..Default::default()
+            };
+            account.update(cx, |account, cx| account.seed(state, None, None, cx));
+            cx.run_until_parked();
+        };
+        let switched = |on: bool, cx: &mut TestAppContext| {
+            halo.update(cx, |halo, cx| halo.set_on(on, cx));
+            cx.run_until_parked();
+        };
+        let run = |cx: &TestAppContext| halo.read_with(cx, |halo, _| halo.get().run.clone());
+        let ran: &'static Ran = Box::leak(Box::default());
+        has(open(), None, cx);
+        reaches_home(&halo, ran, cx);
+        assert_eq!(run(cx), Run::Off, "whose it is is being read");
+        has(KeySeat::Locked, None, cx);
+        assert_eq!(run(cx), Run::Waits(WaitsFor::SignIn));
+        has(open(), Some(None), cx);
+        assert_eq!(run(cx), Run::Waits(WaitsFor::Account));
+        switched(false, cx);
+        assert_eq!(run(cx), Run::Off);
+        switched(true, cx);
+        assert_eq!(run(cx), Run::Waits(WaitsFor::Account));
+        assert!(ran.starts().is_empty());
+        has(open(), Some(Some((7, "eddy".to_owned()))), cx);
+        assert_eq!(run(cx), Run::Starting);
+        assert_eq!(ran.starts().len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn a_halo_of_the_apps_that_joined_already_runs_on_beside_a_node_until_it_is_switched_off(
         cx: &mut TestAppContext,
     ) {
@@ -1066,14 +1134,7 @@ mod tests {
     fn a_computer_taken_off_the_list_comes_back_by_its_persons_press_and_by_nothing_else(
         cx: &mut TestAppContext,
     ) {
-        let node = crate::backend::RecentEndpoint {
-            url: "https://home.example".to_owned(),
-            network: home().0,
-            founded: home().1,
-            genesis: Some(GENESIS),
-            signed_in: true,
-        };
-        crate::backend::note_endpoint(node, None);
+        knows_home();
         let (ran, _, halo) = beside(None, cx);
         assert_eq!(ran.pressed_for(), [false], "the app opened");
         is_taken_out(&halo, cx);
