@@ -244,7 +244,7 @@ impl Chrome {
                     .child(
                         sans(400, 13.)
                             .text_color(ink.muted)
-                            .child(words("key", say!(t, this_devices_key_kept_by))),
+                            .child(words("key", say!(t, signed_in_with_this_devices_key))),
                     ),
             )
             .child(div().h(px(1.)).mb(px(6.)).bg(ink.line))

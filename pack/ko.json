@@ -3147,13 +3147,17 @@
     "Signed by this device; the network gives it a number",
     "이 기기가 서명하고, 네트워크가 번호를 줍니다"
   ],
+  "signed_in_with_this_devices_key": [
+    "Signed in with this device's key",
+    "이 기기의 키로 로그인되어 있습니다"
+  ],
   "signing_in": [
     "Signing in",
     "로그인하는 중"
   ],
   "size_of_text_in_every": [
-    "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
-    "모든 창의 글자 크기(포인트)입니다. 보기 › 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 기본 글자 크기는 이 값으로 되돌립니다."
+    "The size of text in every window, in points. The shortcuts Larger text and Smaller text change only the window in front, and Usual text size sets it back to this.",
+    "모든 창의 글자 크기(포인트)입니다. 단축키 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 원래 글자 크기는 이 값으로 되돌립니다."
   ],
   "smaller_text": [
     "Smaller text",
@@ -3534,10 +3538,6 @@
   "this_devices_key_is_kept": [
     "This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.",
     "이 기기의 키는 설치된 Ducktape가 Touch ID 뒤에 보관하고 있어, 이 빌드에서는 열 수 없습니다."
-  ],
-  "this_devices_key_kept_by": [
-    "This device's key, kept by the system",
-    "시스템이 보관하는 이 기기의 키"
   ],
   "this_devices_key_moved_behind": [
     "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.",
