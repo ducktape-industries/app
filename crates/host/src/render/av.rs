@@ -3,8 +3,8 @@
 //! app makes into the av feature. With feature `av` a camera piece is a
 //! `ducktape_av::Camera` and a microphone piece a `ducktape_av::Meter`
 //! (crates/av, where every device call and every OS's words live), one
-//! per node, kept by the node's authored path from the frame that first
-//! has it to the frame that no longer does (its device released then, at
+//! per node, kept from the frame that first has the node to the frame that
+//! no longer does, wherever a frame puts it (its device released then, at
 //! once), and made again when its kind or device changes; a view opens a
 //! device once, where it places the piece, drawn or not (`placed.rs`). Without it each
 //! piece says the build has none, and the methods are unknown requests
@@ -326,6 +326,7 @@ struct Piece {
     on_state: Option<u32>,
     on_level: Option<u32>,
     told: wire::MediaState,
+    has_moved: bool,
     kept: Kept,
     _state: Option<Subscription>,
     _level: Option<Subscription>,
@@ -353,6 +354,14 @@ impl Opened {
 
     fn holds_a_device(&self) -> bool {
         !matches!(self, Opened::Closed(_))
+    }
+
+    fn is(&self, device: gpui_kit::EntityId) -> bool {
+        match self {
+            Opened::Camera(camera) | Opened::Screen(camera) => camera.entity_id() == device,
+            Opened::Meter(meter) => meter.entity_id() == device,
+            Opened::Closed(_) => false,
+        }
     }
 }
 
@@ -489,6 +498,24 @@ impl Media {
             Opened::Camera(camera) | Opened::Screen(camera) => Some(camera.clone()),
             _ => None,
         }
+    }
+
+    pub(super) fn carries(&mut self, from: &AuthoredPath, to: &AuthoredPath) {
+        #[cfg(feature = "av")]
+        {
+            self.commands.carries(from, to);
+            if let Some(mut piece) = self.pieces.remove(from) {
+                piece.has_moved = true;
+                self.pieces.insert(to.clone(), piece);
+            }
+        }
+        let _ = (from, to);
+    }
+
+    #[cfg(feature = "av")]
+    fn piece_of(&self, device: gpui_kit::EntityId) -> Option<(&AuthoredPath, &Piece)> {
+        let mut pieces = self.pieces.iter();
+        pieces.find(|(_, piece)| piece.opened.is(device))
     }
 
     pub(super) fn retain(&mut self, placed: &placed::Placed) {
@@ -864,17 +891,21 @@ impl ViewTree {
         }
         let piece = self.media.pieces.get_mut(path).expect("held above");
         piece.on_state = on_state;
+        let told = std::mem::take(&mut piece.has_moved).then(|| piece.told.clone());
         let needs_another = std::mem::replace(&mut piece.needs, source.needs) != source.needs;
         let leave = match (permitted, needs_another) {
             (true, _) => Leave::Given,
             (false, true) => Leave::Asking,
             (false, false) => piece.leave,
         };
-        let moved = std::mem::replace(&mut piece.leave, leave) != leave;
-        if moved {
+        let is_answered_otherwise = std::mem::replace(&mut piece.leave, leave) != leave;
+        if let Some(told) = told {
+            self.tell(path, told, cx);
+        }
+        if is_answered_otherwise {
             self.tell_leave(path, cx);
         }
-        moved
+        is_answered_otherwise
     }
 
     #[cfg(feature = "av")]
@@ -901,30 +932,25 @@ impl ViewTree {
             true => make(cx),
             false => Opened::Closed(source.kind),
         };
-        let at = path.clone();
         let (_state, _level, _release) = match &opened {
             Opened::Camera(camera) | Opened::Screen(camera) => (
-                Some(cx.subscribe(camera, move |this, _, state, cx| {
-                    this.device_told(&at, state, cx)
+                Some(cx.subscribe(camera, |this, camera, state, cx| {
+                    this.device_says(camera.entity_id(), state, cx)
                 })),
                 None,
                 Some(camera.read(cx).release()),
             ),
-            Opened::Meter(meter) => {
-                let heard_at = path.clone();
-                (
-                    Some(cx.subscribe(meter, move |this, _, state, cx| {
-                        this.device_told(&at, state, cx)
-                    })),
-                    Some(cx.subscribe(
-                        meter,
-                        move |this, _, loudest: &ducktape_av::Loudest, cx| {
-                            this.level_told(&heard_at, loudest, cx)
-                        },
-                    )),
-                    Some(meter.read(cx).release()),
-                )
-            }
+            Opened::Meter(meter) => (
+                Some(cx.subscribe(meter, |this, meter, state, cx| {
+                    this.device_says(meter.entity_id(), state, cx)
+                })),
+                Some(
+                    cx.subscribe(meter, |this, meter, loudest: &ducktape_av::Loudest, cx| {
+                        this.level_told(meter.entity_id(), loudest, cx)
+                    }),
+                ),
+                Some(meter.read(cx).release()),
+            ),
             Opened::Closed(_) => (None, None, None),
         };
         let piece = Piece {
@@ -937,6 +963,7 @@ impl ViewTree {
             on_state,
             on_level: None,
             told: wire::MediaState::default(),
+            has_moved: false,
             kept: Kept::default(),
             _state,
             _level,
@@ -970,6 +997,19 @@ impl ViewTree {
                 self.device_told(path, &state, cx)
             }
             (Leave::Given | Leave::Refused, _) => {}
+        }
+    }
+
+    #[cfg(feature = "av")]
+    fn device_says(
+        &mut self,
+        device: gpui_kit::EntityId,
+        state: &ducktape_av::State,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.media.piece_of(device).map(|(path, _)| path.clone());
+        if let Some(path) = path {
+            self.device_told(&path, state, cx)
         }
     }
 
@@ -1013,11 +1053,12 @@ impl ViewTree {
     #[cfg(feature = "av")]
     fn level_told(
         &mut self,
-        path: &AuthoredPath,
+        device: gpui_kit::EntityId,
         loudest: &ducktape_av::Loudest,
         cx: &mut Context<Self>,
     ) {
-        let on_level = self.media.pieces.get(path).and_then(|piece| piece.on_level);
+        let piece = self.media.piece_of(device);
+        let on_level = piece.and_then(|(_, piece)| piece.on_level);
         if let Some(handler) = on_level {
             let ducktape_av::Loudest { level, at_ms } = *loudest;
             cx.emit(wire::Event::Level {
@@ -1315,8 +1356,12 @@ mod tests {
     }
 
     fn holder(children: Vec<wire::Node>) -> wire::Node {
+        within("root", children)
+    }
+
+    fn within(name: &str, children: Vec<wire::Node>) -> wire::Node {
         wire::Node::Container(view_wire::ContainerNode {
-            id: Some(wire::ElementIdWire::Name("root".into())),
+            id: Some(wire::ElementIdWire::Name(name.into())),
             style: crate::render::plain_style(),
             interactivity: Default::default(),
             children,
@@ -1611,6 +1656,63 @@ mod tests {
         let new = media(&tree, &native).0.pop().expect("a camera");
         assert_ne!(new.entity_id(), old.entity_id());
         assert!(!new.read_with(&native, |camera, _| camera.let_go()));
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_camera_put_elsewhere_in_the_view_stays_open_and_says_there_how_it_is(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let camera = |on_state| camera_on("camera", Some("no-such"), Some(on_state));
+        let (tree, mut native, heard) = drawn(vec![within("check", vec![camera(1)])], cx);
+        let opened = media(&tree, &native).0.pop().expect("a camera");
+        let shows = |picture, native: &mut gpui_kit::VisualTestContext| {
+            opened.update(native, |_, cx| {
+                cx.emit(ducktape_av::State {
+                    picture: Some(picture),
+                    ..Default::default()
+                })
+            });
+        };
+        let told = |wanted: u32, picture: [u32; 2]| {
+            heard.borrow().iter().any(|event| match event {
+                wire::Event::Media { handler, state } => {
+                    (*handler, state.picture) == (wanted, Some(picture))
+                }
+                _ => false,
+            })
+        };
+        shows([1280, 720], &mut native);
+        next(
+            &tree,
+            vec![within("room", vec![camera(2)])],
+            false,
+            &mut native,
+        );
+        let after = media(&tree, &native).0.pop().expect("a camera");
+        assert_eq!(after.entity_id(), opened.entity_id());
+        assert!(!after.read_with(&native, |camera, _| camera.let_go()));
+        assert!(told(2, [1280, 720]), "{:?}", heard.borrow());
+        shows([640, 480], &mut native);
+        assert!(told(2, [640, 480]), "{:?}", heard.borrow());
+        next(&tree, Vec::new(), false, &mut native);
+        assert!(opened.read_with(&native, |camera, _| camera.let_go()));
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_camera_that_two_others_could_have_become_opens_anew(cx: &mut gpui_kit::TestAppContext) {
+        let at = |place, device| within(place, vec![camera_on("camera", Some(device), None)]);
+        let both = vec![at("one", "no-such-a"), at("two", "no-such-b")];
+        let (tree, mut native, _) = drawn(both, cx);
+        let before = media(&tree, &native).0;
+        assert_eq!(before.len(), 2);
+        next(&tree, vec![at("three", "no-such-a")], false, &mut native);
+        let after = media(&tree, &native).0.pop().expect("a camera");
+        for camera in before {
+            assert_ne!(after.entity_id(), camera.entity_id());
+            assert!(camera.read_with(&native, |camera, _| camera.let_go()));
+        }
     }
 
     #[cfg(feature = "av")]

@@ -1,9 +1,9 @@
 //! Where an OS window goes: a pop-out off its source window (`cascade`,
 //! `unseated`), a view's float halfway down its display's right edge
 //! (`down_the_right`), the launcher centred (`centered`), above other apps' windows or back among
-//! them (`keep_above`), on every Space (`join_all_spaces`); and how one
-//! leaves the screen (`remove`). Opening one, and which are kept above, is
-//! `entities::Windows`'.
+//! them (`keep_above`), on every Space (`join_all_spaces`); what one stands on until it is drawn
+//! (`stands_on`), and how one leaves the screen (`remove`). Opening one, and which are kept above,
+//! is `entities::Windows`'.
 
 use super::layout;
 use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
@@ -415,6 +415,29 @@ pub(in crate::shell) fn set_least(
     }
 }
 
+pub(in crate::shell) fn stands_on(
+    window: &gpui_kit::Window,
+    ground: gpui_kit::Hsla,
+) -> Result<(), String> {
+    use raw_window_handle::HasWindowHandle;
+    let raw = match HasWindowHandle::window_handle(window) {
+        Ok(handle) => handle.as_raw(),
+        #[cfg(test)]
+        Err(raw_window_handle::HandleError::NotSupported) => {
+            let id = window.window_handle().window_id();
+            STANDS_ON.with_borrow_mut(|told| told.push((id, ground)));
+            return Ok(());
+        }
+        Err(error) => return Err(format!("no native window: {error}")),
+    };
+    #[cfg(target_os = "linux")]
+    if let raw_window_handle::RawWindowHandle::Xcb(handle) = raw {
+        return x11_stands_on(window, handle.window.get(), ground);
+    }
+    let _ = (raw, ground);
+    Ok(())
+}
+
 pub(in crate::shell) fn set_bounds(
     window: &mut gpui_kit::Window,
     bounds: Bounds<Pixels>,
@@ -549,6 +572,12 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     pub(in crate::shell) static LEAST: std::cell::RefCell<Vec<(gpui_kit::WindowId, gpui_kit::Size<Pixels>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::shell) static STANDS_ON: std::cell::RefCell<Vec<(gpui_kit::WindowId, gpui_kit::Hsla)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -846,6 +875,29 @@ fn x11_set_bounds(
 }
 
 #[cfg(target_os = "linux")]
+fn x11_pixel(ground: gpui_kit::Hsla) -> u32 {
+    const OPAQUE: u32 = 0xff00_0000;
+    OPAQUE | (u32::from(gpui_kit::Rgba::from(ground)) >> 8)
+}
+
+#[cfg(target_os = "linux")]
+fn x11_stands_on(window: &gpui_kit::Window, id: u32, ground: gpui_kit::Hsla) -> Result<(), String> {
+    use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt as _, Gravity};
+    let (xcb, _) = x11_connection(window)?;
+    let stands = ChangeWindowAttributesAux::new()
+        .background_pixel(x11_pixel(ground))
+        .bit_gravity(Gravity::NORTH_WEST);
+    xcb.change_window_attributes(id, &stands)
+        .map_err(said)?
+        .check()
+        .map_err(said)?;
+    xcb.clear_area(false, id, 0, 0, 0, 0)
+        .map_err(said)?
+        .check()
+        .map_err(said)
+}
+
+#[cfg(target_os = "linux")]
 fn x11_connection(
     window: &gpui_kit::Window,
 ) -> Result<(x11rb::xcb_ffi::XCBConnection, u32), String> {
@@ -1095,6 +1147,14 @@ mod tests {
             assert!(larger[0] > usual[0] && larger[1] > usual[1]);
             assert_eq!(larger[2], usual[2]);
         });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_ground_is_an_opaque_pixel_of_the_same_colour() {
+        for rgb in [0x000000, 0xffffff, 0xff0000, 0x0000ff] {
+            assert_eq!(x11_pixel(gpui_kit::rgb(rgb).into()), 0xff00_0000 | rgb);
+        }
     }
 
     #[test]

@@ -37,6 +37,16 @@ impl<C: Clone> Revised<C> {
         self.waiting.remove(path).unwrap_or_default()
     }
 
+    #[cfg(feature = "av")]
+    pub(crate) fn carries(&mut self, from: &AuthoredPath, to: &AuthoredPath) {
+        if let Some(revision) = self.heard.remove(from) {
+            self.heard.insert(to.clone(), revision);
+        }
+        if let Some(waiting) = self.waiting.remove(from) {
+            self.waiting.insert(to.clone(), waiting);
+        }
+    }
+
     #[cfg(any(feature = "web", feature = "av"))]
     pub(crate) fn retain(&mut self, keeps: impl Fn(&AuthoredPath) -> bool) {
         self.heard.retain(|path, _| keeps(path));
@@ -138,5 +148,28 @@ impl Given {
         newest: &'a [wire::MicCommand],
     ) -> &'a [wire::MicCommand] {
         self.microphones.get(path).map_or(newest, Vec::as_slice)
+    }
+}
+
+#[cfg(all(test, feature = "av"))]
+mod tests {
+    use super::*;
+
+    fn at(place: &str) -> AuthoredPath {
+        let name = |name: &str| wire::ElementIdWire::Name(name.to_owned().into());
+        vec![name(place), name("mic")]
+    }
+
+    #[test]
+    fn a_node_put_elsewhere_hears_none_of_its_commands_again_and_loses_none() {
+        let mut commands = Revised::default();
+        commands.heard(&at("check"), 1, &["record"]);
+        assert_eq!(commands.take(&at("check")), ["record"]);
+        commands.heard(&at("check"), 2, &["stop"]);
+        commands.carries(&at("check"), &at("room"));
+        commands.heard(&at("room"), 2, &["stop"]);
+        assert_eq!(commands.take(&at("room")), ["stop"]);
+        commands.heard(&at("room"), 2, &["stop"]);
+        assert!(commands.take(&at("room")).is_empty());
     }
 }

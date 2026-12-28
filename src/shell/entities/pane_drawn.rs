@@ -2,12 +2,12 @@
 //! words and tabs (`StripDrawn`), where a title says more than the program's own name (`beside`), and the
 //! link it shows.
 //! One set per pane, made the first time a pane's views ask and let go once the pane leaves the desk.
-use super::{Desk, Notifications, Overlay, Overlays, Popover, Prefs, Rail, Slice};
-use crate::shell::{WindowKind, layers, panes};
+use super::{Desk, Notifications, Overlay, Overlays, Popover, Prefs, Rail, Slice, Windows};
+use crate::shell::{WindowKey, WindowKind, layers, panes};
 use crate::ui::layout::{Content, Frame, Pane};
 use ducktape_host::locale::Words;
 use ducktape_host::session::{Derived, Reads, Trails};
-use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, WeakEntity};
 use std::collections::BTreeMap;
 
 /// A pane's place on its desk, its words and the ink it is drawn in. `nth` is its place in what ⌘1–9 counts.
@@ -93,6 +93,8 @@ impl StripDrawn {
 /// The entities a window's panes are derived from.
 #[derive(Clone)]
 pub(crate) struct PaneSources {
+    pub(crate) windows: WeakEntity<Windows>,
+    pub(crate) key: WindowKey,
     pub(crate) kind: WindowKind,
     pub(crate) desk: Entity<Desk>,
     pub(crate) rail: Entity<Rail>,
@@ -153,8 +155,17 @@ impl PaneSources {
     /// Its view asks to be let notify the person.
     fn asks(&self, pane: &Pane, reads: &Reads) -> bool {
         let notifications = reads.read(&self.notifications);
-        pane.program()
-            .is_some_and(|program| notifications.asking(program))
+        let is_asking = pane
+            .program()
+            .is_some_and(|program| notifications.asking(program));
+        is_asking && !self.is_a_float(reads)
+    }
+
+    fn is_a_float(&self, reads: &Reads) -> bool {
+        let Some(windows) = self.windows.upgrade() else {
+            return false;
+        };
+        reads.read(&windows).float_min(self.key).is_some()
     }
 
     fn pane_drawn(&self, instance: u64, reads: &Reads) -> PaneDrawn {

@@ -192,6 +192,7 @@ struct Remote {
     standing: Standing,
     told: Option<wire::MediaState>,
     on_state: Option<u32>,
+    has_moved: bool,
     stopper: Option<rt::task::Stopper>,
 }
 
@@ -228,6 +229,27 @@ impl Calls {
         self.remotes
             .retain(|path, _| placed.has(path, &Opens::Remote));
         self.forget_the_devices_of_a_call_over();
+    }
+
+    pub(in crate::render) fn carries_what_is_sent(
+        &mut self,
+        from: &AuthoredPath,
+        to: &AuthoredPath,
+    ) {
+        if let Some(publisher) = self.publishers.remove(from) {
+            self.publishers.insert(to.clone(), publisher);
+        }
+    }
+
+    pub(in crate::render) fn carries_who_is_heard(
+        &mut self,
+        from: &AuthoredPath,
+        to: &AuthoredPath,
+    ) {
+        if let Some(mut remote) = self.remotes.remove(from) {
+            remote.has_moved = true;
+            self.remotes.insert(to.clone(), remote);
+        }
     }
 
     pub(in crate::render) fn release(&mut self) {
@@ -516,6 +538,10 @@ impl ViewTree {
         }
         let remote = self.calls.remotes.get_mut(path).expect("made above");
         remote.on_state = *on_state;
+        let told = std::mem::take(&mut remote.has_moved).then(|| remote.told.clone());
+        if let Some((handler, state)) = remote.on_state.zip(told.flatten()) {
+            cx.emit(wire::Event::Media { handler, state });
+        }
         match (&remote.plays, media) {
             (Plays::Video(camera), wire::RemoteMedia::Video { object_fit }) => {
                 let fit = pictures::primitive_object_fit(*object_fit);
@@ -543,6 +569,7 @@ impl ViewTree {
             standing: Standing::default(),
             told: None,
             on_state: None,
+            has_moved: false,
             stopper: None,
         };
         teller.say(News::Status(Status::Starting));

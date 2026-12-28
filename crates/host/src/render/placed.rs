@@ -25,6 +25,27 @@ impl Opens {
     }
 }
 
+/// Where a piece stands, and what it opens there.
+type Piece = (AuthoredPath, Opens);
+
+/// Where a piece stood, where it stands now, and what it opens in both.
+pub(super) struct Move {
+    from: AuthoredPath,
+    to: AuthoredPath,
+    opens: Opens,
+}
+
+fn is_as_it_was(one: &Piece, other: &Piece) -> bool {
+    let (wears, opens) = (one.0.last() == other.0.last(), one.1 == other.1);
+    wears && opens
+}
+
+fn the_one_like<'a>(piece: &Piece, among: &[&'a Piece]) -> Option<&'a Piece> {
+    let mut like = among.iter().filter(|other| is_as_it_was(piece, other));
+    let one = *like.next()?;
+    like.next().is_none().then_some(one)
+}
+
 pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
     match node {
         wire::Node::Camera { .. } | wire::Node::Screen { .. } | wire::Node::Microphone { .. } => {
@@ -101,6 +122,27 @@ impl Placed {
         self.takes(given);
     }
 
+    pub(super) fn of_a_call(&self) -> Vec<Piece> {
+        let pieces = self.opens.iter();
+        let of_a_call = pieces.filter(|(_, opens)| opens.is_of_a_call());
+        of_a_call
+            .map(|(path, opens)| (path.clone(), opens.clone()))
+            .collect()
+    }
+
+    pub(super) fn moved_since(&self, before: &[Piece]) -> Vec<Move> {
+        let now = self.of_a_call();
+        let gone: Vec<&Piece> = before.iter().filter(|was| !now.contains(was)).collect();
+        let came: Vec<&Piece> = now.iter().filter(|is| !before.contains(is)).collect();
+        let moves = gone.iter().filter_map(|was| {
+            the_one_like(was, &gone)?;
+            let (to, opens) = the_one_like(was, &came)?.clone();
+            let from = was.0.clone();
+            Some(Move { from, to, opens })
+        });
+        moves.collect()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.opens.is_empty()
     }
@@ -111,6 +153,19 @@ impl Placed {
 }
 
 impl ViewTree {
+    pub(super) fn keeps_open(&mut self, moves: &[Move]) {
+        for Move { from, to, opens } in moves {
+            match opens {
+                Opens::Device => {
+                    self.media.carries(from, to);
+                    self.calls.carries_what_is_sent(from, to);
+                }
+                Opens::Remote => self.calls.carries_who_is_heard(from, to),
+                Opens::Video | Opens::Sound | Opens::Page(_) => {}
+            }
+        }
+    }
+
     pub(crate) fn holds_a_device(&self) -> bool {
         !self.placed.is_empty()
     }

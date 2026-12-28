@@ -1809,6 +1809,69 @@ fn a_view_floats_its_pane_on_top_and_unfloat_puts_it_back(cx: &mut TestAppContex
     assert_eq!(pane_at(&app, instance, &mut native).0, console);
 }
 
+#[gpui_kit::test]
+fn a_view_is_asked_about_on_the_desk_and_never_in_the_small_window_it_floated(
+    cx: &mut TestAppContext,
+) {
+    const PROGRAM: &str = "float-asks";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    app.net
+        .notifications
+        .update(&mut native, |notifications, cx| {
+            let chain = notifications.chain().to_owned();
+            let center = notifications.center().clone();
+            center.lock().ask_for_test(&chain, PROGRAM);
+            notifications.refresh(cx);
+        });
+    let asked_in = |window: WindowKey, native: &mut VisualTestContext| {
+        let panes = app.windows.read_with(native, |windows, _| {
+            windows.own(window).expect("a window").panes.clone()
+        });
+        let drawn = panes.update(native, |panes, cx| panes.of(instance, cx));
+        let asking = drawn.strip.read_with(native, |strip, _| strip.get().asking);
+        let grows = (drawn.pane).read_with(native, |pane, _| pane.get().strip_grows);
+        assert_eq!(asking, grows, "the strip has the room of the question");
+        asking
+    };
+    turn(&app, &mut native);
+    assert!(asked_in(console, &mut native));
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    assert_ne!(floated, console);
+    assert!(!asked_in(floated, &mut native));
+    ask(&app.net.network, PROGRAM, instance, None);
+    turn(&app, &mut native);
+    assert!(asked_in(console, &mut native), "back on the desk");
+}
+
+#[gpui_kit::test]
+fn a_window_stands_on_the_ground_it_is_to_be_drawn_on(cx: &mut TestAppContext) {
+    use crate::backend::Appearance;
+    use crate::shell::ink::Ink;
+    use crate::shell::windows::STANDS_ON;
+    const PROGRAM: &str = "float-ground";
+    let (app, _, _, mut native, instance) = floating_console(PROGRAM, cx);
+    for (mode, dark) in [(Appearance::Light, false), (Appearance::Dark, true)] {
+        app.prefs
+            .update(&mut native, |prefs, cx| prefs.set_appearance(mode, cx));
+        ask(&app.net.network, PROGRAM, instance, Some(true));
+        turn(&app, &mut native);
+        let (floated, _) = pane_at(&app, instance, &mut native);
+        let id = app.windows.read_with(&native, |windows, _| {
+            windows.handles()[&floated].window_id()
+        });
+        let stood = STANDS_ON.with_borrow(|told| {
+            let found = told.iter().find(|(window, _)| *window == id);
+            found.map(|(_, ground)| *ground)
+        });
+        let look = native.update(|_, cx| ducktape_host::theme::chosen(cx));
+        assert_eq!(stood, Some(Ink::of(look, dark).bg));
+        ask(&app.net.network, PROGRAM, instance, None);
+        turn(&app, &mut native);
+    }
+}
+
 /// A view asks any size: its float fits the display it opens on, the
 /// view laid out no larger, its minimum no larger than that.
 #[gpui_kit::test]

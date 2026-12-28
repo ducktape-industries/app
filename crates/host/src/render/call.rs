@@ -23,6 +23,10 @@ pub(super) struct Calls;
 impl Calls {
     pub(super) fn retain(&mut self, _: &placed::Placed) {}
 
+    pub(super) fn carries_what_is_sent(&mut self, _: &AuthoredPath, _: &AuthoredPath) {}
+
+    pub(super) fn carries_who_is_heard(&mut self, _: &AuthoredPath, _: &AuthoredPath) {}
+
     pub(super) fn release(&mut self) {}
 
     #[cfg(test)]

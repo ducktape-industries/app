@@ -24,8 +24,12 @@ fn voice(id: String, output: Option<&str>) -> wire::Node {
 }
 
 fn holder(children: Vec<wire::Node>) -> wire::Node {
+    within("call", children)
+}
+
+fn within(name: &str, children: Vec<wire::Node>) -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
-        id: Some(wire::ElementIdWire::Name("call".into())),
+        id: Some(wire::ElementIdWire::Name(name.into())),
         style: crate::render::plain_style(),
         interactivity: Default::default(),
         children,
@@ -62,6 +66,15 @@ fn seen_by_no_window(cx: &mut gpui_kit::TestAppContext) -> Entity<ViewTree> {
 
 fn arrives(tree: &Entity<ViewTree>, children: Vec<wire::Node>, cx: &mut gpui_kit::TestAppContext) {
     tree.update(cx, |tree, cx| tree.replace(holder(children), &[], cx));
+}
+
+fn open(tree: &Entity<ViewTree>, cx: &gpui_kit::TestAppContext) -> (u64, u64, gpui_kit::EntityId) {
+    tree.read_with(cx, |tree, _| {
+        let heard = tree.calls.remotes.values().next().expect("a voice");
+        let sent = tree.calls.publishers.values().next().expect("a publisher");
+        let microphone = tree.media_for_test().1.pop().expect("a microphone");
+        (heard.piece, sent.piece, microphone.entity_id())
+    })
 }
 
 fn speaking_as(name: &str, muted: bool) -> wire::Node {
@@ -117,6 +130,34 @@ fn a_microphone_is_let_in_and_muted_with_nobody_looking(cx: &mut gpui_kit::TestA
     assert_eq!(sends(cx), [false], "let in, it speaks");
     arrives(&tree, vec![speaking_as("voice/3", true)], cx);
     assert_eq!(sends(cx), [true], "muted, it is muted at once");
+}
+
+#[gpui_kit::test]
+fn whoever_is_put_elsewhere_in_the_view_goes_on_being_heard(cx: &mut gpui_kit::TestAppContext) {
+    let tree = seen_by_no_window(cx);
+    let everyone = |place| {
+        let pieces = vec![voice("voice/1".into(), None), speaking_as("voice/3", false)];
+        vec![within(place, pieces)]
+    };
+    arrives(&tree, everyone("grid"), cx);
+    let before = open(&tree, cx);
+    arrives(&tree, everyone("stage"), cx);
+    assert_eq!(open(&tree, cx), before);
+}
+
+#[gpui_kit::test]
+fn a_voice_and_a_microphone_of_one_id_change_places_and_both_stay_open(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let tree = seen_by_no_window(cx);
+    let both = |speaks, hears| {
+        let microphone = within(speaks, vec![speaking_as("voice/3", false)]);
+        vec![microphone, within(hears, vec![voice("mic".into(), None)])]
+    };
+    arrives(&tree, both("small", "big"), cx);
+    let before = open(&tree, cx);
+    arrives(&tree, both("big", "small"), cx);
+    assert_eq!(open(&tree, cx), before);
 }
 
 /// A window on a call's view the person was not asked for yet, with what its microphone says.

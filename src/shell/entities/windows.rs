@@ -15,6 +15,7 @@ use super::{
 use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
 use crate::runtime::{ItemAsked, WindowKey};
 use crate::shell::address::Address;
+use crate::shell::ink::Ink;
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::layouts::{self, DrawnLayout};
 use crate::shell::windows::{release_window_input, remove};
@@ -1329,6 +1330,8 @@ impl Windows {
         let overlay = self.overlay_drawn((key, kind), net, &desk, &overlays, &layout, cx);
         let panes = {
             let sources = super::PaneSources {
+                windows: cx.weak_entity(),
+                key,
                 kind,
                 desk: desk.clone(),
                 rail: net.rail.clone(),
@@ -1580,7 +1583,13 @@ impl Windows {
             let session = entities.session.clone();
             let windows = this.clone();
             let closing = this.downgrade();
+            let dark = this.read(cx).common.prefs.read(cx).get().dark();
+            let ground = Ink::of(ducktape_host::theme::chosen(cx), dark).bg;
             let made = cx.open_window(options, move |window, cx| {
+                let stood = (!spotlight).then(|| windows::stands_on(window, ground));
+                if let Some(Err(error)) = stood {
+                    tracing::warn!(target: "ducktape::app", reason = "stands_on_failed", %error, "what was behind a window shows until it is first drawn");
+                }
                 let view = cx.new(|cx| WindowRoot::new(entities, key, kind, window, cx));
                 windows.update(cx, |this, cx| {
                     let watched = [

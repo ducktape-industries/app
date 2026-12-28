@@ -13,6 +13,7 @@ struct Told {
     stood: HashSet<AuthoredPath>,
     /// Where the lists it brought stand.
     lists: Vec<wire::Place>,
+    moves: Vec<placed::Move>,
 }
 
 impl ViewTree {
@@ -102,6 +103,7 @@ impl ViewTree {
             said,
             mut stood,
             lists,
+            moves,
         } = self.takes_what_moved(&was, moved, &given, cx);
 
         let typed = self.typed_in_what_left(&stood, cx);
@@ -134,6 +136,7 @@ impl ViewTree {
         };
         self.settles_no_scroller_let_go();
         let let_go = self.holding.take_if(|holding| !holding.lasts(&now));
+        self.keeps_open(&moves);
         self.webs.retain(&self.placed);
         self.hide_framed(cx);
         self.media.retain(&self.placed);
@@ -216,6 +219,7 @@ impl ViewTree {
         let mut turning = index::Turning::default();
         let mut said = moving::Said::default();
         let mut stood: HashSet<AuthoredPath> = HashSet::new();
+        let of_a_call = self.placed.of_a_call();
         moved.each_in(was, &mut |place, node| {
             self.index.leaves(place, node, &mut turning);
             self.placed.left(node, &place.path);
@@ -234,11 +238,13 @@ impl ViewTree {
             lists.extend(is_a_list.then(|| place.clone()));
         });
         self.placed.turns(&now, given);
+        let moves = self.placed.moved_since(&of_a_call);
         Told {
             turn: self.index.turns(turning),
             said,
             stood,
             lists,
+            moves,
         }
     }
 
