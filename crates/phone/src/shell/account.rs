@@ -398,7 +398,8 @@ pub fn tab(
         );
     let account_program = drawn.view_of(abi::role::PROGRAMS, &rows);
     let mut program: Vec<Stateful<Div>> = Vec::new();
-    if let Some(view) = account_program {
+    let of_an_account = account_program.filter(|_| !drawn.without_an_account);
+    if let Some(view) = of_an_account {
         let sections = [
             (
                 "account/invite",
@@ -551,7 +552,7 @@ pub fn tab(
         .copies(t)
         .on_press(cx.listener(|root, _, _, cx| root.copy(version(), cx)));
     let account = div()
-        .when(!program.is_empty(), |page| {
+        .when(!program.is_empty() | drawn.without_an_account, |page| {
             page.child(Part::Account.heading(palette, t))
         })
         .children(program)

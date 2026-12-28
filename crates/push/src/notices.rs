@@ -91,10 +91,9 @@ impl Refusal {
 }
 
 impl Notices {
-    /// What keeps them from coming, or may, in a word, where a list has no room for the sentence.
     pub fn brief(&self, tongue: Tongue) -> Option<Words> {
         Some(match self {
-            Notices::On | Notices::Setting => return None,
+            Notices::On | Notices::Setting | Notices::Off(Off::NoAccount) => return None,
             Notices::Waiting => say!(tongue, not_answering),
             Notices::Unkept(_) | Notices::Off(_) => say!(tongue, no_notifications),
         })

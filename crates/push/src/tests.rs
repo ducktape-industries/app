@@ -1146,13 +1146,14 @@ fn a_person_with_an_account_is_offered_notices_nobody_asked_them_about_until_the
 }
 
 #[test]
-fn a_list_says_in_a_word_what_keeps_notices_from_coming_and_nothing_while_all_is_well() {
+fn a_list_says_in_a_word_what_keeps_an_accounts_notices_from_coming_and_nothing_while_all_is_well()
+{
     for (notices, brief) in [
         (Notices::On, None),
         (Notices::Setting, None),
         (Notices::Waiting, Some("응답하지 않습니다")),
         (Notices::Off(Off::NoPush), Some("알림이 오지 않습니다")),
-        (Notices::Off(Off::NoAccount), Some("알림이 오지 않습니다")),
+        (Notices::Off(Off::NoAccount), None),
     ] {
         assert_eq!(notices.brief(Tongue::brought("ko")).as_deref(), brief);
     }
