@@ -1,5 +1,5 @@
-//! What Settings' feed and the halo log's window draw alike: a line's colours and its marks, whether the
-//! halo runs, what stands where no line does, and the way back to the newest.
+//! What the halo log's window draws of its reader: a line's colours and its marks, whether the halo runs,
+//! what stands where no line does, and the way back to the newest.
 use super::{Asked, Least, Reader, Showing};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, Kind, sans, words};

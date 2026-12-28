@@ -1,5 +1,5 @@
 //! The halo log's own window: every line one row, a search and a least level over them, and the one
-//! opened with all it says; read by the same `Reader` as Settings' feed, out of the same log.
+//! opened with all it says. Settings › Networks opens it from the row that says how the halo stands.
 use super::super::entities::{Derived, Entities, Observed};
 use super::super::halo_log::drawn::{self, Tint, marked};
 use super::super::halo_log::{Asked, Least, Reader, SearchLeft, fields, said, written};

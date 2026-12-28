@@ -73,7 +73,7 @@ The trace is in `~/Library/Logs/ducktape/app.log` on macOS and
 `app.log` past that moves it to `app.previous.log` and begins a new one, so a capture longer than
 the two files hold loses its oldest lines. The lines of this computer's halos are not there but in
 `halo.log` and `halo.previous.log` beside it, kept and turned over the same way, a line of JSON per
-event; Settings › Networks and the halo log's own window read them. Quit and relaunch without the
+event; the halo log's own window reads them, opened from Settings › Networks. Quit and relaunch without the
 capture environment after recording the interaction: this opt-in trace writes
 one line for each identified node painted and can produce a large log.
 
@@ -789,7 +789,7 @@ frame hands them over (`crates/host/src/runtime/view/older.rs`).
 A computer takes part in a network's halo work once. Where it runs a node of the network, that node
 runs a halo in itself (core's README), so the app starts none: `LocalNodes::here` says whether such a
 node is here, the app's or one started without it, and `session/halo.rs` asks it at `/v1/listed` which halo
-it runs. Settings › Networks then shows that halo, with its key, in place of the switch, or why it does
+it runs. Settings › Networks then says how that halo stands in place of the switch, or why it does
 not run or is not known. Which programs run on this computer, who may call them and what its owner
 allows there is switched on this computer's page in the network's own view alone, so any device of the
 owner's switches it. The section opens it at the place the view of the halo role names for it (route

@@ -1,6 +1,6 @@
-//! Reading the halos' log where it is shown, Settings' feed and the log's own window: the lines around
-//! the reader's place and no others, read out of the log (`HaloLog`) as that place moves, every one or
-//! those a search asks for; the newest followed until the reader scrolls up.
+//! Reading the halos' log for its window: the lines around the reader's place and no others, read out of
+//! the log (`HaloLog`) as that place moves, every one or those a search asks for; the newest followed
+//! until the reader scrolls up.
 use ducktape_host::contract::{HaloLine, HaloLog, HaloLogLine};
 use gpui_kit::{
     AnimationClock, App, AppContext as _, Context, EventEmitter, FollowMode, ListAlignment,
@@ -179,10 +179,6 @@ impl Reader {
             (true, false) if self.asked == Asked::default() => Showing::Nothing,
             (true, false) => Showing::NothingFound,
         }
-    }
-
-    pub(in crate::shell) fn first_seen(&self) -> Option<&HaloLine> {
-        self.rows.get(self.top()).map(|row| &row.line)
     }
 
     /// The lines on the screen now.

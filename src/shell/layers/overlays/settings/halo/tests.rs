@@ -1,0 +1,229 @@
+use super::{Opens, section};
+use crate::shell::entities::{Entities, NetworksShown};
+use crate::shell::halo_log::tests::click;
+use crate::shell::ink::Ink;
+use crate::shell::layers::tests::{Seed, drawn, open_console};
+use ducktape_host::contract::HaloStop;
+use ducktape_host::locale::{Phrase, Tongue};
+use ducktape_host::session::{
+    Halo, HaloRefused, HaloRun, HaloState, NodeHalo, OwnComputer, OwnComputerPage,
+};
+use gpui_kit::{
+    App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, WindowHandle, div, px, size,
+};
+use std::collections::BTreeSet;
+
+struct Page {
+    halo: Entity<Halo>,
+    states: NetworksShown,
+    opened: Vec<&'static str>,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.entity();
+        let opens = |what: &'static str| {
+            let page = page.clone();
+            move |cx: &mut App| page.update(cx, |page, _| page.opened.push(what))
+        };
+        let own_computer = self.states.own_computer.page().map(|_| opens("its page"));
+        let opens = Opens {
+            log: opens("its log"),
+            own_computer,
+        };
+        let ink = Ink::of(design::Look::default(), false);
+        let section = section(&self.halo, &self.states, opens, &ink, Tongue::English);
+        div().w(px(638.)).child(section)
+    }
+}
+
+fn on(halo: HaloState) -> NetworksShown {
+    NetworksShown {
+        networks: Vec::new(),
+        name: "testpond".to_owned(),
+        page: None,
+        own_computer: OwnComputer::At(OwnComputerPage {
+            program: "owner/computers",
+            route: "this-computer",
+        }),
+        teardown: Default::default(),
+        halo,
+        halo_on: true,
+        nodes: Default::default(),
+        network: None,
+    }
+}
+
+fn runs() -> HaloState {
+    HaloState {
+        run: HaloRun::Listed,
+        key: Some("ab".repeat(32)),
+        mine: Some(Ok(())),
+        ..HaloState::default()
+    }
+}
+
+struct Shown {
+    window: WindowHandle<Page>,
+    native: VisualTestContext,
+    _app: Entities,
+}
+
+impl Shown {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let (app, _, _, _) = open_console(Seed::boot(), cx);
+        let halo = app.net.halo.clone();
+        let window = cx.open_window(size(px(700.), px(600.)), move |_, _| Page {
+            halo,
+            states: on(runs()),
+            opened: Vec::new(),
+        });
+        cx.run_until_parked();
+        Self {
+            window,
+            native: VisualTestContext::from_window(window.into(), cx),
+            _app: app,
+        }
+    }
+
+    fn says(&mut self, states: NetworksShown) -> BTreeSet<String> {
+        let drawn_anew = self.window.update(&mut *self.native, |page, _, cx| {
+            page.states = states;
+            cx.notify();
+        });
+        drawn_anew.expect("the window");
+        self.native.run_until_parked();
+        let names = drawn(&mut self.native).into_iter().map(|(_, name, _)| name);
+        names.filter(|name| !name.is_empty()).collect()
+    }
+}
+
+fn all(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+const TITLE: &str = "This computer's halo";
+const SWITCH: [&str; 2] = [
+    "Run a halo here",
+    "Lets testpond use this computer for what you allow, while the app is open.",
+];
+const LOG: &str = "Open the halo log";
+const PAGE: [&str; 3] = [
+    "What runs here",
+    "Choose it on this computer's page. Your other devices open it too.",
+    "Open this computer's page",
+];
+
+#[gpui_kit::test]
+fn a_halo_that_runs_shows_its_switch_that_it_runs_and_the_way_to_its_page_and_no_more(
+    cx: &mut TestAppContext,
+) {
+    let mut shown = Shown::new(cx);
+    let three = [&[TITLE][..], &SWITCH, &["Running", LOG], &PAGE].concat();
+    assert_eq!(shown.says(on(runs())), all(&three));
+    let off = NetworksShown {
+        halo_on: false,
+        ..on(HaloState::default())
+    };
+    let one = [&[TITLE][..], &SWITCH].concat();
+    assert_eq!(shown.says(off), all(&one));
+}
+
+#[gpui_kit::test]
+fn its_log_and_its_page_open_at_a_press(cx: &mut TestAppContext) {
+    let mut shown = Shown::new(cx);
+    click(&mut shown.native, LOG);
+    click(&mut shown.native, PAGE[2]);
+    let opened = shown
+        .window
+        .read_with(&shown.native, |page, _| page.opened.clone());
+    assert_eq!(opened.expect("the window"), ["its log", "its page"]);
+}
+
+#[gpui_kit::test]
+fn what_keeps_it_from_running_stands_in_the_one_row_with_what_mends_it(cx: &mut TestAppContext) {
+    let mut shown = Shown::new(cx);
+    let away = "Can't connect to testpond right now";
+    let out_of_reach = HaloState {
+        away: true,
+        ..runs()
+    };
+    let starts = HaloState {
+        run: HaloRun::Starting,
+        away: true,
+        ..HaloState::default()
+    };
+    let stopped = |stop| HaloState {
+        run: HaloRun::Stopped(stop),
+        ..HaloState::default()
+    };
+    let somebody_elses = HaloState {
+        mine: Some(Err(HaloRefused::Said(Phrase::as_is(
+            "Another account has it.",
+        )))),
+        ..runs()
+    };
+    let not_mine = [
+        "Not confirmed as yours on testpond",
+        "Another account has it.",
+        "Try again",
+        LOG,
+    ];
+    let cases: [(HaloState, &[&str], &[&str]); 4] = [
+        (out_of_reach, &["Running", away, LOG], &PAGE),
+        (starts, &["Starting", away, LOG], &[]),
+        (
+            stopped(HaloStop::Failed("no route".to_owned())),
+            &["Stopped on an error", "no route", LOG, "Start the halo"],
+            &[],
+        ),
+        (somebody_elses, &not_mine, &PAGE),
+    ];
+    for (halo, row, page) in cases {
+        let whole = [&[TITLE][..], &SWITCH, row, page].concat();
+        assert_eq!(shown.says(on(halo)), all(&whole));
+    }
+    let taken_out = shown.says(on(stopped(HaloStop::TakenOut)));
+    assert!(
+        taken_out.contains("Add this computer again"),
+        "{taken_out:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_halo_the_computers_own_node_runs_has_no_switch_and_no_log_here(cx: &mut TestAppContext) {
+    let mut shown = Shown::new(cx);
+    let by_node = |stands| HaloState {
+        by_node: Some(stands),
+        run: HaloRun::Off,
+        ..runs()
+    };
+    let runs_it = "This computer's testpond node runs it, also while the app is closed.";
+    let whole = [&[TITLE, "Running", runs_it][..], &PAGE].concat();
+    assert_eq!(shown.says(on(by_node(NodeHalo::Runs))), all(&whole));
+    let unlisted = HaloState {
+        mine: None,
+        ..by_node(NodeHalo::Unlisted("no room".to_owned()))
+    };
+    let whole = [
+        TITLE,
+        "testpond doesn't list it now",
+        "no room",
+        "Try again",
+    ];
+    assert_eq!(shown.says(on(unlisted)), all(&whole));
+}
+
+#[gpui_kit::test]
+fn a_network_without_such_a_page_says_whom_to_ask(cx: &mut TestAppContext) {
+    let mut shown = Shown::new(cx);
+    let nowhere = NetworksShown {
+        own_computer: OwnComputer::Nowhere,
+        ..on(runs())
+    };
+    let said = shown.says(nowhere);
+    assert!(!said.contains(PAGE[2]), "{said:?}");
+    let asks = |line: &String| line.contains("Ask one of your agents");
+    assert!(said.iter().any(asks), "{said:?}");
+}

@@ -667,8 +667,8 @@ async fn claimed(seat: &Seat, key: &str, me: u64) -> Claimed {
     let why = match claim_of(&listed["node"], me) {
         Claim::Owned => return Ok(()),
         Claim::Asked => return sent(seat, json!({"claim": {"node": key}})).await,
-        Claim::Other => phrase("another account has it.", "다른 계정의 것입니다."),
-        Claim::Unlisted => phrase("it is not listed now.", "지금은 올라 있지 않습니다."),
+        Claim::Other => phrase("Another account has it.", "다른 계정의 것입니다."),
+        Claim::Unlisted => phrase("It is not listed now.", "지금은 올라 있지 않습니다."),
     };
     Err(Refused::Said(why))
 }
@@ -749,7 +749,7 @@ mod tests {
     }
 
     fn somebody_elses() -> Claimed {
-        Err(Refused::Said(Phrase::as_is("another account has it.")))
+        Err(Refused::Said(Phrase::as_is("Another account has it.")))
     }
 
     fn listed(cx: &mut TestAppContext) -> (Entity<Halo>, Entity<Account>) {
