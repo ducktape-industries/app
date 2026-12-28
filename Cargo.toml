@@ -72,7 +72,6 @@ store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8f
 notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "notifications-contract" }
 crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "crosspond-contract" }
 sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "sessions-contract" }
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "harness-contract" }
 access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "access-contract" }
 blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "blobs-contract" }
 resource-path = { git = "duck://duckpond-725bcad1/forge/programs", rev = "220041718a1b8faed0e0d1e9c52f108f44c0d10d", package = "resource-path" }
@@ -171,10 +170,8 @@ words.workspace = true
 sha2.workspace = true
 # This device's key, kept by the OS (`backend/device_key.rs`): Keychain,
 # Credential Manager, Secret Service (over zbus, no libdbus to link).
-# The verifier the node runs, and the identity program's own types, so a
-# Create/AddKey/Consent is the program's bytes.
+# The verifier the node runs.
 keyscheme.workspace = true
-identity.workspace = true
 base64.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -278,6 +275,8 @@ gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 tokio-tungstenite.workspace = true
 tempfile.workspace = true
 keyscheme = { workspace = true, features = ["testkit"] }
+# an op of the program as a test sends it
+identity.workspace = true
 identity-program.workspace = true
 programs.workspace = true
 

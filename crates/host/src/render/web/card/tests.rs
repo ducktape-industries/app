@@ -52,8 +52,9 @@ fn a_zip_root_uses_the_archive_name() {
 
 #[test]
 fn unnamed_sources_do_not_turn_hashes_or_bad_links_into_titles() {
+    let blob = format!("duck://testnet-0a1b2c3d/blobs/{}", "0a".repeat(32));
     assert_eq!(
-        label_of("duck://testnet-0a1b2c3d/blobs/0123456789abcdef"),
+        label_of(&blob),
         ("Artifact".into(), "Artifact · Blobs".into())
     );
     assert_eq!(

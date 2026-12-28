@@ -31,7 +31,7 @@ fn label(link: &str, t: Tongue) -> (Words, Words) {
     } else {
         name
     };
-    let title = if link.program == "blobs" {
+    let title = if crate::runtime::artifact::is_a_blob(address) {
         t.says("Artifact", "아티팩트")
     } else {
         Words::as_is(name.to_owned())

@@ -209,8 +209,6 @@ push-contract.workspace = true
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 view-runner = { path = "../view-runner" }
-# the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }

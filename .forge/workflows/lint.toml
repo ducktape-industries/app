@@ -12,9 +12,10 @@ supersede = "waiting"
 awaited = true
 
 # The checks a change most often fails: no test file names the live node, the dependency-direction gate the
-# TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), the clock gate
-# (tools/clock-gate.sh, ARCHITECTURE.md Time) after its own, the license every crate states
-# (tools/check-licenses.py), that gpui's own lock holds the versions the app ships
+# TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), that the app names a
+# program only where tools/known-programs.txt says what for (tools/programs-gate.py, ARCHITECTURE.md What the app
+# does not know) after its own, the clock gate (tools/clock-gate.sh, ARCHITECTURE.md Time) after its own, the
+# license every crate states (tools/check-licenses.py), that gpui's own lock holds the versions the app ships
 # (tools/check-vendored-lock.py), that each fork under vendor/ the change touches states what it changes
 # (tools/upstream-check --stated, README Keeping a fork) after its own test, the release jobs and the signer's
 # tools over stubs (ops/signer/signer-tools-test.py), a stable release's notes (ops/release-notes-test.py) and
@@ -43,6 +44,8 @@ said=$(mktemp)
     set -ex
     tools/dep-gate-test.sh
     tools/dep-gate.sh
+    tools/programs-gate-test.sh
+    python3 tools/programs-gate.py
     tools/clock-gate-test.sh
     tools/clock-gate.sh
     python3 tools/check-licenses.py

@@ -85,11 +85,6 @@ run_gate contract "$scratch/contract/stubs:$PATH" 'ducktape-host identity-contra
 check contract 'the gate exits 0' [ "$gate_exit" -eq 0 ]
 check contract 'the program crate row passes' printed contract "PASS  no crate on wasm32-unknown-unknown links a program's own crate outside its tests"
 
-fixture feature-linked
-run_gate feature-linked "$scratch/feature-linked/stubs:$PATH" 'ducktape-host identity-contract store chat-contract mls-view'
-check feature-linked 'the gate exits 1' [ "$gate_exit" -eq 1 ]
-check feature-linked 'the feature row names them' printed feature-linked "FAIL  host on wasm32-unknown-unknown links what only a feature's program needs: mls-view chat-contract "
-
 fixture program-linked
 run_gate program-linked "$scratch/program-linked/stubs:$PATH" 'ducktape-host identity identity-contract'
 check program-linked 'the gate exits 1' [ "$gate_exit" -eq 1 ]

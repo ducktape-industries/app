@@ -72,29 +72,6 @@ for target in "${targets[@]}"; do
     fi
 done
 
-# Row 1b: the host knows no feature's program. Among its direct dependencies stand only the contracts
-# of the programs it reaches by a role, and of what running a node or founding a network takes. `store`
-# may stand there too: it holds the questions every program answers of its links, and names no program.
-# Whatever else takes knowing a program, a program of the network does (ARCHITECTURE.md, "No
-# program by name").
-host_contracts=(identity-contract programs-contract notifications-contract crosspond-contract sessions-contract push-contract harness-contract)
-feature_libraries=(mls-view)
-for target in "${targets[@]}"; do
-    near=$(tree ducktape-host "$target" "--depth 1") || { fail "cargo tree -p ducktape-host --target $target --depth 1 failed"; continue; }
-    features=$(names_in "$near" "${feature_libraries[@]}")
-    for contract in $(printf '%s\n' "$near" | sed -n '/-contract$/p'); do
-        case " ${host_contracts[*]} " in
-            *" $contract "*) ;;
-            *) features+="$contract " ;;
-        esac
-    done
-    if [ -z "$features" ]; then
-        pass "host on $target links no contract of a feature's program"
-    else
-        fail "host on $target links what only a feature's program needs: $features"
-    fi
-done
-
 # Row 2: host is OS-blind in source (test modules excluded). Each
 # `cfg(...)`, `cfg!(...)` and `cfg_attr(...)` is read whole, to its closing
 # parenthesis, so a predicate rustfmt split over lines is read too.

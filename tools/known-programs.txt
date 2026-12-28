@@ -1,0 +1,61 @@
+# Every program this repository's own code names: the program (or the role it fills), the file or folder, and what for.
+# tools/programs-gate.py reads this and fails when a name comes or goes. The rule: ARCHITECTURE.md, What the app does not know.
+
+# Who is at this device: its key, the account the key acts for, and signing in before any view can run.
+identity crates/noded-client/src/identity.rs The device's key and the account it acts for: made, joined, read and signed for.
+identity crates/noded-client/src/join.rs A new device's key onto its person's account, by the letters another device shows.
+identity crates/host/src/backend/identity.rs The same flows for the key in hand.
+identity crates/host/src/backend/join.rs A device let onto the person's account by one that is on it already.
+identity crates/host/src/backend/recovery.rs A key kept as words on paper, which lets a new device in when none is left.
+identity crates/host/src/backend/upgrade.rs An older build's key replaced on the account by the one kept now.
+identity crates/host/src/backend/passkey.rs Signing in with a passkey, which the system hands to the app alone.
+identity crates/host/src/session/node.rs Whose key is seated is read again as identity writes.
+identity crates/host/src/runtime/kernel/node.rs A person who came by an invite uses it up with the frame that makes their account or adds their key.
+identity crates/host/src/runtime/kernel/node/asking.rs The card that asks for a signature says which keys an account would keep.
+identity crates/host/src/runtime/consent/words.rs What a signature does to the person's own keys and account, said by the app because a view could say it wrong.
+identity crates/push/ A key that only reads notices is put on the account for this device and taken off with it.
+identity crates/wake/ Whose picture a notice shows with the app closed.
+
+# What can be opened: which programs run and the code of their views.
+programs crates/host/src/backend/views.rs The programs a network runs, and the sections of their code a view is started from.
+programs crates/host/src/backend/views/ The same sections, kept on this device.
+programs crates/host/src/runtime/roster.rs Followed, so a program that is put up, renamed or changed is opened as it now is.
+programs crates/host/src/session/node.rs The list of programs is read again as it writes.
+
+# What a node gives by content: files a person hands over, pictures, code.
+blobs crates/host/src/runtime/kernel/node.rs A file a person gives a view is put on the network and followed until it is held.
+blobs crates/host/src/runtime/kernel/node/catalog.rs Whether a blob an op names is held already.
+blobs crates/host/src/runtime/kernel/node/outbox.rs What was put for a write is let go once the write applied.
+blobs crates/host/src/runtime/kernel/node/artifact.rs A link that names a blob is read as its bytes.
+blobs src/shell/entities/arrangement.rs A window on a blob has no program's view behind it.
+
+# This device woken by its network, and what it says with the app closed.
+push crates/push/ This device enrolled with the node that sends, and taken off again.
+push crates/wake/ What a push says, opened with this device's key.
+push crates/host/src/runtime/kernel/seen.rs A notice seen here wakes no other device of the person.
+notifications crates/push/ How far this device received notices before it enrolled.
+notifications crates/wake/ A notice's words and the panels programs make for a widget, read with the app closed.
+notifications crates/host/src/runtime/kernel/reads.rs How far the person read here, sealed by a view and landed by the app without a card.
+
+# Ways to a network.
+crosspond crates/host/src/runtime/roster.rs Which linked network a link opens on, and that both sides confirm it.
+crosspond crates/host/src/runtime/kernel/node/outbox.rs A write of a guest goes out through their own network.
+crosspond crates/host/src/teardown/chain.rs A network that ends with this computer closes its links and tells the others.
+identity crates/host/src/teardown/chain.rs The same: whether this key is its account's last.
+validators crates/host/src/teardown/chain.rs The same: whether the network ends with this computer.
+sessions crates/host/src/runtime/kernel/session.rs A live room is joined at the node that leads it, over a stream no op carries.
+halo crates/host/src/session/halo.rs A halo asks its owner on chain, and only the app knows that this one is the halo it started for them.
+validators crates/host/src/runtime/consent/words.rs A vote is asked with a card of its own.
+
+# Places a network fills with a program of its own choice.
+sidebar crates/host/src/runtime/kernel/slot.rs The view that stands in a window's sidebar.
+languages crates/host/src/runtime/kernel/languages.rs Languages a network colours code in, beside those every app has.
+profile crates/host/src/runtime/roster.rs A network's logo, for the button that switches networks.
+
+# Pages of a program that the app's own menus and Settings still name. Task 2623 takes them out: the views say these
+# rows themselves.
+programs crates/phone/src/shell/account.rs The sections of the account's page, as rows on a phone.
+programs src/shell/entities/chrome_drawn.rs The same page, in the menu over a person's name.
+validators crates/host/src/session/rail.rs The page of a network, in the menus and in Settings.
+profile crates/host/src/session/rail.rs Else the view that keeps its logo.
+halo crates/host/src/session/rail.rs This computer's page, in Settings and under the node in use.

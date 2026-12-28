@@ -1915,24 +1915,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chat-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "borsh",
- "conversations-contract",
- "crosspond-contract",
- "identity-contract",
- "mls-groups",
- "ownership-contract",
- "program",
- "serde",
- "store",
- "subscriptions-contract",
-]
-
-[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4021,7 +4003,6 @@ dependencies = [
  "gpui-base",
  "gpui-kit",
  "gpui_renderer_wgpu",
- "harness-contract",
  "hdrhistogram",
  "identity-contract",
  "image",
@@ -4515,19 +4496,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "egress-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "borsh",
- "identity-contract",
- "ownership-contract",
- "program",
- "store",
 ]
 
 [[package]]
@@ -6766,34 +6734,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-extension-model-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "borsh",
- "delivery",
- "halo-queue",
- "model-wire",
- "notifications-contract",
- "program",
- "serde_json",
- "store",
-]
-
-[[package]]
-name = "halo-extension-rank-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "borsh",
- "halo-queue",
- "program",
- "store",
-]
-
-[[package]]
 name = "halo-extension-transcripts-contract"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
@@ -6801,21 +6741,6 @@ dependencies = [
  "abi",
  "borsh",
  "program",
-]
-
-[[package]]
-name = "halo-extension-workspace-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "borsh",
- "halo-queue",
- "identity-contract",
- "program",
- "serde",
- "serde_json",
- "store",
 ]
 
 [[package]]
@@ -6877,22 +6802,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "halo-queue"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "awaits-contract",
- "borsh",
- "egress-contract",
- "halo-contract",
- "ownership-contract",
- "program",
- "scheduler-contract",
- "store",
-]
-
-[[package]]
 name = "harfrust"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6915,34 +6824,6 @@ dependencies = [
  "bytemuck",
  "read-fonts 0.41.0",
  "smallvec",
-]
-
-[[package]]
-name = "harness-contract"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "abi",
- "awaits-contract",
- "blob",
- "borsh",
- "chat-contract",
- "conversations-contract",
- "ducklink",
- "halo-extension-model-contract",
- "halo-extension-rank-contract",
- "halo-extension-workspace-contract",
- "identity-contract",
- "model-wire",
- "notifications-contract",
- "ownership-contract",
- "program",
- "scheduler-contract",
- "serde",
- "serde_json",
- "store",
- "subscriptions-contract",
- "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -9096,17 +8977,6 @@ dependencies = [
  "rand_core 0.10.1",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "model-wire"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=220041718a1b8faed0e0d1e9c52f108f44c0d10d#220041718a1b8faed0e0d1e9c52f108f44c0d10d"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
 ]
 
 [[package]]
