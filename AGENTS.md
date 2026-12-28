@@ -36,26 +36,28 @@ blob is successfully held. no local."
 
 ## The app is one user of the protocol
 
-Nothing may be possible in the app alone (orthory,
-duck://duckpond-725bcad1/@ducktape-industries/chat/channel-18df9127f1a3eef4-1792310773949584/21796),
-and no interface is made from what a screen needs (the same room, 21832). Otherwise this is an app
-whose builders decide what people can do, and no protocol.
+No act may have the app as its only way in (orthory,
+duck://duckpond-725bcad1/@ducktape-industries/chat/channel-18df9127f1a3eef4-1792310773949584/21796,
+and the same room, 22150), and no interface is made from what a screen needs (21832). Otherwise this
+is an app whose builders decide what people can do, and no protocol. That does not make everything a
+frame: who has to know of a step decides the road it takes (22147).
 
-- An act is an op of the program that owns its fact, complete in frames that anyone may send with
-  neither the app nor the command line there. The app and the command line are two users of it. Each
-  sends the frames itself, and neither assumes that the other is installed.
-- The op comes first, made from what the act means to the network. The app is wired to it after. An
-  order of steps, a wait or a judgment that only a screen's code knows is a part of the act that its
-  program still lacks.
-- What no frame can carry, such as starting a node that is down or replacing this install, is code of
-  core or of this repository that a shell runs with no window, and the change that adds it says why
-  no frame can.
+- What other people or nodes have to know is a frame: an op of the program that owns the fact, made
+  from what the act means to the network and complete before any screen is wired to it.
+- What ends between a person and one computer, such as handing it a login code, goes to that computer
+  over halo. A frame is public, shows who sent it and when, and is never taken back, so nothing goes
+  in one that only those two need. The chain hears the result, where the network needs it.
+- What ends on the person's own device, such as replacing this install or starting a node that is
+  down, is code of core or of this repository that a shell runs with no window.
+- On each road the app and the command line are two users of the same thing. Neither assumes that the
+  other is installed. An order of steps, a wait or a judgment that only a screen's code knows belongs
+  below it, in the program where the network has to know it and else in the code both call.
 - A person's own signature is no exception: a frame signed with their key is the same from any
   client, and an agent asks for it through approvals.
 - The app's own is what only a screen has: drawing, windows, input, the microphone and the camera,
   the OS's notices and passkeys, and how a device looks.
-- The reviewer refuses a change that adds an act with no other way to do it, and one that wires the
-  app to an act before the act stands without it.
+- The reviewer refuses a change that adds an act with the app as its only way in, and one that puts in
+  a frame what only a person and one computer need to know.
 
 ## What changes the app
 
