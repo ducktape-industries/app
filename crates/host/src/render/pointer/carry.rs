@@ -10,6 +10,12 @@ use gpui_kit::{Entity, EventEmitter};
 
 /// As far as a press may stray and still be a press.
 const STRAYS: f64 = 4.;
+
+/// A press at `from` is no longer one with the pointer at `at`.
+pub fn strays(from: Point<Pixels>, at: Point<Pixels>) -> bool {
+    (at - from).magnitude() >= STRAYS
+}
+
 const LEFT_BEHIND: f32 = 0.32;
 const WORDS: usize = 120;
 
@@ -260,7 +266,7 @@ impl Router {
     pub(super) fn carry(&mut self, at: Point<Pixels>, is_down: bool) -> Effects {
         let step = match self.gesture {
             _ if !is_down => return self.let_go(Step::PutBack),
-            Gesture::Held { at: from, .. } if (at - from).magnitude() < STRAYS => None,
+            Gesture::Held { at: from, .. } if !strays(from, at) => None,
             Gesture::Held {
                 at: from,
                 in_a_field,

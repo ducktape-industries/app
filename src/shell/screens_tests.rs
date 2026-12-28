@@ -20,6 +20,7 @@ mod overlays;
 pub(in crate::shell) mod roving;
 mod seeds;
 mod sidebar;
+mod title_bar;
 pub(in crate::shell) mod told;
 use super::entities::{Account, AccountStep, Entities, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};

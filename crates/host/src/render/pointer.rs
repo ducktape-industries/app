@@ -16,7 +16,7 @@ use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 mod carry;
-pub use carry::{Carried, Hand, LetGo, Load, lifts, with_a_hand};
+pub use carry::{Carried, Hand, LetGo, Load, lifts, strays, with_a_hand};
 pub(super) use carry::{Laid, LiftSpec};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1154,6 +1154,11 @@ pub(super) fn took(window: &Window, cx: &App) -> Option<bool> {
     router(window, cx)
         .filter(|router| router.borrow().selects)
         .map(|router| router.borrow().took)
+}
+
+/// The press under way is on what can be carried, or on words it selects.
+pub fn has_the_press(window: &Window, cx: &App) -> bool {
+    router(window, cx).is_some_and(|router| router.borrow().gesture != Gesture::Idle)
 }
 
 pub fn selected_text(window: &mut Window, cx: &mut App) -> String {

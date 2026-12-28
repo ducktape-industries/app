@@ -791,12 +791,6 @@ impl LauncherLayer {
                 .pl(px(lights))
                 .border_b_1()
                 .border_color(ink.line)
-                .on_mouse_down(MouseButton::Left, |event, window, _| {
-                    match event.click_count {
-                        2 => crate::shell::windows::double_click_fixed(window),
-                        _ => window.start_window_move(),
-                    }
-                })
                 .child((sans(500, 13.).text_color(ink.ink)).child(ink::words(
                     "launcher-titlebar/name",
                     Words::as_is("Ducktape"),

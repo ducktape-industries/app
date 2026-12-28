@@ -1138,7 +1138,6 @@ fn choice_row(
         .gap(px(10.))
         .when(picked, |row| row.bg(ink.surface))
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, _, cx| pick(cx))
         .children(mark.map(|mark| sans(500, 14.).child(on_the_line(icon(mark, lit)))))
         .child(

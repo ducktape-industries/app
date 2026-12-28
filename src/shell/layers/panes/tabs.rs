@@ -234,7 +234,6 @@ impl Strip {
             .h_full()
             .pl(px(10.))
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.pane_message(PaneMessage::Focus(other), window, cx);

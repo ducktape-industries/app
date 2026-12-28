@@ -267,6 +267,7 @@ impl OsServices for WebOs {
             device_noun: crate::sentences::browser,
             local_network_page: None,
             floats: false,
+            draws_the_title_bar: false,
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,
             feeds_wait_for_screen: false,

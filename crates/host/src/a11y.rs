@@ -446,12 +446,14 @@ pub fn roving<E: StatefulInteractiveElement>(
 
 /// An item of a [`roving`] composite: the active one tracks `stop`, the
 /// composite's one Tab stop, and shows it in `color` ([`focus_shown`]);
-/// the others take no focus.
+/// the others take no focus. A pointer's press is the item's own, whichever
+/// it is on, and moves no focus, as on [`keyboard`]'s control.
 pub fn roving_item<E: InteractiveElement>(
     element: E,
     stop: Option<&FocusHandle>,
     color: Hsla,
 ) -> E {
+    let element = element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
     match stop {
         Some(stop) => focus_shown(element.track_focus(stop), color),
         None => element,

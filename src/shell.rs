@@ -95,6 +95,7 @@ pub(crate) use launch::run_live;
 mod spin;
 mod spoken;
 mod theme;
+mod title_bar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::fonts::BUNDLED_FACES;

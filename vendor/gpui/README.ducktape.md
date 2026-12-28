@@ -1236,6 +1236,11 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/app/test_context.rs`, `src/platform/test/platform.rs`, `src/platform/test/window.rs`.
   Tests: `src/shell/entities/windows_tests.rs`:
   `a_window_opens_in_the_look_the_system_took_while_none_was_open`.
+- **A test counts what a press on the title bar asked of the window.** The published test window panics as it is
+  asked to go with the pointer and forgets a double press on its title bar, so what moves a window the app draws the
+  top of could not be tried. `VisualTestContext::window_moves_started` and `titlebar_double_clicks` count both.
+  Files: `src/app/test_context.rs`, `src/platform/test/window.rs`.
+  Tests: `src/shell/screens_tests/title_bar.rs`.
 - **A copy says whether it was made.** `write_to_clipboard` answers nothing, and a browser may refuse a write, late.
   `write_to_clipboard_async` on `Platform` and `App` resolves once the clipboard has the item, or to the
   `ClipboardWriteError` it was refused with, as `read_from_clipboard_async` does for a read. A platform that takes a

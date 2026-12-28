@@ -24,10 +24,11 @@ use super::super::entities::{
 };
 use super::super::layouts::DrawnLayout;
 use super::super::spoken::Voice;
+use super::super::title_bar::TitleBar;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
     BAR, CarriedLayer, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverlayLayer,
-    PaneLayer, StatusDot, sidebar_width_of,
+    PaneLayer, StatusDot, TITLE, sidebar_width_of,
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
@@ -66,6 +67,7 @@ pub(in crate::shell) struct WindowRoot {
     intro: Option<(Entity<Intro>, Subscription)>,
     opening: Option<OpeningMark>,
     notices: Notices,
+    title_bar: TitleBar,
     stands: Stands,
     voice: Entity<Voice>,
     /// The node's breath over the bar's well (the console only).
@@ -199,6 +201,7 @@ impl WindowRoot {
             intro,
             opening,
             notices,
+            title_bar: TitleBar::default(),
             stands,
             dot,
             voice,
@@ -589,12 +592,23 @@ impl Render for WindowRoot {
             .id("desktop-root")
             .role_named_by_id(gpui_kit::Role::Group)
             .aria_label("Ducktape"));
+        let title_bar = match self.kind {
+            WindowKind::Console => Some(BAR),
+            WindowKind::View(_) => Some(TITLE),
+            WindowKind::Dialog(_) => None,
+        };
+        let pressed_twice: fn(&Window) = match launcher {
+            true => super::super::windows::double_click_fixed,
+            false => Window::titlebar_double_click,
+        };
+        let title_bar = title_bar.map(|tall| self.title_bar.moves_the_window(tall, pressed_twice));
         self.held
             .on(self.on_keys(root, cx))
             .size_full()
             .bg(ink.bg)
             .text_color(ink.ink)
             .track_focus(&self.focus)
+            .children(title_bar)
             .child(content)
             .child(self.voice.clone())
     }

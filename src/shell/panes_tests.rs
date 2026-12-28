@@ -162,7 +162,7 @@ fn choose_front(row: &str, view: &Entity<WindowRoot>, native: &mut VisualTestCon
 }
 
 /// Two windows side by side, the second on the right with the keys.
-fn side_by_side(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+pub(super) fn side_by_side(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
     choose_front("another", view, native);
     pane(view, PaneMessage::Carry(layout::Side::Right), native);
     settle(native);
@@ -261,14 +261,14 @@ pub(super) fn drag(native: &mut VisualTestContext, from: (f32, f32), to: (f32, f
     settle(native);
 }
 
-fn pane_box(native: &mut VisualTestContext, index: usize) -> [i64; 4] {
+pub(super) fn pane_box(native: &mut VisualTestContext, index: usize) -> [i64; 4] {
     const PANES: [&str; 4] = ["pane/0", "pane/1", "pane/2", "pane/3"];
     native.update(draw);
     super::layers::tests::edges(native, PANES[index]).map(i64::from)
 }
 
 /// The bounds of the AX node with `id`, in the window: `[x0, y0, x1, y1]`.
-fn bounds(native: &mut VisualTestContext, id: &str) -> [i64; 4] {
+pub(super) fn bounds(native: &mut VisualTestContext, id: &str) -> [i64; 4] {
     native.update(|window, cx| {
         draw(window, cx);
         let nodes = crate::shell::layers::tests::natives("console", window, cx);
@@ -1793,7 +1793,7 @@ fn chain() -> String {
 }
 
 /// A console whose network lists `programs`, by a name links can be made of.
-fn console_listing(
+pub(super) fn console_listing(
     programs: &[&'static str],
     cx: &mut TestAppContext,
 ) -> (Entities, WindowKey, Entity<WindowRoot>, VisualTestContext) {
@@ -1812,7 +1812,7 @@ fn pointer(native: &mut VisualTestContext, event: impl gpui_kit::InputEvent) {
 }
 
 /// The left button pressed at `from` and moved to `to`, still held.
-fn carried(native: &mut VisualTestContext, from: (f32, f32), to: (f32, f32)) {
+pub(super) fn carried(native: &mut VisualTestContext, from: (f32, f32), to: (f32, f32)) {
     native.update(draw);
     let at = |(x, y)| gpui_kit::point(px(x), px(y));
     pointer(
@@ -1826,7 +1826,7 @@ fn carried(native: &mut VisualTestContext, from: (f32, f32), to: (f32, f32)) {
     moved(native, to);
 }
 
-fn moved(native: &mut VisualTestContext, to: (f32, f32)) {
+pub(super) fn moved(native: &mut VisualTestContext, to: (f32, f32)) {
     pointer(
         native,
         gpui_kit::MouseMoveEvent {
@@ -1837,7 +1837,7 @@ fn moved(native: &mut VisualTestContext, to: (f32, f32)) {
     );
 }
 
-fn let_go(native: &mut VisualTestContext, at: (f32, f32)) {
+pub(super) fn let_go(native: &mut VisualTestContext, at: (f32, f32)) {
     pointer(
         native,
         gpui_kit::MouseUpEvent {
@@ -1862,13 +1862,16 @@ fn assert_stood_within(place: [i64; 4], taken: [i64; 4]) {
 }
 
 /// The place shown for what is carried, once it stands still.
-fn place(native: &mut VisualTestContext) -> Option<[i64; 4]> {
+pub(super) fn place(native: &mut VisualTestContext) -> Option<[i64; 4]> {
     ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
     native.debug_bounds("carried/place")?;
     Some(super::layers::tests::edges(native, "carried/place").map(i64::from))
 }
 
-fn programs(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -> Vec<&'static str> {
+pub(super) fn programs(
+    native: &mut VisualTestContext,
+    view: &Entity<WindowRoot>,
+) -> Vec<&'static str> {
     native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
         let shown = layout.shown().into_iter();

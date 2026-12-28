@@ -678,6 +678,7 @@ impl PhoneOs {
             local_network_page: cfg!(target_os = "ios")
                 .then_some(crate::sentences::settings_privacy_security_local_network),
             floats: false,
+            draws_the_title_bar: false,
             motion: motion::IOS,
             os_asks_notices: true,
             feeds_wait_for_screen: true,

@@ -161,7 +161,6 @@ impl OverlayLayer {
                             false => ink.muted,
                         })
                         .when(on, |row| row.bg(ink.surface))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_click(move |_, _, cx| Overlays::open_page(&overlays, page, cx))
                         .child(label),
                     on.then_some(&stop),
@@ -1013,7 +1012,6 @@ impl OverlayLayer {
                         .control(Role::RadioButton, label)
                         .aria_toggled(on.into())
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_click(move |_, _, cx| picks[nth](cx))
                         .child(drawn),
                     (nth == chosen).then_some(&stop),

@@ -1078,14 +1078,15 @@ impl Strip {
             .flatten()
             .and_then(|root| root.read(cx).chrome.clone())
             .map(gpui_kit::AnyView::from);
-        let handle = lights.is_some();
+        let moves_the_window = shown.tops_the_window && theme::traffic_lights(window).is_some();
+        let has_a_place_beside = shown.alone.is_some();
         let back = (shown.leads_back).then(|| self.pane_button(PaneAction::Back, None, ink, cx));
         let (left, right) = match on_desk {
             true => sides(&shown),
             false => (lights.unwrap_or(12.), 2.),
         };
         let named = match shown.tabs.is_empty() {
-            true => self.named(&shown, on_desk || handle, ink),
+            true => self.named(&shown, on_desk || lights.is_some(), moves_the_window, ink),
             false => self.tabs(&shown, ink, window, cx),
         };
         div()
@@ -1104,18 +1105,17 @@ impl Strip {
                 true => ink.surface,
                 false => ink.bg,
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    match (on_desk, event.click_count) {
-                        (true, 2) => this.pane_message(PaneMessage::Alone(index), window, cx),
-                        (true, _) => {}
-                        (false, 2) if handle => window.titlebar_double_click(),
-                        (false, _) if handle => window.start_window_move(),
-                        (false, _) => {}
-                    }
-                }),
-            )
+            .when(has_a_place_beside, |strip| {
+                strip.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if event.click_count == 2 {
+                            window.prevent_default();
+                            this.pane_message(PaneMessage::Alone(index), window, cx);
+                        }
+                    }),
+                )
+            })
             .children(back)
             .child(named)
             .children(tools)
@@ -1124,8 +1124,20 @@ impl Strip {
     }
 
     /// The name of the window a strip shows, which carries it; in an OS window whose own title bar says it,
-    /// room alone.
-    fn named(&self, shown: &StripDrawn, says_it: bool, ink: &Ink) -> AnyElement {
+    /// room alone. Where the strip moves the window its words alone carry it, and the room beside them does not.
+    fn named(
+        &self,
+        shown: &StripDrawn,
+        says_it: bool,
+        moves_the_window: bool,
+        ink: &Ink,
+    ) -> AnyElement {
+        let carries = |what: AnyElement| {
+            let words = shown.title.clone();
+            let words = words.unwrap_or_else(|| shown.label.to_string());
+            let (id, load) = (("strip", shown.instance), Load::Own(shown.instance));
+            lifts(id, load, words, what)
+        };
         let title = div().flex().items_center().flex_1().min_w_0().h_full();
         let title = title.when(says_it, |title| {
             let said = std::iter::once(&*shown.label)
@@ -1133,14 +1145,20 @@ impl Strip {
                 .chain(shown.within.iter().map(String::as_str));
             let said = Words::as_is(said.collect::<Vec<_>>().join(", "));
             let known_as = format!("pane/{}/title", shown.index);
-            let named = div().id("title").flex_1().min_w_0();
+            let named = div().id("title").flex().items_center().gap(px(8.));
+            let named = named.flex_1().min_w_0().h_full();
             let named = crate::a11y::read_as_known(named, known_as.into(), said);
-            title.child(named.child(self.name(shown, ink)))
+            let name = self.name(shown, ink).into_any_element();
+            let name = match moves_the_window {
+                true => carries(name),
+                false => name,
+            };
+            title.child(named.child(name).children(Self::folders(shown, ink)))
         });
-        let title_said = shown.title.clone();
-        let words = title_said.unwrap_or_else(|| shown.label.to_string());
-        let (id, load) = (("strip", shown.instance), Load::Own(shown.instance));
-        lifts(id, load, words, title)
+        match moves_the_window {
+            true => title.into_any_element(),
+            false => carries(title.into_any_element()),
+        }
     }
 
     fn name(&self, shown: &StripDrawn, ink: &Ink) -> Div {
@@ -1152,22 +1170,26 @@ impl Strip {
         let label = label.flex_shrink_0().child(shown.label.clone());
         let label = (self.rows).until_it_is_named(shown.instance, label, shown.name_is_out);
         let title = (shown.title.clone()).map(|title| name().min_w_0().truncate().child(title));
-        let folders_in_the_room_left = (!shown.within.is_empty()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_w_0()
+            .h_full()
+            .child(label)
+            .children(title)
+    }
+
+    /// The folders the window's thing is in, in the room its name leaves.
+    fn folders(shown: &StripDrawn, ink: &Ink) -> Option<impl IntoElement + use<>> {
+        (!shown.within.is_empty()).then(|| {
             crate::a11y::said_otherwise(ink::sans(400, 12.5))
                 .text_color(ink.muted)
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .child(shown.within.join(" / "))
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .min_w_0()
-            .child(label)
-            .children(title)
-            .children(folders_in_the_room_left)
+        })
     }
 
     fn permission_bar(

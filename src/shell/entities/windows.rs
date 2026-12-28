@@ -1352,6 +1352,7 @@ impl Windows {
                 notifications: net.notifications.clone(),
                 trails: net.trails.clone(),
                 prefs: self.common.prefs.clone(),
+                layout: layout.clone(),
                 overlays: overlays.clone(),
             };
             cx.new(|cx| super::Panes::new(sources, cx))
@@ -1534,6 +1535,8 @@ impl Windows {
         };
         let spotlight = kind == WindowKind::Dialog(Overlay::Spotlight);
         let dialog = matches!(kind, WindowKind::Dialog(_));
+        let draws_the_title_bar =
+            ducktape_host::contract::os().facts().draws_the_title_bar && !dialog;
         let console_place = form.and_then(|form| {
             let primary = || Some(cx.primary_display()?.visible_bounds());
             let first = || first_place(form, primary()?, cx).map(WindowBounds::Windowed);
@@ -1552,9 +1555,10 @@ impl Windows {
             display_id: at.and_then(|at| at.display),
             titlebar: (!spotlight).then(|| TitlebarOptions {
                 title: Some(title.into()),
-                appears_transparent: cfg!(target_os = "macos") && !dialog,
+                appears_transparent: draws_the_title_bar,
                 traffic_light_position: Some(windows::traffic_lights(kind, cx)),
             }),
+            app_owns_titlebar_drag: draws_the_title_bar,
             is_resizable: !dialog,
             // a pop-out goes down to its view's minimum, as it stands when
             // the window opens (there is no setting it later), a float to

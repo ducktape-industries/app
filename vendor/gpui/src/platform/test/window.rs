@@ -73,6 +73,8 @@ pub(crate) struct TestWindowState {
     decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
+    moves_started: usize,
+    titlebar_double_clicks: usize,
 }
 
 /// Reads a key a test's platform presses again, once nothing took it.
@@ -230,6 +232,8 @@ impl TestWindow {
             decorations: Decorations::default(),
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
+            moves_started: 0,
+            titlebar_double_clicks: 0,
         })))
     }
     pub fn simulate_close(&self) {
@@ -477,6 +481,14 @@ impl TestWindow {
 
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
         self.0.lock().external_drag_files.clone()
+    }
+
+    pub fn moves_started(&self) -> usize {
+        self.0.lock().moves_started
+    }
+
+    pub fn titlebar_double_clicks(&self) -> usize {
+        self.0.lock().titlebar_double_clicks
     }
 
     pub fn set_start_external_drag_result(&self, result: bool) {
@@ -887,7 +899,11 @@ impl PlatformWindow for TestWindow {
     }
 
     fn start_window_move(&self) {
-        unimplemented!()
+        self.0.lock().moves_started += 1;
+    }
+
+    fn titlebar_double_click(&self, _is_resizable: bool, _is_minimizable: bool) {
+        self.0.lock().titlebar_double_clicks += 1;
     }
 
     fn can_start_external_drag(&self) -> bool {

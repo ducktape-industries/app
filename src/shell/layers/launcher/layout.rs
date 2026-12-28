@@ -132,7 +132,6 @@ impl LauncherLayer {
                 .border(px(if on { 1.5 } else { 1. }))
                 .border_color(if on { ink.ink } else { ink.strong })
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, _, cx| pick(layout, cx))
                 .child(thumbnail(layout, ink))
                 .child(

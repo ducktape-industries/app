@@ -1040,6 +1040,10 @@ pub struct OsFacts {
     /// unknown requests; without it no layout of separate windows is
     /// offered either (`backend::layouts`). A browser's tab is one window.
     pub floats: bool,
+    /// The app draws the strip at the top of its windows, under the buttons
+    /// the system puts there (macOS), so a press there is the app's to
+    /// answer, and moving the window by it too.
+    pub draws_the_title_bar: bool,
     /// How this OS moves a stack's screens and a sheet: [`motion::IOS`] or
     /// the desktop's [`motion::POINTER`], which moves only the pages a view
     /// marks under a pointer itself.
@@ -1609,6 +1613,17 @@ pub mod testing {
     /// `OsFacts::floats` on this test thread from now on.
     pub fn floats_for_test(floats: bool) {
         FLOATS.set(floats);
+    }
+
+    thread_local! {
+        /// This test thread's `OsFacts::draws_the_title_bar`: `false` unless
+        /// a test plays a Mac's windows ([`draws_the_title_bar_for_test`]).
+        static DRAWS_THE_TITLE_BAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `OsFacts::draws_the_title_bar` on this test thread from now on.
+    pub fn draws_the_title_bar_for_test(draws: bool) {
+        DRAWS_THE_TITLE_BAR.set(draws);
     }
 
     thread_local! {
@@ -2379,6 +2394,7 @@ pub mod testing {
                 device_noun: crate::sentences::computer,
                 local_network_page: Some(Phrase::as_is("Settings > Local Network")),
                 floats: FLOATS.get(),
+                draws_the_title_bar: DRAWS_THE_TITLE_BAR.get(),
                 motion: MOTION.get(),
                 os_asks_notices: false,
                 // the phone's, which the screen tests play

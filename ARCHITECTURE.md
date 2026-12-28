@@ -651,6 +651,18 @@ is shared and the app never learns which program a row is of, so a program
 written later is carried with nothing added here. Only a window that takes what is carried
 has a hand: a phone, a pop-out and a window of its own have none.
 
+On a Mac the app draws the strip at the top of its windows, under the system's three buttons
+(`OsFacts::draws_the_title_bar`), and has asked the system to leave that strip to it
+(`app_owns_titlebar_drag`), which else takes the window along before a tab under the pointer is
+carried. So the app says itself what moves the window, in one place for every screen that can stand
+there (`TitleBar`, `src/shell/title_bar.rs`): a press on the strip that nothing on it took, once it
+strays. A part of a screen names no handle. One that takes a press for its own prevents its default or
+stops it, as a control does already, and what is carried or selected has the press in the window's
+hand. Two presses there do what the person has the system do with a title bar, and on a pane's strip
+beside others show that pane alone. Where a pane's strip is the window's top, a name with no tab beside
+it carries its pane by its words, and the room beside them moves the window; everywhere else the whole
+strip carries it.
+
 A pane nobody sees is not drawn, and nothing else of it stops. Beneath the one its
 place shows, behind one shown alone (`Layout::covered`), and in a desk or a window
 that shows nothing, a pane keeps its view, hears and tells what it does in front (its

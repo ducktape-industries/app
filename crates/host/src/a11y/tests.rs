@@ -392,3 +392,49 @@ fn a_window_drawn_larger_is_pressed_where_it_is_drawn(cx: &mut TestAppContext) {
     drawn(cx);
     cx.update(|window, _| assert_eq!(window.viewport_size(), room));
 }
+
+/// A composite of two items, its Tab stop on the first, under what has the keys at first.
+struct Picks {
+    around: FocusHandle,
+    typed_in: FocusHandle,
+    stop: FocusHandle,
+}
+
+impl gpui_kit::Render for Picks {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        let row = |id: &'static str| div().id(id).h(px(ROW));
+        let items = ["first", "second"].map(|id| {
+            let item = row(id).control(Role::Tab, Words::as_is(id));
+            let stop = (id == "first").then_some(&self.stop);
+            roving_item(item, stop, gpui_kit::black())
+        });
+        row("around")
+            .size_full()
+            .track_focus(&self.around)
+            .child(row("typed-in").track_focus(&self.typed_in))
+            .children(items)
+    }
+}
+
+/// So what lies around the item hears that the press is taken, and a caret stays where it was.
+#[gpui_kit::test]
+fn a_press_on_any_item_of_a_composite_is_its_own_and_moves_no_focus(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (picks, cx) = cx.add_window_view(|_, cx| Picks {
+        around: cx.focus_handle(),
+        typed_in: cx.focus_handle(),
+        stop: cx.focus_handle().tab_stop(true),
+    });
+    drawn(cx);
+    let typed_in = picks.read_with(cx, |picks, _| picks.typed_in.clone());
+    for nth in [0., 1., 2.] {
+        let middle = point(px(1.), px(ROW * (nth + 0.5)));
+        cx.simulate_click(middle, Modifiers::none());
+        drawn(cx);
+        assert!(cx.update(|window, _| typed_in.is_focused(window)), "{nth}");
+    }
+}

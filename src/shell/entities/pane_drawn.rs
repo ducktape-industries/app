@@ -3,6 +3,7 @@
 //! link it shows.
 //! One set per pane, made the first time a pane's views ask and let go once the pane leaves the desk.
 use super::{Desk, Notifications, Overlay, Overlays, Popover, Prefs, Rail, Slice, Windows};
+use crate::shell::layouts::DrawnLayout;
 use crate::shell::{WindowKey, WindowKind, layers, panes};
 use crate::ui::layout::{Content, Frame, Pane};
 use ducktape_host::locale::{Phrase, Tongue, Words};
@@ -65,6 +66,8 @@ pub(crate) struct StripDrawn {
     pub(crate) focused: bool,
     pub(crate) leads_back: bool,
     pub(crate) on_desk: bool,
+    /// Nothing of the window stands over it.
+    pub(crate) tops_the_window: bool,
     pub(crate) alone: Option<bool>,
     pub(crate) tabs: Vec<TabDrawn>,
     pub(crate) fits: usize,
@@ -103,6 +106,7 @@ pub(crate) struct PaneSources {
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) trails: Entity<Trails>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) layout: Entity<Derived<DrawnLayout>>,
     pub(crate) overlays: Entity<Overlays>,
 }
 
@@ -240,6 +244,11 @@ impl PaneSources {
         };
         let label = label(pane.content);
         let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
+        let under_a_bar = on_desk && *reads.read(&self.layout).get() == DrawnLayout::Bar;
+        let tops_the_desk = match on_desk {
+            true => layout.frame(index).is_some_and(|frame| frame.y == 0.),
+            false => true,
+        };
         let drawn = StripDrawn {
             here: true,
             covered: layout.desk.is_some() && layout.covered(index),
@@ -248,6 +257,7 @@ impl PaneSources {
             focused: layout.front() == Some(index),
             leads_back: reads.read(&self.desk).leads_back_from(instance),
             on_desk,
+            tops_the_window: tops_the_desk && !under_a_bar && layout.over == 0.,
             alone: layout.stands_alone().filter(|_| on_desk),
             tabs,
             fits: 0,

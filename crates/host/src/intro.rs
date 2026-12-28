@@ -86,7 +86,7 @@ fn given(window: &Window, cx: &App) -> Given {
 
 impl Intro {
     /// The intro for whoever has it still to see, before the first step onto a network. A press no further than `title` from the top
-    /// moves the window, whose own title bar lies there.
+    /// is not its own: the window's title bar lies there.
     pub fn waiting(
         prefs: &Entity<Slice<Prefs>>,
         screen: &Entity<Slice<Screen>>,
@@ -635,6 +635,7 @@ impl Intro {
         let floor = rect(x, f32::from(floor), wide, 1.);
         let rows: Vec<AnyElement> = (0..PAGES).map(|nth| self.row(nth, setter, cx)).collect();
         let skips = self.story.skips() & !self.story.left();
+        let title = rect(0., 0., self.layout.size[0], f32::from(self.title));
         div()
             .id("intro")
             .absolute()
@@ -645,6 +646,7 @@ impl Intro {
             .on_key_down(cx.listener(Self::keyed))
             .child(listens(cx.entity()))
             .children(self.figure())
+            .child(placed("intro-title-bar", title).occlude())
             .child(name)
             .children(skips.then(|| self.skipping(window, setter, cx)))
             .children(self.caption(setter))
@@ -683,13 +685,7 @@ fn listens(intro: Entity<Intro>) -> impl IntoElement {
             if !(ours & over.is_hovered_at(event.position, window)) {
                 return;
             }
-            press.update(cx, |intro, cx| {
-                let has_it = intro.pressed(event.position, window, cx);
-                if has_it & (event.position.y < intro.title) {
-                    intro.drag = None;
-                    window.start_window_move();
-                }
-            });
+            press.update(cx, |intro, cx| intro.pressed(event.position, window, cx));
         });
         let pull = intro.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {

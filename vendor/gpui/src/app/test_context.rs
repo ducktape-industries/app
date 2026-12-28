@@ -977,6 +977,16 @@ impl VisualTestContext {
         self.cx.test_window(self.window).take_shown()
     }
 
+    /// How often this window was asked to go with the pointer.
+    pub fn window_moves_started(&self) -> usize {
+        self.cx.test_window(self.window).moves_started()
+    }
+
+    /// How often this window was asked what the system does as its title bar is pressed twice.
+    pub fn titlebar_double_clicks(&self) -> usize {
+        self.cx.test_window(self.window).titlebar_double_clicks()
+    }
+
     /// Wait until there are no more pending tasks.
     pub fn run_until_parked(&self) {
         self.cx.background_executor.run_until_parked();

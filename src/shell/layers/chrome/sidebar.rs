@@ -4,7 +4,7 @@
 
 use super::{
     Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, SIDEBAR_FOOTER_HEIGHT,
-    away_in_words, drag_handle, sidebar_fitted, sidebar_width,
+    away_in_words, sidebar_fitted, sidebar_width,
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
@@ -106,14 +106,14 @@ impl Chrome {
     ) -> AnyElement {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
         let t = ducktape_host::locale::Tongue::of(cx);
-        let titlebar = theme::traffic_lights(window);
+        let lights = theme::traffic_lights(window);
         div()
             .relative()
             .size_full()
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(titlebar.unwrap_or(14.)))
+            .pl(px(lights.unwrap_or(14.)))
             .child(
                 sans(500, 13.)
                     .min_w_0()
@@ -127,7 +127,6 @@ impl Chrome {
                     .child(circle)
                     .child(words)
             }))
-            .child(drag_handle("sidebar-handle", titlebar))
             .into_any_element()
     }
 

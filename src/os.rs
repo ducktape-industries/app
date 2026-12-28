@@ -329,6 +329,7 @@ impl OsServices for DesktopOs {
             local_network_page: cfg!(target_os = "macos")
                 .then_some(crate::sentences::system_settings_privacy_security_local),
             floats: true,
+            draws_the_title_bar: cfg!(target_os = "macos"),
             motion: ducktape_host::motion::POINTER,
             os_asks_notices: false,
             feeds_wait_for_screen: false,

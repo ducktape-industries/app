@@ -659,21 +659,6 @@ fn away_in_words(reached_for: bool, ink: &Ink, t: ducktape_host::locale::Tongue)
     })
 }
 
-fn drag_handle(id: &'static str, titlebar: Option<f32>) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_1()
-        .h_full()
-        .when(titlebar.is_some(), |strip| {
-            strip.on_mouse_down(MouseButton::Left, |event, window, _| {
-                match event.click_count {
-                    2 => window.titlebar_double_click(),
-                    _ => window.start_window_move(),
-                }
-            })
-        })
-}
-
 fn accessible_program_name_with_status_and_unread(
     row: &crate::runtime::RailRow,
     badge: i64,
@@ -1259,7 +1244,7 @@ impl Chrome {
             .bg(ink.bg)
             .children(self.menu_backdrop(bar, window, cx))
             .child(programs)
-            .child(drag_handle("bar-handle", titlebar).min_w(px(8.)))
+            .child(div().flex_1().h_full().min_w(px(8.)))
             .child(self.search(search, ink, cx))
             .child(Self::hung(self.bell(bar, ink, window, cx)))
             .child(Self::hung(self.node(bar, away, ink, window, cx)))
