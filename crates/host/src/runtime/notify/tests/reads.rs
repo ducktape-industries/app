@@ -3,7 +3,7 @@
 use super::*;
 use crate::runtime::notify::center::About;
 use crate::runtime::notify::{Entry, center, session_moved};
-use methods::{ReadMark, ReadPlace, ReadsTaken, SlotItem};
+use methods::{PartRead, ReadMark, ReadPart, ReadPlace, ReadsTaken, SlotItem, Spans, Unseen};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -140,8 +140,258 @@ fn room(read_to: u64, threads: Vec<(u64, u64)>) -> ReadPlace {
         conversation: ROOM.into(),
         read_to,
         threads,
-        since: 0,
+        ..ReadPlace::default()
     }
+}
+
+/// What a press on the room tells: read through `to`, and none of it looked at.
+fn pressed(to: u64) -> ReadPlace {
+    ReadPlace {
+        since: to,
+        unseen: Unseen::through(to),
+        ..room(to, Vec::new())
+    }
+}
+
+/// The notice of the message `seq` of the room, whose change is numbered after it.
+fn message(seq: u64) -> Filed {
+    let room = "duck://test-12345678/@ducktape-industries/conversations/chat/room/r1";
+    let link: &'static str = format!("{room}/{seq}").leak();
+    let tag: &'static str = format!("message/{seq}").leak();
+    ("chat", "r1", tag, link, None, 100 + seq)
+}
+
+impl Device {
+    /// How many notices of the room show as new, by its light, by the count of its row and by that of
+    /// the reply's thread.
+    fn shows_as_new(&self) -> (u32, u32, u32) {
+        let items = self.center.unread_items(DEV);
+        let lit = items.iter().find(|item| item.program == "chat");
+        let counted = self.center.counts(DEV, "chat", None).0;
+        (
+            lit.map_or(0, |item| item.unread),
+            counted.first().map_or(0, |count| count.unread),
+            self.thread().unread_notices,
+        )
+    }
+
+    fn thread(&self) -> PartRead {
+        let thread = ReadPart {
+            conversation: ROOM.into(),
+            thread: REPLY.4,
+        };
+        self.center.read_parts(DEV, &[thread]).remove(0)
+    }
+
+    fn lists(&self) -> Vec<u64> {
+        let unread = self.center.entries(DEV).filter(|row| !row.read);
+        let mut changes: Vec<u64> = unread.filter_map(|row| row.change).collect();
+        changes.sort_unstable();
+        changes
+    }
+}
+
+#[test]
+fn a_press_puts_out_the_light_and_each_notice_stays_on_every_device_until_its_post_is_seen() {
+    let (mut laptop, mut phone) = (Device::new(), Device::new());
+    laptop.files(&[MESSAGE, REPLY]);
+    phone.files(&[MESSAGE, REPLY]);
+    assert_eq!(laptop.shows_as_new(), (2, 2, 1));
+    let item = SlotItem {
+        program: "chat".into(),
+        item: "r1".into(),
+    };
+
+    let banners = laptop.center.shown(DEV, &pressed(9)).unwrap();
+    assert!(banners.is_empty(), "nothing it raised comes down");
+    assert!(laptop.center.has_unread_of(DEV, ROOM));
+    laptop.starts_again();
+    phone.takes(1, laptop.owed());
+    for device in [&laptop, &phone] {
+        assert_eq!(device.shows_as_new(), (0, 0, 0));
+        assert_eq!(device.center.oldest_unread(DEV, &item), None);
+        assert_eq!(device.lists(), [MESSAGE.5, REPLY.5]);
+        assert_eq!(device.center.unread_talks(DEV).unwrap().1.len(), 1);
+        let thread = device.thread();
+        assert_eq!((thread.read_to, thread.unseen_notices), (Some(9), 1));
+    }
+
+    phone.center.shown(DEV, &room(0, vec![(8, 9)]));
+    laptop.takes(1, phone.owed());
+    assert_eq!((phone.lists(), laptop.lists()), (vec![61], vec![61]));
+
+    let message = row(&laptop, MESSAGE.5);
+    laptop.center.let_go(DEV, &[message]);
+    phone.takes(2, laptop.owed());
+    assert!(phone.lists().is_empty(), "cleared there, it is read here");
+    assert!(!phone.center.has_unread_of(DEV, ROOM));
+}
+
+#[test]
+fn a_room_opened_at_its_foot_reads_no_notice_of_what_was_never_on_the_screen() {
+    let mut laptop = Device::new();
+    laptop.files(&[MESSAGE, REPLY]);
+    let above = Unseen {
+        timeline: Spans::of(1, 14),
+        threads: vec![(8, Spans::of(9, 9))],
+        ..Unseen::default()
+    };
+    let foot = ReadPlace {
+        unseen: above,
+        ..room(20, vec![(8, 9)])
+    };
+    laptop.center.shown(DEV, &foot);
+    assert_eq!(laptop.shows_as_new(), (0, 0, 0));
+    assert_eq!(laptop.lists(), [MESSAGE.5, REPLY.5]);
+
+    let scrolled_up = ReadPlace {
+        unseen: Unseen {
+            timeline: Spans::of(1, 7),
+            ..Unseen::default()
+        },
+        ..room(20, Vec::new())
+    };
+    laptop.center.shown(DEV, &scrolled_up);
+    assert_eq!(laptop.lists(), [REPLY.5]);
+    let at_the_foot = laptop.file(&message(16), About::default());
+    assert_eq!(at_the_foot.0, Delivery::Logged, "it was on the screen");
+    assert_eq!(laptop.lists(), [REPLY.5]);
+}
+
+#[test]
+fn a_notice_that_comes_after_the_press_is_listed_and_gives_no_light() {
+    let mut laptop = Device::new();
+    laptop.center.shown(DEV, &pressed(9));
+    let (delivery, _) = laptop.file(&REPLY, About::default());
+    assert_eq!(delivery, Delivery::Banner);
+    assert_eq!(laptop.lists(), [REPLY.5]);
+    assert_eq!(laptop.shows_as_new(), (0, 0, 0));
+
+    laptop.files(&[message(12)]);
+    assert_eq!(laptop.shows_as_new(), (1, 1, 0), "a post past the press");
+}
+
+#[test]
+fn a_notice_cleared_before_the_press_is_read_on_the_other_device_after_it() {
+    for press_there in [false, true] {
+        let (mut laptop, mut phone) = (Device::new(), Device::new());
+        laptop.files(&[MESSAGE, REPLY]);
+        phone.files(&[MESSAGE, REPLY]);
+        let cleared = row(&laptop, MESSAGE.5);
+        laptop.center.let_go(DEV, &[cleared]);
+        laptop.starts_again();
+        assert!(laptop.owed().is_empty());
+        assert!(laptop.center.places(DEV, "chat", None).0.is_empty());
+
+        if press_there {
+            phone.center.shown(DEV, &pressed(9));
+            laptop.takes(1, phone.owed());
+        } else {
+            laptop.center.shown(DEV, &pressed(9));
+        }
+        phone.takes(2, laptop.owed());
+        assert_eq!(phone.lists(), [REPLY.5], "pressed there: {press_there}");
+    }
+}
+
+fn unseen_told(device: &Device) -> Unseen {
+    match device.owed().remove(0) {
+        ReadMark::Conversation(place) => place.unseen,
+        mark => panic!("{mark:?} is of no conversation"),
+    }
+}
+
+/// What a visit tells of the room at `to`: pressed, then its foot and one thread on the screen.
+fn visits(device: &mut Device, to: u64) {
+    let above = Unseen {
+        timeline: Spans::of(1, to - 5),
+        ..Unseen::default()
+    };
+    device.center.shown(DEV, &pressed(to));
+    let seen = ReadPlace {
+        unseen: above,
+        ..room(to, vec![(to - 50, to - 40)])
+    };
+    device.center.shown(DEV, &seen);
+}
+
+#[test]
+fn a_room_read_for_years_takes_no_more_room_and_its_devices_settle_on_one_record() {
+    const KEPT: usize = 64;
+    let mut devices = [Device::new(), Device::new()];
+    for visit in 1..200 {
+        let [laptop, phone] = &mut devices;
+        let (here, there) = match visit % 3 {
+            0 => (phone, laptop),
+            _ => (laptop, phone),
+        };
+        visits(here, visit * 100);
+        let told = here.owed();
+        there.takes(visit, told.clone());
+        here.center.recorded(DEV, READER, &told);
+        assert!(there.owed().is_empty(), "it has nothing to tell back");
+    }
+    let [laptop, phone] = &mut devices;
+    visits(laptop, 20_000);
+    let unseen = unseen_told(laptop);
+    assert_eq!(unseen.timeline.iter().count(), KEPT);
+    assert_eq!(
+        (unseen.threads.len(), unseen.elsewhere.iter().count()),
+        (KEPT, 1)
+    );
+    phone.files(&[message(50), message(100), message(19_890), message(19_900)]);
+    assert_eq!(
+        phone.lists(),
+        [150, 200, 19_990],
+        "of what it was told was seen, the first is forgotten and the last is not"
+    );
+}
+
+#[test]
+fn an_old_notice_read_in_a_room_that_forgets_old_looks_is_read_on_every_device() {
+    let (mut laptop, mut phone) = (Device::new(), Device::new());
+    let old = [MESSAGE, REPLY, message(20), message(21)];
+    laptop.files(&old);
+    phone.files(&old);
+    for visit in 1..200 {
+        visits(&mut laptop, visit * 100);
+    }
+    phone.takes(1, laptop.owed());
+    assert_eq!(phone.lists(), [MESSAGE.5, REPLY.5, 120, 121]);
+
+    let scrolled_up = ReadPlace {
+        unseen: Unseen {
+            timeline: Spans::of(1, 7),
+            ..Unseen::default()
+        },
+        ..room(8, vec![(8, 9)])
+    };
+    laptop.center.shown(DEV, &scrolled_up);
+    let opened = row(&laptop, 120);
+    laptop.center.open(DEV, opened);
+    assert_eq!(laptop.lists(), [121]);
+    laptop.starts_again();
+    phone.takes(2, laptop.owed());
+    assert_eq!(phone.lists(), [121]);
+}
+
+#[test]
+fn a_notice_of_an_earlier_message_that_comes_late_or_only_elsewhere_stays_until_it_is_seen() {
+    let (mut laptop, mut phone) = (Device::new(), Device::new());
+    laptop.files(&[message(10)]);
+    phone.files(&[message(10), message(12)]);
+    for to in [14, 15] {
+        laptop.files(&[message(to)]);
+        laptop.center.shown(DEV, &pressed(to));
+        phone.takes(to, laptop.owed());
+    }
+    assert_eq!(phone.lists(), [110, 112], "one the laptop never had");
+
+    let (program, item, tag, link, thread, _) = message(12);
+    let edited = laptop.file(&(program, item, tag, link, thread, 130), About::default());
+    assert_eq!(edited.0, Delivery::Banner, "an edit names them");
+    assert_eq!(laptop.lists(), [110, 114, 115, 130]);
+    assert_eq!(laptop.shows_as_new(), (0, 0, 0));
 }
 
 fn row(device: &Device, change: u64) -> u64 {

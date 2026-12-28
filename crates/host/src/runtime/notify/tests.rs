@@ -1525,6 +1525,7 @@ fn a_shown_place_reads_its_conversations_rows_up_to_it_and_never_goes_back() {
         read_to,
         threads,
         since,
+        ..methods::ReadPlace::default()
     };
     assert_eq!(center.unread(CHAIN), 3);
     assert!(center.shown(CHAIN, &shown(5, Vec::new(), 0)).is_some());
@@ -1578,7 +1579,7 @@ fn a_reply_is_read_by_its_thread_and_a_notice_already_read_lands_read() {
         conversation: "chat/room/r1".into(),
         read_to,
         threads,
-        since: 0,
+        ..methods::ReadPlace::default()
     };
     center.post_about(
         CHAIN,
@@ -1688,8 +1689,7 @@ fn notice_counts_are_kept_as_rows_land_and_are_read_and_answer_only_what_moved()
     let read_to = |read_to: u64| methods::ReadPlace {
         conversation: "chat/room/r1".into(),
         read_to,
-        threads: Vec::new(),
-        since: 0,
+        ..methods::ReadPlace::default()
     };
     for (room, seq) in [("r1", 3), ("r1", 4), ("r2", 2)] {
         let mention = mention(room, seq);
@@ -1752,8 +1752,7 @@ fn what_is_unread_stands_by_each_conversations_newest_notice_beside_the_newest_o
     let read = methods::ReadPlace {
         conversation: "chat/room/r1".into(),
         read_to: 4,
-        threads: Vec::new(),
-        since: 0,
+        ..methods::ReadPlace::default()
     };
     center.shown(CHAIN, &read);
     let one = vec![talk("r2", 62)];
@@ -1766,8 +1765,7 @@ fn read_places_answer_one_programs_conversations_then_only_what_moved() {
     let place = |conversation: &str, read_to: u64| methods::ReadPlace {
         conversation: conversation.into(),
         read_to,
-        threads: Vec::new(),
-        since: 0,
+        ..methods::ReadPlace::default()
     };
     center.shown(CHAIN, &place("chat/room/r1", 3));
     center.shown(CHAIN, &place("chat/room/r2", 4));
@@ -1854,8 +1852,7 @@ fn a_read_place_writes_only_its_conversations_rows() {
     let place = methods::ReadPlace {
         conversation: "chat/room/r42".into(),
         read_to: 5,
-        threads: Vec::new(),
-        since: 0,
+        ..methods::ReadPlace::default()
     };
     assert!(center.shown(DEV, &place).is_some());
     flushed(&mut center, &path);
@@ -2165,8 +2162,7 @@ fn an_items_unread_notices_are_kept_and_its_focused_view_reads_its_own() {
     let place = methods::ReadPlace {
         conversation: "task/task/1169".into(),
         read_to: 3,
-        threads: Vec::new(),
-        since: 0,
+        ..methods::ReadPlace::default()
     };
     center.shown(CHAIN, &place);
     assert!(center.unread_items(CHAIN).is_empty());

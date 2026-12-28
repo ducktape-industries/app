@@ -776,6 +776,15 @@ follows what is owed carries it there and brings back what the other devices tol
 was closed. Which program's notifier that is, the network says by the views it
 deploys: the app names none, and one carries at a time on a network. That
 another device received a notice says nothing of whether the person read it.
+How far a conversation is read says what shows as new in it, and not what the
+person looked at: a press on its row passes every post of it, and a room opened
+at its foot those above the screen. So the record says beside it which of the
+posts it passed nobody looked at (`ReadPlace::unseen`). Those show as new
+nowhere, and the notice of one stays listed and counted on the badge of every
+device until its own post was on the screen of one of them, or the notice was
+opened or cleared (`crates/host/src/runtime/notify/reads.rs`). Of a room read for
+long only the last looks are kept, so a device that was closed all that while may
+list a notice that was read elsewhere; it never loses one nobody saw.
 An alert the person saw here is told by the same carrier to the node their
 network's push role sends from, sealed to that node
 (`crates/host/src/runtime/kernel/seen.rs`): it holds an alert back a while where

@@ -265,8 +265,11 @@ fn take_down(posting: &Posting, under: impl IntoIterator<Item = (String, String)
 }
 
 pub(super) fn conversation_read(view: &View, conversation: &str, banners: chain_log::Banners) {
-    let group = chain_log::program_of(conversation);
-    let group = group.map(|program| (program, conversation.to_owned()));
+    let has_unread = center()
+        .lock()
+        .has_unread_of(&view.connection.chain, conversation);
+    let program = chain_log::program_of(conversation).filter(|_| !has_unread);
+    let group = program.map(|program| (program, conversation.to_owned()));
     take_down(&Posting::of(view), banners.into_iter().chain(group));
 }
 

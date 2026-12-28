@@ -1,5 +1,5 @@
 //! `host.read_places`, `host.notice_counts` and `host.shown`: where the person has read each
-//! conversation to and how many of their notices linked into each are unread, per program; and
+//! conversation to and how many of their notices linked into each show as new, per program; and
 //! `host.reads_*`, by which one notifier of each network shares how far they read with their other
 //! devices.
 use tokio::sync::oneshot;
@@ -369,6 +369,62 @@ mod tests {
         }
     }
 
+    fn nothing_ruled() -> notify::Settings {
+        notify::Settings {
+            banners: true,
+            in_front: false,
+            other_network: notify::OpensIn::default(),
+            views: Default::default(),
+            unasked: None,
+        }
+    }
+
+    #[test]
+    fn a_conversations_banners_come_down_together_once_no_notice_of_it_is_unread() {
+        const NET: &str = "pressed-net#0a0b0c0d";
+        let mut view = crate::runtime::kernel::tests::view_written_as("acme/talk");
+        view.connection.chain = NET.into();
+        for seq in [4, 5] {
+            let notice = methods::Notification {
+                title: "m".into(),
+                tag: format!("message/{seq}"),
+                link: format!(
+                    "duck://pressed-net-0a0b0c0d/@ducktape-industries/conversations/request-test/room/r1/{seq}"
+                ),
+                ..methods::Notification::default()
+            };
+            let mut center = notify::center().lock();
+            center.post(NET, &nothing_ruled(), "request-test", "Talk", notice, 0);
+        }
+        let mut told_and_down = |read_to: u64, unseen: methods::Unseen| {
+            let place = methods::ReadPlace {
+                conversation: "request-test/room/r1".into(),
+                read_to,
+                unseen,
+                ..methods::ReadPlace::default()
+            };
+            super::told(&mut view, 1, &methods::TellShown::encode_request(&place));
+            let (tell, down) = std::sync::mpsc::channel();
+            in_order("request-test@banners", move || tell.send(()).unwrap());
+            down.recv().unwrap();
+            let withdrawn = crate::contract::testing::banners_withdrawn();
+            let here = withdrawn.into_iter().filter(|(chain, _)| chain == NET);
+            here.map(|(_, tag)| tag).collect::<Vec<String>>()
+        };
+        assert!(told_and_down(5, methods::Unseen::through(5)).is_empty());
+        let through_4 = methods::Unseen {
+            timeline: methods::Spans::of(5, 5),
+            ..methods::Unseen::default()
+        };
+        assert_eq!(told_and_down(5, through_4), ["request-test/message/4"]);
+        let all = [
+            "request-test/message/4",
+            "request-test/message/5",
+            "request-test/request-test/room/r1",
+        ];
+        assert_eq!(told_and_down(5, methods::Unseen::default()), all);
+    }
+
     #[test]
     fn what_was_read_of_a_program_is_followed_by_the_id_its_code_was_written_as() {
         let mut view = crate::runtime::kernel::tests::view_written_as("acme/talk");
@@ -384,19 +440,12 @@ mod tests {
                 .into(),
             ..methods::Notification::default()
         };
-        let settings = notify::Settings {
-            banners: true,
-            in_front: false,
-            other_network: notify::OpensIn::default(),
-            views: Default::default(),
-            unasked: None,
-        };
         {
             let mut center = notify::center().lock();
             center.shown(&view.connection.chain, &read);
             center.post(
                 &view.connection.chain,
-                &settings,
+                &nothing_ruled(),
                 "acme/bell",
                 "Bell",
                 notice,

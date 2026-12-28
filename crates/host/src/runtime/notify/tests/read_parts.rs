@@ -71,13 +71,14 @@ fn origins_survive_reopening_without_acknowledging_or_masking_notices() {
     let expected = PartRead {
         read_to: None,
         display_after: Some(10),
-        unread_notices: 0,
+        ..PartRead::default()
     };
     assert_eq!(
         reopened.read_parts(DEV, &asked),
         [
             PartRead {
                 unread_notices: 1,
+                unseen_notices: 1,
                 ..expected.clone()
             },
             expected
@@ -103,7 +104,7 @@ fn each_click_finds_the_oldest_remaining_original_and_only_a_read_consumes_it() 
         conversation: ROOM.into(),
         read_to: 10,
         threads: vec![(3, 12)],
-        since: 0,
+        ..ReadPlace::default()
     };
     center.shown(DEV, &shown);
     assert_eq!(center.oldest_unread(DEV, &item()), Some(link(11)));

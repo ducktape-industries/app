@@ -45,7 +45,7 @@ fn read(center: &mut Center, threads: Vec<(u64, u64)>) {
             conversation: "chat/room/r1".into(),
             read_to: 10,
             threads,
-            since: 0,
+            ..methods::ReadPlace::default()
         },
     );
 }

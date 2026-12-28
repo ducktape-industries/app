@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::chain_log::{
-    Banners, Log, log_path, message_of, names_another, place_of, program_of, read_at,
+    Banners, Log, log_path, looked_at, message_of, names_another, place_of, program_of,
 };
 use super::reads::Subject;
 use super::settings::{OpensIn, Permission, Settings};
@@ -16,7 +16,7 @@ use ducktape_locale::{Phrase, Tongue, Words};
 pub use view_wire::methods::NoticeKind;
 use view_wire::methods::{
     Delivery, NoticeCount, Notification, PartRead, ReadMark, ReadPart, ReadPlace, ReadStart,
-    ReadsOwed, ReadsTaken, SealedMark, SlotItem,
+    ReadsOwed, ReadsTaken, SealedMark, SlotItem, Unseen,
 };
 
 /// One banner as the host words it; a later one under the same non-empty
@@ -469,7 +469,7 @@ impl Center {
         let read = about.read
             || passed.read
             || attending
-            || read_at(&log.reads.places, &post.link, about.thread);
+            || looked_at(&log.reads.places, &post.link, about.thread);
         let done = passed.done;
         if let (true, Some(seen)) = (attending, about.change) {
             log.read_here(&ReadMark::Item {
@@ -510,6 +510,7 @@ impl Center {
         let log = self.log_of(chain);
         let shown = log.log(program, view, post, about, wall);
         log.alert_logged(alert);
+        log.message_logged(&notice.link);
         self.touch();
         let stale = until != 0 && until <= seconds;
         let raises_nothing = shown || read || heard || stale;
@@ -638,7 +639,9 @@ impl Center {
                 if !opens {
                     return false;
                 }
-                log.rows.change(id, |entry| entry.read = true);
+                if let Some(read) = log.rows.change(id, |entry| entry.read = true) {
+                    log.read_by_hand(&read);
+                }
             }
             None if names_another(&notice.link, chain) => return false,
             None => {
@@ -786,6 +789,14 @@ impl Center {
         rows + device.filter(|entry| listed(entry)).count()
     }
 
+    /// Whether a notice of a message of `conversation` on `chain` is unread.
+    pub fn has_unread_of(&self, chain: &str, conversation: &str) -> bool {
+        let log = self.chains.get(chain);
+        log.is_some_and(|log| log.rows.has_unread_of(conversation))
+    }
+
+    /// Each item of `chain` with something that shows as new: an unread notice, unless it is of a message its
+    /// conversation is read past.
     pub fn unread_items(&self, chain: &str) -> Vec<UnreadItem> {
         (self.chains.get(chain)).map_or_else(Vec::new, |log| log.rows.unread_items())
     }
@@ -847,6 +858,7 @@ impl Center {
         }
         let log = self.log_of(chain);
         let entry = log.rows.change(id, |entry| entry.read = true)?;
+        log.read_by_hand(&entry);
         let of_a_change = entry.change.filter(|_| message_of(&entry.link).is_none());
         if let Some(seen) = of_a_change {
             log.read_here(&ReadMark::Notice {
@@ -955,8 +967,8 @@ impl Center {
         tags
     }
 
-    /// A view on `chain` drew `shown`: its place there moves on, never back, and the rows it
-    /// passed are read. The banners of those, or none where neither changed.
+    /// A view on `chain` drew `shown`: its place there moves on, never back, and the rows of what was
+    /// looked at are read. The banners of those, or none where neither changed.
     pub fn shown(&mut self, chain: &str, shown: &ReadPlace) -> Option<Banners> {
         self.hold(chain);
         let Center { chains, moves, .. } = self;
@@ -1005,7 +1017,11 @@ impl Center {
         };
         let places = (conversations.into_iter())
             .filter_map(|conversation| Some((conversation, log.reads.places.get(conversation)?)))
-            .map(|(conversation, place)| place_of(conversation, place))
+            .filter(|(_, place)| !place.is_unread())
+            .map(|(conversation, place)| ReadPlace {
+                unseen: Unseen::default(),
+                ..place_of(conversation, place)
+            })
             .collect();
         (places, self.moves)
     }
@@ -1016,7 +1032,9 @@ impl Center {
         }
         self.moves += 1;
         let moves = self.moves;
-        self.log_of(chain).moved_at(moves);
+        let log = self.log_of(chain);
+        log.moved_at(moves);
+        log.show_as_new_what_is_past_each_place();
         self.touch();
         self.flush_chain(chain);
         true
