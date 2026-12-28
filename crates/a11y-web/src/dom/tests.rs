@@ -529,6 +529,31 @@ fn words_said_again_behind_a_dialog_come_as_a_new_element() {
     );
 }
 
+#[wasm_bindgen_test]
+fn what_the_page_speaks_moves_nothing_off_what_is_drawn() {
+    let desk = Desk::new();
+    let mut copy = button("Copy");
+    copy.set_bounds(Rect {
+        x0: 10.,
+        y0: 20.,
+        x1: 50.,
+        y1: 40.,
+    });
+    desk.tell(vec![(2, copy.clone())], 1);
+    let top = || {
+        let canvas = desk.on.canvas.get_bounding_client_rect().top();
+        desk.element("ax-2").get_bounding_client_rect().top() - canvas
+    };
+    let drawn = top();
+    copy.set_children([NodeId(3)]);
+    desk.tell(vec![(2, copy), (3, named(Role::Status, "Copied"))], 1);
+    assert_eq!(
+        desk.element(SPEAKER).text_content().as_deref(),
+        Some("Copied")
+    );
+    assert_eq!(top(), drawn);
+}
+
 fn rows(by: f64) -> Vec<(u64, Node)> {
     let at = |node: &mut Node, y0, y1| {
         node.set_bounds(Rect {

@@ -107,6 +107,7 @@ impl Adapter {
         let announcer = document.create_element("div")?.dyn_into::<HtmlElement>()?;
         announcer.set_attribute("role", "status")?;
         announcer.set_id(SPEAKER);
+        style(&announcer, &[("position", "absolute")])?;
         root.append_child(&announcer)?;
         let held = Rc::new(Held {
             document,
