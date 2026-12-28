@@ -1,6 +1,7 @@
-//! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`) or answers `/v1/status`,
-//! as a node serving its web app does, else the node this browser reached for the opened link's network, or with no link
-//! the last it reached.
+//! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`), this browser keeps a
+//! founding of the node there, or it answers `/v1/status`, as a node serving its web app does; else the node this browser
+//! reached for the opened link's network, or with no link the last it reached. None for an address that asks for a
+//! network yet to be reached.
 
 use ducktape_host::backend::NetworkRecord;
 
@@ -9,10 +10,19 @@ pub fn page() -> web_sys::Window {
 }
 
 pub fn setup_asked() -> Option<String> {
-    let hash = page().location().hash().ok()?;
+    let location = page().location();
+    let hash = location.hash().ok()?;
     let code = hash.strip_prefix("#setup=")?.to_owned();
-    crate::tab_history::drop_fragment();
+    let address = location.href().unwrap_or_default();
+    crate::tab_history::stand_at(address.split('#').next().unwrap_or_default());
     (!code.is_empty()).then_some(code)
+}
+
+/// The code of the founding this browser keeps for the node that serves the page: one left halfway is gone on with, as
+/// its setup link would, since the network's desk stands empty until it is over.
+pub async fn setup_left() -> Option<String> {
+    let store = crate::os::kept_secrets()?;
+    ducktape_host::session::code_kept_for(&origin(), store).await
 }
 
 pub fn origin() -> String {
@@ -38,6 +48,9 @@ pub fn reached_before(links: &[String], networks: &[NetworkRecord]) -> Option<St
     let Some(link) = links.first() else {
         return last_reached();
     };
+    if ducktape_app::asks_for_a_network(links) {
+        return None;
+    }
     if link.starts_with(ducktape_app::ADDRESS_SCHEME) {
         return last_reached();
     }
@@ -109,6 +122,13 @@ mod tests {
             reached_before(&address, &recent).as_deref(),
             Some("https://last.example")
         );
+    }
+
+    #[wasm_bindgen_test]
+    fn an_address_that_asks_for_a_network_opens_on_none_reached_before() {
+        let recent = [reached("https://last.example", "lastpond", [1; 32], 2)];
+        let address = ["ducktape:connect".to_owned()];
+        assert_eq!(reached_before(&address, &recent), None);
     }
 
     #[wasm_bindgen_test]

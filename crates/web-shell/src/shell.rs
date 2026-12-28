@@ -1,5 +1,6 @@
-//! Which shell a page starts: the phone's on a touch-first browser, else the desk; the desk too for a link that
-//! carries a setup code, since only the desk founds a network.
+//! Which shell a page starts: the phone's on a touch-first browser, else the desk; the desk too where a network is
+//! to be founded, by a link that carries a setup code or a founding this browser left halfway, since only the desk
+//! founds one.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shell {

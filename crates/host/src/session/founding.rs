@@ -1276,15 +1276,11 @@ impl Founding {
         let Stage::Attached(attached) = &self.state.stage else {
             return;
         };
-        let consent = self.founder.as_ref().map(|founder| &founder.consent);
-        let network = match founding::over(consent) {
-            Ok(consent) => consent.network.clone(),
-            Err(why) => {
-                self.forget(cx);
-                self.edit(|state| state.node = Found::Nowhere, cx);
-                return self.fail(why, cx);
-            }
+        let Some(founder) = &self.founder else {
+            let endpoint = attached.endpoint.clone();
+            return self.connect_instead(endpoint, cx);
         };
+        let network = founder.consent.network.clone();
         let steps = attached
             .heard
             .as_ref()
@@ -1301,6 +1297,15 @@ impl Founding {
         self.opening = None;
         self.stage(Stage::Opening(opening), cx);
         self.open_again(cx);
+    }
+
+    /// The node's network stands, and nobody here founded it: the app goes to it as to any other.
+    fn connect_instead(&mut self, endpoint: String, cx: &mut Context<Self>) {
+        self.forget(cx);
+        self.leave(cx);
+        let source = (self.reach.status)(&endpoint);
+        self.session
+            .update(cx, |session, cx| session.identify(endpoint, source, cx));
     }
 
     fn bring_back(&mut self, cx: &mut Context<Self>) {
@@ -1498,10 +1503,26 @@ impl Record {
     }
 }
 
+/// The code of the founding this device keeps for the node at `origin`, in `store`: a page that node serves goes on
+/// with it, as its setup link does.
+pub async fn code_kept_for(origin: &str, store: &dyn crate::contract::Secrets) -> Option<String> {
+    let kept = kept_in(store).await;
+    let record = kept.unwrap_or_else(|error| {
+        tracing::info!(target: "ducktape::app", error = %error.of(Tongue::English), "the founding this device keeps was not read");
+        None
+    });
+    let of_that_node = record.filter(|record| record.endpoint == origin);
+    of_that_node.map(|record| record.code)
+}
+
 async fn kept() -> Result<Option<Record>, Phrase> {
-    let Some(store) = crate::contract::os().secrets() else {
-        return Ok(None);
-    };
+    match crate::contract::os().secrets() {
+        Some(store) => kept_in(store).await,
+        None => Ok(None),
+    }
+}
+
+async fn kept_in(store: &dyn crate::contract::Secrets) -> Result<Option<Record>, Phrase> {
     let read = store.get(RECORD).await;
     let Some(bytes) = read.map_err(|refused| refused.sentence())? else {
         return Ok(None);

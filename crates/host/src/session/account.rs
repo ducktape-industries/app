@@ -646,6 +646,19 @@ impl Account {
         self.open_key(false, cx);
     }
 
+    /// The network in hand is gone to: where the address step is up, its own step takes that one's place.
+    pub fn come_to(&mut self, cx: &mut Context<Self>) {
+        let asks_for_an_address = self.screen(cx) == Screen::Connect;
+        if !asks_for_an_address || self.keyring.is_empty() {
+            return;
+        }
+        self.show(self.entry_screen(), cx);
+        match self.state.key {
+            backend::KeySeat::Open(_) => self.opened(cx),
+            _ => self.open_device_key(cx),
+        }
+    }
+
     /// No window shows this network: its key asks nobody from now on.
     pub fn leave_unattended(&mut self) {
         self.attended = false;

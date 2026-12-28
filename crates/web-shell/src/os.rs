@@ -63,6 +63,12 @@ impl WebOs {
     }
 }
 
+/// The secrets the page keeps, none where the browser seals nothing.
+pub fn kept_secrets() -> Option<&'static dyn Secrets> {
+    let sealing = crate::node::page().is_secure_context();
+    sealing.then_some(&secrets::WebSecrets as &dyn Secrets)
+}
+
 fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
     use commonware_codec::{Copying, DecodeExt as _};
     use rand::RngCore as _;
@@ -164,8 +170,7 @@ impl OsServices for WebOs {
     }
 
     fn secrets(&self) -> Option<&dyn Secrets> {
-        let sealing = crate::node::page().is_secure_context();
-        sealing.then_some(&secrets::WebSecrets as &dyn Secrets)
+        kept_secrets()
     }
 
     fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {

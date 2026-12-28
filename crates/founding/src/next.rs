@@ -200,10 +200,6 @@ pub fn moved(last: Option<Watching>, setup: &Setup) -> bool {
     }
 }
 
-pub fn over(consent: Option<&Consent>) -> Result<&Consent, Phrase> {
-    consent.ok_or_else(|| FOUNDED_ALREADY.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,13 +342,6 @@ mod tests {
         assert!(moved(last, &setup(4, 3)));
         assert!(!moved(last, &setup(4, 2)));
         assert!(!moved(last, &setup(4, 1)));
-    }
-
-    #[test]
-    fn an_over_founding_is_done_for_its_founder_and_founded_already_for_anyone_else() {
-        let founder = consent();
-        assert_eq!(over(Some(&founder)), Ok(&founder));
-        assert_eq!(over(None), Err(FOUNDED_ALREADY.into()));
     }
 
     #[test]

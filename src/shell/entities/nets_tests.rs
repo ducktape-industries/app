@@ -791,6 +791,17 @@ fn added(two: &Two, cx: &mut TestAppContext) -> WindowKey {
         .expect("a console in front")
 }
 
+#[gpui_kit::test]
+fn a_browser_adds_a_network_in_a_tab_that_asks_for_one(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
+    let two = two("nets-added-in-a-tab", cx);
+    host_for_test(TestHost::Web);
+    windows_asked_for_test();
+    act(&two, ducktape_host::session::NetworkAction::Add, &two.b, cx);
+    let asked = [(TestHost::Web, "ducktape:connect".to_owned())];
+    assert_eq!(windows_asked_for_test(), asked);
+}
+
 fn keys(app: &Entities, cx: &TestAppContext) -> Vec<WindowKey> {
     (app.windows).read_with(cx, |windows, _| {
         windows.by_window().keys().copied().collect()
@@ -1909,6 +1920,27 @@ fn a_network_that_finishes_signing_in_behind_comes_forward_as_a_desk(cx: &mut Te
         launcher,
         "a network locked behind keeps its desk's size, {desk:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_network_already_answering_is_gone_to_from_the_address_step(cx: &mut TestAppContext) {
+    let two = two("nets-gone-to", cx);
+    let to_connect = |cx: &mut TestAppContext| {
+        (two.b.screen).update(cx, |screen, cx| _ = screen.set(Screen::Connect, cx));
+        assert!(
+            to_b(&two.app, two.console, cx) == two.b,
+            "B got a second Net"
+        );
+        two.b.screen.read_with(cx, |screen, _| *screen.get())
+    };
+    assert_ne!(to_connect(cx), Screen::Connect, "its key is not opened yet");
+    (two.b.account).update(cx, |account, _| {
+        account
+            .seat()
+            .answer_open(Ok(Some(super::account_tests::key(0xcd))))
+    });
+    cx.run_until_parked();
+    assert_ne!(to_connect(cx), Screen::Connect, "its key is open");
 }
 
 #[gpui_kit::test]

@@ -20,7 +20,7 @@ mod update;
 #[cfg(unix)]
 mod widgets;
 
-pub use shell::address::{ADDRESS_SCHEME, open_web_window};
+pub use shell::address::{ADDRESS_SCHEME, asks_for_a_network, open_web_window};
 
 /// Whether this is the process `test` of `module` has to itself: where it is not, the test runs again in one
 /// that is, and fails here if it failed there or no test there has that name.

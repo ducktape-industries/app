@@ -219,15 +219,12 @@ fn entry_of(state: &JsValue) -> Option<usize> {
     Some(state.as_f64()? as usize)
 }
 
-/// Takes what follows `#` out of the tab's address, in the entry the tab stands at.
-pub(crate) fn drop_fragment() {
-    let dropped = crate::node::page().location().href().and_then(|address| {
-        let list = history()?;
-        let address = address.split('#').next();
-        list.replace_state_with_url(&list.state()?, "", address)
-    });
-    if let Err(error) = dropped {
-        web_sys::console::error_2(&"the address keeps its fragment".into(), &error);
+/// Makes `address` the tab's, in the entry the tab stands at: what an address asks once is not asked again by a reload.
+pub(crate) fn stand_at(address: &str) {
+    let standing =
+        history().and_then(|list| list.replace_state_with_url(&list.state()?, "", Some(address)));
+    if let Err(error) = standing {
+        web_sys::console::error_2(&"the tab keeps its address".into(), &error);
     }
 }
 

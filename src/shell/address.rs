@@ -13,6 +13,8 @@ pub(crate) enum Address {
     Link(String),
     /// A network's console, by its chain; the one in front with none.
     Desk(Option<String>),
+    /// A console on no network yet, which asks for the node of one.
+    Connect,
     /// The app's help.
     Help,
     /// What the app holds in memory.
@@ -31,6 +33,12 @@ pub(crate) enum Address {
     Account,
     /// The notifications menu.
     Notifications,
+}
+
+/// Whether a launch by these links opens on no network, to ask for one, whichever this device reached before.
+pub fn asks_for_a_network(links: &[String]) -> bool {
+    let mut addresses = links.iter().filter_map(|link| Address::read(link));
+    addresses.any(|address| address == Address::Connect)
 }
 
 pub fn open_web_window(
@@ -74,6 +82,7 @@ impl Address {
         match (surface, rest) {
             ("desk", None) => Some(Self::Desk(None)),
             ("desk", Some(chain)) => Some(Self::Desk(Some(chain.to_owned()))),
+            ("connect", None) => Some(Self::Connect),
             ("settings", Some("last")) => Some(Self::Settings(None)),
             ("settings", Some(page)) => {
                 SettingsPage::of_slug(page).map(|page| Self::Settings(Some(page)))
@@ -97,6 +106,7 @@ impl fmt::Display for Address {
             Self::Link(link) => formatter.write_str(link),
             Self::Desk(None) => write!(formatter, "{ADDRESS_SCHEME}desk"),
             Self::Desk(Some(chain)) => write!(formatter, "{ADDRESS_SCHEME}desk/{chain}"),
+            Self::Connect => write!(formatter, "{ADDRESS_SCHEME}connect"),
             Self::Help => write!(formatter, "{ADDRESS_SCHEME}help"),
             Self::Memory => write!(formatter, "{ADDRESS_SCHEME}memory"),
             Self::HaloLog => write!(formatter, "{ADDRESS_SCHEME}halo-log"),
@@ -122,6 +132,7 @@ mod tests {
     fn every_app_address_reads_back_as_the_address_that_wrote_it() {
         let addresses = [
             Address::Desk(None),
+            Address::Connect,
             Address::Desk(Some("duckpond-725bcad1".into())),
             Address::Help,
             Address::Memory,

@@ -127,6 +127,7 @@ async fn answered(client: &Client, asking: &Asking, ask: &SetupAsk) -> Result<As
 enum Asked {
     Opened(Vec<u8>),
     AnotherRun(Vec<u8>),
+    /// The founding is over: the run that ended it says so, and one begun since serves its network alone.
     Over,
     /// The node reads no ask like it and did nothing.
     Unknown,
@@ -147,6 +148,11 @@ async fn asked(client: &Client, asking: &Asking, plain: &[u8]) -> Result<Asked, 
         Ok(SetUp::AnotherRun(run)) => Ok(Asked::AnotherRun(run)),
         Err(Error::Failed { status: 410, .. }) => Ok(Asked::Over),
         Err(Error::Failed { status: 400, .. }) => Ok(Asked::Unknown),
+        Err(Error::Failed { status: 404, .. }) => match client.status().await {
+            Ok(_) => Ok(Asked::Over),
+            Err(Error::Failed { status: 404, .. }) => Err(OLDER_NODE.into()),
+            Err(unread) => Err(unread.said()),
+        },
         Err(error) => Err(refused(error)),
     }
 }
@@ -157,7 +163,6 @@ fn refused(error: Error) -> Phrase {
             "That setup code does not match this node.",
             "설정 코드가 이 노드와 맞지 않습니다.",
         ),
-        Error::Failed { status: 404, .. } => OLDER_NODE.into(),
         error => error.said(),
     }
 }
@@ -187,7 +192,7 @@ mod tests {
     use ducktape_locale::Tongue;
     use node_seal::channel::{Answering, Untaken};
     use noded_client::wire::setup::Named;
-    use noded_client::wire::{Waiting, route};
+    use noded_client::wire::{Status, Waiting, route};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     #[test]
@@ -200,15 +205,14 @@ mod tests {
 
     #[test]
     fn a_refused_setup_says_what_the_node_meant() {
-        let failed = |status| Error::Failed {
-            status,
+        let failed = Error::Failed {
+            status: 403,
             sentence: String::new(),
         };
         assert_eq!(
-            refused(failed(403)).of(Tongue::English),
+            refused(failed).of(Tongue::English),
             &"That setup code does not match this node."
         );
-        assert_eq!(refused(failed(404)), OLDER_NODE.into());
     }
 
     #[test]
@@ -315,6 +319,48 @@ mod tests {
             replayed.is_err(),
             "the answer to an ask before this one was taken: {replayed:?}"
         );
+    }
+
+    async fn watched_at_a_node_without_setup(status: &str, body: &[u8]) -> Result<Heard, Phrase> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
+        let asking = asking(&SetupCode::mint().to_string()).unwrap();
+        let node = async {
+            let (stream, _) = sent(&listener).await;
+            answers(stream, "404 Not Found", b"").await;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = [0; 1024];
+            let read = stream.read(&mut head).await.unwrap();
+            let asked = String::from_utf8_lossy(&head[..read]).into_owned();
+            assert!(asked.contains(route::STATUS), "{asked}");
+            answers(stream, status, body).await;
+        };
+        let watching = watch(&client, &asking, &[], setup(2).standing());
+        futures::future::join(node, watching).await.1
+    }
+
+    #[tokio::test]
+    async fn a_node_begun_again_since_its_founding_is_founded_and_one_on_no_network_is_older() {
+        let status = abi::encode(&Status {
+            network: "pond".to_owned(),
+            time: 1,
+            block_time_ms: 2,
+            epoch_length: 3,
+            height: 4,
+            tip: [5; 32],
+            root: abi::Root([6; 32]),
+            epoch: 7,
+            identity: vec![8],
+            contract: noded_client::wire::NODE_CONTRACT,
+            genesis: [9; 32],
+            roles: abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]),
+        });
+        let founded = watched_at_a_node_without_setup("200 OK", &status).await;
+        assert_eq!(founded, Ok(Heard::Over));
+        let unfounded = watched_at_a_node_without_setup("404 Not Found", b"").await;
+        assert_eq!(unfounded, Err(OLDER_NODE.into()));
+        let unread = watched_at_a_node_without_setup("503 Service Unavailable", b"").await;
+        assert!(unread.is_err_and(|why| why != OLDER_NODE.into()));
     }
 
     async fn a_korean_founder_watches_then_names(

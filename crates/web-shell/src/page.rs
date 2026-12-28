@@ -163,20 +163,30 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 
 async fn boot() {
     crate::tab_history::follow();
-    let setup = crate::node::setup_asked();
-    let shell = Shell::of(crate::os::touch_is_the_primary_pointer(), setup.is_some());
-    let node = match setup {
-        Some(_) => Some(crate::node::origin()),
-        None => crate::node::served().await,
-    };
-    let disk = match kept_files().await {
-        Ok(disk) => disk,
-        Err(error) => return show_unread(&error),
-    };
+    let setup_asked = crate::node::setup_asked();
     let path = crate::node::page()
         .location()
         .pathname()
         .unwrap_or_default();
+    let links = opened_by(&path);
+    let asks_for_a_network = ducktape_app::asks_for_a_network(&links);
+    if asks_for_a_network {
+        crate::tab_history::stand_at(&format!("{PAGE_PATH}/"));
+    }
+    let disk = match kept_files().await {
+        Ok(disk) => disk,
+        Err(error) => return show_unread(&error),
+    };
+    let setup = match setup_asked {
+        None if !asks_for_a_network => crate::node::setup_left().await,
+        asked => asked,
+    };
+    let shell = Shell::of(crate::os::touch_is_the_primary_pointer(), setup.is_some());
+    let node = match setup {
+        Some(_) => Some(crate::node::origin()),
+        None if asks_for_a_network => None,
+        None => crate::node::served().await,
+    };
     gpui_kit::platform::web_init();
     let platform = Rc::new(
         gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
@@ -198,7 +208,7 @@ async fn boot() {
     };
     let os = crate::os::WebOs::new(disk, shell);
     let handle = application
-        .run_embedded(move |cx: &mut App| launch(node, path, os, setup, shell, reader, cx));
+        .run_embedded(move |cx: &mut App| launch(node, links, os, setup, shell, reader, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -230,7 +240,7 @@ fn follow_visibility(inbound: Inbound) {
 
 fn launch(
     node: Option<String>,
-    path: String,
+    links: Vec<String>,
     os: crate::os::WebOs,
     setup: Option<String>,
     shell: Shell,
@@ -255,7 +265,6 @@ fn launch(
     let os: Arc<dyn OsServices> = Arc::new(os);
     ducktape_host::contract::install(os.clone());
     crate::reader::offer(reader);
-    let links = opened_by(&path);
     let node =
         node.or_else(|| crate::node::reached_before(&links, &ducktape_host::backend::networks()));
     let boot = Boot {

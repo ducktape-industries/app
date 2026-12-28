@@ -169,7 +169,7 @@ impl Nets {
         self.open.quit();
     }
 
-    fn chain_of_net(&self, net: &Net, cx: &App) -> Option<String> {
+    pub(crate) fn chain_of_net(&self, net: &Net, cx: &App) -> Option<String> {
         let held = self.held.iter().find(|held| held.net == *net);
         let asked = held.and_then(|held| held.asked_for.clone().or_else(|| held.kept_for.clone()));
         asked.or_else(|| chain_bound_to(net, cx))

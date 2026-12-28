@@ -14,7 +14,7 @@ use super::{
 };
 use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
 use crate::runtime::{ItemAsked, WindowKey};
-use crate::shell::address::Address;
+use crate::shell::address::{Address, asks_for_a_network};
 use crate::shell::ink::Ink;
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::layouts::{self, DrawnLayout};
@@ -1739,7 +1739,10 @@ impl Windows {
         let chain =
             Some(own.net.session.read(cx).get().chain.clone()).filter(|chain| !chain.is_empty());
         let address = match own.kind {
-            WindowKind::Console => Address::Desk(chain),
+            WindowKind::Console => match self.nets.read(cx).chain_of_net(&own.net, cx) {
+                Some(chain) => Address::Desk(Some(chain)),
+                None => Address::Connect,
+            },
             WindowKind::Dialog(asked) => {
                 let open = (*own.overlays.read(cx).get()).unwrap_or(asked);
                 Address::of_overlay(open, chain)
@@ -2041,6 +2044,7 @@ impl Windows {
                     None => self.raise_console(cx),
                 }
             }
+            Address::Connect => self.add(cx),
             Address::Help => self.open_help(cx),
             Address::Memory => self.open_memory(cx),
             Address::HaloLog => self.open_halo_log(cx),
@@ -3282,6 +3286,7 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         let in_front = self.nets.read(cx).in_front();
+        let in_front = in_front.filter(|_| !asks_for_a_network(&launch.args));
         let named = connect.is_some();
         let front = match &connect {
             Some(node) => self.chain_of_node(node, cx),
@@ -3326,10 +3331,15 @@ impl Windows {
 
     pub(crate) fn hold_links(&mut self, args: Vec<String>, cx: &mut Context<Self>) {
         let addresses = args.iter().filter_map(|arg| Address::read(arg));
-        self.held_addresses.extend(addresses);
+        let (now, held): (Vec<_>, Vec<_>) =
+            addresses.partition(|address| *address == Address::Connect);
+        self.held_addresses.extend(held);
         let links = args.into_iter().filter(|arg| a_link(arg));
         let (invites, links): (Vec<_>, Vec<_>) =
             links.partition(|link| ducktape_host::backend::holds_access(link));
+        for address in now {
+            self.open_address(address, cx);
+        }
         for invite in invites {
             self.join_by(invite, cx);
         }
@@ -4310,6 +4320,7 @@ impl Windows {
         if !here {
             Nets::connect_at(&net, node, source, answered, cx);
         }
+        (net.account).update(cx, |account, cx| account.come_to(cx));
         net
     }
 

@@ -1,10 +1,10 @@
 use super::{
     Arrived, Attached, Course, Entry, Founded, Founder, Founding, FoundingState, Heard as Drawn,
-    INSTALL, Link, NOT_YET, NodeAt, Progress, Record, Screen, SessionState, Stage, Unnamed,
-    courses, install_steps, reach, unreached,
+    INSTALL, Identified, Link, NOT_YET, NodeAt, Progress, Record, Screen, SessionState, Stage,
+    Unnamed, courses, install_steps, reach, unreached,
 };
 use crate::teardown::{Found, Step, What};
-use ducktape_founding::{Consent, FOUNDED_ALREADY, Heard};
+use ducktape_founding::{Consent, Heard};
 use ducktape_locale::{Phrase, Tongue, phrase};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::setup::{Choice, Input, InputKind};
@@ -493,19 +493,6 @@ fn a_founding_is_left_after_the_founder_pressed_found_too(cx: &mut TestAppContex
     assert!(matches!(shown, Screen::Connect), "{shown:?}");
 }
 
-#[gpui_kit::test]
-fn a_founding_another_device_founded_is_still_left(cx: &mut TestAppContext) {
-    let at = Attaching::new(cx);
-    at.hear(8, Waiting::Done, cx);
-    let open = at
-        .founding
-        .read_with(cx, |founding, _| courses(founding.get()));
-    assert!(open.contains(&Course::Leave), "{open:?}");
-    at.founding
-        .update(cx, |founding, cx| founding.take(Course::Leave, cx));
-    assert_eq!(at.stage(cx), Stage::Closed);
-}
-
 #[test]
 fn every_founding_state_has_a_way_on_or_out() {
     let mut failed = install_steps(1);
@@ -615,29 +602,39 @@ fn way_on_or_out(state: &FoundingState, open: &[Course]) {
 }
 
 #[gpui_kit::test]
-fn a_founding_the_node_ended_without_the_founders_press_says_the_node_is_founded(
-    cx: &mut TestAppContext,
-) {
-    let at = Attaching::new(cx);
-    at.founding.update(cx, |founding, cx| {
-        founding.heard(Heard::Over, cx);
-    });
-    let error = at
-        .founding
-        .read_with(cx, |founding, _| founding.get().error.clone());
-    assert_eq!(error, FOUNDED_ALREADY.into());
-}
-
-#[gpui_kit::test]
-fn a_founding_the_node_says_is_done_without_the_founders_press_says_the_node_is_founded(
-    cx: &mut TestAppContext,
-) {
-    let at = Attaching::new(cx);
-    at.hear(8, Waiting::Done, cx);
-    let error = at
-        .founding
-        .read_with(cx, |founding, _| founding.get().error.clone());
-    assert_eq!(error, FOUNDED_ALREADY.into());
+fn a_node_whose_network_was_founded_elsewhere_is_told_to_the_shell(cx: &mut TestAppContext) {
+    let ended = |at: &Attaching, cx: &mut TestAppContext| {
+        at.founding
+            .update(cx, |founding, cx| founding.heard(Heard::Over, cx))
+    };
+    let done = |at: &Attaching, cx: &mut TestAppContext| at.hear(8, Waiting::Done, cx);
+    for over in [ended as fn(&_, &mut _), done] {
+        let at = Attaching::new(cx);
+        let session = at.founding.update(cx, |founding, _| {
+            let founded = super::super::tests::source(|_| Ok(super::super::tests::status(1))).0;
+            founding.reach.status = std::rc::Rc::new(move |_: &str| founded.clone());
+            founding.session.clone()
+        });
+        let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let telling = told.clone();
+        cx.update(|cx| {
+            cx.subscribe(&session, move |_, node: &Identified, _| {
+                telling.borrow_mut().push(node.origin.clone())
+            })
+            .detach()
+        });
+        over(&at, cx);
+        cx.run_until_parked();
+        assert_eq!(at.stage(cx), Stage::Closed);
+        let screen = at.screen.read_with(cx, |screen, _| *screen.get());
+        assert_eq!(screen, Screen::Connect);
+        assert_eq!(*told.borrow(), std::slice::from_ref(&at.node));
+        let connected = session.read_with(cx, |session, _| session.get().connected);
+        assert!(
+            !connected,
+            "the founding took the network for its own session"
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -982,6 +979,35 @@ fn a_setup_link_opened_again_goes_on_with_the_founding_this_device_keeps(cx: &mu
     });
     let after = founding.read_with(cx, |founding, _| standing(founding));
     assert_eq!(after, (false, Some(kept), true));
+}
+
+struct Keeps(Record);
+
+impl crate::contract::Secrets for Keeps {
+    fn get(
+        &self,
+        name: &str,
+    ) -> rt::Fut<'static, Result<Option<Vec<u8>>, crate::contract::KeyRefusal>> {
+        assert_eq!(name, super::RECORD);
+        let kept = serde_json::to_vec(&self.0).unwrap();
+        Box::pin(std::future::ready(Ok(Some(kept))))
+    }
+
+    fn set(
+        &self,
+        _: &str,
+        _: Option<Vec<u8>>,
+    ) -> rt::Fut<'static, Result<(), crate::contract::KeyRefusal>> {
+        unreachable!("asking for a code writes nothing")
+    }
+}
+
+#[test]
+fn a_founding_left_is_found_again_at_its_own_node_and_no_other() {
+    let kept = Keeps(record("http://127.0.0.1:8545"));
+    let left_at = |origin| futures::executor::block_on(super::code_kept_for(origin, &kept));
+    assert_eq!(left_at("http://127.0.0.1:8545"), Some(kept.0.code.clone()));
+    assert_eq!(left_at("http://127.0.0.1:8546"), None);
 }
 
 #[gpui_kit::test]

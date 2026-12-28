@@ -886,6 +886,37 @@ fn a_network_kept_open_behind_comes_back_behind_the_one_in_front(cx: &mut TestAp
     );
 }
 
+const PASSED_BY: &str = "passed-by#2f2f2f2f";
+const PASSED_BY_NODE: &str = "http://127.0.0.1:28";
+
+#[gpui_kit::test]
+fn a_launch_that_asks_for_a_network_goes_to_none_kept_open(cx: &mut TestAppContext) {
+    kept_open(&[(PASSED_BY, PASSED_BY_NODE, 4)]);
+    let app = unconnected(cx);
+    (app.screen).update(cx, |screen, cx| _ = screen.set(Screen::Connect, cx));
+    app.windows.update(cx, |windows, cx| {
+        assert!(windows.console().is_some(), "no console asks yet");
+        let launch = crate::profile::Launch {
+            args: vec!["ducktape:connect".to_owned()],
+            ..crate::profile::Launch::default()
+        };
+        windows.started(None, launch, cx);
+    });
+    cx.run_until_parked();
+    let reaching = app
+        .session
+        .read_with(cx, |session, _| session.get().reaching.clone());
+    assert_eq!(reaching, "");
+    let (home, windows) = app.windows.read_with(cx, |windows, _| {
+        (windows.home().clone(), windows.by_window().len())
+    });
+    assert!(
+        home == app.net,
+        "the network it was not asked for took the front"
+    );
+    assert_eq!(windows, 1, "it asks in the window it opened");
+}
+
 const LOGIN: &str = "at-login#33333333";
 const LOGIN_BEHIND: &str = "at-login-behind#34343434";
 const LOGIN_NODE: &str = "http://127.0.0.1:26";
