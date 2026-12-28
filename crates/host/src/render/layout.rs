@@ -6,6 +6,7 @@ use super::*;
 use crate::render::native_id;
 use crate::runtime::Reveal;
 use gpui_kit::Overflow;
+use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Rolled {
@@ -573,7 +574,11 @@ impl ViewTree {
             } => {
                 return self.follows_the_opened(path, (px(top), px(bottom)), px(drawn_top), cx);
             }
-            Reveal::Row { .. } | Reveal::Field { .. } | Reveal::End => {}
+            Reveal::Row { top, bottom } => {
+                let row = Wanted::row(px(top)..px(bottom));
+                return self.shows_in_every_scroller_around(path, layer, row, cx);
+            }
+            Reveal::Field { .. } | Reveal::End => {}
         }
         let scroller = self.nearest_above(path, layer);
         let from = (scroller.as_ref()).map_or(0, |(key, _)| key.len());
@@ -585,7 +590,6 @@ impl ViewTree {
             return;
         };
         let moved = match wanted {
-            Reveal::Row { top, bottom } => self.show_row(key, handle, px(top), px(bottom)),
             Reveal::Field {
                 top,
                 bottom,
@@ -599,12 +603,55 @@ impl ViewTree {
                 }
             }
             Reveal::End => self.follow_end(key),
-            Reveal::Opens { .. } | Reveal::Opened { .. } => false,
+            Reveal::Row { .. } | Reveal::Opens { .. } | Reveal::Opened { .. } => false,
         };
         if moved {
             self.lets_go_of(key);
             self.touch(key, cx);
         }
+    }
+
+    pub(super) fn shows_in_every_scroller_around(
+        &mut self,
+        path: &[wire::ElementIdWire],
+        layer: usize,
+        mut wanted: Wanted,
+        cx: &mut Context<Self>,
+    ) {
+        let mut inner = path;
+        while let Some((key, scroller)) = self.nearest_above(inner, layer) {
+            wanted = wanted.moved(-self.off_its_place(inner, key.len()).y);
+            let view = self.view_clear_of_what_stays(key, scroller);
+            let stood = scroller.offset().y;
+            let is_in_sight = wanted.is_seen_in(&view);
+            let goes_to = wanted.widest_that_fits(&view);
+            let moved = !is_in_sight && self.show_row(key, scroller, goes_to.start, goes_to.end);
+            wanted = wanted.moved(scroller.offset().y - stood).clipped_to(view);
+            if moved {
+                self.lets_go_of(key);
+                self.touch(key, cx);
+            }
+            inner = key;
+        }
+        let is_scrolled_here = wanted.around.is_some();
+        let is_shown_by_its_embedder = layer == 0 && (self.flows || !is_scrolled_here);
+        if is_shown_by_its_embedder {
+            let Range { start, end } = wanted.moved(-self.off_its_place(inner, 0).y).row;
+            cx.emit(Reveal::Row {
+                top: f32::from(start),
+                bottom: f32::from(end),
+            });
+        }
+    }
+
+    pub(super) fn view_clear_of_what_stays(
+        &self,
+        key: &[wire::ElementIdWire],
+        scroller: &dyn gpui_base::ScrollbarHandle,
+    ) -> Range<Pixels> {
+        let view = self.in_view(key, scroller);
+        let held = (self.scrolls.get(key)).map_or(px(0.), |it| it.stays.held());
+        view.top() + held..view.bottom()
     }
 
     pub(super) fn follow_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
@@ -680,6 +727,47 @@ impl ViewTree {
         self.scrolls
             .get(path)
             .map(|scroller| f32::from(scroller.handle.offset().y))
+    }
+}
+
+/// A row on its way into sight, and what the scroller last asked shows, once one was.
+pub(super) struct Wanted {
+    row: Range<Pixels>,
+    around: Option<Range<Pixels>>,
+}
+
+impl Wanted {
+    pub(super) fn row(row: Range<Pixels>) -> Self {
+        Self { row, around: None }
+    }
+
+    pub(super) fn clipped_to(self, view: Range<Pixels>) -> Self {
+        let clip = |at: Pixels| at.max(view.start).min(view.end);
+        Self {
+            row: clip(self.row.start)..clip(self.row.end),
+            around: Some(view),
+        }
+    }
+
+    fn moved(self, by: Pixels) -> Self {
+        let goes = |it: Range<Pixels>| it.start + by..it.end + by;
+        Self {
+            row: goes(self.row),
+            around: self.around.map(goes),
+        }
+    }
+
+    fn is_seen_in(&self, view: &Range<Pixels>) -> bool {
+        view.start <= self.row.start && self.row.end <= view.end
+    }
+
+    fn widest_that_fits(&self, view: &Range<Pixels>) -> Range<Pixels> {
+        let fits = |it: &&Range<Pixels>| it.end - it.start <= view.end - view.start;
+        self.around
+            .as_ref()
+            .filter(fits)
+            .unwrap_or(&self.row)
+            .clone()
     }
 }
 

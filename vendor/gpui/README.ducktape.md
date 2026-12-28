@@ -250,11 +250,16 @@ Published sources and the Apache-2.0 license retained.
   the bar at its end takes the list to its last item. The items measured are then no longer one run
   from an end of the list, so what moves a list from where it stands (`walked`, for the wheel and
   `scroll_by`) goes over the items next to it and never by a sum of heights over the whole list; what
-  asks whether a list stands at its end asks the items below it (`known_below`).
+  asks whether a list stands at its end asks the items below it (`known_below`). A list sent to its end
+  answers that end at once (`scroll_px_offset_for_scrollbar`), where the published one answers the
+  height of all its items until the next layout, so who moves a list and reads back where it stands is
+  told a place it can stand at.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
   `the_bar_of_a_long_list_counts_the_rows_nobody_measured_and_a_drag_to_its_foot_lands_there`,
-  `after_the_bar_takes_a_list_over_rows_nobody_measured_the_wheel_moves_it_from_where_it_stands`.
+  `after_the_bar_takes_a_list_over_rows_nobody_measured_the_wheel_moves_it_from_where_it_stands`,
+  `crates/host/src/render/tests/shown_through.rs`:
+  `what_holds_a_list_that_goes_to_its_end_for_the_reply_goes_along_by_where_that_end_is`.
 - **A list paused at its end stays where it is as an item grows.** The published `pause_following_tail`
   leaves the list on the anchor it had, and a list that rests at its end has that end for one, so the
   next layout went to the end again; it also follows again as soon as a layout finds it there, which the

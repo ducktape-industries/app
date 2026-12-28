@@ -393,6 +393,7 @@ mod rich_tooltip;
 mod selection;
 mod send_trace;
 mod sheet;
+mod shown_through;
 mod side_buttons;
 #[cfg(target_os = "linux")]
 mod snap;

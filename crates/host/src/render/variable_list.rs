@@ -16,6 +16,7 @@
 //! gpui holds the list's state while it draws the rows, so a row whose look follows the list's
 //! scroll reads `rolled`, never the state: where the list stood as the draw began, or as the list
 //! itself was rendered in it.
+use super::layout::Wanted;
 use super::*;
 use std::collections::HashSet;
 
@@ -294,13 +295,13 @@ impl ViewTree {
         }
         if list.reveal.is_some() {
             let weak = cx.entity().downgrade();
-            let reveal_key = key.clone();
+            let (reveal_key, layer) = (key.clone(), self.layer_from);
             window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     let height_to_come =
                         infers && this.is_to_be_summed_again(&reveal_key, cx.motion_clock());
                     if !height_to_come {
-                        this.reveal_in_list(&reveal_key, cx);
+                        this.reveal_in_list(&reveal_key, layer, cx);
                     }
                 });
             });
@@ -789,32 +790,32 @@ impl ViewTree {
         shifts
     }
 
-    fn reveal_in_list(&mut self, key: &AuthoredPath, cx: &mut Context<Self>) {
+    fn reveal_in_list(&mut self, key: &AuthoredPath, layer: usize, cx: &mut Context<Self>) {
         let Some(list) = self.variable_lists.get_mut(key) else {
             return;
         };
         let Some(reveal) = list.reveal.take() else {
             return;
         };
-        if list.state.max_offset_for_scrollbar().y > px(0.) {
-            return;
-        }
-        let follows_its_tail = list.state.is_following_tail();
+        let state = list.state.clone();
+        let scrolls_itself = state.max_offset_for_scrollbar().y > px(0.);
         let item = match reveal {
-            Reveal::End if follows_its_tail => {
-                return self.reveal_around(key, 0, crate::runtime::Reveal::End, cx);
+            Reveal::End if scrolls_itself => return,
+            Reveal::End if state.is_following_tail() => {
+                return self.reveal_around(key, layer, crate::runtime::Reveal::End, cx);
             }
             Reveal::End => list.item_count.checked_sub(1),
             Reveal::Item(index) => Some(index),
         };
-        let Some(row) = item.and_then(|item| list.state.bounds_for_item(item)) else {
+        let Some(row) = item.and_then(|item| state.bounds_for_item(item)) else {
             return;
         };
-        let row = crate::runtime::Reveal::Row {
-            top: f32::from(row.top()),
-            bottom: f32::from(row.bottom()),
+        let row = Wanted::row(row.top()..row.bottom());
+        let row = match scrolls_itself {
+            true => row.clipped_to(self.view_clear_of_what_stays(key, &state)),
+            false => row,
         };
-        self.reveal_around(key, 0, row, cx);
+        self.shows_in_every_scroller_around(key, layer, row, cx);
     }
 
     fn requests_rows(

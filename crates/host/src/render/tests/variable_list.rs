@@ -1695,7 +1695,7 @@ fn inferred_list(rows: Vec<wire::Node>, cap: f32, name: &str) -> wire::Node {
     list
 }
 
-fn filed_where_it_stands(mut root: wire::Node) -> wire::Node {
+pub(super) fn filed_where_it_stands(mut root: wire::Node) -> wire::Node {
     fn file(node: &mut wire::Node, row: Option<usize>, at: &mut AuthoredPath) {
         let entered = crate::runtime::enter_scope(node, row, at);
         if let wire::Node::List { path, .. } = node {

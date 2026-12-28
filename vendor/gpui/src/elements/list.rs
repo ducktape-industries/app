@@ -977,7 +977,8 @@ impl ListState {
             return Point::new(px(0.), -state.max_scroll_offset());
         }
 
-        Point::new(px(0.), -state.scroll_top_for_scrollbar())
+        let scrolled = state.scroll_top_for_scrollbar();
+        Point::new(px(0.), -scrolled.min(state.max_scroll_offset()))
     }
 
     /// Return the bounds of the viewport in pixels.

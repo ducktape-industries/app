@@ -128,6 +128,22 @@ fn a_control_the_keys_come_to_is_brought_into_sight(cx: &mut gpui_kit::TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_control_the_keys_come_to_is_brought_into_sight_by_every_scroller_around_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut held = div().w_full().h(px(200.)).flex_none().flex().flex_col();
+    held.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let stops = ["one", "two", "three"].map(|key| stop(key, 150.));
+    let held = container_with_style("held", held.style().clone(), stops);
+    let page = vec![words("over", 300.), held, words("under", 300.)];
+    let mut shown = Shown::new(scroller("page", page), cx);
+    shown.a_key("a");
+    shown.focus(&["page", "held", "three"]);
+    assert_eq!(shown.scrolled(&["page", "held"]), Some(-250.));
+    assert_eq!(shown.scrolled(&["page"]), Some(-100.));
+}
+
+#[gpui_kit::test]
 fn a_control_already_shown_is_not_brought_back_from_where_the_reader_went(
     cx: &mut gpui_kit::TestAppContext,
 ) {
