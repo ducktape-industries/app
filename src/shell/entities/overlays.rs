@@ -122,6 +122,7 @@ impl SettingsPage {
         Self::About,
     ];
 
+    /// The pages this app offers.
     pub(crate) fn every() -> impl Iterator<Item = Self> {
         let keeps_networks = ducktape_host::session::keeps_networks();
         (Self::EVERY.iter().copied()).filter(move |page| keeps_networks | (*page != Self::Networks))
@@ -142,8 +143,9 @@ impl SettingsPage {
         }
     }
 
+    /// The page a slug names, offered here or not: an address is read before the shell installs its services.
     pub(crate) fn of_slug(slug: &str) -> Option<Self> {
-        Self::every().find(|page| page.slug() == slug)
+        (Self::EVERY.iter().copied()).find(|page| page.slug() == slug)
     }
 
     pub(crate) fn name(self) -> Phrase {
@@ -475,7 +477,8 @@ impl Overlays {
         any_device_allowed: bool,
         cx: &mut App,
     ) {
-        match page {
+        let offered = page.filter(|page| SettingsPage::every().any(|offered| offered == *page));
+        match offered {
             Some(page) => Self::open_page(this, page, cx),
             None => this.update(cx, |overlays, cx| {
                 overlays.open_settings(any_device_allowed, cx)
@@ -708,6 +711,24 @@ mod tests {
         assert_eq!(open(cx), Some(Overlay::Menu(Popover::Node)));
         overlays.update(cx, |it, cx| it.close(Overlay::Menu(Popover::Account), cx));
         assert_eq!(open(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn an_address_of_a_page_this_app_does_not_offer_opens_settings_on_another(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, overlays) = overlays(cx);
+        for (reads_only, opens) in [
+            (true, SettingsPage::Appearance),
+            (false, SettingsPage::Networks),
+        ] {
+            ducktape_host::contract::testing::reads_only_for_test(reads_only);
+            let named = SettingsPage::of_slug("networks");
+            assert_eq!(named, Some(SettingsPage::Networks));
+            cx.update(|cx| Overlays::show_settings(&overlays, named, false, cx));
+            let open = overlays.read_with(cx, |it, _| *it.get());
+            assert_eq!(open, Some(Overlay::Settings(opens)));
+        }
     }
 
     #[gpui_kit::test]
