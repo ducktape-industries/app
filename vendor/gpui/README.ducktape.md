@@ -12,9 +12,11 @@ Published sources and the Apache-2.0 license retained.
 
 - **Its own tests build and hold here.** The published archive leaves out the workspace its tests are
   built in and two fonts they read: IBM Plex Sans is the app's own, Lilex stands in `test_fonts/` with
-  its license. Two of them held what ours does otherwise: `test_cached_reuse_keeps_entity_subscriptions`
+  its license. Three of them held what ours does otherwise: `test_cached_reuse_keeps_entity_subscriptions`
   waited for the window to be drawn as a leaf changes that only a kept view read, which draws nothing
-  here, and the randomized tree's model kept state for what a hidden box holds, which is not built here.
+  here, `test_fully_visible_bounds_preserve_layout_viewport` for one as the insets change, which here
+  draws only a view that asked for them, and the randomized tree's model kept state for what a hidden box
+  holds, which is not built here.
   Files: `Cargo.toml`, `src/app/test_context.rs`, `src/elements/deferred.rs`, `src/elements/div.rs`,
   `src/randomized_element_tree.rs`, `src/svg_renderer.rs`, `src/window.rs`, `test_fonts/`.
   Tests: `test_cached_reuse_keeps_entity_subscriptions`, `fix_generic_font_families_monospace_resolves_to_lilex`.
@@ -519,14 +521,19 @@ Published sources and the Apache-2.0 license retained.
   - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has the
     keys (`FocusHandle::is_focused`, `contains_focused`, `within_focused`, `Window::focused`), whether
     the window is in front or under the pointer, whether it fills the screen, what frame and controls it
-    has, and which kind of input came last. Its drawing keeps the answers (`Answer`), and a frame draws
-    again the views that would be answered otherwise. The published crate refreshes the window when any
-    of these moves, so a press in another pane drew every pane twice, and one in another window three
-    times; and each time the platform tells of the window's bounds (`Window::bounds_changed`), where here
-    only another size or scale does. What moves an answer asks for a frame (`Window::ask_again`) and
-    never refreshes, and a new thing to ask the window that no notify tells of is a new `Answer`. The
-    platform also tells of what is as it was, and then no frame is asked for
-    (`Window::ask_again_where_otherwise`).
+    has, what the system and the keyboard cover of it and how much of it is in sight (`Window::insets`,
+    `visual_viewport_bounds`, `fully_visible_bounds`), and which kind of input came last. Its drawing
+    keeps the answers (`Answer`), and a frame draws again the views that would be answered otherwise. The
+    published crate refreshes the window when any of these moves, so a press in another pane drew every
+    pane twice, and one in another window three times; and each time the platform tells of the window's
+    bounds (`Window::bounds_changed`), where here only another size or scale does. What moves an answer
+    asks for a frame (`Window::ask_again`) and never refreshes, and a new thing to ask the window that no
+    notify tells of is a new `Answer`. The platform also tells of what is as it was, as iOS does of the
+    insets each time it lays the window out, and then no frame is asked for
+    (`Window::ask_again_where_otherwise`). Nor are those who observe the window's appearance told of one
+    it has already (`Window::appearance_changed`): the app answers by drawing everything in that theme.
+    A platform that samples its geometry as a frame begins (`PlatformWindow::prepare_frame`) says no
+    longer whether it changed, since each view's answer is compared with it.
     A frame keeps the answers of the views it holds and of no other (`Frame::take_answers`): a list lays
     out its rows out of sight in views made for their size alone, and each draw goes through every
     answer kept.
@@ -541,8 +548,8 @@ Published sources and the Apache-2.0 license retained.
   - `Window::refresh` still draws everything.
 
   Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/fit.rs`, `src/window/around.rs`,
-  `src/window/alone.rs`, `src/window/reads.rs`,
-  `src/app.rs`, `src/app/entity_map.rs`, `src/window/a11y.rs`,
+  `src/window/alone.rs`, `src/window/reads.rs`, `src/platform.rs`, `src/geometry.rs`,
+  `src/app.rs`, `src/app/entity_map.rs`, `src/app/test_context.rs`, `src/window/a11y.rs`,
   `src/window/a11y/debug.rs`, `src/scene.rs`, `src/element.rs`, `src/taffy.rs`, `src/taffy/kept.rs`,
   `src/elements/div.rs`, `src/elements/text.rs`, `src/elements/canvas.rs`, `src/elements/svg.rs`,
   `src/elements/img.rs`, `src/elements/image_cache.rs`, `src/elements/animation.rs`,
@@ -645,11 +652,13 @@ Published sources and the Apache-2.0 license retained.
   `a_view_taken_with_the_one_around_it_draws_as_the_keys_reach_it`,
   `a_window_coming_to_the_front_draws_the_views_that_show_it`,
   `a_window_that_fills_the_screen_draws_the_views_that_show_it`,
+  `what_covers_the_window_draws_the_views_that_go_by_it_and_told_again_none`,
   `a_press_and_its_release_draw_the_view_they_land_in`,
   `a_key_takes_the_hover_from_the_view_under_the_pointer_and_draws_no_other`,
   `a_view_drawn_under_the_pointer_gives_the_hover_up_as_the_pointer_leaves`,
   `a_tooltip_draws_the_view_it_is_of`; `crates/host/src/render/tests/page_motion.rs`:
-  `a_line_rolling_in_on_a_page_goes_with_the_finger_between_the_frames_it_asked_for`; and
+  `a_line_rolling_in_on_a_page_goes_with_the_finger_between_the_frames_it_asked_for`;
+  `crates/phone/src/shell.rs`: `an_appearance_turned_and_turned_back_draws_nothing`; and
   `src/shell/panes_tests.rs`:
   `a_switch_between_panes_or_windows_renders_no_view_tree`.
 - **The debug tree says what is hidden.** `Window::debug_a11y_tree_json` leaves `hidden` out in the

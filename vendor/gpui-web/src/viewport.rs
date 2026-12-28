@@ -73,7 +73,7 @@ impl WebViewport {
         &mut self,
         window: &web_sys::Window,
         canvas: &web_sys::HtmlCanvasElement,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<()> {
         let document = window
             .document()
             .ok_or_else(|| anyhow::anyhow!("Missing document"))?;
@@ -132,14 +132,12 @@ impl WebViewport {
             bottom: px((canvas_bounds.bottom() - layout_height + bottom).max(0.) as f32),
             left: px((left - canvas_bounds.left()).max(0.) as f32),
         };
-        let insets = WindowInsets {
+        self.visible_bounds = visible_bounds;
+        self.insets = WindowInsets {
             safe_area,
             ..WindowInsets::default()
         };
-        let changed = self.visible_bounds != visible_bounds || self.insets != insets;
-        self.visible_bounds = visible_bounds;
-        self.insets = insets;
-        Ok(changed)
+        Ok(())
     }
 
     /// Keeps the canvas at its current height while a software keyboard may

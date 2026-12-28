@@ -57,8 +57,8 @@ It is for whoever marked a view or the window since the draw before, said by
   that comes in is.
 - `motion`: something that moves by itself (`Window::moves`).
 - `next_frame`: what asked for the next frame of the display.
-- `window`: the platform told of the window: its size, its place in front, the
-  pointer over it, its look.
+- `window`: the platform told of the window: its size, what the system or the
+  keyboard covers of it, its place in front, the pointer over it, its look.
 - `app`: anything else in the app.
 
 A draw that several things asked for is counted under each, so these add up to

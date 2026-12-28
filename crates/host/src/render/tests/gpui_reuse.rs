@@ -5,10 +5,11 @@ use gpui_kit::base::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, Bounds, BoxShadow, Context, DragMoveEvent,
-    DrawnBounds, Entity, FocusHandle, GaveUp, HitboxBehavior, Hsla, ListAlignment, ListState,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
-    StyledText, TestAppContext, TextLayout, TextRun, TransformationMatrix, VisualTestContext,
-    Whole, Window, black, blue, canvas, deferred, div, fill, green, point, px, red, size,
+    DrawnBounds, Edges, Entity, FocusHandle, GaveUp, HitboxBehavior, Hsla, ListAlignment,
+    ListState, MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    Stateful, StyledText, TestAppContext, TextLayout, TextRun, TransformationMatrix,
+    VisualTestContext, Whole, Window, WindowInsets, black, blue, canvas, deferred, div, fill,
+    green, point, px, red, size,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
@@ -965,6 +966,64 @@ fn a_window_that_fills_the_screen_draws_the_views_that_show_it(cx: &mut TestAppC
         assert_eq!(tops_and_opacities_painted_in(red(), &mut native), shown);
         assert_eq!(renders([&shows, &plain], &native), [showed + drawn, 1]);
     }
+}
+
+#[gpui_kit::test]
+fn what_covers_the_window_draws_the_views_that_go_by_it_and_told_again_none(
+    cx: &mut TestAppContext,
+) {
+    let lit = |is_lit: bool| boxed(10., 10.).bg(if is_lit { red() } else { blue() });
+    let by_the_keyboard = piece(
+        cx,
+        move |window, _| lit(window.insets().ime.bottom > px(0.)),
+    );
+    let by_what_is_in_sight = piece(cx, move |window, _| {
+        lit(window.fully_visible_bounds().size != window.viewport_size())
+    });
+    let plain = piece(cx, |_, _| boxed(10., 10.));
+    let rows = [by_the_keyboard, by_what_is_in_sight, plain];
+    let mut native = stacked(&rows, cx);
+    native.update(|_, cx| listen(cx));
+    let drew = |native: &mut VisualTestContext, tell: &dyn Fn(&VisualTestContext)| {
+        let before = renders(rows.each_ref(), native);
+        tell(native);
+        native.run_until_parked();
+        let after = renders(rows.each_ref(), native);
+        let rendered: [usize; 3] = std::array::from_fn(|row| after[row] - before[row]);
+        (rendered, !drawn().is_empty())
+    };
+    let keyboard = |height: f32| {
+        move |native: &VisualTestContext| {
+            let ime = Edges {
+                bottom: px(height),
+                ..Default::default()
+            };
+            native.simulate_insets_change(WindowInsets {
+                ime,
+                ..Default::default()
+            })
+        }
+    };
+    assert_eq!(drew(&mut native, &keyboard(0.)), ([0, 0, 0], false));
+    assert_eq!(drew(&mut native, &keyboard(300.)), ([1, 1, 0], true));
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(0., 1.), (10., 1.)]
+    );
+    assert_eq!(drew(&mut native, &keyboard(300.)), ([0, 0, 0], false));
+    assert_eq!(drew(&mut native, &keyboard(0.)), ([1, 1, 0], true));
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+
+    let window = native.update(|window, _| window.window_handle());
+    let upper_part = |native: &VisualTestContext| {
+        let in_sight = Bounds::new(Point::default(), size(px(400.), px(100.)));
+        native.simulate_window_visual_viewport_change(window, in_sight);
+    };
+    assert_eq!(drew(&mut native, &upper_part), ([0, 1, 0], true));
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(10., 1.)]
+    );
 }
 
 #[gpui_kit::test]

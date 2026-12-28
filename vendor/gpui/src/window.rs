@@ -2815,7 +2815,7 @@ impl Window {
             move || {
                 let _asking = asking("window");
                 handle
-                    .update(&mut cx, |_, window, _| window.refresh())
+                    .update(&mut cx, |_, window, _| window.ask_again())
                     .with_context(|| {
                         format!(
                             "handling visual viewport change for window {:?}",
@@ -2830,7 +2830,9 @@ impl Window {
             move |_| {
                 let _asking = asking("window");
                 handle
-                    .update(&mut cx, |_, window, _| window.refresh())
+                    .update(&mut cx, |_, window, cx| {
+                        window.ask_again_where_otherwise(cx)
+                    })
                     .with_context(|| {
                         format!("handling insets change for window {:?}", handle.window_id())
                     })
@@ -4049,6 +4051,14 @@ impl Window {
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
     pub fn insets(&self) -> WindowInsets {
+        let insets = self.insets_now();
+        self.answer(Answer::SafeArea(insets.safe_area));
+        self.answer(Answer::SoftKeyboard(insets.ime));
+        self.answer(Answer::DisplayCorners(insets.corner_radii));
+        insets
+    }
+
+    fn insets_now(&self) -> WindowInsets {
         let insets = self.platform_window.insets();
         WindowInsets {
             safe_area: insets.safe_area.map(|side| *side / self.zoom),
@@ -4120,12 +4130,14 @@ impl Window {
     }
 
     pub(crate) fn appearance_changed(&mut self, cx: &mut App) {
-        self.appearance = self.platform_window.appearance();
         self.ask_again_where_otherwise(cx);
 
-        self.appearance_observers
-            .clone()
-            .retain(|callback| callback(self, cx));
+        let appearance = self.platform_window.appearance();
+        if mem::replace(&mut self.appearance, appearance) != appearance {
+            self.appearance_observers
+                .clone()
+                .retain(|callback| callback(self, cx));
+        }
     }
 
     pub(crate) fn button_layout_changed(&mut self, cx: &mut App) {
@@ -4150,6 +4162,12 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+        let bounds = self.visual_viewport_now();
+        self.answer(Answer::VisualViewport(bounds));
+        bounds
+    }
+
+    fn visual_viewport_now(&self) -> Bounds<Pixels> {
         self.platform_window.visual_viewport_bounds() / self.zoom
     }
 
@@ -4158,16 +4176,17 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.insets().effective();
+        let insets = self.insets_now().effective();
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
         let right = (viewport.width - insets.right.max(Pixels::ZERO)).max(left);
         let bottom = (viewport.height - insets.bottom.max(Pixels::ZERO)).max(top);
         let safe_bounds = Bounds::from_corners(point(left, top), point(right, bottom));
-        let mut visible = safe_bounds.intersect(&self.visual_viewport_bounds());
+        let mut visible = safe_bounds.intersect(&self.visual_viewport_now());
         visible.size.width = visible.size.width.max(Pixels::ZERO);
         visible.size.height = visible.size.height.max(Pixels::ZERO);
+        self.answer(Answer::FullyVisible(visible));
         visible
     }
 
@@ -4753,10 +4772,7 @@ impl Window {
         let mut whole = None;
         self.views_drawn = 0;
         self.tries = Tries::told(timed.is_some());
-        if self.platform_window.prepare_frame() {
-            let _asking = asking("window");
-            self.refresh();
-        }
+        self.platform_window.prepare_frame();
         let asked_at = self.invalidator.asked_at();
         self.asked_at = Some(asked_at.unwrap_or_else(|| cx.background_executor().now()));
         let drawn = loop {
@@ -10434,7 +10450,15 @@ mod tests {
 
     #[gpui::test]
     fn test_fully_visible_bounds_preserve_layout_viewport(cx: &mut TestAppContext) {
-        let window = cx.add_window(|_, _| EmptyView);
+        struct WithinInsets;
+
+        impl Render for WithinInsets {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().pb(window.insets().effective().bottom)
+            }
+        }
+
+        let window = cx.add_window(|_, _| WithinInsets);
         let mut platform_window = cx.test_window(window.into());
         platform_window.simulate_resize(size(px(400.), px(800.)));
         window

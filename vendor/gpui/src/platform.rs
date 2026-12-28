@@ -1340,13 +1340,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// This requests a frame; backends can sample the new viewport and safe-area
     /// geometry in `prepare_frame` rather than updating it inside the callback.
     fn on_visual_viewport_changed(&self, _callback: Box<dyn FnMut()>) {}
-    /// Samples platform geometry before a draw, returning whether view caches must be invalidated.
+    /// Samples platform geometry before a draw. What the views were answered of it is compared with
+    /// the sample, so the draw takes in those it changes something for.
     ///
     /// Geometry getters must remain consistent throughout the ensuing draw.
     /// Do not invoke callbacks here: GPUI is already updating this window.
-    fn prepare_frame(&self) -> bool {
-        false
-    }
+    fn prepare_frame(&self) {}
     fn resize(&mut self, size: Size<Pixels>);
     fn scale_factor(&self) -> f32;
     fn appearance(&self) -> WindowAppearance;
@@ -1557,7 +1556,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         WindowInsets::default()
     }
 
-    /// Registers a callback invoked whenever [`Self::insets`] change.
+    /// Registers a callback invoked whenever [`Self::insets`] may have changed: the window compares
+    /// them with what its views were answered, and draws only for those they are otherwise to.
     ///
     /// Contract: fires continuously during animated transitions (Android
     /// `WindowInsetsAnimation` progress; on iOS the platform interpolates

@@ -15,9 +15,9 @@ use super::{
     reads::{Reads, Shown},
 };
 use crate::{
-    Along, App, Axis, Bounds, Decorations, ElementId, EntityId, FocusId, GlobalElementId,
-    GroupHitboxes, IsZero, LayoutId, MouseMoveEvent, Point, ScaledPixels, ScrollEvent,
-    ScrollTargetId, SharedString, Size, TextStyle, TouchEvent, TransformationMatrix,
+    Along, App, Axis, Bounds, Corners, Decorations, Edges, ElementId, EntityId, FocusId,
+    GlobalElementId, GroupHitboxes, IsZero, LayoutId, MouseMoveEvent, Point, ScaledPixels,
+    ScrollEvent, ScrollTargetId, SharedString, Size, TextStyle, TouchEvent, TransformationMatrix,
     WindowControls,
     key_dispatch::Clip,
     numbered::Number,
@@ -95,6 +95,11 @@ pub(super) enum Answer {
     Maximized(bool),
     Decorations(Decorations),
     Controls(WindowControls),
+    SafeArea(Edges<Pixels>),
+    SoftKeyboard(Edges<Pixels>),
+    DisplayCorners(Corners<Pixels>),
+    VisualViewport(Bounds<Pixels>),
+    FullyVisible(Bounds<Pixels>),
     HoldsPointer(HitboxId),
     IsPointerHeld(bool),
     /// Whether the pointer is on the hitbox. The hit test of each draw tells who was answered
@@ -1073,6 +1078,11 @@ impl Window {
             Answer::Maximized(was) => self.is_maximized() == was,
             Answer::Decorations(was) => self.window_decorations() == was,
             Answer::Controls(was) => self.window_controls() == was,
+            Answer::SafeArea(was) => self.insets().safe_area == was,
+            Answer::SoftKeyboard(was) => self.insets().ime == was,
+            Answer::DisplayCorners(was) => self.insets().corner_radii == was,
+            Answer::VisualViewport(was) => self.visual_viewport_bounds() == was,
+            Answer::FullyVisible(was) => self.fully_visible_bounds() == was,
             Answer::HoldsPointer(hitbox) => self.captured_hitbox == Some(hitbox),
             Answer::IsPointerHeld(was) => self.captured_hitbox.is_some() == was,
             Answer::IsOver(_)

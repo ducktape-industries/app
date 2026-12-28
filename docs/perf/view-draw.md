@@ -197,9 +197,9 @@ line costs its row, and one that takes another line costs the list around it
   such node in the pane that it moved
   (`a_scroll_by_part_of_a_pixel_slides_no_row`).
 - What an owner asked the window as it drew (whether a field in it has the
-  keys, whether the pointer is over it) is kept with its drawing, and it draws
-  again when the answer would be another. The keys going from one field to
-  another draw the two owners, and no other.
+  keys, whether the pointer is over it, what the keyboard covers) is kept with
+  its drawing, and it draws again when the answer would be another. The keys
+  going from one field to another draw the two owners, and no other.
 - A theme, a text size and a locale refresh every window, which draws every
   owner.
 

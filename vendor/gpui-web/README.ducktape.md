@@ -95,6 +95,13 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/a11y-web/src/dom/tests.rs`, `a_press_is_the_readers_or_the_canvass_and_never_both`,
   `the_focus_of_the_page_is_gpuis`, `the_focus_goes_to_another_element_for_each_field_typed_in`,
   `a_field_come_to_never_holds_the_words_of_the_one_before`.
+- **What the browser leaves in sight draws the views that go by it.** The published crate says of each sample
+  whether anything changed, and gpui then draws the whole window, as each time a phone's keyboard comes up. Here
+  `prepare_frame` samples and says nothing: gpui compares what each view was answered (`vendor/gpui` README, What a view
+  asks the window as it draws).
+  Files: `src/viewport.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/gpui_reuse.rs`:
+  `what_covers_the_window_draws_the_views_that_go_by_it_and_told_again_none`.
 - **The browser's answer to a copy is heard, and a picture is copied.** The published crate drops what
   `clipboard.writeText` answers and writes nothing for an item without text. `write_to_clipboard_async` waits for the
   answer, and `write_to_clipboard` goes through it and logs a refusal. A browser takes a PNG or an SVG and no other

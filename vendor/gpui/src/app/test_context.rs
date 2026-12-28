@@ -6,8 +6,8 @@ use crate::{
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Platform, PlatformTextSystem, Point, Render, Result, SharedString, Size, SystemNotification,
     SystemNotificationResponse, Task, TestDispatcher, TestPlatform, TestScreenCaptureSource,
-    TestWindow, TextSystem, VisualContext, Window, WindowBounds, WindowHandle, WindowOptions,
-    WindowVisibility, app::GpuiMode, window::ElementArenaScope,
+    TestWindow, TextSystem, VisualContext, Window, WindowAppearance, WindowBounds, WindowHandle,
+    WindowInsets, WindowOptions, WindowVisibility, app::GpuiMode, window::ElementArenaScope,
 };
 use anyhow::{anyhow, bail};
 use futures::{Stream, StreamExt, channel::oneshot};
@@ -1105,6 +1105,16 @@ impl VisualTestContext {
     /// Simulates the user resizing the window to the new size.
     pub fn simulate_resize(&self, size: Size<Pixels>) {
         self.simulate_window_resize(self.window, size)
+    }
+
+    /// Simulates the platform telling what of the window it covers, other than before or not.
+    pub fn simulate_insets_change(&self, insets: WindowInsets) {
+        self.test_window(self.window).simulate_insets_change(insets)
+    }
+
+    /// Simulates the platform telling how the window appears, other than before or not.
+    pub fn simulate_appearance_change(&self, appearance: WindowAppearance) {
+        (self.test_window(self.window)).simulate_appearance_change(appearance)
     }
 
     /// Simulates a change in whether the platform is presenting this window.

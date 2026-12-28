@@ -421,17 +421,13 @@ impl WebWindow {
 }
 
 impl WebWindowInner {
-    fn sample_viewport(&self) -> bool {
-        match self
+    fn sample_viewport(&self) {
+        if let Err(error) = self
             .viewport
             .borrow_mut()
             .update(&self.browser_window, &self.canvas)
         {
-            Ok(changed) => changed,
-            Err(error) => {
-                log::warn!("Failed to update browser viewport: {error:#}");
-                false
-            }
+            log::warn!("Failed to update browser viewport: {error:#}");
         }
     }
 
@@ -919,7 +915,7 @@ impl PlatformWindow for WebWindow {
         self.inner.viewport.borrow().visible_bounds
     }
 
-    fn prepare_frame(&self) -> bool {
+    fn prepare_frame(&self) {
         self.inner.sample_viewport()
     }
 

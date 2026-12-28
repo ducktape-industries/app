@@ -565,7 +565,7 @@ impl PlatformWindow for A11yWindow {
     fn on_visual_viewport_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner.on_visual_viewport_changed(callback)
     }
-    fn prepare_frame(&self) -> bool {
+    fn prepare_frame(&self) {
         self.a11y.drawing();
         self.inner.prepare_frame()
     }

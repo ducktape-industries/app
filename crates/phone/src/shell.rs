@@ -3589,7 +3589,7 @@ mod tests {
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::{Approving, Screen};
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{TestAppContext, VisualTestContext, point};
+    use gpui_kit::{TestAppContext, VisualTestContext, WindowAppearance, point};
     use noded_client::join::Unjoined;
 
     const PROGRAM: &str = "phone-root-test";
@@ -5845,6 +5845,27 @@ mod tests {
             assert_eq!(saved, mode, "{choice} did not set the pref");
             assert_eq!(dark(cx), (chosen, chosen), "{choice}");
         }
+    }
+
+    /// As iOS has it for the pictures it takes of the app: turned, and turned back.
+    #[gpui_kit::test]
+    fn an_appearance_turned_and_turned_back_draws_nothing(cx: &mut TestAppContext) {
+        let (root, _, cx) = phone(cx);
+        run_out(cx);
+        let turned = |to: &[WindowAppearance], cx: &mut VisualTestContext| {
+            let renders = root.read_with(cx, |root, _| root.renders);
+            for appearance in to {
+                cx.simulate_appearance_change(*appearance);
+            }
+            run_out(cx);
+            let drawn = root.read_with(cx, |root, _| root.renders) - renders;
+            let is_dark = cx.update(|_, cx| gpui_kit::component::Theme::global(cx).is_dark());
+            (drawn > 0, is_dark)
+        };
+        let (light, dark) = (WindowAppearance::Light, WindowAppearance::Dark);
+        assert_eq!(turned(&[dark, light], cx), (false, false));
+        assert_eq!(turned(&[dark], cx), (true, true));
+        assert_eq!(turned(&[light, dark], cx), (false, true));
     }
 
     /// Debug mode off: no cost under Settings' Memory and the perf counters off; on, each
