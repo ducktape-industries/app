@@ -19,6 +19,8 @@ way and have no detents (`crates/phone/src/shell/sheet.rs`).
 
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
 
+- **A notice's face:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`) and asks what iOS is told of a message: whatever stands under the sender, the picture iOS draws it with is the sender's face. On a Mac in seconds, and first in the TestFlight archive too. What iOS draws of it shows on a phone or a simulator alone.
+
 ## What a screen reader and a keyboard meet
 
 The shell's screens follow `docs/ax.md`, and its tests hold them to it: `phone_window` has every window a test leaves open
@@ -85,7 +87,9 @@ reader key in them, which reads as the account and signs nothing for it:
   or the phone's own connection is just then. The extension asks the notice's own network for them only where the
   letter has none, which push's README tells when. One somebody said is drawn as iOS draws a message: the sender's
   face, their name, the network and the room, the picture sent. The network is named only on a phone that knows
-  several, by the name the app gives it, which the registrar keeps beside the rows. Its words stand first, and a face
+  several, by the name the app gives it, which the registrar keeps beside the rows. The network and the room go to iOS
+  as the name of the message's group, the one line it draws there, and iOS draws a group with the group's own picture
+  and never its sender's, so the face is handed as both. Its words stand first, and a face
   this phone has not kept and the picture are read side by side over one connection (`wake::message`). iOS shows it
   once, when all of it came or its some thirty seconds ran out, so whatever the extension waits for holds it back.
   What was said sealed reaches the network as bytes, so the extension opens it itself, with a reader of its
@@ -253,7 +257,7 @@ earlier one still builds for the desktop reaches TestFlight without waiting for 
 1. **archive** (a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
    number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`
-   and the iOS key store's test (`make -C phone ios-store-test`),
+   and the Swift tests (`make -C phone ios-store-test ios-wake-test`),
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned. An unsigned archive has no team, and the export

@@ -37,10 +37,10 @@ struct Message {
     said = stood.said
     sender = stood.who
     if face == nil, let sender { face = Pictured.image(sender.picture, side: 180) }
-    if picture == nil { picture = Self.sent(stood.picture) }
+    if picture == nil { picture = Self.kept(stood.picture) }
   }
 
-  private static func sent(_ name: String) -> URL? {
+  private static func kept(_ name: String) -> URL? {
     guard let jpeg = Pictured.image(name, side: 1200)?.jpegData(compressionQuality: 0.85) else { return nil }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
     return (try? jpeg.write(to: file)).map { file }
@@ -50,16 +50,14 @@ struct Message {
     guard let said, let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return pushed }
     said.dress(content)
     if let picture, let attached = Self.attached(picture) { content.attachments = [attached] }
-    guard let sender else { return content }
+    guard let sent = self.sent(in: place) else { return content }
     if !said.text.isEmpty { content.body = said.text }
-    // the name of a message's group is the one line iOS draws under its sender: a subtitle is not shown there
-    let place = [said.network, said.room].filter { !$0.isEmpty }.joined(separator: " · ")
-    return (try? content.updating(from: intent(said, sender, place))) ?? content
+    return (try? content.updating(from: sent)) ?? content
   }
 
   func tellSystem() {
-    guard let said, let sender else { return }
-    let heard = INInteraction(intent: intent(said, sender, said.room), response: nil)
+    guard let said, let sent = self.sent(in: said.room) else { return }
+    let heard = INInteraction(intent: sent, response: nil)
     heard.direction = .incoming
     heard.groupIdentifier = said.chain
     heard.donate(completion: nil)
@@ -70,7 +68,15 @@ struct Message {
       identifier: "picture", url: picture, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier])
   }
 
-  private func intent(_ said: Woken, _ who: Who, _ group: String) -> INSendMessageIntent {
+  /// The line under the sender. iOS draws one there alone, the name of a message's group: a subtitle is not shown.
+  var place: String {
+    [said?.network, said?.room].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+
+  /// The message as iOS is told of it, none while nobody is known to have said it. One in a `group` is drawn with the
+  /// group's picture and never with its sender's, so the face is handed as both.
+  func sent(in group: String) -> INSendMessageIntent? {
+    guard let said, let who = self.sender else { return nil }
     let image = face?.pngData().map(INImage.init(imageData:))
     let sender = INPerson(
       personHandle: INPersonHandle(value: "\(said.chain)/\(said.by)", type: .unknown), nameComponents: nil,
@@ -83,6 +89,7 @@ struct Message {
       let to = INSendMessageIntentDonationMetadata()
       to.recipientCount = 2
       sent.donationMetadata = to
+      if let image { sent.setImage(image, forParameterNamed: \.speakableGroupName) }
     }
     return sent
   }

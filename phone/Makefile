@@ -5,6 +5,7 @@
 #   make ios-sim            the simulator app (on a Mac)
 #   make ios-check          the Swift type-checked alone against Phone.h: the app and its extensions (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-store-test     the device key store run against a Keychain its test plays (on a Mac; no Rust, no XcodeGen, no simulator)
+#   make ios-wake-test      a push as iOS is told of it, whose picture has to be the sender's face (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-archive        the App Store archive, ad-hoc signed with its entitlements (on a Mac); BUILD=<n> is its CFBundleVersion
 #
 # FEATURES names more of the crate's cargo features; none by default. The AX
@@ -36,7 +37,7 @@ BUILD ?= 1
 
 IOS_SIM_PLATFORM = $$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
 
-.PHONY: ios-sim ios-check ios-store-test ios-archive
+.PHONY: ios-sim ios-check ios-store-test ios-wake-test ios-archive
 
 # The static library, the frameworks rustc says it needs (an xcconfig the
 # XcodeGen project reads), the project, the app. On the shared Mac: four jobs.
@@ -75,6 +76,17 @@ ios-store-test:
 	cd $(ROOT)/phone/ios && xcrun --sdk macosx swiftc -swift-version 5 -module-cache-path $(IOS_OUT)/modules -o $(IOS_OUT)/device-key-store-test \
 		DeviceKeyStore.swift WakeStore.swift DeviceKeyStoreTest/main.swift
 	$(IOS_OUT)/device-key-store-test
+
+# UIKit and the extension's Swift on the Mac itself, as Mac Catalyst has them. Its caches are the build's: a compute run
+# writes nowhere else.
+ios-wake-test:
+	mkdir -p $(IOS_OUT)
+	cd $(ROOT)/phone/ios && sdk="$$(xcrun --sdk macosx --show-sdk-path)" && \
+		xcrun --sdk macosx swiftc -swift-version 5 -target arm64-apple-ios17.0-macabi -module-cache-path $(IOS_OUT)/modules \
+		-Fsystem "$$sdk/System/iOSSupport/System/Library/Frameworks" -I "$$sdk/System/iOSSupport/usr/lib/swift" \
+		-L "$$sdk/System/iOSSupport/usr/lib/swift" -o $(IOS_OUT)/wake-test \
+		Wake/Message.swift Pictured.swift Woken.swift WakeTest/main.swift
+	CFFIXED_USER_HOME=$(IOS_OUT)/home $(IOS_OUT)/wake-test
 
 # What ships to TestFlight (release-phone.toml's archive job): the phone's
 # library on its default features, whatever FEATURES says, archived without a
