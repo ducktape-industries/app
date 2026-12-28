@@ -132,8 +132,8 @@ pub fn named(network: &str, name: &str) -> Result<Named, Unnamed> {
 fn signable<'a>(shown: &'a [u8], consent: Option<&Consent>) -> Next<'a> {
     let Some(consent) = consent else {
         return Next::Refuse(phrase(
-            "The node asked this device to sign before you pressed Found on it.",
-            "네트워크 만들기를 누르기 전에 노드가 이 기기에 서명을 요청했습니다.",
+            "This network was started on another device or in another browser. Finish it there.",
+            "다른 기기나 다른 브라우저에서 만들기 시작한 네트워크입니다. 그곳에서 이어서 만드세요.",
         ));
     };
     let Ok(body) = abi::decode::<Body>(shown) else {
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(next(&shown, Some(&consent)), Next::Sign(bytes));
         let unpressed = next(&shown, None);
         assert!(
-            matches!(unpressed, Next::Refuse(why) if why.of(Tongue::English).contains("before you pressed"))
+            matches!(unpressed, Next::Refuse(why) if why.of(Tongue::English).contains("on another device"))
         );
         let other = sign(&body("other", vec![5; 32]));
         let elsewhere = next(&other, Some(&consent));

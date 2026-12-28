@@ -700,10 +700,35 @@ impl Founding {
         self.attach_at(installed.address, code, self.state.node.here(), cx);
     }
 
+    /// Founds on the node a setup link names, or goes on there: the link says nothing of how far the founding
+    /// went, so what this device keeps of it is read before anything is written.
     pub fn attach(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
         self.halt();
         self.named = None;
-        self.attach_at(endpoint, code, None, cx);
+        self.show(Screen::Founding, cx);
+        self.call = Some(spawn_on_runtime(cx, kept(), |this, kept, cx| {
+            this.linked(endpoint, code, kept, cx)
+        }));
+    }
+
+    fn linked(
+        &mut self,
+        endpoint: String,
+        code: String,
+        kept: Result<Option<Record>, Phrase>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        match kept {
+            Ok(record) => {
+                self.record = record;
+                self.attach_at(endpoint, code, None, cx);
+            }
+            Err(error) => {
+                self.ask_names(NodeAt::Elsewhere, cx);
+                self.fail(error, cx);
+            }
+        }
     }
 
     fn attach_at(

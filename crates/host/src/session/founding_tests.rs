@@ -469,7 +469,7 @@ fn a_frame_to_sign_before_the_founder_pressed_found_stops_the_founding_on_screen
     at.hear(4, Waiting::Sign { body: vec![1, 2] }, cx);
     let refused = at.attached(cx).refused.expect("a refusal");
     let refused = refused.of(Tongue::English);
-    assert!(refused.contains("before you pressed Found"), "{refused}");
+    assert!(refused.contains("on another device"), "{refused}");
     assert_eq!(at.attached(cx).stopped, None);
     at.hear(5, Waiting::Working, cx);
     assert_eq!(at.attached(cx).refused, None);
@@ -1262,7 +1262,8 @@ fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &m
     let founding = device(cx);
     let code = setup_code();
     founding.update(cx, |founding, cx| {
-        founding.attach("http://127.0.0.1:8545".to_owned(), code.clone(), cx)
+        let node = "http://127.0.0.1:8545".to_owned();
+        founding.linked(node, code.clone(), Ok(None), cx)
     });
     let before = founding.read_with(cx, |founding, _| standing(founding));
     assert_eq!(before, (true, None, false));
@@ -1280,6 +1281,27 @@ fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &m
     };
     founding.update(cx, |founding, cx| {
         founding.taken_on(kept.clone(), Ok(()), cx)
+    });
+    let after = founding.read_with(cx, |founding, _| standing(founding));
+    assert_eq!(after, (false, Some(kept), true));
+}
+
+#[gpui_kit::test]
+fn a_setup_link_opened_again_goes_on_with_the_founding_this_device_keeps(cx: &mut TestAppContext) {
+    let founding = device(cx);
+    let kept = Record {
+        consent: Some(("pond".to_owned(), 7)),
+        keyring: Some("held".to_owned()),
+        ..record("http://127.0.0.1:8545")
+    };
+    let (node, code) = (kept.endpoint.clone(), kept.code.clone());
+    founding.update(cx, |founding, cx| {
+        founding.attach(node.clone(), code.clone(), cx);
+        assert!(
+            founding.keeping.is_none(),
+            "written over before it was read"
+        );
+        founding.linked(node, code, Ok(Some(kept.clone())), cx);
     });
     let after = founding.read_with(cx, |founding, _| standing(founding));
     assert_eq!(after, (false, Some(kept), true));
@@ -1663,7 +1685,7 @@ fn a_resumed_founding_takes_up_its_held_key_once_its_node_asks_it_to_sign(cx: &m
     assert!(asking || founder, "the held key was not asked for");
     let refused = at.attached(cx).refused.unwrap_or_default();
     let refused = refused.of(Tongue::English);
-    assert!(!refused.contains("before you pressed Found"), "{refused}");
+    assert!(!refused.contains("on another device"), "{refused}");
 }
 
 async fn next_ask(
