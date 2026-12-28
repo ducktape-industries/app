@@ -25,13 +25,13 @@ const WORK: &str = "work";
 const LEVELS: &str = "levels";
 pub(crate) const UNREAD: &str = "unread";
 
-/// Whether this device is on a network, as far as the rows kept for it say.
+/// Whether this device is on a network, as far as the rows kept for it say, and has read any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Joined {
     Yes,
     No,
-    /// The rows were refused, as before a phone's first unlock.
+    /// The rows were refused, as before a phone's first unlock, or no network of theirs has answered here yet.
     Unread,
 }
 
@@ -127,10 +127,6 @@ pub async fn glance(
             };
         }
     };
-    let joined = match networks.is_empty() {
-        true => Joined::No,
-        false => Joined::Yes,
-    };
     let tongue = crate::tongue(items, languages).await;
     let last = &Told::last(items).await;
     let shown = networks.iter().map(|network| async move {
@@ -146,6 +142,13 @@ pub async fn glance(
     });
     let (panels, unread): (Vec<_>, Vec<_>) = join_all(shown).await.into_iter().unzip();
     let (unread, read): (Vec<Shown>, Vec<_>) = unread.into_iter().unzip();
+    // one that answered has a file, though it makes no panel
+    let answered = |network: &Network| file(folder, network).exists();
+    let joined = match (networks.is_empty(), networks.iter().any(answered)) {
+        (true, _) => Joined::No,
+        (false, true) => Joined::Yes,
+        (false, false) => Joined::Unread,
+    };
     if asks != Asks::Nobody {
         talks::tell(items, &networks, read).await;
     }

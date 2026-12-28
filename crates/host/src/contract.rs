@@ -112,7 +112,7 @@ pub trait OsServices: Send + Sync + 'static {
     /// hears as `no_secret_store`.
     fn secrets(&self) -> Option<&dyn Secrets>;
     /// Keeps `lent` where this device words a notice with the app closed, or takes back what it kept
-    /// for that group. Nothing, the default, where no push comes with the app closed (the desktop).
+    /// for that group. Nothing, the default, where nothing here does.
     fn lend(&self, _lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(std::future::ready(Ok(())))
     }

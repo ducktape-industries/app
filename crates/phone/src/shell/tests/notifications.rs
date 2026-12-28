@@ -38,8 +38,8 @@ struct Refusing {
 }
 
 impl push::Device for Refusing {
-    fn kind(&self) -> Kind {
-        Kind::Phone
+    fn kind(&self) -> Option<Kind> {
+        Some(Kind::Phone)
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {

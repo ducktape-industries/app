@@ -17,6 +17,8 @@ mod tray;
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
+#[cfg(unix)]
+mod widgets;
 
 pub use shell::address::{ADDRESS_SCHEME, open_web_window};
 

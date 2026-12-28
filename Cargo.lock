@@ -3818,6 +3818,7 @@ dependencies = [
  "ducktape-rt",
  "ducktape-teardown",
  "ducktape-updater",
+ "ducktape-wake",
  "flate2",
  "futures",
  "global-hotkey",

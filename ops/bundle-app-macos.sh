@@ -15,7 +15,9 @@
 # Ducktape.app ships ONE executable, `ducktape-app`, signed with the bundle's
 # identifier: usernoted names a notification client by its code-signing
 # identifier, and a helper left to codesign's default belongs to no app the
-# Notification Center knows (UNErrorDomain 1, observed on macOS 27).
+# Notification Center knows (UNErrorDomain 1, observed on macOS 27). Its widgets
+# are an extension beside it, Contents/PlugIns/Widgets.appex, which macOS runs
+# (`ops/widgets-macos.sh`).
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The signing path is settled before anything else: a misconfigured
@@ -44,6 +46,8 @@ case "$sign_via" in
 esac
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS bundling requires macOS" >&2; exit 1; }
 cd "$repo"
+# every account of a Mac opens the app, not only the one that installed it: a compute run's own umask keeps what it writes to itself
+umask 022
 # The release workflows ship the `dist` profile; a local bundle stays on `release`.
 profile=${DUCKTAPE_CARGO_PROFILE:-release}
 "${CARGO:-cargo}" build --locked --profile "$profile" -p ducktape-app --features web
@@ -67,8 +71,13 @@ done
 install -m 0644 "$repo/assets/sounds/quack.wav" "$contents/Resources/quack.wav"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $version" "$contents/Info.plist"
+source "$repo/publisher.env"
+/usr/libexec/PlistBuddy -c "Add :WakeAccessGroup string $APPLE_TEAM.industries.ducktape.mobile.wake" "$contents/Info.plist"
 framework="Chromium Embedded Framework.framework"
-mkdir -p "$contents/Frameworks"
+mkdir -p "$contents/Frameworks" "$contents/PlugIns"
+"$repo/ops/widgets-macos.sh" "$stage/widgets" "$profile" "$version"
+mv "$stage/widgets/Widgets.appex" "$contents/PlugIns/Widgets.appex"
+mv "$stage/widgets/libducktape_shelf.dylib" "$contents/Frameworks/libducktape_shelf.dylib"
 ditto "$(cd "$release_bin/$framework" && pwd -P)" "$contents/Frameworks/$framework"
 bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$contents/Info.plist")
 for variant in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do

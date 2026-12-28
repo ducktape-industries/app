@@ -25,7 +25,7 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
 
 | Tool | Reads | Writes in `out` |
 |---|---|---|
-| `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
+| `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist`, `widgets-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/macos/<UUID>.dSYM.tar.gz`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the Mac build's symbols, the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and the node release as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>`, `ducktape-found-<platform>` and `git-remote-duck-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, and that build's `source.json`; `inputs/source/` (`core/`, `programs/` and `app/`, each a copy of that repository git reads from static files); `SIGNER_ENV_SOURCE`, the repository core's code is in | nothing; it refuses a `SIGNER_ENV_CHANNEL` other than `stable`, and uploads to R2 under `ducktape/` the programs pack by `programs_time`, `anchors_time` and, when `release.json` names codes or a page, `codes_time` and `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. It writes the download page to `app/index.html`, then `release.signed.json` and `release.json` last. |
@@ -34,10 +34,11 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
   provisioning profile (`ops/app-store-connect.swift profile`, with the notary key) for the bundle's own
-  identifier, and runs `ops/sign-app-macos.sh` over the unpacked bundle with the built commit's
-  entitlements (`DUCKTAPE_ENTITLEMENTS`, `DUCKTAPE_HELPER_ENTITLEMENTS`): `main` may not hold the
-  entitlements that commit's app needs, and the profile check in `sign-app-macos.sh` still bounds
-  them. Then `spctl` assesses the DMG and the app.
+  identifier and another for its widgets', a bundle of their own to macOS (`Contents/PlugIns/Widgets.appex`), and runs
+  `ops/sign-app-macos.sh` over the unpacked bundle with the built commit's
+  entitlements (`DUCKTAPE_ENTITLEMENTS`, `DUCKTAPE_HELPER_ENTITLEMENTS`, `DUCKTAPE_WIDGETS_ENTITLEMENTS`): `main` may
+  not hold the entitlements that commit's app needs, and the profile check in `sign-app-macos.sh` still bounds
+  them. A bundle with no widgets in it is refused. Then `spctl` assesses the DMG and the app.
 - **release-manifest** builds `publish-release` from its own checkout before any key is read, then
   runs it with the release key over both archives and the Mac DMG
   (`--installer`, signed into the channel file's `installers`), signing each one's url under the mirror: `--sequence`, `--display` and `--published-at`

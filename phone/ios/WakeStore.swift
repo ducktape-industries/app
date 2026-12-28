@@ -14,6 +14,9 @@ enum WakeStore {
       kSecAttrService as String: service,
     ]
     if let name { item[kSecAttrAccount as String] = name }
+    #if os(macOS)
+      item[kSecUseDataProtectionKeychain as String] = true
+    #endif
     if let group = Bundle.main.object(forInfoDictionaryKey: "WakeAccessGroup") as? String {
       item[kSecAttrAccessGroup as String] = group
     }

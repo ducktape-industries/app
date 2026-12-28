@@ -14,6 +14,8 @@ mod pictures;
 mod pieces;
 mod read;
 mod said;
+#[cfg(unix)]
+pub mod swift;
 mod talks;
 #[cfg(test)]
 mod tests;

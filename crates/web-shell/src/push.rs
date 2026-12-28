@@ -21,8 +21,8 @@ use web_sys::{
 pub struct Browser;
 
 impl Device for Browser {
-    fn kind(&self) -> Kind {
-        Kind::Browser
+    fn kind(&self) -> Option<Kind> {
+        Some(Kind::Browser)
     }
 
     fn address(&self, relay: RelayAt) -> rt::Fut<'static, Option<Address>> {

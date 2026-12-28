@@ -1,6 +1,6 @@
-# ducktape-wake-extension — the library of the iOS extensions that read a network by themselves, Wake and Widgets: what
-# a push says and what stands at a glance, over the items the app kept (`crates/wake`), behind C functions. Small on
-# purpose: an extension runs in a few tens of megabytes, and links no gpui.
+# ducktape-wake-extension — the library of the extensions that read a network by themselves, the iPhone's Wake and
+# Widgets and the Mac's Widgets: what a push says and what stands at a glance, over the items the app kept
+# (`crates/wake`), behind C functions. Small on purpose: an extension runs in a few tens of megabytes, and links no gpui.
 
 [package]
 name = "ducktape-wake-extension"
@@ -10,12 +10,14 @@ license.workspace = true
 publish = false
 
 [dependencies]
-ducktape-locale = { path = "../locale" }
 wake = { package = "ducktape-wake", path = "../wake" }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+ducktape-locale = { path = "../locale" }
 
 [lints.clippy]
 allow_attributes_without_reason = "deny"

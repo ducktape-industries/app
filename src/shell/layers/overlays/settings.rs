@@ -2099,8 +2099,8 @@ mod tests {
     struct Unasked(Arc<AtomicUsize>);
 
     impl push::Device for Unasked {
-        fn kind(&self) -> push::Kind {
-            push::Kind::Browser
+        fn kind(&self) -> Option<push::Kind> {
+            Some(push::Kind::Browser)
         }
 
         fn address(&self, _: push::RelayAt) -> rt::Fut<'static, Option<push::Address>> {

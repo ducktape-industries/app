@@ -32,7 +32,7 @@ SECRETS = {
 WATCHED = ["RELEASE_SIGNING_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "DUCKTAPE_NOTARY_KEY",
            "DUCKTAPE_NOTARY_KEY_ID", "DUCKTAPE_NOTARY_ISSUER", "DUCKTAPE_CODESIGN_IDENTITY",
            "DUCKTAPE_CODESIGN_KEYCHAIN", "DUCKTAPE_PROVISIONING_PROFILE", "DUCKTAPE_ENTITLEMENTS",
-           "DUCKTAPE_HELPER_ENTITLEMENTS"]
+           "DUCKTAPE_HELPER_ENTITLEMENTS", "DUCKTAPE_WIDGETS_ENTITLEMENTS"]
 
 LOGGING = f"""#!/usr/bin/env python3
 import json, os, sys
@@ -76,7 +76,10 @@ print("serial=0A1B2C")
 """,
     "plutil": """
 log("plutil")
-print(os.environ["STUB_BUILD"] if "ApplicationProperties.CFBundleVersion" in sys.argv else "dev.ducktape.app")
+if "ApplicationProperties.CFBundleVersion" in sys.argv:
+    print(os.environ["STUB_BUILD"])
+else:
+    print(Path(sys.argv[-1]).read_text())
 """,
     "xcodebuild": """
 args = sys.argv[1:]
@@ -199,7 +202,8 @@ class Rig:
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
         (self.repo / "publisher.env").write_text("# who\nDOWNLOADS=https://downloads.test\nSITE=https://site.test\nAPPLE_TEAM=TEAM123\n")
         sign = self.repo / "ops" / "sign-app-macos.sh"
-        sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
+        sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text(), "
+                        "widgets_profile=Path(os.environ['DUCKTAPE_WIDGETS_PROFILE']).read_text())\n"
                         "Path(sys.argv[2]).write_text('dmg')\n(Path(sys.argv[1]) / 'Contents' / 'signed').write_text('yes')\n")
         sign.chmod(0o755)
         (self.repo / "ops" / "app-store-connect.swift").write_text("// stub\n")
@@ -255,12 +259,15 @@ class Rig:
         macos = self.inputs / "macos"
         macos.mkdir(parents=True)
         app = self.root / "bundle" / "Ducktape.app" / "Contents"
-        app.mkdir(parents=True)
-        (app / "Info.plist").write_text("<plist/>")
+        widgets = app / "PlugIns" / "Widgets.appex" / "Contents"
+        widgets.mkdir(parents=True)
+        (app / "Info.plist").write_text("dev.ducktape.app")
+        (widgets / "Info.plist").write_text("dev.ducktape.app.Widgets")
         with tarfile.open(macos / "ducktape-app-unsigned.app.tar.gz", "w:gz") as archive:
             archive.add(app.parent, arcname="Ducktape.app")
         (macos / "entitlements.plist").write_text("built commit's entitlements")
         (macos / "helper-entitlements.plist").write_text("built commit's helper entitlements")
+        (macos / "widgets-entitlements.plist").write_text("built commit's widgets entitlements")
 
     def xcarchive(self):
         archive = self.inputs / "archive"
@@ -401,20 +408,24 @@ class DeveloperId(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_it_signs_with_the_built_commits_entitlements_and_the_identitys_profile(self):
+    def test_it_signs_with_the_built_commits_entitlements_and_the_identitys_profile_of_each_bundle(self):
         ran = self.rig.run("developer-id.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
         [sign] = self.rig.entries("sign-app-macos")
         macos = self.rig.inputs / "macos"
         self.assertEqual(sign["env"]["DUCKTAPE_ENTITLEMENTS"], str(macos / "entitlements.plist"))
         self.assertEqual(sign["env"]["DUCKTAPE_HELPER_ENTITLEMENTS"], str(macos / "helper-entitlements.plist"))
+        self.assertEqual(sign["env"]["DUCKTAPE_WIDGETS_ENTITLEMENTS"], str(macos / "widgets-entitlements.plist"))
         self.assertEqual(sign["env"]["DUCKTAPE_CODESIGN_IDENTITY"], IDENTITY)
         self.assertEqual(sign["profile"], "profile for dev.ducktape.app 0A1B2C")
+        self.assertEqual(sign["widgets_profile"], "profile for dev.ducktape.app.Widgets 0A1B2C")
         self.assertEqual(sign["argv"][1], str(self.rig.out / "ducktape-app-aarch64-apple-darwin.dmg"))
         self.assertEqual(sign["env"]["DUCKTAPE_NOTARY_KEY_ID"], SECRETS["notary-key-id"])
-        [swift] = self.rig.entries("swift")
-        self.assertEqual(swift["argv"][:2], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "profile"])
-        self.assertEqual(swift["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
+        profiles = self.rig.entries("swift")
+        self.assertEqual(len(profiles), 2)
+        for swift in profiles:
+            self.assertEqual(swift["argv"][:2], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "profile"])
+            self.assertEqual(swift["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
         self.assertFalse(Path(sign["env"]["DUCKTAPE_NOTARY_KEY"]).exists(), "the notary key's file is gone after")
         assessed = [entry["argv"][-1] for entry in self.rig.entries("spctl")]
         self.assertEqual(assessed, [sign["argv"][1], sign["argv"][0]], "the DMG, then the app")

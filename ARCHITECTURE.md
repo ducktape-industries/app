@@ -677,6 +677,20 @@ network's push role sends from, sealed to that node
 (`crates/host/src/runtime/kernel/seen.rs`): it holds an alert back a while where
 another of their devices is up, and wakes none of them for one they saw.
 
+A Mac's widgets are no view of the app: macOS draws them from an extension of its bundle
+(`packaging/widgets`, the iPhone's widgets over the same `crates/wake-extension`), with the app open or not, and
+that extension reads each network by itself, as this device's reader. What it reads with is the push registrar's
+to keep (`crates/push`), as on every device: a row and a reader key for each network in the device's list, and which
+notices stand unread here, in a keychain group the two share, which signs nothing and holds no device key. The
+registrar never asks the person for the device key it enrolls that reader with; where Touch ID was not answered yet,
+the network waits for the answer the app is given. `src/widgets.rs` starts it, on a device no push reaches, keeps
+beside it what the views lend to open sealed words (`OsServices::lend`), and has the widgets read again once any of
+that was kept and as the person leaves the app. What is unread the extension knows from the app alone, since how far
+a person read is sealed for their devices and a Mac takes no push: the app's windows may be closed, but once it is
+quit, that one widget stands as the app left it until the app runs again. A network with no address of its own shows
+in no widget, the iPhone's included: the way to its node is opened inside the app (`crates/reach`), and an extension
+has none.
+
 Two facts decide which networks the desktop holds, each with one owner. The
 networks the device keeps (Recent: each network it joined, until the person
 forgets it) are connected in the background whatever the windows show, so the

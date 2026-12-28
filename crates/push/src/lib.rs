@@ -6,6 +6,10 @@
 //! a notice is sent from here too (`answer`), with no window open, and so is a press on a widget (`press`).
 //! What opens a notice said sealed is kept here beside what it enrolled (`lend`), and so is what stands
 //! unread, on a device that shows it with the app closed (`Registrar::stand`).
+//!
+//! A device no push reaches keeps the same rows where something on it reads its networks with the app closed, as a Mac's
+//! widgets do (`Device::reads_unwoken`). Nothing here asks the person for this device's key: where it stands behind a
+//! question (Touch ID on a Mac), a network waits for the answer another read of it was given.
 mod cards;
 mod enroll;
 mod notices;
@@ -43,15 +47,17 @@ pub enum Allowed {
 
 /// The device a shell runs on, as the registrar needs it.
 pub trait Device: Send + Sync {
-    fn kind(&self) -> Kind;
+    /// The word a person has for this device; none where no page says what it refuses.
+    fn kind(&self) -> Option<Kind>;
     /// Where a provider reaches this device through `relay`; none while it has no such address.
     fn address(&self, relay: RelayAt) -> rt::Fut<'static, Option<Address>>;
     /// Whether the person lets this device show notices.
     fn allowed(&self) -> Allowed;
     /// Wakes once per move of either.
     fn moved(&self) -> async_channel::Receiver<()>;
-    /// What the device's own push handler reads too.
+    /// What the device's own push handler, or its widgets, read too.
     fn items(&self) -> Kept;
+    /// Whether its networks are read here with no push to say so: each then keeps a reader key of this device.
     fn reads_unwoken(&self) -> bool;
     /// Whether something of this device shows what is unread with the app closed.
     fn shows_unread(&self) -> bool {
@@ -195,13 +201,21 @@ impl Node {
     fn missed(&self) -> bool {
         self.reached.is_none() && self.asking.is_none()
     }
+
+    /// It named no account here, and this device has been found on `account` there since.
+    fn is_behind(&self, account: Option<u64>) -> bool {
+        let named_none = (self.reached.as_ref()).is_some_and(|reached| reached.account.is_none());
+        named_none && account.is_some() && self.asking.is_none()
+    }
 }
 
-/// A network in the shells' list: its node in use, and its chain once one of its nodes said it.
+/// A network in the shells' list: its node in use, its chain once one of its nodes said it, and the account
+/// this device was last found on there, whichever window found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Listed {
     url: String,
     chain: Option<String>,
+    account: Option<u64>,
 }
 
 type Inputs = (Vec<Listed>, Option<u64>);
@@ -240,8 +254,8 @@ pub struct Registrar {
     _observing: Vec<Subscription>,
 }
 
-/// The registrar of a desk whose device takes pushes, for the page that says whether notices come; an
-/// installed desktop starts none.
+/// The registrar of a desk whose device takes pushes, for the page that says whether notices come. A Mac's, which
+/// only keeps what its widgets read, is none of these.
 pub struct Registered(pub Entity<Registrar>);
 
 impl Global for Registered {}
@@ -384,7 +398,9 @@ impl Registrar {
     /// What this device lets through of no network's, and that it did not keep what notices need: each said once,
     /// whichever network it stopped.
     pub fn refused(&self, tongue: Tongue) -> Vec<Refused> {
-        let kind = self.device.kind();
+        let Some(kind) = self.device.kind() else {
+            return Vec::new();
+        };
         let refusal = match self.device.allowed() {
             Allowed::Yes => None,
             Allowed::No => Some(Refusal::Off),
@@ -500,9 +516,13 @@ impl Registrar {
         let known = self.shared.known.read(cx).get().clone();
         let mut listed: Vec<Listed> = networks_of(&known, &session)
             .iter()
-            .map(|network| Listed {
-                url: network.node_in_use().url.clone(),
-                chain: network.chain(),
+            .map(|network| {
+                let url = network.node_in_use().url.clone();
+                Listed {
+                    account: known.account_at(&url),
+                    chain: network.chain(),
+                    url,
+                }
             })
             .collect();
         let mut moved = false;
@@ -511,6 +531,7 @@ impl Registrar {
             let in_hand = Listed {
                 url: session.connected_rpc.clone(),
                 chain: Some(session.chain.clone()),
+                account: here.flatten(),
             };
             listed.insert(0, in_hand);
         }
@@ -838,14 +859,14 @@ fn wants(listed: &[Listed], nodes: &BTreeMap<String, Node>, kept: &[wake::Networ
     wants
 }
 
-/// The listed nodes to ask who this device is: those not asked yet, and those that missed before
-/// something moved.
+/// The listed nodes to ask who this device is: those not asked yet, and once something moved, those that
+/// missed before it and those that knew no account of a device that has one there now.
 fn unheard(listed: &[Listed], nodes: &BTreeMap<String, Node>, moved: Moves) -> Vec<String> {
-    let due = |url: &String| {
-        nodes
-            .get(url)
-            .is_none_or(|node| node.missed() && node.after != moved)
+    let due = |listed: &&Listed| {
+        nodes.get(&listed.url).is_none_or(|node| {
+            (node.missed() || node.is_behind(listed.account)) && node.after != moved
+        })
     };
-    let urls: BTreeSet<&String> = listed.iter().map(|node| &node.url).collect();
-    urls.into_iter().filter(|url| due(url)).cloned().collect()
+    let urls: BTreeSet<&String> = listed.iter().filter(due).map(|node| &node.url).collect();
+    urls.into_iter().cloned().collect()
 }

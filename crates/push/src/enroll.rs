@@ -37,6 +37,10 @@ pub(crate) const ELSEWHERE: Both<&str> = Both::new(
     "another network answers at that address now",
     "이제 그 주소에서는 다른 네트워크가 답합니다",
 );
+pub(crate) const UNOPENED: Both<&str> = Both::new(
+    "this device's key for that network still waits for the person's answer",
+    "그 네트워크에 쓰는 이 기기의 키가 아직 사용자의 확인을 기다리고 있습니다",
+);
 const NO_NODE: Both<&str> = Both::new(
     "no listed node serves that network",
     "목록에 그 네트워크의 노드가 없습니다",
@@ -237,9 +241,10 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
         keyring: keyring.clone(),
         ..Reached::default()
     };
-    let keys = upgrade::network_keys(&keyring)
+    let keys = upgrade::network_keys_unasked(&keyring)
         .await
-        .map_err(Failed::Device)?;
+        .map_err(Failed::Device)?
+        .ok_or_else(|| Failed::Missed(UNOPENED.into()))?;
     if keys.moved.is_none() && keys.classical.is_none() {
         return Ok(nobody);
     }
@@ -264,10 +269,10 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
 /// The key this device keeps under `want`'s keyring, if it is still the one `want` names. It makes
 /// none: a key only this device knows is on no account.
 pub(crate) async fn signer(want: &Want) -> Settled<Arc<dyn Signer>> {
-    let kept = os()
-        .network_keys(&want.keyring)
+    let kept = upgrade::network_keys_unasked(&want.keyring)
         .await
-        .map_err(|refused| Failed::Device(refused.sentence()))?;
+        .map_err(Failed::Device)?
+        .ok_or_else(|| Failed::Missed(UNOPENED.into()))?;
     let mut keys = [kept.moved, kept.classical]
         .into_iter()
         .flatten()

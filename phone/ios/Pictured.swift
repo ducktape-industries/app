@@ -1,5 +1,10 @@
 import ImageIO
-import UIKit
+
+#if canImport(UIKit)
+  import UIKit
+#else
+  import AppKit
+#endif
 
 /// The pictures Rust keeps for what this phone shows outside the app (`crates/wake`): files in a folder of the caches of
 /// the extension that shows them, which the system empties when it needs the room.

@@ -1,0 +1,60 @@
+# The Mac's widgets (XcodeGen), which `ops/widgets-macos.sh` builds for the bundle: `Widgets`, the extension macOS draws
+# on the desktop and in Notification Center, from the iPhone's own sources over the same Rust library
+# (`crates/wake-extension`), and `Shelf`, the library the app keeps with them what they read, and asks them to read again.
+# Both are signed with the app (`ops/sign-app-macos.sh`).
+name: MacWidgets
+options:
+  deploymentTarget:
+    macOS: "14.0"
+configFiles:
+  Debug: build/link.xcconfig
+  Release: build/link.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ARCHS: arm64
+    CURRENT_PROJECT_VERSION: "1"
+    # no debug map: it names each object file by the build machine's path (ops/neutral-paths.sh)
+    OTHER_LDFLAGS: -Xlinker -S
+    DEBUG_INFORMATION_FORMAT: dwarf
+targets:
+  Widgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - MacWidgets.swift
+      - UIKitNames.swift
+      - path: ../../phone/ios/Widgets
+        excludes:
+          - Info.plist
+          - Widgets.entitlements
+          # the lock screen's, which a Mac has none of
+          - ProgressCard.swift
+          - Widgets.swift
+          # a press the app sends with no window open, which iOS alone has
+          - PressIntent.swift
+      - ../../phone/ios/Pictured.swift
+      - ../../phone/ios/WakeStore.swift
+    settings:
+      base:
+        # not the iPhone's: Apple may hold that one for iOS alone, and gives a Mac's profile to no such id. This one
+        # `ops/app-store-connect.swift` registers for macOS where it stands nowhere yet
+        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.MacWidgets
+        INFOPLIST_FILE: Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: ../../phone/ios/Widgets/Widgets.h
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build
+        OTHER_LDFLAGS: $(inherited) -lducktape_wake_extension $(RUST_WAKE_LIBS)
+  Shelf:
+    type: library.dynamic
+    platform: macOS
+    # the oldest Xcode still builds for, not the widgets': the app loads it on every macOS, and it says itself whether
+    # this one has widgets on its desktop; where it does not load, the app goes on without
+    deploymentTarget: "12.0"
+    sources:
+      - Shelf.swift
+      - ../../phone/ios/WakeStore.swift
+    settings:
+      base:
+        PRODUCT_NAME: ducktape_shelf
+        EXECUTABLE_PREFIX: lib
+        LD_DYLIB_INSTALL_NAME: "@rpath/libducktape_shelf.dylib"

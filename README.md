@@ -170,11 +170,14 @@ anything but 200 (its file removed, a zip with no such member), its room says th
 blob says wherever it stands, or its card stays where it takes no room, and the page comes back when its file does.
 
 **macOS (Apple silicon).** Needs `jq`. The archive is `Ducktape.app`, with
-CEF's framework and its helper apps in `Contents/Frameworks/`, all
+CEF's framework and its helper apps in `Contents/Frameworks/` and the desktop's
+widgets in `Contents/PlugIns/Widgets.appex` (macOS 14 on), all
 Developer ID signed and notarized, with a Developer ID provisioning profile
-embedded: it authorizes the app's application identifier and keychain access
-group, which a key locked by Touch ID needs (macOS keeps those in the data
-protection keychain). Its bundle identifier is the iPhone app's,
+embedded in the app and another in its widgets: each authorizes an application
+identifier and keychain access groups, which a key locked by Touch ID needs (macOS
+keeps those in the data protection keychain). The app and its widgets share one
+group, `<team>.industries.ducktape.mobile.wake`, for what the widgets read a network
+with; the device key's is the app's alone. Its bundle identifier is the iPhone app's,
 `industries.ducktape.mobile`, so macOS takes the two for one app and shows a
 notice once, from the Mac app, instead of also mirroring the iPhone's copy;
 its keychain access group stays `<team>.dev.ducktape.app`, where the device
@@ -549,6 +552,7 @@ earlier one, and when each can go.
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, what each program last said of its view (`runtime/faces.rs`), which program an id names (`runtime/names.rs`), the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key (core's `keystore::device`, with the Mac's Touch ID store in front of it), passkeys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it converts (`src/backend/convert.rs`) |
+| `src/widgets.rs`, `packaging/widgets/` | a Mac's widgets: `packaging/widgets` builds the iPhone's own (`phone/ios/Widgets`) into the extension macOS draws them from, and the Swift library the app keeps with them what they read; `src/widgets.rs` loads that library and starts the push registrar on this Mac (ARCHITECTURE.md, The entity graph) |
 | `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and the one right they give (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`), whose screen actions are the ones open views offer, kept and run by the host's one index of them (`crates/host/src/runtime/kernel/acts.rs`) |
 | `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, sidebar, panes, dialogs, notices) |
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes sharing the desk, popped out into their own windows and back; Settings has windows of its own alone |
@@ -609,6 +613,8 @@ sudo apt-get install -y pkg-config cmake ninja-build libclang-dev libasound2-dev
 The last two are the Vulkan driver a machine with no GPU draws with (a
 container, a CI runner): with no driver the app opens no window and says so
 only in `~/.local/state/ducktape/app.log`. On macOS, the build needs Xcode, CMake and Ninja.
+The widgets are no part of a `cargo` build: `ops/bundle-app-macos.sh` has Xcode build them into
+`Ducktape.app` (`ops/widgets-macos.sh`, with the XcodeGen `ops/xcodegen-macos.sh` fetches, pinned by sha256).
 `ops/cef-tools-macos.sh <dir>` fetches the pinned CMake and Ninja used by the
 release build from `https://dl.ducktape.industries/tools/` (CMake 3.31.6's
 `cmake-3.31.6-macos-universal.tar.gz` and Ninja 1.12.1's `ninja-mac.zip`, kept as
@@ -708,8 +714,10 @@ These are written where each OS or forge reads them, and change by hand. `git gr
 finds every place of one:
 
 - **The app's id at Apple, `industries.ducktape.mobile`**, the Mac's app and the phone's
-  alike: `packaging/Info.plist`, and `phone/ios/` (`project.yml`, the `Info.plist` and
-  entitlements files, the keychain and pasteboard names in its Swift files).
+  alike: `packaging/Info.plist`, `phone/ios/` (`project.yml`, the `Info.plist` and
+  entitlements files, the keychain and pasteboard names in its Swift files), and the Mac's
+  widgets, whose id and keychain group begin with it (`packaging/widgets/`, `ops/bundle-app-macos.sh`,
+  `ops/sign-app-macos.sh`, the test in `src/widgets.rs`).
   `phone/ios/Ducktape.entitlements` also names the site whose links open the app.
 - **The desktop's own id, `dev.ducktape.app`**: Linux's desktop entry and the windows that answer to
   it, and the keychain group and service the device key is kept under (`ops/sign-app-macos.sh`,

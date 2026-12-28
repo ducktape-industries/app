@@ -2,7 +2,7 @@
 //! network this test plays (`played`) keeps of it.
 use super::*;
 use crate::enroll::{
-    ELSEWHERE, KEY_MOVED, NO_KEY, digest, made_for, signer, stands, unasked, unreached,
+    ELSEWHERE, KEY_MOVED, NO_KEY, UNOPENED, digest, made_for, signer, stands, unasked, unreached,
 };
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::{Both, Tongue};
@@ -71,8 +71,8 @@ impl Default for Handset {
 }
 
 impl Device for Handset {
-    fn kind(&self) -> Kind {
-        Kind::Phone
+    fn kind(&self) -> Option<Kind> {
+        Some(Kind::Phone)
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -122,6 +122,7 @@ fn node(url: &str, chain: Option<&str>) -> Listed {
     Listed {
         url: url.into(),
         chain: chain.map(str::to_owned),
+        account: None,
     }
 }
 
@@ -247,6 +248,21 @@ fn a_node_that_missed_is_asked_again_only_once_something_moved() {
     for moved in [Moves { device: 2, ..then }, Moves { list: 2, ..then }] {
         assert_eq!(unheard(&listed, &nodes, moved), ["http://c"]);
     }
+}
+
+#[test]
+fn a_node_that_knew_no_account_is_asked_again_once_a_window_found_one_there() {
+    let none = Node {
+        after: Moves::default(),
+        ..answered(on(HOME, None, "aa"))
+    };
+    let nodes = BTreeMap::from([("http://a".to_owned(), none)]);
+    let moved = Moves { device: 0, list: 1 };
+    let mut listed = [node("http://a", Some(HOME))];
+    assert_eq!(unheard(&listed, &nodes, moved), [""; 0], "it has none yet");
+    listed[0].account = Some(15);
+    assert_eq!(unheard(&listed, &nodes, moved), ["http://a"]);
+    assert_eq!(unheard(&listed, &nodes, Moves::default()), [""; 0]);
 }
 
 #[test]
@@ -505,6 +521,38 @@ async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_
         let took = std::mem::take(&mut network.lock().unwrap().took);
         assert_eq!(took, ["add reader", "enroll"]);
     }
+}
+
+#[tokio::test]
+async fn a_key_that_waits_for_the_person_is_waited_for_and_never_asked_for() {
+    use ducktape_host::contract::testing::{each_key_asks_for_test, keys_asked_for_test};
+    let os = ducktape_host::contract::os();
+    let key = os.make_device_key("push-asks").await;
+    let asked = Want {
+        keyring: "push-asks".into(),
+        ..want(
+            &played::chain(),
+            15,
+            &hex_encode(&key.unwrap().public_key()),
+        )
+    };
+    let (url, network) = played::started();
+    let device = Handset::default();
+    let rows = Rows::new(device.items());
+    let settle = async || {
+        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        enroll::settle(&device, &rows, &asked, url, tongue).await
+    };
+
+    each_key_asks_for_test(true);
+    let waits = Failed::Missed(UNOPENED.into());
+    assert_eq!(settle().await.as_ref(), Err(&waits));
+    assert_eq!(enroll::reach(url.clone()).await.as_ref(), Err(&waits));
+    assert_eq!(rows.all().await, Ok(Vec::new()));
+    assert_eq!(network.lock().unwrap().took, [""; 0]);
+    each_key_asks_for_test(false);
+    assert_eq!(settle().await, Ok(Enrolled::On), "the person answered");
+    assert_eq!(keys_asked_for_test(), [""; 0], "a push asked the person");
 }
 
 /// A device enrolled with the played network by a key it keeps as `name`.

@@ -93,10 +93,11 @@ async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_rea
     let stands = |text: &str| (text.to_owned(), false);
 
     let none = glance(Asks::Nobody).await;
-    assert_eq!(none.joined, Joined::Yes);
+    assert_eq!(none.joined, Joined::Unread, "none was asked yet");
     assert_eq!(none.panels, []);
 
     let first = glance(Asks::Every).await;
+    assert_eq!(first.joined, Joined::Yes);
     assert_eq!(texts(&first), [stands("first"), stands("first")]);
     let shown = &first.panels[0];
     assert_eq!(shown.id, "net#00000001/org/work/agents");
@@ -132,14 +133,22 @@ async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_rea
 }
 
 #[tokio::test]
-async fn networks_that_could_not_be_read_are_not_said_to_be_none() {
+async fn networks_that_could_not_be_read_are_not_said_to_be_none_or_to_show_nothing() {
+    let folder = tempfile::tempdir().unwrap();
     let glance = async |items: &dyn Items| {
-        let glance = glance(items, Path::new(""), Asks::Every, 3, "en").await;
-        assert_eq!((glance.panels, glance.uses), (vec![], vec![]));
+        let glance = glance(items, folder.path(), Asks::Every, 3, "en").await;
+        assert_eq!(glance.panels, []);
         glance.joined
     };
     assert_eq!(glance(&OneByOne::new(Locked)).await, Joined::Unread);
     assert_eq!(glance(&Kept::default()).await, Joined::No);
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.goes_down();
+    assert_eq!(glance(&items).await, Joined::Unread, "it never answered");
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    assert_eq!(glance(&items).await, Joined::Yes, "it makes no panel");
 }
 
 #[tokio::test]

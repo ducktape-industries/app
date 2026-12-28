@@ -27,9 +27,10 @@ private func use(_ about: Glance.About, _ name: LocalizedStringKey, _ says: Loca
 
 @available(iOS 17.0, *)
 struct AsksWidget: Widget {
-  var body: some WidgetConfiguration {
-    use(.asks, "Waiting for you", "What waits for your answer, with a button for the one recommended.")
-  }
+  private static let says: LocalizedStringKey =
+    Glance.Press.isSent ? "What waits for your answer, with a button for the one recommended." : "What waits for your answer."
+
+  var body: some WidgetConfiguration { use(.asks, "Waiting for you", Self.says) }
 }
 
 @available(iOS 17.0, *)

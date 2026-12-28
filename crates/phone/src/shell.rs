@@ -3818,7 +3818,7 @@ mod tests {
     }
 
     impl push::Device for Unasking {
-        fn kind(&self) -> push::Kind {
+        fn kind(&self) -> Option<push::Kind> {
             crate::device::Handset.kind()
         }
 

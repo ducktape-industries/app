@@ -160,9 +160,12 @@ default = ["av", "call", "web"]
 # what the host hands on to the shell (`Host::signals`)
 async-channel = "2"
 ducktape-teardown = { path = "crates/teardown" }
-# whether each network's notices come to this device, for the page that says it; the browser's desk starts the registrar
+# whether each network's notices come to this device, for the page that says it; the browser's desk starts the registrar,
+# and so does a Mac for its widgets (`src/widgets.rs`)
 push = { package = "ducktape-push", path = "crates/push" }
 publisher = { package = "ducktape-publisher", path = "crates/publisher" }
+# the items a Mac's widgets read, kept by the same registrar (`src/widgets.rs`)
+wake = { package = "ducktape-wake", path = "crates/wake" }
 # the blind host core, shared with the phone
 rt = { package = "ducktape-rt", path = "crates/rt" }
 # feature `call`: where Cisco's OpenH264 binary is (`codec::cisco`)

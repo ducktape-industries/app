@@ -262,6 +262,11 @@ impl OsServices for DesktopOs {
         Some(&crate::backend::secrets::DesktopSecrets)
     }
 
+    #[cfg(unix)]
+    fn lend(&self, lent: ducktape_host::contract::Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(crate::widgets::lend(lent))
+    }
+
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         Some(&crate::backend::auth_page::AuthPage)
     }

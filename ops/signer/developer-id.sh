@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's developer-id tool: `developer-id.sh <inputs> <out>` Developer ID signs the macos job's bundle with that commit's entitlements and an embedded provisioning profile, images, notarizes and staples it.
+# The signer's developer-id tool: `developer-id.sh <inputs> <out>` Developer ID signs the macos job's bundle and the widgets in it with that commit's entitlements and an embedded provisioning profile each, images, notarizes and staples it.
 # It runs from the signer's pinned checkout, never the built commit, and reads its keys from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "developer-id: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -28,15 +28,23 @@ export DUCKTAPE_NOTARY_KEY="$work/notary.p8" DUCKTAPE_NOTARY_KEY_ID="$key_id" DU
 mkdir "$work/signed"
 tar xzf "$built/ducktape-app-unsigned.app.tar.gz" -C "$work/signed"
 app="$work/signed/Ducktape.app"
-bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
-swift "$repo/ops/app-store-connect.swift" profile "$bundle_id" "${serial#serial=}" "$work/embedded.provisionprofile"
+# each of its bundles macOS starts on its own has an identifier and a profile of its own
+profile_of() {
+  local bundle_id
+  bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist")
+  swift "$repo/ops/app-store-connect.swift" profile "$bundle_id" "${serial#serial=}" "$2"
+}
+profile_of "$app" "$work/app.provisionprofile"
+profile_of "$app/Contents/PlugIns/Widgets.appex" "$work/widgets.provisionprofile"
 dmg="$out/ducktape-app-aarch64-apple-darwin.dmg"
 mkdir -p "$out"
 DUCKTAPE_CODESIGN_IDENTITY="$identity" \
   DUCKTAPE_CODESIGN_KEYCHAIN="${SIGNER_KEYCHAIN:-}" \
-  DUCKTAPE_PROVISIONING_PROFILE="$work/embedded.provisionprofile" \
+  DUCKTAPE_PROVISIONING_PROFILE="$work/app.provisionprofile" \
+  DUCKTAPE_WIDGETS_PROFILE="$work/widgets.provisionprofile" \
   DUCKTAPE_ENTITLEMENTS="$built/entitlements.plist" \
   DUCKTAPE_HELPER_ENTITLEMENTS="$built/helper-entitlements.plist" \
+  DUCKTAPE_WIDGETS_ENTITLEMENTS="$built/widgets-entitlements.plist" \
   "$repo/ops/sign-app-macos.sh" "$app" "$dmg"
 spctl --assess --type open --context context:primary-signature -v "$dmg"
 spctl --assess --type execute -v "$app"

@@ -2,8 +2,7 @@
   "images" : [
     {
       "filename" : "mark.png",
-      "idiom" : "universal",
-      "scale" : "3x"
+      "idiom" : "universal"
     }
   ],
   "info" : {

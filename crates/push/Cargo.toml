@@ -1,5 +1,6 @@
 # ducktape-push — this device enrolled for pushes with each network it is on, over the host's session: the phone and a
-# browser's desk start the same registrar, each handing it where a provider reaches the device (`Device`).
+# browser's desk start the same registrar, each handing it where a provider reaches the device (`Device`), and so does a
+# Mac, which no provider reaches, for what its widgets read.
 
 [package]
 name = "ducktape-push"

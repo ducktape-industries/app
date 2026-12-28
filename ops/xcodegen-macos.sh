@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# XcodeGen for the iOS archive, `ops/xcodegen-macos.sh <dir>`: 2.49.0's release zip, checked by sha256, fetched only when <dir> doesn't already hold the pinned file.
+# XcodeGen for the projects a Mac build generates (the iOS archive, the Mac's widgets), `ops/xcodegen-macos.sh <dir>`: 2.49.0's release zip, checked by sha256, fetched only when <dir> doesn't already hold the pinned file.
 # Prints its absolute bin folder, for PATH; every other word goes to stderr.
 set -euo pipefail
 dir=${1:?the folder XcodeGen goes in}

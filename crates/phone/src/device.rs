@@ -16,8 +16,8 @@ type Tokens = BTreeMap<String, String>;
 pub(crate) struct Handset;
 
 impl Device for Handset {
-    fn kind(&self) -> Kind {
-        Kind::Phone
+    fn kind(&self) -> Option<Kind> {
+        Some(Kind::Phone)
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {

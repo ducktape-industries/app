@@ -128,6 +128,9 @@ reader key in them, which reads as the account and signs nothing for it:
   - Every widget is read again when a push comes, when the app goes behind, and every hour; where the network does not
     answer, what it said last stands with a mark. The registrar keeps the reader key on every network the phone has an
     account on, pushes or not (`Device::reads_unwoken`), for this.
+  - A Mac draws the same widgets on its desktop and in Notification Center from these files (`HomeWidgets.swift` lists
+    them for both; `packaging/widgets` builds them, and `src/widgets.rs` is the app's side). It has no lock screen's sizes,
+    and no press that is sent with no window open: a row there has no button, and a press on it opens what it asks.
 - **A card on the lock screen** and in the Dynamic Island (iOS 16.2; `ios/Cards.swift` puts it up,
   `ios/Widgets/ProgressCard.swift` draws it): how far along one thing is, put up by a person's press in a view
   (`host.card`), never by a network. ActivityKit's own list is what is up, and all this app needs of a card again is in

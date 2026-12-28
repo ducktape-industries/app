@@ -1,22 +1,22 @@
-//! The one Rust library of the iOS extensions, over the items `phone/ios/WakeStore.swift` keeps:
-//! `phone/ios/Wake` asks what a push says with who said it and its pictures, `phone/ios/Widgets` what stands at a
-//! glance and how far along one thing is, read from its own network (`crates/wake`), and what a card of the lock
-//! screen draws.
-#[cfg(target_os = "ios")]
+//! The one Rust library of the iOS extensions and the Mac's, over the items `phone/ios/WakeStore.swift` keeps:
+//! `phone/ios/Wake` asks what a push says with who said it and its pictures, `phone/ios/Widgets`, which
+//! `packaging/widgets` builds for the Mac too, what stands at a glance and how far along one thing is, read from its own
+//! network (`crates/wake`), and what a card of the lock screen draws.
+#[cfg(all(target_vendor = "apple", not(test)))]
 use std::ffi::c_char;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 use std::ffi::{CStr, CString};
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 use std::path::Path;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 use wake::{Asks, Items};
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn said(said: &impl serde::Serialize) -> Option<CString> {
     CString::new(serde_json::to_string(said).ok()?).ok()
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn waited<T>(work: impl Future<Output = T>) -> Option<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -25,14 +25,14 @@ fn waited<T>(work: impl Future<Output = T>) -> Option<T> {
     Some(runtime.block_on(work))
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn opened(items: &dyn Items, wake: &str, languages: &str) -> Option<CString> {
     said(&futures::executor::block_on(wake::opened(
         items, wake, languages,
     )))
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn message(items: &dyn Items, wake: &str, languages: &str, folder: &str, stands: &dyn Fn(&CStr)) {
     let told = |message: &wake::Message| {
         if let Some(message) = said(message) {
@@ -48,7 +48,7 @@ fn message(items: &dyn Items, wake: &str, languages: &str, folder: &str, stands:
     ));
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn glance(
     items: &dyn Items,
     folder: &str,
@@ -65,21 +65,21 @@ fn glance(
     said(&waited(glance)?)
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn followed(items: &dyn Items, folder: &str, named: &str) -> Option<CString> {
     said(&waited(wake::followed(items, Path::new(folder), named))??)
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_vendor = "apple", test))]
 fn card(card: &str, at: u32, words: &str) -> Option<CString> {
     said(&wake::drawn(card, at, words)?)
 }
 
-#[cfg(target_os = "ios")]
-pub mod ios {
-    use ducktape_locale::{Phrase, phrase};
+#[cfg(all(target_vendor = "apple", not(test)))]
+pub mod apple {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::ptr::null_mut;
+    use wake::swift::Swift;
 
     unsafe extern "C" {
         fn ducktape_wake_item_get(
@@ -92,60 +92,11 @@ pub mod ios {
             value: *const u8,
             length: usize,
         ) -> *mut c_char;
-        fn free(pointer: *mut c_void);
     }
 
-    static KEPT: wake::OneByOne<WakeStore> = wake::OneByOne::new(WakeStore);
-
-    struct WakeStore;
-
-    impl wake::Store for WakeStore {
-        fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
-            let name = c_string(name)?;
-            let mut value: *mut u8 = null_mut();
-            let mut length = 0usize;
-            // SAFETY: `name` lives for the call; Swift writes `value` and `length` once.
-            said(unsafe { ducktape_wake_item_get(name.as_ptr(), &mut value, &mut length) })?;
-            if value.is_null() {
-                return Ok(None);
-            }
-            // SAFETY: non-null, `length` bytes from `malloc`, ours to read and free.
-            let kept = unsafe { std::slice::from_raw_parts(value, length) }.to_vec();
-            // SAFETY: allocated by `malloc`, freed once, here.
-            unsafe { free(value.cast()) };
-            Ok(Some(kept))
-        }
-
-        fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
-            let name = c_string(name)?;
-            // SAFETY: `name` and `value` live for the call, and `length` is `value`'s.
-            said(unsafe { ducktape_wake_item_set(name.as_ptr(), value.as_ptr(), value.len()) })
-        }
-    }
-
-    fn c_string(name: &str) -> Result<CString, Phrase> {
-        CString::new(name).map_err(|error| refused(&error.to_string()))
-    }
-
-    fn refused(why: &str) -> Phrase {
-        phrase(
-            format!("this device's store refused: {why}"),
-            format!("이 기기의 저장소가 거부했습니다: {why}"),
-        )
-    }
-
-    fn said(error: *mut c_char) -> Result<(), Phrase> {
-        if error.is_null() {
-            return Ok(());
-        }
-        // SAFETY: non-null, from `strdup`: NUL-terminated and ours to free.
-        let sentence = unsafe { CStr::from_ptr(error) }
-            .to_string_lossy()
-            .into_owned();
-        // SAFETY: allocated by `strdup` (malloc), freed once, here.
-        unsafe { free(error.cast()) };
-        Err(refused(&sentence))
-    }
+    // SAFETY: `phone/ios/WakeStore.swift`'s two functions, which keep the contract, are linked beside this library.
+    static KEPT: wake::OneByOne<Swift> =
+        wake::OneByOne::new(unsafe { Swift::new(ducktape_wake_item_get, ducktape_wake_item_set) });
 
     /// # Safety
     /// `wake` and `languages` are NUL-terminated strings alive for the call.
@@ -232,7 +183,7 @@ pub mod ios {
 
 /// # Safety
 /// `text` is null or came from one of the functions above, and is freed once.
-#[cfg(target_os = "ios")]
+#[cfg(all(target_vendor = "apple", not(test)))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ducktape_wake_free(text: *mut c_char) {
     if !text.is_null() {

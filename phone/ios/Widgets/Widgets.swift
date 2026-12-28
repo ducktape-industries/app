@@ -7,13 +7,6 @@ import WidgetKit
 struct WidgetsBundle: WidgetBundle {
   var body: some Widget {
     ProgressCard()
-    if #available(iOS 17.0, *) {
-      AsksWidget()
-      UnreadWidget()
-      WorkWidget()
-      ThingWidget()
-      LevelsWidget()
-      Panels()
-    }
+    if #available(iOS 17.0, *) { HomeWidgets().body }
   }
 }

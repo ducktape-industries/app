@@ -57,7 +57,7 @@ struct PanelView: View {
           Text("Nothing right now").grown(13).foregroundStyle(.secondary)
         } else {
           ViewThatFits(in: .vertical) {
-            ForEach((1...panel.rows.count).reversed(), id: \.self) { many in rows(panel, many, presses: true) }
+            ForEach((1...panel.rows.count).reversed(), id: \.self) { many in rows(panel, many, presses: Glance.Press.isSent) }
             rows(panel, 1, presses: false)
           }
         }
@@ -221,15 +221,31 @@ enum Moment {
   }
 }
 
-/// A button that looks like what it holds.
+extension Glance.Press {
+  /// Whether a press is sent from here. iOS runs one in the app with no window open (`PressIntent`). macOS does not, and
+  /// a widget holds no key that signs, so on a Mac no row has a button and a press opens the app at what is asked.
+  static var isSent: Bool {
+    #if os(iOS)
+      true
+    #else
+      false
+    #endif
+  }
+}
+
+/// A button that looks like what it holds; what it holds alone where no press is sent.
 @available(iOS 17.0, *)
 struct Pressed<Label: View>: View {
   let press: Glance.Press
   @ViewBuilder let label: () -> Label
 
   var body: some View {
-    Button(intent: PressIntent(says: press.says, chain: press.chain, program: press.program, op: press.op), label: label)
-      .buttonStyle(.plain)
+    #if os(iOS)
+      Button(intent: PressIntent(says: press.says, chain: press.chain, program: press.program, op: press.op), label: label)
+        .buttonStyle(.plain)
+    #else
+      label()
+    #endif
   }
 }
 

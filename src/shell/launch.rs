@@ -131,6 +131,10 @@ fn booted(
     let (signals, consent) = (host.signals, host.consent);
     let entities = super::boot::entities(host.shared, cx);
     let (tray, mut tray_events) = crate::tray::init(&entities, cx);
+    #[cfg(unix)]
+    let widgets = crate::widgets::init(&entities, cx);
+    #[cfg(not(unix))]
+    let widgets = ();
     let windows = entities.windows.clone();
     let url_windows = windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -300,9 +304,9 @@ fn booted(
         })
     };
     crate::ax::follow(0, &entities.prefs, serve_door, cx);
-    // the only strong handles to the entities and the tray: they live
+    // the only strong handles to the entities, the tray and a Mac's widgets: they live
     // until the app quits
-    let mut kept = Some((tray, entities));
+    let mut kept = Some(((tray, widgets), entities));
     cx.on_app_quit(move |cx| {
         // the one hook every quit path reaches
         let nets = (kept.as_ref()).map(|(_, entities)| entities.nets.read(cx).held());

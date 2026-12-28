@@ -865,9 +865,11 @@ mod tests {
     #[test]
     fn the_release_signature_grants_the_keychain_group_the_device_key_is_kept_in() {
         let signing = include_str!("../../ops/sign-app-macos.sh");
-        let group = format!("keychain_group=\"$team.{SERVICE}\"");
-        assert!(signing.contains(&group));
-        assert!(signing.contains("-c \"Add :keychain-access-groups:0 string $keychain_group\""));
+        assert!(signing.contains(&format!("\ndevice_key_group={SERVICE}\n")));
+        let app = r#"entitle "$app" "$profile" app "$entitlements" "$device_key_group""#;
+        assert!(signing.contains(app));
+        let granted = signing.matches("\"$device_key_group\"").count();
+        assert_eq!(granted, 1, "the widgets can take the device key");
     }
 
     static OPENED: std::sync::Mutex<Vec<(String, std::thread::ThreadId, usize)>> =

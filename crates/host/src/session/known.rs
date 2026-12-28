@@ -133,7 +133,7 @@ impl KnownState {
     }
 
     /// The account this device last held on the network of the node at `url`.
-    pub(super) fn account_at(&self, url: &str) -> Option<u64> {
+    pub fn account_at(&self, url: &str) -> Option<u64> {
         self.record_at(url)?.account
     }
 
