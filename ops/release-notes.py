@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# A stable release's notes, `ops/release-notes.py <offered> <out>`: what changed since the stable release installed apps are offered now (the channel file at the url <offered>, its release the `release/stable/<sequence>` tag origin lists), each first-parent commit from HEAD back to it (fetched as deep as reaching it takes) giving its `Release note:` lines, its title when it has none, `none` left out.
-# It writes notes.json (that offered release, the notes and the changes left out); the signer's announce tool (ops/signer/announce.sh) posts them under the release the linux job's plan.json names. release-notes-test.py tests it.
+# A stable release's notes, `ops/release-notes.py <offered> <out>`: what changed since the stable release installed apps are offered now (the channel file at the url <offered>, its release the `release/stable/<sequence>` tag origin lists), each first-parent commit from HEAD back to it (fetched as deep as reaching it takes) giving its `Release note:` lines, its title when it has none. A line that starts with `none` is no note, whatever it says after that (`none (tests)`), save a sentence of `none of`.
+# It writes notes.json (that offered release and each change since, with its commit, the sequence a release of it has and its notes, newest first); the signer's announce tool (ops/signer/announce.sh) posts the notes under the release the linux job's plan.json names, from the release the mirror offered before it on, which can be newer than the one offered as this ran. release-notes-test.py tests it.
 import json
 import re
 import subprocess
@@ -13,6 +13,7 @@ TAGS = "refs/tags/release/stable/"
 NOTE = "Release note:"
 CHANGE = re.compile(r"^(.*) \(change (\d+)\)$")
 JOB_MARK = re.compile(r"\s*\([Jj]-\d+[^()]*\)")
+NO_NOTE = re.compile(r"none\b(?!\s+of\b)", re.IGNORECASE)
 DEEPEN = 64
 
 
@@ -64,7 +65,7 @@ def notes_of(message):
     title, change = (matched.group(1), matched.group(2)) if matched else (subject, None)
     lines = [line[len(NOTE):].strip() for line in body if line.startswith(NOTE)]
     said = [JOB_MARK.sub("", line).strip() for line in lines if line] or [JOB_MARK.sub("", title).strip()]
-    return change, [note for note in said if note.rstrip(".").lower() != "none"]
+    return change, [note for note in said if not NO_NOTE.match(note)]
 
 
 def main():
@@ -72,18 +73,16 @@ def main():
     head = git("rev-parse", "HEAD")
     sequence = offered(url)
     before = None if sequence is None else {"sequence": sequence, "commit": released(sequence)}
-    notes, quiet = [], []
+    changes = []
     if before is not None and before["commit"] != head:
         reach(head, before["commit"])
         for commit in git("rev-list", "--first-parent", f"{before['commit']}..HEAD").splitlines():
-            change, said = notes_of(git("show", "-s", "--format=%B", commit))
-            named = change or commit[:8]
-            notes += [{"change": named, "note": note} for note in said]
-            if not said:
-                quiet.append(named)
+            landed, message = git("show", "-s", "--format=%ct%n%B", commit).split("\n", 1)
+            change, notes = notes_of(message)
+            changes.append({"change": change or commit[:8], "commit": commit, "sequence": int(landed), "notes": notes})
     out.mkdir(parents=True, exist_ok=True)
-    (out / "notes.json").write_text(json.dumps({"previous": before, "notes": notes, "quiet": quiet}, indent=2) + "\n")
-    print(f"release-notes: {len(notes)} notes, {len(quiet)} left out, since {before}")
+    (out / "notes.json").write_text(json.dumps({"previous": before, "changes": changes}, indent=2) + "\n")
+    print(f"release-notes: {sum(len(change['notes']) for change in changes)} notes of {len(changes)} changes since {before}")
 
 
 if __name__ == "__main__":

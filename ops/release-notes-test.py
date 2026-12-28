@@ -17,6 +17,10 @@ def git(cwd, *args, env=None):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=env).stdout.strip()
 
 
+def said(notes):
+    return [(change["change"], change["notes"]) for change in notes["changes"]]
+
+
 class Origin:
     def __init__(self, root):
         self.root = root
@@ -73,23 +77,24 @@ class ReleaseNotes(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_the_notes_are_every_change_since_the_offered_release_newest_first_none_left_out(self):
+    def test_the_notes_are_every_change_since_the_offered_release_newest_first_none_said_by_none(self):
         self.origin.change(1, "host: the first change", "Release note: The first change.")
         sequence, commit = self.origin.release()
-        self.origin.change(2, "host: a long press opens the menu", "Release note: A long press on a message opens its menu (J-254).")
-        self.origin.change(3, "ci: fetch cmake", "Release note: none")
-        self.origin.change(4, "phone: the OS edit menu over a selection")
-        self.origin.change(5, "host: pictures drawn at the window's pixels", "Release note: Pictures cost less memory.")
+        made = {}
+        made[2] = self.origin.change(2, "host: a long press opens the menu", "Release note: A long press on a message opens its menu (J-254).")
+        made[3] = self.origin.change(3, "ci: fetch cmake", "Release note: none")
+        made[4] = self.origin.change(4, "phone: the OS edit menu over a selection")
+        made[5] = self.origin.change(5, "host: pictures drawn at the window's pixels", "Release note: Pictures cost less memory.")
         ran, notes = self.origin.notes(self.origin.offer(sequence))
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(notes, {
             "previous": {"sequence": sequence, "commit": commit},
-            "notes": [
-                {"change": "5", "note": "Pictures cost less memory."},
-                {"change": "4", "note": "phone: the OS edit menu over a selection"},
-                {"change": "2", "note": "A long press on a message opens its menu."},
+            "changes": [
+                {"change": "5", "commit": made[5], "sequence": self.origin.time, "notes": ["Pictures cost less memory."]},
+                {"change": "4", "commit": made[4], "sequence": self.origin.time - 100, "notes": ["phone: the OS edit menu over a selection"]},
+                {"change": "3", "commit": made[3], "sequence": self.origin.time - 200, "notes": []},
+                {"change": "2", "commit": made[2], "sequence": self.origin.time - 300, "notes": ["A long press on a message opens its menu."]},
             ],
-            "quiet": ["3"],
         })
 
     def test_a_change_that_holds_others_says_each_of_their_notes(self):
@@ -98,7 +103,16 @@ class ReleaseNotes(unittest.TestCase):
         self.origin.change(2, "ci: two in one", "Release note: none", "Release note: None.")
         ran, notes = self.origin.notes(self.origin.offer(offered))
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual((notes["notes"], notes["quiet"]), ([{"change": "1", "note": "One."}, {"change": "1", "note": "Two."}], ["2"]))
+        self.assertEqual(said(notes), [("2", []), ("1", ["One.", "Two."])])
+
+    def test_none_with_its_reason_is_no_note_and_a_sentence_of_none_of_is_one(self):
+        offered, _ = self.origin.release()
+        self.origin.change(1548, "An address of Settings opens in a browser again (task 2749)", "Release note: none (no release holds the break).")
+        self.origin.change(2, "ci: a rule", "Release note: None, since only the tests move.")
+        self.origin.change(3, "host: notices", "Release note: None of your notices ring twice any more.")
+        ran, notes = self.origin.notes(self.origin.offer(offered))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(said(notes), [("3", ["None of your notices ring twice any more."]), ("2", []), ("1548", [])])
 
     def test_releases_tagged_since_the_offered_one_and_never_offered_keep_their_notes(self):
         self.origin.change(1, "host: one", "Release note: One.")
@@ -108,7 +122,7 @@ class ReleaseNotes(unittest.TestCase):
         self.origin.change(3, "host: three", "Release note: Three.")
         ran, notes = self.origin.notes(self.origin.offer(offered))
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual((notes["previous"]["sequence"], [row["note"] for row in notes["notes"]]), (offered, ["Three.", "Two."]))
+        self.assertEqual((notes["previous"]["sequence"], said(notes)), (offered, [("3", ["Three."]), ("2", ["Two."])]))
 
     def test_an_offered_release_deeper_than_one_fetch_is_reached(self):
         sequence, _ = self.origin.release()
@@ -117,14 +131,14 @@ class ReleaseNotes(unittest.TestCase):
         self.origin.change(150, "host: the last change", "Release note: The last change.")
         ran, notes = self.origin.notes(self.origin.offer(sequence))
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual((notes["notes"], len(notes["quiet"])), ([{"change": "150", "note": "The last change."}], 149))
+        self.assertEqual((said(notes)[0], len(notes["changes"])), (("150", ["The last change."]), 150))
 
     def test_head_already_offered_has_nothing_new_to_say(self):
         self.origin.change(1, "host: one", "Release note: One.")
         sequence, commit = self.origin.release()
         ran, notes = self.origin.notes(self.origin.offer(sequence))
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual((notes["previous"]["commit"], notes["notes"]), (commit, []))
+        self.assertEqual((notes["previous"]["commit"], notes["changes"]), (commit, []))
 
     def test_an_offered_release_with_no_tag_is_refused(self):
         self.origin.change(1, "host: one", "Release note: One.")
@@ -143,7 +157,7 @@ class ReleaseNotes(unittest.TestCase):
         self.addCleanup(server.shutdown)
         ran, notes = self.origin.notes(f"http://127.0.0.1:{server.server_port}/app/stable.json")
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(notes, {"previous": None, "notes": [], "quiet": []})
+        self.assertEqual(notes, {"previous": None, "changes": []})
 
 
 if __name__ == "__main__":

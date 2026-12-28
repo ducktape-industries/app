@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the Mac build's symbols, which a run keeps only until the next release, the archives and installers, and last the channel file, which installed apps and the site's list of builds (landing) read.
-# It mirrors only over an older sequence, and reads the R2 credentials from the keychain (ops/signer/README.md).
+# It keeps the sequence the mirror offered as it came (offered.json, for announce.sh), mirrors only over an older one, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -55,6 +55,7 @@ PY
 mirrored=$(curl -fsS "$mirror/$channel.json" 2>/dev/null \
   | python3 -c 'import json, sys; print(json.loads(json.load(sys.stdin)["manifest"]).get("sequence", 0))' 2>/dev/null || true)
 mirrored=${mirrored:-0}
+printf '{"sequence": %s}\n' "$mirrored" > "$out/offered.json"
 if [[ "$mirrored" -ge "$sequence" ]]; then
   echo "r2-mirror: $mirror/$channel.json already publishes $mirrored, not older than $sequence: not mirrored"
   exit 0

@@ -544,12 +544,14 @@ class Mirror(unittest.TestCase):
             self.assertIn("not mirrored", ran.stdout)
             self.assertEqual(self.rig.entries("aws"), [])
             self.assertEqual(self.rig.entries("security"), [], "no R2 key is read for a skipped mirror")
+            self.assertEqual(json.loads((self.rig.out / "offered.json").read_text()), {"sequence": int(mirrored)}, "announce hears which of the two it was")
 
     def test_it_mirrors_over_an_older_published_sequence(self):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertEqual(len(self.rig.entries("aws")), 5)
+        self.assertEqual(json.loads((self.rig.out / "offered.json").read_text()), {"sequence": 1792499999})
 
     def test_a_release_whose_build_kept_no_symbols_mirrors_nothing(self):
         self.rig.published("stable")
@@ -1017,8 +1019,12 @@ def channel_file(sequence):
 
 NOTES = {
     "previous": {"sequence": 1792400000, "commit": "be" * 20},
-    "notes": [{"change": "940", "note": "A long press on a message opens its menu."}, {"change": "938", "note": "Pictures cost less memory."}],
-    "quiet": ["939"],
+    "changes": [
+        {"change": "940", "commit": "ca" * 20, "sequence": 1792500000, "notes": ["A long press on a message opens its menu."]},
+        {"change": "939", "commit": "da" * 20, "sequence": 1792490000, "notes": []},
+        {"change": "938", "commit": "ea" * 20, "sequence": 1792480000, "notes": ["Pictures cost less memory."]},
+        {"change": "937", "commit": "fa" * 20, "sequence": 1792470000, "notes": []},
+    ],
 }
 
 
@@ -1026,12 +1032,16 @@ class Announce(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.rig = Rig(Path(self.temp.name))
-        (self.rig.inputs / "notes").mkdir(parents=True)
-        (self.rig.inputs / "publish").mkdir(parents=True)
+        for job in ("notes", "publish", "mirror"):
+            (self.rig.inputs / job).mkdir(parents=True)
         (self.rig.inputs / "publish" / "stable.json").write_text(channel_file(1792500000))
+        self.offered(NOTES["previous"]["sequence"])
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def offered(self, sequence):
+        (self.rig.inputs / "mirror" / "offered.json").write_text(json.dumps({"sequence": sequence}))
 
     def noted(self, notes):
         (self.rig.inputs / "notes" / "notes.json").write_text(json.dumps(notes))
@@ -1049,12 +1059,49 @@ class Announce(unittest.TestCase):
         ])
         self.assertEqual((details["id"], details["under"]), ("release-stable-1792500000-details", "release-stable-1792500000"))
         self.assertIn("• Changes: 940, 938", details["text"])
-        self.assertIn("• Left out, release note none: 939", details["text"])
+        self.assertIn("• Left out, release note none: 939, 937", details["text"])
         self.assertIn(f"`{'be' * 20}`", details["text"])
         self.assertEqual(self.rig.entries(), [], "it reads no key and touches no mirror")
 
+    def test_what_a_release_sent_out_while_this_one_was_built_said_is_not_said_again(self):
+        self.noted(NOTES)
+        self.offered(1792480000)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
+        self.assertEqual(root["text"].splitlines()[1:], ["• A long press on a message opens its menu."])
+        self.assertIn(f"• Since: release/stable/1792480000, `{'ea' * 20}`", details["text"])
+        self.assertIn("• Changes: 940\n", details["text"])
+        self.assertIn("• Left out, release note none: 939\n", details["text"])
+
+    def test_of_two_changes_that_landed_in_one_second_no_note_is_lost(self):
+        landed = [{**change, "sequence": 1792480000} if change["change"] == "937" else change for change in NOTES["changes"]]
+        landed[-1]["notes"] = ["Told by the release of 937."]
+        for previous, told in ((1792400000, 2), (1792480000, 3)):
+            self.noted({"previous": {"sequence": previous, "commit": "be" * 20}, "changes": landed})
+            self.offered(1792480000)
+            ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+            self.assertEqual(ran.returncode, 0, said(ran))
+            root, _ = json.loads((self.rig.out / "publish.json").read_text())["posts"]
+            self.assertEqual(root["text"].splitlines()[1:], ["• A long press on a message opens its menu.", "• Pictures cost less memory.", "• Told by the release of 937."][:told])
+
+    def test_the_mirror_run_again_over_this_release_leaves_the_notes_as_gathered(self):
+        self.noted(NOTES)
+        self.offered(1792500000)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        root, _ = json.loads((self.rig.out / "publish.json").read_text())["posts"]
+        self.assertEqual(root["text"].splitlines()[1:], ["• A long press on a message opens its menu.", "• Pictures cost less memory."])
+
+    def test_a_release_let_go_after_a_newer_one_is_offered_asks_for_nothing(self):
+        self.noted(NOTES)
+        self.offered(1792500001)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertFalse((self.rig.out / "publish.json").exists(), "the newer release told its notes")
+
     def test_a_release_whose_changes_all_say_none_asks_for_nothing(self):
-        self.noted({**NOTES, "notes": []})
+        self.noted({**NOTES, "changes": [change for change in NOTES["changes"] if not change["notes"]]})
         ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertFalse((self.rig.out / "publish.json").exists())
