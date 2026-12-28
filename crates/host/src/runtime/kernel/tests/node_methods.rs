@@ -948,6 +948,8 @@ fn an_old_manifest_naming_targets_still_loads() {
             places: Vec::new(),
             starts: None,
             notices: None,
+            menus: Vec::new(),
+            help: Vec::new(),
             description: Phrase::as_is("From before."),
             pack: None,
             min_width: 480,

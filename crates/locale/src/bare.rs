@@ -9,9 +9,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The screens still written in place in English and Korean ([`crate::Tongue::says`]), each until it leaves the app.
-const IN_PLACE: [&str; 2] = ["src/shell/help.rs", "src/shell/layers/chrome/menus.rs"];
-
 /// What draws a dialog, a sheet or a bar that waits for an answer.
 const ASKS: [&str; 5] = [
     "Role::Dialog",
@@ -377,18 +374,11 @@ fn a_pages_script_answers_with_a_code_and_never_a_sentence() {
 }
 
 #[test]
-fn only_a_screen_on_its_way_out_says_korean_in_its_code() {
-    assert_eq!(written_in_korean("t.says(\"Now\", \"방금\")").len(), 1);
+fn no_code_says_korean_in_place_of_its_pack() {
+    assert_eq!(written_in_korean("(\"Now\", \"방금\")").len(), 1);
     assert!(written_in_korean("(Words::as_is(\"한국어\"), Some(\"ko\"))").is_empty());
-    let mut found = BTreeSet::new();
-    walk(&SPEAKERS, "rs", |path, source| {
-        if !written_in_korean(&source).is_empty() {
-            found.insert(path.canonicalize().unwrap());
-        }
-    });
-    let root = here("../..").canonicalize().unwrap();
-    let in_place: BTreeSet<PathBuf> = IN_PLACE.iter().map(|file| root.join(file)).collect();
-    assert_eq!(found, in_place);
+    let found = found_in(&SPEAKERS, "rs", written_in_korean);
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]

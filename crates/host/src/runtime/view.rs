@@ -452,14 +452,15 @@ impl Drop for View {
     }
 }
 
-/// A view whose manifest says `lines` (a line of [`wire::manifest::LINES`] and its words) at this
-/// app's wire level, and whose exports do nothing.
+/// A manifest that says `lines` (a line of [`wire::manifest::LINES`] and its words) at this app's
+/// wire level. One with no name is read as no manifest at all, so it has one where `lines` say none.
 #[cfg(any(test, feature = "test-support"))]
-pub fn declaring_for_test(lines: &[(&str, &str)]) -> Vec<u8> {
+pub fn manifest_for_test(lines: &[(&str, &str)]) -> String {
     let level = wire::WIRE_LEVEL.to_string();
     let header = wire::manifest::LINES[0];
     let known = [
         (header, header),
+        ("name", "A view"),
         ("min_width", "480"),
         ("wire_id", level.as_str()),
     ];
@@ -467,8 +468,13 @@ pub fn declaring_for_test(lines: &[(&str, &str)]) -> Vec<u8> {
         let mut named = lines.iter().chain(&known).filter(|(name, _)| *name == line);
         named.next().map_or("", |(_, words)| *words)
     };
-    let manifest = wire::manifest::LINES.map(said).join("\n");
-    let manifest: String = manifest
+    wire::manifest::LINES.map(said).join("\n")
+}
+
+/// A view whose manifest says `lines` ([`manifest_for_test`]), and whose exports do nothing.
+#[cfg(any(test, feature = "test-support"))]
+pub fn declaring_for_test(lines: &[(&str, &str)]) -> Vec<u8> {
+    let manifest: String = manifest_for_test(lines)
         .bytes()
         .map(|byte| format!("\\{byte:02x}"))
         .collect();

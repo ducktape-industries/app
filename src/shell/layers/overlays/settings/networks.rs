@@ -12,6 +12,7 @@ use crate::shell::layers::sheet::{Answers, forgetting};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
 use ducktape_host::locale::{Phrase, Tongue, Words};
+use ducktape_host::runtime::menus::ProgramRow;
 use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use ducktape_host::teardown::{Chain, Ending};
@@ -187,19 +188,18 @@ impl OverlayLayer {
                 .flex_1(),
             )
             .children(apart);
-        let settings = network
-            .current()
-            .then_some(states.page)
-            .flatten()
-            .map(|page| {
-                let net = self.net.clone();
-                let windows = acts.windows.clone();
+        let programs = (states.rows.iter())
+            .filter(|_| network.current())
+            .map(|its| {
+                let open = self.opens(its);
                 let hover = ink.surface;
+                let name = its.row.name.said(t);
+                let about = its.row.about.as_ref().map(|about| about.said(t));
                 div().child(crate::a11y::keyboard(
                     div()
-                        .id("settings/network/page")
-                        .control(Role::Button, page.opens(t))
-                        .when_some(page.holds(t), |row, holds| row.aria_description(holds))
+                        .id(SharedString::from(format!("settings/network/{}", its.id())))
+                        .control(Role::Button, name.clone())
+                        .when_some(about.clone(), |row, about| row.aria_description(about))
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -210,21 +210,15 @@ impl OverlayLayer {
                         .child(
                             div()
                                 .flex_1()
-                                .child(
-                                    sans(500, design::type_scale::BODY as f32).child(page.title(t)),
-                                )
-                                .children(page.holds(t).map(|holds| {
+                                .child(sans(500, design::type_scale::BODY as f32).child(name))
+                                .children(about.map(|about| {
                                     sans(400, design::type_scale::SECONDARY as f32)
                                         .text_color(ink.muted)
-                                        .child(holds)
+                                        .child(about)
                                 })),
                         )
                         .child(sans(400, 18.).text_color(ink.muted).child("›"))
-                        .on_click(move |_, _, cx| {
-                            windows.update(cx, |windows, cx| {
-                                windows.open_place(page.program(), page.route(), &net, cx)
-                            })
-                        }),
+                        .on_click(move |_, _, cx| open(cx)),
                     ink.ink,
                 ))
             });
@@ -253,29 +247,39 @@ impl OverlayLayer {
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
             let windows = self.app.windows.clone();
-            let own_computer = states.own_computer.page().map(|page| {
-                let (windows, net) = (windows.clone(), self.net.clone());
-                move |cx: &mut App| {
-                    windows.update(cx, |windows, cx| {
-                        windows.open_place(page.program, Some(page.route), &net, cx)
-                    })
-                }
-            });
+            let page = |its: &ProgramRow| halo::Page {
+                id: its.id(),
+                name: its.row.name.said(t),
+                about: its.row.about.as_ref().map(|about| about.said(t)),
+                open: Box::new(self.opens(its)),
+            };
+            let pages = (states.computer.as_ref()).map(|rows| rows.iter().map(page).collect());
             let log =
                 move |cx: &mut App| windows.update(cx, |windows, cx| windows.open_halo_log(cx));
-            let opens = halo::Opens { log, own_computer };
+            let opens = halo::Opens { log, pages };
             halo::section(&self.net.halo, states, opens, ink, t)
         });
         let leave = self.leave(network, states, acts, ink, t);
         [div().child(back), head]
             .into_iter()
-            .chain(settings)
+            .chain(programs)
             .chain([nodes])
             .chain(here)
             .chain(checking)
             .chain(halo)
             .chain(leave)
             .collect()
+    }
+
+    /// Opens the page a program's row leads to, on the network Settings stands on.
+    fn opens(&self, its: &ProgramRow) -> impl Fn(&mut App) + 'static {
+        let (windows, net) = (self.app.windows.clone(), self.net.clone());
+        let (program, route) = (its.program, its.row.route.clone());
+        move |cx: &mut App| {
+            windows.update(cx, |windows, cx| {
+                windows.open_place(program, route.as_deref(), &net, cx)
+            })
+        }
     }
 
     /// The ways out of `network`: ended with the node of it the app keeps here, else forgotten, this computer's key kept

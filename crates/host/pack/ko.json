@@ -691,10 +691,6 @@
     "{network}'s node on this computer isn't running",
     "이 컴퓨터의 {network} 노드가 꺼져 있습니다"
   ],
-  "network_settings": [
-    "Network settings",
-    "네트워크 설정"
-  ],
   "new_device_is_on_your": [
     "The new device is on your account.",
     "새 기기가 내 계정에 들어왔습니다."
@@ -839,14 +835,6 @@
     "Open in this window",
     "지금 창에서 열기"
   ],
-  "open_network_logo": [
-    "Open network logo",
-    "네트워크 로고 열기"
-  ],
-  "open_network_settings": [
-    "Open network settings",
-    "네트워크 설정 열기"
-  ],
   "open_title_source": [
     "Open {title}, {source}",
     "{title} 열기, {source}"
@@ -878,10 +866,6 @@
   "picture": [
     "picture",
     "영상을"
-  ],
-  "picture_everyone_on_this_network": [
-    "The picture everyone on this network sees.",
-    "이 네트워크의 모두에게 보이는 그림입니다."
   ],
   "pm": [
     "PM",

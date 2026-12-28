@@ -1,10 +1,11 @@
 //! What Root's render draws from the owners, derived at the top: one compare-first slice per
 //! part, read in render only while its part is on screen, so an owner that moves redraws the
 //! window only when what is on screen changes.
-use super::{Root, home, join};
+use super::{Root, join};
 use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
-use ducktape_host::runtime::{ProgramList, RailRow, Ships};
+use ducktape_host::runtime::menus::Placed;
+use ducktape_host::runtime::{ProgramList, RailRow};
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared, Standing};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
@@ -46,19 +47,10 @@ pub(super) struct AccountDrawn {
     /// The node says this phone's key holds no account.
     pub(super) without_an_account: bool,
     pub(super) keyring: String,
-    pub(super) roles: Option<abi::Roles>,
+    /// What the network's programs put in the app's own places.
+    pub(super) placed: Placed,
     /// The network's views allowed the camera or microphone.
     pub(super) allowed: Vec<Allowed>,
-}
-
-impl AccountDrawn {
-    /// The program that fills `role`, once the rail lists its view.
-    pub(super) fn view_of(&self, role: &str, rows: &[RailRow]) -> Option<&'static str> {
-        let program = self.roles.as_ref()?.bound(role).ok()?;
-        let has_a_view = |row: &RailRow| row.ships == Ships::View;
-        let row = home::row_of(rows, program).filter(has_a_view);
-        row.map(|row| row.program)
-    }
 }
 
 /// The slices Root's render reads, each made once with the window.
@@ -197,7 +189,6 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         error: _,
     } = reads.read(&shared.session).get();
     let account = reads.read(&shared.account);
-    let node = reads.read(&shared.chain).node.as_ref();
     AccountDrawn {
         networks: SessionState {
             connected: *connected,
@@ -215,7 +206,7 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         signer_key: account.get().signer_key().to_owned(),
         without_an_account: account.get().standing() == Standing::NoAccount,
         keyring: account.keyring().to_owned(),
-        roles: node.map(|node| node.roles.clone()),
+        placed: reads.read(&shared.rail).placed().clone(),
         allowed: allowed_on(reads.read(&shared.common.allowed).get(), chain),
     }
 }

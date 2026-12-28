@@ -72,6 +72,23 @@ fn the_docks_places_are_named_in_the_readers_language(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_rows_a_view_puts_in_settings_are_named_in_the_readers_language(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "phone-names-rows";
+    let (root, _, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    seed_found(&shared, None, false, cx);
+    let says = says_for_test(&[("Backups", "백업"), ("What is kept", "보관하는 것")]);
+    let rows =
+        r#"[{"menu":"account","icon":"icons/a.svg","name":"Backups","about":"What is kept"}]"#;
+    let lines = [("name", "Keeper"), ("menus", rows), ("says", says.as_str())];
+    seat_started_for_test(&shared.net.network, PROGRAM, &lines);
+    lists(&shared, &[PROGRAM], cx);
+    click("tab/account", cx);
+    reads("Backups", "백업", cx);
+    reads("What is kept", "보관하는 것", cx);
+}
+
+#[gpui_kit::test]
 fn the_main_view_is_told_the_names_again_when_the_language_changes(cx: &mut TestAppContext) {
     const PROGRAM: &str = "phone-names-told";
     const CHAIN: &str = "phone-names#1";

@@ -344,7 +344,7 @@ fn a_press_on_the_menus_own_button_toggles_it_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_press_on_ones_name_shows_inviting_first_and_it_opens_where_invites_are_made(
+fn a_press_on_ones_name_shows_the_account_views_rows_first_and_each_opens_its_page(
     cx: &mut TestAppContext,
 ) {
     use crate::shell::halo_log::tests::click;
@@ -352,28 +352,37 @@ fn a_press_on_ones_name_shows_inviting_first_and_it_opens_where_invites_are_made
     const PROGRAM: &str = "programs";
     let mut seed = seeds::desk();
     seed.account.account = Some(Some((7, "ada".into())));
-    seed.chain.node = Some(super::node_status());
     let (view, mut native) = open(seed, cx);
     super::activate(&mut native);
     let app = entities(&view, &mut native);
-    crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, "Account", "");
+    let rows = [
+        ("Invite someone…", "invites"),
+        ("Profile and keys", "account"),
+        ("A page of tomorrow", "tomorrow"),
+    ];
+    let menus = rows.map(|(name, route)| {
+        format!(r#"{{"menu":"account","route":"{route}","icon":"icons/bot.svg","name":"{name}"}}"#)
+    });
+    let menus = format!("[{}]", menus.join(","));
+    let says = [
+        ("name", "Account"),
+        ("group", "Settings"),
+        ("menus", menus.as_str()),
+    ];
+    crate::runtime::seat_saying_for_test(&app.net.network, PROGRAM, &says);
     let roster = crate::runtime::Roster::listing(&[PROGRAM]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     native.run_until_parked();
-    let sections = [
-        ("Invite someone…", "invites"),
-        ("Account settings", "account"),
-    ];
-    for (row, section) in sections {
+    for (row, section) in rows {
         let name = bar_button(&mut native, "rail-account");
         native.simulate_click(name, gpui_kit::Modifiers::none());
         native.run_until_parked();
-        let rows: Vec<String> = (drawn(&mut native).into_iter())
+        let shown: Vec<String> = (drawn(&mut native).into_iter())
             .filter(|(role, ..)| role == "MenuItem")
             .map(|(_, name, _)| name)
             .collect();
-        assert_eq!(rows[..2], sections.map(|(row, _)| row));
+        assert_eq!(shown[..3], rows.map(|(row, _)| row));
         click(&mut native, row);
         assert_eq!(open_now(&view, &mut native), None, "{row} left its menu");
         let instance = view.read_with(&native, |view, cx| {

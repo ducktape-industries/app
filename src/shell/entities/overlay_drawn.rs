@@ -7,6 +7,7 @@ use super::{
     Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached, Screen,
     Session, SettingsPage, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
 };
+use crate::runtime::menus::ProgramRow;
 use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use crate::shell::layouts::DrawnLayout;
@@ -14,11 +15,11 @@ use crate::shell::shortcuts::Listed;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
-    AccountState, Derived, KnownNetwork, KnownState, NetworkPage, OwnComputer, Reads, Standing,
-    TeardownState, networks_of,
+    AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 use std::rc::Rc;
+use view_wire::menus::Menu;
 
 /// The updater's word that what it shows moved: set as it says so, followed by whatever reads it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -63,8 +64,10 @@ pub(crate) enum DialogShown {
 pub(crate) struct NetworksShown {
     pub(crate) networks: Vec<KnownNetwork>,
     pub(crate) name: String,
-    pub(crate) page: Option<NetworkPage>,
-    pub(crate) own_computer: OwnComputer,
+    /// What the programs of the network in hand put on its page.
+    pub(crate) rows: Vec<ProgramRow>,
+    /// What they say of this computer, none until they are read.
+    pub(crate) computer: Option<Vec<ProgramRow>>,
     pub(crate) teardown: TeardownState,
     pub(crate) halo: ducktape_host::session::HaloState,
     pub(crate) halo_on: bool,
@@ -219,8 +222,8 @@ impl OverlaySources {
                 DialogShown::Networks(Box::new(NetworksShown {
                     networks: networks_of(known, session),
                     name: session.network.clone(),
-                    page: rail.network_page(),
-                    own_computer: rail.own_computer(),
+                    rows: rail.placed().menu(Menu::Network),
+                    computer: rail.placed().said(Menu::Computer),
                     teardown: reads.read(&self.teardown).get().clone(),
                     halo: reads.read(&self.halo).get().clone(),
                     halo_on: known.halo_on(&session.chain),

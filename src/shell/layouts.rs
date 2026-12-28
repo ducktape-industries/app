@@ -47,7 +47,7 @@ pub(crate) fn name(layout: Layout, t: Tongue) -> Words {
 pub(crate) fn shows(layout: DrawnLayout, t: Tongue) -> Words {
     match layout {
         DrawnLayout::Bar => say!(t, programs_in_bar_across_top),
-        DrawnLayout::Sidebar => say!(t, column_down_side_desk_what),
+        DrawnLayout::Sidebar => say!(t, networks_sidebar_down_one_side),
         DrawnLayout::Headless => say!(t, each_program_opens_window_of),
     }
 }
@@ -55,15 +55,6 @@ pub(crate) fn shows(layout: DrawnLayout, t: Tongue) -> Words {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_sidebar_is_told_by_its_sections_not_by_programs_with_their_windows() {
-        let sidebar = shows(DrawnLayout::Sidebar, Tongue::ENGLISH);
-        for section in ["Desk", "Workspace", "Resources"] {
-            assert!(sidebar.contains(section));
-        }
-        assert!(!sidebar.contains("open windows under it"));
-    }
 
     #[test]
     fn a_sidebar_with_no_room_beside_it_or_nothing_to_show_is_drawn_as_a_bar() {

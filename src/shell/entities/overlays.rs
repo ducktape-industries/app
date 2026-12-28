@@ -349,7 +349,6 @@ impl Forgets {
 }
 
 pub(crate) struct Overlays {
-    session: Option<Entity<Session>>,
     open: Option<Overlay>,
     page: SettingsPage,
     devices_opened: bool,
@@ -377,7 +376,6 @@ impl Overlays {
             }
         });
         Self {
-            session: Some(session.clone()),
             open: None,
             page: SettingsPage::default(),
             devices_opened: false,
@@ -389,7 +387,6 @@ impl Overlays {
 
     pub(crate) fn of_the_app() -> Self {
         Self {
-            session: None,
             open: None,
             page: SettingsPage::default(),
             devices_opened: false,
@@ -422,13 +419,6 @@ impl Overlays {
             return;
         }
         self.network = None;
-        let node = |open: Option<Overlay>| open == Some(Overlay::Menu(Popover::Node));
-        let watched = node(open);
-        if node(self.open) != watched
-            && let Some(session) = &self.session
-        {
-            session.update(cx, |session, cx| session.node_watched(watched, cx));
-        }
         let opens_networks = open == Some(Overlay::Settings(SettingsPage::Networks));
         let nodes = ducktape_host::session::LocalNodes::of(cx).filter(|_| opens_networks);
         if let Some(nodes) = nodes {

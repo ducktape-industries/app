@@ -656,11 +656,7 @@ fn an_unchanged_head_notifies_nothing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(sessions.get(), 0, "a still chain moved the session");
     assert_eq!(chains.get(), 0, "a still chain moved the chain");
-    assert_eq!(
-        asked.get(),
-        0,
-        "a head asked a status with the node menu shut"
-    );
+    assert_eq!(asked.get(), 0, "a head asked a status");
 }
 
 #[gpui_kit::test]
@@ -670,18 +666,11 @@ fn a_moved_height_notifies_the_chain_and_not_the_session(cx: &mut TestAppContext
     cx.run_until_parked();
     let chain = chain(&session, cx);
     assert_eq!(chain.read_with(cx, |chain, _| chain.height), 7);
-    chain.update(cx, |chain, _| chain.block_seen = 0);
     let (sessions, _a) = notifies(&session, cx);
     let (chains, _b) = notifies(&chain, cx);
-    let before = crate::runtime::notify::wall();
     heads.send(8);
     cx.run_until_parked();
-    let (height, block_seen) = chain.read_with(cx, |chain, _| (chain.height, chain.block_seen));
-    assert_eq!(height, 8);
-    assert!(
-        block_seen >= before,
-        "a new height is a block seen now: {block_seen} < {before}"
-    );
+    assert_eq!(chain.read_with(cx, |chain, _| chain.height), 8);
     assert_eq!(chains.get(), 1, "a block did not move the chain once");
     assert_eq!(sessions.get(), 0, "a block moved the session");
 }
@@ -692,20 +681,16 @@ fn heard_moves_without_a_notify(cx: &mut TestAppContext) {
     heads.send(7);
     cx.run_until_parked();
     let chain = chain(&session, cx);
-    chain.update(cx, |chain, _| {
-        chain.heard = 0;
-        chain.block_seen = 0;
-    });
+    chain.update(cx, |chain, _| chain.heard = 0);
     let (chains, _b) = notifies(&chain, cx);
     let before = crate::runtime::notify::wall();
     heads.send(7);
     cx.run_until_parked();
-    let (heard, block_seen) = chain.read_with(cx, |chain, _| (chain.heard, chain.block_seen));
+    let heard = chain.read_with(cx, |chain, _| chain.heard);
     assert!(
         heard >= before,
         "heard is the wall clock: {heard} < {before}"
     );
-    assert_eq!(block_seen, 0, "the same height moved no block");
     assert_eq!(
         chains.get(),
         0,
@@ -736,27 +721,6 @@ fn a_lost_node_reads_answering_at_its_next_head_which_asks_its_status(cx: &mut T
     );
     assert_eq!(asked.get(), 1, "the head after a loss asked no status");
     assert_eq!(heads.opens(), 1, "a loss its source heals opened it again");
-}
-
-#[gpui_kit::test]
-fn the_open_node_menu_asks_the_status_on_each_head(cx: &mut TestAppContext) {
-    let (session, asked, heads) = following(|n| Ok(testnet(7 + n as u64)), cx);
-    heads.send(7);
-    cx.run_until_parked();
-    assert_eq!(asked.get(), 0, "a head asked a status with the menu shut");
-    session.update(cx, |session, cx| session.node_watched(true, cx));
-    cx.run_until_parked();
-    assert_eq!(asked.get(), 1, "opening the menu asked no status");
-    heads.send(8);
-    cx.run_until_parked();
-    assert_eq!(asked.get(), 2, "a head under the open menu asked no status");
-    let shown =
-        chain(&session, cx).read_with(cx, |chain, _| chain.node.as_ref().map(|node| node.height));
-    assert_eq!(shown, Some(8));
-    session.update(cx, |session, cx| session.node_watched(false, cx));
-    heads.send(9);
-    cx.run_until_parked();
-    assert_eq!(asked.get(), 2, "a head asked a status once the menu shut");
 }
 
 #[gpui_kit::test]
@@ -1368,12 +1332,12 @@ fn a_node_that_moves_to_another_contract_stays_followed(cx: &mut TestAppContext)
         },
         cx,
     );
-    session.update(cx, |session, cx| session.node_watched(true, cx));
-    cx.run_until_parked();
-    heads.send(8);
-    cx.run_until_parked();
-    heads.send(9);
-    cx.run_until_parked();
+    for height in [8, 9] {
+        heads.lose();
+        cx.run_until_parked();
+        heads.send(height);
+        cx.run_until_parked();
+    }
     let followed = state(&session, cx);
     assert!(
         followed.connected && followed.link == Link::Connected,
@@ -2089,8 +2053,7 @@ fn a_moved_identity_role_moves_the_watch_the_session_follows(cx: &mut TestAppCon
     session.update(cx, |session, cx| {
         session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
         session.seed_connected(on_node(), source, cx);
-        session.node_watched(true, cx);
-        session.node_watched(false, cx);
+        session.ask_status(cx);
     });
     cx.run_until_parked();
     let own = |program: &str, open: bool| (program.to_owned(), open);
@@ -2137,8 +2100,7 @@ fn handed(
         session.on_its_runtime();
         session.watching_with(client.clone(), watched);
         session.seed_connected(on_node(), source, cx);
-        session.node_watched(true, cx);
-        session.node_watched(false, cx);
+        session.ask_status(cx);
     });
     cx.run_until_parked();
     let taken = session.update(cx, |session, cx| session.hand_runtime(&client, &seat, cx));
@@ -2297,8 +2259,7 @@ async fn an_identity_updated_under_the_account_step_is_asked_of_codes_again(
     session.update(cx, |session, cx| {
         session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
         session.seed_connected(on_node(), source, cx);
-        session.node_watched(true, cx);
-        session.node_watched(false, cx);
+        session.ask_status(cx);
     });
     let seat = account.update(cx, |account, cx| {
         account.seed_network(&origin, "session-test", "");
@@ -2467,8 +2428,7 @@ async fn a_device_whose_key_left_its_account_shows_that_it_is_signed_out(cx: &mu
     session.update(cx, |session, cx| {
         session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
         session.seed_connected(on_node(), source, cx);
-        session.node_watched(true, cx);
-        session.node_watched(false, cx);
+        session.ask_status(cx);
     });
     cx.run_until_parked();
     a_key_opened_at(&origin, Some((4, "mina".to_owned())), &account, cx).await;

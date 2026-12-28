@@ -51,10 +51,6 @@
     "Adding…",
     "추가하는 중…"
   ],
-  "agents_your_account_manages": [
-    "The agents your account manages.",
-    "내 계정이 관리하는 에이전트입니다."
-  ],
   "already_have_account_on_network": [
     "Already have an account on {network}?",
     "{network}에 이미 계정이 있나요?"
@@ -423,10 +419,6 @@
     "Invalid link",
     "잘못된 링크입니다"
   ],
-  "invite_someone": [
-    "Invite someone",
-    "사람 초대"
-  ],
   "ios_keychain_this_device_only": [
     "iOS Keychain, this device only, software-backed",
     "iOS 키체인, 이 기기에만, 소프트웨어로 보호"
@@ -442,10 +434,6 @@
   "its_computer_has_internet_address": [
     "Its computer has an internet address of its own. A firewall there has to let UDP {port} in.",
     "그 컴퓨터는 자기 인터넷 주소가 있습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."
-  ],
-  "its_storage_and_traffic": [
-    "Its storage and traffic",
-    "저장 공간과 통신량"
   ],
   "join_network": [
     "Join a network",
@@ -511,10 +499,6 @@
     "This link is for {chain}, you're on {here}.",
     "{chain}의 링크입니다. 지금 연결된 네트워크: {here}."
   ],
-  "link_or_qr_code_that": [
-    "A link or QR code that lets one person in.",
-    "한 사람이 들어올 수 있는 링크나 QR 코드를 만듭니다."
-  ],
   "linked_straight_to_node": [
     "Linked straight to the node",
     "노드에 바로 연결돼 있습니다"
@@ -562,10 +546,6 @@
   "most_program_may_use": [
     "the most a program may use",
     "프로그램이 쓸 수 있는 최대치"
-  ],
-  "my_agents": [
-    "My agents",
-    "내 에이전트"
   ],
   "name_new": [
     "{name}, new",
@@ -795,10 +775,6 @@
     "Point the camera at the invite's QR",
     "초대 QR을 네모 안에 비추세요"
   ],
-  "policies": [
-    "Policies",
-    "권한 정책"
-  ],
   "preparing_place_total": [
     "Preparing {place}/{total}",
     "준비하는 중 {place}/{total}"
@@ -810,10 +786,6 @@
   "privacy_policy": [
     "Privacy policy",
     "개인정보 처리방침"
-  ],
-  "profile_and_keys": [
-    "Profile and keys",
-    "프로필과 키"
   ],
   "program_memory_mib": [
     "Program memory, MiB",
@@ -1155,10 +1127,6 @@
     "What you pressed was not sent",
     "누르신 답을 보내지 못했습니다"
   ],
-  "who_may_write_what_you": [
-    "Who may write what you own.",
-    "내 것을 누가 쓸 수 있는지 정합니다."
-  ],
   "words_on_paper_that_add": [
     "Words on paper, that add a device and open your old encrypted messages when no other is at hand.",
     "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가하고 예전 암호화 메시지도 엽니다."
@@ -1186,10 +1154,6 @@
   "your_key_isnt_linked_to": [
     "Your key isn't linked to an account yet. An account gives you a name others see.",
     "이 키에는 아직 계정이 없습니다. 계정을 만들면 다른 사람에게 보일 이름이 생깁니다."
-  ],
-  "your_picture_name_and_keys": [
-    "Your picture, name and keys.",
-    "내 사진, 이름, 키입니다."
   ],
   "your_reply_was_not_sent": [
     "Your reply was not sent",

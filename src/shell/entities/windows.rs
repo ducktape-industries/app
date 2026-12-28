@@ -1409,6 +1409,7 @@ impl Windows {
                 prefs: self.common.prefs.clone(),
                 layout: layout.clone(),
                 asked_nets: self.nets.read(cx).asked(),
+                rail: net.rail.clone(),
             }
             .derive(cx),
             dark: {
@@ -3064,7 +3065,7 @@ impl Windows {
     pub(crate) fn open_place(
         &mut self,
         program: &'static str,
-        route: Option<&'static str>,
+        route: Option<&str>,
         on: &Net,
         cx: &mut Context<Self>,
     ) {
@@ -3151,7 +3152,7 @@ impl Windows {
         &mut self,
         on: &Net,
         program: &'static str,
-        route: Option<&'static str>,
+        route: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         self.open_seat(program, route.map(str::to_owned), None, on, cx);

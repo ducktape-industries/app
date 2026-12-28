@@ -1,12 +1,13 @@
-//! The programs the bar lists, each by the name its view gives itself, and
-//! each view's unread count. The rows are read off the roster once per
+//! The programs the bar lists, each by the name its view gives itself, what they put in the app's
+//! menus and help, and each view's unread count. The rows are read off the roster once per
 //! change a loader thread, a seat coming or going, or a retry reports on the
 //! roster's channel, never at a draw, and at once as the network is left
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
+use crate::runtime::menus::Placed;
 use crate::runtime::{
-    Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SidebarSays, SpotlightOffer,
+    Link, Names, Network, ProgramList, RailRow, Roster, SidebarSays, SpotlightOffer,
 };
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words};
@@ -51,174 +52,12 @@ impl ProgramList {
     }
 }
 
-/// What a network's own row in Settings opens. The network's settings, its logo among them, are the
-/// validators' view: all of it where that view has no door of its own, else the place `route` it names
-/// for them. A network from before either has only its logo's page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NetworkPage {
-    Settings {
-        program: &'static str,
-        route: Option<&'static str>,
-    },
-    Logo(&'static str),
-}
-
-/// The page of the computer the app runs on, a place the view of the network's computers names: what
-/// each program may do on this computer, and what its owner allows there, is switched on it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OwnComputerPage {
-    pub program: &'static str,
-    pub route: &'static str,
-}
-
-/// Whether the network in hand has such a page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OwnComputer {
-    /// The view that would name it is not read yet.
-    #[default]
-    Unread,
-    /// It has none, as a network from before there was one.
-    Nowhere,
-    At(OwnComputerPage),
-}
-
-impl OwnComputer {
-    pub fn page(self) -> Option<OwnComputerPage> {
-        match self {
-            OwnComputer::At(page) => Some(page),
-            OwnComputer::Unread | OwnComputer::Nowhere => None,
-        }
-    }
-}
-
-/// The route of the place a view names for the network's settings (`view_wire::manifest::Place`).
-const SETTINGS: &str = "settings";
-const THIS_COMPUTER: &str = "this-computer";
-
-impl NetworkPage {
-    pub fn program(self) -> &'static str {
-        match self {
-            Self::Settings { program, .. } | Self::Logo(program) => program,
-        }
-    }
-
-    pub fn route(self) -> Option<&'static str> {
-        match self {
-            Self::Settings { route, .. } => route,
-            Self::Logo(_) => None,
-        }
-    }
-
-    pub fn title(self, t: Tongue) -> Words {
-        match self {
-            Self::Settings { .. } => say!(t, network_settings),
-            Self::Logo(_) => say!(t, logo),
-        }
-    }
-
-    pub fn holds(self, t: Tongue) -> Option<Words> {
-        match self {
-            Self::Settings { .. } => None,
-            Self::Logo(_) => Some(say!(t, picture_everyone_on_this_network)),
-        }
-    }
-
-    pub fn opens(self, t: Tongue) -> Words {
-        match self {
-            Self::Settings { .. } => say!(t, open_network_settings),
-            Self::Logo(_) => say!(t, open_network_logo),
-        }
-    }
-}
-
-fn view_at<'a>(rows: &'a [RailRow], roles: &abi::Roles, role: &str) -> Option<&'a RailRow> {
-    let program = roles.bound(role).ok()?;
-    rows.iter()
-        .find(|row| row.program == program && row.ships == Ships::View)
-}
-
-fn network_page(
-    rows: &[RailRow],
-    roles: &abi::Roles,
-    names_settings: impl Fn(&str) -> bool,
-) -> Option<NetworkPage> {
-    let validators = view_at(rows, roles, abi::role::VALIDATORS);
-    let settings = validators.and_then(|row| {
-        let route = names_settings(row.program).then_some(SETTINGS);
-        let is_all_of_it = row.door == Door::LinksOnly;
-        let program = row.program;
-        (is_all_of_it || route.is_some()).then_some(NetworkPage::Settings { program, route })
-    });
-    let logo = || view_at(rows, roles, "profile").map(|row| NetworkPage::Logo(row.program));
-    settings.or_else(logo)
-}
-
-/// `names_this_computer` answers none of a view not read yet.
-fn own_computer(
-    rows: &[RailRow],
-    roles: &abi::Roles,
-    names_this_computer: impl Fn(&str) -> Option<bool>,
-) -> OwnComputer {
-    let halo = roles.bound(abi::role::HALO).ok();
-    let row = halo.and_then(|program| rows.iter().find(|row| row.program == program));
-    let Some(row) = row else {
-        return OwnComputer::Nowhere;
-    };
-    let names = match row.ships {
-        Ships::View => names_this_computer(row.program),
-        Ships::Nothing => Some(false),
-        Ships::Unknown => None,
-    };
-    match names {
-        None => OwnComputer::Unread,
-        Some(false) => OwnComputer::Nowhere,
-        Some(true) => OwnComputer::At(OwnComputerPage {
-            program: row.program,
-            route: THIS_COMPUTER,
-        }),
-    }
-}
-
-fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> {
-    let halo = view_at(rows, roles, abi::role::HALO);
-    let page = halo.or_else(|| view_at(rows, roles, abi::role::VALIDATORS));
-    page.map(|row| row.program)
-}
-
-/// Where the app's own rows about this network lead: read with the rows, from the roles its programs
-/// fill and the places their views name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Pages {
-    network: Option<NetworkPage>,
-    own_computer: OwnComputer,
-    computers: Option<&'static str>,
-}
-
-impl Pages {
-    fn read(network: &Network, roster: &Roster, rows: &[RailRow]) -> Self {
-        let Some(roles) = roster.roles() else {
-            return Self::default();
-        };
-        let names = |program: &str, route: &str| {
-            let listing = crate::runtime::listing(network, program)?;
-            Some(listing.places.iter().any(|place| place.route == route))
-        };
-        Self {
-            network: network_page(rows, &roles, |program| {
-                names(program, SETTINGS).unwrap_or(false)
-            }),
-            own_computer: own_computer(rows, &roles, |program| names(program, THIS_COMPUTER)),
-            computers: computers_page(rows, &roles),
-        }
-    }
-}
-
 pub struct Rail {
     rows: Vec<RailRow>,
-    pages: Pages,
     spotlights: Vec<SpotlightOffer>,
     start: SidebarSays,
     notices: Option<&'static str>,
+    placed: Placed,
     shortcuts: Vec<Hears>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
@@ -234,12 +73,29 @@ pub struct Rail {
 fn rows(network: &Network, roster: &Roster, assets: &dyn AssetSource) -> Vec<RailRow> {
     let mut rows = network.rail(roster);
     for row in &mut rows {
-        let bundled = !row.icon.is_empty() && matches!(assets.load(&row.icon), Ok(Some(_)));
-        if !bundled {
-            row.icon.clear();
-        }
+        keep_if_bundled(&mut row.icon, assets);
     }
     rows
+}
+
+fn placed(
+    network: &Network,
+    roster: &Roster,
+    rows: &[RailRow],
+    assets: &dyn AssetSource,
+) -> Placed {
+    let mut placed = network.placed(roster, rows);
+    for its in &mut placed.rows {
+        keep_if_bundled(&mut its.row.icon, assets);
+    }
+    placed
+}
+
+fn keep_if_bundled(icon: &mut String, assets: &dyn AssetSource) {
+    let bundled = !icon.is_empty() && matches!(assets.load(icon), Ok(Some(_)));
+    if !bundled {
+        icon.clear();
+    }
 }
 
 impl Rail {
@@ -268,9 +124,10 @@ impl Rail {
                 }
             }
         });
-        let rows = rows(&network, &roster, cx.asset_source().as_ref());
+        let assets = cx.asset_source().as_ref();
+        let rows = rows(&network, &roster, assets);
         Self {
-            pages: Pages::read(&network, &roster, &rows),
+            placed: placed(&network, &roster, &rows, assets),
             rows,
             spotlights: network.spotlights(&roster),
             start: network.start(&roster),
@@ -369,20 +226,9 @@ impl Rail {
         self.roster.lists(program)
     }
 
-    pub fn runs(&self, program: &str) -> bool {
-        self.roster.runs(program)
-    }
-
-    pub fn network_page(&self) -> Option<NetworkPage> {
-        self.pages.network
-    }
-
-    pub fn own_computer(&self) -> OwnComputer {
-        self.pages.own_computer
-    }
-
-    pub fn computers_page(&self) -> Option<&'static str> {
-        self.pages.computers
+    /// What the network's programs put in the app's own places: rows of its menus, sections of its help.
+    pub fn placed(&self) -> &Placed {
+        &self.placed
     }
 
     pub(super) fn slotted(&self) -> Option<&'static str> {
@@ -473,30 +319,31 @@ impl Rail {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
-        let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
-        let pages = Pages::read(&self.network, &self.roster, &rows);
+        let assets = cx.asset_source().as_ref();
+        let rows = rows(&self.network, &self.roster, assets);
+        let placed = placed(&self.network, &self.roster, &rows, assets);
         let spotlights = self.network.spotlights(&self.roster);
         let start = self.network.start(&self.roster);
         let notices = self.network.notices(&self.roster);
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
         let names = self.roster.names();
-        let unmoved = (&rows, pages, &spotlights, &start, &shortcuts, &names)
+        let unmoved = (&rows, &spotlights, &start, &shortcuts, &names, &placed)
             == (
                 &self.rows,
-                self.pages,
                 &self.spotlights,
                 &self.start,
                 &self.shortcuts,
                 &*self.names,
+                &self.placed,
             )
             && (notices, list, recalls) == (self.notices, self.list, self.recalls);
         if unmoved {
             return false;
         }
-        (self.rows, self.pages) = (rows, pages);
-        (self.spotlights, self.start) = (spotlights, start);
-        (self.notices, self.shortcuts) = (notices, shortcuts);
+        (self.rows, self.spotlights) = (rows, spotlights);
+        (self.start, self.shortcuts) = (start, shortcuts);
+        (self.notices, self.placed) = (notices, placed);
         (self.list, self.recalls) = (list, recalls);
         self.names = Arc::new(names);
         cx.notify();
@@ -694,6 +541,7 @@ fn opening(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use view_wire::menus::Menu;
 
     #[test]
     fn a_list_that_was_not_read_says_what_brings_it_back_and_never_promises_a_refusal_away() {
@@ -730,116 +578,6 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
 
     const FILES: &str = "ducktape-industries/files";
-
-    fn view(program: &'static str, door: Door) -> RailRow {
-        RailRow {
-            program,
-            label: Phrase::as_is(program),
-            icon: String::new(),
-            tint: Default::default(),
-            group: None,
-            description: Phrase::default(),
-            places: Vec::new(),
-            note: None,
-            ships: Ships::View,
-            prep: crate::runtime::Prep::Settled,
-            door,
-        }
-    }
-
-    #[test]
-    fn a_networks_own_row_opens_its_settings_and_this_computer_opens_halos_view() {
-        let roles = abi::Roles::from_iter([
-            (abi::role::VALIDATORS, "valset"),
-            (abi::role::HALO, "halo"),
-            ("profile", "logos"),
-        ]);
-        let rows = [
-            view("valset", Door::LinksOnly),
-            view("halo", Door::Rail),
-            view("logos", Door::LinksOnly),
-        ];
-        let settings = |route| {
-            let program = "valset";
-            Some(NetworkPage::Settings { program, route })
-        };
-        assert_eq!(network_page(&rows, &roles, |_| false), settings(None));
-        assert_eq!(computers_page(&rows, &roles), Some("halo"));
-
-        let listed = [
-            view("valset", Door::Rail),
-            view("halo", Door::Rail),
-            view("logos", Door::LinksOnly),
-        ];
-        let names_settings = |program: &str| program == "valset";
-        assert_eq!(
-            network_page(&listed, &roles, names_settings),
-            settings(Some("settings")),
-            "a view with a door of its own opens at the place it names"
-        );
-    }
-
-    #[test]
-    fn this_computers_page_is_there_only_where_the_view_of_computers_names_it() {
-        let roles = |halo: Option<&'static str>| {
-            let validators = Some((abi::role::VALIDATORS, "valset"));
-            let halo = halo.map(|program| (abi::role::HALO, program));
-            abi::Roles::from_iter(validators.into_iter().chain(halo))
-        };
-        let ships = |ships| {
-            let halo = RailRow {
-                ships,
-                ..view("halo", Door::Rail)
-            };
-            [view("valset", Door::Rail), halo]
-        };
-        let rows = ships(Ships::View);
-        let page = |halo, names: fn(&str) -> Option<bool>| own_computer(&rows, &roles(halo), names);
-        let named = OwnComputer::At(OwnComputerPage {
-            program: "halo",
-            route: "this-computer",
-        });
-        assert_eq!(page(Some("halo"), |program| Some(program == "halo")), named);
-        assert_eq!(page(Some("halo"), |_| Some(false)), OwnComputer::Nowhere);
-        assert_eq!(page(Some("halo"), |_| None), OwnComputer::Unread);
-        assert_eq!(
-            page(None, |_| Some(true)),
-            OwnComputer::Nowhere,
-            "the validators' view switches nothing"
-        );
-        let without = |ships: [RailRow; 2]| own_computer(&ships, &roles(Some("halo")), |_| None);
-        assert_eq!(without(ships(Ships::Nothing)), OwnComputer::Nowhere);
-        assert_eq!(
-            without(ships(Ships::Unknown)),
-            OwnComputer::Unread,
-            "nobody is told there is none before its code is read"
-        );
-    }
-
-    #[test]
-    fn an_older_networks_own_row_opens_its_logo_and_this_computer_the_validators_view() {
-        let roles = abi::Roles::from_iter([
-            (abi::role::VALIDATORS, "valset"),
-            (abi::role::HALO, "halo"),
-            ("profile", "logos"),
-        ]);
-        let halo = RailRow {
-            ships: Ships::Nothing,
-            ..view("halo", Door::Rail)
-        };
-        let rows = [
-            view("valset", Door::Rail),
-            halo,
-            view("logos", Door::LinksOnly),
-        ];
-        assert_eq!(
-            network_page(&rows, &roles, |_| false),
-            Some(NetworkPage::Logo("logos"))
-        );
-        assert_eq!(computers_page(&rows, &roles), Some("valset"));
-        assert_eq!(network_page(&rows[..2], &roles, |_| false), None);
-    }
-
     const CONVERSATIONS: &str = "ducktape-industries/conversations";
 
     fn gives_contents(program: &str) -> bool {
@@ -1271,6 +1009,39 @@ mod tests {
         let listed = super::rows(&network, &roster, &gpui_kit::assets::AllAssets);
         let icons: Vec<&str> = listed.iter().map(|row| row.icon.as_str()).collect();
         assert_eq!(icons, ["icons/circle-check.svg", "", ""]);
+    }
+
+    #[gpui_kit::test]
+    fn a_page_a_view_adds_has_its_row_in_the_menu_once_its_new_code_is_read(
+        cx: &mut TestAppContext,
+    ) {
+        const PROGRAM: &str = "rail-menu-view";
+        let page = |route: &str| {
+            format!(
+                r#"{{"menu":"account","route":"{route}","icon":"icons/bot.svg","name":"{route}"}}"#
+            )
+        };
+        let (first, added) = (page("agents"), page("later"));
+        let network = crate::runtime::Network::new();
+        let says = |menus: &str| {
+            crate::runtime::seat_saying_for_test(&network, PROGRAM, &[("menus", menus)])
+        };
+        says(&format!("[{first}]"));
+        let (send, changes) = futures::channel::mpsc::unbounded();
+        let session = cx.update(crate::session::tests::session);
+        let roster = Roster::listing(&[PROGRAM]);
+        let rail = cx.new(|cx| Rail::new(network.clone(), roster, changes, &session, cx));
+        let (seen, _observing) = crate::session::tests::notifies(&rail, cx);
+        let routes = |cx: &mut TestAppContext| -> Vec<String> {
+            let rows = rail.read_with(cx, |rail, _| rail.placed().menu(Menu::Account));
+            rows.into_iter().filter_map(|its| its.row.route).collect()
+        };
+        assert_eq!(routes(cx), ["agents"]);
+        says(&format!("[{first},{added}]"));
+        send.unbounded_send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(routes(cx), ["agents", "later"]);
+        assert_eq!(seen.get(), 1, "the menus moved and the rail said nothing");
     }
 
     #[gpui_kit::test]

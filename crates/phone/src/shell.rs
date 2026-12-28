@@ -3460,7 +3460,6 @@ impl Root {
                 };
                 let shown = account::Shown {
                     heading: shown.heading,
-                    rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
                     devices_shown: self.devices_shown,
                     app_log: self.app_log,
@@ -5036,7 +5035,6 @@ mod tests {
             shared.chain.update(cx, |chain, cx| {
                 let next = ducktape_host::session::Chain {
                     height,
-                    block_seen: height,
                     ..chain.clone()
                 };
                 chain.set(next, cx)
@@ -5395,7 +5393,6 @@ mod tests {
                 let moved = chain.update(cx, |chain, cx| {
                     let next = ducktape_host::session::Chain {
                         height,
-                        block_seen: height,
                         ..chain.clone()
                     };
                     chain.set(next, cx)

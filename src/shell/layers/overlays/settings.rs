@@ -1388,12 +1388,12 @@ fn abreast(
                 .child(
                     sans(500, 14.).child(words(SharedString::from(label.clone()), label.clone())),
                 )
-                .child(
+                .children((!hint.is_empty()).then(|| {
                     sans(400, 13.)
                         .line_height(px(13. * 1.5))
                         .text_color(ink.muted)
-                        .child(words(SharedString::from(format!("{label}/hint")), hint)),
-                ),
+                        .child(words(SharedString::from(format!("{label}/hint")), hint))
+                })),
         ))
         .child(kept(control))
 }

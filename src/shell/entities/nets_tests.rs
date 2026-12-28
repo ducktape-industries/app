@@ -1024,7 +1024,6 @@ fn the_network_in_front_forgotten_leaves_its_console_at_connect(cx: &mut TestApp
 #[gpui_kit::test]
 fn a_networks_page_opened_from_settings_brings_the_console_forward(cx: &mut TestAppContext) {
     use super::{Raised, SettingsPage};
-    use ducktape_host::session::NetworkPage;
     use std::cell::RefCell;
     use std::rc::Rc;
     let (app, console, a) = on_a("nets-page", cx);
@@ -1042,9 +1041,8 @@ fn a_networks_page_opened_from_settings_brings_the_console_forward(cx: &mut Test
             heard.borrow_mut().push(*key)
         })
     });
-    let page = NetworkPage::Logo("nets-page");
     (app.windows).update(cx, |windows, cx| {
-        windows.open_place(page.program(), page.route(), &a, cx)
+        windows.open_place("nets-page", None, &a, cx)
     });
     cx.run_until_parked();
     assert_eq!(raised.borrow().last(), Some(&console), "behind Settings");

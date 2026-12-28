@@ -25,6 +25,7 @@ fn a_row(text: &str, mark: PanelMark) -> PanelRow {
         at: Grown(None),
         more: Grown(0),
         press: Grown(None),
+        clears: Grown(None),
     }
 }
 

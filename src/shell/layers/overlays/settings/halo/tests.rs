@@ -1,18 +1,18 @@
-use super::{Opens, section};
+use super::{Opens, Page as ItsPage, section};
+use crate::runtime::menus::{ProgramRow, Row};
 use crate::shell::entities::{Entities, NetworksShown};
 use crate::shell::halo_log::tests::click;
 use crate::shell::ink::Ink;
 use crate::shell::layers::tests::{Seed, drawn, open_console};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue};
-use ducktape_host::session::{
-    Halo, HaloRefused, HaloRun, HaloState, HaloWaitsFor, NodeHalo, OwnComputer, OwnComputerPage,
-};
+use ducktape_host::session::{Halo, HaloRefused, HaloRun, HaloState, HaloWaitsFor, NodeHalo};
 use gpui_kit::{
     App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     VisualTestContext, Window, WindowHandle, div, px, size,
 };
 use std::collections::BTreeSet;
+use view_wire::menus::Menu;
 
 struct Page {
     halo: Entity<Halo>,
@@ -27,14 +27,36 @@ impl Render for Page {
             let page = page.clone();
             move |cx: &mut App| page.update(cx, |page, _| page.opened.push(what))
         };
-        let own_computer = self.states.own_computer.page().map(|_| opens("its page"));
+        let t = Tongue::ENGLISH;
+        let its_page = |its: &ProgramRow| ItsPage {
+            id: its.id(),
+            name: its.row.name.said(t),
+            about: its.row.about.as_ref().map(|about| about.said(t)),
+            open: Box::new(opens("its page")),
+        };
+        let pages = (self.states.computer.as_ref()).map(|rows| rows.iter().map(its_page).collect());
         let opens = Opens {
             log: opens("its log"),
-            own_computer,
+            pages,
         };
         let ink = Ink::of(design::Look::default(), false);
-        let section = section(&self.halo, &self.states, opens, &ink, Tongue::ENGLISH);
+        let section = section(&self.halo, &self.states, opens, &ink, t);
         div().w(px(638.)).child(section)
+    }
+}
+
+fn what_runs_here() -> ProgramRow {
+    let [name, about, _] = PAGE;
+    let row = Row {
+        menu: Menu::Computer,
+        route: Some("this-computer".to_owned()),
+        icon: String::new(),
+        name: Phrase::as_is(name),
+        about: Some(Phrase::as_is(about)),
+    };
+    ProgramRow {
+        program: "owner/computers",
+        row,
     }
 }
 
@@ -42,11 +64,8 @@ fn on(halo: HaloState) -> NetworksShown {
     NetworksShown {
         networks: Vec::new(),
         name: "testpond".to_owned(),
-        page: None,
-        own_computer: OwnComputer::At(OwnComputerPage {
-            program: "owner/computers",
-            route: "this-computer",
-        }),
+        rows: Vec::new(),
+        computer: Some(vec![what_runs_here()]),
         teardown: Default::default(),
         halo,
         halo_on: true,
@@ -112,7 +131,7 @@ const LOG: &str = "Open the halo log";
 const PAGE: [&str; 3] = [
     "What runs here",
     "Choose it on this computer's page. Your other devices open it too.",
-    "Open this computer's page",
+    "Open What runs here",
 ];
 
 #[gpui_kit::test]
@@ -227,11 +246,21 @@ fn a_halo_the_computers_own_node_runs_has_no_switch_and_no_log_here(cx: &mut Tes
 fn a_network_without_such_a_page_says_whom_to_ask(cx: &mut TestAppContext) {
     let mut shown = Shown::new(cx);
     let nowhere = NetworksShown {
-        own_computer: OwnComputer::Nowhere,
+        computer: Some(Vec::new()),
         ..on(runs())
     };
     let said = shown.says(nowhere);
     assert!(!said.contains(PAGE[2]), "{said:?}");
     let asks = |line: &String| line.contains("Ask one of your agents");
     assert!(said.iter().any(asks), "{said:?}");
+    let unread = NetworksShown {
+        computer: None,
+        ..on(runs())
+    };
+    let whole = [&[TITLE][..], &SWITCH, &["Running", LOG]].concat();
+    assert_eq!(
+        shown.says(unread),
+        all(&whole),
+        "before its programs were read"
+    );
 }

@@ -794,9 +794,9 @@ node is here, the app's or one started without it, and `session/halo.rs` asks it
 it runs. Settings › Networks then says how that halo stands in place of the switch, or why it does
 not run or is not known. Which programs run on this computer, who may call them and what its owner
 allows there is switched on this computer's page in the network's own view alone, so any device of the
-owner's switches it. The section opens it at the place the view of the halo role names for it (route
-`this-computer`, `Rail::own_computer`). On a network whose view names none the section says so, and that
-an agent can ask its person to sign the same op.
+owner's switches it. The section draws the rows the network's programs put under the menu `computer`
+(`Placed::said`), and of a halo view from before that menu its places. On a network with no such row the
+section says so, once every program was read, and that an agent can ask its person to sign the same op.
 
 One op of the halo program is the app's to send: `claim`. A halo asks the account it was started for to
 own it, and the person said yes by turning it on here; only the app knows that this halo is the one it

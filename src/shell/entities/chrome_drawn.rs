@@ -7,15 +7,16 @@ use super::{
     Popped, Prefs, Rail, SeatSlot, Seats, Session, Slice,
 };
 use crate::backend::Retype;
-use crate::runtime::{Door, RailRow, Seat, Ships, Shown};
+use crate::runtime::menus::ProgramRow;
+use crate::runtime::{RailRow, Seat, Shown};
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
-use ducktape_host::locale::Phrase;
 use ducktape_host::session::{
     Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Standing, networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
+use view_wire::menus::Menu;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct NetworkTile {
@@ -87,8 +88,9 @@ pub(crate) struct NodeStates {
     pub(crate) network: String,
     pub(crate) connected_rpc: String,
     pub(crate) networks: Vec<KnownNetwork>,
-    pub(crate) chain: Chain,
-    pub(crate) view: Option<&'static str>,
+    /// The wall second the node last answered, while it does not.
+    pub(crate) heard: Option<i64>,
+    pub(crate) rows: Vec<ProgramRow>,
 }
 
 /// What the open menu of the chrome shows, held only while it is open.
@@ -97,8 +99,7 @@ pub(crate) enum MenuStates {
     Node(Box<NodeStates>),
     Account {
         retype: Option<Retype>,
-        view: Option<&'static str>,
-        others: Vec<(&'static str, Phrase)>,
+        rows: Vec<ProgramRow>,
     },
     /// The view that lists them, none until it is seated.
     Notifications(Option<Box<SeatDrawn>>),
@@ -255,8 +256,13 @@ impl ChromeSources {
         Some(match open? {
             Overlay::Menu(Popover::Node) => {
                 let session = reads.read(&self.session).get();
+                let link = reads.read(&self.rail).link_shown(&session.link);
+                let chain = reads.read(&self.chain);
+                let has_answered = chain.node.is_some();
+                let is_silent = link != Link::Connected;
                 MenuStates::Node(Box::new(NodeStates {
-                    link: reads.read(&self.rail).link_shown(&session.link),
+                    heard: (has_answered & is_silent).then_some(chain.heard),
+                    link,
                     own_node: match &session.link {
                         Link::Down(down) => Some(down.clone()),
                         _ => None,
@@ -264,23 +270,13 @@ impl ChromeSources {
                     network: session.network.clone(),
                     connected_rpc: session.connected_rpc.clone(),
                     networks: networks_of(reads.read(&self.known).get(), session),
-                    chain: reads.read(&self.chain).clone(),
-                    view: reads.read(&self.rail).computers_page(),
+                    rows: reads.read(&self.rail).placed().menu(Menu::Node),
                 }))
             }
-            Overlay::Menu(Popover::Account) => {
-                let view = self.role_view(abi::role::PROGRAMS, reads);
-                let others = (reads.read(&self.rail).rows().iter()).filter(|row| {
-                    let ships_a_view = row.ships == Ships::View;
-                    let in_settings = row.door == Door::Settings;
-                    in_settings & ships_a_view & (Some(row.program) != view)
-                });
-                MenuStates::Account {
-                    retype: reads.read(&self.account).get().retypes_words(),
-                    view,
-                    others: others.map(|row| (row.program, row.label.clone())).collect(),
-                }
-            }
+            Overlay::Menu(Popover::Account) => MenuStates::Account {
+                retype: reads.read(&self.account).get().retypes_words(),
+                rows: reads.read(&self.rail).placed().menu(Menu::Account),
+            },
             Overlay::Menu(Popover::Notifications) => {
                 let listed = reads.read(&self.bell).hosted();
                 let seat = |hosted: Hosted| reads.read(&self.seats).seat(hosted.instance);
@@ -293,15 +289,6 @@ impl ChromeSources {
             )),
             _ => return None,
         })
-    }
-
-    fn role_view(&self, role: &str, reads: &Reads) -> Option<&'static str> {
-        let node = reads.read(&self.chain).node.as_ref()?;
-        let program = crate::runtime::intern(node.roles.bound(role).ok()?);
-        let ships_a_view = |row: &&RailRow| (row.program == program) & (row.ships == Ships::View);
-        (reads.read(&self.rail).rows().iter())
-            .find(ships_a_view)
-            .map(|row| row.program)
     }
 
     fn networks_drawn(&self, reads: &Reads) -> NetworksDrawn {

@@ -12,7 +12,7 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
-    Direct, ForgetAsk, KnownNetwork, Link, NetworkAction, NetworkPage, SessionState, networks_of,
+    Direct, ForgetAsk, KnownNetwork, Link, NetworkAction, SessionState, networks_of,
 };
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,6 +20,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, Stateful, Styled as _, Window, div, px,
 };
+use view_wire::menus::Menu;
 
 const HERO: f32 = 56.;
 
@@ -161,10 +162,13 @@ impl Root {
         let t = Tongue::of(cx);
         let drawn = self.drawn.account(cx);
         let going = Going::on(&network, &drawn.networks, self.unreached.as_ref());
-        let settings = self.shared.rail.read(cx).network_page();
-        let settings = settings
-            .filter(|_| network.current())
-            .map(|page| settings_row(page, palette, cx));
+        let programs = match network.current() {
+            true => drawn.placed.menu(Menu::Network),
+            false => Vec::new(),
+        };
+        let programs = programs
+            .iter()
+            .map(|its| row::of_a_program(its, palette, cx));
         let refused = network.current() && self.drawn.heading(cx).refused();
         let body = look::scrolls("network", say!(t, network), palette)
             .flex_1()
@@ -174,7 +178,7 @@ impl Root {
             .children(switch(&network, &going, palette, cx))
             .child(div().h(px(1.)).bg(palette.border()))
             .children(notifications::whole(&network, palette, cx))
-            .children(settings)
+            .children(programs)
             .children(network.verifying.map(|on| verify(on, palette, cx)))
             .child(about::section(
                 "network/nodes",
@@ -203,7 +207,7 @@ impl Root {
         palette: Palette,
         cx: &Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        let view = self.shared.rail.read(cx).computers_page();
+        let programs = drawn.placed.menu(Menu::Node);
         let rows = |node: &ducktape_host::backend::RecentEndpoint| {
             let url = intern(&node.url);
             let in_use = network.in_hand.as_deref() == Some(url);
@@ -211,7 +215,7 @@ impl Root {
                 return vec![other_node(url, network, going, palette, cx)];
             }
             let mut rows = vec![node_in_use(url, palette, cx)];
-            rows.extend(view.map(|view| storage_and_traffic(view, palette, cx)));
+            rows.extend((programs.iter()).map(|its| row::of_a_program(its, palette, cx)));
             rows.extend(reached_by(url, drawn, palette, Tongue::of(cx)));
             rows
         };
@@ -367,26 +371,6 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
         .child(alert)
 }
 
-fn settings_row(page: NetworkPage, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
-    let t = Tongue::of(cx);
-    let icon = match page {
-        NetworkPage::Settings { .. } => "icons/sliders-horizontal.svg",
-        NetworkPage::Logo(_) => "icons/image.svg",
-    };
-    Row::new("network/settings", icon, page.title(t), palette)
-        .under(page.holds(t))
-        .opens()
-        .on_press(cx.listener(move |root, _, _, cx| {
-            let program = page.program();
-            match page.route() {
-                Some(route) => root.open_at(program, route, cx),
-                None => {
-                    root.open(program, cx);
-                }
-            }
-        }))
-}
-
 fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let title = say!(t, verify_everything);
@@ -421,13 +405,6 @@ fn node_in_use(url: &'static str, palette: Palette, cx: &Context<Root>) -> State
     let row = Row::new(node_id(url), "icons/server.svg", node_name(url, t), palette)
         .badge(say!(t, in_use));
     copies_its_address(row, url, cx)
-}
-
-fn storage_and_traffic(view: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
-    let title = say!(Tongue::of(cx), its_storage_and_traffic);
-    Row::new("network/storage", "icons/activity.svg", title, palette)
-        .opens()
-        .on_press(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
 }
 
 fn reached_by(url: &str, drawn: &AccountDrawn, palette: Palette, t: Tongue) -> Vec<Stateful<Div>> {

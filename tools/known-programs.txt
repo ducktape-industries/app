@@ -53,10 +53,8 @@ sidebar crates/host/src/runtime/kernel/slot.rs The view that stands in a window'
 languages crates/host/src/runtime/kernel/languages.rs Languages a network colours code in, beside those every app has.
 profile crates/host/src/runtime/roster.rs A network's logo, for the button that switches networks.
 
-# Pages of a program that the app's own menus and Settings still name. Task 2623 takes them out: the views say these
-# rows themselves.
-programs crates/phone/src/shell/account.rs The sections of the account's page, as rows on a phone.
-programs src/shell/entities/chrome_drawn.rs The same page, in the menu over a person's name.
-validators crates/host/src/session/rail.rs The page of a network, in the menus and in Settings.
-profile crates/host/src/session/rail.rs Else the view that keeps its logo.
-halo crates/host/src/session/rail.rs This computer's page, in Settings and under the node in use.
+# The network's page and this computer's in the menus, on a network whose views say no menu rows yet. Task 2661 takes
+# them out once every network linked to duckpond runs views that do.
+validators crates/host/src/runtime/menus.rs The page of a network is one of its validators' view.
+profile crates/host/src/runtime/menus.rs Else the view that keeps its logo.
+halo crates/host/src/runtime/menus.rs This computer's page is in the view of its halos.

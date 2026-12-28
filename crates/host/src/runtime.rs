@@ -32,6 +32,7 @@ mod held_twice;
 mod kernel;
 mod keys;
 pub(crate) mod left;
+pub mod menus;
 mod names;
 pub(crate) mod notifier;
 pub mod notify;
@@ -536,6 +537,8 @@ pub struct Listing {
     pub places: Vec<Place>,
     pub starts: Option<String>,
     pub notices: Option<String>,
+    pub menus: Vec<menus::Row>,
+    pub help: Vec<menus::Help>,
     pub description: Phrase,
     /// What a network knows the pack these names are in by.
     pub pack: Option<String>,
@@ -575,6 +578,19 @@ fn said_by(text: &str) -> Listing {
         route: place.route,
         icon: place.icon,
     };
+    let row = |row: wire::menus::MenuRow| menus::Row {
+        menu: row.menu,
+        route: row.route,
+        icon: row.icon,
+        name: shown(&says, row.name),
+        about: row.about.map(|about| shown(&says, about)),
+    };
+    let section = |told: wire::menus::HelpSection| menus::Help {
+        title: shown(&says, told.title),
+        says: (told.says.into_iter())
+            .map(|text| shown(&says, text))
+            .collect(),
+    };
     manifest::Manifest::parse(text)
         .map(|manifest| Listing {
             name: shown(&says, manifest.name),
@@ -592,6 +608,8 @@ fn said_by(text: &str) -> Listing {
             places: manifest::places(text).into_iter().map(place).collect(),
             starts: manifest::starts(text),
             notices: manifest::notices(text),
+            menus: manifest::menus(text).into_iter().map(row).collect(),
+            help: manifest::help(text).into_iter().map(section).collect(),
             shortcuts: manifest::shortcuts(text),
             shared_lanes: manifest::shared_lanes(text),
             wire: manifest.wire_id,
@@ -708,6 +726,14 @@ pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &st
         group: Some(Phrase::as_is(group.to_owned())),
         ..Default::default()
     };
+    network.faces.wear_for_test(program, Some(listing));
+    seat_slot_for_test(network, program, Slot::Listed);
+}
+
+/// `program`'s seat with its manifest read, which says `lines` ([`view::manifest_for_test`]).
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_saying_for_test(network: &Network, program: &'static str, lines: &[(&str, &str)]) {
+    let listing = said_by(&view::manifest_for_test(lines));
     network.faces.wear_for_test(program, Some(listing));
     seat_slot_for_test(network, program, Slot::Listed);
 }

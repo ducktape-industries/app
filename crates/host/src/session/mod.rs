@@ -69,7 +69,7 @@ pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TEXT_SIZE_REFUSED, TextSize, VIEW_MEMORY_REFUSED, stacked,
     text_scale, text_size_typed, view_bytes_typed, view_mib, window_zoom, windows_are_zoomed,
 };
-pub use rail::{NetworkPage, Opening, OwnComputer, OwnComputerPage, Rail};
+pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};

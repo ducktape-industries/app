@@ -17,7 +17,7 @@ use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::pages::Named;
-use ducktape_host::runtime::{RailRow, intern, pages};
+use ducktape_host::runtime::{intern, pages};
 use ducktape_host::session::{
     DYNAMIC_TYPE_BODY, NetworkAction, Shared, TextSize, networks_of, view_bytes_typed, view_mib,
 };
@@ -31,13 +31,13 @@ use gpui_kit::{
     ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
+use view_wire::menus::Menu;
 use view_wire::methods::Haptic;
 
-/// What the tab draws from its slices: the heading, the rail's rows and the rest of what it shows.
+/// What the tab draws from its slices: the heading and the rest of what it shows.
 #[derive(Clone)]
 pub(super) struct Shown {
     pub(super) heading: Heading,
-    pub(super) rows: Vec<RailRow>,
     pub(super) drawn: AccountDrawn,
     pub(super) devices_shown: bool,
     pub(super) app_log: Option<&'static Launches>,
@@ -350,7 +350,6 @@ pub fn tab(
     let t = Tongue::of(cx);
     let Shown {
         heading,
-        rows,
         drawn,
         devices_shown,
         app_log,
@@ -405,63 +404,11 @@ pub fn tab(
                         .says("account/under", home::caption(&heading, under, t)),
                 ),
         );
-    let account_program = drawn.view_of(abi::role::PROGRAMS, &rows);
-    let mut program: Vec<Stateful<Div>> = Vec::new();
     let of_nobody = reads_only | drawn.without_an_account;
-    let of_an_account = account_program.filter(|_| !of_nobody);
-    if let Some(view) = of_an_account {
-        let sections = [
-            (
-                "account/invite",
-                "icons/user-plus.svg",
-                say!(t, invite_someone),
-                say!(t, link_or_qr_code_that),
-                "invites",
-            ),
-            (
-                "account/profile",
-                "icons/key-round.svg",
-                say!(t, profile_and_keys),
-                say!(t, your_picture_name_and_keys),
-                "account",
-            ),
-            (
-                "account/agents",
-                "icons/circle-user.svg",
-                say!(t, my_agents),
-                say!(t, agents_your_account_manages),
-                "agents",
-            ),
-            (
-                "account/policies",
-                "icons/lock.svg",
-                say!(t, policies),
-                say!(t, who_may_write_what_you),
-                "policies",
-            ),
-        ];
-        for (id, icon, title, said, route) in sections {
-            let section = Row::new(id, icon, title, palette).under(said);
-            let open = cx.listener(move |root, _, _, cx| root.open_at(view, route, cx));
-            program.push(section.opens().on_press(open));
-        }
-    }
-    let grouped: Vec<_> = (rows.iter())
-        .filter(|row| {
-            let ships_a_view = row.ships == ducktape_host::runtime::Ships::View;
-            let in_settings = row.door == ducktape_host::runtime::Door::Settings;
-            in_settings && ships_a_view && Some(row.program) != account_program
-        })
-        .map(|row| (row.program, row.label.said(t)))
+    let of_an_account = (!of_nobody).then(|| drawn.placed.menu(Menu::Account));
+    let program: Vec<_> = (of_an_account.iter().flatten())
+        .map(|its| row::of_a_program(its, palette, cx))
         .collect();
-    for (view, title) in grouped {
-        let id = ducktape_host::runtime::intern(&format!("account/view/{view}"));
-        let section = Row::new(id, "icons/key-round.svg", title, palette);
-        let open = cx.listener(move |root, _, _, cx| {
-            root.open(view, cx);
-        });
-        program.push(section.opens().on_press(open));
-    }
     let on_an_account = me.is_some();
     let recovery = shared.account.read(cx).get().recovery;
     let retype = shared.account.read(cx).get().retypes_words();

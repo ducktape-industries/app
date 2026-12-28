@@ -61,15 +61,6 @@ impl Tongue {
         Self::brought(self.language)
     }
 
-    /// `english`, or `korean` to who reads it: what a screen on its way out of the app still says in place, until it goes
-    /// (`bare::IN_PLACE`).
-    pub fn says(self, english: impl Into<Text>, korean: impl Into<Text>) -> crate::Words {
-        crate::Words::said(match self.language {
-            "ko" => korean.into(),
-            _ => english.into(),
-        })
-    }
-
     pub const fn language(self) -> &'static str {
         self.language
     }

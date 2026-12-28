@@ -455,9 +455,9 @@ fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
     );
 }
 
-/// An open menu draws when a word in it is due to change and not before: the node's last block
-/// each second while it is seconds old; and nothing while the menu is shut or its window is not the
-/// one in front.
+/// An open menu draws when a word in it is due to change and not before: when a lost node was last
+/// heard each second while that is seconds ago; and nothing while the menu is shut or its window is
+/// not the one in front.
 #[gpui_kit::test]
 fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) {
     use crate::shell::entities::{Overlay, Popover};
@@ -491,6 +491,9 @@ fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) 
     assert_eq!(drawn_over(61, &mut native), 0, "every menu is shut");
 
     open(Popover::Node, &mut native);
+    assert_eq!(drawn_over(3, &mut native), 0, "a node that answers");
+    linked(&app, Link::Reconnecting, &mut native);
+    frame(&mut native);
     assert_eq!(drawn_over(3, &mut native), 3, "seconds, each second");
     native.deactivate_window();
     native.run_until_parked();

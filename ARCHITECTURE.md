@@ -163,6 +163,18 @@ programs and then moves the pin here.
   each, and takes one of another device only where that one is later, so every
   network the person opens carries the same ones. Everything else in
   `prefs.json` stays with the device, and so do these where no sidebar is drawn.
+- **Shell and the programs' own rows.** The shells name no page of a program. A
+  view says in its manifest which rows it puts in the app's menus (`menus`: the
+  account's, the network's page, the node's, this computer's) and what it adds
+  to the app's help (`help`), and `crates/host/src/runtime/menus.rs` gathers
+  them for both shells (`Rail::placed`), read from the faces this device keeps,
+  so they stand before a view has run and with no node in reach. A page added to
+  a view is in the menu with that view's next code. The app's own rows and
+  sentences are of the device and the shell: signing in, keys, Lock, the
+  networks and nodes it knows, windows and shortcuts. A view built before those
+  lines still stands in Settings by its name and its places, and on the
+  network's page by the validators' places, or by its name where nothing else
+  opens it; this computer's rows are then the places of the halo role's view.
 - **Coloured code.** The app carries the grammars that colour code on every network
   and on none (`crates/host/src/code.rs`). The program in the network's `languages`
   role adds languages of the network's own, and more names for those the app
@@ -914,7 +926,7 @@ a code or the browser's own words, never a sentence, and the Rust that called it
 words the code.
 
 What a view's manifest shows (its name and description, its group, its places,
-what it makes) is a `Phrase` too, though no pack of the app has it: the manifest
+its rows in the app's menus, its help, what it makes) is a `Phrase` too, though no pack of the app has it: the manifest
 brings each text in every language its view has (`view_wire::manifest::says`,
 `Phrase::shown`), and the layer that draws it says it to its reader. A program, a
 group or a label is known, sorted, folded and asked for by its English whoever

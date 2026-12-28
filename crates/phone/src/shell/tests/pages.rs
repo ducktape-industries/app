@@ -141,28 +141,3 @@ fn a_programs_page_keeps_its_way_back_while_the_network_lists_it_no_longer(
     click("about/back", cx);
     assert_eq!(shown(&root, cx), (Page::Root(Tab::Home), 0));
 }
-
-#[gpui_kit::test]
-fn a_role_opens_the_view_of_the_program_that_fills_it_and_nothing_where_that_has_none(
-    cx: &mut TestAppContext,
-) {
-    use ducktape_host::runtime::{seat_empty_for_test, seat_listed_for_test};
-    const VIEWLESS: &str = "phone-pages-role-viewless";
-    const VIEWED: &str = "phone-pages-role-viewed";
-    let (root, _, cx) = phone(cx);
-    let shared = root.read_with(cx, |root, _| root.shared.clone());
-    seat_empty_for_test(&shared.net.network, VIEWLESS);
-    seat_listed_for_test(&shared.net.network, VIEWED, "Viewed", false);
-    lists(&shared, &[VIEWLESS, VIEWED], cx);
-    let drawn = drawn::AccountDrawn {
-        roles: Some(abi::Roles::from_iter([
-            ("bare", VIEWLESS),
-            ("shown", VIEWED),
-        ])),
-        ..Default::default()
-    };
-    let views = shared.rail.read_with(cx, |rail, _| {
-        ["bare", "shown", "unfilled"].map(|role| drawn.view_of(role, rail.rows()))
-    });
-    assert_eq!(views, [None, Some(VIEWED), None]);
-}

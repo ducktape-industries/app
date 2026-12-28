@@ -2,13 +2,17 @@
 //! it shows under and beside the title is its description, so no row shows what it does not say. A
 //! row that only says something is one label, its title and the rest in the order they are read.
 
+use super::Root;
 use super::look::{self, Labelled as _, Palette};
 use ducktape_host::a11y::{self, Control as _, Patch};
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::runtime::intern;
+use ducktape_host::runtime::menus::ProgramRow;
 use gpui_kit::accesskit::{HasPopup, Live};
 use gpui_kit::{
-    Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px, svg,
+    Context, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px, svg,
 };
 
 /// How wide the column of a row's icon is.
@@ -31,6 +35,21 @@ pub struct Line {
     ink: Hsla,
     selector: Option<String>,
     alert: bool,
+}
+
+/// A row a program of the network puts in the app's own places, which opens its page.
+pub fn of_a_program(its: &ProgramRow, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
+    let t = Tongue::of(cx);
+    let (program, route) = (its.program, its.row.route.clone());
+    let id = intern(&format!("program/{}", its.id()));
+    let about = its.row.about.as_ref().map(|about| about.said(t));
+    Row::new(id, intern(&its.row.icon), its.row.name.said(t), palette)
+        .under(about)
+        .opens()
+        .on_press(cx.listener(move |root, _, _, cx| match &route {
+            Some(route) => root.open_at(program, route, cx),
+            None => _ = root.open(program, cx),
+        }))
 }
 
 impl Line {

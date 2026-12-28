@@ -1,6 +1,6 @@
 //! Settings › Networks' section for this computer's halo of the current network, with what its person decides here and
-//! nothing else: the switch, how the halo stands with the way to its log's own window, and the way to this computer's
-//! page in the network's own view, where what it may do is ruled, or that the network has no such page. A halo this
+//! nothing else: the switch, how the halo stands with the way to its log's own window, and the rows the network's
+//! programs put here, which open where what it may do is ruled, or that the network has no such page. A halo this
 //! computer's own node runs is switched with that node and writes no line of the app's log, so it has neither here.
 use super::networks::eyebrow;
 use super::{beside, kept, labelled, parted, setting};
@@ -9,23 +9,32 @@ use crate::shell::ink::{self, Ink, sans, words};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
-use ducktape_host::session::{Halo, HaloRefused, HaloRun, HaloWaitsFor, NodeHalo, OwnComputer};
+use ducktape_host::session::{Halo, HaloRefused, HaloRun, HaloWaitsFor, NodeHalo};
 use gpui_kit::*;
 
-/// What a press in the section opens beside it: the halo's log, and this computer's page.
-pub(super) struct Opens<L, C> {
+/// A page of this computer's that a program of the network puts here.
+pub(super) struct Page {
+    pub(super) id: String,
+    pub(super) name: Words,
+    pub(super) about: Option<Words>,
+    pub(super) open: Box<dyn Fn(&mut App)>,
+}
+
+/// What a press in the section opens beside it: the halo's log, and this computer's pages, none while
+/// the network's programs are still to be read.
+pub(super) struct Opens<L> {
     pub(super) log: L,
-    pub(super) own_computer: Option<C>,
+    pub(super) pages: Option<Vec<Page>>,
 }
 
 pub(super) fn section(
     halo: &Entity<Halo>,
     states: &NetworksShown,
-    opens: Opens<impl Fn(&mut App) + 'static, impl Fn(&mut App) + 'static>,
+    opens: Opens<impl Fn(&mut App) + 'static>,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
-    let Opens { log, own_computer } = opens;
+    let Opens { log, pages } = opens;
     let (switch, stands) = match &states.halo.by_node {
         Some(by_node) => (None, Some(of_the_node(halo, by_node, states, ink, t))),
         None => {
@@ -33,16 +42,14 @@ pub(super) fn section(
             (Some(switch(halo, states, ink, t)), stands)
         }
     };
-    let page = (stands.is_some())
-        .then(|| page_row(states, own_computer, ink, t))
-        .flatten();
+    let pages = (stands.is_some()).then(|| page_rows(states, pages, ink, t));
     div()
         .flex()
         .flex_col()
         .child(eyebrow(say!(t, this_computers_halo), ink))
         .children(switch)
         .children(stands.map(|stands| stands.row(ink)))
-        .children(page)
+        .children(pages.into_iter().flatten())
 }
 
 fn switch(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) -> Div {
@@ -318,24 +325,20 @@ fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (Words, Words) {
     }
 }
 
-/// The way to this computer's page, which finds the computer by the halo it serves: none until the network said whose
+/// The ways to this computer's pages, which find the computer by the halo it serves: none until the network said whose
 /// that halo is.
-fn page_row(
-    states: &NetworksShown,
-    own_computer: Option<impl Fn(&mut App) + 'static>,
-    ink: &Ink,
-    t: Tongue,
-) -> Option<Div> {
-    match (states.halo.mine.as_ref()?, own_computer) {
+fn page_rows(states: &NetworksShown, pages: Option<Vec<Page>>, ink: &Ink, t: Tongue) -> Vec<Div> {
+    let Some(mine) = &states.halo.mine else {
+        return Vec::new();
+    };
+    match (mine, pages) {
         (Err(HaloRefused::Unreached), _) => {
             let hint = say!(t, it_shows_here_once_network);
-            Some(beside(what_runs_here(t), hint, Empty, ink))
+            vec![beside(what_runs_here(t), hint, Empty, ink)]
         }
-        (_, Some(open)) => Some(what_runs(open, ink, t)),
-        (Ok(()), None) if states.own_computer == OwnComputer::Nowhere => {
-            Some(asked_for(&states.name, ink, t))
-        }
-        (_, None) => None,
+        (_, None) => Vec::new(),
+        (Ok(()), Some(pages)) if pages.is_empty() => vec![asked_for(&states.name, ink, t)],
+        (_, Some(pages)) => pages.into_iter().map(|page| page.row(ink, t)).collect(),
     }
 }
 
@@ -343,17 +346,19 @@ fn what_runs_here(t: Tongue) -> Words {
     say!(t, what_runs_here)
 }
 
-fn what_runs(open: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
-    let open = ink::button_named(
-        "settings/halo/own-computer",
-        say!(t, open),
-        say!(t, open_this_computers_page),
-        ink::Kind::Small,
-        open,
-        ink,
-    );
-    let hint = say!(t, choose_it_on_this_computers);
-    beside(what_runs_here(t), hint, open, ink)
+impl Page {
+    fn row(self, ink: &Ink, t: Tongue) -> Div {
+        let name = &self.name;
+        let open = ink::button_named(
+            SharedString::from(format!("settings/halo/{}", self.id)),
+            say!(t, open),
+            say!(t, open_name, name),
+            ink::Kind::Small,
+            self.open,
+            ink,
+        );
+        beside(self.name, self.about.unwrap_or_default(), open, ink)
+    }
 }
 
 /// On a network from before there was such a page, what the switches here did is asked of an agent, whose op its person

@@ -420,7 +420,6 @@ pub struct Session {
     #[cfg(feature = "reach")]
     door: Option<Task<()>>,
     asking: Option<Task<()>>,
-    watched: bool,
     heard: Vec<Task<()>>,
     /// Goes with the session: a client of the network may outlive it, on any thread.
     _refusals: Task<()>,
@@ -505,7 +504,6 @@ impl Session {
             #[cfg(feature = "reach")]
             door: None,
             asking: None,
-            watched: false,
             heard: Vec::new(),
             _refusals: refusals,
             readers: BTreeMap::new(),
@@ -1607,21 +1605,12 @@ impl Session {
             known.note_block_time(&status.genesis, status.block_time_ms, cx)
         });
         let status = status.clone();
-        self.chain.update(cx, |chain, cx| {
-            let block_seen = match height != chain.height {
-                true => now,
-                false => chain.block_seen,
-            };
-            chain.set(
-                Chain {
-                    height,
-                    block_seen,
-                    node: Some(status),
-                    heard: now,
-                },
-                cx,
-            );
-        });
+        let next = Chain {
+            height,
+            node: Some(status),
+            heard: now,
+        };
+        self.chain.update(cx, |chain, cx| chain.set(next, cx));
         if let Some((connection, picture)) = self.mark_before_the_status.take() {
             self.network_mark(connection, picture, cx);
         }
@@ -1829,13 +1818,8 @@ impl Session {
                 tip: head.id,
                 ..node
             });
-            let block_seen = match moved {
-                true => now,
-                false => chain.block_seen,
-            };
             let next = Chain {
                 height,
-                block_seen,
                 node,
                 heard: now,
             };
@@ -1850,7 +1834,7 @@ impl Session {
             self.account
                 .update(cx, |account, cx| account.resolve_unanswered(cx));
         }
-        let asks = was_lost || self.confirming || self.watched;
+        let asks = was_lost || self.confirming;
         if asks {
             self.ask_status(cx);
         }
@@ -1968,14 +1952,7 @@ impl Session {
         });
     }
 
-    pub fn node_watched(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.watched = open;
-        if open {
-            self.ask_status(cx);
-        }
-    }
-
-    fn ask_status(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ask_status(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.source.clone() else {
             return;
         };

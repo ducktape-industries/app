@@ -1063,11 +1063,11 @@ fn a_network_a_test_says_is_known_is_never_asked_anything_at_its_address(cx: &mu
 }
 
 #[gpui_kit::test]
-fn settings_leads_from_the_halo_to_this_computers_page_where_a_view_names_one(
+fn settings_leads_from_the_halo_to_the_pages_a_view_puts_there_for_this_computer(
     cx: &mut TestAppContext,
 ) {
     use super::entities::DialogShown;
-    use ducktape_host::session::{OwnComputer, OwnComputerPage};
+    use ducktape_host::runtime::menus::ProgramRow;
     const COMPUTERS: &str = "owner/computers";
     let (view, mut native) = testpond_page("http://127.0.0.1:1", cx);
     let app = entities(&view, &mut native);
@@ -1093,18 +1093,22 @@ fn settings_leads_from_the_halo_to_this_computers_page_where_a_view_names_one(
             let Some(DialogShown::Networks(networks)) = shown else {
                 panic!("Settings › Networks is not open");
             };
-            networks.own_computer
+            let rows = networks.computer.clone().expect("every program was read");
+            let page = |its: ProgramRow| (its.program, its.row.route.unwrap_or_default());
+            rows.into_iter().map(page).collect::<Vec<_>>()
         })
     };
-    let page = OwnComputer::At(OwnComputerPage {
-        program: COMPUTERS,
-        route: "this-computer",
-    });
-    let nowhere = OwnComputer::Nowhere;
-    let validators = abi::role::VALIDATORS;
-    assert_eq!(leads_to(abi::role::HALO, &unplaced, &mut native), nowhere);
-    assert_eq!(leads_to(abi::role::HALO, &placed, &mut native), page);
-    assert_eq!(leads_to(validators, &placed, &mut native), nowhere);
+    let said = [(
+        "menus",
+        r#"[{"menu":"computer","route":"mine","icon":"icons/server.svg","name":"What runs here"}]"#,
+    )];
+    let (halo, validators) = (abi::role::HALO, abi::role::VALIDATORS);
+    assert_eq!(leads_to(halo, &unplaced, &mut native), []);
+    let its_place = (COMPUTERS, "this-computer".to_owned());
+    assert_eq!(leads_to(halo, &placed, &mut native), [its_place]);
+    assert_eq!(leads_to(validators, &placed, &mut native), []);
+    let its_row = (COMPUTERS, "mine".to_owned());
+    assert_eq!(leads_to(halo, &said, &mut native), [its_row]);
 }
 
 fn copied(native: &mut VisualTestContext) -> Option<String> {
@@ -1277,49 +1281,14 @@ fn a_copy_in_the_node_menu_and_in_the_account_menu_shows_that_it_copied(cx: &mut
         native.update(|window, _| window.drawn_as("done-for-a-moment").count())
     };
     assert_eq!(shown(&mut native), 0);
-    let whole = "b2".repeat(32);
-    let copies = [
-        ("Copy Tip, b2b2b2b2…b2b2", whole.as_str()),
-        ("Copy node address", URL),
-    ];
-    for (nth, (name, text)) in copies.into_iter().enumerate() {
-        click(&mut native, name);
-        assert_eq!(copied(&mut native).as_deref(), Some(text), "{name}");
-        assert_eq!(shown(&mut native), nth + 1, "{name}");
-    }
+    click(&mut native, "Copy node address");
+    assert_eq!(copied(&mut native).as_deref(), Some(URL));
+    assert_eq!(shown(&mut native), 1);
     show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
     assert_eq!(shown(&mut native), 0);
     click(&mut native, "Copy account number");
     assert_eq!(copied(&mut native).as_deref(), Some("7"));
     assert_eq!(shown(&mut native), 1);
-}
-
-#[gpui_kit::test]
-fn a_node_menu_with_facts_alone_opens_with_the_keys_on_the_first_that_copies(
-    cx: &mut TestAppContext,
-) {
-    use super::layers::tests::{drawn, named, show};
-    const URL: &str = "https://ab.cd.invalid";
-    let mut seed = seeds::desk();
-    seed.session.connected_rpc = URL.into();
-    seed.chain.node = Some(node_status());
-    let node = crate::backend::RecentEndpoint {
-        url: URL.into(),
-        network: "testkit".into(),
-        founded: 1,
-        ..Default::default()
-    };
-    seed.known = ducktape_host::session::KnownState::reached(vec![node]);
-    let (view, mut native) = open(seed, cx);
-    activate(&mut native);
-    show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
-    let shown = drawn(&mut native);
-    assert!(!named(&shown, "Node actions"), "{shown:?}");
-    assert!(!named(&shown, "Node facts"), "{shown:?}");
-    native.update(draw);
-    let keys = native.update(overlays::focused_node);
-    let first = "Copy Tip, b2b2b2b2…b2b2".to_owned();
-    assert_eq!(keys, Some((gpui_kit::Role::Button, first)));
 }
 
 #[gpui_kit::test]
@@ -1337,7 +1306,7 @@ fn a_node_reached_without_an_address_offers_none_to_copy(cx: &mut TestAppContext
     assert!(!named(&drawn(&mut native), "Node actions"));
     native.update(draw);
     let keys = native.update(overlays::focused_node);
-    assert_eq!(keys, Some((gpui_kit::Role::Group, "Node facts".to_owned())));
+    assert_eq!(keys, Some((gpui_kit::Role::Group, "Node".to_owned())));
 }
 
 #[gpui_kit::test]

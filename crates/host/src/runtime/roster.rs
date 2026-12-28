@@ -607,7 +607,7 @@ impl Network {
         }
     }
 
-    fn failed(&self, program: &str) -> bool {
+    pub(super) fn failed(&self, program: &str) -> bool {
         let seats = lock(&self.seats);
         let mut theirs = (seats.iter())
             .filter(|((name, _), _)| *name == program)
@@ -1310,7 +1310,7 @@ impl Roster {
         matches!(self.list(), ProgramList::Coming | ProgramList::AskedAgain)
     }
 
-    fn was_read(&self) -> bool {
+    pub(super) fn was_read(&self) -> bool {
         matches!(self.bound().listed, Listed::Read)
     }
 
@@ -1390,10 +1390,6 @@ impl Roster {
     /// Whether it lists `program`: a link to anything else names nothing.
     pub fn lists(&self, program: &str) -> bool {
         self.code(program).is_some()
-    }
-
-    pub fn runs(&self, program: &str) -> bool {
-        self.lists(&self.current(program))
     }
 
     pub(super) fn due(&self, height: u64) -> bool {
@@ -1666,10 +1662,8 @@ impl Roster {
                 let description = listing.description.clone();
                 (listing.icon.clone(), listing.tint, description)
             });
-            let group = match Some(program) == account {
-                true => Some(phrase!(settings)),
-                false => listing.and_then(|listing| listing.group.clone()),
-            };
+            let named = listing.and_then(|listing| listing.group.clone());
+            let group = named.or((Some(program) == account).then_some(phrase!(settings)));
             let places = listing.map(|listing| listing.places.clone());
             let order = listing.and_then(|listing| listing.order);
             let doorless = listing.is_some_and(|listing| listing.doorless);
@@ -2603,15 +2597,6 @@ mod rail_tests {
         assert!(rows.iter().all(|row| row.program != sidebar));
         assert!(rows.iter().any(|row| row.program == other));
         assert!(roster.lists(sidebar), "still listed, so the slot seats it");
-    }
-
-    #[test]
-    fn a_program_runs_while_listed_under_the_name_it_goes_by_now() {
-        let roster = Roster::listing(&["owner/tea"]);
-        assert!(roster.runs("owner/tea"));
-        assert!(!roster.runs("tea"));
-        roster.renamed(vec![("tea".into(), "owner/tea".into())]);
-        assert!(roster.runs("tea"));
     }
 
     #[test]
