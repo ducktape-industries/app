@@ -1,12 +1,12 @@
-# The app's release on the development channel: the Dispatch of "stable" that starts release-stable.toml and release-phone.toml starts this file too, at the same commit, so one dispatch releases the app to whoever follows either channel, and a landing releases nothing (AGENTS.md, What changes the app).
-# It builds the commit once more, since an app and its signed channel file name their channel: Linux as a compute run wanting after-landing, a label no slot of the merge line's machines carries, so no landing waits behind it (README.md), and macOS as one wanting mac-development, a label the stable builds never want, so no stable waits behind it; the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
-# A started run goes to its end, and of the dispatches that came meanwhile the newest goes next (`supersede`, forge-ci's README § Runs). Like release-stable.toml's, no job asks a node which contract it runs, and ops/signer/README.md has the signer's half.
+# The development release: each push to main (each change that lands) builds that commit, Linux as a compute run wanting after-landing, a label no slot of the merge line's machines carries, so no landing waits behind it (README.md), and macOS as one wanting mac-development, a label the stable builds never want, so no stable waits behind it; the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
+# A started run goes to its end, and of the pushes that came meanwhile the newest goes next (`supersede`, forge-ci's README § Runs), and whoever follows the channel waits on what a push makes (`awaited`, the same README), so neither quick landings nor a full queue keeps a release from coming out: without it the checks of every change go before this build. Like release-stable.toml's, no job asks a node which contract it runs, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
 [on]
-dispatch = ["stable"]
+push = ["main"]
 trigger = false
 supersede = "waiting"
+awaited = true
 
 [[jobs]]
 id = "linux"

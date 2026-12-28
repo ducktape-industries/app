@@ -369,11 +369,12 @@ class ReleaseWorkflows(unittest.TestCase):
                 self.assertEqual(elsewhere, [], f"{workflow}'s {job['id']}: a release serves every network, so only the mirror it publishes to is asked")
                 self.assertLessEqual(set(job.get("needs", [])), ids, f"{workflow}'s {job['id']} needs a job that is not there")
 
-    def test_one_dispatch_releases_every_channel_and_no_landing_releases_any(self):
-        self.assertEqual(sorted(self.workflows), ["release-development.toml", "release-phone.toml", "release-stable.toml"])
-        for workflow, parsed in self.workflows.items():
-            self.assertEqual(parsed["on"], {"dispatch": ["stable"], "trigger": False, "supersede": "waiting"},
-                             f"{workflow}: an installed app is offered a release only when one is cut on purpose, on each channel at once")
+    def test_each_landing_is_a_development_release_and_a_dispatch_the_stable_one(self):
+        stable = {"dispatch": ["stable"], "trigger": False, "supersede": "waiting"}
+        landing = {"push": ["main"], "trigger": False, "supersede": "waiting", "awaited": True}
+        self.assertEqual({workflow: parsed["on"] for workflow, parsed in self.workflows.items()},
+                         {"release-development.toml": landing, "release-phone.toml": stable, "release-stable.toml": stable},
+                         "what landed is on the development channel without anybody sending it, and the phone goes out with the stable desktop")
 
     def test_a_mirrored_release_is_handed_its_mac_builds_symbols(self):
         mirrors = {workflow: job for workflow, parsed in self.workflows.items() for job in parsed["jobs"] if job["steps"] == ["r2-mirror"]}
@@ -385,7 +386,8 @@ class ReleaseWorkflows(unittest.TestCase):
         phone = self.workflows["release-phone.toml"]
         self.assertEqual([job["id"] for job in phone["jobs"]], ["archive", "testflight"],
                          "a run waits for a started run of its file, so a desktop job in the phone's file is one the next phone build waits for")
-        dispatched = [(file, job) for file, parsed in self.workflows.items() for job in parsed["jobs"]]
+        dispatched = [(file, job) for file, parsed in self.workflows.items()
+                      if "stable" in parsed["on"].get("dispatch", []) for job in parsed["jobs"]]
         steps = [file for file, job in dispatched if job["steps"] == ["testflight"]]
         self.assertEqual(steps, ["release-phone.toml"], "the phone's upload stands in its own file alone")
         shared = [(file, job["id"]) for file, job in dispatched if "mac-release" in job["runs-on"]]

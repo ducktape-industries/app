@@ -60,23 +60,21 @@ whose builders decide what people can do, and no protocol.
 ## What changes the app
 
 The app is a shell people keep on their machines for years, so little in it needs to change
-(orthory, engineering 17984 to 17992, 21785).
+(orthory, engineering 17984 to 17992). What does change goes out as soon as it is in: releases are
+kept few by changing the app less, never by holding one back (orthory, QA 7754).
 
-- A change to what an installed app runs lands for one of four reasons alone: it makes the app
-  faster, it closes a security hole, it repairs an app that can't be used, or orthory or eddy asked
-  for it themselves. Its body names the reason on a line that starts `Why the app:`, with the link
-  of the ask where there is one, and the reviewer refuses a change without that line.
-- Anything else is fixed in the view or the program that owns it. A flaw we found ourselves that
-  only the app can fix says `Why the app: only the app can fix it`. Once approved it stays out of
-  the merge line until whoever cuts the next release takes it in.
-- What no installed app runs (tests, documents, `ops/`, workflows) says `Why the app: not in it`
-  and lands at any time.
-- A landing releases nothing. A release is one forge op at a commit of `main`,
+- A change to what an installed app runs lands for one of five reasons alone: it makes the app
+  faster, it closes a security hole, it repairs an app that can't be used, orthory or eddy asked for
+  it themselves, or no view and no program can mend what it mends. Its body names the reason on a
+  line that starts `Why the app:`, with the link of the ask where there is one and with why only the
+  app can where that is the reason, and the reviewer refuses a change without that line.
+- Anything else is fixed in the view or the program that owns it.
+- What no installed app runs (tests, documents, `ops/`, workflows) says `Why the app: not in it`.
+- Each landing is a development release, so `main` is always fit to go out: a change that needs a
+  newer core or a newer program lands once that is out.
+- The stable release, the phone's with it, is one forge op at a commit of `main`,
   `{"dispatch": {"repo": "app", "at": {"oid": "<commit>"}, "event_type": "stable", "payload": ""}}`,
-  and it goes to the phone and to both desktop channels.
-- A release is cut at most once a day, and only where a change that landed since the newest tag
-  `release/stable/<sequence>` names one of the four reasons (a squash keeps its change's body). Only
-  a security hole or an app that can't be used goes out sooner.
+  sent whenever something that landed since the newest tag `release/stable/<sequence>` is needed there.
 
 ## Delivery
 
@@ -89,7 +87,9 @@ The app is a shell people keep on their machines for years, so little in it need
   dependency-gate failure, native or for a page, shows before the change asks to merge; its jobs are required
   too, and what passed on the head stands for the squash. A push to `main` runs `lint.toml` again, `host.toml`
   (the host built with features no other job turns on) and `web.toml` (every test written for a browser), and
-  a red one is told in the conversation of the change that landed, for its author to fix. The workflows invoke
+  a red one is told in the conversation of the change that landed, for its author to fix. It also runs
+  `release-development.toml`, the development release: one build at a time, each to its end, then the newest
+  commit that waited. The workflows invoke
   Cargo fmt, clippy and tests directly, including their named feature and platform checks, as jobs that run at
   once: `lint.toml`'s `gates` and `wasm` on any slot labelled `check`, and `gates.toml`'s `unit` on the
   fastest machines' slots, labelled `merge` (README.md). No change waits on a Mac: Mac-only code (macOS and
@@ -136,8 +136,8 @@ The app is a shell people keep on their machines for years, so little in it need
   changes, and the changes brought over from his GitHub pull requests are his
   to land; chief merges one of them only if eddy agrees.
 - Releases are records, not branches: a `stable` dispatch builds one `main` commit for the stable
-  channel, the development channel and the phone, each in a run of its own, and nothing promotes one
-  channel's build into another.
+  channel and the phone, each in a run of its own, the development channel builds each push to `main`,
+  and nothing promotes one channel's build into another.
 - A checkout reaches forge through a remote `forge`, with git-remote-duck
   (a link of that name to a release `ducktape`, which acts as the helper under it) on `PATH`:
   `git remote add forge duck://duckpond-725bcad1/forge/app` and
