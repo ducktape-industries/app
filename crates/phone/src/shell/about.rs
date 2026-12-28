@@ -133,11 +133,13 @@ pub fn page(
 
 /// The heading of a part of a page, `id` its element's, and how many are in it.
 pub(super) fn section(
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: Words,
     count: Option<Words>,
     palette: Palette,
 ) -> Div {
+    let id = id.into();
+    let heading = id.to_string();
     let counted = count.map(|count| {
         palette
             .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
@@ -155,7 +157,8 @@ pub(super) fn section(
             palette
                 .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
                 .min_w_0()
-                .heads(id, 2, label),
+                .heads(id, 2, label)
+                .debug_selector(move || heading),
         )
         .children(counted)
 }

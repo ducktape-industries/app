@@ -93,8 +93,8 @@ fn the_person_gives_what_is_asked(asked: Asked) {
         Asked::Verb { verb, answer } => {
             let answered = match verb {
                 AppVerb::Windows => AppAnswer::Windows(Vec::new()),
-                AppVerb::Actions { .. } => AppAnswer::Actions(
-                    [(None, "help"), (None, "settings"), (Some(NETWORK), "lock")]
+                AppVerb::Actions { .. } => AppAnswer::Actions {
+                    rows: [(None, "help"), (None, "settings"), (Some(NETWORK), "lock")]
                         .into_iter()
                         .map(|(network, key)| Action {
                             network: network.map(str::to_owned),
@@ -105,7 +105,8 @@ fn the_person_gives_what_is_asked(asked: Asked) {
                             inputs: Vec::new(),
                         })
                         .collect(),
-                ),
+                    missed: vec![NETWORK.to_owned()],
+                },
                 AppVerb::Run { network, key, .. } => match (network.as_deref(), key.as_str()) {
                     (None, "help") | (Some(NETWORK), "lock") => AppAnswer::Ran,
                     _ => AppAnswer::NoSuchAction,
@@ -163,6 +164,9 @@ fn app_verbs_answer_the_routers_outcome() {
         Some(&app),
         Value::Null,
     );
+    for page in [&answer, &rest] {
+        assert_eq!(page["missed"], json!([NETWORK]));
+    }
     assert_eq!(rest["items"][0]["key"], "lock");
     assert_eq!(rest["items"][0]["network"], NETWORK);
     assert_eq!(answer["items"][0]["network"], Value::Null);
@@ -216,17 +220,20 @@ fn a_screen_answers_its_action_once_it_is_done(asked: Asked) {
         return;
     };
     let answered = match verb {
-        AppVerb::Actions { .. } => AppAnswer::Actions(vec![Action {
-            network: Some(NETWORK.into()),
-            key: "act/7/1/3".into(),
-            kind: "Sidebar".into(),
-            title: "Rename · Plans".into(),
-            meta: "Desk".into(),
-            inputs: vec![ActionInput {
-                name: "title".into(),
-                about: "The new title".into(),
+        AppVerb::Actions { .. } => AppAnswer::Actions {
+            rows: vec![Action {
+                network: Some(NETWORK.into()),
+                key: "act/7/1/3".into(),
+                kind: "Sidebar".into(),
+                title: "Rename · Plans".into(),
+                meta: "Desk".into(),
+                inputs: vec![ActionInput {
+                    name: "title".into(),
+                    about: "The new title".into(),
+                }],
             }],
-        }]),
+            missed: Vec::new(),
+        },
         AppVerb::Run { values, .. } => {
             let title = values.get("title").cloned().unwrap_or_default();
             AppAnswer::Acted(match title.as_str() {

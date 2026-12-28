@@ -327,9 +327,12 @@ impl DeskSeats {
                 place @ (view_wire::methods::Place::CameraSettings
                 | view_wire::methods::Place::MicrophoneSettings),
             ) => {
-                if let Some(page) = crate::render::av::settings_page(*place) {
+                if let Some(page) = crate::render::av::settings_page(place) {
                     ducktape_host::contract::open_web_page(page, cx);
                 }
+            }
+            SeatsEvent::Show(_, _, view_wire::methods::Place::Page(key)) => {
+                windows.update(cx, |windows, cx| windows.show_own_page(&on, key, cx));
             }
             SeatsEvent::Float(instance, float) => {
                 let body = size(px(float.width as f32), px(float.height as f32));

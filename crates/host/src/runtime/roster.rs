@@ -1436,6 +1436,7 @@ pub struct RailRow {
     /// The manifest's description (Home's tile and product page); empty
     /// until the manifest is read.
     pub description: String,
+    pub places: Vec<view_wire::manifest::Place>,
     /// `Some` while the seat is on its way or failed; `None` once drawn.
     pub note: Option<Note>,
     pub ships: Ships,
@@ -1572,6 +1573,7 @@ impl Roster {
                     true => Some(SETTINGS_GROUP.to_owned()),
                     false => listing.and_then(|listing| listing.group.clone()),
                 };
+                let places = listing.map(|listing| listing.places.clone());
                 let order = listing.and_then(|listing| listing.order);
                 let doorless = listing.is_some_and(|listing| listing.doorless);
                 let door = match (doorless, group.as_deref() == Some(SETTINGS_GROUP)) {
@@ -1587,6 +1589,7 @@ impl Roster {
                     tint,
                     group,
                     description,
+                    places: places.unwrap_or_default(),
                     note,
                     ships,
                     prep,
@@ -2099,6 +2102,7 @@ mod local_link_tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
@@ -2141,6 +2145,7 @@ mod local_link_tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
@@ -2162,6 +2167,7 @@ mod local_link_tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: Some(Note::Loading),
             ships: Ships::View,
             prep: Prep::Reading,
@@ -2247,6 +2253,7 @@ mod local_link_tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
@@ -2284,6 +2291,7 @@ mod local_link_tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,

@@ -613,6 +613,7 @@ mod tests {
             tint: view_wire::manifest::Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: crate::runtime::Ships::View,
             prep: crate::runtime::Prep::Settled,

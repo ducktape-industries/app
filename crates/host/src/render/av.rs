@@ -41,10 +41,10 @@ use view_wire::methods::{self, refusal};
 /// `ducktape_av::settings_page`), as a refused device's state says
 /// (`MediaState::opens_settings`). The shell hands it to the system. The
 /// reader's account is the shell's own place, no page of the system's.
-pub fn settings_page(place: view_wire::methods::Place) -> Option<&'static str> {
+pub fn settings_page(place: &view_wire::methods::Place) -> Option<&'static str> {
     #[cfg(feature = "av")]
     return match place {
-        methods::Place::Account | methods::Place::AddDevice => None,
+        methods::Place::Account | methods::Place::AddDevice | methods::Place::Page(_) => None,
         methods::Place::CameraSettings => ducktape_av::settings_page(ducktape_av::Kind::Camera),
         methods::Place::MicrophoneSettings => {
             ducktape_av::settings_page(ducktape_av::Kind::Microphone)
@@ -1944,11 +1944,11 @@ mod tests {
     fn a_settings_place_is_its_own_devices_page() {
         use ducktape_av::Kind;
         use view_wire::methods::Place;
-        let camera = settings_page(Place::CameraSettings);
-        let microphone = settings_page(Place::MicrophoneSettings);
+        let camera = settings_page(&Place::CameraSettings);
+        let microphone = settings_page(&Place::MicrophoneSettings);
         assert_eq!(camera, ducktape_av::settings_page(Kind::Camera));
         assert_eq!(microphone, ducktape_av::settings_page(Kind::Microphone));
-        assert_eq!(settings_page(Place::Account), None);
+        assert_eq!(settings_page(&Place::Account), None);
     }
 
     #[cfg(feature = "av")]

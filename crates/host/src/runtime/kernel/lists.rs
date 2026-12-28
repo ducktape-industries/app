@@ -701,6 +701,7 @@ mod tests {
         let rows = vec![methods::ListRow {
             item: item.into(),
             title: title.into(),
+            only_here: false,
         }];
         let answer = methods::AnswerTitles::encode_request(&methods::TitleAnswer {
             ask,

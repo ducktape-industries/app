@@ -25,7 +25,7 @@ pub(crate) enum AppVerb {
     Focus { window: u64 },
     /// Close a window.
     Close { window: u64 },
-    /// List what Spotlight lists, ranked by `query` as Spotlight ranks a typed one.
+    /// List the app's own rows and what the networks have by a name `query` fits, the best fit first.
     Actions { query: String },
     /// Run the row listed under `network` (as Spotlight names it; none for a row of the whole app) and `key`.
     Run {
@@ -92,14 +92,17 @@ pub(crate) enum AppAnswer {
     Closed,
     /// A float of a pane on another network stays open as a pop-out.
     KeptOut,
-    /// Spotlight's rows.
-    Actions(Vec<Action>),
+    /// The rows, and the networks not looked through whole for them.
+    Actions {
+        rows: Vec<Action>,
+        missed: Vec<String>,
+    },
     /// The row ran.
     Ran,
     Acted(Acted),
     /// No window of ours the verb may touch has that id.
     NoSuchWindow,
-    /// Spotlight lists no row under that network and key now.
+    /// No row is listed under that network and key now, nor is the key a link there.
     NoSuchAction,
 }
 

@@ -361,7 +361,10 @@ newest Linux archive of each channel.
   (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), with
   `host.random`, `spotlight.found` (what every network found for the text typed in Spotlight, or,
   marked `earlier` until it answers that text, for the one before it; told only to the view that
-  lays it out; ARCHITECTURE.md, What lays Spotlight out), and `voice.open`/
+  lays it out; ARCHITECTURE.md, What lays Spotlight out), `slot.typed` and `slot.found` (the text typed
+  in Spotlight and those asked beside it, and what a network's own finder found for each; that
+  network's `sidebar` program's notifier alone), `host.pages` (the app's own pages by name, for `host.show` to bring up at a
+  press), and `voice.open`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
   offer and answer relayed by the view's program; a call that names no device leaves the app's
@@ -467,8 +470,9 @@ command also lists the networks it can send to.
 A session on this device, such as Claude Code, Codex or aside, reaches the
 running app over its profile's gateway socket, a unix socket beside the
 profile socket that only this user can open. It opens and manages the
-app's windows and runs Spotlight's rows, and nothing else: it reaches no
-network and signs nothing. An agent that acts on a network connects to that
+app's windows, finds by name what the person can see on their networks and
+runs Spotlight's rows, and nothing else: it reads nothing further and signs
+nothing. An agent that acts on a network connects to that
 network as an account of its own, which the person approves once (programs'
 connect program), never with a key this app holds.
 
@@ -501,12 +505,19 @@ fails at once.
   {window}`, `POST /v1/windows/close {window}`, `GET /v1/actions?query=`
   (Spotlight's rows across the networks this device knows, those a query fits
   with the best fit first, and otherwise as they are offered, each network's
-  before the app's own, whichever view lays Spotlight out for the person; each row with
+  before the app's own, whichever view lays Spotlight out for the person. A
+  query is asked of each connected network's own finder, apart from what the
+  person types there, and answered once all of them have; what a finder found
+  by name is listed, and what only says the words, a message or a page's text,
+  is not. `missed` names the networks not looked through whole, one that is not
+  connected or has no finder among them, where a thing not listed may still
+  be; each row with
   its `network` as Spotlight names it, null for a row of the whole app such
   as Settings, its fixed `key`, and the `inputs` it asks, each `{name, about}`),
   `POST /v1/actions/run {network, key, values}` (`network` is required, null
   for a row of the whole app; `values` names a text for each input, and a row
-  that asks no inputs refuses any value). Among the
+  that asks no inputs refuses any value; a link to something on that network is
+  a key whether or not it is listed, and running it opens it). Among the
   rows are the actions a screen open on this device offers for the person's own
   screen, such as starring a row of their Desk (view-wire `host.acts`); such a
   run answers once the screen says it is done: `{ran: true, outcome: "done", said}`,

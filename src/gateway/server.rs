@@ -36,7 +36,7 @@ pub(super) enum Failure {
     Denied,
     /// No window the verb may touch has the id.
     NoSuchWindow,
-    /// Spotlight lists no row under the key.
+    /// No row is listed under the key, nor is it a link on its network.
     NoSuchAction,
     /// The shell is gone: the app is quitting.
     Closing,
@@ -61,7 +61,8 @@ impl Failure {
             Failure::NoSuchAction => (
                 404,
                 "no_such_action",
-                "Spotlight lists no row under this network and key now".into(),
+                "no row is listed under this network and key now, and the key is no link there"
+                    .into(),
             ),
             Failure::Closing => (503, "closing", "the app is quitting".into()),
         };
@@ -305,7 +306,11 @@ impl Gateway {
             AppAnswer::Focused => Ok(json!({ "focused": true })),
             AppAnswer::Closed => Ok(json!({ "closed": true })),
             AppAnswer::KeptOut => Ok(json!({ "closed": false })),
-            AppAnswer::Actions(actions) => page(actions, params),
+            AppAnswer::Actions { rows, missed } => {
+                let mut listed = page(rows, params)?;
+                listed["missed"] = json!(missed);
+                Ok(listed)
+            }
             AppAnswer::Ran => Ok(json!({ "ran": true })),
             AppAnswer::Acted(Acted::Done(said)) => {
                 Ok(json!({ "ran": true, "outcome": "done", "said": said }))

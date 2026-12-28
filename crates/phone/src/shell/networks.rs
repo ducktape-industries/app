@@ -4,7 +4,6 @@
 use super::drawn::Heading;
 use super::home;
 use super::look::{self, Palette, Spoken as _};
-use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
@@ -447,9 +446,7 @@ impl Root {
             NetworkAction::Switch(node) => self.switch_network(node, cx),
             NetworkAction::Add => self.show_switch(window, cx),
             NetworkAction::Manage => {
-                self.go_to(Tab::Account, cx);
-                self.settings_scroll
-                    .scroll_to_top_of_item(super::account::NETWORKS);
+                self.show_settings(super::account::Part::Networks, cx);
             }
             NetworkAction::Forget(node) => {
                 session.update(cx, |session, cx| session.forget(&node, cx))

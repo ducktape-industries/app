@@ -634,6 +634,7 @@ mod tests {
             tint: Default::default(),
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: Ships::View,
             prep: crate::runtime::Prep::Settled,

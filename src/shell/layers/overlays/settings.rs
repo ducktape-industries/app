@@ -1435,58 +1435,13 @@ fn copyable(id: &'static str, text: String, label: Words, name: Words, ink: &Ink
 }
 
 fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
-    let mut pages = vec![
-        (
-            "settings/appearance".into(),
-            t.says("Appearance", "모양"),
-            SettingsPage::Appearance,
-        ),
-        (
-            "settings/notifications".into(),
-            t.says("Notifications", "알림"),
-            SettingsPage::Notifications,
-        ),
-        (
-            "settings/spotlight".into(),
-            t.says("Spotlight", "Spotlight"),
-            SettingsPage::Spotlight,
-        ),
-        (
-            "settings/shortcuts".into(),
-            t.says("Shortcuts", "단축키"),
-            SettingsPage::Shortcuts,
-        ),
-    ];
-    #[cfg(not(target_arch = "wasm32"))]
-    pages.push((
-        "settings/updates".into(),
-        t.says("Updates", "업데이트"),
-        SettingsPage::Updates,
-    ));
-    #[cfg(not(target_arch = "wasm32"))]
-    pages.push((
-        "settings/sessions".into(),
-        t.says("Outside sessions", "외부 세션"),
-        SettingsPage::Sessions,
-    ));
-    if lists_devices {
-        pages.push((
-            "settings/devices".into(),
-            t.says("Camera and mic", "카메라와 마이크"),
-            SettingsPage::Devices,
-        ));
-    }
-    pages.push((
-        "settings/networks".into(),
-        t.says("Networks", "네트워크"),
-        SettingsPage::Networks,
-    ));
-    pages.push((
-        "settings/about".into(),
-        t.says("About", "정보"),
-        SettingsPage::About,
-    ));
-    pages
+    (SettingsPage::EVERY.iter())
+        .filter(|page| lists_devices | (**page != SettingsPage::Devices))
+        .map(|page| {
+            let id = format!("settings/{}", page.slug()).into();
+            (id, page.name().said(t), *page)
+        })
+        .collect()
 }
 
 /// A setting's name and hint beside its control, which says the hint as its description.
@@ -1771,8 +1726,8 @@ impl OverlayLayer {
             ink::note(
                 "sessions-intro",
                 t.says(
-                    "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can open and manage this app's windows and run Spotlight's actions through the app's gateway. It asks first, and you allow it on a card. To act on a network, an agent connects to that network as an account of its own.",
-                    "Claude Code, Codex 또는 직접 만든 것처럼 이 컴퓨터의 에이전트나 스크립트가 앱의 게이트웨이를 거쳐 이 앱의 창을 열고 관리하며 Spotlight 동작을 실행할 수 있습니다. 먼저 요청하고, 카드에서 내가 허용합니다. 네트워크에서 일하려면 에이전트가 그 네트워크에 자기 계정으로 연결합니다.",
+                    "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can open and manage this app's windows, find by name what is on your networks and run Spotlight's actions through the app's gateway. It asks first, and you allow it on a card. To act on a network, an agent connects to that network as an account of its own.",
+                    "Claude Code, Codex 또는 직접 만든 것처럼 이 컴퓨터의 에이전트나 스크립트가 앱의 게이트웨이를 거쳐 이 앱의 창을 열고 관리하고, 내 네트워크에 있는 것을 이름으로 찾고, Spotlight 동작을 실행할 수 있습니다. 먼저 요청하고, 카드에서 내가 허용합니다. 네트워크에서 일하려면 에이전트가 그 네트워크에 자기 계정으로 연결합니다.",
                 ),
                 muted,
             )

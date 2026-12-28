@@ -1660,6 +1660,7 @@ mod tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note,
             ships: Ships::View,
             prep: Prep::Settled,

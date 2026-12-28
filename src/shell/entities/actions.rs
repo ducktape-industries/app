@@ -5,24 +5,74 @@ use ducktape_host::locale::{Phrase, Words, phrase};
 use gpui_kit::{App, AsyncApp, Entity};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::spotlight::Arranges;
+use super::Reads;
+#[cfg(not(target_arch = "wasm32"))]
+use super::spotlight::{Arranges, SpotNetwork};
 use super::{ActSpot, Entities, Overlays, Picked, Spot};
 use crate::runtime::acts::Ran;
 use crate::shell::WindowKey;
 use ducktape_host::session::NetworkAction;
+#[cfg(not(target_arch = "wasm32"))]
+use view_wire::methods::SlotFound;
+
+/// What the finders of the networks asked answered, by the chain of each.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Answers = std::collections::HashMap<String, SlotFound>;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow> {
+fn networks<'a>(app: &Entities, reads: &Reads<'a>) -> Vec<SpotNetwork<'a>> {
+    let windows = reads.read(&app.windows);
+    let known = reads.read(&app.common.known).get();
+    let prefs = reads.read(&app.prefs).get();
+    let held = reads.read(&app.nets).held();
+    super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn chains_connected(app: &Entities, cx: &App) -> Vec<String> {
+    ducktape_host::session::read_once(
+        |reads| {
+            let reached = networks(app, reads).into_iter().filter_map(|on| on.reached);
+            let connected = reached.filter(|reached| reached.connected);
+            connected.map(|reached| reached.chain).collect()
+        },
+        cx,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn missed(app: &Entities, answers: &Answers, cx: &App) -> Vec<String> {
+    let is_whole = |on: &SpotNetwork<'_>| {
+        let answer = (on.reached.as_ref()).and_then(|reached| answers.get(&reached.chain));
+        answer.is_some_and(|answer| !answer.missed)
+    };
+    ducktape_host::session::read_once(
+        |reads| {
+            let missed = networks(app, reads).into_iter().filter(|on| !is_whole(on));
+            missed.map(|on| on.label).collect()
+        },
+        cx,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rows(
+    app: &Entities,
+    query: &str,
+    answers: &Answers,
+    cx: &App,
+) -> Vec<super::SpotRow> {
     let can_keep_above = crate::shell::windows::can_keep_above(cx);
     let offered = ducktape_host::session::read_once(
         |reads| {
             let windows = reads.read(&app.windows);
             let console = windows.console().and_then(|key| windows.own(key));
             let desk = console.and_then(|own| Arranges::of(reads.read(&own.desk).get()));
-            let known = reads.read(&app.common.known).get();
             let prefs = reads.read(&app.prefs).get();
-            let held = reads.read(&app.nets).held();
-            let nets = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
+            let mut nets = networks(app, reads);
+            for reached in nets.iter_mut().filter_map(|on| on.reached.as_mut()) {
+                reached.found = answers.get(&reached.chain).cloned();
+            }
             let t = ducktape_host::locale::read(reads);
             let keeps_above = windows.spotlight_host(None).filter(|_| can_keep_above);
             super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, desk, t)
@@ -36,16 +86,21 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
 pub(crate) fn chain_named(app: &Entities, label: &str, cx: &App) -> Option<String> {
     ducktape_host::session::read_once(
         |reads| {
-            let windows = reads.read(&app.windows);
-            let known = reads.read(&app.common.known).get();
-            let prefs = reads.read(&app.prefs).get();
-            let held = reads.read(&app.nets).held();
-            let networks = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
-            let named = networks.into_iter().find(|network| network.label == label);
-            named.and_then(|network| network.reached.map(|reached| reached.chain))
+            let named = (networks(app, reads).into_iter()).find(|on| on.label == label);
+            named.and_then(|on| on.reached.map(|reached| reached.chain))
         },
         cx,
     )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn linked(app: &Entities, label: &str, key: &str, cx: &App) -> Option<Picked> {
+    let chain = chain_named(app, label, cx)?;
+    let link = ducklink::Link::parse(key).ok()?;
+    (link.chain.to_string() == chain).then(|| Picked {
+        chain: Some(chain),
+        spot: Spot::Link(key.to_owned()),
+    })
 }
 
 pub(crate) fn picked(
@@ -85,6 +140,7 @@ fn lands_on_the_console(spot: &Spot) -> bool {
         | Spot::Help
         | Spot::Account
         | Spot::CreateAccount
+        | Spot::RecoveryWords
         | Spot::Notifications
         | Spot::Lock
         | Spot::Alone(_)
@@ -92,6 +148,7 @@ fn lands_on_the_console(spot: &Spot) -> bool {
         | Spot::Network(NetworkAction::Switch(_) | NetworkAction::Add) => true,
         Spot::Another(_)
         | Spot::Settings
+        | Spot::Page(_)
         | Spot::Appearance(_)
         | Spot::KeepOnTop(_)
         | Spot::Act(_)
@@ -164,6 +221,12 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
     let windows = &app.windows;
     match (spot, net) {
         (Spot::Settings, _) => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
+        (Spot::Page(page), _) => {
+            windows.update(cx, |windows, cx| windows.open_settings(Some(page), cx))
+        }
+        (Spot::RecoveryWords, Some(net)) => {
+            windows.update(cx, |windows, cx| windows.show_recovery_words(&net, cx))
+        }
         (Spot::Network(action), _) => {
             let from = app.session.clone();
             windows.update(cx, |windows, cx| windows.act(action, &from, cx))
@@ -214,6 +277,13 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
         (Spot::CreateAccount, Some(net)) => net
             .account
             .update(cx, |account, cx| account.create_account(cx)),
-        (Spot::Open(_) | Spot::Another(_) | Spot::Account | Spot::CreateAccount, None) => {}
+        (
+            Spot::Open(_)
+            | Spot::Another(_)
+            | Spot::Account
+            | Spot::CreateAccount
+            | Spot::RecoveryWords,
+            None,
+        ) => {}
     }
 }

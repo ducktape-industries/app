@@ -101,9 +101,8 @@ programs and then moves the pin here.
   crates that hold a program's ops, queries and replies; `tools/dep-gate.sh`
   refuses a program's own crate anywhere outside tests. Through those the host
   still calls particular programs by name and runs features of theirs, such as
-  asking an agent (`backend/quickchat.rs`), Spotlight's search
-  (`backend/search.rs`) and notices (`runtime/notify.rs`); each is a breach of
-  this rule still to remove.
+  asking an agent (`backend/quickchat.rs`) and notices (`runtime/notify.rs`);
+  each is a breach of this rule still to remove.
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`:
   the app signs and forwards `body` and returns the program's bytes as they
   are. `op.bulk` carries several such steps, signs them as one `$bulk` frame
@@ -646,6 +645,19 @@ folds into its row with a count. A notice with an `until` is never raised past i
 its banner comes down then. A view reads away only what it posted itself (`notify.seen`,
 `notify.seen_all`).
 
+What posts them with no pane open is a program's notifier
+(`crates/host/src/runtime/notifier.rs`): the headless half of its view, carried in the
+view's own module, one per listed program on every connected network. It decides what
+becomes a notice, for whom and in what words, and the app only runs it and carries what
+it asks. It is started with the roster and stopped as its program leaves it, its code
+moves, the node changes or the network is left. One whose code could not be read is started
+by the next read of the roster, which the next block brings where no node could be asked.
+One that ended by itself, its code not loading or trapping, is started again only by other
+code, another connection or the views starting over, since the same code would end again.
+The person's word on a program is about
+its notices alone, so a blocked program's notifier runs on for whatever else it does, and
+the centre drops what it posts.
+
 A notice about a change to the reader's relations (`notify.told`, and `notify.change`
 from an older view) is no view's: the host takes it only once attribution answers that
 change as the reader's, and the view gives the text alone. Which program's list keeps it
@@ -801,12 +813,33 @@ row fits, whatever the person picked. Opened as a page, by a link to its
 program, such a view has nothing to draw and its seat says so
 (`Listing::only_lays_spotlight_out`); its page on the phone offers no Open.
 
-A network's messages and pages are asked for again at each letter. What it
-answered last stands until it answers the text typed (`Source::earlier`), none
-too, so no row goes and comes back as a person types; an emptied field starts
-over. Enter waits for the list of the text typed and runs the picked row, only
+What a network holds is found by that network's own finder, never by the app:
+the notifier of the program in its `sidebar` role, which runs whether or not
+the network is in front. The app tells every finder the text typed
+(`slot.typed`), and each hands back the rows it found and the text they are for
+(`slot.found`), those found by name apart from those found by what is written
+in them, each under its program (`crates/host/src/runtime/kernel/slot.rs`). Whom
+it asks and how it orders them is the finder's to say, so a program nobody here
+has heard of is found with the rest. A network where nobody listens finds
+nothing of its own and is never said to be searching. The app's own pages are
+its own to name: it lists them in Search itself and tells a view of them
+(`host.pages`), by a key only `host.show` reads.
+
+What a network answered last stands until it answers the text typed
+(`Source::earlier`), none too, so no row goes and comes back as a person types;
+an emptied field starts over. Enter waits for the list of the text typed and runs the picked row, only
 where the person can see it. The first row, which nobody went to, runs only once
 the text typed found it (`Laid::has_the_row_enter_runs`).
+
+An outside session looks for a text of its own, not the one typed, so it asks the
+finders beside the person (`slot::find`): its text stands in `slot.typed` under a
+number of its own while the session waits, and each finder answers it once, whole.
+Nothing the person sees moves. The wait ends as each finder asked has answered or
+ended, never by a clock, and only connected networks are asked, since one whose
+node does not answer has nothing to end it. The session is told which networks
+were not looked through whole, or an empty list would read as "no such thing". It
+is given names alone, never what a message or a page says: what a grant lets a
+session do is find a thing and open it before the person.
 
 The view is shown what every network found, so nothing it is shown may leave
 it. It is seated on a network of its own that reaches no node (`Seat::apart`).

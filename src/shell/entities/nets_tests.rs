@@ -212,31 +212,31 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
 }
 
 #[gpui_kit::test]
-fn a_search_is_out_only_for_the_text_spotlight_shows(cx: &mut TestAppContext) {
+fn the_networks_programs_are_asked_only_for_the_text_spotlight_shows(cx: &mut TestAppContext) {
     let two = two("nets-searching-seed", cx);
     let windows = two.app.windows.clone();
     let spotlight = windows.read_with(cx, |windows, _| windows.spotlight().clone());
-    let out = |cx: &TestAppContext| spotlight.read_with(cx, |spotlight, _| spotlight.searches());
+    let looked_for =
+        |cx: &TestAppContext| windows.read_with(cx, |windows, cx| windows.looks_for(cx).to_owned());
     let typed = |text: &str, cx: &mut TestAppContext| {
         spotlight.update(cx, |spotlight, cx| spotlight.set_query(text.into(), cx));
-        out(cx)
+        looked_for(cx)
     };
     let shown = |cx: &mut TestAppContext| {
         windows.update(cx, |windows, cx| windows.show_spotlight(None, cx));
         cx.run_until_parked();
     };
-    assert_eq!(typed("plan", cx), 0, "shut, it searches for nothing");
+    assert_eq!(typed("plan", cx), "", "shut, it looks for nothing");
     shown(cx);
-    assert_eq!(typed("plan", cx), 2, "one on each network");
-    assert_eq!(typed("plans", cx), 2, "the last text's searches stopped");
-    assert_eq!(typed(" ", cx), 0, "cleared");
-    assert_eq!(typed("plans", cx), 2, "searched for anew");
+    assert_eq!(typed(" plans ", cx), "plans");
+    assert_eq!(typed(" ", cx), "", "cleared");
+    assert_eq!(typed("plans", cx), "plans", "looked for anew");
     windows.update(cx, |windows, cx| windows.ask_spotlight(None, cx));
-    assert_eq!(out(cx), 0, "Ask searches for nothing");
+    assert_eq!(looked_for(cx), "", "Ask looks for nothing");
     shown(cx);
-    assert_eq!(typed("plans", cx), 2);
+    assert_eq!(typed("plans", cx), "plans");
     windows.update(cx, |windows, cx| windows.toggle_spotlight(two.console, cx));
-    assert_eq!(out(cx), 0, "closed");
+    assert_eq!(looked_for(cx), "", "closed");
 }
 
 #[gpui_kit::test]
@@ -255,7 +255,8 @@ fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
     let for_an_agent = |front: WindowKey, cx: &mut TestAppContext| {
         (two.app.windows).update(cx, |windows, cx| windows.raise(front, cx));
         cx.run_until_parked();
-        let rows = cx.update(|cx| super::actions::rows(&two.app, "shared", cx));
+        let rows =
+            cx.update(|cx| super::actions::rows(&two.app, "shared", &Default::default(), cx));
         let chains = rows.iter().map(|row| row.chain().map(str::to_owned));
         chains.collect::<Vec<_>>()
     };

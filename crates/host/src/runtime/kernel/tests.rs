@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 mod catalog;
 mod door;
+mod finding;
 mod node_methods;
 mod storage;
 mod traffic;
@@ -295,6 +296,8 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "host.reads_owed"
                 | "host.reads_taken"
                 | "host.reads_told"
+                | "slot.typed"
+                | "slot.found"
         ) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
@@ -916,7 +919,7 @@ fn host_show_brings_up_add_a_device_only_for_a_reader_with_an_account() {
 /// is an unknown request.
 #[test]
 fn a_settings_place_is_shown_at_a_press_where_the_host_has_it() {
-    let show = |place: methods::Place, pressed: bool| {
+    let show = |place: &methods::Place, pressed: bool| {
         let mut view = view();
         if pressed {
             view.activation = Some(crate::runtime::view::Press::now());
@@ -925,7 +928,7 @@ fn a_settings_place_is_shown_at_a_press_where_the_host_has_it() {
             wire::Request {
                 id: 1,
                 kind: "host.show".into(),
-                payload: wire::encode(&place),
+                payload: wire::encode(place),
             },
             &None,
         );
@@ -935,20 +938,20 @@ fn a_settings_place_is_shown_at_a_press_where_the_host_has_it() {
         methods::Place::CameraSettings,
         methods::Place::MicrophoneSettings,
     ] {
-        if crate::render::av::settings_page(place).is_none() {
+        if crate::render::av::settings_page(&place).is_none() {
             let unknown = (Some(refusal::UNKNOWN_REQUEST.into()), Vec::new());
-            assert_eq!(show(place, true), unknown, "{place:?}");
+            assert_eq!(show(&place, true), unknown, "{place:?}");
             continue;
         }
-        let (refused, intents) = show(place, false);
+        let (refused, intents) = show(&place, false);
         assert_eq!(
             refused.as_deref(),
             Some(refusal::NEEDS_GESTURE),
             "{place:?}"
         );
         assert!(intents.is_empty());
-        let shown = (None, vec![Intent::Show(place)]);
-        assert_eq!(show(place, true), shown, "{place:?}");
+        let shown = (None, vec![Intent::Show(place.clone())]);
+        assert_eq!(show(&place, true), shown, "{place:?}");
     }
 }
 

@@ -16,7 +16,8 @@ use ducktape_host::haptics::{Haptics, Pressed as _};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
-use ducktape_host::runtime::{RailRow, intern};
+use ducktape_host::runtime::pages::Named;
+use ducktape_host::runtime::{RailRow, intern, pages};
 use ducktape_host::session::{
     DYNAMIC_TYPE_BODY, NetworkAction, Shared, TextSize, networks_of, view_bytes_typed, view_mib,
 };
@@ -38,7 +39,7 @@ pub(super) struct Shown {
     pub(super) heading: Heading,
     pub(super) rows: Vec<RailRow>,
     pub(super) drawn: AccountDrawn,
-    pub(super) device_removed: bool,
+    pub(super) devices_shown: bool,
     pub(super) app_log: Option<&'static Launches>,
     pub(super) shares_log: bool,
     pub(super) scroll: ScrollHandle,
@@ -73,8 +74,92 @@ impl Stops {
     }
 }
 
-/// Where Networks stands among the parts the tab scrolls.
-pub(super) const NETWORKS: usize = 1;
+/// What the tab scrolls, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Part {
+    Account,
+    Phone,
+    Networks,
+    Appearance,
+    Memory,
+    Devices,
+    About,
+}
+
+impl Part {
+    const EVERY: [Self; 7] = [
+        Self::Account,
+        Self::Phone,
+        Self::Networks,
+        Self::Appearance,
+        Self::Memory,
+        Self::Devices,
+        Self::About,
+    ];
+
+    fn named(self) -> Named {
+        let (key, name, beside) = match self {
+            Self::Account => (
+                "account",
+                Both::new("Account", "계정"),
+                Both::new("add a device, recovery", "기기 추가, 복구"),
+            ),
+            Self::Phone => (
+                "phone",
+                Both::new("This phone", "이 휴대폰"),
+                Both::new("notifications, keys, log", "알림, 키, 로그"),
+            ),
+            Self::Networks => (
+                "networks",
+                Both::new("Networks", "네트워크"),
+                Both::new("add, leave, order", "추가, 나가기, 순서"),
+            ),
+            Self::Appearance => (
+                "appearance",
+                Both::new("Appearance", "모양"),
+                Both::new(
+                    "theme, dark mode, colours, text size, vibration",
+                    "테마, 다크 모드, 색, 글자 크기, 진동",
+                ),
+            ),
+            Self::Memory => (
+                "memory",
+                Both::new("Memory", "메모리"),
+                Both::new("the most a program may use", "프로그램이 쓸 수 있는 최대치"),
+            ),
+            Self::Devices => (
+                "devices",
+                Both::new("Camera and microphone", "카메라와 마이크"),
+                Both::new("programs you allowed", "사용을 허락한 프로그램"),
+            ),
+            Self::About => (
+                "about",
+                Both::new("About", "정보"),
+                Both::new("version, privacy policy", "버전, 개인정보 처리방침"),
+            ),
+        };
+        Named { key, name, beside }
+    }
+
+    pub(super) fn of_key(key: &str) -> Option<Self> {
+        Self::EVERY.into_iter().find(|part| part.named().key == key)
+    }
+
+    fn heading(self, palette: Palette, t: Tongue) -> Div {
+        let Named { key, name, .. } = self.named();
+        about::section(
+            format!("account/section/{key}"),
+            name.said(t),
+            None,
+            palette,
+        )
+    }
+}
+
+pub(super) fn tell_own_pages(cx: &gpui_kit::App) {
+    let named = Part::EVERY.map(Part::named).into_iter();
+    pages::publish(named.chain([pages::RECOVERY_WORDS]), Tongue::of(cx));
+}
 
 const THE_MOST: Both<&'static str> = Both::new("This phone's most", "이 휴대폰의 최대치");
 
@@ -221,7 +306,7 @@ fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) ->
         .border_color(palette.border())
         .child(what)
         .child(remove.on_press(cx.listener(move |root, _, _, _| {
-            root.device_removed = true;
+            root.devices_shown = true;
             devices::grants().remove(&view);
         })))
 }
@@ -291,14 +376,14 @@ pub fn tab(
         heading,
         rows,
         drawn,
-        device_removed,
+        devices_shown,
         app_log,
         shares_log,
         scroll,
         ruler,
         stops,
     } = shown;
-    let lists_devices = device_removed || !drawn.allowed.is_empty();
+    let lists_devices = devices_shown || !drawn.allowed.is_empty();
     let costs = memory.costs.take();
     let me = heading.me.clone();
     let (face, name, under) = match me.clone() {
@@ -522,14 +607,9 @@ pub fn tab(
         .under(Words::as_is(version()))
         .copies(t)
         .on_press(cx.listener(|root, _, _, cx| root.copy(version(), cx)));
-    let above = div()
+    let account = div()
         .when(!program.is_empty(), |page| {
-            page.child(about::section(
-                "account/section/account",
-                t.says("Account", "계정"),
-                None,
-                palette,
-            ))
+            page.child(Part::Account.heading(palette, t))
         })
         .children(program)
         .children(add)
@@ -538,54 +618,31 @@ pub fn tab(
             palette,
             cx,
         ))
-        .children(type_the_recovery_key(retype, palette, cx))
-        .child(about::section(
-            "account/section/phone",
-            t.says("This phone", "이 휴대폰"),
-            None,
-            palette,
-        ))
+        .children(type_the_recovery_key(retype, palette, cx));
+    let this_phone = div()
+        .child(Part::Phone.heading(palette, t))
         .children(notifications::refused(palette, cx))
         .child(phone)
         .child(storage)
         .children(share_log);
     let networks = div()
-        .child(about::section(
-            "account/section/networks",
-            t.says("Networks", "네트워크"),
-            None,
-            palette,
-        ))
+        .child(Part::Networks.heading(palette, t))
         .children(network_rows(&drawn, palette, cx))
         .child(add_network);
-    let below = div()
-        .child(about::section(
-            "account/section/appearance",
-            t.says("Appearance", "모양"),
-            None,
-            palette,
-        ))
+    let looks = div()
+        .child(Part::Appearance.heading(palette, t))
         .child(appearance(shared, &stops, palette, cx))
         .children(app_icon::picker(&stops.app_icon, palette, cx))
         .child(text_size(shared, &ruler, palette, window, cx))
         .child(look_rows(shared, &stops, palette, cx))
         .children(haptics_rows(shared, palette, cx))
-        .child(debug)
-        .child(about::section(
-            "account/section/memory",
-            t.says("Memory", "메모리"),
-            None,
-            palette,
-        ))
+        .child(debug);
+    let held = div()
+        .child(Part::Memory.heading(palette, t))
         .child(view_memory(memory, palette, cx))
-        .children(costs)
-        .when(lists_devices, |page| {
-            page.child(about::section(
-                "account/section/devices",
-                t.says("Camera and microphone", "카메라와 마이크"),
-                None,
-                palette,
-            ))
+        .children(costs);
+    let devices = div().when(lists_devices, |page| {
+        page.child(Part::Devices.heading(palette, t))
             .child(allowed_about(
                 &drawn.networks.network,
                 &drawn.allowed,
@@ -593,13 +650,9 @@ pub fn tab(
                 t,
             ))
             .children((drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, cx)))
-        })
-        .child(about::section(
-            "account/section/about",
-            t.says("About", "정보"),
-            None,
-            palette,
-        ))
+    });
+    let about = div()
+        .child(Part::About.heading(palette, t))
         .child(privacy)
         .child(version);
     div()
@@ -612,9 +665,13 @@ pub fn tab(
             look::scrolls("account", t.says("Account", "계정"), palette)
                 .track_scroll(&scroll)
                 .flex_1()
-                .child(above)
+                .child(account)
+                .child(this_phone)
                 .child(networks)
-                .child(below),
+                .child(looks)
+                .child(held)
+                .child(devices)
+                .child(about),
         )
 }
 
@@ -1120,7 +1177,7 @@ fn make_a_recovery_key(
 ) -> Option<Stateful<Div>> {
     words.map(|words| {
         let t = Tongue::of(cx);
-        let title = t.says("Make recovery words", "복구 단어 만들기");
+        let title = pages::RECOVERY_WORDS.name.said(t);
         let said = match words.open_messages {
             true => t.says(
                 "Words on paper, that add a device and open your old encrypted messages when \

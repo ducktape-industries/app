@@ -93,6 +93,8 @@ mod account_tests;
 mod arrangement_tests;
 #[cfg(test)]
 mod desk_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gateway_tests;
 #[cfg(test)]
 mod nets_tests;
 #[cfg(test)]

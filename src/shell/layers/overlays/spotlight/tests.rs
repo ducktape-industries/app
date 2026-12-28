@@ -5,13 +5,10 @@ use crate::shell::layers::WindowRoot;
 use crate::shell::layers::tests::{open_now, show};
 use crate::shell::panes_tests::{console, settle};
 use crate::shell::screens_tests::told::{told, word};
-use ducktape_host::backend::search::{Bodies, Found as Body};
-use gpui_kit::{
-    Bounds, Entity, Task, TestAppContext, VisualTestContext, accesskit, point, px, size,
-};
-
-/// The network that answers in a test of what is typed.
-const ON: &str = "spotlight-typed";
+use ducktape_host::runtime::slot;
+use gpui_kit::{Bounds, Entity, TestAppContext, VisualTestContext, accesskit, point, px, size};
+use std::sync::atomic::{AtomicU32, Ordering};
+use view_wire::methods::{SlotFound, SlotFoundRow};
 
 fn searching(cx: &mut TestAppContext) -> (Entities, Entity<WindowRoot>, VisualTestContext) {
     let (app, _, root, mut native) = console(cx);
@@ -53,6 +50,7 @@ fn enter_runs_the_first_row_of_what_was_typed_and_never_one_of_the_list_before_i
 
 /// Search open on a network that answers only when the test says so.
 struct Typing {
+    on: String,
     app: Entities,
     root: Entity<WindowRoot>,
     layer: Entity<OverlayLayer>,
@@ -61,10 +59,13 @@ struct Typing {
 
 impl Typing {
     fn open(cx: &mut TestAppContext) -> Self {
+        static OPENED: AtomicU32 = AtomicU32::new(0);
+        let on = format!("spotlight-typed-{}", OPENED.fetch_add(1, Ordering::Relaxed));
+        slot::find_for_test(&on, SlotFound::default());
         let (app, _, root, mut native) = console(cx);
         let on_a_network = SessionState {
             connected: true,
-            chain: ON.into(),
+            chain: on.clone(),
             ..SessionState::default()
         };
         (app.session).update(&mut native, |session, cx| session.seed(on_a_network, cx));
@@ -72,6 +73,7 @@ impl Typing {
         settle(&mut native);
         let layer = layer(&root, &native);
         Self {
+            on,
             app,
             root,
             layer,
@@ -79,40 +81,36 @@ impl Typing {
         }
     }
 
-    /// Types `text`, and lets the app's own search of it go for one the test answers.
+    fn link(&self, said: &str) -> String {
+        format!("duck://{}/@acme/chat/general/{said}", self.on)
+    }
+
     fn types(&mut self, text: &str) {
         let spotlight = (self.layer).read_with(&self.native, |layer, _| layer.spotlight.clone());
         let typed = text.to_owned();
         spotlight.update(&mut self.native, |spotlight, cx| {
             spotlight.set_query(typed.clone(), cx)
         });
-        let held = vec![(ON.to_owned(), Task::ready(()))];
-        spotlight.update(&mut self.native, |spotlight, cx| {
-            spotlight.searching(typed, held, cx)
-        });
         settle(&mut self.native);
     }
 
-    /// The network answers `text` with a message for each of `found`.
     fn answers(&mut self, text: &str, found: &[&str]) {
-        let message = |said: &&str| Body {
+        let message = |said: &&str| SlotFoundRow {
             title: said.to_string(),
-            meta: String::new(),
-            link: link(said),
+            link: self.link(said),
+            program: "acme/chat".into(),
+            ..SlotFoundRow::default()
         };
         self.finds(text, found.iter().map(message).collect());
     }
 
-    /// The network answers `text` with `messages`.
-    fn finds(&mut self, text: &str, messages: Vec<Body>) {
-        let bodies = Bodies {
-            messages: Ok(messages),
-            pages: Ok(Vec::new()),
+    fn finds(&mut self, text: &str, rows: Vec<SlotFoundRow>) {
+        let found = SlotFound {
+            text: text.to_owned(),
+            rows,
+            ..SlotFound::default()
         };
-        let spotlight = (self.layer).read_with(&self.native, |layer, _| layer.spotlight.clone());
-        spotlight.update(&mut self.native, |spotlight, cx| {
-            spotlight.searched(text, ON, bodies, cx)
-        });
+        slot::find_for_test(&self.on, found);
         settle(&mut self.native);
     }
 
@@ -134,10 +132,6 @@ impl Typing {
     }
 }
 
-fn link(said: &str) -> String {
-    format!("duck://{ON}/@acme/chat/general/{said}")
-}
-
 fn enter_waits_for_what_was_typed(earlier: &[&str], cx: &mut TestAppContext) {
     let mut search = Typing::open(cx);
     search.types("zebr");
@@ -147,7 +141,7 @@ fn enter_waits_for_what_was_typed(earlier: &[&str], cx: &mut TestAppContext) {
     assert_eq!(search.ran(), None, "nothing answered \"zebra\" yet");
     assert!(search.is_open());
     search.answers("zebra", &["stripes"]);
-    assert_eq!(search.ran(), Some(link("stripes")));
+    assert_eq!(search.ran(), Some(search.link("stripes")));
 }
 
 #[gpui_kit::test]
@@ -169,7 +163,7 @@ fn a_row_the_person_walks_to_runs_though_an_earlier_text_found_it(cx: &mut TestA
     search.presses("down");
     assert_eq!(search.ran(), None);
     search.presses("enter");
-    assert_eq!(search.ran(), Some(link("zebrafish")));
+    assert_eq!(search.ran(), Some(search.link("zebrafish")));
 }
 
 #[gpui_kit::test]
@@ -261,10 +255,12 @@ fn where_a_message_was_said_shows_beside_words_longer_than_the_row(cx: &mut Test
     let mut typing = Typing::open(cx);
     let mut shown = |title: String| {
         typing.types(TEXT);
-        let message = Body {
+        let message = SlotFoundRow {
             title,
             meta: "#design \u{b7} Mina".into(),
-            link: link("7"),
+            link: typing.link("7"),
+            program: "acme/chat".into(),
+            by_name: false,
         };
         typing.finds(TEXT, vec![message]);
         let row = typing.native.debug_bounds("spotlight-row").expect("a row");
@@ -281,6 +277,8 @@ fn where_a_message_was_said_shows_beside_words_longer_than_the_row(cx: &mut Test
 #[gpui_kit::test]
 fn a_screen_reader_is_told_every_row_in_its_order_and_runs_one(cx: &mut TestAppContext) {
     let (app, _, root, mut native) = console(cx);
+    // `told` leaves out what lies past the window's edge
+    native.simulate_resize(size(px(1280.), px(2000.)));
     let on_a_network = SessionState {
         connected: true,
         chain: "spotlight-told".into(),

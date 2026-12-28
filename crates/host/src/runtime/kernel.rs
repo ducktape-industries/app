@@ -60,6 +60,7 @@ mod hosted;
 mod items;
 mod labels;
 mod lists;
+pub mod pages;
 pub(super) mod reads;
 mod replies;
 mod seen;
@@ -527,10 +528,15 @@ pub(super) fn answer(
                 }
                 Ok(
                     place @ (methods::Place::CameraSettings | methods::Place::MicrophoneSettings),
-                ) if !settings_page(place) => view.refuse(
+                ) if !settings_page(&place) => view.refuse(
                     id,
                     refusal::UNKNOWN_REQUEST,
                     "this host has no settings page for the device",
+                ),
+                Ok(methods::Place::Page(key)) if !pages::has(&key) => view.refuse(
+                    id,
+                    refusal::UNKNOWN_REQUEST,
+                    "this host has no page under that key",
                 ),
                 Ok(place) => {
                     if !view.take_activation() {
@@ -655,6 +661,9 @@ pub(super) fn answer(
             Ok(()) => view.follow_spotlight(id),
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
+        (Capability::Host, "pages") => pages::follow(view, id, payload),
+        (Capability::Slot, "typed") if slot::finds(view) => slot::follow_typed(view, id),
+        (Capability::Slot, "found") if slot::finds(view) => slot::set_found(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),
@@ -1087,7 +1096,7 @@ pub(super) mod tests;
 
 /// Whether this host has a settings page for `place`'s device
 /// (`render::av`): a host with no screen has none.
-fn settings_page(place: methods::Place) -> bool {
+fn settings_page(place: &methods::Place) -> bool {
     #[cfg(feature = "ui")]
     return crate::render::av::settings_page(place).is_some();
     #[cfg(not(feature = "ui"))]

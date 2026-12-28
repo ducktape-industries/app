@@ -1,8 +1,6 @@
-//! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
-//! windows and their panes, the rail and which of its programs have no door of their own, the
-//! notification centre's unread items, the rows Search offers
-//! under Items, what each pane's item sits within, and what the person chose about the app itself, which
-//! it carries between their devices. The shell seats it and publishes the first three.
+//! `slot.*`: what the view in a console's sidebar slot hears of its network's windows, programs and
+//! notices, and hands back for Search and the person's choices; and what the same program's notifier,
+//! run on every network, hears of the text typed in Search or asked beside it and hands back for it.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -22,7 +20,59 @@ struct Slot {
     choices: Watch<methods::Choices>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     offers: HashMap<String, Watch<()>>,
+    typed: Watch<methods::SlotTyped>,
+    asked: u64,
+    finders: HashMap<String, Finder>,
+    listened: u64,
     opened: Hearers,
+}
+
+/// What the notifier that listens on a network found last for the text typed, what it answered each ask
+/// that stands, and which listening of it that is, so one that ends takes no later one's with it.
+struct Finder {
+    listening: u64,
+    found: methods::SlotFound,
+    answers: Watch<BTreeMap<u64, methods::SlotFound>>,
+}
+
+impl Finder {
+    fn new(listening: u64) -> Self {
+        Self {
+            listening,
+            found: methods::SlotFound::default(),
+            answers: Watch::default(),
+        }
+    }
+}
+
+/// Held while somebody waits for what a text asked beside the typed one finds.
+struct Ask(u64);
+
+impl Drop for Ask {
+    fn drop(&mut self) {
+        let slot = slot();
+        (slot.typed).send_modify(|now| now.asks.retain(|ask| ask.id != self.0));
+        for finder in slot.finders.values() {
+            (finder.answers).send_modify(|answers| _ = answers.remove(&self.0));
+        }
+    }
+}
+
+/// Held while a notifier listens on `chain`; what it found goes as it ends.
+struct Listens {
+    chain: String,
+    listening: u64,
+}
+
+impl Drop for Listens {
+    fn drop(&mut self) {
+        let mut slot = slot();
+        let last = slot.finders.get(&self.chain);
+        if last.is_some_and(|finder| finder.listening == self.listening) {
+            slot.finders.remove(&self.chain);
+            watch(&mut slot.offers, &self.chain).send_replace(());
+        }
+    }
 }
 
 pub(super) fn watch<'a, T: Default>(
@@ -198,6 +248,102 @@ pub(super) fn take_choices(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
+pub(super) fn finds(view: &View) -> bool {
+    let runs_alone = view.instance == crate::runtime::notifier::INSTANCE;
+    runs_alone && view.connection.on.roster().slotted() == Some(view.program)
+}
+
+pub fn publish_typed(text: &str) {
+    slot().typed.send_if_modified(|now| {
+        let moved = now.text != text;
+        if moved {
+            now.text = text.to_owned();
+        }
+        moved
+    });
+}
+
+pub(crate) fn found(chain: &str) -> Option<methods::SlotFound> {
+    let slot = slot();
+    let finder = slot.finders.get(chain);
+    finder.map(|finder| finder.found.clone())
+}
+
+pub async fn find(text: &str, chains: &[String]) -> HashMap<String, methods::SlotFound> {
+    let (ask, asked) = {
+        let mut slot = slot();
+        slot.asked += 1;
+        let id = slot.asked;
+        let asked: Vec<_> = (chains.iter())
+            .filter_map(|chain| {
+                let finder = slot.finders.get(chain)?;
+                Some((chain.clone(), finder.answers.subscribe()))
+            })
+            .collect();
+        let text = text.to_owned();
+        (slot.typed).send_modify(|now| now.asks.push(methods::SlotAsk { id, text }));
+        (Ask(id), asked)
+    };
+    let mut found = HashMap::new();
+    for (chain, mut answers) in asked {
+        let answered = answers.wait_for(|answers| answers.contains_key(&ask.0));
+        let answer = (answered.await.ok()).and_then(|answers| answers.get(&ask.0).cloned());
+        found.extend(answer.map(|answer| (chain, answer)));
+    }
+    found
+}
+
+pub(super) fn follow_typed(view: &mut View, id: u64) {
+    let chain = view.connection.chain.clone();
+    let (typed, listens) = {
+        let mut slot = slot();
+        slot.listened += 1;
+        let listening = slot.listened;
+        (slot.finders).insert(chain.clone(), Finder::new(listening));
+        watch(&mut slot.offers, &chain).send_replace(());
+        (slot.typed.subscribe(), Listens { chain, listening })
+    };
+    follow_while(view, id, typed, listens);
+}
+
+pub(super) fn set_found(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::SetSlotFound::decode_request(payload) {
+        Ok(found) => {
+            hand_found(&view.connection.chain, found);
+            view.reply(id, Ok(methods::SetSlotFound::encode_reply(&())));
+        }
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+fn hand_found(chain: &str, found: methods::SlotFound) {
+    let mut slot = slot();
+    let waits = |id: &u64| slot.typed.borrow().asks.iter().any(|ask| ask.id == *id);
+    let is_waited_for = found.ask.as_ref().is_none_or(waits);
+    let Some(finder) = slot.finders.get_mut(chain).filter(|_| is_waited_for) else {
+        return;
+    };
+    if let Some(id) = found.ask {
+        (finder.answers).send_modify(|answers| _ = answers.insert(id, found));
+        return;
+    }
+    if finder.found != found {
+        finder.found = found;
+        watch(&mut slot.offers, chain).send_replace(());
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn find_for_test(chain: &str, found: methods::SlotFound) {
+    (slot().finders.entry(chain.to_owned())).or_insert_with(|| Finder::new(0));
+    hand_found(chain, found);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn asks_for_test() -> Vec<methods::SlotAsk> {
+    slot().typed.borrow().asks.clone()
+}
+
 fn here_of(slot: &Slot, program: &'static str, instance: u64) -> u32 {
     slot.seats
         .get(&(program, instance))
@@ -264,12 +410,22 @@ pub(super) fn close(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
-fn follow_watched<T: serde::Serialize + Send + Sync + 'static>(
+pub(super) fn follow_watched<T: serde::Serialize + Send + Sync + 'static>(
+    view: &mut View,
+    id: u64,
+    watched: tokio::sync::watch::Receiver<T>,
+) {
+    follow_while(view, id, watched, ());
+}
+
+fn follow_while<T: serde::Serialize + Send + Sync + 'static, Held: Send + 'static>(
     view: &mut View,
     id: u64,
     mut watched: tokio::sync::watch::Receiver<T>,
+    held: Held,
 ) {
     spawn_host_subscription(view, id, move |mut items| async move {
+        let _held = held;
         loop {
             let now = wire::encode(&*watched.borrow_and_update());
             if !items.send(Ok(now)).await {

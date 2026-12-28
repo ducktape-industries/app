@@ -35,7 +35,6 @@ pub mod quickchat;
 pub mod reach;
 #[cfg(feature = "recovery")]
 pub mod recovery;
-pub mod search;
 mod session;
 mod spotlight_recent;
 pub mod spotlight_view;

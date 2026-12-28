@@ -414,6 +414,7 @@ fn reached<'a>(
         connected: reads.read(&net.session).get().connected,
         rail: reads.read(&net.rail).rows(),
         findable: offers.findable(),
+        found: offers.found(),
         acts: offers.acts(),
         keyed: !account.signer_key().is_empty(),
         without_an_account: account.standing() == Standing::NoAccount,

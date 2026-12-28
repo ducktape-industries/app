@@ -72,13 +72,13 @@ pub(super) const ROUTES: &[Route] = &[
         "GET",
         "/v1/actions",
         Verb::App(App::Actions),
-        r#"?query=<words>: Spotlight's rows, each with its "network", "key" and the "inputs" it asks ({"name", "about"}; a screen's action may ask some)"#,
+        r#"?query=<words>: the app's own actions, and the rooms, people, tasks, documents and other things the person's networks have by that name, each with its "network", "key" and the "inputs" it asks ({"name", "about"}; a screen's action may ask some); "missed" names the networks not looked through whole, where a thing not listed may still be"#,
     ),
     route(
         "POST",
         "/v1/actions/run",
         Verb::App(App::Run),
-        r#" {"network", "key", "values"}: runs one row; "network" is null for a row of the whole app; "values" names a text for each of its "inputs"; a screen's action answers once it is done: {"ran": true, "outcome": "done", "said"}, {"ran": false, "outcome": "refused", "said"}, {"ran": false, "outcome": "cancelled"}, or {"ran": null, "outcome": "unconfirmed"} when the screen closed first"#,
+        r#" {"network", "key", "values"}: runs one row, a link by opening it; "network" is null for a row of the whole app; "values" names a text for each of its "inputs"; a screen's action answers once it is done: {"ran": true, "outcome": "done", "said"}, {"ran": false, "outcome": "refused", "said"}, {"ran": false, "outcome": "cancelled"}, or {"ran": null, "outcome": "unconfirmed"} when the screen closed first"#,
     ),
 ];
 
@@ -99,7 +99,7 @@ pub(crate) fn guide(socket: &Path) -> String {
     };
     format!(
         "The Ducktape app on this computer serves a local gateway: HTTP/1.1 over a unix socket, there while the app runs.\n\
-         It opens and manages this app's windows and runs Spotlight's actions, and reaches no network: an agent acts on a network by connecting to it as an account of its own.\n\
+         It opens and manages this app's windows, finds by name what is on the person's networks, and runs Spotlight's actions. It reads and changes nothing on a network beyond that: an agent acts on a network by connecting to it as an account of its own.\n\
          Send each request with curl --unix-socket {quoted} http://app<path>, a JSON body with -d.\n\
          Ask for a grant first: the person allows or cancels it on a card in the app.\n\n\
          Without a token:\n{}\n\n\

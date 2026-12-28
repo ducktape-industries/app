@@ -731,6 +731,7 @@ mod tests {
             tint: view_wire::manifest::Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships: match empty {
                 true => crate::runtime::Ships::Nothing,

@@ -916,7 +916,7 @@ pub struct Root {
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Both<&'static str>>,
-    device_removed: bool,
+    devices_shown: bool,
     app_log: Option<&'static Launches>,
     shares_log: bool,
     home_scroll: gpui_kit::ScrollHandle,
@@ -1063,6 +1063,12 @@ impl Root {
                 cx.notify();
             }),
         ];
+        account::tell_own_pages(cx);
+        subscriptions.push(
+            cx.observe_global::<ducktape_host::locale::Languages>(|_, cx| {
+                account::tell_own_pages(cx)
+            }),
+        );
         subscriptions.extend(crate::os::follow(window, cx));
         subscriptions.extend(notifications::follow(&stack, cx));
         let (code, code_keys, typed) = approve::field(window, cx);
@@ -1121,7 +1127,7 @@ impl Root {
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
-            device_removed: false,
+            devices_shown: false,
             app_log: crate::os::app_log(),
             shares_log: false,
             home_scroll: Default::default(),
@@ -2543,6 +2549,30 @@ impl Root {
             .update(cx, |toast, cx| toast.failed(said, cx));
     }
 
+    fn show_own_page(&mut self, key: &str, cx: &mut Context<Self>) {
+        match account::Part::of_key(key) {
+            Some(part) => self.show_settings(part, cx),
+            None if key == ducktape_host::runtime::pages::RECOVERY_WORDS.key => {
+                self.show_recovery_words(cx)
+            }
+            None => {}
+        }
+    }
+
+    fn show_settings(&mut self, part: account::Part, cx: &mut Context<Self>) {
+        self.go_to(Tab::Account, cx);
+        self.devices_shown |= part == account::Part::Devices;
+        self.settings_scroll.scroll_to_top_of_item(part as usize);
+    }
+
+    fn show_recovery_words(&mut self, cx: &mut Context<Self>) {
+        let has_no_account = matches!(self.shared.account.read(cx).get().account, Some(None));
+        match has_no_account {
+            true => self.go_to(Tab::Account, cx),
+            false => self.want_a_recovery_key(cx),
+        }
+    }
+
     /// What a seat asked of the window: its title, or a link to open.
     fn seats_said(&mut self, event: &SeatsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
@@ -2565,11 +2595,14 @@ impl Root {
             SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
                 self.show_approve(window, cx)
             }
+            SeatsEvent::Show(_, _, view_wire::methods::Place::Page(key)) => {
+                self.show_own_page(key, cx)
+            }
             // a refused camera's or microphone's system settings, where this
             // host has that page (`render/av.rs`: none without `av`); the
             // kernel shows no other
             SeatsEvent::Show(_, _, place) => {
-                if let Some(page) = ducktape_host::render::av::settings_page(*place) {
+                if let Some(page) = ducktape_host::render::av::settings_page(place) {
                     ducktape_host::contract::open_web_page(page, cx);
                 }
             }
@@ -2756,7 +2789,7 @@ impl Root {
         self.place(frame.handle, frame.active, frame.body, past, home_bar, cx);
         let on_settings = frame.page == Some(Page::Root(Tab::Account));
         let slides = self.moving.is_some() || self.paging.is_some();
-        self.device_removed &= on_settings || slides;
+        self.devices_shown &= on_settings || slides;
         let debug = self.shared.prefs.read(cx).get().debug;
         self.readout
             .refresh(on_settings && debug && frame.active, cx);
@@ -3348,7 +3381,7 @@ impl Root {
                     heading: shown.heading,
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
-                    device_removed: self.device_removed,
+                    devices_shown: self.devices_shown,
                     app_log: self.app_log,
                     shares_log: self.shares_log,
                     scroll: self.settings_scroll.clone(),
@@ -3576,6 +3609,7 @@ mod tests {
     mod notice;
     mod notifications;
     mod one_move;
+    mod own_pages;
     mod pages;
     mod pressed;
     mod rising_title;

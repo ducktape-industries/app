@@ -61,6 +61,7 @@ pub use kernel::{StandingAnswer, Writes, standing_answer, writes};
 // av pieces a device's name (render/av.rs)
 pub use kernel::acts;
 pub use kernel::create;
+pub use kernel::pages;
 #[cfg(any(feature = "web", feature = "av"))]
 pub use kernel::shown_title;
 pub use kernel::slot;

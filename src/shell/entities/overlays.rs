@@ -7,6 +7,7 @@
 //! left (its `Session` observer).
 use super::{Session, SessionState};
 use ducktape_host::backend::NetworkPlace;
+use ducktape_host::locale::Both;
 use gpui_kit::{App, Context, Entity, Subscription};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +107,80 @@ pub(crate) enum SettingsPage {
     About,
 }
 
+impl SettingsPage {
+    pub(crate) const EVERY: &[Self] = &[
+        Self::Appearance,
+        Self::Notifications,
+        Self::Spotlight,
+        Self::Shortcuts,
+        #[cfg(not(target_arch = "wasm32"))]
+        Self::Updates,
+        #[cfg(not(target_arch = "wasm32"))]
+        Self::Sessions,
+        Self::Devices,
+        Self::Networks,
+        Self::About,
+    ];
+
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Notifications => "notifications",
+            Self::Spotlight => "spotlight",
+            Self::Shortcuts => "shortcuts",
+            Self::Devices => "devices",
+            Self::Networks => "networks",
+            Self::Updates => "updates",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Sessions => "sessions",
+            Self::About => "about",
+        }
+    }
+
+    pub(crate) fn of_slug(slug: &str) -> Option<Self> {
+        Self::EVERY.iter().copied().find(|page| page.slug() == slug)
+    }
+
+    pub(crate) fn name(self) -> Both<&'static str> {
+        match self {
+            Self::Appearance => Both::new("Appearance", "모양"),
+            Self::Notifications => Both::new("Notifications", "알림"),
+            Self::Spotlight => Both::new("Spotlight", "Spotlight"),
+            Self::Shortcuts => Both::new("Shortcuts", "단축키"),
+            Self::Devices => Both::new("Camera and mic", "카메라와 마이크"),
+            Self::Networks => Both::new("Networks", "네트워크"),
+            Self::Updates => Both::new("Updates", "업데이트"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Sessions => Both::new("Outside sessions", "외부 세션"),
+            Self::About => Both::new("About", "정보"),
+        }
+    }
+
+    pub(crate) fn beside(self) -> Both<&'static str> {
+        match self {
+            Self::Appearance => Both::new(
+                "theme, dark mode, colours, language, text size",
+                "테마, 다크 모드, 색, 언어, 글자 크기",
+            ),
+            Self::Notifications => Both::new(
+                "banners, which programs may notify you",
+                "배너, 알림을 보낼 수 있는 프로그램",
+            ),
+            Self::Spotlight => Both::new("how what is found is listed", "찾은 것을 보여 주는 방식"),
+            Self::Shortcuts => Both::new("the keys", "키보드"),
+            Self::Devices => Both::new("programs you allowed", "사용을 허락한 프로그램"),
+            Self::Networks => Both::new("add, leave, order", "추가, 나가기, 순서"),
+            Self::Updates => Both::new("version, channel", "버전, 채널"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Sessions => Both::new("agents on this computer", "이 컴퓨터의 에이전트"),
+            Self::About => Both::new(
+                "version, log, privacy policy",
+                "버전, 로그, 개인정보 처리방침",
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hosted {
     pub(crate) program: &'static str,
@@ -118,6 +193,8 @@ pub(crate) enum Spot {
     Open(&'static str),
     Network(ducktape_host::session::NetworkAction),
     Settings,
+    Page(SettingsPage),
+    RecoveryWords,
     CreateAccount,
     Lock,
     Appearance(crate::backend::Appearance),
@@ -185,6 +262,8 @@ impl Spot {
             Spot::Network(action) => network_key(action),
             Spot::Link(link) => link.clone(),
             Spot::Settings => "settings".into(),
+            Spot::Page(page) => format!("settings/{}", page.slug()),
+            Spot::RecoveryWords => "recovery-words".into(),
             Spot::CreateAccount => "create-account".into(),
             Spot::Lock => "lock".into(),
             Spot::Appearance(Appearance::Light) => "appearance/light".into(),

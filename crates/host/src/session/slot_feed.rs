@@ -4,7 +4,7 @@
 use super::{Chain, Notifications, Rail};
 use crate::runtime::{Door, RailRow, Ships, intern, slot};
 use view_wire::methods::{
-    SlotDoorless, SlotFace, SlotRail, SlotRow, SlotShowing, SlotUnread, SlotUnreadItem,
+    SlotDoorless, SlotFace, SlotPlace, SlotRail, SlotRow, SlotShowing, SlotUnread, SlotUnreadItem,
 };
 
 pub fn sidebar_of(chain: &Chain, rail: &Rail) -> Option<&'static str> {
@@ -35,6 +35,11 @@ pub fn publish_rail(chain: &str, rail: &Rail) {
 }
 
 fn told(row: &RailRow, badge: i64) -> SlotRow {
+    let places = row.places.iter().map(|place| SlotPlace {
+        route: place.route.clone(),
+        icon: place.icon.clone(),
+        name: place.name.clone(),
+    });
     SlotRow {
         program: row.program.to_owned(),
         label: row.label.clone(),
@@ -44,6 +49,7 @@ fn told(row: &RailRow, badge: i64) -> SlotRow {
             icon: row.icon.clone(),
             tint: row.tint,
         }),
+        places: places.collect(),
     }
 }
 
@@ -151,6 +157,7 @@ mod tests {
             tint: view_wire::manifest::Tint::Blue,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: Some(crate::runtime::Note::Loading),
             ships: Ships::View,
             prep: crate::runtime::Prep::Reading,
@@ -174,6 +181,7 @@ mod tests {
             tint: view_wire::manifest::Tint::None,
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships,
             prep: crate::runtime::Prep::Settled,

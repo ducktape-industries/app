@@ -4,12 +4,13 @@ use ducktape_host::locale::Tongue;
 use std::collections::BTreeMap;
 
 use futures::channel::oneshot;
-use gpui_kit::{App, AsyncApp};
+use gpui_kit::{App, AsyncApp, Task};
 
+use super::actions::Answers;
 use super::{ActSpot, Entities, Spot, SpotRow, WindowEntities, act_of_key};
 use crate::gateway::{Acted, Action, ActionInput, AppAnswer, AppVerb, Opens, Shown, WindowRow};
-use crate::runtime::WindowKey;
 use crate::runtime::acts::Ran;
+use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 
 pub(crate) fn answer(
@@ -18,48 +19,29 @@ pub(crate) fn answer(
     answer: oneshot::Sender<AppAnswer>,
     cx: &mut App,
 ) {
-    let act = match &verb {
-        AppVerb::Run { key, .. } => act_of_key(key),
-        _ => None,
-    };
-    match (verb, act) {
-        (
-            AppVerb::Run {
-                network, values, ..
-            },
-            Some((instance, key)),
-        ) => {
-            let chain = network.and_then(|label| super::actions::chain_named(app, &label, cx));
-            ran(chain, instance, key, values, answer, cx)
-        }
-        (verb, _) => {
-            let _ = answer.send(answered(app, verb, cx));
-        }
-    }
+    let answered = answered(app, verb, cx);
+    cx.spawn(async move |_: &mut AsyncApp| {
+        let _ = answer.send(answered.await);
+    })
+    .detach();
 }
 
-fn ran(
+fn acted(
     chain: Option<String>,
     instance: u64,
     key: u64,
     named: BTreeMap<String, String>,
-    answer: oneshot::Sender<AppAnswer>,
-    cx: &mut App,
-) {
+    cx: &App,
+) -> Task<AppAnswer> {
     let Some(chain) = chain else {
-        let _ = answer.send(AppAnswer::NoSuchAction);
-        return;
+        return Task::ready(AppAnswer::NoSuchAction);
     };
     let Some(inputs) = crate::runtime::acts::inputs(&chain, instance, key) else {
-        let _ = answer.send(AppAnswer::NoSuchAction);
-        return;
+        return Task::ready(AppAnswer::NoSuchAction);
     };
     let values = match valued(&inputs, named) {
         Ok(values) => values,
-        Err(refused) => {
-            let _ = answer.send(AppAnswer::Acted(Acted::Refused(refused)));
-            return;
-        }
+        Err(refused) => return Task::ready(AppAnswer::Acted(Acted::Refused(refused))),
     };
     let spot = ActSpot {
         chain,
@@ -70,15 +52,60 @@ fn ran(
         values,
     };
     cx.spawn(async move |_: &mut AsyncApp| {
-        let acted = match super::actions::act(spot).await {
+        AppAnswer::Acted(match super::actions::act(spot).await {
             Ran::Done(said) => Acted::Done(said),
             Ran::Refused(reason) => Acted::Refused(reason.of(Tongue::English).to_string()),
             Ran::Cancelled => Acted::Cancelled,
             Ran::Unconfirmed => Acted::Unconfirmed,
-        };
-        let _ = answer.send(AppAnswer::Acted(acted));
+        })
     })
-    .detach();
+}
+
+fn searched(app: &Entities, query: String, cx: &App) -> Task<AppAnswer> {
+    let chains = match query.trim() {
+        "" => None,
+        _ => Some(super::actions::chains_connected(app, cx)),
+    };
+    let app = app.clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let answers = match &chains {
+            Some(chains) => slot::find(query.trim(), chains).await,
+            None => Answers::new(),
+        };
+        cx.update(|cx| {
+            let rows = super::actions::rows(&app, &query, &answers, cx);
+            let missed = chains.map(|_| super::actions::missed(&app, &answers, cx));
+            AppAnswer::Actions {
+                rows: rows.into_iter().map(action).collect(),
+                missed: missed.unwrap_or_default(),
+            }
+        })
+    })
+}
+
+fn ran(
+    app: &Entities,
+    network: Option<String>,
+    key: &str,
+    values: BTreeMap<String, String>,
+    cx: &mut App,
+) -> Task<AppAnswer> {
+    if let Some((instance, act)) = act_of_key(key) {
+        let chain = network.and_then(|label| super::actions::chain_named(app, &label, cx));
+        return acted(chain, instance, act, values, cx);
+    }
+    let listed = (super::actions::rows(app, "", &Answers::new(), cx).into_iter())
+        .find(|row| network_of(row) == network && row.spot.key() == key);
+    let linked = || super::actions::linked(app, network.as_deref()?, key, cx);
+    let picked = listed.map(|row| row.picked()).or_else(linked);
+    Task::ready(match (picked, values.is_empty()) {
+        (None, _) => AppAnswer::NoSuchAction,
+        (Some(_), false) => AppAnswer::Acted(Acted::Refused(TAKES_NONE.to_owned())),
+        (Some(picked), true) => {
+            super::actions::run(app, picked, cx);
+            AppAnswer::Ran
+        }
+    })
 }
 
 fn valued(
@@ -98,8 +125,8 @@ fn valued(
 
 const TAKES_NONE: &str = "this action takes no values";
 
-fn answered(app: &Entities, verb: AppVerb, cx: &mut App) -> AppAnswer {
-    match verb {
+fn answered(app: &Entities, verb: AppVerb, cx: &mut App) -> Task<AppAnswer> {
+    let at_once = match verb {
         AppVerb::Open { link, opens } => {
             app.windows.update(cx, |windows, cx| {
                 let front = windows.home().clone();
@@ -129,27 +156,14 @@ fn answered(app: &Entities, verb: AppVerb, cx: &mut App) -> AppAnswer {
             },
             None => AppAnswer::NoSuchWindow,
         },
-        AppVerb::Actions { query } => {
-            let rows = super::actions::rows(app, &query, cx);
-            AppAnswer::Actions(rows.into_iter().map(action).collect())
-        }
+        AppVerb::Actions { query } => return searched(app, query, cx),
         AppVerb::Run {
             network,
             key,
             values,
-        } => {
-            let named = (super::actions::rows(app, "", cx).into_iter())
-                .find(|row| network_of(row) == network && row.spot.key() == key);
-            match (named, values.is_empty()) {
-                (None, _) => AppAnswer::NoSuchAction,
-                (Some(_), false) => AppAnswer::Acted(Acted::Refused(TAKES_NONE.to_owned())),
-                (Some(row), true) => {
-                    super::actions::run(app, row.picked(), cx);
-                    AppAnswer::Ran
-                }
-            }
-        }
-    }
+        } => return ran(app, network, &key, values, cx),
+    };
+    Task::ready(at_once)
 }
 
 fn is_a_dialog(own: &WindowEntities) -> bool {

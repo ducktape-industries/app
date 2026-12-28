@@ -531,7 +531,7 @@ impl SpotlightView {
         for source in &found.sources {
             let mut sections = Vec::with_capacity(source.sections.len());
             for section in &source.sections {
-                let title = section.title.map(|title| title.said(t).to_string());
+                let title = section.title.clone();
                 let rows: Vec<SpotlightRow> = section.rows.iter().map(&mut numbered).collect();
                 if source.earlier & title.is_some() {
                     earlier.extend(rows.iter().map(|row| row.row));

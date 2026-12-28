@@ -22,12 +22,11 @@ use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Content, Layout, Pane};
 use ducktape_host::backend::quickchat::{self as asking, Asked};
-use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::{Arrival, Kept};
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
-use ducktape_host::runtime::{Link, ProgramList, Until};
+use ducktape_host::runtime::{Link, ProgramList, Until, pages, slot};
 use ducktape_host::session::slot_feed::has_no_sidebar;
 use ducktape_host::session::{Elsewhere, Identified, NetworkPage, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -40,6 +39,16 @@ use gpui_kit::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 use std::task::Poll;
+
+fn tell_own_pages(cx: &App) {
+    let settings = SettingsPage::EVERY.iter().map(|page| pages::Named {
+        key: page.slug(),
+        name: page.name(),
+        beside: page.beside(),
+    });
+    let named = settings.chain([pages::RECOVERY_WORDS]);
+    pages::publish(named, ducktape_host::locale::Tongue::of(cx));
+}
 
 /// A window the platform is making: dropped, it never opens.
 type Making = Task<gpui_kit::Result<WindowHandle<gpui_kit::component::Root>>>;
@@ -326,7 +335,10 @@ impl Windows {
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
         ducktape_host::session::windows_are_zoomed(cx);
         let subscriptions = vec![
-            cx.observe_global::<ducktape_host::locale::Languages>(|this, cx| this.sync_menu(cx)),
+            cx.observe_global::<ducktape_host::locale::Languages>(|this, cx| {
+                this.sync_menu(cx);
+                tell_own_pages(cx);
+            }),
             cx.observe_global::<crate::shell::shortcuts::Held>(|this, cx| {
                 crate::shell::keys::menus(this.menu_on_top, cx)
             }),
@@ -421,6 +433,7 @@ impl Windows {
                 .update(cx, |slice, cx| _ = slice.set(console, cx));
             this.says_whether_one_is_in_sight(cx);
         }));
+        tell_own_pages(cx);
         let settings = this.settings.clone();
         this.subscriptions
             .push(cx.observe(&settings, |this, settings, cx| {
@@ -429,7 +442,8 @@ impl Windows {
                 }
             }));
         let spotlight = this.spotlight.clone();
-        (this.subscriptions).push(cx.observe(&spotlight, |this, _, cx| this.search_bodies(cx)));
+        (this.subscriptions)
+            .push(cx.observe(&spotlight, |this, _, cx| this.tell_what_is_looked_for(cx)));
         let asked = nets.read(cx).asked();
         (this.subscriptions).push(cx.observe(&asked, |this, asked, cx| {
             if asked.read(cx).get().is_empty() {
@@ -1440,7 +1454,7 @@ impl Windows {
         let (account, on) = (net.account.clone(), net.clone());
         let mut was = None;
         let overlays_moved = cx.observe(&own.overlays, move |this, overlays, cx| {
-            this.search_bodies(cx);
+            this.tell_what_is_looked_for(cx);
             let open = *overlays.read(cx).get();
             let before = std::mem::replace(&mut was, open);
             let moved_out = this.moved_out.remove(&key);
@@ -2356,44 +2370,15 @@ impl Windows {
         .detach();
     }
 
-    /// Searches the bodies of messages and pages on every network the app holds for Search's
-    /// typed text, once per text; each network's answer lands beside the text it answers, and a
-    /// search still out stops once Spotlight closes or shows no text to search for.
-    fn search_bodies(&mut self, cx: &mut Context<Self>) {
-        let spotlight = self.spotlight.clone();
-        let shown = self.shown_spotlight(cx).is_some();
-        let searches = shown && spotlight.read(cx).get().searches_bodies();
-        if !searches {
-            spotlight.update(cx, |spotlight, cx| spotlight.stop_searching(cx));
-            return;
+    fn tell_what_is_looked_for(&self, cx: &App) {
+        slot::publish_typed(self.looks_for(cx));
+    }
+
+    pub(crate) fn looks_for<'a>(&'a self, cx: &'a App) -> &'a str {
+        match self.shown_spotlight(cx) {
+            Some(_) => self.spotlight.read(cx).get().looks_for(),
+            None => "",
         }
-        let Some(text) = spotlight.read(cx).get().to_search() else {
-            return;
-        };
-        let mut searches: Vec<(String, Task<()>)> = Vec::new();
-        let held = self.nets.read(cx).held();
-        for net in held {
-            let chain = net.session.read(cx).get().chain.clone();
-            let is_out = searches.iter().any(|(on, _)| *on == chain);
-            if chain.is_empty() || is_out {
-                continue;
-            }
-            let account = net.account.read(cx);
-            let reader = (account.get().account.clone())
-                .flatten()
-                .map(|(number, _)| number);
-            let (client, seat) = (account.client(), account.seat().clone());
-            let (asked, on) = (text.clone(), chain.clone());
-            let work = async move { search::bodies(&client, &seat, &on, reader, &asked).await };
-            let (asked, on) = (text.clone(), chain.clone());
-            let search = spawn_on_runtime(cx, work, move |windows, bodies, cx| {
-                (windows.spotlight.clone()).update(cx, |spotlight, cx| {
-                    spotlight.searched(&asked, &on, bodies, cx)
-                });
-            });
-            searches.push((chain, search));
-        }
-        spotlight.update(cx, |spotlight, cx| spotlight.searching(text, searches, cx));
     }
 
     pub(crate) fn bring(&mut self, net: &Net, cx: &mut Context<Self>) {
@@ -2607,7 +2592,7 @@ impl Windows {
         self.known_as_the_console.take_if(|named| *named == key);
         let the_last_of_settings = self.settings_windows() == [key];
         self.by_window.remove(&key);
-        self.search_bodies(cx);
+        self.tell_what_is_looked_for(cx);
         if the_last_of_settings {
             self.settings.update(cx, |overlays, cx| {
                 overlays.close(Overlay::Settings(SettingsPage::default()), cx)
@@ -3649,6 +3634,23 @@ impl Windows {
         self.front_console(&net, cx);
         let wanted = ducktape_host::session::Account::recovery_key_wanted;
         net.account.update(cx, wanted);
+    }
+
+    pub(crate) fn show_own_page(&mut self, on: &Net, key: &str, cx: &mut Context<Self>) {
+        match SettingsPage::of_slug(key) {
+            Some(page) => self.open_settings(Some(page), cx),
+            None if key == pages::RECOVERY_WORDS.key => self.show_recovery_words(on, cx),
+            None => {}
+        }
+    }
+
+    pub(crate) fn show_recovery_words(&mut self, on: &Net, cx: &mut Context<Self>) {
+        let has_no_account = matches!(on.account.read(cx).get().account, Some(None));
+        if has_no_account {
+            return self.show_account_of(on, cx);
+        }
+        let chain = on.session.read(cx).get().chain.clone();
+        self.make_recovery_key(&chain, None, cx);
     }
 
     fn copy_node_key(&mut self, network: &str, key: std::path::PathBuf, cx: &mut Context<Self>) {

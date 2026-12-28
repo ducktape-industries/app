@@ -2,7 +2,7 @@
 //! who found it, each network and then the app itself: in which order it is listed is for the view
 //! that lays it out to say (`spotlight_view.rs`). In Ask, where the typed text sent to an agent as
 //! a new quickchat stands.
-use super::overlays::ActSpot;
+use super::overlays::{ActSpot, SettingsPage};
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::acts::Offered;
@@ -13,11 +13,11 @@ use crate::ui::layout::{Layout, Side};
 use ::words::Fit;
 use ducktape_host::backend::quickchat::AskableAgent;
 use ducktape_host::backend::quickchat::Asked;
-use ducktape_host::backend::search::{Bodies, Found as Body};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::runtime::pages;
 use ducktape_host::session::NetworkAction;
-use gpui_kit::{Context, Task};
-use view_wire::methods::Findable;
+use gpui_kit::Context;
+use view_wire::methods::{Findable, SlotFound, SlotFoundRow};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpotlightState {
@@ -28,7 +28,6 @@ pub(crate) struct SpotlightState {
     pub(crate) menu: Option<usize>,
     pub(crate) asking: Asking,
     pub(crate) ask_picked: Option<(String, u64)>,
-    pub(crate) searched: Searched,
     pub(crate) filling: Option<Picked>,
 }
 
@@ -56,33 +55,15 @@ pub(crate) enum Asking {
     Unknown { message_id: String, said: Phrase },
 }
 
-/// The text message and page bodies were searched for last, and each network's search of it by
-/// chain.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Searched {
-    pub(crate) text: String,
-    networks: Vec<(String, Search)>,
-}
-
-/// One network's search of bodies. What it answered last stands until it answers the text typed, so
-/// no row goes and comes back with each letter.
-#[derive(Clone, Debug, PartialEq)]
-struct Search {
-    answered: Option<Bodies>,
-    is_out: bool,
-}
-
-/// What Spotlight holds, and the searches of bodies its text has out: one let go stops there.
+/// What Spotlight holds.
 pub(crate) struct Spotlight {
     state: Slice<SpotlightState>,
-    searches: Vec<Task<()>>,
 }
 
 impl Default for Spotlight {
     fn default() -> Self {
         Self {
             state: Slice::new(SpotlightState::default()),
-            searches: Vec::new(),
         }
     }
 }
@@ -164,37 +145,6 @@ impl Spotlight {
         self.edit(|spotlight| spotlight.land(message_id, asked), cx);
     }
 
-    pub(crate) fn searching(
-        &mut self,
-        text: String,
-        searches: Vec<(String, Task<()>)>,
-        cx: &mut Context<Self>,
-    ) {
-        let (chains, searches) = searches.into_iter().unzip();
-        self.searches = searches;
-        self.edit(|spotlight| spotlight.search(text, chains), cx);
-    }
-
-    pub(crate) fn stop_searching(&mut self, cx: &mut Context<Self>) {
-        self.searches.clear();
-        self.edit(SpotlightState::stopped, cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn searches(&self) -> usize {
-        self.searches.len()
-    }
-
-    pub(crate) fn searched(
-        &mut self,
-        text: &str,
-        chain: &str,
-        bodies: Bodies,
-        cx: &mut Context<Self>,
-    ) {
-        self.edit(|spotlight| spotlight.land_bodies(text, chain, bodies), cx);
-    }
-
     pub(crate) fn pick(&mut self, row: Option<u64>, cx: &mut Context<Self>) {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "reducer.overlay");
         self.edit(|spotlight| spotlight.pick = row, cx);
@@ -205,10 +155,7 @@ const PROGRAM: Both<&str> = Both::new("Program", "프로그램");
 const NETWORK: Both<&str> = Both::new("Network", "네트워크");
 const COMMAND: Both<&str> = Both::new("Command", "명령");
 const NOT_CONNECTED: Both<&str> = Both::new("not connected", "연결 안 됨");
-const MESSAGES: Both<&str> = Both::new("Messages", "메시지");
-const PAGES: Both<&str> = Both::new("Pages", "페이지");
-const MESSAGE: Both<&str> = Both::new("Message", "메시지");
-const PAGE: Both<&str> = Both::new("Page", "페이지");
+const SETTINGS: Both<&str> = Both::new("Settings", "설정");
 
 /// A network Spotlight lists, in the order Settings › Networks lists them: its name, the node a
 /// pick of it reaches, and what it offers once the app holds it connected.
@@ -220,12 +167,14 @@ pub(crate) struct SpotNetwork<'a> {
 }
 
 /// A network the app holds: its chain, whether its node answers now, its rail, what its views offer
-/// Search, what its account can do, and the programs its own windows hold.
+/// Search, what its finder found for the text typed, what its account can do, and the programs its own
+/// windows hold.
 pub(crate) struct Reached<'a> {
     pub(crate) chain: String,
     pub(crate) connected: bool,
     pub(crate) rail: &'a [RailRow],
     pub(crate) findable: Vec<Findable>,
+    pub(crate) found: Option<SlotFound>,
     pub(crate) acts: Vec<Offered>,
     pub(crate) keyed: bool,
     pub(crate) without_an_account: bool,
@@ -270,15 +219,75 @@ impl Arranges {
 
 /// The rows on offer, those of each network the app holds apart from the app's own.
 pub(crate) struct OnOffer {
-    networks: Vec<(RowNetwork, Vec<SpotRow>)>,
+    networks: Vec<Theirs>,
     own: Vec<SpotRow>,
+}
+
+/// What one network offers: its own rows, and what its finder told last, where one listens there.
+struct Theirs {
+    network: RowNetwork,
+    rows: Vec<SpotRow>,
+    told: Option<Told>,
+}
+
+/// What a network's finder told last: the text it found it for, whether more may come, what is called
+/// that, and what says it, under the name of the program each is in.
+struct Told {
+    text: String,
+    searching: bool,
+    missed: bool,
+    named: Vec<SpotRow>,
+    says: Vec<Section>,
+}
+
+impl Told {
+    fn of(found: SlotFound, rail: &[RailRow], network: &RowNetwork) -> Self {
+        let mut told = Self {
+            text: found.text,
+            searching: found.searching,
+            missed: found.missed,
+            named: Vec::new(),
+            says: Vec::new(),
+        };
+        for found in found.rows {
+            let SlotFoundRow {
+                title,
+                meta,
+                link,
+                program,
+                by_name,
+            } = found;
+            let label = screens::program_name(rail, &program);
+            let row = SpotRow {
+                kind: Phrase::as_is(label.clone()),
+                title: Words::as_is(title),
+                meta: Words::as_is(meta),
+                spot: Spot::Link(link),
+                held: false,
+                network: Some(network.clone()),
+            };
+            if by_name {
+                told.named.push(row);
+                continue;
+            }
+            let title = Some(label);
+            match told.says.iter_mut().find(|section| section.title == title) {
+                Some(section) => section.rows.push(row),
+                None => told.says.push(Section {
+                    title,
+                    rows: vec![row],
+                }),
+            }
+        }
+        told
+    }
 }
 
 impl OnOffer {
     /// Every row, the networks' before the app's own.
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn rows(self) -> impl Iterator<Item = SpotRow> {
-        let theirs = self.networks.into_iter().flat_map(|(_, rows)| rows);
+        let theirs = self.networks.into_iter().flat_map(|theirs| theirs.rows);
         theirs.chain(self.own)
     }
 }
@@ -296,18 +305,15 @@ pub(crate) struct Found {
 pub(crate) struct Source {
     /// It is the network of the window in front.
     pub(crate) in_front: bool,
-    /// It searches its messages and pages, and has answered nothing yet that could stand here.
     pub(crate) searching: bool,
-    /// It searches them for the text typed, and the ones here are what an earlier text found.
     pub(crate) earlier: bool,
-    /// Some of its messages or pages could not be searched.
     pub(crate) missed: bool,
     pub(crate) sections: Vec<Section>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Section {
-    pub(crate) title: Option<Both<&'static str>>,
+    pub(crate) title: Option<String>,
     pub(crate) rows: Vec<SpotRow>,
 }
 
@@ -334,12 +340,12 @@ pub(crate) fn listed(
     let mut offered = Vec::with_capacity(reached.len());
     for (named, reached) in &reached {
         let mut rows = Vec::new();
-        let views = reached
-            .rail
-            .iter()
-            .filter(|listed| listed.ships == Ships::View)
-            .filter(|listed| listed.door != crate::runtime::Door::LinksOnly);
-        rows.extend(views.map(|listed| SpotRow {
+        let views = || {
+            (reached.rail.iter())
+                .filter(|listed| listed.ships == Ships::View)
+                .filter(|listed| listed.door != crate::runtime::Door::LinksOnly)
+        };
+        rows.extend(views().map(|listed| SpotRow {
             kind: PROGRAM.into(),
             title: Words::as_is(listed.label.clone()),
             meta: Words::as_is(listed.group.clone().unwrap_or_default()),
@@ -347,6 +353,24 @@ pub(crate) fn listed(
             held: reached.held.contains(&listed.program),
             network: Some(named.clone()),
         }));
+        let places = |listed: &RailRow| {
+            let (chain, program) = (reached.chain.clone(), listed.program);
+            let kind = Phrase::as_is(listed.label.clone());
+            let on = named.clone();
+            (listed.places.clone().into_iter()).filter_map(move |place| {
+                let tail: Vec<&str> = place.route.split('/').collect();
+                let link = ducklink::mint(&chain, program, &tail)?;
+                let (title, spot) = (Words::as_is(place.name), Spot::Link(link));
+                Some(row(
+                    kind.clone(),
+                    title,
+                    Words::default(),
+                    spot,
+                    Some(on.clone()),
+                ))
+            })
+        };
+        rows.extend(views().flat_map(places));
         rows.extend(reached.findable.iter().cloned().map(|item| {
             let owner = owner_of(reached.rail, &item.link);
             let spot = Spot::Link(item.link);
@@ -381,7 +405,12 @@ pub(crate) fn listed(
                 Some(named.clone()),
             )
         }));
-        offered.push((named.clone(), rows));
+        let told = reached.found.clone();
+        offered.push(Theirs {
+            network: named.clone(),
+            rows,
+            told: told.map(|found| Told::of(found, reached.rail, named)),
+        });
     }
     let mut rows = Vec::new();
     for network in networks {
@@ -412,6 +441,10 @@ pub(crate) fn listed(
         Spot::Settings,
         None,
     ));
+    rows.extend(SettingsPage::EVERY.iter().map(|page| {
+        let (name, beside) = (page.name().said(t), page.beside().said(t));
+        row(SETTINGS.into(), name, beside, Spot::Page(*page), None)
+    }));
     if headless {
         rows.push(row(
             COMMAND.into(),
@@ -440,6 +473,16 @@ pub(crate) fn listed(
                 title,
                 Words::default(),
                 spot,
+                Some(named.clone()),
+            ));
+        }
+        let has_an_account = reached.keyed & !reached.without_an_account;
+        if has_an_account {
+            rows.push(row(
+                COMMAND.into(),
+                pages::RECOVERY_WORDS.name.said(t),
+                pages::RECOVERY_WORDS.beside.said(t),
+                Spot::RecoveryWords,
                 Some(named.clone()),
             ));
         }
@@ -515,16 +558,34 @@ pub(crate) fn listed(
     }
 }
 
-/// The rows of the app gateway's list, which no view lays out: those the query fits, the best fit
-/// first, in the order they are offered in otherwise.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn best_first(query: &str, offered: OnOffer) -> Vec<SpotRow> {
     let folded = ::words::fold(query.trim());
-    let mut rows: Vec<SpotRow> = offered.rows().filter(|row| fits(&folded, row)).collect();
+    let OnOffer { networks, own } = offered;
+    let theirs = networks.into_iter().flat_map(|mut theirs| {
+        theirs.rows.retain(|row| fits(&folded, row));
+        let named = theirs.told.into_iter().flat_map(|told| told.named);
+        add_unlisted(&mut theirs.rows, named);
+        theirs.rows
+    });
+    let own = own.into_iter().filter(|row| fits(&folded, row));
+    let mut rows: Vec<SpotRow> = theirs.chain(own).collect();
     if !folded.is_empty() {
         rows.sort_by_key(|row| std::cmp::Reverse(Fit::of(&folded, &row.title, &row.meta)));
     }
     rows
+}
+
+fn opens(rows: &[SpotRow], spot: &Spot) -> bool {
+    rows.iter().any(|row| row.spot == *spot)
+}
+
+fn add_unlisted(rows: &mut Vec<SpotRow>, named: impl IntoIterator<Item = SpotRow>) {
+    for row in named {
+        if !opens(rows, &row.spot) {
+            rows.push(row);
+        }
+    }
 }
 
 /// Whether a row fits what was typed, folded; every row fits nothing typed.
@@ -558,35 +619,46 @@ impl SpotlightState {
         }
     }
 
-    /// What the typed text finds among the rows on offer, and what was found of it so far in what
-    /// people wrote on each network: a message or a page that no row on offer opens already.
     pub(crate) fn found(&self, offered: OnOffer, chain_in_front: &str) -> Found {
         let text = self.query.trim();
         let folded = ::words::fold(text);
-        let OnOffer {
-            mut networks,
-            mut own,
-        } = offered;
+        let looks = !self.looks_for().is_empty();
+        let OnOffer { networks, mut own } = offered;
         own.retain(|row| fits(&folded, row));
-        for (_, rows) in &mut networks {
+        let theirs = networks.into_iter().map(|theirs| {
+            let Theirs {
+                network,
+                mut rows,
+                told,
+            } = theirs;
             rows.retain(|row| fits(&folded, row));
-        }
-        let listed = networks.iter().flat_map(|(_, rows)| rows);
-        let links = listed.filter(|row| matches!(row.spot, Spot::Link(_)));
-        let opened: Vec<Spot> = links.map(|row| row.spot.clone()).collect();
-        let theirs = networks.into_iter().map(|(network, rows)| {
-            let mut sections = vec![Section { title: None, rows }];
-            if self.searches_bodies() {
-                sections.extend(self.bodies(&network, &opened));
-            }
-            let answer = self.answer_of(&network.chain);
-            Source {
+            let mut source = Source {
                 in_front: network.chain == chain_in_front,
-                searching: answer.is_out & answer.bodies.is_none(),
-                earlier: answer.is_out & answer.bodies.is_some(),
-                missed: answer.missed(),
-                sections,
+                searching: false,
+                earlier: false,
+                missed: false,
+                sections: Vec::new(),
+            };
+            let mut says = Vec::new();
+            if let Some(mut told) = told.filter(|_| looks) {
+                let is_current = told.text == text;
+                (told.named).retain(|row| is_current | fits(&folded, row));
+                let found_nothing = told.named.is_empty() & told.says.is_empty();
+                source.earlier = !is_current & !told.text.is_empty();
+                source.searching = match is_current {
+                    true => told.searching & found_nothing,
+                    false => told.text.is_empty(),
+                };
+                source.missed = told.missed;
+                add_unlisted(&mut rows, told.named);
+                says = told.says;
+                for section in &mut says {
+                    section.rows.retain(|row| !opens(&rows, &row.spot));
+                }
             }
+            source.sections = vec![Section { title: None, rows }];
+            source.sections.append(&mut says);
+            source
         });
         let own = Source {
             in_front: false,
@@ -604,50 +676,15 @@ impl SpotlightState {
         }
     }
 
-    fn answer_of(&self, chain: &str) -> Answer<'_> {
-        if !self.searches_bodies() {
-            return Answer::default();
+    pub(crate) fn looks_for(&self) -> &str {
+        match self.mode {
+            Mode::Search if self.filling.is_none() => self.query.trim(),
+            _ => "",
         }
-        let mut asked = self.searched.networks.iter();
-        let search = asked.find(|(on, _)| on == chain).map(|(_, search)| search);
-        let is_asked = self.searched.text == self.query.trim();
-        Answer {
-            bodies: search.and_then(|search| search.answered.as_ref()),
-            is_out: !is_asked | search.is_some_and(|search| search.is_out),
-        }
-    }
-
-    /// The messages `network` answered, then its pages: each part stands though nothing is in it,
-    /// so every network's stand in one order.
-    fn bodies(&self, network: &RowNetwork, opened: &[Spot]) -> [Section; 2] {
-        let bodies = self.answer_of(&network.chain).bodies;
-        let section = |title, kind: Both<&'static str>, found: Option<&Vec<Body>>| {
-            let rows = found.into_iter().flatten().map(|found| SpotRow {
-                kind: kind.into(),
-                title: Words::as_is(found.title.clone()),
-                meta: Words::as_is(found.meta.clone()),
-                spot: Spot::Link(found.link.clone()),
-                held: false,
-                network: Some(network.clone()),
-            });
-            Section {
-                title: Some(title),
-                rows: rows.filter(|row| !opened.contains(&row.spot)).collect(),
-            }
-        };
-        let messages = bodies.and_then(|bodies| bodies.messages.as_ref().ok());
-        let pages = bodies.and_then(|bodies| bodies.pages.as_ref().ok());
-        [
-            section(MESSAGES, MESSAGE, messages),
-            section(PAGES, PAGE, pages),
-        ]
     }
 
     fn typed(&mut self, query: String) {
         self.query = query;
-        if self.query.trim().is_empty() {
-            self.searched = Searched::default();
-        }
         self.pick = None;
         self.menu = None;
         let sending = matches!(self.asking, Asking::Sending { .. });
@@ -699,67 +736,6 @@ impl SpotlightState {
                 said: said.clone(),
             },
         };
-    }
-
-    /// The text to search message and page bodies for now: Search's typed text, when it holds
-    /// more than spaces and is not the text searched last.
-    pub(crate) fn to_search(&self) -> Option<String> {
-        let text = self.query.trim();
-        let wanted = self.searches_bodies() & (self.searched.text != text);
-        wanted.then(|| text.to_owned())
-    }
-
-    pub(crate) fn searches_bodies(&self) -> bool {
-        (self.mode == Mode::Search) & !self.query.trim().is_empty()
-    }
-
-    fn search(&mut self, text: String, chains: Vec<String>) {
-        let mut before = std::mem::take(&mut self.searched.networks);
-        let networks = chains.into_iter().map(|chain| {
-            let at = before.iter().position(|(on, _)| *on == chain);
-            let answered = at.and_then(|at| before.swap_remove(at).1.answered);
-            let search = Search {
-                answered,
-                is_out: true,
-            };
-            (chain, search)
-        });
-        let networks = networks.collect();
-        self.searched = Searched { text, networks };
-    }
-
-    fn stopped(&mut self) {
-        let unanswered = (self.searched.networks.iter()).any(|(_, search)| search.is_out);
-        if unanswered {
-            self.searched = Searched::default();
-        }
-    }
-
-    fn land_bodies(&mut self, text: &str, chain: &str, bodies: Bodies) {
-        if self.searched.text != text {
-            return;
-        }
-        let asked = (self.searched.networks.iter_mut()).find(|(on, _)| on == chain);
-        if let Some((_, search)) = asked {
-            *search = Search {
-                answered: Some(bodies),
-                is_out: false,
-            };
-        }
-    }
-}
-
-/// What a network's search of its messages and pages has to show, and whether its answer to the text
-/// typed now is still to come: then what it has is what an earlier text found.
-#[derive(Default)]
-struct Answer<'a> {
-    bodies: Option<&'a Bodies>,
-    is_out: bool,
-}
-
-impl Answer<'_> {
-    fn missed(&self) -> bool {
-        (self.bodies).is_some_and(|bodies| bodies.messages.is_err() | bodies.pages.is_err())
     }
 }
 
@@ -928,6 +904,7 @@ mod tests {
             tint: Default::default(),
             group: None,
             description: String::new(),
+            places: Vec::new(),
             note: None,
             ships,
             prep: Prep::Settled,
@@ -970,6 +947,7 @@ mod tests {
             connected: true,
             rail,
             findable: Vec::new(),
+            found: None,
             acts: Vec::new(),
             keyed,
             without_an_account,
@@ -1027,7 +1005,10 @@ mod tests {
                     row.network.as_ref().map(|it| it.label.as_str())
                 ))
                 .collect::<Vec<_>>(),
-            [("Create account", Some("acme"))],
+            [
+                ("Make recovery words", Some("duckpond")),
+                ("Create account", Some("acme"))
+            ],
             "only acme's key holds no account on its network"
         );
         assert_eq!(count("Account"), 0, "the console's own menu holds it");
@@ -1128,7 +1109,11 @@ mod tests {
     fn equal_fits_stand_in_the_gateways_list_as_offered_each_networks_before_the_apps_own() {
         let of = |label: &str| {
             let row = on(label, row("Chat", "", Spot::Open("chat")));
-            (row.network.clone().expect("its network"), vec![row])
+            Theirs {
+                network: row.network.clone().expect("its network"),
+                rows: vec![row],
+                told: None,
+            }
         };
         let offered = || OnOffer {
             networks: vec![of("duckpond"), of("acme")],
@@ -1317,284 +1302,7 @@ mod ask_tests {
 }
 
 #[cfg(test)]
-mod body_tests {
-    use super::*;
-
-    fn network(chain: &str) -> RowNetwork {
-        RowNetwork {
-            chain: chain.to_owned(),
-            label: chain.to_uppercase(),
-            connected: true,
-        }
-    }
-
-    fn body(title: &str, link: &str) -> Body {
-        Body {
-            title: title.to_owned(),
-            meta: String::new(),
-            link: link.to_owned(),
-        }
-    }
-
-    fn bodies(messages: &[Body], pages: &[Body]) -> Bodies {
-        Bodies {
-            messages: Ok(messages.to_vec()),
-            pages: Ok(pages.to_vec()),
-        }
-    }
-
-    fn searching(query: &str, chains: &[&str]) -> SpotlightState {
-        let mut state = SpotlightState::default();
-        state.typed(query.to_owned());
-        let text = state.to_search().expect("a text to search");
-        state.search(text, chains.iter().map(|chain| chain.to_string()).collect());
-        state
-    }
-
-    fn row(title: &str, spot: Spot, network: Option<RowNetwork>) -> SpotRow {
-        SpotRow {
-            kind: Phrase::as_is("Pages"),
-            title: Words::as_is(title.to_owned()),
-            meta: Words::default(),
-            spot,
-            held: false,
-            network,
-        }
-    }
-
-    /// Nothing of its own on offer from each of `chains`.
-    fn from(chains: &[&str]) -> OnOffer {
-        let networks = chains.iter().map(|chain| (network(chain), Vec::new()));
-        OnOffer {
-            networks: networks.collect(),
-            own: Vec::new(),
-        }
-    }
-
-    fn in_sections(source: &Source) -> Vec<(Option<Both<&'static str>>, Vec<&str>)> {
-        let sections = source.sections.iter();
-        sections
-            .map(|section| {
-                let titles = section.rows.iter().map(|row| row.title.as_str());
-                (section.title, titles.collect())
-            })
-            .collect()
-    }
-
-    #[test]
-    fn search_mode_searches_a_typed_word_once_and_ask_searches_nothing() {
-        let mut state = SpotlightState::default();
-        state.typed("  ".to_owned());
-        assert_eq!(state.to_search(), None);
-        state.typed(" plan ".to_owned());
-        assert_eq!(state.to_search().as_deref(), Some("plan"));
-        state.search("plan".to_owned(), vec!["a".to_owned()]);
-        assert_eq!(state.to_search(), None);
-        state.typed("plans".to_owned());
-        assert_eq!(state.to_search().as_deref(), Some("plans"));
-        state.turned_to(Mode::Ask);
-        assert_eq!(state.to_search(), None);
-        state.turned_to(Mode::Search);
-        assert_eq!(state.to_search().as_deref(), Some("plans"));
-    }
-
-    #[test]
-    fn each_network_says_by_itself_that_it_still_searches_and_that_it_missed_some() {
-        let how = |state: &SpotlightState| {
-            let found = state.found(from(&["a", "b"]), "");
-            let how = found.sources.iter().map(|it| (it.searching, it.missed));
-            how.collect::<Vec<_>>()
-        };
-        let mut state = SpotlightState::default();
-        let quiet = (false, false);
-        assert_eq!(how(&state), [quiet; 3], "nothing is typed");
-        state.typed("plan".to_owned());
-        assert_eq!(
-            how(&state),
-            [(true, false), (true, false), quiet],
-            "typed, and not asked yet; the app itself has no such search"
-        );
-        let mut state = searching("plan", &["a", "b"]);
-        state.land_bodies("plan", "a", bodies(&[], &[]));
-        assert_eq!(how(&state), [quiet, (true, false), quiet]);
-        let refused = Bodies {
-            messages: Ok(Vec::new()),
-            pages: Err("refused".to_owned()),
-        };
-        state.land_bodies("plan", "b", refused);
-        assert_eq!(how(&state), [quiet, (false, true), quiet]);
-        let alone = searching("plan", &["a"]);
-        assert!(
-            !alone.found(from(&["c"]), "").sources[0].searching,
-            "c is not there to ask"
-        );
-    }
-
-    #[test]
-    fn an_answer_lands_only_for_the_text_it_answers() {
-        let mut state = searching("plan", &["a", "b"]);
-        let old = bodies(&[body("old", "duck://a/old")], &[]);
-        state.land_bodies("pla", "a", old);
-        let on = |state: &SpotlightState, at: usize| state.searched.networks[at].1.clone();
-        let asked = Search {
-            answered: None,
-            is_out: true,
-        };
-        assert_eq!(on(&state, 0), asked);
-        let new = bodies(&[body("new", "duck://a/new")], &[]);
-        state.land_bodies("plan", "a", new.clone());
-        let landed = Search {
-            answered: Some(new),
-            is_out: false,
-        };
-        assert_eq!(on(&state, 0), landed);
-        assert_eq!(on(&state, 1), asked);
-    }
-
-    #[test]
-    fn each_networks_messages_and_pages_stand_under_their_names_on_their_network() {
-        let mut state = searching("plan", &["a", "b"]);
-        let on_a = bodies(&[body("m1", "duck://a/m1")], &[body("p1", "duck://a/p1")]);
-        state.land_bodies("plan", "a", on_a);
-        let on_b = Bodies {
-            messages: Err("refused".to_owned()),
-            pages: Ok(vec![body("p2", "duck://b/p2")]),
-        };
-        state.land_bodies("plan", "b", on_b);
-        let found = state.found(from(&["a", "b"]), "b");
-        assert_eq!(found.text, "plan");
-        let in_front: Vec<bool> = found.sources.iter().map(|it| it.in_front).collect();
-        assert_eq!(in_front, [false, true, false]);
-        assert_eq!(
-            in_sections(&found.sources[0]),
-            [
-                (None, vec![]),
-                (Some(MESSAGES), vec!["m1"]),
-                (Some(PAGES), vec!["p1"])
-            ]
-        );
-        assert_eq!(
-            in_sections(&found.sources[1]),
-            [
-                (None, vec![]),
-                (Some(MESSAGES), vec![]),
-                (Some(PAGES), vec!["p2"])
-            ]
-        );
-        assert_eq!(in_sections(&found.sources[2]), [(None, vec![])], "the app");
-        let message = &found.sources[0].sections[1].rows[0];
-        assert_eq!(message.spot, Spot::Link("duck://a/m1".to_owned()));
-        assert_eq!(message.kind, MESSAGE.into());
-        assert_eq!(message.chain(), Some("a"));
-    }
-
-    #[test]
-    fn only_a_row_the_text_fits_is_found_and_the_others_keep_the_order_they_came_in() {
-        let mut state = SpotlightState::default();
-        state.typed(" plan ".to_owned());
-        let link = |at: &str| Spot::Link(format!("duck://a/{at}"));
-        let on_a = |title: &str, at: &str| row(title, link(at), Some(network("a")));
-        let offered = OnOffer {
-            networks: vec![(
-                network("a"),
-                vec![on_a("My plan", "1"), on_a("Board", "2"), on_a("Plans", "3")],
-            )],
-            own: vec![row("Help", Spot::Help, None)],
-        };
-        let found = state.found(offered, "a");
-        assert_eq!(in_sections(&found.sources[0])[0].1, ["My plan", "Plans"]);
-        assert_eq!(in_sections(&found.sources[1])[0].1, [""; 0]);
-    }
-
-    #[test]
-    fn a_body_a_listed_row_already_opens_is_left_out() {
-        let mut state = searching("plan", &["a"]);
-        let on_a = bodies(
-            &[],
-            &[body("Plans", "duck://a/42"), body("ship", "duck://a/42/7")],
-        );
-        state.land_bodies("plan", "a", on_a);
-        let plans = row(
-            "Plans",
-            Spot::Link("duck://a/42".to_owned()),
-            Some(network("a")),
-        );
-        let offered = OnOffer {
-            networks: vec![(network("a"), vec![plans])],
-            own: Vec::new(),
-        };
-        let found = state.found(offered, "");
-        assert_eq!(
-            in_sections(&found.sources[0]),
-            [
-                (None, vec!["Plans"]),
-                (Some(MESSAGES), vec![]),
-                (Some(PAGES), vec!["ship"])
-            ]
-        );
-    }
-
-    /// How many messages each of "a" and "b" shows, whether it says that it searches, and whether an
-    /// earlier text found what it shows.
-    fn shown(state: &SpotlightState) -> [(usize, bool, bool); 2] {
-        let found = state.found(from(&["a", "b"]), "");
-        [0, 1].map(|at| {
-            let on = &found.sources[at];
-            (on.sections[1].rows.len(), on.searching, on.earlier)
-        })
-    }
-
-    fn found_one_and_none() -> SpotlightState {
-        let mut state = searching("laun", &["a", "b"]);
-        let on_a = bodies(&[body("m1", "duck://a/m1")], &[]);
-        state.land_bodies("laun", "a", on_a);
-        state.land_bodies("laun", "b", bodies(&[], &[]));
-        assert_eq!(shown(&state), [(1, false, false), (0, false, false)]);
-        state
-    }
-
-    #[test]
-    fn what_the_last_text_found_stands_until_its_network_answers_the_text_typed() {
-        let mut state = found_one_and_none();
-        let standing = [(1, false, true), (0, false, true)];
-        for text in ["launc", "launch"] {
-            state.typed(text.to_owned());
-            assert_eq!(shown(&state), standing, "{text}, not asked yet");
-            state.search(text.to_owned(), vec!["b".to_owned(), "a".to_owned()]);
-            assert_eq!(shown(&state), standing, "{text}, asked");
-        }
-        state.land_bodies("launc", "a", bodies(&[], &[]));
-        assert_eq!(shown(&state), standing, "an answer to no text typed now");
-        state.land_bodies("launch", "a", bodies(&[], &[]));
-        assert_eq!(shown(&state), [(0, false, false), (0, false, true)]);
-    }
-
-    #[test]
-    fn a_field_that_was_emptied_shows_nothing_of_what_was_found_before() {
-        let mut state = found_one_and_none();
-        state.typed(String::new());
-        state.typed("x".to_owned());
-        assert_eq!(shown(&state), [(0, true, false); 2]);
-    }
-}
-
-#[cfg(test)]
-mod opening_tests {
-    use super::*;
-
-    #[test]
-    fn each_opening_searches_its_texts_anew() {
-        let mut state = SpotlightState::default();
-        state.typed("plan".to_owned());
-        let text = state.to_search().expect("a text to search");
-        state.search(text, vec!["a".to_owned()]);
-        assert_eq!(state.to_search(), None);
-        state.open_in(Mode::Search);
-        assert_eq!(state.searched, Searched::default());
-        state.typed("plan".to_owned());
-        assert_eq!(state.to_search().as_deref(), Some("plan"));
-    }
-}
+mod found_tests;
 
 #[cfg(test)]
 mod act_tests {

@@ -1349,7 +1349,7 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
     press("down", &mut native);
     assert_eq!(now(&native).menu, Some(0));
-    assert_eq!(now(&native).searched.text, "", "an ask is no search");
+    assert_eq!(now(&native).looks_for(), "", "an ask is no search");
     run(&["files"], &mut native);
     assert!(!asks(&mut native));
     assert!(
@@ -1358,7 +1358,7 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     );
     assert_eq!(now(&native).query, "plan");
     assert_eq!(
-        now(&native).searched.text,
+        now(&native).looks_for(),
         "plan",
         "what was typed is searched"
     );

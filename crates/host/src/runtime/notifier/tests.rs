@@ -346,24 +346,17 @@ fn a_rosters_programs_are_looked_into_one_at_a_time() {
     assert_eq!(node.held(), (1, 1), "one blob asked at a time");
 }
 
-/// A program whose notices the person blocked runs no notifier; one let
-/// through again does.
 #[test]
-fn a_blocked_program_runs_no_notifier() {
+fn a_blocked_programs_notifier_runs_on() {
     let program = "notifier-tests-blocked";
     let blob = blob_carrying(&notifier_posting("Blocked", "notify,", &mention()));
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
     say(program, "Block");
     let notifiers = Notifiers::default();
     notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
-    assert!(notifiers.running().is_empty());
-    allow(program);
-    notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
     assert_eq!(notifiers.running(), [program]);
 }
 
-/// A view-only entry (its blob the view itself) wants its notifier run as a
-/// program does, unless the person blocked it.
 #[test]
 fn a_view_only_entry_wants_its_notifier_as_a_program_does() {
     let entry = |name: &str, bare: bool| Program {
@@ -374,9 +367,8 @@ fn a_view_only_entry_wants_its_notifier_as_a_program_does() {
     let listed = [
         entry("notifier-tests-program", false),
         entry("notifier-tests-view", true),
-        entry("notifier-tests-blocked-view", true),
     ];
-    let wanted = wanted(&listed, &["notifier-tests-blocked-view".to_owned()]);
+    let wanted = wanted(&listed);
     let mut names: Vec<&str> = wanted.keys().copied().collect();
     names.sort();
     assert_eq!(names, ["notifier-tests-program", "notifier-tests-view"]);

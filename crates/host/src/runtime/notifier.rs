@@ -1,44 +1,8 @@
-//! Each program's NOTIFIER: the headless half of its view, which the view's
-//! own module carries beside the view (its `ducktape.notify.manifest`
-//! section and `notify_init`/`notify_tick`). The programs SDK's
-//! `view::Notifier`. The program decides there what becomes
-//! a notice, for whom, in what words, under what tag and link, and when it
-//! is taken down; the app runs it and carries what it asks, as it does a
-//! view's. No program is named here, and no notice is judged here.
-//!
-//! One runs per program each network lists, whatever panes are
-//! open, on a thread of its own: never on the window thread, never on the
-//! kernel's runtime. It is a [`View`] with no tree (`View::notifier`),
-//! seated by the shell's runner as a view is, by `Entries::Notifier`
-//! (`contract::ViewInstance`: no `snapshot`/`restore`, its tick
-//! answering a turn): a
-//! view's manifest and memory budget, its requests routed as
-//! a view's (`View::answer`, the kernel contract), its props the session
-//! every view gets. Its manifest may not declare what needs the person in
-//! front of it ([`UNATTENDED`]): it is refused before it starts.
-//!
-//! - A roster read starts one for each listed program whose code carries a
-//!   notifier, and replaces one whose program's code moved. A view-only
-//!   entry's blob is its view, which carries it the same way.
-//! - It stops when its program leaves the roster, on a connect (the read
-//!   after it starts each again, on the new node: what came meanwhile is
-//!   the notifier's to catch up on, from what it keeps in its store), when
-//!   the app leaves the network, and when the person blocks its program's
-//!   notices ([`permission_moved`]); one let through again starts.
-//! - One whose code could not be read is not kept as started: the next read of
-//!   the roster starts it, and where no node could be asked the next block
-//!   brings that read, as it does for a view.
-//! - One that ended by itself (its code did not load, or trapped) is held off,
-//!   since the same code would end again at every read: until other code is
-//!   listed, a connect, or the views start over ([`Notifiers::start_over`]).
-//!   One that runs is left running there: what it follows is the network's to
-//!   open again (`kernel::node`'s standing questions), not a view's that a
-//!   person looks at.
-//! - What it asks the app to move (a badge, a notice posted) reaches the
-//!   window thread over its network's intents, to that network's `Seats`.
+//! The one notifier each listed program's view may carry, a [`View`] with no tree on a thread of its own:
+//! started and stopped with the roster and the connection, and answered as a view is. It decides what
+//! becomes a notice, and what it asks the window thread reaches its network's `Seats`.
 use super::*;
 use crate::backend::views::Program;
-use notify::{Permission, Settings};
 use roster::Network;
 
 /// The instance a notifier's requests and perf samples go under: no pane's.
@@ -125,12 +89,6 @@ impl Network {
 }
 
 impl Notifiers {
-    /// After a roster read on `asked_of`: one notifier for each of
-    /// `programs` the person has not blocked, on that connection, running
-    /// the code listed now. A program blocked or gone, a code moved and an
-    /// older connection stop theirs. The ones to start are found one after
-    /// another on one thread ([`start`]): a program that ships none costs a
-    /// read of its blob and no thread.
     pub(super) fn reconcile(&self, asked_of: &Connection, programs: &[Program]) {
         let Some(starting) = self.starting(asked_of, programs) else {
             return;
@@ -148,7 +106,7 @@ impl Notifiers {
         asked_of: &Connection,
         programs: &[Program],
     ) -> Option<impl Future<Output = ()> + use<>> {
-        let wanted = wanted(programs, &Settings::kept().blocked(&asked_of.chain));
+        let wanted = wanted(programs);
         let mut running = lock(&self.running);
         running.retain(|program, run| {
             let listed = wanted.get(program).map(|(code, _)| code);
@@ -169,10 +127,6 @@ impl Notifiers {
     /// Every notifier stopped.
     pub(super) fn stop_all(&self) {
         lock(&self.running).clear();
-    }
-
-    fn stop(&self, program: &str) {
-        lock(&self.running).remove(program);
     }
 
     /// The views start over (`Network::views_start_over`): each one that ended is let go, for the
@@ -199,33 +153,11 @@ impl Notifiers {
     }
 }
 
-/// The notifiers `programs` want run, by program, with the code each runs
-/// and whether that code is the view itself (a view-only entry's): every
-/// listed entry's, but those `blocked` names.
-fn wanted(programs: &[Program], blocked: &[String]) -> HashMap<&'static str, (abi::BlobId, bool)> {
+fn wanted(programs: &[Program]) -> HashMap<&'static str, (abi::BlobId, bool)> {
     programs
         .iter()
-        .filter(|program| !blocked.contains(&program.name))
         .map(|program| (intern(&program.name), (program.code, program.bare)))
         .collect()
-}
-
-/// The person's word on the notices of `chain`'s `program`: blocked stops
-/// its notifier there, anything else starts it if the network lists the
-/// program, on that network's connection and roster.
-pub(crate) fn permission_moved(chain: &str, program: &str, permission: Permission) {
-    let on_chain = |network: &std::sync::Arc<roster::Network>| network.chain() == Some(chain);
-    for network in roster::networks().into_iter().filter(on_chain) {
-        if permission == Permission::Block {
-            network.notifiers.stop(program);
-            continue;
-        }
-        let asked_of = lock(&network.connection).clone();
-        if asked_of.client.is_some() {
-            let programs = network.roster.lock().clone();
-            network.notifiers.reconcile(&asked_of, &programs);
-        }
-    }
 }
 
 /// A test's prefs are its own thread's (`backend::prefs`): `run`, polled on another, reads the same.

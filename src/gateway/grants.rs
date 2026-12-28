@@ -16,8 +16,8 @@ const TARGET: &str = "ducktape::gateway";
 pub(crate) const RIGHT: (Both<&str>, Both<&str>) = (
     Both::new("App windows", "앱 창"),
     Both::new(
-        "Open links, list, focus and close the app's windows, and run Spotlight's actions, including the actions a screen open on this device offers. A screen's action is only as safe as that screen is trusted.",
-        "링크를 열고, 앱의 창을 나열·선택·닫고, 이 기기에 떠 있는 화면이 내놓은 행동을 포함한 Spotlight 동작을 실행합니다. 화면의 행동은 그 화면을 믿는 만큼만 안전합니다.",
+        "Open links, list, focus and close the app's windows, find by name what you can see on your networks, and run Spotlight's actions, including the actions a screen open on this device offers. A screen's action is only as safe as that screen is trusted.",
+        "링크를 열고, 앱의 창을 나열·선택·닫고, 내 네트워크에서 내가 볼 수 있는 것을 이름으로 찾고, 이 기기에 떠 있는 화면이 내놓은 행동을 포함한 Spotlight 동작을 실행합니다. 화면의 행동은 그 화면을 믿는 만큼만 안전합니다.",
     ),
 );
 

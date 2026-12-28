@@ -75,7 +75,9 @@ impl Address {
             ("desk", None) => Some(Self::Desk(None)),
             ("desk", Some(chain)) => Some(Self::Desk(Some(chain.to_owned()))),
             ("settings", Some("last")) => Some(Self::Settings(None)),
-            ("settings", Some(page)) => page_named(page).map(|page| Self::Settings(Some(page))),
+            ("settings", Some(page)) => {
+                SettingsPage::of_slug(page).map(|page| Self::Settings(Some(page)))
+            }
             ("help", None) => Some(Self::Help),
             ("memory", None) => Some(Self::Memory),
             ("halo-log", None) => Some(Self::HaloLog),
@@ -100,7 +102,7 @@ impl fmt::Display for Address {
             Self::HaloLog => write!(formatter, "{ADDRESS_SCHEME}halo-log"),
             Self::Settings(None) => write!(formatter, "{ADDRESS_SCHEME}settings/last"),
             Self::Settings(Some(page)) => {
-                write!(formatter, "{ADDRESS_SCHEME}settings/{}", page_name(*page))
+                write!(formatter, "{ADDRESS_SCHEME}settings/{}", page.slug())
             }
             Self::Spotlight => write!(formatter, "{ADDRESS_SCHEME}spotlight"),
             Self::AddDevice => write!(formatter, "{ADDRESS_SCHEME}add-device"),
@@ -108,37 +110,6 @@ impl fmt::Display for Address {
             Self::Account => write!(formatter, "{ADDRESS_SCHEME}account"),
             Self::Notifications => write!(formatter, "{ADDRESS_SCHEME}notifications"),
         }
-    }
-}
-
-fn page_name(page: SettingsPage) -> &'static str {
-    match page {
-        SettingsPage::Appearance => "appearance",
-        SettingsPage::Notifications => "notifications",
-        SettingsPage::Spotlight => "spotlight",
-        SettingsPage::Shortcuts => "shortcuts",
-        SettingsPage::Devices => "devices",
-        SettingsPage::Networks => "networks",
-        SettingsPage::Updates => "updates",
-        #[cfg(not(target_arch = "wasm32"))]
-        SettingsPage::Sessions => "sessions",
-        SettingsPage::About => "about",
-    }
-}
-
-fn page_named(name: &str) -> Option<SettingsPage> {
-    match name {
-        "appearance" => Some(SettingsPage::Appearance),
-        "notifications" => Some(SettingsPage::Notifications),
-        "spotlight" => Some(SettingsPage::Spotlight),
-        "shortcuts" => Some(SettingsPage::Shortcuts),
-        "devices" => Some(SettingsPage::Devices),
-        "networks" => Some(SettingsPage::Networks),
-        "updates" => Some(SettingsPage::Updates),
-        #[cfg(not(target_arch = "wasm32"))]
-        "sessions" => Some(SettingsPage::Sessions),
-        "about" => Some(SettingsPage::About),
-        _ => None,
     }
 }
 

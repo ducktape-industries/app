@@ -150,14 +150,6 @@ impl Settings {
             .or(self.unasked)
     }
 
-    /// The programs of `chain` the person blocked.
-    pub fn blocked(&self, chain: &str) -> Vec<String> {
-        (self.views.get(chain).into_iter().flatten())
-            .filter(|(_, word)| **word == Permission::Block)
-            .map(|(program, _)| program.clone())
-            .collect()
-    }
-
     pub(super) fn of(prefs: &serde_json::Value, os_asks: bool) -> Self {
         let views = (networks_in(prefs).into_iter())
             .filter_map(|record| {
@@ -208,16 +200,12 @@ pub fn save_other_network(opens_in: OpensIn) {
     edit(move |prefs| prefs[OTHER_NETWORK_PREF] = serde_json::json!(opens_in.word()));
 }
 
-/// The person answered a view of `chain`: its bar goes, and the word is
-/// kept for that network alone. A program blocked has no notifier running,
-/// and one let through again has its own started (`runtime::notifier`).
 pub fn set_permission(center: &mut Center, chain: &str, program: &str, permission: Permission) {
     let named = program.to_owned();
     save_notices(chain, move |words| {
         words.insert(named.clone(), permission.word().to_owned());
     });
     center.asking.remove(&asked(chain, program));
-    crate::runtime::notifier::permission_moved(chain, program, permission);
 }
 
 /// A program and the chain it runs on, as the centre remembers which of them ask.

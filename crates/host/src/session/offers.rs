@@ -1,12 +1,11 @@
-//! What one network's views offer Search now: the rows its slot's view finds things by
-//! (`slot.findable`) and the acts the views of its panes offer (`host.acts`). The views' runtime keeps
-//! them, each under the seat that offered it, and tells this entity as they move; whoever draws them
-//! reads them here, so an open Search is drawn again by the same word.
+//! What one network's views offer Search: the rows by which its slot's view finds things
+//! (`slot.findable`), what its finder found (`slot.found`) and the acts of its panes' views
+//! (`host.acts`), told to whoever draws them as they move.
 use super::Session;
 use crate::runtime::acts::{self, Offered};
 use crate::runtime::slot;
 use gpui_kit::{Context, Entity, Subscription, Task};
-use view_wire::methods::Findable;
+use view_wire::methods::{Findable, SlotFound};
 
 pub struct Offers {
     chain: String,
@@ -33,6 +32,10 @@ impl Offers {
 
     pub fn findable(&self) -> Vec<Findable> {
         slot::findable(&self.chain)
+    }
+
+    pub fn found(&self) -> Option<SlotFound> {
+        slot::found(&self.chain)
     }
 
     pub fn acts(&self) -> Vec<Offered> {
