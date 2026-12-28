@@ -130,7 +130,7 @@ fn answered(app: &Entities, verb: AppVerb, cx: &mut App) -> Task<AppAnswer> {
                 match opens {
                     Opens::Desk => windows.open_link(&front, &link, None, cx),
                     Opens::Window => windows.open_link_window(&front, &link, None, cx),
-                    Opens::Pane => windows.open_link_pane(&front, &link, None, true, cx),
+                    Opens::Pane => windows.open_link_pane(&front, &link, None, cx),
                 }
             });
             let front = app.windows.read(cx).front();

@@ -999,10 +999,8 @@ impl Chrome {
         let told = has_window.then(|| window_open(t)).into_iter().chain([here]);
         row.aria_description(Words::joined(told, ". "))
             .on_click(move |event: &ClickEvent, window, cx| {
-                let _ = click.update(cx, |desk, cx| match event.modifiers().shift {
-                    true => desk.pane_message(PaneMessage::Select(program), window, cx),
-                    false => desk.open_view(program, window, cx),
-                });
+                let asked = asked_by(event, program, cx);
+                let _ = click.update(cx, |desk, cx| desk.pane_message(asked, window, cx));
             })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
@@ -1015,6 +1013,16 @@ impl Chrome {
                     });
                 }
             })
+    }
+}
+
+/// Where a press on a program's name opens it, by the keys held at it.
+fn asked_by(press: &ClickEvent, program: &'static str, cx: &App) -> PaneMessage {
+    let held = press.modifiers();
+    match (held.secondary(cx), held.shift) {
+        (_, true) => PaneMessage::Select(program),
+        (true, false) => PaneMessage::Aside(program),
+        (false, false) => PaneMessage::Open(program),
     }
 }
 
@@ -1418,10 +1426,9 @@ impl Chrome {
                             overlays.update(cx, |overlays, cx| {
                                 overlays.close(Overlay::Menu(Popover::Group(group)), cx)
                             });
-                            let _ = desk.update(cx, |desk, cx| match event.modifiers().shift {
-                                true => desk.pane_message(PaneMessage::Select(program), window, cx),
-                                false => desk.open_view(program, window, cx),
-                            });
+                            let asked = asked_by(event, program, cx);
+                            let _ =
+                                desk.update(cx, |desk, cx| desk.pane_message(asked, window, cx));
                         })
                         .child(label),
                     ink.ink,

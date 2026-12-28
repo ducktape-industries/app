@@ -1255,7 +1255,7 @@ fn the_placement_is_told_at_subscribe_and_on_each_change() {
 }
 
 #[test]
-fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
+fn a_link_opens_where_its_view_says_and_beside_what_is_read_with_the_secondary_key_held() {
     let room = "duck://chat/room/7";
     let secondary = crate::runtime::Holding {
         secondary: true,
@@ -1275,6 +1275,8 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
             methods::LinkPlace::Here,
         ),
         (4, Default::default(), methods::LinkPlace::Beside),
+        (6, secondary, methods::LinkPlace::Beside),
+        (7, secondary, methods::LinkPlace::Window),
     ] {
         view.activation = Some(crate::runtime::view::Press::now());
         view.held = held;
@@ -1285,9 +1287,11 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
         view.intents,
         [
             Intent::OpenLink(room.into()),
-            Intent::OpenPaneBehind(room.into()),
-            Intent::OpenPaneInFront(room.into()),
-            Intent::OpenPaneInFront(room.into()),
+            Intent::OpenAside(room.into()),
+            Intent::OpenPane(room.into()),
+            Intent::OpenPane(room.into()),
+            Intent::OpenAside(room.into()),
+            Intent::OpenAside(room.into()),
         ]
     );
     view.answer(visit_request(5, room, methods::LinkPlace::Beside), &None);
@@ -1298,7 +1302,7 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
 }
 
 #[test]
-fn a_pressed_link_opens_a_pane_under_the_secondary_key_and_is_left_to_preview_otherwise() {
+fn a_pressed_link_opens_aside_under_the_secondary_key_and_is_left_to_preview_otherwise() {
     let room = "duck://chat/room/7";
     let press = |id| wire::Request {
         id,
@@ -1328,7 +1332,7 @@ fn a_pressed_link_opens_a_pane_under_the_secondary_key_and_is_left_to_preview_ot
     view.answer(press(2), &None);
     let opened: methods::Pressed = answered(&mut view);
     assert_eq!(opened, methods::Pressed::Opened);
-    assert_eq!(view.intents, [Intent::OpenPaneBehind(room.into())]);
+    assert_eq!(view.intents, [Intent::OpenAside(room.into())]);
     view.answer(press(3), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),

@@ -684,6 +684,18 @@ is shared and the app never learns which program a row is of, so a program
 written later is carried with nothing added here. Only a window that takes what is carried
 has a hand: a phone, a pop-out and a window of its own have none.
 
+The same things pressed with the secondary key held (⌘ on a Mac, Ctrl elsewhere) open to the right
+of what is read, which stays and keeps the keys. What the key means is said once, in `Holding::opens`
+(`crates/host/src/runtime/view.rs`): with Shift as well, a pane in front. A view decides none of it. The
+tree opens the address itself where the element pressed says one and hears the click, or where the
+words pressed are its link (`ViewTree::opens_aside`), and the view hears no press. A view that opens
+one from a press of its own (`link.visit`, `link.press`), or a notice off the list, is held to the same
+rule whatever place it names. `Layout::open_aside` finds the room: a tab of the pane that stands there,
+else half of the pane that is read, else, where two do not fit, a tab behind it. So a second press never
+splits again. The app does the same for what it draws, a program's name in the bar and a row of Search.
+A pop-out has no desk to share, so there it is another window (`Windows::open_link_aside`), and a phone
+shows its page as it does any other.
+
 On a Mac the app draws the strip at the top of its windows, under the system's three buttons
 (`OsFacts::draws_the_title_bar`), and has asked the system to leave that strip to it
 (`app_owns_titlebar_drag`), which else takes the window along before a tab under the pointer is

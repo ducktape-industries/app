@@ -266,18 +266,44 @@ impl Desk {
         program: &'static str,
         opened_for: Option<String>,
         beside: Option<u64>,
-        in_front: bool,
         arrival: Arrival,
         cx: &mut Context<Self>,
     ) -> u64 {
         let mut opened = 0;
-        let front_arrival = match in_front {
+        self.arrived(
+            arrival,
+            |layout| opened = layout.open_new(program, opened_for, beside, true),
+            cx,
+        );
+        opened
+    }
+
+    /// `program` to the right of the pane `asking`, or of the one with the keys, which has them after it:
+    /// what the person reads stays. While one pane covers the split, nothing is seen beside it.
+    pub(crate) fn open_aside(
+        &mut self,
+        program: &'static str,
+        opened_for: Option<String>,
+        asking: Option<u64>,
+        arrival: Arrival,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let asking = asking.and_then(|instance| self.get().index_of(instance));
+        if let Some(index) = asking {
+            self.focus(index, cx);
+        }
+        let is_seen = self.get().shows_every_place();
+        let onto = self.on_that_side(Side::Right).filter(|_| is_seen);
+        let least = crate::ui::layout::least_width(&self.network, program);
+        let has_nothing_to_stay = self.get().front_pane().is_none_or(Pane::is_empty);
+        let front_arrival = match has_nothing_to_stay {
             true => arrival,
             false => Arrival::Front,
         };
+        let mut opened = 0;
         self.arrived(
             front_arrival,
-            |layout| opened = layout.open_new(program, opened_for, beside, in_front),
+            |layout| opened = layout.open_aside(program, opened_for, onto, least),
             cx,
         );
         let is_handed_a_route_behind = front_arrival != arrival;
@@ -502,6 +528,9 @@ impl Desk {
         match message {
             PaneMessage::Select(program) => self.select(program, cx),
             PaneMessage::Open(program) => self.open(program, Seat::Any, cx),
+            PaneMessage::Aside(program) => {
+                _ = self.open_aside(program, None, None, Arrival::Front, cx)
+            }
             PaneMessage::Back => self.back(cx),
             PaneMessage::Forward => self.forward(cx),
             PaneMessage::Another(content) => self.another(content, cx),

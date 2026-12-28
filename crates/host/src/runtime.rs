@@ -55,6 +55,7 @@ mod view;
 #[cfg(feature = "call")]
 pub(crate) use kernel::live::Subscribed;
 pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
+pub(crate) use kernel::openable;
 pub use kernel::{
     Sent, artifact, civil, day, local_offset, minute, send_landed, set_debug, set_in_front,
 };
@@ -208,8 +209,9 @@ pub enum Intent {
     /// `link.visit`: a link it pressed.
     OpenLink(String),
     OpenWindow(String),
-    OpenPaneBehind(String),
-    OpenPaneInFront(String),
+    OpenPane(String),
+    /// To the right of what the person reads, which stays in front and keeps the keys.
+    OpenAside(String),
     /// `host.show`: one of the host's own places, asked for by a press in
     /// the view; how it looks is each shell's (the desktop's account menu,
     /// the phone's account sheet).

@@ -624,8 +624,8 @@ pub(super) fn passes_up_from_a_frame(intent: &Intent) -> bool {
         Intent::OpenLink(_)
         | Intent::OpenLinkFrom(..)
         | Intent::OpenWindow(_)
-        | Intent::OpenPaneBehind(_)
-        | Intent::OpenPaneInFront(_)
+        | Intent::OpenPane(_)
+        | Intent::OpenAside(_)
         | Intent::Show(_)
         | Intent::Haptic(_)
         | Intent::Notified

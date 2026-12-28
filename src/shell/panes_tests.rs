@@ -2112,35 +2112,40 @@ fn a_tab_dragged_along_its_strip_takes_the_place_of_the_one_it_is_over(cx: &mut 
     assert_eq!(row(&mut native), [b, c, d, a], "two of the four stand");
 }
 
-/// What a program's view says its row stands for, and where a link in its words leads: each is carried
-/// out of the view it is in and opens on the side of the window it is let go on, with nothing in the
-/// app knowing the view.
-#[gpui_kit::test]
-fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut TestAppContext) {
+/// How tall each line of [`a_row_and_a_link`] is.
+const TALL: f32 = 20.;
+
+/// A view of two lines, each pressed as itself: a row that stands for `row`, over words that are a link to
+/// `link`.
+fn a_row_and_a_link(row: String, link: String) -> view_wire::Node {
     use gpui_kit::Styled as _;
     use view_wire as wire;
-    const LISTS: &str = "tests/lists-rows";
-    const LED_TO: &str = "tests/led-to";
-    const TALL: f32 = 20.;
-    let (app, _, view, mut native) = console_listing(&[LISTS, LED_TO], cx);
-    let address = |row: &str| ducklink::mint(&chain(), LED_TO, &["row", row]).expect("a link");
     let row = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("row".into())),
         style: crate::render::test_style(gpui_kit::div().w_full().h(px(TALL)).style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
-            resource: Some(address("7").into()),
+            resource: Some(row.into()),
+            on_click: Some(1),
             ..Default::default()
         })),
         children: Vec::new(),
     });
     let mut words = line("See the row it is about");
-    if let wire::Node::RichText { marks, .. } = &mut words {
+    if let wire::Node::RichText {
+        marks,
+        clickable_ranges,
+        on_click,
+        ..
+    } = &mut words
+    {
         *marks = Box::new([wire::TextMark {
             range: (0..23).into(),
-            mark: wire::Mark::Link(address("8")),
+            mark: wire::Mark::Link(link),
         }]);
+        *clickable_ranges = std::iter::once(0..23).collect();
+        *on_click = Some(2);
     }
-    let rows = wire::Node::Container(view_wire::ContainerNode {
+    wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("rows".into())),
         style: crate::render::test_style(
             (gpui_kit::div().size_full().flex().flex_col())
@@ -2149,7 +2154,19 @@ fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut Te
         ),
         interactivity: None,
         children: vec![row, words],
-    });
+    })
+}
+
+/// What a program's view says its row stands for, and where a link in its words leads: each is carried
+/// out of the view it is in and opens on the side of the window it is let go on, with nothing in the
+/// app knowing the view.
+#[gpui_kit::test]
+fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut TestAppContext) {
+    const LISTS: &str = "tests/lists-rows";
+    const LED_TO: &str = "tests/led-to";
+    let (app, _, view, mut native) = console_listing(&[LISTS, LED_TO], cx);
+    let address = |row: &str| ducklink::mint(&chain(), LED_TO, &["row", row]).expect("a link");
+    let rows = a_row_and_a_link(address("7"), address("8"));
     crate::runtime::seat_drawing_for_test(&app.net.network, LISTS, 320, rows);
     pane(&view, PaneMessage::Select(LISTS), &mut native);
     settle(&mut native);
@@ -2176,6 +2193,71 @@ fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut Te
             .collect::<Vec<_>>()
     });
     assert_eq!(opened_for, ["row/7", "row/8"]);
+}
+
+/// The left button pressed and let go at `at` with the secondary key held.
+pub(super) fn pressed_aside(native: &mut VisualTestContext, at: (f32, f32)) {
+    let at = gpui_kit::point(px(at.0), px(at.1));
+    let held = native.update(|_, cx| gpui_kit::Modifiers::secondary_key(cx));
+    native.simulate_mouse_move(at, None, held);
+    native.simulate_click(at, held);
+    settle(native);
+}
+
+/// The first press splits the pane it is in, the next ones open in the place it made, and the view that
+/// was pressed keeps its place and the keys. It hears of none of it.
+#[gpui_kit::test]
+fn a_row_and_a_link_pressed_with_the_key_held_open_to_the_right_of_what_is_read(
+    cx: &mut TestAppContext,
+) {
+    const LISTS: &str = "tests/pressed-rows";
+    const LED_TO: &str = "tests/pressed-led-to";
+    let (app, _, view, mut native) = console_listing(&[LISTS, LED_TO], cx);
+    let address = |row: &str| ducklink::mint(&chain(), LED_TO, &["row", row]).expect("a link");
+    let rows = a_row_and_a_link(address("7"), address("8"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, LISTS, 320, rows);
+    pane(&view, PaneMessage::Select(LISTS), &mut native);
+    settle(&mut native);
+    let whole = pane_box(&mut native, 0);
+    let [x0, y0, ..] = whole.map(|edge| edge as f32);
+    let steps = [(0., "row/7", 2), (1., "row/8", 3), (0., "row/7", 3)];
+    for (line, opened_for, panes) in steps {
+        pressed_aside(
+            &mut native,
+            (x0 + 40., y0 + layers::STRIP + TALL * (line + 0.5)),
+        );
+        let (shown, held, front) = native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            let shown = layout.shown().into_iter();
+            let shown = shown.map(|index| layout.panes[index].opened_for.clone());
+            (
+                shown.collect::<Vec<_>>(),
+                layout.panes.len(),
+                layout.panes[layout.focused()].program(),
+            )
+        });
+        assert_eq!(shown, [None, Some(opened_for.to_owned())]);
+        assert_eq!((held, front), (panes, Some(LISTS)));
+    }
+    let left = pane_box(&mut native, 0);
+    assert_eq!(left[..2], whole[..2], "what is read moved");
+    assert!(left[2] < whole[2], "it gave room to its right");
+}
+
+#[gpui_kit::test]
+fn a_programs_name_pressed_with_the_key_held_opens_it_to_the_right(cx: &mut TestAppContext) {
+    const NAMED: &str = "tests/named-aside";
+    let (app, _, view, mut native) = console_listing(&["tests/stays-read", NAMED], cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
+    pane(&view, PaneMessage::Select("tests/stays-read"), &mut native);
+    settle(&mut native);
+    let slug = crate::runtime::slug(NAMED);
+    let [x0, y0, x1, y1] = bounds(&mut native, &format!("rail/{slug}"));
+    let tab = ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
+    pressed_aside(&mut native, tab);
+    assert_eq!(programs(&mut native, &view), ["tests/stays-read", NAMED]);
+    let focused = native.update(|_, cx| view.read(cx).layout(cx).focused());
+    assert_eq!(focused, 0);
 }
 
 /// What is carried goes back with Escape, when a dialog opens over the desk, and when let go where
@@ -2305,7 +2387,23 @@ fn a_notice_picked_under_the_bell_closes_it_and_opens_its_program(cx: &mut TestA
     );
 }
 
-/// The key that opens a view's link in a window of its own does the same for a notice.
+#[gpui_kit::test]
+fn a_notice_opened_aside_closes_the_bell_and_stands_to_the_right_of_what_is_read(
+    cx: &mut TestAppContext,
+) {
+    const PROGRAM: &str = "pane-bell-row-aside";
+    let (app, key, view, mut native) = bell_over(&[CONSOLES_VIEW, PROGRAM], line("A notice"), cx);
+    show(&view, Some(BELL), &mut native);
+    settle(&mut native);
+    let aside = crate::runtime::Intent::OpenAside(format!("duck://{PROGRAM}/room/7"));
+    the_list_asks(&app, key, aside, &mut native);
+    assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
+    assert_eq!(programs(&mut native, &view), [CONSOLES_VIEW, PROGRAM]);
+    let focused = native.update(|_, cx| view.read(cx).layout(cx).focused());
+    assert_eq!(focused, 0, "the notice took the keys");
+}
+
+/// The place a list asks for its notice to open in, with no key held.
 #[gpui_kit::test]
 fn a_notice_picked_for_a_window_opens_in_one_of_its_own(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-bell-row-apart";

@@ -94,6 +94,18 @@ pub struct Holding {
     pub at: Option<(f32, f32)>,
 }
 
+impl Holding {
+    /// Where a link opens that was pressed with these keys down: in place, with the secondary key beside
+    /// what is read, and with Shift too in a pane in front of it.
+    pub fn opens(self, link: String) -> Intent {
+        match (self.secondary, self.shift) {
+            (false, _) => Intent::OpenLink(link),
+            (true, false) => Intent::OpenAside(link),
+            (true, true) => Intent::OpenPane(link),
+        }
+    }
+}
+
 /// One instantiated view: its wasm store and exports, the last frame it
 /// sent, and everything the host keeps on its behalf between ticks — the
 /// events owed to it, its pictures, and the

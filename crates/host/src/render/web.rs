@@ -38,10 +38,23 @@ pub(crate) fn tree_owed(
     None
 }
 
-#[derive(Clone)]
-pub struct Opened(pub String);
+/// A press that opened `link` by the tree itself, which its view hears nothing of, and the keys held at it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    pub link: String,
+    pub held: crate::runtime::Holding,
+}
 
 impl EventEmitter<Opened> for ViewTree {}
+
+impl Opened {
+    pub(super) fn holding(link: String, held: gpui_kit::Modifiers) -> Self {
+        Self {
+            link,
+            held: super::commands::holding(held),
+        }
+    }
+}
 
 /// The pages of a tree's web pieces, by authored path: those the host draws, and those its shell frames;
 /// and the cards a press opened where they stand.
@@ -525,7 +538,7 @@ fn open(
         });
     });
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
-        cx.emit(Opened(leave.0.clone()))
+        cx.emit(Opened::holding(leave.0.clone(), Default::default()))
     });
     let follow = match follows {
         true => reloading(address, &page, cx),
@@ -631,8 +644,8 @@ fn link_line(
             .cursor_pointer()
             .text_color(crate::theme::hsla(crate::theme::palette(cx).link))
             .on_mouse_down(MouseButton::Left, super::ripple::takes_presses(cx))
-            .on_press(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
-                cx.emit(Opened(opened.clone()))
+            .on_press(cx.listener(move |_, press: &gpui_kit::ClickEvent, _, cx| {
+                cx.emit(Opened::holding(opened.clone(), press.modifiers()))
             }))
             .child(link.to_owned()),
         crate::a11y::ink(cx),
@@ -850,7 +863,7 @@ mod tests {
             let _opened = native.update(|_, cx| {
                 let heard = heard.clone();
                 cx.subscribe(&tree, move |_, opened: &Opened, _| {
-                    heard.borrow_mut().push(opened.0.clone())
+                    heard.borrow_mut().push(opened.link.clone())
                 })
             });
             let focused = native.update(|window, cx| {
@@ -1057,7 +1070,7 @@ mod tests {
         let _opened = native.update(|_, cx| {
             let heard = heard.clone();
             cx.subscribe(&tree, move |_, opened: &Opened, _| {
-                heard.borrow_mut().push(opened.0.clone())
+                heard.borrow_mut().push(opened.link.clone())
             })
         });
         native.update(crate::render::draw_frame);

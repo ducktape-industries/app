@@ -991,6 +991,87 @@ fn opening_in_the_background_shows_nothing_new() {
     assert_eq!(programs(&layout), ["task", "files"]);
 }
 
+/// `program` opened aside as the desk does it, onto the first pane that stands to the right.
+fn aside(layout: &mut Layout, program: &'static str, item: &str) -> u64 {
+    let there = layout.beside_the_front(Side::Right).first().copied();
+    let onto = there.filter(|_| layout.shows_every_place());
+    layout.open_aside(program, Some(item.into()), onto, MIN_WIDTH)
+}
+
+#[test]
+fn what_opens_aside_stands_to_the_right_and_what_is_read_keeps_its_place_and_the_keys() {
+    let mut layout = desk(&["pages", "chat"]);
+    let files = aside(&mut layout, "files", "a-file");
+    assert_eq!(seen(&layout), seen(&pair()));
+    assert_eq!(front(&layout), "chat");
+    assert_eq!(tabs(&layout), ["pages", "chat"]);
+    let task = aside(&mut layout, "task", "a-task");
+    assert_eq!(programs(&layout), ["chat", "task"], "no third place");
+    assert_eq!((layout.panes.len(), front(&layout)), (4, "chat"));
+    for (program, item, opened) in [("files", "a-file", files), ("task", "a-task", task)] {
+        assert_eq!(
+            aside(&mut layout, program, item),
+            opened,
+            "its tab is there"
+        );
+        assert_eq!(programs(&layout), ["chat", program]);
+        assert_eq!((layout.panes.len(), front(&layout)), (4, "chat"));
+    }
+    aside(&mut layout, "files", "another-file");
+    assert_eq!(layout.panes.len(), 5, "another thing of the same program");
+    shares_the_desk(&layout);
+}
+
+#[test]
+fn what_opens_aside_with_no_room_for_two_is_one_tab_behind_what_is_read() {
+    let mut layout = desk(&["chat"]);
+    layout.desk = Some((600., 861.));
+    let opened = aside(&mut layout, "files", "a-file");
+    assert_eq!(
+        aside(&mut layout, "files", "a-file"),
+        opened,
+        "a double click"
+    );
+    assert_eq!((programs(&layout), front(&layout)), (vec!["chat"], "chat"));
+    assert_eq!(tabs(&layout), ["chat", "files"]);
+    aside(&mut layout, "task", "a-task");
+    assert_eq!(tabs(&layout), ["chat", "files", "task"]);
+}
+
+#[test]
+fn what_opens_aside_fills_a_desk_or_a_pane_that_shows_nothing() {
+    let mut bare = desk(&[]);
+    aside(&mut bare, "files", "a-file");
+    assert_eq!(seen(&bare), [("files", WHOLE)]);
+    let mut empty = desk(&[EMPTY]);
+    aside(&mut empty, "files", "a-file");
+    assert_eq!(
+        (seen(&empty), empty.panes.len()),
+        (vec![("files", WHOLE)], 1)
+    );
+    let mut beside = pair();
+    beside.load(Content::Empty);
+    beside.focus(index(&beside, "chat"));
+    aside(&mut beside, "task", "a-task");
+    assert_eq!(programs(&beside), ["chat", "task"]);
+    assert_eq!(
+        beside.panes.len(),
+        2,
+        "an empty pane on the right is filled"
+    );
+}
+
+#[test]
+fn what_opens_aside_of_a_pane_shown_alone_stands_where_both_are_seen() {
+    let mut layout = pair();
+    let chat = index(&layout, "chat");
+    layout.focus(chat);
+    layout.toggle_alone(chat);
+    aside(&mut layout, "task", "a-task");
+    assert_eq!(programs(&layout), ["chat", "task"]);
+    assert_eq!(front(&layout), "chat");
+}
+
 #[test]
 fn a_file_naming_panes_wrongly_still_holds_each_once() {
     let panes: Vec<Pane> = ["chat", "files", "task"].map(Pane::new).into();

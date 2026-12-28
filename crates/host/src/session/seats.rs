@@ -72,7 +72,8 @@ pub enum SeatsEvent {
     OpenLink(&'static str, u64, String),
     OpenLinkFrom(&'static str, u64, String, u64),
     OpenWindow(&'static str, u64, String),
-    OpenPane(&'static str, u64, String, bool),
+    OpenPane(&'static str, u64, String),
+    OpenAside(&'static str, u64, String),
     /// From the pane (`program`, `instance`): one of the host's places to
     /// bring up (`host.show`).
     Show(&'static str, u64, view_wire::methods::Place),
@@ -400,12 +401,8 @@ impl Seats {
                 cx.emit(SeatsEvent::OpenLinkFrom(program, instance, link, origin))
             }
             Intent::OpenWindow(link) => cx.emit(SeatsEvent::OpenWindow(program, instance, link)),
-            Intent::OpenPaneBehind(link) => {
-                cx.emit(SeatsEvent::OpenPane(program, instance, link, false))
-            }
-            Intent::OpenPaneInFront(link) => {
-                cx.emit(SeatsEvent::OpenPane(program, instance, link, true))
-            }
+            Intent::OpenPane(link) => cx.emit(SeatsEvent::OpenPane(program, instance, link)),
+            Intent::OpenAside(link) => cx.emit(SeatsEvent::OpenAside(program, instance, link)),
             Intent::Show(place) => cx.emit(SeatsEvent::Show(program, instance, place)),
             Intent::OpenHeld(notice, place) => {
                 cx.emit(SeatsEvent::OpenHeld(instance, notice, place))

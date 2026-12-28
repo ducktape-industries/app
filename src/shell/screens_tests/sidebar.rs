@@ -6,6 +6,7 @@ use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
 use crate::shell::entities::tests::status;
 use crate::shell::layers::tests::{draw_as, pane, polled, show};
+use crate::shell::panes_tests::{pressed_aside, programs, settle};
 use crate::ui::layout::{Content, Side};
 use ducktape_host::session::Link;
 
@@ -188,6 +189,49 @@ fn the_slots_view_moves_the_keys_from_the_persons_press_in_it_until_they_leave(
         [false, true],
         "pressed in a pane"
     );
+}
+
+/// A row of the network's own sidebar pressed twice with the secondary key held: it opens to the right of
+/// the pane in front once, and the second press finds it there.
+#[gpui_kit::test]
+fn a_row_of_the_sidebar_pressed_with_the_key_held_opens_beside_the_pane_in_front(
+    cx: &mut TestAppContext,
+) {
+    use view_wire::methods::Capability;
+    const PANE: &str = "side-aside-pane";
+    const SLOT: &str = "side-aside-slot";
+    const LINKED: &str = "side-aside-linked";
+    let (view, mut native) = open(sidebar(&[PANE, SLOT, LINKED], &[]), cx);
+    let app = entities(&view, &mut native);
+    let network = &app.net.network;
+    let mut row = one_button("general");
+    if let view_wire::Node::Container(view_wire::ContainerNode {
+        interactivity: Some(interactivity),
+        ..
+    }) = &mut row
+    {
+        interactivity.resource = Some(format!("duck://{LINKED}/room/7").into());
+    }
+    crate::runtime::seat_drawing_for_test(network, PANE, 320, one_button("Write"));
+    crate::runtime::seat_drawing_for_test(network, SLOT, 200, row);
+    crate::runtime::declare_for_test(network, SLOT, &[Capability::Host, Capability::Slot]);
+    pane(&view, PaneMessage::Select(PANE), &mut native);
+    let names_the_slot = crate::backend::NodeStatus {
+        roles: abi::Roles::from_iter([(crate::runtime::slot::ROLE, SLOT)]),
+        ..status(7)
+    };
+    polled(&app, names_the_slot, &mut native);
+    settle(&mut native);
+    let read = front(&view, &mut native);
+    let slot = native.debug_bounds("sidebar-slot").expect("the slot");
+    let row = (slot.center().x.into(), slot.center().y.into());
+    for _press in 0..2 {
+        pressed_aside(&mut native, row);
+        let shown = programs(&mut native, &view);
+        assert_eq!(shown, [PANE, LINKED]);
+        assert_eq!(instances(&view, &mut native).len(), 2);
+        assert_eq!(front(&view, &mut native), read, "what is read has the keys");
+    }
 }
 
 #[gpui_kit::test]

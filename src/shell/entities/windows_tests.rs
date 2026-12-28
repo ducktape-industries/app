@@ -687,7 +687,9 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext) {
+fn a_views_link_opens_a_tab_behind_it_where_two_do_not_fit_or_a_pane_in_front(
+    cx: &mut TestAppContext,
+) {
     use crate::runtime::{Intent, intent_for_test};
     use view_wire::methods::Navigation;
     const PROGRAM: &str = "link-pane-view";
@@ -704,16 +706,14 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
             (panes, focused)
         })
     };
-    intent_for_test(
-        &app.net.network,
-        PROGRAM,
-        instance,
-        Intent::OpenPaneBehind(link.clone()),
-    );
-    turn(&app, &mut native);
+    let aside = Intent::OpenAside(link.clone());
+    for _a_double_click in 0..2 {
+        intent_for_test(&app.net.network, PROGRAM, instance, aside.clone());
+        turn(&app, &mut native);
+    }
     let (behind, focused) = panes(&native);
     let [asking, opened] = behind.as_slice() else {
-        panic!("one pane beside the view: {behind:?}");
+        panic!("one tab behind the view: {behind:?}");
     };
     assert_eq!(*asking, instance);
     assert_eq!(focused, instance, "the pane behind took the focus");
@@ -721,12 +721,7 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
         crate::runtime::take_route(&app.net.network, PROGRAM, *opened).as_deref(),
         Some("room/7")
     );
-    intent_for_test(
-        &app.net.network,
-        PROGRAM,
-        instance,
-        Intent::OpenPaneInFront(link),
-    );
+    intent_for_test(&app.net.network, PROGRAM, instance, Intent::OpenPane(link));
     turn(&app, &mut native);
     let (in_front, focused) = panes(&native);
     assert_eq!(in_front.len(), 3, "{in_front:?}");
@@ -755,6 +750,30 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
     assert_eq!(panes(&native).1, in_front[1], "Back stays in its tab");
 }
 
+/// A window of one view has no desk to split: what its view opens aside is in a window beside it.
+#[gpui_kit::test]
+fn a_view_in_a_window_of_its_own_opens_a_link_aside_in_another(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, intent_for_test};
+    const PROGRAM: &str = "link-aside-popped";
+    const LINKED: &str = "link-aside-target";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    let roster = crate::runtime::Roster::listing(&[PROGRAM, LINKED]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    let own = app.windows.update(&mut native, |windows, cx| {
+        windows.pop_out(console, 0, None, None, cx)
+    });
+    let own = own.expect("a window of its own");
+    turn(&app, &mut native);
+    let aside = Intent::OpenAside(format!("duck://{LINKED}/room/7"));
+    intent_for_test(&app.net.network, PROGRAM, instance, aside);
+    turn(&app, &mut native);
+    assert_eq!(window_count(&app, &native), 3);
+    assert_eq!(programs(&app, own, &native), [PROGRAM]);
+    let on_the_console = programs(&app, console, &native);
+    assert!(!on_the_console.contains(&LINKED), "{on_the_console:?}");
+}
+
 #[gpui_kit::test]
 fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &mut TestAppContext) {
     use crate::runtime::{Intent, intent_for_test};
@@ -771,7 +790,7 @@ fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &m
     crate::runtime::seat_for_test(&app.net.network, ASKER, 320);
     let asker = desk_of(&app, console, &native).update(&mut native, |desk, cx| {
         let arrival = ducktape_host::history::Arrival::Front;
-        desk.open_new(ASKER, None, None, true, arrival, cx)
+        desk.open_new(ASKER, None, None, arrival, cx)
     });
     turn(&app, &mut native);
     let is_in_the_call = app.seats.read_with(&native, |seats, cx| {
@@ -781,8 +800,8 @@ fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &m
     assert!(is_in_the_call, "its view is not in the call to begin with");
     let link = format!("duck://{PROGRAM}/call/7");
     for asked in [
-        Intent::OpenPaneInFront(link.clone()),
-        Intent::OpenPaneBehind(link.clone()),
+        Intent::OpenPane(link.clone()),
+        Intent::OpenAside(link.clone()),
         Intent::OpenWindow(link.clone()),
         Intent::OpenLink(link),
     ] {
@@ -3058,18 +3077,15 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
         panic!("one window for the view: {first:?}");
     };
     let asking = panes[0];
-    for in_front in [true, false] {
-        app.windows.update(cx, |windows, cx| {
-            windows.open_link_pane(
-                &windows.home().clone(),
-                &link,
-                Some((PROGRAM, asking)),
-                in_front,
-                cx,
-            )
-        });
-        cx.run_until_parked();
-    }
+    let from = Some((PROGRAM, asking));
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link_pane(&windows.home().clone(), &link, from, cx)
+    });
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link_aside(&windows.home().clone(), &link, from, cx)
+    });
+    cx.run_until_parked();
     let opened = windows_of(cx);
     assert_eq!(
         opened.len(),
@@ -3737,7 +3753,7 @@ fn a_tab_a_link_opens_is_called_by_its_program_only_once_its_name_is_a_wait(
         let link = format!("duck://{ROOMS}/{room}");
         app.windows.update(native, |windows, cx| {
             let from = Some((ROOMS, beside));
-            windows.open_link_pane(&windows.home().clone(), &link, from, true, cx)
+            windows.open_link_pane(&windows.home().clone(), &link, from, cx)
         });
         turn(&app, native);
         crate::runtime::seat_drawing_for_test(&app.net.network, ROOMS, 560, a_screen_read_still());
@@ -3790,7 +3806,7 @@ fn a_tab_a_link_opens_is_called_by_its_program_only_once_its_name_is_a_wait(
     assert_eq!(says(&program, &mut native), others + 1, "a wait, and said");
 }
 
-/// Whichever way a link opens one: on the desk, in a tab in front or behind, in a window of its own.
+/// Whichever way a link opens one: on the desk, in a tab in front, in a window of its own, aside.
 #[gpui_kit::test]
 fn every_pane_a_link_opens_waits_for_the_name_of_its_thing(cx: &mut TestAppContext) {
     const ROOMS: &str = "link-named-once";
@@ -3809,19 +3825,21 @@ fn every_pane_a_link_opens_waits_for_the_name_of_its_thing(cx: &mut TestAppConte
     });
     cx.run_until_parked();
     assert_eq!(waits(console, cx), [true], "on the desk");
-    for in_front in [true, false] {
-        app.windows.update(cx, |windows, cx| {
-            windows.open_link_pane(&windows.home().clone(), &link, None, in_front, cx)
-        });
-        cx.run_until_parked();
-    }
-    assert_eq!(waits(console, cx), [true; 3], "in tabs of their own");
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link_pane(&windows.home().clone(), &link, None, cx)
+    });
+    cx.run_until_parked();
     app.windows.update(cx, |windows, cx| {
         windows.open_link_window(&windows.home().clone(), &link, None, cx)
     });
     cx.run_until_parked();
     let window = popped(&app, console, cx);
     assert_eq!(waits(window, cx), [true], "in a window of its own");
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link_aside(&windows.home().clone(), &link, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(waits(console, cx), [true; 3], "in panes of their own");
 }
 
 #[gpui_kit::test]

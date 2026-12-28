@@ -375,6 +375,7 @@ mod moves;
 mod moving_pictures;
 mod named_scroller;
 mod nested_scroll;
+mod opened_aside;
 mod out_of_sight;
 mod overlay;
 mod own_keys;

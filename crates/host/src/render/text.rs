@@ -461,9 +461,14 @@ impl ViewTree {
         let mut interactive = InteractiveText::new(rich_id, styled);
         self.lifts = pointer::LiftSpec::links(text, marks, || pointer::Laid::Text(layout.clone()));
         let linked = match on_click {
-            Some(handler) if !clickable_ranges.is_empty() => {
-                Some(self.linked_box(&native_id, text, clickable_ranges, *handler, window, cx))
-            }
+            Some(handler) if !clickable_ranges.is_empty() => Some(self.linked_box(
+                &native_id,
+                text,
+                (clickable_ranges, marks),
+                *handler,
+                window,
+                cx,
+            )),
             _ => None,
         };
         if let Some(handler) = *on_hover {

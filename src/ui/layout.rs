@@ -296,6 +296,7 @@ impl Becomes {
 pub(crate) enum PaneMessage {
     Select(&'static str),
     Open(&'static str),
+    Aside(&'static str),
     Another(Content),
     Close(usize),
     /// Every pane with a tab in the strip of this one.
@@ -336,6 +337,14 @@ pub(crate) enum Side {
     Right,
     Top,
     Bottom,
+}
+
+/// Whether `pane` is `content` at `opened_for`, or at its root where nothing is asked of it.
+fn shows(pane: &Pane, content: Content, opened_for: Option<&str>) -> bool {
+    match opened_for {
+        Some(item) => (pane.content == content) & (pane.item() == Some(item)),
+        None => Seat::Root.takes(pane, content),
+    }
 }
 
 impl Layout {
@@ -932,6 +941,47 @@ impl Layout {
         instance
     }
 
+    /// `program` to the right of the pane with the keys, which keeps them: a tab of the pane `onto` that stands
+    /// there, else in a place of its own, else, where none `least` wide has room, a tab behind the one with the
+    /// keys. On a desk that shows nothing it is all of it.
+    pub(crate) fn open_aside(
+        &mut self,
+        program: &'static str,
+        opened_for: Option<String>,
+        onto: Option<u64>,
+        least: f32,
+    ) -> u64 {
+        let read = self.front_pane().filter(|pane| !pane.is_empty());
+        let Some(read) = read.map(|pane| pane.instance) else {
+            return self.open_new(program, opened_for, None, true);
+        };
+        let tab = onto.map(|at| Landing {
+            at: Some(at),
+            ..Landing::default()
+        });
+        let split = Landing {
+            at: Some(read),
+            side: Some(Side::Right),
+            ..Landing::default()
+        };
+        let mut landings = tab.into_iter().chain([split]);
+        if let Some(landing) = landings.find(|it| self.takes(*it, Moving::New(least))) {
+            let opened = self.open_at(program, opened_for, landing);
+            self.give_keys(read);
+            return opened;
+        }
+        let is_it = |pane: &Pane| shows(pane, program.into(), opened_for.as_deref());
+        let tabs = self.front_tabs().into_iter();
+        let covered = tabs
+            .map(|index| &self.panes[index])
+            .find(|pane| (pane.instance != read) & is_it(pane))
+            .map(|pane| pane.instance);
+        match covered {
+            Some(covered) => covered,
+            None => self.open_new(program, opened_for, Some(read), false),
+        }
+    }
+
     /// `content` where `landing` says, with the keys, showing `opened_for` or its root. A pane of it covered
     /// by another is brought out for it, which changes no place on the desk; one in sight stays where it is,
     /// and a second opens. So the room it takes is what `offer` showed, whatever is open already.
@@ -943,10 +993,7 @@ impl Layout {
     ) -> u64 {
         self.settle_on_what_is_seen();
         let content = content.into();
-        let shows = |pane: &Pane| match opened_for.as_deref() {
-            Some(item) => (pane.content == content) & (pane.item() == Some(item)),
-            None => Seat::Root.takes(pane, content),
-        };
+        let shows = |pane: &Pane| shows(pane, content, opened_for.as_deref());
         let at = landing.at.and_then(|at| self.index_of(at));
         let onto_itself = at.filter(|&at| landing.side.is_none() & shows(&self.panes[at]));
         if let Some(index) = onto_itself {

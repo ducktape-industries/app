@@ -8,7 +8,7 @@ use gpui_kit::{App, AsyncApp, Entity};
 use super::Reads;
 #[cfg(not(target_arch = "wasm32"))]
 use super::spotlight::{Arranges, SpotNetwork};
-use super::{ActSpot, Entities, Overlays, Picked, Spot};
+use super::{ActSpot, Entities, Net, Overlays, Picked, Spot};
 use crate::runtime::acts::Ran;
 use crate::shell::WindowKey;
 use ducktape_host::session::NetworkAction;
@@ -127,10 +127,38 @@ pub(crate) fn picked(
         spotlight.update(cx, |spotlight, cx| spotlight.chose_agent(chain, agent, cx));
         return;
     }
-    let ran = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx));
-    let Some(picked) = ran else {
+    if let Some(picked) = submitted(overlays, app, picked_over, picked, cx) {
+        run(app, picked, cx);
+    }
+}
+
+/// A row picked with the key held that opens a link to the right of what is read: `link` is the row's.
+pub(crate) fn picked_aside(
+    overlays: &Entity<Overlays>,
+    app: &Entities,
+    picked_over: WindowKey,
+    (picked, link): (Picked, &str),
+    cx: &mut App,
+) {
+    let Some(picked) = submitted(overlays, app, picked_over, Some(picked), cx) else {
         return;
     };
+    let net = brought(app, &picked, cx);
+    app.windows.update(cx, |windows, cx| {
+        let on = net.unwrap_or_else(|| windows.home().clone());
+        windows.open_link_aside(&on, link, None, cx)
+    });
+}
+
+/// Search is put away and the pick is kept for the next one; none where it asks for more first.
+fn submitted(
+    overlays: &Entity<Overlays>,
+    app: &Entities,
+    picked_over: WindowKey,
+    picked: Option<Picked>,
+    cx: &mut App,
+) -> Option<Picked> {
+    let picked = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx))?;
     let recurs = !matches!(picked.spot, Spot::Act(_));
     if recurs {
         app.prefs.update(cx, |prefs, cx| {
@@ -142,7 +170,7 @@ pub(crate) fn picked(
             windows.lands_on_the_console(picked_over, cx)
         });
     }
-    run(app, picked, cx);
+    Some(picked)
 }
 
 fn lands_on_the_console(spot: &Spot) -> bool {
@@ -220,22 +248,24 @@ fn act_said(app: &Entities, spot: ActSpot, cx: &mut App) {
     .detach();
 }
 
+/// The network the pick is of, in front.
+fn brought(app: &Entities, picked: &Picked, cx: &mut App) -> Option<Net> {
+    let chain = picked.chain.as_deref()?;
+    let net = app.nets.read(cx).of_chain(chain, cx)?;
+    app.windows
+        .update(cx, |windows, cx| windows.bring(&net, cx));
+    Some(net)
+}
+
 pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
-    let Picked { chain, spot } = picked;
+    let net = brought(app, &picked, cx);
     let arranged = |cx: &App| {
         let windows = app.windows.read(cx);
         let own = windows.console().and_then(|key| windows.own(key))?;
         Some(own.desk.clone())
     };
-    let net = match chain.as_deref() {
-        Some(chain) => app.nets.read(cx).of_chain(chain, cx),
-        None => None,
-    };
-    if let Some(net) = &net {
-        app.windows.update(cx, |windows, cx| windows.bring(net, cx));
-    }
     let windows = &app.windows;
-    match (spot, net) {
+    match (picked.spot, net) {
         (Spot::Settings, _) => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
         (Spot::Page(page), _) => {
             windows.update(cx, |windows, cx| windows.open_settings(Some(page), cx))

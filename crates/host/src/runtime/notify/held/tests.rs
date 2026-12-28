@@ -205,6 +205,28 @@ fn a_press_in_the_list_opens_reads_and_lets_go_of_rows_and_nothing_else_does() {
     assert_eq!(answered(&mut view), Err(refusal::MALFORMED_REQUEST.into()));
 }
 
+/// Whatever place the list asked for: the keys held at the press say more.
+#[test]
+fn a_row_pressed_with_the_secondary_key_held_is_read_and_opens_beside_what_is_read() {
+    const HELD: &str = "held-tests-aside";
+    let mut view = view();
+    view.connection.chain = HELD.into();
+    let id = post(&mut center().lock(), HELD, "general", 100);
+    for place in [LinkPlace::Here, LinkPlace::Window] {
+        view.activation = Some(Press::now());
+        view.held = crate::runtime::Holding {
+            secondary: true,
+            ..Default::default()
+        };
+        let asked = NotifyOpen::encode_request(&OpenHeld { id, place });
+        open(&mut view, 1, &asked);
+        assert_eq!(answered(&mut view), Ok(()));
+        let aside = Intent::OpenAside("duck://chat/general".into());
+        assert_eq!(view.intents.pop(), Some(aside));
+    }
+    assert_eq!(center().lock().unread(HELD), 0);
+}
+
 #[test]
 fn what_is_read_or_let_go_of_in_the_list_leaves_the_computers_own_list_too() {
     const HELD: &str = "held-tests-banners";

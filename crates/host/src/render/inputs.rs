@@ -912,7 +912,7 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.activate();
+        self.activate_holding(event.modifiers);
         let Some(Field {
             engine: Engine::Area(state),
             ..

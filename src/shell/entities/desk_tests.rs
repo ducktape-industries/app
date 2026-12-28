@@ -117,7 +117,7 @@ fn back_and_forward_walk_the_places_of_the_tab_in_front_and_turn_to_no_other(
     step(chat, Navigation::Replace(general.clone()), cx);
     step(chat, Navigation::Visit(thread.clone()), cx);
     let files = desk.update(cx, |desk, cx| {
-        desk.open_new("files", None, Some(chat), true, Arrival::Link, cx)
+        desk.open_new("files", None, Some(chat), Arrival::Link, cx)
     });
     step(files, Navigation::Visit(b"notes".to_vec()), cx);
     assert!(
@@ -228,18 +228,18 @@ fn a_pane_a_link_opened_is_one_visit_and_its_view_hears_none_is_before_it(cx: &m
     let asking = front(&desk, cx);
     let page = Navigation::Replace(b"page/7".to_vec());
     desk.update(cx, |desk, cx| desk.navigate(asking, page, cx));
-    let open = |in_front, cx: &mut TestAppContext| {
-        desk.update(cx, |desk, cx| {
-            desk.open_new("chat", None, Some(asking), in_front, Arrival::Link, cx)
-        })
-    };
-    let behind = open(false, cx);
-    let opened = open(true, cx);
+    let aside = desk.update(cx, |desk, cx| {
+        desk.open_aside("chat", None, Some(asking), Arrival::Link, cx)
+    });
+    assert_eq!(front(&desk, cx), asking, "aside of the one that asked");
+    let opened = desk.update(cx, |desk, cx| {
+        desk.open_new("chat", None, Some(asking), Arrival::Link, cx)
+    });
     assert_eq!(front(&desk, cx), opened);
     let linked = Navigation::Visit(b"general/3".to_vec());
     desk.update(cx, |desk, cx| desk.navigate(opened, linked, cx));
     let before = desk.read_with(cx, |desk, _| {
-        [asking, behind, opened].map(|seat| desk.before(seat))
+        [asking, aside, opened].map(|seat| desk.before(seat))
     });
     assert_eq!(before, [false; 3]);
     assert!(!leads_back(&desk, cx));

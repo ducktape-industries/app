@@ -30,9 +30,23 @@ impl Links {
     }
 }
 
-pub(super) type Press = Rc<dyn Fn(usize, gpui_kit::Modifiers, Option<Point<Pixels>>, &mut App)>;
+pub(super) type Press =
+    Rc<dyn Fn(usize, gpui_kit::Modifiers, Option<Point<Pixels>>, &mut Window, &mut App)>;
 
 pub type Down = Rc<Cell<Option<(usize, Point<Pixels>)>>>;
+
+/// The address the words of `range` are a link to, where it is one the app opens.
+fn address(range: &std::ops::Range<usize>, marks: &[wire::TextMark]) -> Option<String> {
+    let covers = |mark: &&wire::TextMark| {
+        let (start, end) = (mark.range.start as usize, mark.range.end as usize);
+        (start <= range.start) & (range.end <= end)
+    };
+    let mut links = (marks.iter().filter(covers)).filter_map(|mark| match &mark.mark {
+        wire::Mark::Link(link) => Some(link),
+        _ => None,
+    });
+    links.find(|link| crate::runtime::openable(link)).cloned()
+}
 
 pub(super) struct Linking {
     handler: u32,
@@ -49,7 +63,7 @@ impl ViewTree {
         &mut self,
         id: &ElementId,
         text: &str,
-        ranges: &[std::ops::Range<usize>],
+        (ranges, marks): (&[std::ops::Range<usize>], &[wire::TextMark]),
         handler: u32,
         window: &Window,
         cx: &mut Context<Self>,
@@ -66,10 +80,16 @@ impl ViewTree {
             .map(|range| text.get(range.clone()).unwrap_or_default().to_owned())
             .collect();
         let view = cx.entity().downgrade();
+        let addresses: Vec<_> = ranges.iter().map(|range| address(range, marks)).collect();
         let press: Press = {
             let view = view.clone();
-            Rc::new(move |index, held, at, cx| {
+            Rc::new(move |index, held, at, window, cx| {
                 let _ = view.update(cx, |this, cx| {
+                    if let Some(link) = &addresses[index]
+                        && this.opens_aside(link, held, window, cx)
+                    {
+                        return;
+                    }
                     this.activate_holding_at(held, at);
                     cx.emit(wire::Event::Select {
                         handler,
@@ -139,7 +159,7 @@ impl ViewTree {
                                 cx.stop_propagation();
                                 let _ =
                                     view.update(cx, |tree, cx| tree.keep_keys_waiting(window, cx));
-                                press(at, event.keystroke.modifiers, None, cx);
+                                press(at, event.keystroke.modifiers, None, window, cx);
                                 return;
                             }
                             _ => return,
@@ -242,7 +262,7 @@ impl Linked {
                 return;
             }
             if !super::dragged_over_words(from, event.position, window, cx) {
-                press(index, event.modifiers, Some(event.position), cx);
+                press(index, event.modifiers, Some(event.position), window, cx);
             }
         });
     }

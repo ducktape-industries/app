@@ -71,9 +71,9 @@ pub(in crate::render) fn link_card(
     let (title, source) = link_label(link);
     let opened = link.to_owned();
     let card = launcher(id, title, source, "icons/link.svg", author, cx);
-    let card = card.on_press(
-        cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| cx.emit(Opened(opened.clone()))),
-    );
+    let card = card.on_press(cx.listener(move |_, press: &gpui_kit::ClickEvent, _, cx| {
+        cx.emit(Opened::holding(opened.clone(), press.modifiers()))
+    }));
     crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
 }
 
@@ -88,18 +88,20 @@ pub(super) fn artifact_card(
     let (title, source) = label(link, Tongue::of(cx));
     let opened = link.to_owned();
     let card = launcher(id, title, source, "icons/file.svg", author, cx);
-    let card = card.on_press(cx.listener(move |tree, _: &gpui_kit::ClickEvent, _, cx| {
-        let os = crate::contract::os();
-        let has_a_view = !crate::runtime::artifact::is_a_blob(&opened);
-        let its_view_has_room = has_a_view && flows && os.artifact_frames().is_some();
-        let sheet = os.artifacts().filter(|_| !its_view_has_room);
-        let shown = shown_in_its_sheet(&opened, sheet, crate::runtime::artifact::serves);
-        match (shown, has_a_view) {
-            (true, _) => {}
-            (false, true) => cx.emit(Opened(opened.clone())),
-            (false, false) => tree.unfold(key.clone(), cx),
-        }
-    }));
+    let card = card.on_press(
+        cx.listener(move |tree, press: &gpui_kit::ClickEvent, _, cx| {
+            let os = crate::contract::os();
+            let has_a_view = !crate::runtime::artifact::is_a_blob(&opened);
+            let its_view_has_room = has_a_view && flows && os.artifact_frames().is_some();
+            let sheet = os.artifacts().filter(|_| !its_view_has_room);
+            let shown = shown_in_its_sheet(&opened, sheet, crate::runtime::artifact::serves);
+            match (shown, has_a_view) {
+                (true, _) => {}
+                (false, true) => cx.emit(Opened::holding(opened.clone(), press.modifiers())),
+                (false, false) => tree.unfold(key.clone(), cx),
+            }
+        }),
+    );
     crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
 }
 

@@ -5,8 +5,8 @@ use crate::shell::entities::{
     ActSpot, Entities, ListFor, Overlay, SessionState, Spot, SpotRow, SpotlightMode,
 };
 use crate::shell::layers::WindowRoot;
-use crate::shell::layers::tests::{is_in_sight, open_now, show};
-use crate::shell::panes_tests::{console, settle};
+use crate::shell::layers::tests::{CONSOLES_VIEW, is_in_sight, open_now, show};
+use crate::shell::panes_tests::{console, pressed_aside, programs, settle};
 use crate::shell::screens_tests::told::{told, word};
 use ducktape_host::runtime::slot;
 use ducktape_host::runtime::slot::errands::Notifier;
@@ -432,6 +432,34 @@ fn where_a_message_was_said_shows_beside_words_longer_than_the_row(cx: &mut Test
     assert!(meta.right() < row.right());
     let (_, beside) = shown(TEXT.to_owned());
     assert!(beside.left() < meta.left(), "it follows a short one");
+}
+
+#[gpui_kit::test]
+fn a_row_pressed_with_the_key_held_opens_to_the_right_of_what_is_read(cx: &mut TestAppContext) {
+    const TEXT: &str = "launchlist";
+    const ROOMS: &str = "acme/chat";
+    let on = ducklink::ChainId::of("spotlight-aside", &[0; 32]).expect("a name and a genesis");
+    let on = on.to_string();
+    slot::find_for_test(&on, SlotFound::default());
+    let link = ducklink::mint(&on, ROOMS, &["general", TEXT]).expect("a link");
+    let message = SlotFoundRow {
+        title: TEXT.into(),
+        link: link.clone(),
+        program: ROOMS.into(),
+        ..SlotFoundRow::default()
+    };
+    let mut typing = Typing::on(on, cx);
+    let roster = crate::runtime::Roster::listing(&[CONSOLES_VIEW, ROOMS]);
+    (typing.app.rail).update(&mut typing.native, |rail, cx| rail.read_off(roster, cx));
+    typing.types(TEXT);
+    typing.finds(TEXT, vec![message]);
+    let row = typing.native.debug_bounds("spotlight-row").expect("a row");
+    let row = (row.center().x.into(), row.center().y.into());
+    pressed_aside(&mut typing.native, row);
+    assert!(!typing.is_open());
+    assert_eq!(typing.ran(), Some(link));
+    let shown = programs(&mut typing.native, &typing.root);
+    assert_eq!(shown, [CONSOLES_VIEW, ROOMS]);
 }
 
 #[gpui_kit::test]

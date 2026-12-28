@@ -2618,7 +2618,9 @@ impl Root {
             SeatsEvent::OpenLinkFrom(_, _, link, origin) => {
                 self.open_link_as(link, Opens::ForALook(*origin), cx)
             }
-            SeatsEvent::OpenPane(_, _, link, _) => self.open_link_as(link, Opens::InANewSeat, cx),
+            SeatsEvent::OpenPane(_, _, link) | SeatsEvent::OpenAside(_, _, link) => {
+                self.open_link_as(link, Opens::InANewSeat, cx)
+            }
             SeatsEvent::OpenHeld(_, notice, place) => self.open_held(notice, *place, cx),
             // the reader's account: the Account tab, as from a header's avatar
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
@@ -5768,7 +5770,7 @@ mod tests {
         let first = root.update(cx, |root, cx| root.open(LINKED, cx));
         run_out(cx);
         let link = format!("duck://{LINKED}/room/7");
-        let asked = SeatsEvent::OpenPane(LINKED, first, link, true);
+        let asked = SeatsEvent::OpenAside(LINKED, first, link);
         cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
         run_out(cx);
         let (top, under) = stack.read_with(cx, |stack, _| (stack.top_seat(), stack.under_seat()));
@@ -5822,7 +5824,8 @@ mod tests {
         run_out(cx);
         let link = format!("duck://{HUDDLE}/call/7");
         for asked in [
-            SeatsEvent::OpenPane(ASKER, asker, link.clone(), true),
+            SeatsEvent::OpenPane(ASKER, asker, link.clone()),
+            SeatsEvent::OpenAside(ASKER, asker, link.clone()),
             SeatsEvent::OpenWindow(ASKER, asker, link.clone()),
             SeatsEvent::OpenLink(ASKER, asker, link),
         ] {

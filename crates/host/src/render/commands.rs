@@ -107,6 +107,14 @@ fn secondary(held: gpui_kit::Modifiers) -> bool {
     }
 }
 
+pub(super) fn holding(held: gpui_kit::Modifiers) -> crate::runtime::Holding {
+    crate::runtime::Holding {
+        secondary: secondary(held),
+        shift: held.shift,
+        at: None,
+    }
+}
+
 pub(super) fn given_by(keystroke: &gpui_kit::Keystroke) -> crate::runtime::Gives {
     crate::runtime::Gives {
         fields: keystroke.key == "enter",
@@ -154,13 +162,30 @@ impl ViewTree {
                     self.text_scale,
                 )
             }),
-            secondary: secondary(held),
-            shift: held.shift,
+            ..holding(held)
         });
         self.activation.set(Some(rt::time::Instant::now()));
         if let Some(key) = self.supplies.perf_key {
             crate::perf::count(key, "activations", 1);
         }
+    }
+
+    /// With the secondary key held, a press on what leads to `link` opens it and is over: neither its view
+    /// nor what is around it hears of it. `false` for any other press, which is the view's own.
+    pub(super) fn opens_aside(
+        &self,
+        link: &str,
+        held: gpui_kit::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_asked = secondary(held);
+        if is_asked {
+            cx.emit(super::web::Opened::holding(link.to_owned(), held));
+            gpui_kit::base::TextSelection::end(window, cx);
+            cx.stop_propagation();
+        }
+        is_asked
     }
 
     /// The activation, taken: the seat moves it to the view.

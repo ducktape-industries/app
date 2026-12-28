@@ -10,7 +10,7 @@ use ducktape_locale::Tongue;
 use tokio::sync::watch;
 
 use super::center::Entry;
-use super::{Posting, center, take_down, wall};
+use super::{Opened, Posting, center, row_opens, take_down, wall};
 use crate::runtime::kernel::{slot, spawn_host_subscription};
 use crate::runtime::wire::methods::{
     self, HeldNotice, HeldNotices, HeldRead, Method as _, NoticeMenu, SlotFace, SlotRail, refusal,
@@ -299,7 +299,14 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     };
     let entry = Arc::new(entry);
     quieted(view, &posting, std::slice::from_ref(&entry));
-    view.intents.push(Intent::OpenHeld(entry, asked.place));
+    let held = std::mem::take(&mut view.held);
+    let opened = held
+        .secondary
+        .then(|| row_opens(posting.chain.clone(), (*entry).clone(), None));
+    view.intents.push(match opened.flatten() {
+        Some(Opened::Link { link, .. }) => held.opens(link),
+        _ => Intent::OpenHeld(entry, asked.place),
+    });
     view.done(id);
 }
 

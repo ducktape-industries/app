@@ -622,8 +622,10 @@ impl OverlayLayer {
         ];
         let about = about.into_iter().flatten().filter(|said| !said.is_empty());
         let about = Words::joined(about, ", ");
-        let runs = move |cx: &mut App| {
-            actions::picked(&overlays, &app, key, Some(ran.clone()), cx);
+        let link = carried.clone();
+        let runs = move |is_aside: bool, cx: &mut App| match link.as_deref().filter(|_| is_aside) {
+            Some(link) => actions::picked_aside(&overlays, &app, key, (ran.clone(), link), cx),
+            None => actions::picked(&overlays, &app, key, Some(ran.clone()), cx),
         };
         let pressed = runs.clone();
         let said = div()
@@ -635,7 +637,7 @@ impl OverlayLayer {
             .aria_selected(picked)
             .when(picked, |row| row.aria_active_descendant_of(&typed))
             .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
-            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| pressed(cx));
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| pressed(false, cx));
         let line = sans(400, design::type_scale::BODY as f32)
             .id(("spotlight/seen", nth))
             .debug_selector(|| "spotlight-row".into())
@@ -648,7 +650,10 @@ impl OverlayLayer {
             .h(px(ROW))
             .cursor_pointer()
             .when(picked, |row| row.bg(ink.raised))
-            .on_click(move |_, _, cx| runs(cx))
+            .on_click(move |press, _, cx| {
+                let held = press.modifiers();
+                runs(held.secondary(cx) & !held.shift, cx)
+            })
             .child(
                 div()
                     .flex_none()

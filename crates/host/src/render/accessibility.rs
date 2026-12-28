@@ -548,6 +548,8 @@ impl ViewTree {
             let consumes = interactivity.consumes_click;
             element = self.takes_its_presses(element, ripples, cx);
             let (path, layer) = (self.authored_path.clone(), self.layer_from);
+            let stands_for =
+                (interactivity.resource.clone()).filter(|link| crate::runtime::openable(link));
             element = element.on_click(cx.listener(
                 move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     if let gpui_kit::ClickEvent::Mouse(click) = event
@@ -557,6 +559,11 @@ impl ViewTree {
                             window,
                             cx,
                         )
+                    {
+                        return;
+                    }
+                    if let Some(link) = &stands_for
+                        && this.opens_aside(link, window.modifiers(), window, cx)
                     {
                         return;
                     }

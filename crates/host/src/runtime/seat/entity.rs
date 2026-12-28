@@ -2760,9 +2760,8 @@ impl Seat {
         self._tree_opened = Some(cx.subscribe(
             &tree,
             |_, _, opened: &crate::render::web::Opened, cx| {
-                cx.emit(crate::runtime::Turn(vec![Intent::OpenLink(
-                    opened.0.clone(),
-                )]))
+                let opens = opened.held.opens(opened.link.clone());
+                cx.emit(crate::runtime::Turn(vec![opens]))
             },
         ));
         self._tree_framed = Some(

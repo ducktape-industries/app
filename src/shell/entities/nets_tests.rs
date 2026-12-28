@@ -1860,8 +1860,14 @@ fn a_link_opened_in_a_window_from_behind_opens_on_that_network(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_link_opened_in_a_pane_from_behind_opens_on_that_network(cx: &mut TestAppContext) {
     use ducktape_host::session::SeatsEvent;
-    let press = |asker, link| SeatsEvent::OpenPane(ASKER, asker, link, true);
+    let press = |asker, link| SeatsEvent::OpenPane(ASKER, asker, link);
     opens_on_its_own_network(press, cx);
+}
+
+#[gpui_kit::test]
+fn a_link_opened_aside_from_behind_opens_on_that_network(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    opens_on_its_own_network(|asker, link| SeatsEvent::OpenAside(ASKER, asker, link), cx);
 }
 
 #[gpui_kit::test]

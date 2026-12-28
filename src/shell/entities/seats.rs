@@ -332,9 +332,14 @@ impl DeskSeats {
                     windows.open_link_window(&on, link, Some((program, *instance)), cx)
                 });
             }
-            SeatsEvent::OpenPane(program, instance, link, in_front) => {
+            SeatsEvent::OpenPane(program, instance, link) => {
                 windows.update(cx, |windows, cx| {
-                    windows.open_link_pane(&on, link, Some((program, *instance)), *in_front, cx)
+                    windows.open_link_pane(&on, link, Some((program, *instance)), cx)
+                });
+            }
+            SeatsEvent::OpenAside(program, instance, link) => {
+                windows.update(cx, |windows, cx| {
+                    windows.open_link_aside(&on, link, Some((program, *instance)), cx)
                 });
             }
             SeatsEvent::OpenHeld(_, notice, place) => {
@@ -424,7 +429,8 @@ fn opens_from(event: &SeatsEvent) -> Option<u64> {
         SeatsEvent::OpenLink(_, instance, _)
         | SeatsEvent::OpenLinkFrom(_, instance, ..)
         | SeatsEvent::OpenWindow(_, instance, _)
-        | SeatsEvent::OpenPane(_, instance, ..)
+        | SeatsEvent::OpenPane(_, instance, _)
+        | SeatsEvent::OpenAside(_, instance, _)
         | SeatsEvent::OpenHeld(instance, ..)
         | SeatsEvent::Show(_, instance, _) => Some(*instance),
         _ => None,

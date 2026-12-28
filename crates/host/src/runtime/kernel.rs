@@ -797,14 +797,6 @@ fn floatable(float: &methods::Float) -> bool {
     (1..=float.width).contains(&float.min_width) && (1..=float.height).contains(&float.min_height)
 }
 
-fn opened_by(held: super::Holding) -> fn(String) -> Intent {
-    match (held.secondary, held.shift) {
-        (false, _) => Intent::OpenLink,
-        (true, false) => Intent::OpenPaneBehind,
-        (true, true) => Intent::OpenPaneInFront,
-    }
-}
-
 fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
     let held = std::mem::take(&mut view.held);
     let kind = methods::LinkVisit::KIND;
@@ -824,13 +816,11 @@ fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
         let refused = format!("`{kind}` needs a press or key");
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }
-    let intent = match (place, origin) {
-        (methods::LinkPlace::Beside, _) => Intent::OpenPaneInFront(link),
-        (methods::LinkPlace::Window, _) => Intent::OpenWindow(link),
-        (methods::LinkPlace::Here, Some(origin)) if !held.secondary => {
-            Intent::OpenLinkFrom(link, origin)
-        }
-        (methods::LinkPlace::Here, _) => opened_by(held)(link),
+    let intent = match (held.secondary, place, origin) {
+        (false, methods::LinkPlace::Beside, _) => Intent::OpenPane(link),
+        (false, methods::LinkPlace::Window, _) => Intent::OpenWindow(link),
+        (false, methods::LinkPlace::Here, Some(origin)) => Intent::OpenLinkFrom(link, origin),
+        (true, _, _) | (false, methods::LinkPlace::Here, None) => held.opens(link),
     };
     view.intents.push(intent);
     view.done(id);
@@ -930,7 +920,7 @@ fn press_link(view: &mut View, id: u64, payload: &[u8]) {
     let held = std::mem::take(&mut view.held);
     let pressed = match held.secondary {
         true => {
-            view.intents.push(opened_by(held)(link));
+            view.intents.push(held.opens(link));
             methods::Pressed::Opened
         }
         false => methods::Pressed::Preview { at: held.at },
@@ -958,7 +948,7 @@ impl View {
 
 /// Whether `link.visit` may open `link`: `duck://` or `https://` with
 /// something after it.
-fn openable(link: &str) -> bool {
+pub(crate) fn openable(link: &str) -> bool {
     ["duck://", "https://"].iter().any(|scheme| {
         link.strip_prefix(scheme)
             .is_some_and(|rest| !rest.is_empty())
