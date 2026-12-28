@@ -94,7 +94,8 @@ pub struct Entry {
     pub body: String,
     pub tag: String,
     pub link: String,
-    /// Unix seconds of the latest notice folded into the row.
+    /// When what the latest notice folded into the row tells happened, in Unix seconds; when that
+    /// notice came here where nobody said.
     pub at: i64,
     /// Notices folded into the row under its tag.
     pub count: u32,
@@ -150,14 +151,16 @@ impl Entry {
 
 /// The item a notice is about and that item's title; empty for a `notify.post`.
 /// One about a change to what concerns the reader (`notify.filed`) names that `change` and a reply's
-/// `thread`. It is `read` when it was read before it came, `done` when the person was done with it
-/// too, and `heard` when another of their devices received it, which raises no banner here.
+/// `thread`, and `at` which Unix second it happened where its network says that. It is `read` when it was
+/// read before it came, `done` when the person was done with it too, and `heard` when another of their
+/// devices received it, which raises no banner here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub item: String,
     pub title: String,
     pub thread: Option<u64>,
     pub change: Option<u64>,
+    pub at: Option<i64>,
     pub read: bool,
     pub done: bool,
     pub heard: bool,
@@ -751,8 +754,8 @@ impl Center {
             .filter(move |entry| entry.concerns(chain))
     }
 
-    /// Newest first: `chain`'s rows and the device's that concern it, merged by when they
-    /// came (each log in its own order). A reader keeps a row by sharing
+    /// Newest first: `chain`'s rows and the device's that concern it, merged by their time
+    /// (`Entry::at`, each log in its own order). A reader keeps a row by sharing
     /// it: one that changed is another from then on.
     pub fn entries(&self, chain: &str) -> impl Iterator<Item = &Arc<Entry>> {
         let mut device = self.device_of(chain).rev().peekable();

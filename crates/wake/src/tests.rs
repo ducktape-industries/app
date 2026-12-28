@@ -446,6 +446,7 @@ fn message(stands: bool, words: Option<Words>, said: Option<Drawn>) -> Open<Answ
         words: words.map(Open::from),
         said: Grown(said.map(|said| (ProgramId::from(RENAMED), Open::from(said)))),
         thread: Grown(None),
+        at: Grown(None),
     })
 }
 

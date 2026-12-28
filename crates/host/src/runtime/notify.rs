@@ -366,6 +366,7 @@ fn filed(view: &mut View, id: u64, payload: &[u8]) {
         item: filed.item,
         title: filed.title,
         thread: filed.thread,
+        at: filed.at.and_then(|at| i64::try_from(at).ok()),
         ..change(filed.seq, filed.news)
     };
     file(view, id, &filed.program, filed.notice, about);

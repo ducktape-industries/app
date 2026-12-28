@@ -102,12 +102,12 @@ fn named(parts: &[&str], nth: u64) -> u64 {
 }
 
 /// One row out of two records of it. Where both count the same notices they are one, marked read, answered or over by
-/// either; else the later one's words stand.
+/// either; else the later one's words stand: of the later change, or that came later where neither tells one.
 fn joined(kept: (u64, Arc<Entry>), more: (u64, Arc<Entry>)) -> (u64, Arc<Entry>) {
     let same = kept.1.count == more.1.count;
     let rank = |entry: &Entry| match same {
-        true => (!entry.pending_message, entry.at, entry.count),
-        false => (true, entry.at, entry.count),
+        true => (!entry.pending_message, entry.change, entry.at, entry.count),
+        false => (true, entry.change, entry.at, entry.count),
     };
     let ((arrival, mut entry), other) = match rank(&more.1) < rank(&kept.1) {
         true => (kept, more.1),
@@ -124,7 +124,7 @@ fn joined(kept: (u64, Arc<Entry>), more: (u64, Arc<Entry>)) -> (u64, Arc<Entry>)
     (arrival, entry)
 }
 
-/// A chain's rows: in the order they came (their second, then their turn), by id, and by the
+/// A chain's rows: in the order of their time (`Entry::at`, then the turn they came in), by id, and by the
 /// conversation and message each links to; and the ids changed since the journal last took them.
 #[derive(Default)]
 pub(super) struct Rows {
@@ -1320,6 +1320,7 @@ impl Log {
                     row.read |= about.read;
                     row.attributed = about.change.is_some();
                     row.change = about.change;
+                    row.at = about.at.unwrap_or(row.at);
                     row.item = about.item;
                     row.item_title = about.title;
                     row.thread = about.thread;
@@ -1341,6 +1342,7 @@ impl Log {
             .find(|entry| entry.program == program && entry.filing() == filing)
             .map(|entry| entry.id);
         let folded = folded.and_then(|id| self.rows.remove(id));
+        let at = about.at.unwrap_or(wall);
         let mut entry = match folded.map(Arc::unwrap_or_clone) {
             Some(mut entry) => {
                 entry.count += 1;
@@ -1351,7 +1353,7 @@ impl Log {
                 entry.body = post.body;
                 entry.link = post.link;
                 entry.view = view.to_owned();
-                entry.at = wall;
+                entry.at = at;
                 entry.rings = rings;
                 entry.until = post.until;
                 entry.waiting = waiting;
@@ -1370,7 +1372,7 @@ impl Log {
                 own: None,
                 tag: post.tag,
                 link: post.link,
-                at: wall,
+                at,
                 count: 1,
                 read: about.read,
                 thread: about.thread,

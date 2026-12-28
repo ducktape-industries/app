@@ -1,7 +1,7 @@
 //! The notices the notifier of the program in a network's `sidebar` role files, and what the words of one
 //! from before `notify.filed` come to.
 use super::*;
-use crate::runtime::notify::{Entry, HOST, center};
+use crate::runtime::notify::{Entry, HOST, center, wall};
 use methods::{Delivery, FiledNotice, NoticeNews, NoticeTold, Notification, UnfiledNotices};
 
 const SIDEBAR: &str = "filing-tests-sidebar";
@@ -62,6 +62,10 @@ fn words() -> Notification {
 }
 
 fn about(account: u64, news: NoticeNews) -> Vec<u8> {
+    made_at(account, news, None)
+}
+
+fn made_at(account: u64, news: NoticeNews, at: Option<u64>) -> Vec<u8> {
     methods::NotifyFiled::encode_request(&FiledNotice {
         account,
         seq: 42,
@@ -71,6 +75,7 @@ fn about(account: u64, news: NoticeNews) -> Vec<u8> {
         item: "r1".into(),
         title: "general".into(),
         thread: Some(3),
+        at,
     })
 }
 
@@ -117,6 +122,29 @@ fn the_sidebars_notifier_files_a_notice_as_it_words_it_and_takes_it_back() {
         None
     );
     assert!(rows(chain)[0].read);
+}
+
+#[test]
+fn a_notice_filed_late_says_when_it_happened_and_not_when_it_came() {
+    let chain = "filing#3a1b2c3d";
+    let _bound = bound(chain);
+    let mut sidebar = notifier(SIDEBAR, chain);
+    let mut files = |at| {
+        let filed = made_at(READER, NoticeNews::New, at);
+        assert_eq!(sends(&mut sidebar, "notify.filed", filed), None);
+        let [row] = &rows(chain)[..] else {
+            panic!("one row");
+        };
+        (row.at, row.count)
+    };
+    let last_evening = wall() - 40_000;
+    let made = |after: i64| u64::try_from(last_evening + after).ok();
+    assert_eq!(files(made(0)), (last_evening, 1));
+    assert_eq!(files(made(60)), (last_evening + 60, 2), "the newer one's");
+    let asked = wall();
+    let (came, count) = files(None);
+    assert!(came >= asked, "of one nobody dates, when it came");
+    assert_eq!(count, 3);
 }
 
 #[test]

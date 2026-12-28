@@ -777,7 +777,10 @@ number; and it is refused for an account the reader is not. What it filed under 
 says that was taken back (`notify.unfiled`), under whichever program. A sidebar from before
 those says `notify.told` or `notify.change`, whose words stand alone under its own name,
 with no item and no link of their own. It is filed read where the person read it on any of their
-devices; one that another device only received stays unread and raises no banner.
+devices; one that another device only received stays unread and raises no banner. Its row is of the
+time it was made, which the notifier says with it, so a device that was closed shows how old it is and
+not when it heard of it, and a read one a week old goes; where the network does not say, the row is of
+the time it came.
 
 The app's own notices, an update ready or installed, are the device's and no view's: no
 word on a view is asked, each stands in the centre beside every network's rows under the
