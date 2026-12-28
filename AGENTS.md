@@ -86,8 +86,8 @@ kept few by changing the app less, never by holding one back (orthory, QA 7754).
   GitHub, and nobody opens a pull request or an issue there.
 - Forge runs `.forge/workflows/gates.toml` in `main`'s merge line: once, on the squash commit a change lands,
   a required status. `lint.toml` runs on each change opened or given a new head, so a format, lint or
-  dependency-gate failure, native or for a page, shows before the change asks to merge; its jobs are required
-  too, and what passed on the head stands for the squash. A push to `main` runs `lint.toml` again, `host.toml`
+  dependency-gate failure, native or for a page, shows on the change itself; its jobs are required
+  too, and what it says on the head, passed or failed, stands for the squash. A push to `main` runs `lint.toml` again, `host.toml`
   (the host built with features no other job turns on) and `web.toml` (every test written for a browser), and
   a red one is told in the conversation of the change that landed, for its author to fix. It also runs
   `release-development.toml`, the development release: one build at a time, each to its end, then the newest

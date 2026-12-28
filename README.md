@@ -651,8 +651,9 @@ that fails stops the build, so the changes behind wait for no more of it; what w
 tested, and a second crate the change breaks may be named only in its next round. A test of state the whole
 process shares starts itself again in a process of its own (`crate::alone`). `lint.toml`'s `gates` runs gpui's
 own tests for a change that touches it, and its scripts beside clippy, so one run names the red of each. What
-`lint.toml` passed on a change's head stands for its squash (`stands`, in programs
-`crates/app/forge-ci/README.md`), and the merge line runs it only where the head did not pass. `host.toml`
+`lint.toml` says on a change's head, passed or failed, stands for its squash (`stands`, in programs
+`crates/app/forge-ci/README.md`): the merge line waits for a run that still goes, and runs the file itself only
+where the head's run said nothing. `host.toml`
 builds the host with the features no other job turns on, and `web.toml` runs every test written for a browser,
 both on a push to `main` and not in the line, since a landing seldom moves their answers; a red one is told in
 the conversation of the change that landed. A unit test the pods sandbox cannot run (it allows no UDP and no
