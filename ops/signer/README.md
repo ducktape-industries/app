@@ -28,7 +28,7 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist`, `widgets-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/macos/<UUID>.dSYM.tar.gz`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the Mac build's symbols, the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and the node release as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun |
-| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>`, `ducktape-found-<platform>` and `git-remote-duck-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, and that build's `source.json`; `inputs/source/` (`core/`, `programs/` and `app/`, each a copy of that repository git reads from static files); `SIGNER_ENV_SOURCE`, the repository core's code is in | nothing; it refuses a `SIGNER_ENV_CHANNEL` other than `stable`, and uploads to R2 under `ducktape/` the programs pack by `programs_time`, `anchors_time` and, when `release.json` names codes or a page, `codes_time` and `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. It writes the download page to `app/index.html`, then `release.signed.json` and `release.json` last. |
+| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>`, `ducktape-found-<platform>`, `git-remote-duck-<platform>` and `ducktape-sealed-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, and that build's `source.json`; `inputs/source/` (`core/`, `programs/` and `app/`, each a copy of that repository git reads from static files); `SIGNER_ENV_SOURCE`, the repository core's code is in | nothing; it refuses a `SIGNER_ENV_CHANNEL` other than `stable`, and uploads to R2 under `ducktape/` the programs pack and `ducktape-sealed` by `programs_time`, `anchors_time` and, when `release.json` names codes or a page, `codes_time` and `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. It writes the download page to `app/index.html`, then `release.signed.json` and `release.json` last. |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight, where the internal testers alone get the build |
 | `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` |
 
@@ -55,7 +55,9 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
 - **ducktape-mirror** publishes the node release core's `.forge/workflows/release-ducktape-stable.toml`
   builds, for its `mirror` job, under `ducktape/` (core `ops/README.md` § A
   ducktape release). It checks each file against its sha256, then uploads to that folder in R2: the
-  programs pack and the web archive first (immutable, named by their sha256),
+  programs pack and the web archive first (immutable, named by their sha256), with each platform's
+  `ducktape-sealed-<platform>` (a person's encrypted conversations and folders from a terminal, programs
+  `crates/sdk/ducktape-sealed`) and its `.sha256`,
   then each platform's `ducktape-<platform>`, `halo-<platform>` (the halo binary),
   `ducktape-found-<platform>` (the founding CLI, app `crates/found`) and `git-remote-duck-<platform>`
   (git's helper for `duck://` links alone, core `crates/git-remote-duck`), each with its `.sha256`, then
@@ -65,7 +67,9 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
   whose file names the networks the pack recommends; for a pack that founds from released codes, `codes`,
   `codes_time`: the commit of the repository that lists them; and, for a pack that holds a web app, `page`,
   `page_time`: the app commit it was built from), under `binaries` each ducktape binary's url, sha256 and size, under `halo` each halo
-  binary's, under `found` each ducktape-found binary's and under `git` each git-remote-duck binary's. A ducktape and a halo name `blob` too, the id (sha256) a network keeps them
+  binary's, under `found` each ducktape-found binary's and under `git` each git-remote-duck binary's, and under
+  `commands`, by its name and then by platform, each command built of programs: `ducktape get` puts whatever stands
+  there beside `ducktape`, so a command joins by its name in this tool and a build in core's `ops/release-ducktape.sh`. A ducktape and a halo name `blob` too, the id (sha256) a network keeps them
   under once it votes that core: a node offers its network the release's core by it, before anyone downloads one.
   `source` says what the node and halo binaries are built from, so a vote for that core carries it and anyone
   builds them again (core `ducktape core check`): the `repository` the job names in env `SOURCE`, and from the
@@ -92,7 +96,7 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
   the first complete build at the same or newer core supplies its missing app version.
   Repeated commits do not advance. Different commits with the same date cannot be ordered.
   Neither core nor app may go backwards: either one advancing replaces the whole binary set. The
-  pack does the same with programs, anchors, codes and page, so one made of newer codes alone goes out too. A record that names no anchors, codes or page yet
+  pack does the same with programs, anchors, codes and page, and the commands built of programs with it, so one made of newer codes alone goes out too. A record that names no anchors, codes or page yet
   takes the first pack that does. The two halves can stand at different app commits, so each names its own.
   Core and this repository land apart, so both kinds of core release are taken, and the web archive goes
   up with the half that needs it. A `release.json` that names a page comes with a pack that holds it: the

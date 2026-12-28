@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, and the web pack with each node, halo, ducktape-found and git-remote-duck binary and its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
-# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names them, the released codes and the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, ducktape-sealed, and the web pack with each node, halo, ducktape-found and git-remote-duck binary, each binary with its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
+# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names them, the released codes and the page's app, and the commands built of programs go with it; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -32,6 +32,16 @@ def packed(name):
         sys.exit(f"ducktape-mirror: the {name} pack handed over is not {name}-{pack_sha}.tar.zst")
     shutil.copy(pack, staged / pack.name)
     return pack.name
+def named(kind, platform, part):
+    name = f"{kind}-{platform}"
+    binary = inputs / platform / name
+    written = (inputs / platform / f"{name}.sha256").read_text().split()
+    if not binary.is_file() or written != [sha(binary), name]:
+        sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
+    for file in (name, f"{name}.sha256"):
+        shutil.copy(inputs / platform / file, staged / file)
+        handed[part].append(file)
+    return {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
 handed = {"record": json.loads((inputs / "programs" / "release.json").read_text()), "pack": [], "binaries": [], "listed": {}}
 pack = packed("programs")
 if pack != handed["record"]["pack"]:
@@ -46,17 +56,10 @@ handed["record"].update(app=app, app_time=app_time)
 binaries, halos, founds, gits = {}, {}, {}, {}
 for platform in platforms:
     for kind, listed in (("ducktape", binaries), ("halo", halos), ("ducktape-found", founds), ("git-remote-duck", gits)):
-        name = f"{kind}-{platform}"
-        binary = inputs / platform / name
-        written = (inputs / platform / f"{name}.sha256").read_text().split()
-        if not binary.is_file() or written != [sha(binary), name]:
-            sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
-        listed[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
+        listed[platform] = named(kind, platform, "binaries")
         if kind in ("ducktape", "halo"):
-            listed[platform]["blob"] = kept_as(binary)
-        for file in (name, f"{name}.sha256"):
-            shutil.copy(inputs / platform / file, staged / file)
-            handed["binaries"].append(file)
+            listed[platform]["blob"] = kept_as(inputs / platform / f"{kind}-{platform}")
+handed["record"]["commands"] = {command: {platform: named(command, platform, "pack") for platform in platforms} for command in ("ducktape-sealed",)}
 handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds, "git": gits}
 built = {platform: inputs / platform / "source.json" for platform in platforms}
 built = {platform: json.loads(path.read_text()) for platform, path in built.items() if path.is_file()}
@@ -103,7 +106,7 @@ staged, held_path, folder = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 handed = json.loads((staged / "handed.json").read_text())
 record = handed["record"]
 MADE_FROM = {made: f"{made}_time" for made in ("programs", "anchors", "codes", "page")}
-PACK = ("pack", *MADE_FROM, *MADE_FROM.values())
+PACK = ("pack", "commands", *MADE_FROM, *MADE_FROM.values())
 NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "git", "source")
 held = {}
 if held_path.is_file():
@@ -136,7 +139,7 @@ if min(pack + node) < 0:
 packed, noded = ({key: held[key] for key in part if key in held} for part in (PACK, NODE))
 order = []
 if max(pack) > 0:
-    packed = {key: record[key] for key in ("pack", *made_from, *made_from.values())}
+    packed = {key: record[key] for key in ("pack", "commands", *made_from, *made_from.values())}
     order += handed["pack"]
 if max(node) > 0:
     noded = {**{key: record[key] for key in ("commit", "time", "app", "app_time")}, **handed["listed"]}
