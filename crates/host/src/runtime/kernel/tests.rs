@@ -2,6 +2,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 mod door;
+mod filing;
 mod finding;
 mod node_methods;
 mod tells;
@@ -302,11 +303,20 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "notify.titles"
                 | "notify.endings"
                 | "notify.items_of"
+                | "notify.filed"
+                | "notify.unfiled"
+                | "notify.told"
+                | "notify.change"
                 | "host.reads_owed"
                 | "host.reads_taken"
                 | "host.reads_told"
                 | "slot.typed"
                 | "slot.found"
+                | "slot.askable"
+                | "slot.questions"
+                | "slot.reports"
+                | "slot.send"
+                | "slot.done"
         ) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
@@ -2076,6 +2086,11 @@ fn what_a_screen_asks_by_the_id_its_program_was_written_as_goes_to_that_program(
             (call.target.as_str(), &call.body[..]),
             (named, &[1, 2, 3][..])
         );
+        let inside = methods::Call {
+            target: id.into(),
+            body: vec![1, 2, 3],
+        };
+        assert_eq!(node::enclosed(&mut view, 9, inside), Some(call));
     }
 
     press(&mut view);

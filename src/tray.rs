@@ -27,7 +27,6 @@ mod tests;
 
 const NEEDS_YOU_SHOWN: usize = 3;
 const PLACES_SHOWN: usize = 4;
-const MESSAGES: &str = "chat";
 const WIDTH: usize = 40;
 const MORNING: i64 = 8 * 3_600;
 
@@ -355,21 +354,20 @@ struct Place<'a> {
     count: u32,
 }
 
-fn room_of(tag: &str) -> &str {
-    match tag.rsplit_once("/thread/") {
-        Some((room, root)) if root.parse::<u64>().is_ok() => room,
-        _ => tag,
-    }
+#[derive(PartialEq, Eq, Hash)]
+enum PlaceKey<'a> {
+    Item(&'a str, &'a str),
+    Row(u64),
 }
 
-fn place_of(entry: &Entry, t: Tongue) -> (String, String) {
-    let is_message = entry.program == MESSAGES && !entry.attention;
-    match is_message {
+fn place_of(entry: &Entry, t: Tongue) -> (PlaceKey<'_>, String) {
+    let is_of_an_item = !entry.item.is_empty() && !entry.item_title.is_empty();
+    match is_of_an_item && !entry.attention {
         true => {
-            let room = room_of(&entry.tag);
-            (room.to_owned(), room.trim_start_matches('@').to_owned())
+            let key = PlaceKey::Item(&entry.program, &entry.item);
+            (key, entry.item_title.clone())
         }
-        false => (format!("row/{}", entry.id), entry.said(t).0.into()),
+        false => (PlaceKey::Row(entry.id), entry.said(t).0.into()),
     }
 }
 
@@ -379,7 +377,7 @@ fn unread(seen: &Seen) -> Vec<Item> {
         .collect();
     newest_first.sort_by_key(|entry| Reverse((entry.at, entry.id)));
     let mut places: Vec<Place> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut at: HashMap<PlaceKey<'_>, usize> = HashMap::new();
     for newest in newest_first {
         let (key, label) = place_of(newest, seen.tongue);
         let place = *at.entry(key).or_insert_with(|| {

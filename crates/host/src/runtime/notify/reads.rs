@@ -4,11 +4,41 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use conversations::ReadPosition;
+use serde::{Deserialize, Serialize};
 use view_wire::methods::{ReadMark, ReadPlace};
 
 use super::center::Entry;
 use super::chain_log::{message_of, place_of, position_of};
+
+/// How far a conversation is read, as the log keeps it: every place up to `since`, the timeline up to
+/// `timeline`, and each thread up to its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ReadPosition {
+    pub(super) since: u64,
+    pub(super) timeline: u64,
+    pub(super) threads: BTreeMap<u64, u64>,
+}
+
+impl ReadPosition {
+    pub(super) fn cursor(&self, thread: Option<u64>) -> u64 {
+        let own = match thread {
+            None => Some(self.timeline),
+            Some(root) => self.threads.get(&root).copied(),
+        };
+        own.unwrap_or_default().max(self.since)
+    }
+
+    pub(super) fn join(&mut self, other: &Self) {
+        self.since = self.since.max(other.since);
+        self.timeline = self.timeline.max(other.timeline).max(self.since);
+        for (root, to) in &other.threads {
+            let held = self.threads.entry(*root).or_insert(*to);
+            *held = (*held).max(*to);
+        }
+        let since = self.since;
+        self.threads.retain(|_, to| *to > since);
+    }
+}
 
 /// What a mark is about: the record keeps one row of each.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,7 +60,7 @@ impl Subject {
     }
 }
 
-/// The last attribution change of its subject the person saw the notice of, and the last they were
+/// The last change of its subject the person saw the notice of, and the last they were
 /// done with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Through {

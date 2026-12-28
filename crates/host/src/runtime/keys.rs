@@ -265,7 +265,7 @@ async fn opened<'a>(seat: &'a mut Seat, disk: &Disk) -> Result<&'a Kept, wire::E
     let kept = match seat.kept.take() {
         Some(kept) => kept,
         None => {
-            let chain = mls_view::network(&disk.chain).into_bytes();
+            let chain = mls_keys::network(&disk.chain).into_bytes();
             Kept::open(disk, NAMES, chain, disk.account, mls_keys::group_id).await?
         }
     };

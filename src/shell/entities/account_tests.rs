@@ -18,6 +18,8 @@ use noded_client::join::{Unjoined, failed};
 
 const EMPTY: &str = Content::Empty.word();
 const HELP: &str = Content::Help.word();
+const ROOMS: &str = "ducktape-industries/chat";
+const SIDEBAR: &str = "account-tests-sidebar";
 const UNREACHABLE_NODE: &str = "";
 const AB: &str = "abababababababababababababababababababababababababababababababab";
 const CD: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
@@ -1053,6 +1055,21 @@ fn lists(entities: &Entities, programs: &[&str], cx: &mut TestAppContext) {
         .update(cx, |rail, cx| rail.read_off(roster, cx));
 }
 
+/// The sidebar of the network `chain`, whose view says that a new window opens [`ROOMS`] first. A desk
+/// is kept by its network, so each desk a test counts on being new has a network of its own.
+fn starts_with_rooms(entities: &Entities, chain: &str, cx: &mut TestAppContext) {
+    entities.session.update(cx, |session, cx| {
+        let known = ducktape_host::session::KnownState::load();
+        let mut state = ducktape_host::session::SessionState::booted(&known);
+        state.chain = chain.into();
+        session.seed(state, cx);
+    });
+    let network = &entities.net.network;
+    let roles = abi::Roles::from_iter([(crate::runtime::slot::ROLE, SIDEBAR)]);
+    network.roster().bind(Some(roles));
+    crate::runtime::seat_starting_for_test(network, SIDEBAR, "@ducktape-industries/chat");
+}
+
 #[gpui_kit::test]
 fn a_new_account_on_a_network_without_rooms_opens_on_help_alone(cx: &mut TestAppContext) {
     let (entities, key) = desktop(cx);
@@ -1066,15 +1083,15 @@ fn a_new_account_on_a_network_without_rooms_opens_on_help_alone(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_new_account_is_greeted_once_its_networks_programs_are_read(cx: &mut TestAppContext) {
-    const ROOMS: &str = "ducktape-industries/chat";
     let greeted: [(&[&str], &[&str]); 4] = [
-        (&[ROOMS], &[ROOMS, HELP]),
+        (&[ROOMS, SIDEBAR], &[ROOMS, HELP]),
+        (&[ROOMS], &[HELP]),
         (&["files"], &[HELP]),
-        (&["one/chat", "two/chat"], &[HELP]),
         (&[], &[HELP]),
     ];
-    for (listed, opens) in greeted {
+    for (nth, (listed, opens)) in greeted.into_iter().enumerate() {
         let (entities, key) = desktop(cx);
+        starts_with_rooms(&entities, &format!("greeted-{nth}#0a1b2c3d"), cx);
         entities
             .account
             .update(cx, |account, cx| account.welcome(cx));
@@ -1233,9 +1250,9 @@ fn an_account_whose_keys_are_not_counted_yet_is_told_nothing_of_them(cx: &mut Te
 
 #[gpui_kit::test]
 fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
-    const CHAT: &str = "ducktape-industries/chat";
     let (entities, key) = desktop(cx);
-    lists(&entities, &[CHAT], cx);
+    starts_with_rooms(&entities, "signed-up#0a1b2c3d", cx);
+    lists(&entities, &[ROOMS, SIDEBAR], cx);
     let account = &entities.account;
     let signing_in = |entities: &Entities, cx: &mut TestAppContext| {
         entities.screen.update(cx, |screen, cx| {
@@ -1260,7 +1277,7 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
     });
     assert_eq!(shown(&entities.screen, cx), "Desk");
     let open = programs(&entities, key, cx);
-    let rooms = open.contains(&CHAT);
+    let rooms = open.contains(&ROOMS);
     let help = open.contains(&HELP);
     assert!(
         rooms && help && open.len() == 2,
@@ -1268,7 +1285,7 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
     );
     assert_eq!(
         active(&entities, cx),
-        Some(CHAT),
+        Some(ROOMS),
         "its rooms, help being no program"
     );
     assert!(welcome(cx), "a new account is greeted");

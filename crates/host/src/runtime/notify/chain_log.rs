@@ -8,7 +8,7 @@ use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use conversations::ReadPosition;
+use resource_path::ResourcePath;
 use view_wire::methods::{
     NoticeKind, Notification, PartRead, ReadMark, ReadPart, ReadPlace, ReadStart, ReadsTaken,
     SlotItem,
@@ -21,7 +21,7 @@ use super::center::{
     About, CARRIED_KEPT, DEVICE_ROW_ID_BIT, Entry, Filing, Notice, UnreadItem, UnreadTalk, WEEK,
     notifications_dir, rings,
 };
-use super::reads::{Joined, Passed, Reads, Subject};
+use super::reads::{Joined, Passed, ReadPosition, Reads, Subject};
 
 pub(super) const READ_KEPT_FOR: i64 = WEEK;
 
@@ -1344,14 +1344,14 @@ pub(crate) fn log_path(network: &str) -> Option<PathBuf> {
     Some(notifications_dir().join(format!("{file}.jsonl")))
 }
 
+/// The conversation a message's link names and its number there: the link of a numbered thing said
+/// about a resource, whichever program it is under.
 pub(super) fn message_of(link: &str) -> Option<(String, u64)> {
     let link = ducklink::Link::parse(link).ok()?;
-    if link.program != conversations::PROGRAM {
-        return None;
-    }
     let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
-    let (at, seq) = conversations::link::of(&tail)?;
-    Some((conversations::link::path(&at, None).join("/"), seq?))
+    let named = ResourcePath::read(&tail)?;
+    let seq = named.number?;
+    Some((named.place().segments().join("/"), seq))
 }
 
 /// Whether `link` is of another network than `chain`.
@@ -1389,8 +1389,7 @@ pub(super) fn place_of(conversation: &str, position: &ReadPosition) -> ReadPlace
 
 pub(super) fn program_of(conversation: &str) -> Option<String> {
     let path: Vec<&str> = conversation.split('/').collect();
-    let (at, _) = conversations::link::of(&path)?;
-    Some(at.resource.program)
+    Some(ResourcePath::read(&path)?.program)
 }
 
 #[cfg(test)]

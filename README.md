@@ -362,8 +362,11 @@ newest Linux archive of each channel.
   `host.random`, `spotlight.found` (what every network found for the text typed in Spotlight, or,
   marked `earlier` until it answers that text, for the one before it; told only to the view that
   lays it out; ARCHITECTURE.md, What lays Spotlight out), `slot.typed` and `slot.found` (the text typed
-  in Spotlight and those asked beside it, and what a network's own finder found for each; that
-  network's `sidebar` program's notifier alone), `host.pages` (the app's own pages by name, for `host.show` to bring up at a
+  in Spotlight and those asked beside it, and what a network's own finder found for each),
+  `slot.askable`, `slot.questions`, `slot.reports`, `slot.send` and `slot.done` (whom the person can ask
+  there, what they ask and report, the one op each takes, and how it ended), `notify.filed` and
+  `notify.unfiled` (a finished notice, and one taken back), all of them that network's `sidebar`
+  program's notifier alone, `host.locale` (the reader's languages, for a notifier), `host.pages` (the app's own pages by name, for `host.show` to bring up at a
   press), and `voice.open`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its

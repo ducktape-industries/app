@@ -55,7 +55,6 @@ pub struct AccountState {
     pub welcome: bool,
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
-    pub askable: Option<AskableAgents>,
     pub recovery: backend::RecoveryWords,
     pub recovery_made: bool,
     pub keys_kept: KeysKept,
@@ -144,15 +143,6 @@ impl Approving {
             Approving::Sent(_) => None,
         }
     }
-}
-
-/// The agents harness says `reader` may ask on `network`, as Spotlight's Ask offers them, or
-/// why they could not be read: read each time the account resolves.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AskableAgents {
-    pub network: String,
-    pub reader: u64,
-    pub read: Result<Vec<backend::quickchat::AskableAgent>, Phrase>,
 }
 
 /// Where this device stands on the network in hand, as every surface that shows the account draws it.
@@ -1101,7 +1091,6 @@ impl Account {
             cx,
         );
         if let Some(reader) = reader {
-            self.read_askable(reader, cx);
             self.move_key(reader, cx);
             self.read_recovery_words(cx);
         }
@@ -1189,21 +1178,6 @@ impl Account {
                 tracing::info!(target: "ducktape::app", %error, "the account's recovery key was not read")
             }
         }
-    }
-
-    fn read_askable(&mut self, reader: u64, cx: &mut Context<Self>) {
-        let (client, asked) = (self.client(), self.seat.clone());
-        let network = asked.network().to_owned();
-        let work = async move { backend::quickchat::askable(&client, &asked, reader).await };
-        spawn_on_runtime(cx, work, move |this, read, cx| {
-            let askable = AskableAgents {
-                network,
-                reader,
-                read,
-            };
-            this.edit(|state| state.askable = Some(askable), cx);
-        })
-        .detach();
     }
 
     pub fn recovery_key_start(&mut self, phrase: Secret, cx: &mut Context<Self>) {

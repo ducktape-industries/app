@@ -25,9 +25,22 @@ pub fn says(cx: &gpui_kit::App, english: impl Into<Text>, korean: impl Into<Text
     Tongue::of(cx).says(english, korean)
 }
 
+fn told() -> &'static tokio::sync::watch::Sender<Vec<String>> {
+    static TOLD: std::sync::OnceLock<tokio::sync::watch::Sender<Vec<String>>> =
+        std::sync::OnceLock::new();
+    TOLD.get_or_init(tokio::sync::watch::Sender::default)
+}
+
+/// The languages from here on, for what runs with no window to read them in.
+pub fn follow() -> tokio::sync::watch::Receiver<Vec<String>> {
+    told().subscribe()
+}
+
 #[cfg(feature = "ui")]
 pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
-    cx.set_global(Languages(of_reader(chosen)));
+    let languages = of_reader(chosen);
+    told().send_replace(languages.clone());
+    cx.set_global(Languages(languages));
     crate::contract::os().speaks(Tongue::of(cx));
     #[expect(
         clippy::disallowed_methods,

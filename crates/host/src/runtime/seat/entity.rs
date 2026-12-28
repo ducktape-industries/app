@@ -30,7 +30,7 @@
 //! One tick for what one touch of a keyboard writes, however many edits it
 //! is (ARCHITECTURE, The wire): the turn waits for the work queued behind the
 //! system's call that made them (`turn_once_written`).
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, Tongue, phrase};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
@@ -46,11 +46,6 @@ use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Subscription};
 use std::collections::BTreeSet;
-
-const NOT_CONNECTED: Both<&str> = Both::new(
-    "The node is not connected.",
-    "노드에 연결되어 있지 않습니다.",
-);
 
 /// The app is in the background (SPEC §4.3): no seat turns until it is in front again, and no view is called but as `MayEnd` asked.
 pub struct Backgrounded(pub bool);
@@ -288,6 +283,7 @@ pub struct Seat {
     waits: Wait,
     notice: Notice,
     ticket: Option<super::report::Ticket>,
+    _reports: Option<gpui_kit::Task<()>>,
     _replies: Option<gpui_kit::Task<()>>,
     /// The seat's load wake (`Mounted.wake`): install, a stage shown, a retry.
     _wake: gpui_kit::Task<()>,
@@ -449,6 +445,7 @@ impl Seat {
             waits: Default::default(),
             notice,
             ticket: None,
+            _reports: None,
             _replies: None,
             _wake: wake,
             clock: None,
@@ -558,6 +555,7 @@ impl Seat {
             why: self.why_it_stopped.clone()?,
             asks_again: self.asks_again(),
             report: self.ticket().map(|ticket| ticket.progress.clone()),
+            offers_the_ticket: self.offers_the_ticket(),
         })
     }
 
@@ -720,7 +718,7 @@ impl Seat {
     }
 
     pub(super) fn submit_ticket(&mut self, cx: &mut Context<Self>) {
-        use super::report::{self, Press, Progress};
+        use super::report::{Press, Progress};
         let Some(ticket) = &mut self.ticket else {
             return;
         };
@@ -741,50 +739,40 @@ impl Seat {
             cx.notify();
             return;
         }
-        let signer = (connection.seat.as_ref())
-            .ok_or_else(|| Phrase::from(NOT_CONNECTED))
-            .and_then(|seat| seat.seated_signer().map_err(|refusal| refusal.0));
-        let signer = match signer {
-            Ok(signer) => Arc::new(signer),
-            Err(error) => {
-                ticket.progress = Progress::Failed(error);
-                cx.notify();
-                return;
-            }
-        };
-        let Some(client) = connection.client else {
-            ticket.progress = Progress::Failed(NOT_CONNECTED.into());
-            cx.notify();
-            return;
-        };
-        let blocks = ticket.blocks();
-        let id = ticket.id.clone();
         ticket.progress = Progress::Sending;
         cx.notify();
+        let report = ticket.report();
+        let key = report.key.clone();
+        let errand = slot::errands::report(&connection.chain, report);
         cx.spawn(async move |this, cx| {
-            let result = rt::task::entered(report::send(
-                client,
-                signer,
-                connection.network,
-                id.clone(),
-                blocks,
-            ))
-            .await;
+            let end = errand.ended().await;
             let _ = this.update(cx, |this, cx| {
-                let Some(ticket) = &mut this.ticket else {
-                    return;
-                };
-                if ticket.id != id {
-                    return;
+                let ticket = this.ticket.as_mut();
+                if let Some(ticket) = ticket.filter(|ticket| ticket.report().key == key) {
+                    ticket.progress = end.into();
+                    cx.notify();
                 }
-                ticket.progress = match result {
-                    Ok(reached) => Progress::Reported(reached),
-                    Err(error) => Progress::Failed(error),
-                };
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Whether a report of its view can be sent from here, or is on its way.
+    pub(super) fn offers_the_ticket(&self) -> bool {
+        let is_sent = (self.ticket.as_ref()).is_some_and(|ticket| !ticket.progress.can_press());
+        is_sent || slot::errands::takes_reports(&lock(&self.network.connection).chain)
+    }
+
+    fn hear_whether_reports_are_taken(&mut self, cx: &mut Context<Self>) {
+        let chain = lock(&self.network.connection).chain.clone();
+        let mut moved = slot::follow_offers(&chain);
+        self._reports = Some(cx.spawn(async move |this, cx| {
+            while moved.changed().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     pub(super) fn cancel_ticket(&mut self, cx: &mut Context<Self>) {
@@ -2372,7 +2360,7 @@ impl Seat {
         self.holding = fresh.is_some() && is_drawn;
         if self.on_its_way.is_none() && self.standin.take().is_some() {
             self.why_it_stopped = None;
-            self.ticket = None;
+            (self.ticket, self._reports) = (None, None);
             cx.notify();
         }
         if self.listed_min != listed_min {
@@ -2577,6 +2565,9 @@ impl Seat {
                 diagnostics.clone(),
             )
         });
+        if self.ticket.is_some() {
+            self.hear_whether_reports_are_taken(cx);
+        }
         let words = why.words.of(Tongue::of(cx)).to_string();
         self.why_it_stopped = Some(why);
         cx.emit(crate::runtime::Turn(vec![Intent::Stopped(words)]));

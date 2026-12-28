@@ -8,6 +8,7 @@ use super::*;
 use crate::runtime::consent;
 use ducktape_host::locale::{Both, Words};
 use gpui_kit::{Pixels, Role};
+use view_wire::methods::SlotAskable;
 
 fn focus_inside(window: &mut Window, cx: &mut gpui_kit::App, role: Role, name: &str) -> bool {
     let nodes = crate::shell::layers::tests::natives("shell", window, cx);
@@ -1286,18 +1287,16 @@ fn the_result_the_arrows_pick_is_in_sight(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut TestAppContext) {
-    const QUICKCHAT: &str = ducktape_host::backend::quickchat::PROGRAM;
+fn an_agent_is_asked_from_spotlight_only_while_a_network_takes_questions(cx: &mut TestAppContext) {
     let mut seed = seeds::desk();
     seed.roster = Default::default();
     seed.session.chain = "asks".into();
     let (view, mut native) = open(seed, cx);
     let app = entities(&view, &mut native);
     super::activate(&mut native);
-    let run = |programs: &[&str], native: &mut VisualTestContext| {
-        let roster = crate::runtime::Roster::listing(programs);
-        app.rail
-            .update(native, |rail, cx| rail.read_off(roster, cx));
+    let notifier = crate::runtime::slot::errands::Notifier::listening("asks", SlotAskable::Nobody);
+    let says = |askable: SlotAskable, native: &mut VisualTestContext| {
+        notifier.says(askable);
         native.run_until_parked();
         native.update(draw);
     };
@@ -1307,7 +1306,6 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
         native.update(draw);
     };
     let chip = "Agent: Choose agent";
-    run(&["files"], &mut native);
     press("secondary-e", &mut native);
     assert_eq!(open_now(&view, &mut native), None);
     show(&view, &mut native, Some(Overlay::Spotlight));
@@ -1316,7 +1314,7 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     assert!(!shows(&mut native, chip), "Tab offered an ask");
     show(&view, &mut native, None);
 
-    run(&["files", QUICKCHAT], &mut native);
+    says(SlotAskable::These(Vec::new()), &mut native);
     press("secondary-e", &mut native);
     assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
     let asks = |native: &mut VisualTestContext| {
@@ -1350,11 +1348,11 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     press("down", &mut native);
     assert_eq!(now(&native).menu, Some(0));
     assert_eq!(now(&native).looks_for(), "", "an ask is no search");
-    run(&["files"], &mut native);
+    says(SlotAskable::Nobody, &mut native);
     assert!(!asks(&mut native));
     assert!(
         !shows(&mut native, chip),
-        "Search is back once quickchat left"
+        "Search is back once nobody can be asked"
     );
     assert_eq!(now(&native).query, "plan");
     assert_eq!(

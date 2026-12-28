@@ -34,11 +34,13 @@ fn ringing(id: u64, at: i64, until: u64) -> Entry {
     }
 }
 
-fn said_in(id: u64, tag: &str, at: i64) -> Entry {
+fn said_in(id: u64, item: &str, at: i64) -> Entry {
     Entry {
         title: "kevin".into(),
         body: format!("message {id}"),
-        ..entry(id, "chat", tag, at)
+        item: item.into(),
+        item_title: format!("Room {item}"),
+        ..entry(id, "chat", &format!("message/{id}"), at)
     }
 }
 
@@ -188,39 +190,39 @@ fn a_call_with_no_until_stays_in_the_menu_until_it_is_read_or_declined() {
 }
 
 #[test]
-fn unread_names_each_place_once_newest_first_with_threads_folded_into_their_room() {
+fn unread_names_each_item_once_newest_first() {
     let entries = [
-        said_in(1, "#j-738", 10),
-        said_in(2, "#engineering/all/thread/8046", 20),
-        said_in(3, "#engineering/all/thread/8056", 30),
+        said_in(1, "j-738", 10),
+        said_in(2, "engineering", 20),
+        said_in(3, "engineering", 30),
         Entry {
             count: 2,
-            ..said_in(4, "@kevin", 40)
+            ..said_in(4, "dm-kevin", 40)
         },
-        said_in(5, "@kevin/thread/5", 50),
+        said_in(5, "dm-kevin", 50),
         entry(6, "forge", "", 45),
-        said_in(7, "#quiet", 5),
+        said_in(7, "quiet", 5),
         Entry {
             read: true,
-            ..said_in(8, "#read", 60)
+            ..said_in(8, "read", 60)
         },
     ];
     let menu = snapshot(&entries, 0, 100);
     assert_eq!(
         after(&menu.items, "Unread", 5),
         [
-            "kevin",
+            "Room dm-kevin",
             "row 6",
-            "#engineering/all",
-            "#j-738",
+            "Room engineering",
+            "Room j-738",
             "All notifications…"
         ]
     );
-    let kevin = row_of(&menu.items, "kevin");
+    let kevin = row_of(&menu.items, "Room dm-kevin");
     assert_eq!(kevin.trailing, "3");
     assert_eq!(kevin.pick, Some(Pick::Row(5)), "the place opens its newest");
     assert_eq!(kevin.tip, "kevin: message 5");
-    assert_eq!(row_of(&menu.items, "#engineering/all").trailing, "2");
+    assert_eq!(row_of(&menu.items, "Room engineering").trailing, "2");
 }
 
 #[test]

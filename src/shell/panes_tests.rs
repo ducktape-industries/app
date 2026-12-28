@@ -3603,6 +3603,9 @@ fn the_window_takes_the_keys_when_its_last_pane_leaves(cx: &mut TestAppContext) 
 fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-trapped-view";
     let (app, _, view, mut native) = console(cx);
+    let unconnected = "";
+    let _notifier =
+        crate::runtime::slot::errands::Notifier::listening(unconnected, Default::default());
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (instance, before) = native.update(|window, cx| {

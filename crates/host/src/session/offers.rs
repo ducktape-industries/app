@@ -1,11 +1,12 @@
 //! What one network's views offer Search: the rows by which its slot's view finds things
-//! (`slot.findable`), what its finder found (`slot.found`) and the acts of its panes' views
-//! (`host.acts`), told to whoever draws them as they move.
+//! (`slot.findable`), what its finder found (`slot.found`), whom the person can ask there
+//! (`slot.askable`) and the acts of its panes' views (`host.acts`), told to whoever draws them as they
+//! move.
 use super::Session;
 use crate::runtime::acts::{self, Offered};
 use crate::runtime::slot;
 use gpui_kit::{Context, Entity, Subscription, Task};
-use view_wire::methods::{Findable, SlotFound};
+use view_wire::methods::{Findable, SlotAskee, SlotFound};
 
 pub struct Offers {
     chain: String,
@@ -36,6 +37,16 @@ impl Offers {
 
     pub fn found(&self) -> Option<SlotFound> {
         slot::found(&self.chain)
+    }
+
+    /// Whether the network takes a question from the app at all.
+    pub fn takes_questions(&self) -> bool {
+        slot::errands::takes_questions(&self.chain)
+    }
+
+    /// Whom the person can ask, or why that could not be read; none while its notifier has not said.
+    pub fn askees(&self) -> Option<Result<Vec<SlotAskee>, String>> {
+        slot::errands::askees(&self.chain)
     }
 
     pub fn acts(&self) -> Vec<Offered> {

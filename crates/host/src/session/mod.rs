@@ -34,8 +34,8 @@ mod trails;
 mod wakes;
 
 pub use account::{
-    Account, AccountEvent, AccountState, Approving, AskableAgents, KeysKept, Linking, Secret,
-    Standing, Uninvited, Visit,
+    Account, AccountEvent, AccountState, Approving, KeysKept, Linking, Secret, Standing, Uninvited,
+    Visit,
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};

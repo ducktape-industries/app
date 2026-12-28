@@ -4,9 +4,7 @@
 //! frames it signs ([`session`]); the identity flows onto an account
 //! ([`identity`]), joining it from another device ([`join`]), with a passkey ([`passkey`]) or with a
 //! recovery key (`recovery`, feature `recovery`); the blobs read from the
-//! node, kept on disk by their ids ([`blobs`]); asking an agent from
-//! Spotlight, among those harness says the account may ask ([`quickchat`]); finding typed text in message and page
-//! bodies for Spotlight ([`search`]); a view's
+//! node, kept on disk by their ids ([`blobs`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]),
 //! one record per network this device knows ([`networks`]); the access info each node gave this device
 //! (`access`) and the reach from anywhere it feeds (`reach`), both feature `reach`; where the host keeps its files
@@ -30,7 +28,6 @@ mod networks;
 pub mod passkey;
 mod prefs;
 pub mod programs;
-pub mod quickchat;
 #[cfg(feature = "reach")]
 pub mod reach;
 #[cfg(feature = "recovery")]

@@ -34,7 +34,7 @@ pub use standing::{StandingAnswer, standing_answer};
 mod asking;
 mod bulk;
 use asking::{Admitted, Asker, Asking};
-pub(super) use asking::{allow, spawn_submit};
+pub(super) use asking::{allow, spawn_submit, spawn_submit_on};
 pub(super) use bulk::spawn_bulk;
 
 pub type Answered = rt::Fut<'static, Answer>;
@@ -1071,7 +1071,22 @@ fn led(view: &View, call: methods::Call) -> methods::Call {
 /// program may be named: whether a view may read or write it is that
 /// program's to decide, never the view's manifest's.
 pub(super) fn enveloped(view: &mut View, id: u64, payload: &[u8]) -> Option<methods::Call> {
-    match call_of(payload) {
+    let call = call_of(payload);
+    addressed(view, id, call)
+}
+
+/// [`enveloped`] of a call that came inside another request.
+pub(super) fn enclosed(view: &mut View, id: u64, call: methods::Call) -> Option<methods::Call> {
+    let call = named(call);
+    addressed(view, id, call)
+}
+
+fn addressed(
+    view: &mut View,
+    id: u64,
+    call: Result<methods::Call, wire::Error>,
+) -> Option<methods::Call> {
+    match call {
         Ok(call) => Some(led(view, call)),
         Err(refusal) => {
             view.reply(id, Err(refusal));
@@ -1094,30 +1109,6 @@ pub(super) fn query(node: Node, ask: Vec<u8>) -> Answered {
         )
         .await
     })
-}
-
-/// What a host call reads the chain through: each read a query of a program, signed as the
-/// view's own queries are.
-pub(in crate::runtime) struct Reads(Node);
-
-impl Reads {
-    pub(in crate::runtime) async fn read(&self, target: &str, body: Vec<u8>) -> Answer {
-        let ask = wire::encode(&methods::Call {
-            target: target.to_owned(),
-            body,
-        });
-        query(self.0.clone(), ask).await
-    }
-}
-
-/// A host call that reads the chain, as many reads as it needs, then answers the view.
-pub(in crate::runtime) fn spawn_reads(
-    view: &mut View,
-    id: u64,
-    stage: &'static str,
-    then: impl FnOnce(Reads) -> Answered + rt::MaybeSend + 'static,
-) {
-    spawn_on(view, id, stage, move |node| then(Reads(node)));
 }
 
 pub(super) fn spawn_on(

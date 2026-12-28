@@ -14,7 +14,6 @@ use view_wire::{
     methods::{self, Delivery, Notification},
 };
 
-mod named;
 mod pushed_messages;
 mod read_parts;
 mod reads;

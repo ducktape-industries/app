@@ -99,10 +99,10 @@ programs and then moves the pin here.
   Any code may state any id, so what a person has of a program follows a
   rename alone. The app links no program, only the contract
   crates that hold a program's ops, queries and replies; `tools/dep-gate.sh`
-  refuses a program's own crate anywhere outside tests. Through those the host
-  still calls particular programs by name and runs features of theirs, such as
-  asking an agent (`backend/quickchat.rs`) and notices (`runtime/notify.rs`);
-  each is a breach of this rule still to remove.
+  refuses a program's own crate anywhere outside tests, and in the host the
+  contract of any program it does not reach through a role or an operating need
+  that file names. What takes knowing a feature's program is done by a program of
+  that network, the one in its `sidebar` role (below).
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`:
   the app signs and forwards `body` and returns the program's bytes as they
   are. `op.bulk` carries several such steps, signs them as one `$bulk` frame
@@ -141,6 +141,14 @@ programs and then moves the pin here.
   answers, the role is read off the program list this device kept
   (`Rail::slotted`), so the app opens on that view with no node in reach, on the
   phone at the place it was left at (`Kept::main`).
+  That program's notifier, which runs on every connected network whichever is in
+  front, does there what the app cannot without knowing the network's programs:
+  it files its notices, finds what the person looks for, says whom they can ask,
+  and sends their questions and their reports of a view that stopped
+  (`runtime/kernel/slot/errands.rs`). The app draws each and offers only what that
+  notifier answers. What a new window opens beside the app's help is that view's to
+  say, in its manifest (`Rail::starting`). The whole contract is in the programs
+  repository, `crates/sdk/view-wire/README.md`, "The program in the `sidebar` role".
   That view also carries what the person chose about the app itself, its language,
   its colours and its shortcuts, between their devices (`slot.choices`,
   `slot.choices_taken`).
@@ -692,15 +700,15 @@ The person's word on a program is about
 its notices alone, so a blocked program's notifier runs on for whatever else it does, and
 the centre drops what it posts.
 
-A notice about a change to the reader's relations (`notify.told`, and `notify.change`
-from an older view) is no view's: the host takes it only once attribution answers that
-change as the reader's, and the view gives the text alone. Which program's list keeps it
-and what it opens is said by the program that reported the change, in the notice's words
-(attribution's `Told`), the ones a phone's push reads too, so a program whose notices
-have words needs nothing else for them to reach the bell. Only on a network from before
-`Told` does conversations label what the change names. Its tag is the change's own
-object, so the change that withdraws it reads its rows away under whichever program, and
-a message's keeps its thread. It is filed read where the person read it on any of their
+A notice about a change to what concerns the reader is no view's: the notifier of the
+program in the network's `sidebar` role files it finished (`notify.filed`), its words, the
+link it opens and the program and item it is filed under, and the host reads nothing of
+the network for it. No other notifier may, since one that files names any program and says
+which change it is, and how far the person has read, on every device of theirs, goes by that
+number; and it is refused for an account the reader is not. What it filed under a tag is read away when it
+says that was taken back (`notify.unfiled`), under whichever program. A sidebar from before
+those says `notify.told` or `notify.change`, whose words stand alone under its own name,
+with no item and no link of their own. It is filed read where the person read it on any of their
 devices; one that another device only received stays unread and raises no banner.
 
 The app's own notices, an update ready or installed, are the device's and no view's: no

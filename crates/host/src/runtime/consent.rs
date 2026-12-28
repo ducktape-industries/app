@@ -96,7 +96,7 @@ pub(super) fn moved() {
 pub struct Ask {
     pub id: u64,
     pub program: &'static str,
-    /// The view that asks; none for a request from outside the app.
+    /// The view that asks; none for a request from outside the app, or a notifier's.
     pub view: Option<u64>,
     pub words: Both<Card>,
     signs: bool,
@@ -234,15 +234,15 @@ impl Allowed {
     }
 }
 
-/// The card of an op, behind every ask that waits; none while the view's op before it does.
+/// The card of an op, behind every ask that waits; none while the op before it of the same `view`, or
+/// of the same program's notifier, does.
 pub(super) fn queue_in(
     waiting: &'static Queue,
     program: &'static str,
-    instance: u64,
+    view: Option<u64>,
     words: Both<Card>,
 ) -> Option<Told> {
     let asks = lock_in(waiting);
-    let view = Some(instance);
     let one_waits =
         (asks.iter()).any(|ask| ask.signs && ask.program == program && ask.view == view);
     if one_waits {
@@ -295,7 +295,7 @@ pub fn queue_outside(words: Both<Card>) -> Told {
 /// [`queue_in`] this thread's queue.
 #[cfg(any(test, feature = "test-support"))]
 pub fn queue(program: &'static str, instance: u64, words: Both<Card>) -> Option<Told> {
-    queue_in(waiting(), program, instance, words)
+    queue_in(waiting(), program, Some(instance), words)
 }
 
 #[cfg(test)]

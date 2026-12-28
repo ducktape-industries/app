@@ -7,7 +7,7 @@ use crate::runtime::wire::{NodeKind, WebCommandKind};
 const CATCHES: bool = cfg!(feature = "catch");
 const READS_PAGES: bool = cfg!(feature = "page-reader");
 
-pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
+pub(super) fn hosted(floats: bool, slotted: bool, finds: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let carded = ["host.card", "host.card_lower", "host.cards"];
     let keeps_cards = crate::contract::os().cards().is_some();
@@ -27,6 +27,12 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
         "voice.farewell",
     ];
     let rooms = ["voice.lend", "voice.join"];
+    let files = [
+        methods::NotifyFiled::KIND,
+        methods::NotifyUnfiled::KIND,
+        methods::NotifyTold::KIND,
+        methods::NotifyChange::KIND,
+    ];
     (methods::ALL.iter())
         .chain(methods::former::ALL)
         .filter(|kind| floats || !floating.contains(kind))
@@ -39,6 +45,7 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
         .filter(|kind| {
             crate::runtime::store::SHARED_ACROSS_INSTANCES || **kind != methods::StoreTurn::KIND
         })
+        .filter(|kind| finds || !files.contains(kind))
         .filter(|kind| slotted || !kind.starts_with("slot."))
         .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
         .filter(|kind| READS_PAGES || **kind != methods::LinkPage::KIND)

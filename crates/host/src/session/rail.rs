@@ -6,13 +6,14 @@
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
 use crate::runtime::{
-    Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer,
+    Door, Link, Names, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer, Start,
 };
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{App, AssetSource, Context, Entity, Subscription, Task, WeakEntity};
+use resource_path::ResourcePath;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use view_wire::manifest;
@@ -144,6 +145,7 @@ fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> 
 pub struct Rail {
     rows: Vec<RailRow>,
     spotlights: Vec<SpotlightOffer>,
+    start: Start,
     shortcuts: Vec<Hears>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
@@ -196,6 +198,7 @@ impl Rail {
         Self {
             rows: rows(&network, &roster, cx.asset_source().as_ref()),
             spotlights: network.spotlights(&roster),
+            start: network.start(&roster),
             shortcuts: network.shortcuts(&roster),
             badges: BTreeMap::new(),
             list: roster.list(),
@@ -230,7 +233,7 @@ impl Rail {
                 false => elsewhere,
             };
         }
-        let named = self.named();
+        let gives_contents = |program: &str| self.roster.gives_contents(program);
         let lists = |program: &str| self.lists(program);
         let now = |taken: &str| self.type_now(taken);
         let taker = |taken: &str| crate::runtime::opens::taker(chain, &now(taken), lists, now);
@@ -240,11 +243,22 @@ impl Rail {
             manifests: !self.rows.iter().any(RailRow::coming),
             a_node_listed_them: self.list == ProgramList::Read,
         };
-        match taken(&parsed, taker, &named) {
+        match taken(&parsed, taker) {
             Some(taken) => taken,
-            None if waits_for_views(&parsed, read, lists, &named) => Opening::Waiting,
-            None => self.drawn(parsed, chain, &named),
+            None if waits_for_views(&parsed, read, lists, &gives_contents) => Opening::Waiting,
+            None => self.drawn(parsed, chain),
         }
+    }
+
+    /// Where a new window on `chain` starts, beside the app's own help: [`Opening::Waiting`] until
+    /// the view that names it was read, none where it names nothing.
+    pub fn starting(&self, chain: &str, cx: &App) -> Option<Opening> {
+        let path = match &self.start {
+            Start::Unread => return Some(Opening::Waiting),
+            Start::Nothing => return None,
+            Start::At(path) => path,
+        };
+        Some(self.opening(&link_of(chain, path)?, chain, cx))
     }
 
     fn network_in_hand(&self, cx: &App) -> bool {
@@ -257,20 +271,14 @@ impl Rail {
 
     pub fn framing(&self, link: &str, chain: &str) -> Opening {
         let parsed = self.parse_link(link);
-        elsewhere(&parsed, chain).unwrap_or_else(|| self.drawn(parsed, chain, &self.named()))
+        elsewhere(&parsed, chain).unwrap_or_else(|| self.drawn(parsed, chain))
     }
 
-    fn drawn(&self, parsed: Link, chain: &str, named: &Named) -> Opening {
+    fn drawn(&self, parsed: Link, chain: &str) -> Opening {
         let lists = |program: &str| self.lists(program);
         let opener = |path: &str| crate::runtime::opens::view_for(chain, path, lists);
-        opening(parsed, lists, opener, named)
-    }
-
-    fn named(&self) -> Named<'_> {
-        Named {
-            conversations: self.roster.named(conversations::PROGRAM),
-            gives_contents: Box::new(|program| self.roster.gives_contents(program)),
-        }
+        let gives_contents = |program: &str| self.roster.gives_contents(program);
+        opening(parsed, lists, opener, &gives_contents)
     }
 
     fn type_now(&self, taken: &str) -> String {
@@ -383,16 +391,24 @@ impl Rail {
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
         let spotlights = self.network.spotlights(&self.roster);
+        let start = self.network.start(&self.roster);
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
         let names = self.roster.names();
-        let unmoved = (&rows, &spotlights, &shortcuts, &names)
-            == (&self.rows, &self.spotlights, &self.shortcuts, &*self.names)
+        let unmoved = (&rows, &spotlights, &start, &shortcuts, &names)
+            == (
+                &self.rows,
+                &self.spotlights,
+                &self.start,
+                &self.shortcuts,
+                &*self.names,
+            )
             && (list, recalls) == (self.list, self.recalls);
         if unmoved {
             return false;
         }
-        (self.rows, self.spotlights, self.shortcuts) = (rows, spotlights, shortcuts);
+        (self.rows, self.spotlights) = (rows, spotlights);
+        (self.start, self.shortcuts) = (start, shortcuts);
         (self.list, self.recalls) = (list, recalls);
         self.names = Arc::new(names);
         cx.notify();
@@ -428,6 +444,17 @@ impl Rail {
         cx.notify();
         true
     }
+}
+
+/// The link a link path (`@owner/name/...`) names on `chain`.
+fn link_of(chain: &str, path: &str) -> Option<String> {
+    let mut segments = path.split('/');
+    let first = segments.next()?;
+    let program = match first.strip_prefix('@') {
+        Some(owner) => format!("{owner}/{}", segments.next()?),
+        None => first.to_owned(),
+    };
+    ducklink::mint(chain, &program, &segments.collect::<Vec<_>>())
 }
 
 /// Where a link goes ([`Rail::opening`]).
@@ -467,9 +494,13 @@ struct Read {
     a_node_listed_them: bool,
 }
 
-struct Named<'r> {
-    conversations: String,
-    gives_contents: Box<dyn Fn(&str) -> bool + 'r>,
+/// Whether a program says which blobs hold what its links name, so what opens a file picks the view.
+type GivesContents<'r> = &'r dyn Fn(&str) -> bool;
+
+/// What a link under one program names of another: a view that takes that kind of resource opens it.
+fn resource_of(link: &ducklink::Link) -> Option<ResourcePath> {
+    let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
+    ResourcePath::read(&tail)
 }
 
 fn elsewhere(parsed: &Link, here: &str) -> Option<Opening> {
@@ -482,7 +513,12 @@ fn elsewhere(parsed: &Link, here: &str) -> Option<Opening> {
     })
 }
 
-fn waits_for_views(parsed: &Link, read: Read, lists: impl Fn(&str) -> bool, named: &Named) -> bool {
+fn waits_for_views(
+    parsed: &Link,
+    read: Read,
+    lists: impl Fn(&str) -> bool,
+    gives_contents: GivesContents<'_>,
+) -> bool {
     if !read.network_in_hand {
         return false;
     }
@@ -490,7 +526,7 @@ fn waits_for_views(parsed: &Link, read: Read, lists: impl Fn(&str) -> bool, name
         _ if !read.rows => true,
         Link::Chain(link) => {
             let a_manifest_picks_its_view =
-                link.program == named.conversations || (named.gives_contents)(&link.program);
+                resource_of(link).is_some() || gives_contents(&link.program);
             let may_yet_be_listed = !read.a_node_listed_them && !lists(&link.program);
             may_yet_be_listed || (a_manifest_picks_its_view && !read.manifests)
         }
@@ -498,30 +534,17 @@ fn waits_for_views(parsed: &Link, read: Read, lists: impl Fn(&str) -> bool, name
     }
 }
 
-fn taken(
-    parsed: &Link,
-    taker: impl Fn(&str) -> Option<(&'static str, u32)>,
-    named: &Named,
-) -> Option<Opening> {
+fn taken(parsed: &Link, taker: impl Fn(&str) -> Option<(&'static str, u32)>) -> Option<Opening> {
     let Link::Chain(link) = parsed else {
         return None;
     };
-    if link.program != named.conversations {
-        return None;
-    }
-    let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
-    let (at, seq) = conversations::link::of(&tail)?;
-    let (program, level) = taker(&manifest::taken_type(
-        &at.resource.program,
-        &at.resource.kind,
-    ))?;
-    let kind = at.resource.kind;
+    let named = resource_of(link)?;
+    let (program, level) = taker(&manifest::taken_type(&named.program, &named.kind))?;
+    let kind = named.kind;
     let taken = manifest::Taken {
-        id: at.resource.id,
-        anchor: (at.anchor.into_iter())
-            .map(|part| (part.kind, part.id))
-            .collect(),
-        seq,
+        id: named.id,
+        anchor: named.parts,
+        seq: named.number,
     };
     let route = taken.route_for(&kind, level);
     let routed = manifest::Taken::of_taken(&route, &kind).is_some_and(|read| read == taken);
@@ -543,7 +566,7 @@ fn opening(
     parsed: Link,
     lists: impl Fn(&str) -> bool,
     opener: impl Fn(&str) -> Option<&'static str>,
-    named: &Named,
+    gives_contents: GivesContents<'_>,
 ) -> Opening {
     let seat = |program, route, notice| Opening::Seat {
         program,
@@ -551,7 +574,7 @@ fn opening(
         notice,
     };
     let file = match &parsed {
-        Link::Chain(link) if (named.gives_contents)(&link.program) => Some(link.tail.join("/")),
+        Link::Chain(link) if gives_contents(&link.program) => Some(link.tail.join("/")),
         _ => None,
     };
     let path = file
@@ -698,24 +721,22 @@ mod tests {
         assert_eq!(network_page(&rows[..2], &roles, |_| false), None);
     }
 
-    fn named() -> Named<'static> {
-        Named {
-            conversations: conversations::PROGRAM.to_owned(),
-            gives_contents: Box::new(|program| program == FILES),
-        }
+    const CONVERSATIONS: &str = "ducktape-industries/conversations";
+
+    fn gives_contents(program: &str) -> bool {
+        program == FILES
+    }
+
+    fn conversation(chain: &str, path: &str) -> String {
+        let path: Vec<&str> = path.split('/').collect();
+        ducklink::mint(chain, CONVERSATIONS, &path).unwrap()
     }
 
     #[test]
     fn a_conversation_link_opens_in_the_view_that_takes_its_resource_type() {
         let here = "testkit#0a1b2c3d";
-        let link = |chain: &str, anchor: Vec<conversations::Part>, seq: Option<u64>| {
-            let resource = conversations::Resource::new("chat", "room", "channel-1");
-            let path =
-                conversations::link::path(&conversations::Address::at(resource, anchor), seq);
-            let tail: Vec<&str> = path.iter().map(String::as_str).collect();
-            let minted = ducklink::mint(chain, conversations::PROGRAM, &tail).unwrap();
-            Link::Chain(ducklink::Link::parse(&minted).unwrap())
-        };
+        let link =
+            |path: &str| Link::Chain(ducklink::Link::parse(&conversation(here, path)).unwrap());
         let older = view_wire::MARKED_TAKEN_LEVEL - 1;
         let chat =
             |level: u32| move |taken: &str| (taken == "chat/room").then_some(("chat", level));
@@ -726,36 +747,46 @@ mod tests {
                 notice: None,
             })
         };
-        let thread = || vec![conversations::Part::new("thread", "7")];
+        let in_thread = "chat/room/channel-1/thread:7/9";
         assert_eq!(
-            taken(&link(here, thread(), Some(9)), chat(older), &named()),
+            taken(&link(in_thread), chat(older)),
             seat("channel-1/thread:7/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), Some(9)), chat(older), &named()),
+            taken(&link("chat/room/channel-1/9"), chat(older)),
             seat("channel-1/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), None), chat(older), &named()),
+            taken(&link("chat/room/channel-1"), chat(older)),
             seat("channel-1")
         );
         let marking = view_wire::MARKED_TAKEN_LEVEL;
         assert_eq!(
-            taken(&link(here, thread(), Some(9)), chat(marking), &named()),
+            taken(&link(in_thread), chat(marking)),
             seat("room:channel-1/thread:7/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), None), chat(marking), &named()),
+            taken(&link("chat/room/channel-1"), chat(marking)),
             seat("room:channel-1")
         );
         let nobody = |_: &str| None;
-        assert_eq!(
-            taken(&link(here, Vec::new(), Some(9)), nobody, &named()),
-            None
-        );
+        assert_eq!(taken(&link("chat/room/channel-1/9"), nobody), None);
         let chat_link = ducklink::mint(here, "chat", &["room", "channel-1"]).unwrap();
         let chat_link = Link::Chain(ducklink::Link::parse(&chat_link).unwrap());
-        assert_eq!(taken(&chat_link, chat(older), &named()), None);
+        assert_eq!(taken(&chat_link, chat(older)), None);
+        for own in [
+            &["programs", "change", "3134"][..],
+            &["programs", "blob", "main", "src", "lib.rs"],
+            &["home", "tech", "notes", "12"],
+        ] {
+            let link = ducklink::mint(here, "chat", own).unwrap();
+            let link = Link::Chain(ducklink::Link::parse(&link).unwrap());
+            assert_eq!(
+                taken(&link, chat(older)),
+                None,
+                "{own:?} is its own program's"
+            );
+        }
     }
 
     #[gpui_kit::test]
@@ -764,18 +795,14 @@ mod tests {
     ) {
         const TAKER: &str = "framing-test-task";
         let here = "framing-test#0a1b2c3d";
-        let roster = Roster::listing(&[TAKER, conversations::PROGRAM]);
+        let roster = Roster::listing(&[TAKER, CONVERSATIONS]);
         let (_send, changes) = futures::channel::mpsc::unbounded();
         let session = cx.update(crate::session::tests::session);
         let network = crate::runtime::Network::new();
         let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
         let task = vec!["ducktape-industries/task/task".to_owned()];
         crate::runtime::opens::takes(here, TAKER, task, view_wire::MARKED_TAKEN_LEVEL);
-        let resource = conversations::Resource::new("ducktape-industries/task", "task", "1169");
-        let at = conversations::Address::at(resource, Vec::new());
-        let path = conversations::link::path(&at, Some(5));
-        let tail: Vec<&str> = path.iter().map(String::as_str).collect();
-        let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+        let link = conversation(here, "@ducktape-industries/task/task/1169/5");
         let (lands, framed) = rail.read_with(cx, |rail, app| {
             (rail.opening(&link, here, app), rail.framing(&link, here))
         });
@@ -789,7 +816,7 @@ mod tests {
             }
         );
         assert!(
-            matches!(framed, Opening::Seat { program, .. } if program == conversations::PROGRAM),
+            matches!(framed, Opening::Seat { program, .. } if program == CONVERSATIONS),
             "{framed:?}"
         );
     }
@@ -801,9 +828,9 @@ mod tests {
         const TAKER: &str = "renamed-chat-test-view";
         const WRITTEN: &str = "ducktape-industries/chat";
         let here = "renamed-chat-test#0a1b2c3d";
-        let renamed = Roster::listing(&[TAKER, WRITTEN, conversations::PROGRAM]);
+        let renamed = Roster::listing(&[TAKER, WRITTEN, CONVERSATIONS]);
         renamed.renamed(vec![("chat".to_owned(), WRITTEN.to_owned())]);
-        let put_up = Roster::listing(&[TAKER, conversations::PROGRAM]);
+        let put_up = Roster::listing(&[TAKER, CONVERSATIONS]);
         put_up.list_for_test(crate::backend::views::Program {
             name: "chat".into(),
             code: abi::BlobId::Sha256([7; 32]),
@@ -825,12 +852,8 @@ mod tests {
             let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
             let room = vec![takes.to_owned()];
             crate::runtime::opens::takes(here, TAKER, room, view_wire::MARKED_TAKEN_LEVEL);
-            for program in ["chat", WRITTEN] {
-                let resource = conversations::Resource::new(program, "room", "general");
-                let at = conversations::Address::at(resource, Vec::new());
-                let path = conversations::link::path(&at, Some(5));
-                let tail: Vec<&str> = path.iter().map(String::as_str).collect();
-                let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+            for program in ["chat", "@ducktape-industries/chat"] {
+                let link = conversation(here, &format!("{program}/room/general/5"));
                 let opened = rail.read_with(cx, |rail, app| rail.opening(&link, here, app));
                 assert_eq!(opened, lands, "{link} where {takes} is taken");
             }
@@ -843,7 +866,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let here = "waiting-test#0a1b2c3d";
-        let roster = Roster::listing(&["chat", conversations::PROGRAM]);
+        let roster = Roster::listing(&["chat", CONVERSATIONS]);
         let (_send, changes) = futures::channel::mpsc::unbounded();
         let session = cx.update(crate::session::tests::session);
         session.update(cx, |session, cx| {
@@ -855,11 +878,7 @@ mod tests {
         });
         let network = crate::runtime::Network::new();
         let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
-        let resource = conversations::Resource::new("chat", "room", "channel-1");
-        let at = conversations::Address::at(resource, Vec::new());
-        let path = conversations::link::path(&at, Some(5));
-        let tail: Vec<&str> = path.iter().map(String::as_str).collect();
-        let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+        let link = conversation(here, "chat/room/channel-1/5");
         let opened = rail.read_with(cx, |rail, app| rail.opening(&link, here, app));
         assert_eq!(opened, Opening::Waiting);
     }
@@ -936,8 +955,10 @@ mod tests {
             ..all
         };
         let lists = |program: &str| program != "added-since";
-        let waits = |parsed: &Link, read: Read| waits_for_views(parsed, read, lists, &named());
-        let conversation = to(here, conversations::PROGRAM);
+        let waits =
+            |parsed: &Link, read: Read| waits_for_views(parsed, read, lists, &gives_contents);
+        let conversation = conversation(here, "chat/room/general/5");
+        let conversation = Link::Chain(ducklink::Link::parse(&conversation).unwrap());
         assert!(waits(&conversation, unread));
         assert!(waits(&conversation, rows_only));
         assert!(!waits(&conversation, all));
@@ -947,10 +968,7 @@ mod tests {
         assert!(!waits(&to(here, "chat"), kept));
         assert!(waits(&to(here, "added-since"), kept));
         assert!(!waits(&to(here, "added-since"), all));
-        let renamed = Named {
-            conversations: conversations::PROGRAM.to_owned(),
-            gives_contents: Box::new(|program| program == "renamed-files"),
-        };
+        let renamed = |program: &str| program == "renamed-files";
         let renamed_files = to(here, "renamed-files");
         assert!(waits_for_views(&renamed_files, rows_only, lists, &renamed));
         assert!(!waits(&renamed_files, rows_only));
@@ -971,7 +989,8 @@ mod tests {
             ducklink::Link::parse(&minted).unwrap()
         };
         let here = "testkit#0a1b2c3d";
-        let opening = |parsed, lists| super::opening(parsed, lists, |_: &str| None, &named());
+        let opening =
+            |parsed, lists| super::opening(parsed, lists, |_: &str| None, &gives_contents);
         assert_eq!(
             opening(Link::Chain(link(here, "chat", &["room", "42"])), lists),
             Opening::Seat {
@@ -1042,7 +1061,8 @@ mod tests {
         let here = "testkit#0a1b2c3d";
         let lists = |program: &str| program == FILES;
         let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
-        let opening = |parsed, lists, opener| super::opening(parsed, lists, opener, &named());
+        let opening =
+            |parsed, lists, opener| super::opening(parsed, lists, opener, &gives_contents);
         let files = |chain: &str, tail: &[&str]| {
             let minted = ducklink::mint(chain, FILES, tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
@@ -1110,7 +1130,12 @@ mod tests {
         let lists = |program: &str| program == "browser";
         let sign_in = "https://example.com/sign-in";
         assert_eq!(
-            super::opening(Link::Web(sign_in.into()), lists, |_: &str| None, &named()),
+            super::opening(
+                Link::Web(sign_in.into()),
+                lists,
+                |_: &str| None,
+                &gives_contents
+            ),
             Opening::Browser(sign_in.into())
         );
     }

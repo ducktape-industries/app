@@ -143,14 +143,13 @@ blob.workspace = true
 borsh.workspace = true
 programs.workspace = true
 mls-keys.workspace = true
-mls-view.workspace = true
-chat.workspace = true
-conversations.workspace = true
-quickchat.workspace = true
-# `json`: the link_previews question of a program whose shapes the app does not hold (`runtime/kernel/labels.rs`)
+# how a link under one program names a resource of another (`session/rail.rs`)
+resource-path.workspace = true
+notifications-contract.workspace = true
+# `json`: the questions every program may be asked of its links, whose shapes the app does not hold
+# (`runtime/kernel/labels.rs`, `runtime/kernel/node/artifact/contents.rs`)
 store = { workspace = true, features = ["json"] }
 words.workspace = true
-attribution.workspace = true
 crosspond-contract.workspace = true
 sessions-contract.workspace = true
 rand.workspace = true

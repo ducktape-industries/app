@@ -329,16 +329,16 @@ fn spotlight_words(search: Option<&str>, asks: Option<Option<&str>>, t: Tongue) 
         None => return finds,
         Some(Some(ask)) => t.says(
             format!(
-                "Tab there, or {ask}, switches it to Ask: what you type goes to an agent as a new \
-                 quickchat."
+                "Tab there, or {ask}, switches it to Ask: what you type goes to an agent, and the \
+                 conversation opens."
             ),
             format!(
-                "거기서 Tab이나 {ask}를 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다."
+                "거기서 Tab이나 {ask}를 누르면 묻기로 바뀌어, 입력한 내용이 에이전트에게 가고, 그 대화가 열립니다."
             ),
         ),
         Some(None) => t.says(
-            "Tab there switches it to Ask: what you type goes to an agent as a new quickchat.",
-            "거기서 Tab을 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다.",
+            "Tab there switches it to Ask: what you type goes to an agent, and the conversation opens.",
+            "거기서 Tab을 누르면 묻기로 바뀌어, 입력한 내용이 에이전트에게 가고, 그 대화가 열립니다.",
         ),
     };
     Words::as_is(format!("{finds} {sends}"))

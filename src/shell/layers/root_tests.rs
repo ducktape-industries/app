@@ -14,6 +14,7 @@ use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::{console, draw, ids, key, settle, window_count};
 use ducktape_host::locale::{Phrase, Words};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+use view_wire::methods::SlotAskable;
 
 #[gpui_kit::test]
 fn a_breathing_dot_renders_nothing(cx: &mut TestAppContext) {
@@ -459,12 +460,15 @@ fn ask_pressed_in_a_pop_out_opens_there(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.roster = Default::default();
     seed.center = Default::default();
-    seed.session.chain = "asks".into();
+    seed.session.chain = "asks-in-a-pop-out".into();
     seed.screen = Screen::Desk;
     seed.active = Some(PROGRAM);
     let (app, console, view, mut native) = open_console(seed, cx);
-    let roster =
-        crate::runtime::Roster::listing(&[PROGRAM, ducktape_host::backend::quickchat::PROGRAM]);
+    let _notifier = crate::runtime::slot::errands::Notifier::listening(
+        "asks-in-a-pop-out",
+        SlotAskable::These(Vec::new()),
+    );
+    let roster = crate::runtime::Roster::listing(&[PROGRAM]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     settle(&mut native);

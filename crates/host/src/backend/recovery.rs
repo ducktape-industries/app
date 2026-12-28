@@ -8,7 +8,7 @@ use ducktape_locale::{Phrase, Tongue, phrase};
 use std::collections::BTreeMap;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, RecoveryKey, Reply};
-use mls_view::recovery::{Opened, SCHEME, SECRET};
+use mls_keys::recovery::{Opened, SCHEME, SECRET};
 use noded_client::Signer;
 use noded_client::hex::hex_encode;
 use noded_client::identity::{
@@ -48,7 +48,7 @@ fn no_key() -> Phrase {
 struct Words {
     moved: mldsa::SigningKey,
     classical: ed25519::PrivateKey,
-    opens: mls_view::recovery::Words,
+    opens: mls_keys::recovery::Words,
 }
 
 fn words_of_phrase(phrase: &str) -> Result<Words, Phrase> {
@@ -57,7 +57,7 @@ fn words_of_phrase(phrase: &str) -> Result<Words, Phrase> {
     let classical = ed25519::PrivateKey::decode(Copying(seed.as_slice())).map_err(|_| no_key())?;
     Ok(Words {
         moved: mldsa::SigningKey::from_seed(&seed),
-        opens: mls_view::recovery::Words::of(&seed),
+        opens: mls_keys::recovery::Words::of(&seed),
         classical,
     })
 }
@@ -510,8 +510,8 @@ mod tests {
             epoch: 4,
             key: [9; 32],
         };
-        let random = [3; mls_view::recovery::RANDOM];
-        let sealed = mls_view::recovery::seal(
+        let random = [3; mls_keys::recovery::RANDOM];
+        let sealed = mls_keys::recovery::seal(
             &words.sealing_key(),
             b"duckpond",
             7,

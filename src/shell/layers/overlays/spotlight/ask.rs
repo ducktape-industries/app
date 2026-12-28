@@ -64,7 +64,7 @@ impl AgentRows {
 
 /// Picks `row`'s agent: asks go to it, and the chip moves to its network.
 fn choose(row: &AgentRow, spotlight: &Entity<Spotlight>, cx: &mut App) {
-    let (chain, agent) = (row.chain.clone(), row.agent.agent);
+    let (chain, agent) = (row.chain.clone(), row.agent.account);
     spotlight.update(cx, |spotlight, cx| spotlight.chose_agent(chain, agent, cx));
 }
 
@@ -287,32 +287,22 @@ fn chip(
 }
 
 fn standing(ink: &Ink, asking: &Asking, t: Tongue) -> Option<Div> {
-    let (said, tone) = match asking {
+    let said = match asking {
         Asking::Typing => return None,
         Asking::Sending { .. } => {
             let said = t.says("Sending\u{2026}", "보내는 중\u{2026}");
             return Some(stands(ink.muted).child(status("spotlight/sending", said)));
         }
-        Asking::Refused(said) => (
-            t.says(format!("Not sent: {}", said.of(t)), format!("보내지 못했습니다: {}", said.of(t))),
-            ink.danger,
+        Asking::Refused(why) => t.says(
+            format!("Not sent: {why}"),
+            format!("보내지 못했습니다: {why}"),
         ),
-        Asking::Unknown { said, .. } => (
-            t.says(
-                format!(
-                    "No answer came back ({}). \u{21b5} sends it again as the same message, \
-                     so it is never posted twice.",
-                    said.of(t)
-                ),
-                format!(
-                    "응답이 돌아오지 않았습니다({}). \u{21b5}를 누르면 같은 메시지로 다시 보내므로 두 번 올라가지 않습니다.",
-                    said.of(t)
-                ),
-            ),
-            ink.danger,
+        Asking::Unknown { .. } => t.says(
+            "No answer came back. \u{21b5} sends it again as the same question, so it is never posted twice.",
+            "응답이 돌아오지 않았습니다. \u{21b5}를 누르면 같은 질문으로 다시 보내므로 두 번 올라가지 않습니다.",
         ),
     };
-    Some(stands(tone).child(alerting(div(), "spotlight/not-sent", said)))
+    Some(stands(ink.danger).child(alerting(div(), "spotlight/not-sent", said)))
 }
 
 fn stands(tone: Hsla) -> Div {
@@ -329,11 +319,8 @@ fn no_agents(ask: &AskDrawn, t: Tongue) -> Words {
             "나에게 답하는 에이전트를 읽는 중\u{2026}",
         ),
         Some(Err(why)) => t.says(
-            format!(
-                "The agents that answer you could not be read: {}",
-                why.of(t)
-            ),
-            format!("나에게 답하는 에이전트를 읽지 못했습니다: {}", why.of(t)),
+            format!("The agents that answer you could not be read: {why}"),
+            format!("나에게 답하는 에이전트를 읽지 못했습니다: {why}"),
         ),
         Some(Ok(_)) => t.says(
             "No agent answers you yet.",
@@ -400,7 +387,7 @@ fn menu(
         let letter: String = (row.agent.name.chars().next())
             .map(|first| first.to_uppercase().collect())
             .unwrap_or_default();
-        let id = format!("spotlight/agent/{}/{}", row.chain, row.agent.agent);
+        let id = format!("spotlight/agent/{}/{}", row.chain, row.agent.account);
         list = list.child(
             sans(400, design::type_scale::BODY as f32)
                 .id(SharedString::from(id))
@@ -473,11 +460,11 @@ mod tests {
     use crate::backend::SpotlightRecent;
     use crate::shell::entities::{AskNetwork, Spotlight};
     use crate::shell::ink::Ink;
-    use ducktape_host::backend::quickchat::AskableAgent;
     use ducktape_host::locale::Tongue;
     use gpui_kit::{
         AppContext as _, Context, Entity, FocusHandle, IntoElement, Render, TestAppContext, Window,
     };
+    use view_wire::methods::SlotAskee;
 
     struct Menu {
         ask: AskDrawn,
@@ -500,8 +487,8 @@ mod tests {
     #[gpui_kit::test]
     fn the_agent_the_arrows_pick_is_in_sight(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let agents = (0..30).map(|agent| AskableAgent {
-            agent,
+        let agents = (0..30).map(|agent| SlotAskee {
+            account: agent,
             name: format!("agent {agent}"),
         });
         let network = AskNetwork {

@@ -11,7 +11,7 @@ use crate::runtime::view::Press;
 pub(super) struct Asker {
     waiting: &'static consent::Queue,
     pub(super) program: &'static str,
-    instance: u64,
+    view: Option<u64>,
 }
 
 impl Asker {
@@ -19,7 +19,7 @@ impl Asker {
         Self {
             waiting: consent::waiting(),
             program: view.program,
-            instance: view.instance,
+            view: (view.instance != crate::runtime::notifier::INSTANCE).then_some(view.instance),
         }
     }
 
@@ -31,7 +31,7 @@ impl Asker {
         words: crate::locale::Both<consent::Card>,
     ) -> Result<(), wire::Error> {
         let refused = |code, message: &str| Err(wire::Error::new(code, message));
-        let queued = consent::queue_in(self.waiting, self.program, self.instance, words);
+        let queued = consent::queue_in(self.waiting, self.program, self.view, words);
         let Some(mut told) = queued else {
             let waits = "another confirmation for this view is still waiting";
             return refused(refusal::NOT_ASKED, waits);
@@ -161,6 +161,20 @@ pub(in crate::runtime::kernel) fn spawn_submit(
     let stage = "host_call.op.submit";
     let follows = Some(Follow::Write(told));
     spawn_method(view, id, &payload, write, stage, Some(asking), follows);
+}
+
+/// [`spawn_submit`] of an op the person pressed for in the app itself and `view` answers for: judged on
+/// that press, which admits nothing else `view` asks.
+pub(in crate::runtime::kernel) fn spawn_submit_on(
+    view: &mut View,
+    id: u64,
+    call: methods::Call,
+    own: Option<u64>,
+    press: Press,
+) {
+    let before = view.activation.replace(press);
+    spawn_submit(view, id, call, own);
+    view.activation = before;
 }
 
 pub(in crate::runtime::kernel) fn allow(view: &mut View, id: u64, payload: &[u8]) {

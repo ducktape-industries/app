@@ -3,13 +3,11 @@
 //! row. Who decides what is in `ARCHITECTURE.md`.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::sync::OnceLock;
 
-use super::kernel::{in_order, spawn_reads, spawn_reply};
+use super::kernel::{in_order, spawn_reply};
 use super::wire::methods::{self, Capability, Delivery, Method as _, Notification, refusal};
-use super::wire::{self, Error};
-use super::{Intent, Props, View};
+use super::{Intent, Props, View, slot, wire};
 
 mod alerts;
 mod center;
@@ -69,8 +67,12 @@ pub(super) fn answer(
     match (capability, operation) {
         (Capability::Notify, "post") => post(view, center(), id, payload),
         (Capability::Notify, "seen") => seen(view, id, payload),
-        (Capability::Notify, "change") => change(view, id, payload),
-        (Capability::Notify, "told") => told(view, id, payload),
+        (Capability::Notify, "filed") if slot::finds(view) => filed(view, id, payload),
+        (Capability::Notify, "unfiled") if slot::finds(view) => unfiled(view, id, payload),
+        (Capability::Notify, "told") if slot::finds(view) => {
+            told(view, id, methods::NotifyTold::decode_request(payload))
+        }
+        (Capability::Notify, "change") if slot::finds(view) => told(view, id, told_before(payload)),
         (Capability::Notify, "seen_all") => seen_all(view, id, payload),
         _ => return false,
     }
@@ -117,11 +119,32 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8]) {
             return;
         }
     };
+    file_in(
+        view,
+        center,
+        id,
+        view.program,
+        post,
+        center::About::default(),
+    );
+}
+
+fn file(view: &mut View, id: u64, program: &str, notice: Notification, about: center::About) {
+    file_in(view, center(), id, program, notice, about);
+}
+
+fn file_in(
+    view: &mut View,
+    center: &CenterHandle,
+    id: u64,
+    program: &str,
+    notice: Notification,
+    about: center::About,
+) {
     let posting = Posting::of(view);
     let settings = Settings::kept();
-    let parts = (view.program, view.listing.name.as_str());
-    let about = center::About::default();
-    let Some((posted, raised)) = deliver(&posting, center, &settings, parts, post, about) else {
+    let parts = (program, view.listing.name.as_str());
+    let Some((posted, raised)) = deliver(&posting, center, &settings, parts, notice, about) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
     view.intents.push(Intent::Notified);
@@ -311,242 +334,93 @@ fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool
 
 pub(super) const NO_READER: &str = "the session names no account the change could be to";
 
-const NOT_THE_READERS: &str = "the change is not one to the reader";
-
-const NO_CHANGE: &str = "attribution did not answer with the change";
-
-const NAMED_BY_THE_HOST: &str = "a change's notice leaves its tag and link to the host";
-
-const NO_WORDS: &str = "the program that reported the change says nothing of it this app reads";
-
-const NOT_NAMED: &str = "conversations names nothing the change is about";
-
-const UNREAD: &str = "conversations answered what its reply does not read as";
-
-fn change(view: &mut View, id: u64, payload: &[u8]) {
-    match wire::decode_asked::<methods::NoticeOfChange>(payload) {
-        Ok(change) => file(
-            view,
-            id,
-            methods::NoticeTold {
-                seq: change.seq,
-                news: match change.fresh {
-                    true => methods::NoticeNews::New,
-                    false => methods::NoticeNews::Past,
-                },
-                notice: change.notice,
-                item: change.item,
-                title: change.title,
-            },
-        ),
-        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    }
-}
-
-fn told(view: &mut View, id: u64, payload: &[u8]) {
-    match methods::NotifyTold::decode_request(payload) {
-        Ok(told) => file(view, id, told),
-        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    }
-}
-
-fn file(view: &mut View, id: u64, told: methods::NoticeTold) {
-    let methods::NoticeTold {
-        seq,
-        news,
-        notice,
-        item,
-        title,
-    } = told;
-    if !notice.tag.is_empty() || !notice.link.is_empty() {
-        return view.refuse(id, refusal::MALFORMED_REQUEST, NAMED_BY_THE_HOST);
-    }
-    let Some((reader, chain)) = reader_of(view) else {
-        return view.refuse(id, refusal::NO_READER, NO_READER);
-    };
-    let posting = Posting::of(view);
-    let center = center().clone();
-    let settings = Settings::kept();
-    let name = view.listing.name.clone();
-    let redraw = redraw_of(view);
-    let stage = "host_call.notify.told";
-    spawn_reads(view, id, stage, move |reads| {
-        Box::pin(async move {
-            let read = |program: &'static str, asked: Vec<u8>| reads.read(program, asked);
-            let (change, says) = reader_change(&read, seq, reader).await?;
-            let object = &change.source.object;
-            let reaction = conversations::attributed::REACTION;
-            let reacted = change.reason == attribution::Reason::Defined(reaction.into());
-            let tag = format!("{}/{}", object.kind(), object.id());
-            let stale = || Error::new(refusal::STALE_CONNECTION, STALE);
-            let posted = match change.kind {
-                attribution::Kind::Added | attribution::Kind::TransferredIn { .. } => {
-                    let named = named(&read, &chain, &change.source, says).await?;
-                    let notice = Notification {
-                        tag,
-                        link: named.link,
-                        ..notice
-                    };
-                    let notice = checked(notice)
-                        .map_err(|error| Error::new(refusal::MALFORMED_REQUEST, error))?;
-                    let about = center::About {
-                        item,
-                        title,
-                        thread: named.thread,
-                        change: Some(seq),
-                        read: news == methods::NoticeNews::Past || reacted,
-                        heard: news == methods::NoticeNews::Received,
-                        ..center::About::default()
-                    };
-                    let parts = (named.program.as_str(), name.as_str());
-                    let delivering = deliver(&posting, &center, &settings, parts, notice, about);
-                    let (posted, raised) = delivering.ok_or_else(stale)?;
-                    redraw();
-                    delivered(posted, raised).await
-                }
-                attribution::Kind::Withdrawn | attribution::Kind::TransferredOut { .. } => {
-                    if withdrawn(&posting, &center, &tag).ok_or_else(stale)? {
-                        redraw();
-                    }
-                    Delivery::Logged
-                }
-            };
-            center.lock().flush();
-            Ok(wire::encode(&posted))
-        })
+/// `notify.filed`: a notice of a change, in words its sender finished, under the program it names. From
+/// the notifier of the program in the network's `sidebar` role alone, since it may name any, and since
+/// the change's number is taken at its word: how far the person has read goes by it.
+fn filed(view: &mut View, id: u64, payload: &[u8]) {
+    let filed = methods::NotifyFiled::decode_request(payload);
+    let filed = filed.and_then(|filed| {
+        let notice = checked(filed.notice).map_err(str::to_owned)?;
+        Ok(methods::FiledNotice { notice, ..filed })
     });
-}
-
-/// Who says where a change is filed: the program that reported it, in its notice's words, or, on a
-/// network whose attribution has no `Told`, conversations.
-enum Says {
-    Reporter(Option<attribution::Words>),
-    Conversations,
-}
-
-async fn reader_change<Answering: Future<Output = Result<Vec<u8>, Error>>>(
-    read: &impl Fn(&'static str, Vec<u8>) -> Answering,
-    seq: u64,
-    reader: u64,
-) -> Result<(attribution::Change, Says), Error> {
-    let asked = abi::encode(&attribution::Query::Told { seq });
-    let (change, says) = match read(attribution::PROGRAM, asked).await {
-        Ok(answered) => told_change(&answered)?,
-        Err(refused) if refused.code == abi::reason::INVALID_INPUT => {
-            (unworded_change(read, seq).await?, Says::Conversations)
-        }
-        Err(refused) => return Err(refused),
+    let filed = match filed {
+        Ok(filed) => filed,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    match change {
-        Some(change) if change.recipient == reader => Ok((change, says)),
-        _ => Err(Error::new(refusal::MALFORMED_REQUEST, NOT_THE_READERS)),
+    if reader_of(view).is_none_or(|(reader, _)| reader != filed.account) {
+        return view.refuse(id, refusal::NO_READER, NO_READER);
+    }
+    let about = center::About {
+        item: filed.item,
+        title: filed.title,
+        thread: filed.thread,
+        ..change(filed.seq, filed.news)
+    };
+    file(view, id, &filed.program, filed.notice, about);
+}
+
+fn unfiled(view: &mut View, id: u64, payload: &[u8]) {
+    let unfiled = match methods::NotifyUnfiled::decode_request(payload) {
+        Ok(unfiled) => unfiled,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if reader_of(view).is_none_or(|(reader, _)| reader != unfiled.account) {
+        return view.refuse(id, refusal::NO_READER, NO_READER);
+    }
+    match withdrawn(&Posting::of(view), center(), &unfiled.tag) {
+        None => view.refuse(id, refusal::STALE_CONNECTION, STALE),
+        Some(read) => {
+            if read {
+                view.intents.push(Intent::Notified);
+            }
+            view.done(id);
+        }
     }
 }
 
-fn told_change(answered: &[u8]) -> Result<(Option<attribution::Change>, Says), Error> {
-    let no_change = || Error::new(refusal::NODE_FAILED, NO_CHANGE);
-    let told = match abi::decode::<attribution::Reply>(answered) {
-        Ok(attribution::Reply::Told(Some(told))) => told.read().ok_or_else(no_change)?,
-        Ok(attribution::Reply::Told(None)) => return Ok((None, Says::Reporter(None))),
-        _ => return Err(no_change()),
+/// `notify.told` and `notify.change`, as the same notifier from before `notify.filed` tells a change: its
+/// words alone, under its own program, since what they are about stands nowhere in them. One taken
+/// back comes with no words, and the row it is of stays until read.
+fn told(view: &mut View, id: u64, told: Result<methods::NoticeTold, String>) {
+    let told = match told {
+        Ok(told) => told,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    let notice = told.notice.read().ok_or_else(no_change)?;
-    let words = told.words.and_then(|words| words.read());
-    Ok((Some(notice.change), Says::Reporter(words)))
-}
-
-async fn unworded_change<Answering: Future<Output = Result<Vec<u8>, Error>>>(
-    read: &impl Fn(&'static str, Vec<u8>) -> Answering,
-    seq: u64,
-) -> Result<Option<attribution::Change>, Error> {
-    let asked = abi::encode(&attribution::Query::Change { seq });
-    let answered = read(attribution::PROGRAM, asked).await?;
-    match abi::decode::<attribution::Reply>(&answered) {
-        Ok(attribution::Reply::Change(change)) => Ok(change),
-        _ => Err(Error::new(refusal::NODE_FAILED, NO_CHANGE)),
+    if reader_of(view).is_none() {
+        return view.refuse(id, refusal::NO_READER, NO_READER);
+    }
+    let words = Notification {
+        tag: String::new(),
+        link: String::new(),
+        ..told.notice
+    };
+    match checked(words) {
+        Ok(words) => file(view, id, view.program, words, change(told.seq, told.news)),
+        Err(_) => view.reply(id, Ok(wire::encode(&Delivery::Logged))),
     }
 }
 
-/// What a change is filed under: the program that lists it (a message's conversation's), the link it
-/// opens, and a reply's thread.
-struct Named {
-    program: String,
-    link: String,
-    thread: Option<u64>,
-}
-
-async fn named<Answering: Future<Output = Result<Vec<u8>, Error>>>(
-    read: &impl Fn(&'static str, Vec<u8>) -> Answering,
-    chain: &str,
-    source: &attribution::Source,
-    says: Says,
-) -> Result<Named, Error> {
-    let a_message = source.program == conversations::PROGRAM
-        && source.object.kind() == conversations::attributed::MESSAGE;
-    let place = async {
-        match says {
-            Says::Reporter(words) => worded(chain, source, words),
-            Says::Conversations => labelled(read, chain, source, a_message).await,
-        }
-    };
-    let thread = async {
-        if !a_message {
-            return Ok(None);
-        }
-        let message_id = source.object.id().to_owned();
-        let asked = abi::encode(&conversations::Query::MessageById { message_id });
-        let answered = read(conversations::PROGRAM, asked).await?;
-        match abi::decode::<conversations::Reply>(&answered) {
-            Ok(conversations::Reply::Message(row)) => Ok(row.and_then(|row| row.thread)),
-            _ => Err(Error::new(refusal::NODE_FAILED, UNREAD)),
-        }
-    };
-    let ((program, link), thread) = futures::try_join!(place, thread)?;
-    Ok(Named {
-        program,
-        link,
-        thread,
+fn told_before(payload: &[u8]) -> Result<methods::NoticeTold, String> {
+    let change = wire::decode_asked::<methods::NoticeOfChange>(payload)?;
+    Ok(methods::NoticeTold {
+        seq: change.seq,
+        news: match change.fresh {
+            true => methods::NoticeNews::New,
+            false => methods::NoticeNews::Past,
+        },
+        notice: change.notice,
+        item: change.item,
+        title: change.title,
     })
 }
 
-fn worded(
-    chain: &str,
-    source: &attribution::Source,
-    words: Option<attribution::Words>,
-) -> Result<(String, String), Error> {
-    let words = words.ok_or_else(|| Error::new(refusal::MALFORMED_REQUEST, NO_WORDS))?;
-    let link = (words.link).and_then(|path| ducklink::on_chain(chain, &path));
-    let program = (words.filed).map_or_else(|| source.program.to_string(), |filed| filed.program);
-    Ok((program, link.unwrap_or_default()))
-}
-
-async fn labelled<Answering: Future<Output = Result<Vec<u8>, Error>>>(
-    read: &impl Fn(&'static str, Vec<u8>) -> Answering,
-    chain: &str,
-    source: &attribution::Source,
-    a_message: bool,
-) -> Result<(String, String), Error> {
-    let not_named = || Error::new(refusal::MALFORMED_REQUEST, NOT_NAMED);
-    let program = source.program.to_string();
-    let object = &source.object;
-    let resource = conversations::Resource::new(&program, object.kind(), object.id());
-    let asked = abi::encode(&conversations::Query::Label { resource });
-    let answered = read(conversations::PROGRAM, asked).await?;
-    let label = match abi::decode::<conversations::Reply>(&answered) {
-        Ok(conversations::Reply::Label(Some(label))) => label,
-        Ok(_) => return Err(not_named()),
-        Err(_) => return Err(Error::new(refusal::NODE_FAILED, UNREAD)),
-    };
-    let path: Vec<&str> = label.path.iter().map(String::as_str).collect();
-    let link = ducklink::mint(chain, &program, &path).ok_or_else(not_named)?;
-    let program = match a_message {
-        true => {
-            let (at, _) = conversations::link::of(&path).ok_or_else(not_named)?;
-            at.resource.program
-        }
-        false => program,
-    };
-    Ok((program, link))
+fn change(seq: u64, news: methods::NoticeNews) -> center::About {
+    center::About {
+        change: Some(seq),
+        read: news == methods::NoticeNews::Past,
+        heard: news == methods::NoticeNews::Received,
+        ..center::About::default()
+    }
 }
 
 pub(super) fn reader_of(view: &View) -> Option<(u64, String)> {
@@ -558,16 +432,6 @@ pub(super) fn reader_of(view: &View) -> Option<(u64, String)> {
 fn reader_in(props: &Props) -> Option<(u64, String)> {
     let session = props.session();
     Some((session.account?, session.chain_id.clone()))
-}
-
-fn redraw_of(view: &View) -> impl Fn() + rt::MaybeSend + 'static {
-    let program = view.program;
-    let network = super::roster::of_chain(&view.connection.chain);
-    move || {
-        if let Some(network) = &network {
-            network.said(program, Intent::Notified);
-        }
-    }
 }
 
 /// The person declined the call raised under `tag` on `chain`'s banner:

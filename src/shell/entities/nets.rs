@@ -4,7 +4,7 @@
 use super::open_networks::OpenNetworks;
 use super::{Common, Net, OpenedUp, Slice, Teardown, Windows};
 use crate::backend::NodeStatus;
-use ducktape_host::backend::{NetworkPlace, quickchat};
+use ducktape_host::backend::NetworkPlace;
 use ducktape_host::session::{Derived, KnownNetwork, Reads, StatusSource, Visit};
 use gpui_kit::{
     App, AppContext as _, AppLifecyclePhase, Context, Entity, EntityId, EventEmitter, Subscription,
@@ -17,7 +17,7 @@ pub(crate) type AskedNets = Derived<Vec<(String, Net)>>;
 fn asked_nets(held: &[Net], reads: &Reads) -> Vec<(String, Net)> {
     let mut asked: Vec<(String, Net)> = Vec::new();
     for net in held {
-        if !reads.read(&net.rail).runs(quickchat::PROGRAM) {
+        if !reads.read(&net.offers).takes_questions() {
             continue;
         }
         let chain = reads.read(&net.session).get().chain.clone();

@@ -4281,6 +4281,8 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
     let network = crate::runtime::Network::new();
     use super::report::Progress;
     const PROGRAM: &str = "crash-ticket-test";
+    const CHAIN: &str = "crash-ticket-net";
+    network.connection.lock().unwrap().chain = CHAIN.into();
     let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     mounted.lock().unwrap().show(
@@ -4296,21 +4298,11 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
             seat.ticket().map(|ticket| ticket.progress.clone())
         })
     };
-    let (header, blocks) = seat
-        .read_with(cx, |seat, _| {
-            seat.ticket()
-                .map(|ticket| (ticket.header().to_owned(), ticket.blocks()))
-        })
-        .expect("a trapped view offers a ticket");
-    assert!(header.starts_with("View crash: crash-ticket-test\n"));
-    assert_eq!(blocks.len(), 2);
-    assert_eq!(
-        blocks[1],
-        conversations::Block::Code {
-            lang: None,
-            text: "Runner: Wasmtime\nwasm function 7".into(),
-        },
-    );
+    let offers = |cx: &TestAppContext| seat.read_with(cx, |seat, _| seat.offers_the_ticket());
+    assert!(!offers(cx), "nobody here takes a report");
+    let notifier = slot::errands::Notifier::listening(CHAIN, Default::default());
+    cx.run_until_parked();
+    assert!(offers(cx));
     assert_eq!(progress(cx), Some(Progress::Ready));
     seat.update(cx, |seat, cx| seat.submit_ticket(cx));
     cx.run_until_parked();
@@ -4329,10 +4321,22 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
     seat.update(cx, |seat, cx| seat.submit_ticket(cx));
     seat.update(cx, |seat, cx| seat.submit_ticket(cx));
     cx.run_until_parked();
+    assert_eq!(progress(cx), Some(Progress::Sending));
+    let [sent] = &notifier.reports()[..] else {
+        panic!("one report is sent");
+    };
     assert!(
-        matches!(progress(cx), Some(Progress::Failed(_))),
-        "Send leaves the preview for the send, which finds no node here"
+        (sent.title).starts_with("View crash: crash-ticket-test\n"),
+        "{sent:?}"
     );
+    assert_eq!(sent.details, "Runner: Wasmtime\nwasm function 7");
+    let done = view_wire::methods::SlotEnd::Done {
+        link: String::new(),
+        place: "#qa".into(),
+    };
+    notifier.ends(&sent.key, done);
+    cx.run_until_parked();
+    assert_eq!(progress(cx), Some(Progress::Reported("#qa".into())));
 }
 
 fn park_a_start(

@@ -1787,12 +1787,15 @@ fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_may_be_reported_there(
     use gpui_kit::test::TestWindowExt as _;
     const PARENT: &str = "frames-fault-parent";
     const CHILD: &str = "frames-fault-child";
+    const CHAIN: &str = "frames-fault-net";
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
     let framing = filled_by("test:frames-fault-child");
     crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
     let (parent, mut native) = opened(cx, &network, PARENT);
+    let _notifier = slot::errands::Notifier::listening(CHAIN, Default::default());
+    network.connection.lock().unwrap().chain = CHAIN.into();
     draw_now(&mut native);
     draw_now(&mut native);
     let child = seated(&shown(&parent, &native), &the_first_frame());

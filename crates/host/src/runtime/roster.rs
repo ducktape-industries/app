@@ -546,6 +546,28 @@ impl Network {
         roster.rail_among(&self.seats, &self.faces)
     }
 
+    /// What the view in `roster`'s `sidebar` role says a new window opens first.
+    pub fn start(&self, roster: &Roster) -> Start {
+        let Some(sidebar) = roster.slotted() else {
+            return Start::Nothing;
+        };
+        match self.view_says(sidebar, |listing| listing.starts.clone()) {
+            Some(Some(path)) => Start::At(path),
+            Some(None) => Start::Nothing,
+            None if self.faces.of(sidebar).is_some() || self.failed(sidebar) => Start::Nothing,
+            None => Start::Unread,
+        }
+    }
+
+    fn failed(&self, program: &str) -> bool {
+        let seats = lock(&self.seats);
+        let mut theirs = (seats.iter())
+            .filter(|((name, _), _)| *name == program)
+            .map(|(_, seat)| matches!(lock(seat).slot, Slot::Failed(_)))
+            .peekable();
+        theirs.peek().is_some() && theirs.all(|failed| failed)
+    }
+
     /// The views `roster` lists that lay Spotlight out, as their code last said on this device.
     pub fn spotlights(&self, roster: &Roster) -> Vec<SpotlightOffer> {
         let listed = roster.listed_codes().into_iter();
@@ -1479,6 +1501,16 @@ impl RailRow {
     }
 }
 
+/// What a network's first window opens beside the app's own help ([`Network::start`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The view that says so is still on its way.
+    Unread,
+    Nothing,
+    /// A link path (`view_wire::manifest::starts`).
+    At(String),
+}
+
 /// Whether a program ships a view, as its code last said on this network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ships {
@@ -2381,6 +2413,29 @@ mod rail_tests {
         assert_eq!(row(account).group.as_deref(), Some(SETTINGS_GROUP));
         assert_eq!(row(account).door, Door::Settings);
         assert_eq!(row(other).door, Door::Rail);
+    }
+
+    #[test]
+    fn a_new_window_opens_what_the_sidebars_view_names_once_it_is_read() {
+        const SIDEBAR: &str = "rail-tests-sidebar";
+        let network = Network::new();
+        let roster = Roster::listing(&[SIDEBAR]);
+        let start = || network.start(&roster);
+        assert_eq!(start(), Start::Nothing, "nothing holds the role");
+        roster.bind(Some(abi::Roles::from_iter([(slot::ROLE, SIDEBAR)])));
+        assert_eq!(start(), Start::Unread);
+        let says = |starts: Option<&str>| Listing {
+            starts: starts.map(str::to_owned),
+            ..Default::default()
+        };
+        network
+            .faces
+            .wear_for_test(SIDEBAR, Some(says(Some("@a/rooms"))));
+        assert_eq!(start(), Start::At("@a/rooms".into()));
+        network.faces.wear_for_test(SIDEBAR, Some(says(None)));
+        assert_eq!(start(), Start::Nothing, "a sidebar from before the line");
+        network.faces.wear_for_test(SIDEBAR, None);
+        assert_eq!(start(), Start::Nothing, "it ships no view");
     }
 
     #[test]

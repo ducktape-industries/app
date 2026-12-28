@@ -149,7 +149,7 @@ impl Entry {
 }
 
 /// The item a notice is about and that item's title; empty for a `notify.post`.
-/// A notice filed from an attribution change (`notify.told`) names that `change` and a reply's
+/// One about a change to what concerns the reader (`notify.filed`) names that `change` and a reply's
 /// `thread`. It is `read` when it was read before it came, `done` when the person was done with it
 /// too, and `heard` when another of their devices received it, which raises no banner here.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -845,7 +845,7 @@ impl Center {
 
     /// `program` says the reader has seen what it posted under `tag` on
     /// `chain`: its rows under it are read, and no other view's, nor a row
-    /// filed from an attribution change. Whether any changed. Written at the
+    /// filed about a change. Whether any changed. Written at the
     /// end of the view's redraw ([`Center::flush`]).
     pub fn read_tag(&mut self, chain: &str, program: &str, tag: &str) -> bool {
         let Some(log) = self.chains.get_mut(chain) else {
@@ -863,7 +863,7 @@ impl Center {
         changed
     }
 
-    /// An attribution change under `tag` was withdrawn: every row filed from it, under whichever
+    /// A change under `tag` was taken back: every row filed about it, under whichever
     /// program, is read. The programs those rows are under, and whether any changed.
     pub fn read_change(&mut self, chain: &str, tag: &str) -> (Vec<String>, bool) {
         let Some(log) = self.chains.get_mut(chain) else {
@@ -887,7 +887,7 @@ impl Center {
     }
 
     /// `program`'s view says the reader has seen everything it posted itself: those rows are read,
-    /// and no row filed from an attribution change. The tags it read.
+    /// and no row filed about a change. The tags it read.
     pub fn read_posted(&mut self, chain: &str, program: &str) -> Vec<String> {
         let Some(log) = self.chains.get_mut(chain) else {
             return Vec::new();

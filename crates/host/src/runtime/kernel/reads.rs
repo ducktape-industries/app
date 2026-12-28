@@ -224,7 +224,7 @@ pub(super) fn owed(view: &mut View, id: u64, payload: &[u8]) {
 fn carry(view: &mut View, id: u64, center: notify::CenterHandle, (reader, chain): (u64, String)) {
     let mut seat = take_seat(&chain, view.program);
     let mut heard = center.lock().heard();
-    let page = attribution::PageRequest::default().limit() as usize;
+    let page = notifications_contract::PageRequest::default().limit() as usize;
     spawn_host_subscription(view, id, move |mut items| async move {
         let telling = super::seen::telling(&center, &chain, reader);
         let owing = async {
@@ -289,7 +289,8 @@ pub(super) fn tell(view: &mut View, id: u64, payload: &[u8]) {
     let stage = "host_call.host.reads_told";
     spawn_on(view, id, stage, move |node| {
         Box::pin(async move {
-            let landing = |op| async move { land_unasked(&node, attribution::ROLE, op).await };
+            let landing =
+                |op| async move { land_unasked(&node, notifications_contract::ROLE, op).await };
             let told = tell_record(&center, (&chain, reader), marks, landing).await?;
             Ok(methods::TellReads::encode_reply(&told))
         })
@@ -310,14 +311,18 @@ async fn tell_record<Landing: Future<Output = Result<(), wire::Error>>>(
     }
     let (marks, reads): (Vec<_>, Vec<_>) = (owed.into_iter())
         .map(|sealed| {
-            let read = attribution::SealedRead {
+            let read = notifications_contract::SealedRead {
                 place: sealed.place,
                 sealed: sealed.sealed,
             };
             (sealed.mark, read)
         })
         .unzip();
-    land(abi::encode(&attribution::Op::Read { after, reads })).await?;
+    land(abi::encode(&notifications_contract::Op::Read {
+        after,
+        reads,
+    }))
+    .await?;
     center.lock().recorded(chain, reader, &marks);
     Ok(true)
 }
@@ -499,7 +504,7 @@ mod tests {
         center: &notify::CenterHandle,
         marks: Vec<methods::SealedMark>,
         answer: Result<(), wire::Error>,
-    ) -> (Vec<attribution::Op>, Result<bool, wire::Error>) {
+    ) -> (Vec<notifications_contract::Op>, Result<bool, wire::Error>) {
         let written = RefCell::new(Vec::new());
         let land = |op: Vec<u8>| {
             written.borrow_mut().push(abi::decode(&op).unwrap());
@@ -525,11 +530,11 @@ mod tests {
         let marks = vec![read.clone(), never.clone(), behind];
         let (written, answered) = told(&center, marks, Ok(())).await;
         assert_eq!(answered, Ok(true), "a refused read is still owed");
-        let row = attribution::SealedRead {
+        let row = notifications_contract::SealedRead {
             place: read.place,
             sealed: read.sealed.clone(),
         };
-        let op = attribution::Op::Read {
+        let op = notifications_contract::Op::Read {
             after: 0,
             reads: vec![row],
         };

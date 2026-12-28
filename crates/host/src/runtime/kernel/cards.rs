@@ -134,13 +134,13 @@ mod tests {
             let refused = refusal_code(&mut view);
             assert_eq!(refused.as_deref(), Some(refusal::UNKNOWN_REQUEST), "{kind}");
         }
-        assert!(!hosted::hosted(true, true).contains(&"host.cards".to_owned()));
+        assert!(!hosted::hosted(true, true, false).contains(&"host.cards".to_owned()));
     }
 
     #[test]
     fn a_press_puts_up_a_card_of_the_view_s_own_thing_and_the_view_hears_which_are_up() {
         let cards = TestCards::kept();
-        assert!(hosted::hosted(true, true).contains(&"host.cards".to_owned()));
+        assert!(hosted::hosted(true, true, false).contains(&"host.cards".to_owned()));
         let mut view = view();
         let (chain, program) = (view.connection.chain.clone(), view.program);
         asked(&mut view, 1, "host.card", ask(&["call", "7"]));

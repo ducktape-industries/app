@@ -22,7 +22,6 @@ use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Content, Layout, Pane};
 use ducktape_host::backend::NetworkPlace;
-use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::{Arrival, Kept};
 use ducktape_host::locale::{Phrase, phrase};
@@ -40,6 +39,7 @@ use gpui_kit::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 use std::task::Poll;
+use view_wire::methods::{SlotEnd, SlotQuestion};
 
 fn tell_own_pages(cx: &App) {
     let settings = SettingsPage::EVERY.iter().map(|page| pages::Named {
@@ -281,15 +281,12 @@ fn ready(net: &Net, cx: &App) -> bool {
 fn welcomes_now(net: &Net, cx: &App) -> bool {
     let rail = net.rail.read(cx);
     let listed = !rail.rows().is_empty() || rail.list() == ProgramList::Read;
-    listed && signed_in(net, cx)
+    listed && signed_in(net, cx) && starting(net, cx) != Some(Opening::Waiting)
 }
 
-fn rooms_of(net: &Net, cx: &App) -> Option<&'static str> {
+fn starting(net: &Net, cx: &App) -> Option<Opening> {
     let here = &net.session.read(cx).get().chain;
-    match net.rail.read(cx).opening("duck://chat", here, cx) {
-        Opening::Seat { program, .. } => Some(program),
-        _ => None,
-    }
+    net.rail.read(cx).starting(here, cx)
 }
 
 fn route_to_pane(on: &Net, (program, instance): (&'static str, u64), route: String, cx: &mut App) {
@@ -635,22 +632,29 @@ impl Windows {
     }
 
     fn welcome_on(&mut self, net: &Net, cx: &mut Context<Self>) {
-        let rooms = rooms_of(net, cx);
+        let start = match starting(net, cx) {
+            Some(Opening::Seat { program, route, .. }) => Some((program, route)),
+            _ => None,
+        };
         if net == self.home() {
-            if let Some(rooms) = rooms {
-                self.open_view(net, rooms, None, cx);
+            if let Some((program, route)) = start {
+                self.open_seat(program, route, None, net, cx);
             }
             return self.open_help(cx);
         }
         let Some(desk) = self.desk_of(net) else {
-            if let Some(rooms) = rooms {
-                self.own_window_seat(net, rooms.into(), None, false, None, cx);
+            if let Some((program, route)) = start {
+                self.own_window_seat(net, program.into(), route, false, None, cx);
             }
             return self.own_window_seat(net, Content::Help, None, false, None, cx);
         };
         desk.update(cx, |desk, cx| {
-            if let Some(rooms) = rooms {
-                desk.open(rooms, layout::Seat::Any, cx);
+            if let Some((program, route)) = start {
+                desk.open(program, layout::Seat::Any, cx);
+                let instance = taking(desk.get(), program, layout::Seat::Any);
+                if let Some((instance, route)) = instance.zip(route) {
+                    crate::runtime::route_to(&net.network, program, instance, route);
+                }
             }
             desk.open(Content::Help, layout::Seat::Any, cx);
         });
@@ -2334,29 +2338,26 @@ impl Windows {
         }
     }
 
-    /// Sends Ask's text to `agent` on `chain` as a new quickchat and opens it once the node
-    /// names it; a refusal or a lost answer stays in Spotlight beside the text.
+    /// Hands Ask's text to `chain`'s notifier as a question to `agent`, and opens what the question
+    /// became; a refusal or a lost answer stays in Spotlight beside the text.
     pub(crate) fn ask(&mut self, chain: String, agent: u64, text: String, cx: &mut Context<Self>) {
         let Some(net) = self.net_of_chain(&chain, cx) else {
             return;
         };
         let spotlight = self.spotlight.clone();
-        let kept_id = spotlight.read(cx).get().message_id();
-        let message_id = kept_id.unwrap_or_else(asking::message_id);
-        let op = asking::ask_op(agent, &message_id, &text);
-        let (client, seat) = {
-            let account = net.account.read(cx);
-            (account.client(), account.seat().clone())
+        let kept = spotlight.read(cx).get().key();
+        let key = kept.unwrap_or_else(|| format!("{:032x}", rand::random::<u128>()));
+        spotlight.update(cx, |spotlight, cx| spotlight.sending(key.clone(), cx));
+        let question = SlotQuestion {
+            key: key.clone(),
+            account: agent,
+            text,
         };
-        spotlight.update(cx, |spotlight, cx| {
-            spotlight.sending(message_id.clone(), cx)
-        });
-        let work = async move { asking::ask(&client, &seat, op).await };
-        spawn_on_runtime(cx, work, move |windows, asked, cx| {
-            (windows.spotlight.clone()).update(cx, |spotlight, cx| {
-                spotlight.landed(&message_id, &asked, cx)
-            });
-            let Asked::Opened(quickchat) = asked else {
+        let asked = slot::errands::ask(&chain, question);
+        spawn_on_runtime(cx, asked.ended(), move |windows, end, cx| {
+            (windows.spotlight.clone())
+                .update(cx, |spotlight, cx| spotlight.landed(&key, &end, cx));
+            let SlotEnd::Done { link, .. } = end else {
                 return;
             };
             (windows.common.prefs.clone())
@@ -2364,9 +2365,7 @@ impl Windows {
             if let Some(asked_over) = windows.close_spotlight(cx) {
                 windows.lands_on_the_console(asked_over, cx);
             }
-            if let Some(link) = asking::link(&chain, quickchat) {
-                windows.open_link(&net, &link, None, cx);
-            }
+            windows.open_link(&net, &link, None, cx);
         })
         .detach();
     }

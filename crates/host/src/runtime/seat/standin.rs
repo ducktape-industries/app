@@ -91,6 +91,7 @@ pub(crate) struct Stop {
     pub(super) why: Standin,
     pub(super) asks_again: bool,
     pub(super) report: Option<super::report::Progress>,
+    pub(super) offers_the_ticket: bool,
 }
 
 impl Stop {
@@ -249,6 +250,7 @@ impl Standin {
                 ticket.diagnostics().to_owned(),
             )
         });
+        let offers_the_ticket = seat.offers_the_ticket();
         let alert_label = match &title {
             Some(title) => Words::joined([title.clone(), words.clone()], ": "),
             None => words.clone(),
@@ -357,16 +359,16 @@ impl Standin {
                     .flex_col()
                     .min_h(px(0.))
                     .gap_2()
-                    .child(crate::a11y::words(
+                    .children(offers_the_ticket.then(|| crate::a11y::words(
                         "view-report-disclosure",
                         t.says(
-                            "Sends the app version, view error and VM diagnostics to duckpond when this network links to it, or else to #qa on this network.",
-                            "앱 버전과 화면 오류, VM 진단 내용을 보냅니다. 이 네트워크가 duckpond와 이어져 있으면 duckpond로, 아니면 이 네트워크의 #qa로 갑니다.",
+                            "Sends the app version, view error and VM diagnostics to where this network reads reports.",
+                            "앱 버전과 화면 오류, VM 진단 내용을 이 네트워크가 신고를 받는 곳으로 보냅니다.",
                         ),
-                    ).in_view(program))
+                    ).in_view(program)))
                     .children(preview)
                     .child({
-                        let said = progress.label().said(t);
+                        let said = progress.said(t);
                         let button = Button::new("view-report")
                             .accessibility_id(crate::render::in_view(program, "view-report".into()))
                             .label(said.clone())
@@ -384,7 +386,12 @@ impl Standin {
                             program,
                             text: copied,
                         };
-                        div().flex().gap_2().child(submit).children(cancel).child(copy)
+                        div()
+                            .flex()
+                            .gap_2()
+                            .children(offers_the_ticket.then_some(submit))
+                            .children(cancel)
+                            .child(copy)
                     })
                     .children(error.map(|error| {
                         let id = "view-report-error";

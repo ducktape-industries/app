@@ -72,8 +72,8 @@ pub use roster::{
     Door, Link, Note, Prep, Props, RailRow, Ships, key_props, link_to, props, valid_route,
 };
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SpotlightOffer, chain_named,
-    chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
+    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SpotlightOffer, Start,
+    chain_named, chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
 };
 #[cfg(feature = "ui")]
 pub(crate) use seat::Stop;
@@ -519,6 +519,7 @@ pub struct Listing {
     pub order: Option<u32>,
     pub doorless: bool,
     pub places: Vec<view_wire::manifest::Place>,
+    pub starts: Option<String>,
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
@@ -554,6 +555,7 @@ fn said_by(text: &str) -> Listing {
             order: view_wire::manifest::order(text),
             doorless: view_wire::manifest::doorless(text),
             places: view_wire::manifest::places(text),
+            starts: view_wire::manifest::starts(text),
             shortcuts: view_wire::manifest::shortcuts(text),
             wire: manifest.wire_id,
         })
@@ -654,6 +656,17 @@ pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &st
     let listing = Listing {
         name: name.into(),
         group: Some(group.into()),
+        ..Default::default()
+    };
+    network.faces.wear_for_test(program, Some(listing));
+    seat_slot_for_test(network, program, Slot::Listed);
+}
+
+/// `program`'s seat with its manifest read: a new window opens `starts` first.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_starting_for_test(network: &Network, program: &'static str, starts: &str) {
+    let listing = Listing {
+        starts: Some(starts.into()),
         ..Default::default()
     };
     network.faces.wear_for_test(program, Some(listing));

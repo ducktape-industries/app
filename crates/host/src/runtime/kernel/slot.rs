@@ -1,8 +1,11 @@
 //! `slot.*`: what the view in a console's sidebar slot hears of its network's windows, programs and
 //! notices, and hands back for Search and the person's choices; and what the same program's notifier,
-//! run on every network, hears of the text typed in Search or asked beside it and hands back for it.
+//! run on every network, hears of the text typed in Search or asked beside it and hands back for it. What
+//! the person presses for that notifier to do is in [`errands`].
 use super::*;
 use std::collections::BTreeMap;
+
+pub mod errands;
 
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Windows = (Option<u32>, Vec<methods::SlotWindow>);
@@ -24,6 +27,7 @@ struct Slot {
     asked: u64,
     finders: HashMap<String, Finder>,
     listened: u64,
+    boards: HashMap<String, errands::Board>,
     opened: Hearers,
 }
 
@@ -248,7 +252,7 @@ pub(super) fn take_choices(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
-pub(super) fn finds(view: &View) -> bool {
+pub(in crate::runtime) fn finds(view: &View) -> bool {
     let runs_alone = view.instance == crate::runtime::notifier::INSTANCE;
     runs_alone && view.connection.on.roster().slotted() == Some(view.program)
 }
@@ -480,7 +484,7 @@ mod tests {
     #[test]
     fn host_methods_lists_the_slots_kinds_to_a_seated_view_alone() {
         let slot_kinds = |slotted| {
-            hosted(true, slotted)
+            hosted(true, slotted, false)
                 .into_iter()
                 .filter(|kind| kind.starts_with("slot."))
                 .collect::<Vec<_>>()

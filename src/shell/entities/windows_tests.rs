@@ -4285,16 +4285,25 @@ fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_new_account_meets_help_in_front_of_its_rooms(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "ducktape-industries/chat";
+fn a_new_account_meets_help_in_front_of_what_the_sidebar_starts_with(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "somebody/rooms";
+    const SIDEBAR: &str = "welcome-test-sidebar";
     let (app, console) = console(cx);
-    listed(&app, &[PROGRAM], cx);
+    app.session.update(cx, |session, cx| {
+        let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
+        state.chain = "testkit#0a1b2c3d".into();
+        session.seed(state, cx);
+    });
+    let roles = abi::Roles::from_iter([(crate::runtime::slot::ROLE, SIDEBAR)]);
+    app.net.network.roster().bind(Some(roles));
+    crate::runtime::seat_starting_for_test(&app.net.network, SIDEBAR, "@somebody/rooms");
+    listed(&app, &[PROGRAM, SIDEBAR], cx);
     app.account.update(cx, |account, cx| account.welcome(cx));
     cx.run_until_parked();
     let desk = desk_of(&app, console, cx);
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let rooms = (layout.panes.iter()).any(|pane| pane.program() == Some(PROGRAM));
-    assert!(rooms, "the rooms open on the desk");
+    assert!(rooms, "what the sidebar names opens on the desk");
     let front = layout.panes[layout.focused()].content;
     assert_eq!(front, Content::Help, "help in front");
 }

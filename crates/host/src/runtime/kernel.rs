@@ -49,9 +49,9 @@ mod voice_items;
 mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
+pub(super) use node::WriteQueue;
 pub use node::{Sent, artifact, send_landed};
 pub use node::{StandingAnswer, Writes, standing_answer, writes};
-pub(super) use node::{WriteQueue, spawn_reads};
 pub mod acts;
 mod cards;
 pub mod create;
@@ -287,7 +287,7 @@ pub(super) fn answer(
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
-                kinds: hosted(view.floats, slot::seated(view)),
+                kinds: hosted(view.floats, slot::seated(view), slot::finds(view)),
             };
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }
@@ -634,8 +634,25 @@ pub(super) fn answer(
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Host, "pages") => pages::follow(view, id, payload),
+        (Capability::Host, "locale") => match methods::HostLocale::decode_request(payload) {
+            Ok(()) => slot::follow_watched(view, id, crate::locale::follow()),
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         (Capability::Slot, "typed") if slot::finds(view) => slot::follow_typed(view, id),
         (Capability::Slot, "found") if slot::finds(view) => slot::set_found(view, id, payload),
+        (Capability::Slot, "askable") if slot::finds(view) => {
+            slot::errands::set_askable(view, id, payload)
+        }
+        (Capability::Slot, "questions") if slot::finds(view) => {
+            slot::errands::follow_questions(view, id)
+        }
+        (Capability::Slot, "reports") if slot::finds(view) => {
+            slot::errands::follow_reports(view, id)
+        }
+        (Capability::Slot, "send") if slot::finds(view) => {
+            slot::errands::send(view, id, payload, seated_account(props))
+        }
+        (Capability::Slot, "done") if slot::finds(view) => slot::errands::done(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),
