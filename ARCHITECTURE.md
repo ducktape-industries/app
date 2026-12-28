@@ -237,6 +237,15 @@ programs and then moves the pin here.
   a window of its own, there is nothing to keep. Nor is there where the desk stood
   for programs not listed yet: that is a sign of a load, whose end brought the pane.
   A pane that went to another window is drawn there alone.
+- **One wait.** What stands for a thing on its way is unseen for a moment, since
+  one that comes sooner needs no sign. A screen has several in turn: its view's
+  load, what the view reads, a view framed in it as a part that loads or is sent
+  on (`Parent::has_it_wait_too`). A person waits for them once, so they share one
+  `Wait` (`crates/host/src/motion.rs`) from the press until the screen stands
+  whole (`Seat::wait_until_it_has_come`), and once one of them was seen the next
+  is seen from its first drawing. A view says which parts of its tree are such
+  signs (`aria-busy`), and no view knows what stood before it. What is read later,
+  in a screen that stands, is a wait of its own.
 - **One press, one movement.** What brings a screen moves it, and nothing else
   does. A view's own page change slides where the view was on the screen already.
   Where the shell brings the whole view in, the page it comes to stands in its

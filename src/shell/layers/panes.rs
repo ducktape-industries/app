@@ -87,7 +87,7 @@ fn strip_height(on_desk: bool) -> f32 {
 /// label is unseen until the wait is one, so of a thing named at once its own name is the only one read there.
 pub(in crate::shell) fn until_it_is_named(label: Div, is_out: bool) -> AnyElement {
     match is_out {
-        true => ducktape_host::motion::once_it_is_a_wait(label).into_any_element(),
+        true => ducktape_host::motion::once_it_is_a_wait(label, None),
         false => label.into_any_element(),
     }
 }

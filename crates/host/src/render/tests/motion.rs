@@ -1130,6 +1130,52 @@ fn what_says_a_view_reads_waits_from_its_first_drawing(cx: &mut gpui_kit::TestAp
 }
 
 #[gpui_kit::test]
+fn what_a_screen_on_its_way_reads_next_is_seen_from_its_first_drawing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let reads = |what: &str| {
+        let mut held = reading(true);
+        let children = match &mut held {
+            wire::Node::Container(root) => &mut root.children,
+            _ => unreachable!(),
+        };
+        if let Some(wire::Node::Container(sign)) = children.first_mut() {
+            sign.id = Some(named_id(what));
+        }
+        held
+    };
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        let mut tree = ViewTree::new(reads("channel"));
+        tree.set_wait(Some(Default::default()));
+        tree
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert!(!painted(&mut native, red()), "it may be over in a moment");
+    let clock = native.executor();
+    clock.advance_clock(std::time::Duration::from_millis(201));
+    frames(&mut native, 3);
+    assert!(painted(&mut native, red()));
+    let goes_on = |tree: &mut ViewTree, what: &str, cx: &mut gpui_kit::Context<ViewTree>| {
+        tree.replace(reads(what), &[], cx)
+    };
+    cx.update(|cx| window.update(cx, |tree, _, cx| goes_on(tree, "messages", cx)))
+        .unwrap();
+    assert!(painted(&mut native, red()), "the same wait goes on");
+    cx.update(|cx| {
+        window.update(cx, |tree, _, cx| {
+            tree.set_wait(None);
+            goes_on(tree, "older", cx)
+        })
+    })
+    .unwrap();
+    assert!(
+        !painted(&mut native, red()),
+        "once the screen stood whole, what it reads is a wait of its own"
+    );
+}
+
+#[gpui_kit::test]
 fn what_nobody_saw_leaves_nothing_behind(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let hidden = div().invisible().style().clone();

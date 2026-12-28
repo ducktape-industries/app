@@ -1,8 +1,8 @@
-//! What a seat draws where its view is not: the shapes of a view on its way, once that takes long
-//! enough to be a wait (`LOADING_DELAY`), or why there is none, with Try again where nothing else
-//! brings it. The views draw what they read as shapes too, so one shape stands from the press on
-//! until the words that were asked for: none of the wait's own are drawn.
+//! What a seat draws where its view is not: the shapes of a view on its way once that is a wait, whose
+//! stage is told and never drawn, or why there is none, with Try again where nothing else brings it. What
+//! a view marks busy goes on with that `Wait`, so shapes stand from the press until what was asked for.
 use super::*;
+use crate::motion::Wait;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px};
 use view_wire::methods::FrameLayout;
@@ -62,6 +62,14 @@ fn a_view_to_come(cx: &App) -> Div {
     let heading = is_titled_here.then(|| ruled(48., cx).child(bar(TITLE, 16., cx)));
     let shapes = down_the_pane().children(heading);
     shapes.children(rows_to_come(cx))
+}
+
+fn a_frame_to_come(layout: FrameLayout) -> fn(&App) -> Div {
+    use gpui_kit::ParentElement as _;
+    match layout {
+        FrameLayout::Fill => |cx| down_the_pane().children(rows_to_come(cx)),
+        FrameLayout::Flow | FrameLayout::Fit => |cx| div().p_2().child(bar(TITLE, 12., cx)),
+    }
 }
 
 /// What a pane draws where its view is not: the shapes of a view on its way, or why there is none —
@@ -142,6 +150,7 @@ impl Standin {
         &self,
         shapes: impl Fn(&App) -> Div + 'static,
         seat: Option<&Seat>,
+        wait: Option<&Wait>,
         cx: &App,
     ) -> AnyElement {
         use gpui_kit::StatefulInteractiveElement as _;
@@ -162,13 +171,13 @@ impl Standin {
             use gpui_kit::test::TestSupportExt as _;
             stage.test_support()
         };
-        Seat::once_it_is_a_wait(seat, div().size_full().child(stage))
+        crate::motion::once_it_is_a_wait(div().size_full().child(stage), wait)
     }
 
     fn in_its_pane(&self, seat: Option<&Seat>, cx: &App) -> AnyElement {
         use gpui_kit::{InteractiveElement as _, ParentElement as _};
         let pane = seat.map_or_else(|| "on-its-way".into(), Seat::ax_mark);
-        let shapes = self.told_by(a_view_to_come, seat, cx);
+        let shapes = self.told_by(a_view_to_come, seat, seat.map(Seat::waits), cx);
         div().id(pane).size_full().child(shapes).into_any_element()
     }
 
@@ -181,14 +190,11 @@ impl Standin {
     /// the title its embedder draws, or one line where it stands as tall as its view, which may be no
     /// taller.
     pub(crate) fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
-        use gpui_kit::ParentElement as _;
-        let shapes: fn(&App) -> Div = match layout {
-            FrameLayout::Fill => |cx: &App| down_the_pane().children(rows_to_come(cx)),
-            FrameLayout::Flow | FrameLayout::Fit => {
-                |cx: &App| div().p_2().child(bar(TITLE, 12., cx))
-            }
-        };
-        self.told_by(shapes, Some(seat), cx)
+        self.told_by(a_frame_to_come(layout), Some(seat), Some(seat.waits()), cx)
+    }
+
+    pub(crate) fn before_its_frame_wakes(layout: FrameLayout, wait: &Wait, cx: &App) -> AnyElement {
+        Standin::on_its_way(OPENING.into()).told_by(a_frame_to_come(layout), None, Some(wait), cx)
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so

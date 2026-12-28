@@ -40,6 +40,7 @@ use super::notice::Notice;
 use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
 use super::*;
+use crate::motion::Wait;
 use crate::shortcuts::Chosen;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
@@ -284,7 +285,7 @@ pub struct Seat {
     fills: bool,
     standin: Option<Standin>,
     why_it_stopped: Option<Standin>,
-    waits: gpui_kit::AnimationClock,
+    waits: Wait,
     notice: Notice,
     ticket: Option<super::report::Ticket>,
     _replies: Option<gpui_kit::Task<()>>,
@@ -546,7 +547,8 @@ impl Seat {
     /// content it says none either: a line there comes and goes over what the person is about to
     /// press, where a view that draws moves it once.
     pub(crate) fn loads_in_its_frame(&self) -> Option<&Standin> {
-        let has_nothing_to_draw = self.tree.is_none() & self.why_it_stopped.is_none();
+        let draws_its_view = self.tree.is_some() & self.on_its_way.is_none();
+        let has_nothing_to_draw = !draws_its_view & self.why_it_stopped.is_none();
         let says_it = has_nothing_to_draw & !self.nesting.is_in_content();
         self.standin().filter(|standin| says_it & standin.loading)
     }
@@ -578,16 +580,17 @@ impl Seat {
             self.asked_before_it_was_sent = view.map(View::awaits).unwrap_or_default();
             self.on_its_way = Some(Way::to_go(until));
         }
-        self.has_come = false;
-        self.has_marked_a_part_busy = false;
+        let waits = match self.standin {
+            Some(_) => self.waits.clone(),
+            None => Default::default(),
+        };
+        self.waits_anew(waits, cx);
         self.let_go_of_the_draw();
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.goes_out_of_sight());
         }
-        if self.standin.is_none() {
-            self.waits = Default::default();
-            self.standin = Some(Standin::from(&Slot::Loading));
-        }
+        self.standin
+            .get_or_insert_with(|| Standin::from(&Slot::Loading));
         cx.notify();
     }
 
@@ -618,9 +621,26 @@ impl Seat {
         self.standin.as_ref()
     }
 
-    /// The clock of the wait that stands in for the view, from its first stage to its last.
-    pub(super) fn waits(&self) -> &gpui_kit::AnimationClock {
+    pub(super) fn waits(&self) -> &Wait {
         &self.waits
+    }
+
+    pub(super) fn waits_anew(&mut self, waits: Wait, cx: &mut Context<Self>) {
+        self.waits = waits;
+        self.has_come = false;
+        self.has_marked_a_part_busy = false;
+        self.tell_the_tree_of_the_wait(cx);
+    }
+
+    pub(super) fn wait_until_it_has_come(&self) -> Option<Wait> {
+        (!self.has_come).then(|| self.waits.clone())
+    }
+
+    fn tell_the_tree_of_the_wait(&self, cx: &mut Context<Self>) {
+        if let Some(tree) = &self.tree {
+            let wait = self.wait_until_it_has_come();
+            tree.update(cx, |tree, _| tree.set_wait(wait));
+        }
     }
 
     /// Whether its view is still to come: one that loads, or that runs and has drawn nothing yet.
@@ -660,18 +680,8 @@ impl Seat {
         let is_whole = stands && !has_a_busy_part && self.frames.have_come(cx);
         if is_whole {
             self.has_come = true;
+            self.tell_the_tree_of_the_wait(cx);
             cx.notify();
-        }
-    }
-
-    /// `drawn`, which stands for a view still to come, unseen until that is a wait. Its `seat` is none
-    /// until the first draw of the page it is on.
-    pub fn once_it_is_a_wait(seat: Option<&Self>, drawn: gpui_kit::Div) -> gpui_kit::AnyElement {
-        use gpui_kit::IntoElement as _;
-        let drawn = crate::motion::once_it_is_a_wait(drawn);
-        match seat {
-            Some(seat) => drawn.on_clock(seat.waits()).into_any_element(),
-            None => drawn.into_any_element(),
         }
     }
 
@@ -688,7 +698,7 @@ impl Seat {
         let is_sent = crate::runtime::is_sent(network, program, instance)
             || seat.is_some_and(|seat| seat.on_its_way.is_some());
         match is_awaited && is_sent {
-            true => Self::once_it_is_a_wait(seat, name),
+            true => crate::motion::once_it_is_a_wait(name, seat.map(Self::waits)),
             false => name.into_any_element(),
         }
     }
@@ -1161,6 +1171,7 @@ impl Seat {
             keys_home: self.keys_home.clone(),
             text_size: self.placed.text_size,
             web_covered: !self.web_in_sight(),
+            wait: self.wait_until_it_has_come(),
         }
     }
 
@@ -2539,7 +2550,7 @@ impl Seat {
             });
         }
         if standin.loading && !self.is_awaited() {
-            self.waits = Default::default();
+            self.waits_anew(Default::default(), cx);
         }
         if self.standin.as_ref() != Some(&standin) {
             let stop = (!standin.loading).then(|| standin.clone());
@@ -2642,7 +2653,9 @@ impl Seat {
         let (row_ends, bar) = (self.row_ends.clone(), self.bar);
         let spotlight_rows = self.spotlight_rows.clone();
         let flows = self.flows();
+        let wait = self.wait_until_it_has_come();
         tree.update(cx, |tree, cx| {
+            tree.set_wait(wait);
             tree.set_pictures(pictures);
             tree.set_row_ends(row_ends, cx);
             tree.set_bar(bar, cx);

@@ -204,6 +204,7 @@ pub(super) struct Moving {
     empty: HashSet<AuthoredPath>,
     pub(super) formers: HashMap<AuthoredPath, super::folding::Former>,
     pub(super) inks: Option<super::dust::Inks>,
+    pub(super) wait: Option<crate::motion::Wait>,
 }
 
 /// The nodes with a name that a tree came to hold and those it lost, from one drawing to the next.
@@ -1459,6 +1460,19 @@ impl<P> Track<P> {
     }
 }
 
+impl Track<Play> {
+    fn begins_in(wait: Option<&crate::motion::Wait>, play: Option<Play>) -> Self {
+        let is_held_back = play.as_ref().is_some_and(|play| play.timing.delay_ms > 0);
+        match wait.filter(|_| is_held_back) {
+            Some(wait) => Self {
+                play,
+                clock: wait.0.clone(),
+            },
+            None => Self::begins(play),
+        }
+    }
+}
+
 impl Play {
     fn new(from: Pose, timing: wire::Timing) -> Self {
         Self {
@@ -1552,6 +1566,10 @@ impl Seen {
 }
 
 impl ViewTree {
+    pub(crate) fn set_wait(&mut self, wait: Option<crate::motion::Wait>) {
+        self.motions.wait = wait;
+    }
+
     /// How far from where it rests the last drawing had the node at `path`, by its own motion and by
     /// that of what holds it, down from the holder `from` ids deep.
     pub(super) fn off_its_place(&self, path: &[wire::ElementIdWire], from: usize) -> Point<Pixels> {
@@ -1753,13 +1771,14 @@ impl ViewTree {
         };
         let gone = self.lowering == Lowering::Whole;
         let entering = entering.filter(|_| enters && !gone);
+        let wait = self.motions.wait.clone().filter(|_| is_busy);
         let mut owned = self.owned();
         let played = &mut owned.played;
         let walk = played.walk;
         let stood = played.seen.remove(&of);
         let appears = |entering: Option<Play>| Seen {
             look: look.clone(),
-            looks: Track::begins(entering),
+            looks: Track::begins_in(wait.as_ref(), entering),
             places: Track::begins(None),
             last: walk,
             pressed,

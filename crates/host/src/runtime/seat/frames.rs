@@ -63,6 +63,15 @@ pub(super) struct Parent {
     pub(super) keys_home: Option<FocusHandle>,
     pub(super) text_size: Option<TextSize>,
     pub(super) web_covered: bool,
+    pub(super) wait: Option<crate::motion::Wait>,
+}
+
+impl Parent {
+    fn has_it_wait_too(&self, seat: &Entity<Seat>, is_a_part: bool, cx: &mut App) {
+        if let Some(wait) = self.wait.clone().filter(|_| is_a_part) {
+            seat.update(cx, |seat, cx| seat.waits_anew(wait, cx));
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +253,7 @@ impl Frames {
                 if leaves(&frame.link, &wanted.link) {
                     (frame.seat)
                         .update(cx, |seat, cx| seat.goes_elsewhere(Until::ItHeardWhere, cx));
+                    parent.has_it_wait_too(&frame.seat, wanted.body, cx);
                 }
                 frame.link = wanted.link.clone();
                 frame.reframe(&wanted, cx);
@@ -583,6 +593,7 @@ fn seat(
             seat.set_props(props, cx);
         }
     });
+    parent.has_it_wait_too(&seat, wanted.body, cx);
     let turns = cx.subscribe(&seat, move |embedder, _, turn: &Turn, cx| {
         let passed = embedder.a_frame_said((&path, instance), turn.0.clone(), cx);
         if !passed.is_empty() {

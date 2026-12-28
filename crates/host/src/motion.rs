@@ -34,7 +34,7 @@
 
 #[cfg(feature = "ui")]
 use gpui_kit::{
-    Animation, AnimationElement, AnimationExt as _, App, Bounds, Div, Hsla,
+    Animation, AnimationClock, AnimationExt as _, AnyElement, App, Bounds, Div, Hsla,
     InteractiveElement as _, IntoElement, LOADING_DELAY, PaintPose, ParentElement as _, Pixels,
     PosedExt as _, Styled as _, Window, bounce, div, ease_in_out, part, svg,
 };
@@ -160,16 +160,25 @@ pub const FADE: Motion = Motion {
     slides: false,
 };
 
+/// The one wait a screen is in until it stands whole: what stands for a part of it to come goes on with this.
+#[cfg(feature = "ui")]
+#[derive(Clone, Default)]
+pub struct Wait(pub(crate) AnimationClock);
+
 /// `drawn` unseen for as long as gpui leaves any load unsaid, then faded in. It is what stands for a thing still on
 /// its way: one that comes sooner takes its place with nothing flashing ahead of it.
 #[cfg(feature = "ui")]
-pub fn once_it_is_a_wait(drawn: Div) -> AnimationElement<Div> {
+pub fn once_it_is_a_wait(drawn: Div, wait: Option<&Wait>) -> AnyElement {
     let unseen = Animation::new(LOADING_DELAY).with_steps(1).essential();
     let comes = Animation::new(FADE.duration).with_easing(ease_in_out);
     let shown = |leg: usize, at: f32| if leg == 0 { 0. } else { at };
-    drawn.with_animations("wait", vec![unseen, comes], move |drawn, leg, at| {
+    let drawn = drawn.with_animations("wait", vec![unseen, comes], move |drawn, leg, at| {
         drawn.opacity(shown(leg, at))
-    })
+    });
+    match wait {
+        Some(wait) => drawn.on_clock(&wait.0).into_any_element(),
+        None => drawn.into_any_element(),
+    }
 }
 
 #[cfg(feature = "ui")]

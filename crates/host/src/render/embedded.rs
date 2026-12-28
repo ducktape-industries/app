@@ -331,6 +331,7 @@ impl ViewTree {
             style,
             flows,
             fits,
+            body: is_a_part,
             shares_layer,
             ..
         } = node
@@ -353,9 +354,12 @@ impl ViewTree {
             Some(Framed::Seated(seat)) => seat,
             Some(Framed::Asleep) => {
                 self.frame_drawn(&path);
+                let layout = FrameLayout::of(*flows, *fits);
+                let wait = self.motions.wait.as_ref().filter(|_| *is_a_part);
+                let comes = wait.map(|wait| Standin::before_its_frame_wakes(layout, wait, cx));
                 let asleep = div().id(native_id(id)).relative().refine_style(&style);
                 return asleep
-                    .child(frame_body(*flows))
+                    .child(frame_body(*flows).children(comes))
                     .child(self.measure(path, cap, false, cx))
                     .into_any_element();
             }

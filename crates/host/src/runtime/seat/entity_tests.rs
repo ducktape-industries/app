@@ -713,6 +713,20 @@ fn a_load_that_lands_wakes_the_seat() {
     futures::executor::block_on(woke.changed()).expect("the install signalled the seat's wake");
 }
 
+fn fills(window: &gpui_kit::Window) -> usize {
+    let quads = window.painted_quads().into_iter();
+    let fills = quads.filter_map(|quad| quad.background.as_solid());
+    fills.filter(|fill| fill.a > 0.).count()
+}
+
+fn fills_after(millis: u64, native: &mut VisualTestContext) -> usize {
+    native
+        .executor()
+        .advance_clock(Duration::from_millis(millis));
+    native.update(crate::render::refresh_and_draw);
+    native.update(|window, _| fills(window))
+}
+
 /// A load is seen once it is a wait, and its next stage goes on with it: a view that comes sooner
 /// has nothing flash ahead of it.
 #[gpui_kit::test]
@@ -721,18 +735,8 @@ fn a_load_is_seen_once_it_is_a_wait_and_no_stage_starts_it_again(cx: &mut TestAp
     let (seat, _, mut native) = open(&network, cx, "load-seen-test", false);
     let tall_enough_for_every_row = size(px(400.), px(800.));
     native.simulate_resize(tall_enough_for_every_row);
-    let passes = |millis: u64, native: &mut VisualTestContext| {
-        let time = std::time::Duration::from_millis(millis);
-        native.executor().advance_clock(time);
-        native.update(crate::render::refresh_and_draw);
-        native.update(|window, _| {
-            let quads = window.painted_quads().into_iter();
-            let fills = quads.filter_map(|quad| quad.background.as_solid());
-            fills.filter(|fill| fill.a > 0.).count()
-        })
-    };
-    assert_eq!(passes(0, &mut native), 0);
-    assert_eq!(passes(150, &mut native), 0, "not a wait yet");
+    assert_eq!(fills_after(0, &mut native), 0);
+    assert_eq!(fills_after(150, &mut native), 0, "not a wait yet");
     let stage = Slot::Fetching {
         received: 12_000,
         total: None,
@@ -740,15 +744,70 @@ fn a_load_is_seen_once_it_is_a_wait_and_no_stage_starts_it_again(cx: &mut TestAp
     let mounted = mounted_of(&seat, &native);
     mounted.lock().unwrap().show(0, stage);
     native.run_until_parked();
-    passes(60, &mut native);
+    fills_after(60, &mut native);
     let bars = 1 + 2 * standin::ROWS;
     let rules = 1 + standin::ROWS;
-    let seen = passes(100, &mut native);
+    let seen = fills_after(100, &mut native);
     assert_eq!(
         seen,
         bars + rules,
         "a title, then the rows' names and captions, each over its rule"
     );
+}
+
+#[gpui_kit::test]
+fn a_part_whose_view_loads_goes_on_with_the_wait_of_its_screen(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "wait-goes-on-test";
+    let network = crate::runtime::Network::new();
+    let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
+    seat.update(&mut native, |seat, _| {
+        let opens = |_: &str, _: &gpui_kit::App| Some((crate::runtime::intern("wait-part"), None));
+        seat.set_opener(std::rc::Rc::new(opens));
+    });
+    fills_after(0, &mut native);
+    fills_after(210, &mut native);
+    assert!(fills_after(100, &mut native) > 0, "the load is a wait");
+
+    let drawn = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let draws = drawn.clone();
+    let _watch = native.update(|window, cx| {
+        root.update(cx, |_, cx| {
+            cx.observe_window_draws(window, move |_, window, _| {
+                draws.borrow_mut().push(fills(window))
+            })
+        })
+    });
+    let part = wire::Node::Embed {
+        shares_layer: false,
+        id: wire::ElementIdWire::Name("part".into()),
+        link: "test:wait-part".into(),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped: None,
+        flows: false,
+        retired_lend: false,
+        fits: false,
+        body: true,
+    };
+    let screen = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("screen".into())),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: vec![part],
+    });
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, screen);
+    native.run_until_parked();
+    fills_after(0, &mut native);
+    native.run_until_parked();
+    fills_after(0, &mut native);
+    let is_up = seat.read_with(&native, |seat, _| {
+        seat.standin().is_none() && !seat.has_come()
+    });
+    assert!(is_up, "its view draws, and a part of it is still to come");
+    let drawn = drawn.borrow();
+    assert!(!drawn.is_empty());
+    assert!(!drawn.contains(&0), "{drawn:?}");
 }
 
 /// A stage the loader shows and a Retry each turn the seat once: the

@@ -635,6 +635,91 @@ fn a_frame_sent_to_another_place_draws_nothing_of_the_last_until_its_view_has_go
     );
 }
 
+struct Sign(crate::motion::Wait);
+
+impl Render for Sign {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        let sign = div().size_full().bg(gpui_kit::red());
+        crate::motion::once_it_is_a_wait(sign, Some(&self.0))
+    }
+}
+
+fn is_seen_after(millis: &[u64], wait: &crate::motion::Wait, cx: &mut TestAppContext) -> bool {
+    let wait = wait.clone();
+    let window = cx.open_window(size(px(10.), px(10.)), |_, _| Sign(wait));
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    for millis in millis {
+        let clock = native.executor();
+        clock.advance_clock(std::time::Duration::from_millis(*millis));
+        native.update(crate::render::refresh_and_draw);
+    }
+    native.update(|window, _| {
+        let quads = window.painted_quads().into_iter();
+        let mut fills = quads.filter_map(|quad| quad.background.as_solid());
+        fills.any(|fill| fill.a > 0.)
+    })
+}
+
+#[gpui_kit::test]
+fn a_part_sent_to_another_place_goes_on_with_the_wait_of_its_screen(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-waiting-parent";
+    const CHILD: &str = "frames-waiting-child";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
+    let screen = composed_of(filled_by("test:frames-waiting-child/room/one"));
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, screen);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    (0..4).for_each(|_| draw_now(&mut native));
+    let child = seated(&shown(&parent, &native), &the_first_frame());
+    let its_wait_there =
+        |room: &str, screen: Option<&crate::motion::Wait>, cx: &mut TestAppContext| {
+            parent.update(cx, |seat, cx| {
+                if let Some(screen) = screen {
+                    seat.waits_anew(screen.clone(), cx);
+                }
+                let wanted = Wanted {
+                    body: true,
+                    ..wanted_link(&format!("test:{CHILD}/room/{room}"))
+                };
+                seat.reconcile_frames(vec![(the_first_frame(), wanted)], cx);
+            });
+            child.read_with(cx, |seat, _| seat.waits().clone())
+        };
+    assert!(parent.read_with(&native, |seat, _| seat.has_come()));
+    let of_its_own = its_wait_there("two", None, &mut native.cx);
+    assert!(!is_seen_after(&[0], &of_its_own, &mut native));
+    let screens = crate::motion::Wait::default();
+    assert!(!is_seen_after(&[0], &screens, &mut native));
+    assert!(is_seen_after(&[210, 100], &screens, &mut native));
+    let shared = its_wait_there("three", Some(&screens), &mut native.cx);
+    assert!(is_seen_after(&[0], &shared, &mut native), "one wait");
+}
+
+#[gpui_kit::test]
+fn a_part_whose_view_is_on_its_way_to_a_place_says_so(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-on-their-way-parent";
+    const CHILD: &str = "frames-on-their-way-child";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
+    let screen = composed_of(filled_by("test:frames-on-their-way-child"));
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, screen);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    (0..4).for_each(|_| draw_now(&mut native));
+    let child = seated(&shown(&parent, &native), &the_first_frame());
+    child.update(&mut native, |seat, cx| {
+        assert!(seat.loads_in_its_frame().is_none(), "its view is drawn");
+        seat.goes_elsewhere(Until::ItHeardWhere, cx);
+        assert!(seat.tree_in_its_frame().is_none());
+        assert!(seat.loads_in_its_frame().is_some(), "or the frame is empty");
+    });
+}
+
 #[gpui_kit::test]
 fn a_screen_has_come_with_each_view_framed_as_a_part_of_it(cx: &mut TestAppContext) {
     const PARENT: &str = "frames-coming-parent";
