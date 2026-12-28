@@ -189,12 +189,20 @@ fn the_main_views_title_takes_the_networks_names_place(cx: &mut TestAppContext) 
     let mark = px(look::gap::SM + look::SMALL_BUTTON);
     let resting = shown.networks();
     let add = bounds("add", shown.cx);
-    assert_eq!(resting.right(), add.left(), "it has all the room there is");
+    let edge = bounds("view", shown.cx).right() - px(look::gap::SM);
+    assert_eq!(resting.right(), edge, "nothing stands beside it yet");
     assert_eq!(shown.drawn("home/networks/title"), None);
     assert_eq!(bounds("view", shown.cx).top(), resting.top());
     assert_eq!(bounds("row", shown.cx).top(), resting.bottom());
 
-    scroll(-look::HEADER, shown.cx);
+    scroll(-8., shown.cx);
+    let giving_way = shown.networks().right();
+    assert!(
+        add.left() < giving_way && giving_way < edge,
+        "it makes room as it goes: {giving_way:?}"
+    );
+
+    scroll(8. - look::HEADER, shown.cx);
     let row = bounds("row", shown.cx);
     assert_eq!(row.top(), resting.top(), "the title is in the header");
     let risen = shown.networks();

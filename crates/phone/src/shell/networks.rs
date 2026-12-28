@@ -118,7 +118,8 @@ fn network_and_reader(network: &str, reader: &Words, reached_for: bool, palette:
 }
 
 /// `risen` is where the title row of the view under it stands, when that view has one that rises
-/// into it. The name gives way to that title, and the row's own controls come up on the right.
+/// into it. The name has the whole bar while that row is under it, whatever the row holds, so it reads
+/// the same over every place. It gives way to the title, and the row's own controls come up on the right.
 pub(super) fn header(
     shown: &home::Shown,
     caption: Words,
@@ -189,6 +190,11 @@ pub(super) fn header(
             .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)))
             .child(a11y::said_otherwise(line))
     });
+    let edge = px(look::gap::SM);
+    let after_the_name = room.map_or(edge, |room| {
+        let beside_the_title = window.viewport_size().width - room.to;
+        edge + (beside_the_title - edge) * gone
+    });
     let has_a_caption = reached_for | !caption.is_empty();
     let under_the_name = has_a_caption.then(|| {
         div()
@@ -224,10 +230,7 @@ pub(super) fn header(
             Role::Button,
             Words::joined(said.filter(|said| !said.is_empty()), ", "),
         )
-        .when(gone < 1., |button| match room {
-            Some(room) => button.w(room.to - px(look::gap::SM)),
-            None => button.flex_1(),
-        })
+        .when(gone < 1., |button| button.flex_1())
         .min_w_0()
         .min_h(px(look::HEADER))
         .flex()
@@ -254,7 +257,8 @@ pub(super) fn header(
         .flex_none()
         .flex()
         .items_center()
-        .px(px(look::gap::SM))
+        .pl(edge)
+        .pr(after_the_name)
         .children(risen.is_none().then_some(heading))
         .border_b_1()
         .border_color(match risen {

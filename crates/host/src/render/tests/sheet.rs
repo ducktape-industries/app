@@ -608,11 +608,12 @@ fn under_touch_a_sheet_that_takes_anothers_place_goes_on_from_it_under_one_scrim
             native.run_until_parked();
             native.update(crate::render::draw_frame);
         };
+        let stands_at = |rows: &str, window: &gpui_kit::Window| {
+            let rows = window.try_find(crate::render::view_id(rows))?;
+            Some(f32::from(rows.bounds().top()))
+        };
         let top = |rows: &str, native: &mut gpui_kit::VisualTestContext| {
-            native.update(|window, _| {
-                let rows = window.try_find(crate::render::view_id(rows))?;
-                Some(f32::from(rows.bounds().top()))
-            })
+            native.update(|window, _| stands_at(rows, window))
         };
         let comes = crate::motion::idiom().sheet.duration;
         native.update(crate::render::draw_frame);
@@ -620,9 +621,18 @@ fn under_touch_a_sheet_that_takes_anothers_place_goes_on_from_it_under_one_scrim
         next(comes, &mut native);
         let stood = top("menu-rows", &mut native).expect("the menu is up");
 
-        tree.update(&mut native, |tree, cx| {
-            tree.replace(holding("panel", now.0, now.1), &[], cx)
+        let at_once = native.update(|window, cx| {
+            tree.update(cx, |tree, cx| {
+                tree.replace(holding("panel", now.0, now.1), &[], cx)
+            });
+            crate::render::draw_frame(window, cx);
+            let up = ["menu-rows", "panel-rows"].map(|rows| stands_at(rows, window));
+            up.into_iter().flatten().fold(f32::MAX, f32::min)
         });
+        assert!(
+            (at_once - stood).abs() < 1.,
+            "{case}: nothing was up in the first drawing: {stood} -> {at_once}"
+        );
         native.update(crate::render::draw_frame);
         for drawing in 0..3 {
             let up = ["menu-rows", "panel-rows"].map(|rows| top(rows, &mut native));

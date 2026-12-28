@@ -902,14 +902,23 @@ impl ViewTree {
     }
 
     /// Whether another sheet stands where the last one did: one as tall as what it holds does once
-    /// that is measured, in its first drawing.
+    /// that is measured, in its first drawing. One that came in a part of the tree that is drawn after
+    /// this is asked has no state yet, and is told by its node.
     fn its_place_is_taken(&self) -> bool {
-        self.index.has_a_sheet() && !self.sheets.values().any(SheetState::awaits_its_height)
+        let sheets = self.index.all(&self.tree, index::Kind::Sheet);
+        let stands = |sheet: &wire::Place| match self.sheets.get(&sheet.path) {
+            Some(state) => !state.awaits_its_height(),
+            None => matches!(
+                self.tree.node_at(&sheet.at),
+                Some(wire::Node::Sheet { detents, .. }) if !detents.is_empty()
+            ),
+        };
+        !sheets.is_empty() && sheets.iter().all(stands)
     }
 
-    pub(super) fn sheet_leaves(&self, cx: &App) -> bool {
+    fn sheet_leaves(&self, cx: &App) -> bool {
         let still_leaves = |leaving: &Leaving| !leaving.moving.tween.done(motion::now(cx));
-        !self.its_place_is_taken() && self.leaving.as_ref().is_some_and(still_leaves)
+        self.leaving.as_ref().is_some_and(still_leaves)
     }
 
     pub(super) fn leaving_sheet(
@@ -917,7 +926,7 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.its_place_is_taken() {
+        if self.leaving.is_none() || self.its_place_is_taken() {
             return None;
         }
         let leaves = self.sheet_leaves(cx);
