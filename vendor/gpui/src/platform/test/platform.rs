@@ -60,6 +60,7 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    pub(crate) system_appearance: Cell<WindowAppearance>,
     text_scale_factor: Cell<f32>,
     text_scale_factor_callback: RefCell<Option<Box<dyn FnMut()>>>,
     accessibility_preferences: Cell<AccessibilityPreferences>,
@@ -280,6 +281,7 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            system_appearance: Cell::new(WindowAppearance::Light),
             text_scale_factor: Cell::new(1.),
             text_scale_factor_callback: Default::default(),
             accessibility_preferences: Default::default(),
@@ -670,7 +672,7 @@ impl Platform for TestPlatform {
     }
 
     fn window_appearance(&self) -> WindowAppearance {
-        WindowAppearance::Light
+        self.system_appearance.get()
     }
 
     fn text_scale_factor(&self) -> f32 {

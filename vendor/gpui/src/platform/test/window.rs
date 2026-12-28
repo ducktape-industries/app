@@ -170,6 +170,11 @@ impl TestWindow {
             Some(r) => r.sprite_atlas(),
             None => Arc::new(HeadlessAtlas::default()),
         };
+        let appearance = platform
+            .upgrade()
+            .map_or(WindowAppearance::Light, |platform| {
+                platform.system_appearance.get()
+            });
         Self(Rc::new(Mutex::new(TestWindowState {
             a11y_callbacks: None,
             a11y_tree: None,
@@ -221,7 +226,7 @@ impl TestWindow {
             is_fullscreen: false,
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
-            appearance: WindowAppearance::Light,
+            appearance,
             decorations: Decorations::default(),
             external_drag_files: Vec::new(),
             start_external_drag_result: false,

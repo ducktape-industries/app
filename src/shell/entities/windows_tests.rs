@@ -1191,6 +1191,60 @@ fn an_appearance_change_syncs_the_theme(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn the_look_goes_with_the_system_while_a_window_is_open(cx: &mut TestAppContext) {
+    use crate::backend::Appearance;
+    use gpui_kit::WindowAppearance;
+    let (app, _, _, mut native, _) = floating_console("look-goes-with-the-system", cx);
+    for (chosen, goes_along) in [(Appearance::System, true), (Appearance::Light, false)] {
+        app.prefs
+            .update(&mut native, |prefs, cx| prefs.set_appearance(chosen, cx));
+        for (system, is_dark) in [
+            (WindowAppearance::Dark, goes_along),
+            (WindowAppearance::Light, false),
+        ] {
+            native.simulate_appearance_change(system);
+            native.run_until_parked();
+            let drawn = native.update(|_, cx| gpui_kit::component::Theme::global(cx).is_dark());
+            let told = (app.prefs).read_with(&native, |prefs, _| prefs.get().dark());
+            let said = format!("{chosen:?} on {system:?}");
+            assert_eq!((drawn, told), (is_dark, is_dark), "{said}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_opens_in_the_look_the_system_took_while_none_was_open(cx: &mut TestAppContext) {
+    use crate::backend::Appearance;
+    use gpui_kit::WindowAppearance;
+    let (app, key) = console(cx);
+    close_console(&app, key, cx);
+    for (chosen, system, is_dark) in [
+        (Appearance::System, WindowAppearance::Dark, true),
+        (Appearance::System, WindowAppearance::Light, false),
+        (Appearance::Light, WindowAppearance::Dark, false),
+    ] {
+        app.prefs
+            .update(cx, |prefs, cx| prefs.set_appearance(chosen, cx));
+        cx.run_until_parked();
+        cx.simulate_system_appearance(system);
+        app.windows.update(cx, |windows, cx| {
+            windows.launched(crate::shell::Launch::default(), cx)
+        });
+        cx.run_until_parked();
+        let key = (app.windows.read_with(cx, |windows, _| windows.console()))
+            .expect("the launch opened no window");
+        let drawn = cx.update(|cx| gpui_kit::component::Theme::global(cx).is_dark());
+        let told = app.prefs.read_with(cx, |prefs, _| prefs.get().dark());
+        assert_eq!(
+            (drawn, told),
+            (is_dark, is_dark),
+            "{chosen:?} on {system:?}"
+        );
+        close_console(&app, key, cx);
+    }
+}
+
 /// A line dragged between two windows moves the desk and leaves the chrome's
 /// slice still; a focus that brings another program forward moves it once.
 #[gpui_kit::test]

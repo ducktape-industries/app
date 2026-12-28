@@ -1229,6 +1229,13 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/platform.rs`, `src/app.rs`, `src/platform/test/platform.rs`, `src/app/test_context.rs`.
   Tests: `accessibility_preferences_are_read_and_followed`; `crates/host/src/motion.rs`:
   `less_motion_is_what_the_system_asks_as_it_changes`.
+- **A test turns the system light or dark.** The published test platform's system is light for good, so what an
+  app does as the system turns with none of its windows open could not be tried.
+  `TestAppContext::simulate_system_appearance` turns it: `App::window_appearance` answers it from then on, and a
+  window opened later appears so.
+  Files: `src/app/test_context.rs`, `src/platform/test/platform.rs`, `src/platform/test/window.rs`.
+  Tests: `src/shell/entities/windows_tests.rs`:
+  `a_window_opens_in_the_look_the_system_took_while_none_was_open`.
 - **A copy says whether it was made.** `write_to_clipboard` answers nothing, and a browser may refuse a write, late.
   `write_to_clipboard_async` on `Platform` and `App` resolves once the clipboard has the item, or to the
   `ClipboardWriteError` it was refused with, as `read_from_clipboard_async` does for a read. A platform that takes a

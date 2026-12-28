@@ -171,7 +171,7 @@ pub(crate) struct Windows {
     launch_front: Option<String>,
     keeping: Vec<(Net, String)>,
     placed: BTreeMap<WindowKey, Seen>,
-    watched: BTreeMap<WindowKey, [Subscription; 3]>,
+    watched: BTreeMap<WindowKey, [Subscription; 4]>,
     hidden: BTreeSet<WindowKey>,
     compositor_sizes: bool,
     settings: Entity<Overlays>,
@@ -350,7 +350,7 @@ impl Windows {
                 let appearance = prefs.read(cx).get().appearance;
                 if appearance != this.appearance {
                     this.appearance = appearance;
-                    this.sync_appearance(cx);
+                    this.sync_appearance(None, cx);
                 }
                 let layout = prefs.read(cx).get().layout_or_default();
                 if layout != this.layout {
@@ -1610,6 +1610,7 @@ impl Windows {
             let session = entities.session.clone();
             let windows = this.clone();
             let closing = this.downgrade();
+            this.update(cx, |this, cx| this.take_the_systems_look(cx));
             let dark = this.read(cx).common.prefs.read(cx).get().dark();
             let ground = Ink::of(ducktape_host::theme::chosen(cx), dark).bg;
             let made = cx.open_window(options, move |window, cx| {
@@ -1623,6 +1624,7 @@ impl Windows {
                         this.watch_activation(key, window, cx),
                         this.watch_visibility(key, window, cx),
                         this.watch_bounds(key, window, cx),
+                        this.watch_appearance(window, cx),
                     ];
                     this.watched.insert(key, watched);
                 });
@@ -1785,6 +1787,12 @@ impl Windows {
         self.visibility(key, window.is_visible(), cx);
         cx.observe_window_visibility(window, move |this, visibility, _, cx| {
             this.visibility(key, visibility.is_visible(), cx)
+        })
+    }
+
+    fn watch_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        cx.observe_window_appearance(window, |this, window, cx| {
+            this.sync_appearance(Some(window), cx)
         })
     }
 
@@ -4622,15 +4630,25 @@ impl Windows {
 
     /// The appearance chosen, onto the app's theme; the OS's word back
     /// into `Prefs`.
-    pub(crate) fn sync_appearance(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_appearance(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let _timed = timed();
         let appearance = self.common.prefs.read(cx).get().appearance;
-        ducktape_host::theme::appear(appearance, None, cx);
+        ducktape_host::theme::appear(appearance, window, cx);
         let dark = gpui_kit::component::Theme::global(cx).is_dark();
         self.common
             .prefs
             .update(cx, |prefs, cx| prefs.set_system_dark(dark, cx));
         theme::configure_native_theme(cx);
+    }
+
+    fn take_the_systems_look(&mut self, cx: &mut Context<Self>) {
+        use ducktape_host::backend::Appearance;
+        use gpui_kit::component::{Theme, ThemeMode};
+        let follows = self.common.prefs.read(cx).get().appearance == Appearance::System;
+        let turned = Theme::global(cx).mode != ThemeMode::from(cx.window_appearance());
+        if follows & turned {
+            self.sync_appearance(None, cx);
+        }
     }
 
     fn swap_console(&mut self, net: &Net, from: Form, cx: &mut Context<Self>) {

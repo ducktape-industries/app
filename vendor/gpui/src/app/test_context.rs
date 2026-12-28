@@ -463,6 +463,12 @@ impl TestAppContext {
         self.test_platform.opened_url.borrow().clone()
     }
 
+    /// Has the system turned light or dark, from now on: what the app reads of it with no window
+    /// open, and what each window opened later appears as.
+    pub fn simulate_system_appearance(&self, appearance: WindowAppearance) {
+        self.test_platform.system_appearance.set(appearance);
+    }
+
     /// Has the person set the system's text this many times its usual size, from now on.
     pub fn simulate_text_scale_factor(&self, factor: f32) {
         self.test_platform.simulate_text_scale_factor(factor);
