@@ -33,6 +33,7 @@
 
 mod about;
 mod account;
+mod app_icon;
 mod approve;
 mod covers;
 mod debug;
@@ -3559,6 +3560,7 @@ fn going(layer: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_ki
 #[cfg(test)]
 mod tests {
     mod account_rows;
+    mod app_icon;
     mod back_swipe;
     mod face;
     #[path = "https.rs"]

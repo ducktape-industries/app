@@ -39,15 +39,18 @@ fn the_account_wears_its_picture_and_the_pattern_of_its_name_only_where_it_has_n
         }
         shared.known.update(cx, |it, cx| it.seed(known, cx));
         run_out(cx);
-        let images = cx.update(|window, cx| {
+        let images: Vec<_> = cx.update(|window, cx| {
             ducktape_host::render::draw_frame(window, cx);
             let scale = window.scale_factor();
             (window.painted_images().iter())
-                .map(|image| (image.bounds.size.width.as_f32() / scale).round())
+                .map(|image| image.bounds.map(|side| px(side.as_f32() / scale)))
                 .collect()
         });
-        assert!(cx.debug_bounds("account/face").is_some());
-        (cx.debug_bounds("face/pattern").is_some(), images)
+        let face = cx.debug_bounds("account/face").expect("the face");
+        let on_the_face = images.iter().filter(|image| face.contains(&image.center()));
+        let sides = on_the_face.map(|image| image.size.width.as_f32().round());
+        let sides = sides.collect();
+        (cx.debug_bounds("face/pattern").is_some(), sides)
     };
     let picture = |shade| Worn::Picture(KeptPicture::of_shade(shade));
     let worn = |cx: &mut VisualTestContext| {

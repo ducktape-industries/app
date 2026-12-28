@@ -14,6 +14,7 @@ mod sheets;
 /// iOS: the launcher's C entry ([`ios::ffi`]); gpui_platform_ios answers the rest.
 #[cfg(target_os = "ios")]
 pub mod ios {
+    pub(crate) mod app_icon;
     pub(crate) mod artifact;
     pub(crate) mod cards;
     pub mod ffi;
@@ -1350,6 +1351,56 @@ fn vm_info() -> Option<(mach2::task_info::task_vm_info, usize)> {
     };
     (answered == mach2::kern_return::KERN_SUCCESS)
         .then_some((info, count as usize * size_of::<natural_t>()))
+}
+
+#[cfg(any(test, target_os = "ios"))]
+pub(crate) const INSTALLED_ICON: &str = "AppIcon";
+
+/// Hears whether the home screen took an icon, or why not.
+pub(crate) type IconAnswered = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+pub(crate) fn app_icon() -> Option<String> {
+    #[cfg(target_os = "ios")]
+    return ios::app_icon::worn();
+    #[cfg(all(test, not(target_os = "ios")))]
+    return Some(HOME_SCREEN.with(|screen| screen.borrow().icon.clone()));
+    #[cfg(not(any(test, target_os = "ios")))]
+    None
+}
+
+pub(crate) fn wear_app_icon(set: &'static str, done: IconAnswered) {
+    #[cfg(target_os = "ios")]
+    ios::app_icon::wear(set, done);
+    #[cfg(all(test, not(target_os = "ios")))]
+    HOME_SCREEN.with(|screen| screen.borrow_mut().asked(set, done));
+    #[cfg(not(any(test, target_os = "ios")))]
+    drop((set, done));
+}
+
+/// The home screen of a test, which refuses the next icon asked for where `refuses` says why.
+#[cfg(test)]
+pub(crate) struct HomeScreen {
+    pub icon: String,
+    pub refuses: Option<&'static str>,
+}
+
+#[cfg(test)]
+impl HomeScreen {
+    fn asked(&mut self, set: &str, done: IconAnswered) {
+        let refused = self.refuses.take().map(str::to_owned);
+        if refused.is_none() {
+            self.icon = set.to_owned();
+        }
+        done(refused.map_or(Ok(()), Err));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static HOME_SCREEN: std::cell::RefCell<HomeScreen> = std::cell::RefCell::new(HomeScreen {
+        icon: INSTALLED_ICON.to_owned(),
+        refuses: None,
+    });
 }
 
 /// The system, as a sentence names it ("Light and dark come from iOS's

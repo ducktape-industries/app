@@ -7,7 +7,7 @@ use super::drawn::{AccountDrawn, Heading};
 use super::field::{Field, Under};
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::row::{self, Line, Row};
-use super::{Root, about, home, join, network, networks, notifications};
+use super::{Root, about, app_icon, home, join, network, networks, notifications};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::app_log::Launches;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
@@ -50,6 +50,7 @@ pub(super) struct Shown {
 #[derive(Clone)]
 pub(super) struct Stops {
     appearance: FocusHandle,
+    app_icon: FocusHandle,
     preset: FocusHandle,
     accent: FocusHandle,
     greys: FocusHandle,
@@ -62,6 +63,7 @@ impl Stops {
         let stop = || cx.focus_handle().tab_stop(true);
         Self {
             appearance: stop(),
+            app_icon: stop(),
             preset: stop(),
             accent: stop(),
             greys: stop(),
@@ -564,6 +566,7 @@ pub fn tab(
             palette,
         ))
         .child(appearance(shared, &stops, palette, cx))
+        .children(app_icon::picker(&stops.app_icon, palette, cx))
         .child(text_size(shared, &ruler, palette, window, cx))
         .child(look_rows(shared, &stops, palette, cx))
         .children(haptics_rows(shared, palette, cx))

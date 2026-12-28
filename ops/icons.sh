@@ -1,6 +1,7 @@
 #!/bin/sh
 # Draws every icon the app keeps as pixels from assets/icon.svg (48 pixels and larger), icon-small.svg (smaller, and the Linux
-# tray) and menu-bar.svg (the Mac's menu bar), with rsvg-convert and ffmpeg. Run it when one of them changes and commit what it writes.
+# tray), menu-bar.svg (the Mac's menu bar) and app-icons/ (the icons a person can wear on an iPhone, phone/README.md), with
+# rsvg-convert and ffmpeg. Run it when one of them changes and commit what it writes.
 set -eu
 cd "$(dirname "$0")/../assets"
 ios=../phone/ios
@@ -16,3 +17,12 @@ tile icon-small.svg | offline | pixels tray-offline.rgba
 pixels menu-bar.rgba < menu-bar.svg
 square 1024 "$ios/Assets.xcassets/AppIcon.appiconset/icon.png"
 square 72 "$ios/Widgets/Assets.xcassets/Mark.imageset/mark.png"
+square 180 app-icons/AppIcon.png
+for drawn in app-icons/*.svg; do
+  name=$(basename "$drawn" .svg)
+  set="$ios/Assets.xcassets/$name.appiconset"
+  mkdir -p "$set"
+  cp "$ios/Assets.xcassets/AppIcon.appiconset/Contents.json" "$set/"
+  rsvg-convert -w 1024 -h 1024 "$drawn" | ffmpeg -loglevel error -y -i - -pix_fmt rgb24 "$set/icon.png"
+  rsvg-convert -w 180 -h 180 "$drawn" | ffmpeg -loglevel error -y -i - -pix_fmt rgb24 "app-icons/$name.png"
+done

@@ -4135,6 +4135,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "async-channel",
+ "block2 0.6.2",
  "commonware-cryptography",
  "commonware-utils",
  "delivery",

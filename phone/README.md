@@ -118,6 +118,19 @@ The first two's pictures are files in each extension's own caches (`ios/Pictured
 iOS
 empties when it needs the room.
 
+## The icons a person can wear
+
+Settings › Appearance offers the icons in `crates/phone/src/shell/app_icon.rs`, and a press has iOS wear one on the home
+screen. iOS lets an app wear only icons that came in its bundle, keeps by itself which one is worn, and says so to the
+person in an alert of its own at each change, so the app asks it (`os::app_icon`) and keeps nothing. Where the system lets
+no app change its icon, `os::app_icon` is none and Settings shows no such row.
+
+An icon is a drawing in `assets/app-icons`, one square filled to its edges, whose corners iOS rounds. To add one: put
+`<Name>.svg` there and run `ops/icons.sh`, which writes its icon set (`ios/Assets.xcassets`) and the picture Settings shows of
+it; name it in `ios/project.yml`'s `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`; and give it its row, with its names in
+English and Korean, in `app_icon.rs`. A test holds the three to each other. One that has once gone out stays, for someone may
+be wearing it.
+
 ## HTTPS links
 
 The phone accepts `https://ducktape.industries/link/<chain>/<program>/<tail>`.
