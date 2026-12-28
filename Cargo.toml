@@ -339,6 +339,9 @@ codegen-units = 1
 # a backtrace, asks for it on that build: CARGO_PROFILE_DEV_DEBUG=2.
 [profile.dev]
 debug = false
+# As many as without incremental sessions, which would cut each crate into 256: its tests run slower then, and
+# a kept build holds six times the files.
+codegen-units = 16
 
 # dev/test builds compile wasm views through cranelift (program-owned view
 # fixtures); unoptimized cranelift is 10-30x slower, so the code generator

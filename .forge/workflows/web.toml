@@ -1,0 +1,22 @@
+# Every test written for a browser, in a headless Chrome (ops/web/test.sh, which finds the crates that hold one by
+# their `wasm_bindgen_test`), on a push to main. Of 48 landings in twelve hours none broke one, so it is no
+# merge-line status, where every change would wait for it: one run goes at a time and the newest push that waited
+# goes next (`supersede`), with a change's checks and not behind them (`awaited`): nothing else shows such a break
+# before the day's release, and behind them it would wait for hours on a full day. A red one is told in the
+# conversation of the change that landed the commit, and whoever landed it fixes it. A page's code is linted on each
+# head of a change before that (lint.toml's `wasm`).
+name = "web"
+
+[on]
+push = ["main"]
+supersede = "waiting"
+awaited = true
+
+[[jobs]]
+id = "tests"
+runs-on = ["after-landing"]
+image = "rust-1.96.1"
+steps = [
+    "CARGO_TEST='target-used cargo' ops/web/test.sh",
+    "target-used sweep",
+]

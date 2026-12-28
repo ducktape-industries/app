@@ -84,15 +84,17 @@ The app is a shell people keep on their machines for years, so little in it need
   is its one branch of record. Its CI, desktop releases and
   TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
   GitHub, and nobody opens a pull request or an issue there.
-- Forge runs `.forge/workflows/gates.toml` and `lint.toml` in `main`'s merge line: once, on the squash commit a
-  change lands, each job a required status. `lint.toml` also runs on each change opened or given a new head,
-  so a format, lint or dependency-gate failure, native or for a page, shows before the change asks to merge. A
-  push to `main` runs nothing.
-  The workflows invoke Cargo fmt, clippy and tests directly, including their named feature and platform checks,
-  as jobs that run at once: `lint.toml`'s `gates` and `wasm` on any slot labelled `check`, and `gates.toml`'s `unit`,
-  `host-features` and `wasm` on the fastest machines' slots, labelled `merge` (README.md). No change
-  waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
-  (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`).
+- Forge runs `.forge/workflows/gates.toml` in `main`'s merge line: once, on the squash commit a change lands,
+  a required status. `lint.toml` runs on each change opened or given a new head, so a format, lint or
+  dependency-gate failure, native or for a page, shows before the change asks to merge; its jobs are required
+  too, and what passed on the head stands for the squash. A push to `main` runs `lint.toml` again, `host.toml`
+  (the host built with features no other job turns on) and `web.toml` (every test written for a browser), and
+  a red one is told in the conversation of the change that landed, for its author to fix. The workflows invoke
+  Cargo fmt, clippy and tests directly, including their named feature and platform checks, as jobs that run at
+  once: `lint.toml`'s `gates` and `wasm` on any slot labelled `check`, and `gates.toml`'s `unit` on the
+  fastest machines' slots, labelled `merge` (README.md). No change waits on a Mac: Mac-only code (macOS and
+  iOS) is built on `main` by the stable release's macOS build (`ops/release-macos.sh`) and the TestFlight
+  archive (`ops/testflight-archive.sh`).
   It does not clone tools or invoke a shared execution wrapper.
   A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.

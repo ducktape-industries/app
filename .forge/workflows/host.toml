@@ -1,0 +1,29 @@
+# ducktape-host and ducktape-web built with features no other job turns on, on a push to main. A landing seldom
+# moves the answer, so it is no merge-line status: one run goes at a time and the newest push that waited goes next
+# (`supersede`), with a change's checks and not behind them (`awaited`): nothing else shows such a break before the
+# day's release, and behind them it would wait for hours on a full day. A red one is told in the conversation of the
+# change that landed the commit, and whoever landed it fixes it. ducktape-web's cef lib is linted under
+# ducktape-host's web feature, which turns on the same features of it, and its unit tests run beside that.
+# ducktape-host's tests are linted with its default features too, without the AX door, as integration.toml builds
+# them: every other step that builds those tests turns the door on.
+name = "host"
+
+[on]
+push = ["main"]
+supersede = "waiting"
+awaited = true
+
+[[jobs]]
+id = "features"
+runs-on = ["after-landing"]
+image = "rust-1.96.1"
+steps = ["""
+red=0
+target-used cargo clippy --locked -p ducktape-host --lib --features web -- -D warnings || red=1
+target-used cargo test --locked -p ducktape-web --features cef --lib || red=1
+target-used cargo clippy --locked -p ducktape-host --no-default-features --lib -- -D warnings || red=1
+target-used cargo clippy --locked -p ducktape-host --lib --tests -- -D warnings || red=1
+target-used cargo clippy --locked -p ducktape-host --lib --tests --features passkey,test-support -- -D warnings || red=1
+target-used sweep
+exit $red
+"""]

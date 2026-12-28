@@ -1,22 +1,28 @@
 name = "lint"
 
+# What passed on a change's head stands for its squash (`stands`), since of 100 squashes linted again in twelve hours
+# none was red, and a push to main runs it for what only a merge breaks, one run at a time (`supersede`) with a
+# change's checks and not behind them (`awaited`). That run also keeps what the next heads start from.
 [on]
 change = ["opened", "updated"]
+push = ["main"]
+stands = true
+supersede = "waiting"
+awaited = true
 
-# The checks a change most often fails: no test file names the live node, the dependency-direction gate
-# the TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), the clock
-# gate (tools/clock-gate.sh, ARCHITECTURE.md Time) after its own, the license every crate states
-# (tools/check-licenses.py), that gpui's own lock holds the versions the app ships
-# (tools/check-vendored-lock.py), that each fork under vendor/ the change touches states what it changes
-# (tools/upstream-check --stated, README Keeping a fork) after its own test, the release jobs and the
-# signer's tools over stubs (ops/signer/signer-tools-test.py), a stable release's notes
-# (ops/release-notes-test.py), then format and lint, and last gpui's own tests where the change touches gpui or its
-# macros: gpui is a workspace of its own (vendor/gpui/Cargo.toml), so `cargo test --workspace` in gates.toml doesn't
-# reach them. They are one job, since each job waits for a place and most of these take seconds. forge runs them on each change opened or given a new
-# head, so its author sees a red before asking to merge, and again in main's merge line on the change's
-# squash, a required status. A newer head ends the older head's run. The job runs cargo as the rust
-# toolchain's `target-used cargo` and ends with `target-used sweep`, so its cache line keeps only the
-# units its build used.
+# The checks a change most often fails: no test file names the live node, the dependency-direction gate the
+# TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), the clock gate
+# (tools/clock-gate.sh, ARCHITECTURE.md Time) after its own, the license every crate states
+# (tools/check-licenses.py), that gpui's own lock holds the versions the app ships (tools/check-vendored-lock.py),
+# that each fork under vendor/ the change touches states what it changes (tools/upstream-check --stated, README
+# Keeping a fork) after its own test, the release jobs and the signer's tools over stubs
+# (ops/signer/signer-tools-test.py), a stable release's notes (ops/release-notes-test.py), then format and lint,
+# and last gpui's own tests where the change touches gpui or its macros: gpui is a workspace of its own
+# (vendor/gpui/Cargo.toml), so `cargo test --workspace` in gates.toml doesn't reach them. They are one job, since
+# each job waits for a place and most of these take seconds. forge runs them on each change opened or given a new
+# head, so its author sees a red before asking to merge, and in main's merge line where the head did not pass, a
+# required status. A newer head ends the older head's run. The job runs cargo as the rust toolchain's `target-used
+# cargo` and ends with `target-used sweep`, so its cache line keeps only the units its build used.
 [[jobs]]
 id = "gates"
 runs-on = ["check"]
@@ -55,7 +61,7 @@ fi
 DUCKTAPE_CHANNEL = "stable"
 
 # Everything a page is built from, compiled and linted for wasm32: `gates` above builds the native targets alone,
-# so code only a page has would meet a compiler first in the merge line's browser tests (gates.toml#wasm). A job
+# so code only a page has would meet a compiler first in the browser tests after it landed (web.toml#tests). A job
 # of its own, since the two builds share nothing and run at once.
 [[jobs]]
 id = "wasm"
