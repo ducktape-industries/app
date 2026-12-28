@@ -375,22 +375,16 @@ fn at_focus_id(tree: &wire::Held, path: &AuthoredPath, id: u64) -> Option<Vec<u3
 }
 
 impl ViewTree {
-    fn tab_handle(&self, held: &Held, cx: &App) -> Option<FocusHandle> {
+    fn tab_handle(&self, held: &Held) -> Option<FocusHandle> {
         match held {
             Held::View(id) => self.view_focus_targets.get(id).cloned(),
             Held::Path(path) => (self.focus_targets.get(path)).map(|(_, handle)| handle.clone()),
-            Held::Field(path) => (self.fields.get(path)).map(|field| field.focus_handle(cx)),
+            Held::Field(path) => (self.fields.get(path)).map(|field| field.focus_handle().clone()),
             Held::Text(_) => None,
         }
     }
 
-    fn lost(
-        &self,
-        was: &wire::Held,
-        paths: &HashSet<AuthoredPath>,
-        turn: &index::Turn,
-        cx: &App,
-    ) -> Lost {
+    fn lost(&self, was: &wire::Held, paths: &HashSet<AuthoredPath>, turn: &index::Turn) -> Lost {
         let has_links = |node: Option<&wire::Node>| node.is_some_and(has_links);
         let mut lost = Lost::default();
         let mut texts: HashSet<&[wire::ElementIdWire]> = HashSet::new();
@@ -405,7 +399,7 @@ impl ViewTree {
                 lost.takes(
                     Held::Field(path.clone()),
                     was.at(path),
-                    field.focus_handle(cx),
+                    field.focus_handle().clone(),
                 );
             }
             let loses_links = !has_links(now) && has_links(was.find(path));
@@ -460,9 +454,9 @@ impl ViewTree {
         (!has_named_overlay(inside)).then_some(path)
     }
 
-    fn stops_still(&self, held: &Held, stand: &Stand, cx: &App) -> bool {
+    fn stops_still(&self, held: &Held, stand: &Stand) -> bool {
         stand.takes_tab
-            && self.tab_handle(held, cx).is_some()
+            && self.tab_handle(held).is_some()
             && self.stands_now(held).as_ref() == Some(stand)
     }
 
@@ -471,12 +465,11 @@ impl ViewTree {
         was: &wire::Held,
         styles: &DrawnStyles,
         lost: &BTreeSet<Vec<u32>>,
-        cx: &App,
     ) -> BTreeSet<Vec<u32>> {
         let stops_still = |node: &wire::Node, at: &[u32]| {
             is_a_stop_by_itself(node)
                 && (stands_at(was, &[at], styles).iter())
-                    .any(|(held, stand, _)| self.stops_still(held, stand, cx))
+                    .any(|(held, stand, _)| self.stops_still(held, stand))
         };
         let mut ends_a_side =
             |node: &wire::Node, at: &[u32]| lost.contains(at) || stops_still(node, at);
@@ -496,17 +489,16 @@ impl ViewTree {
         styles: &DrawnStyles,
         paths: &HashSet<AuthoredPath>,
         turn: &index::Turn,
-        cx: &App,
     ) {
-        let Lost { at, handles } = self.lost(was, paths, turn, cx);
+        let Lost { at, handles } = self.lost(was, paths, turn);
         if at.is_empty() {
             return;
         }
-        let places = self.places_that_decide(was, styles, &at, cx);
+        let places = self.places_that_decide(was, styles, &at);
         let places: Vec<_> = places.iter().map(Vec::as_slice).collect();
         let stood = stands_at(was, &places, styles);
         let stays = |(held, stand, _): &(Held, Stand, _)| {
-            !handles.contains_key(held) && self.stops_still(held, stand, cx)
+            !handles.contains_key(held) && self.stops_still(held, stand)
         };
         let stays: Vec<_> = stood.iter().map(stays).collect();
         for ((held, stand, _), heir) in stood.iter().zip(heirs(&stood, &stays)) {
@@ -522,7 +514,7 @@ impl ViewTree {
             };
             let heir = heir.and_then(|at| {
                 let (heir, ..) = &stood[at];
-                Some((self.tab_handle(heir, cx)?, matches!(heir, Held::Field(_))))
+                Some((self.tab_handle(heir)?, matches!(heir, Held::Field(_))))
             });
             let Some((to, is_field)) = heir.or_else(entry) else {
                 continue;

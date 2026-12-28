@@ -65,8 +65,9 @@ line costs its row, and one that takes another line costs the list around it
   the field, so it reaches its owner by `Standing::while_drawn`. A node
   that a name (`Moves::name`) takes to another path has its motion taken
   there from the drawing it was in, for the next drawing alone
-  (`Moving::follow`). A list draws the rows in sight alone, so a name can lead
-  to a row that is not drawn: the node is then drawn leaving past that edge of
+  (`Moving::follow`). A list draws the rows in sight and the one that holds the
+  keys (`ViewTree::row_typed_in`), so a name can lead to a row that is not
+  drawn: the node is then drawn leaving past that edge of
   the list, for as long as it is not drawn where it stands (`Ghost::to`), and
   one from such a row comes in over the edge (`Start::Past`).
 - What is drawn again with no node of the tree moved is a part (`ViewTree::part`)

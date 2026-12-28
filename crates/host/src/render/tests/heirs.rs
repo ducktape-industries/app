@@ -53,7 +53,7 @@ impl Shown {
             let tree = self.tree.read(cx);
             let fields = tree.fields.iter();
             let field = fields
-                .filter(|(_, field)| field.is_focused(window, cx))
+                .filter(|(_, field)| field.is_focused(window))
                 .map(|(path, _)| crate::render::inspect::address(path))
                 .next();
             keys_at(tree, window).or(field)

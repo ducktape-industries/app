@@ -233,6 +233,17 @@ impl ViewTree {
         }
     }
 
+    pub(super) fn frame_with_the_keys(
+        &self,
+        around: &AuthoredPath,
+        window: &Window,
+        cx: &App,
+    ) -> Option<&AuthoredPath> {
+        let mut frames = (self.frames.focus.iter()).filter(|(path, _)| path.starts_with(around));
+        let (path, _) = frames.find(|(_, focus)| focus.contains_focused(window, cx))?;
+        Some(path)
+    }
+
     pub(crate) fn has_a_part_marked_busy(&self) -> bool {
         self.index.has_a_busy_part()
     }

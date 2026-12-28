@@ -134,6 +134,7 @@ enum Made {
 
 pub(super) struct Field {
     pub(super) engine: Engine,
+    focus: FocusHandle,
     pub(super) contract: Contract,
     on_change: Option<u32>,
     on_key: Option<u32>,
@@ -314,7 +315,7 @@ impl ViewTree {
         }
         let raised = field.keyboard() != asked
             && crate::contract::os().facts().touch_first
-            && field.is_focused(window, cx);
+            && field.is_focused(window);
         if raised {
             keyboard::raise(field, window);
         }
@@ -456,8 +457,10 @@ impl ViewTree {
             Engine::Area(state) => Contract::Area(TextInput::new(state, configuration, cx)),
         };
         let hears = Self::hears_field(&engine, path, window, cx);
+        let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let mut field = Field {
             engine,
+            focus,
             contract,
             on_change: *on_change,
             on_key: *on_key,
@@ -637,12 +640,11 @@ impl ViewTree {
         let touch_handles = engine_edits_touched_text()
             .then(|| touch_handles::layer(&engine, cx))
             .flatten();
-        let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
-        let ringed = focus.is_focused(window) && !look.disabled && !look.caret_only;
+        let ringed = field.is_focused(window) && !look.disabled && !look.caret_only;
         let touched = {
             let path = path.clone();
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.field_touched(&path, event, window, cx)
+            cx.listener(move |this, event: &MouseDownEvent, window, _| {
+                this.field_touched(&path, event, window)
             })
         };
         let token = (!field.drawn.is_empty()).then(|| {
@@ -845,7 +847,7 @@ impl ViewTree {
     pub(super) fn is_typed_in(&self, window: &Window, cx: &App) -> bool {
         self.fields
             .values()
-            .any(|field| field.is_focused(window, cx) && field.is_editable(cx))
+            .any(|field| field.is_focused(window) && field.is_editable(cx))
     }
 
     pub(super) fn field_key(
@@ -863,7 +865,7 @@ impl ViewTree {
         }
         let mut focused = None;
         for (path, field) in self.fields.iter_mut() {
-            match field.is_focused(window, cx) {
+            match field.is_focused(window) {
                 true => focused = Some(path.clone()),
                 false => field.tab_released = false,
             }
@@ -929,19 +931,13 @@ impl ViewTree {
         });
     }
 
-    fn field_touched(
-        &mut self,
-        path: &AuthoredPath,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn field_touched(&self, path: &AuthoredPath, event: &MouseDownEvent, window: &Window) {
         let Some(field) = self.fields.get(path) else {
             return;
         };
         let pressed_again_while_it_holds_the_keys = event.button == MouseButton::Left
             && engine_edits_touched_text()
-            && field.is_focused(window, cx);
+            && field.is_focused(window);
         if pressed_again_while_it_holds_the_keys {
             keyboard::raise(field, window);
         }
@@ -967,12 +963,12 @@ impl Field {
         (self.claims.iter()).any(|claim| claim.matches(key, mac_modifiers))
     }
 
-    pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
-        engine!(&self.engine, |state| state.read(cx).focus_handle(cx))
+    pub(super) fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
-    pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.focus_handle(cx).is_focused(window)
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     fn is_editable(&self, cx: &App) -> bool {

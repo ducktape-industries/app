@@ -39,6 +39,19 @@ pub(super) struct Stood {
 }
 
 impl ViewTree {
+    pub(super) fn row_typed_in(
+        &self,
+        list: &AuthoredPath,
+        window: &Window,
+        cx: &App,
+    ) -> Option<usize> {
+        let mut fields = self.fields.iter().filter(|(it, _)| it.starts_with(list));
+        let field = fields.find(|(_, field)| field.is_focused(window));
+        let typed_in =
+            (field.map(|(path, _)| path)).or_else(|| self.frame_with_the_keys(list, window, cx))?;
+        self.tree.row(typed_in.get(..=list.len())?)
+    }
+
     fn scroller_around(
         &self,
         path: &AuthoredPath,
@@ -62,7 +75,7 @@ impl ViewTree {
         let Some(field) = self.fields.get_mut(path) else {
             return;
         };
-        let says_something = line.is_some() | field.is_focused(window, cx);
+        let says_something = line.is_some() | field.is_focused(window);
         if !says_something {
             (field.stood, field.said) = (None, None);
             return;
@@ -114,7 +127,7 @@ impl ViewTree {
         let Some(field) = self.fields.get_mut(path) else {
             return;
         };
-        let around = (scroller.zip(scrolled)).filter(|_| field.is_focused(window, cx));
+        let around = (scroller.zip(scrolled)).filter(|_| field.is_focused(window));
         let Some(((scroller, handle), scrolled)) = around else {
             field.stood = None;
             return;

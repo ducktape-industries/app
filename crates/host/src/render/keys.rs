@@ -71,7 +71,7 @@ impl ViewTree {
         let held = window.focused(cx)?;
         let holds = |field: &AuthoredPath| {
             let field = self.fields.get(field);
-            field.is_some_and(|field| field.focus_handle(cx) == held)
+            field.is_some_and(|field| *field.focus_handle() == held)
         };
         (fields.iter().any(holds)).then_some(Claim::Field(held))
     }

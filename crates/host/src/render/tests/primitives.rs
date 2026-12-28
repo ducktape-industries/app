@@ -95,9 +95,9 @@ fn container_focus_is_native_and_handoff_never_reuses_retired_handles(
     });
     native.update(crate::render::draw_frame);
     let retired = native.update(|window, cx| {
-        tree.read_with(cx, |tree, cx| {
+        tree.read_with(cx, |tree, _| {
             let target = vec![named_id("menu")];
-            assert!(tree.target_focused(&target, window, cx));
+            assert!(tree.target_focused(&target, window));
             tree.focus_targets[&target].1.clone()
         })
     });
@@ -119,8 +119,8 @@ fn container_focus_is_native_and_handoff_never_reuses_retired_handles(
     native.update(crate::render::draw_frame);
     let replacement = host.read_with(&native, |host, _| host.tree.clone());
     native.update(|window, cx| {
-        replacement.read_with(cx, |tree, cx| {
-            assert!(tree.target_focused(&[named_id("menu")], window, cx));
+        replacement.read_with(cx, |tree, _| {
+            assert!(tree.target_focused(&[named_id("menu")], window));
             assert!(
                 !retired.is_focused(window),
                 "handoff uses a fresh native handle"
@@ -135,7 +135,7 @@ fn container_focus_is_native_and_handoff_never_reuses_retired_handles(
         replacement.update(cx, |tree, cx| {
             tree.replace(text("closed", "menu closed"), &[], cx);
             assert!(tree.focus_targets.is_empty());
-            assert!(!tree.target_focused(&[named_id("menu")], window, cx));
+            assert!(!tree.target_focused(&[named_id("menu")], window));
         })
     });
     native.update(crate::render::draw_frame);

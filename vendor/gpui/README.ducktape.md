@@ -204,13 +204,20 @@ Published sources and the Apache-2.0 license retained.
   way. The overdraw is told to the list's owner instead (`List::on_items_near`), who gets the items
   within it ready; none is told while no item has a height, as nothing says how far one is. A list as
   tall as its items (`ListSizingBehavior::Infer`) measures that far still, since its height is theirs.
+  One item out of sight is built as well, the one somebody types in, which the list's owner names
+  (`ListState::keeps`): a field nothing draws hears no key, and a phone's keyboard, which took the
+  room the item stood in, went again as it came. It is laid out where it stands and not after those in
+  sight, as the published list has one that says it holds the focus, so a request of its field to be
+  shown takes the list the right way. The `uniform_list` has no such item, as no field stands in one.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
   `a_row_is_built_once_when_it_comes_in_sight_and_none_past_it`,
   `a_turn_of_the_wheel_goes_its_whole_way_over_rows_nobody_measured`,
   `a_row_asked_for_by_its_place_is_shown_whole_though_nobody_measured_it`,
   `a_list_sized_by_its_rows_asks_for_those_near_and_not_for_all`,
-  `a_list_reaches_its_last_row_under_the_wheel`.
+  `a_list_reaches_its_last_row_under_the_wheel`; `crates/host/src/render/tests/field_reveal.rs`:
+  `a_keyboard_that_takes_the_place_of_the_line_typed_in_brings_the_line_above_it`,
+  `what_is_typed_in_a_line_scrolled_out_of_sight_is_written`.
 - **What holds the pointer is alone hovered.** The published `Window::capture_pointer` has one hitbox
   count as hovered beside whatever lies under the pointer, so what a drag passes over lights up and
   hears of it, and a captured element that is drawn again has another hitbox and holds nothing. Here

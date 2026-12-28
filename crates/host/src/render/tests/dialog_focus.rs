@@ -152,7 +152,7 @@ fn a_field_of_a_dialog_that_opens_has_the_keys_in_the_draw_that_brings_it(
     native.run_until_parked();
     native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            assert!(tree.target_focused(&name, window, cx));
+            assert!(tree.target_focused(&name, window));
             tree.replace(shows(false), &[], cx);
         })
     });
@@ -160,7 +160,7 @@ fn a_field_of_a_dialog_that_opens_has_the_keys_in_the_draw_that_brings_it(
     native.run_until_parked();
     native.update(|window, cx| {
         assert!(
-            tree.read(cx).target_focused(&search, window, cx),
+            tree.read(cx).target_focused(&search, window),
             "the dialog gave the keys back to what had them before it"
         )
     });

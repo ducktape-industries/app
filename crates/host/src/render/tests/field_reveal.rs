@@ -19,6 +19,11 @@ fn page(content: wire::Node) -> wire::Node {
     )
 }
 
+fn over_the_keyboard(window: &Window) -> gpui_kit::Div {
+    let covered = window.viewport_size().height - window.fully_visible_bounds().bottom();
+    div().size_full().pb(covered)
+}
+
 struct Phone {
     page: Entity<ProgramSeat>,
     _watch: Subscription,
@@ -26,13 +31,19 @@ struct Phone {
 
 impl Render for Phone {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bottom = window.viewport_size().height - window.fully_visible_bounds().bottom();
-        div()
-            .size_full()
-            .pb(bottom)
-            .children(self.page.read(cx).tree().map(|tree| {
-                AnyView::from(tree).cached(gpui_kit::StyleRefinement::default().size_full())
-            }))
+        over_the_keyboard(window).children(self.page.read(cx).tree().map(|tree| {
+            AnyView::from(tree).cached(gpui_kit::StyleRefinement::default().size_full())
+        }))
+    }
+}
+
+struct PhonePage(Entity<ViewTree>);
+
+impl Render for PhonePage {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let tree = AnyView::from(self.0.clone());
+        over_the_keyboard(window)
+            .child(tree.cached(gpui_kit::StyleRefinement::default().size_full()))
     }
 }
 
@@ -211,12 +222,11 @@ fn field_row() -> wire::Node {
     )
 }
 
-#[gpui_kit::test]
-fn a_focused_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppContext) {
-    let list = wire::Node::List {
+fn list_of(rows: Vec<wire::Node>) -> wire::Node {
+    wire::Node::List {
         id: named_id("list"),
         path: vec![named_id("list")],
-        item_count: 1,
+        item_count: rows.len(),
         alignment: wire::ListAlignment::Top,
         overdraw: 0.,
         sizing: wire::ListSizingBehavior::Auto,
@@ -228,9 +238,110 @@ fn a_focused_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppCo
         range_start: 0,
         style: crate::render::test_style(div().size_full().style().clone()),
         interactivity: None,
-        children: vec![field_row()],
-    };
-    reveals_the_line_typed(cx, list);
+        children: rows,
+    }
+}
+
+#[gpui_kit::test]
+fn a_focused_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppContext) {
+    reveals_the_line_typed(cx, list_of(vec![field_row()]));
+}
+
+struct Page {
+    window: gpui_kit::AnyWindowHandle,
+    native: VisualTestContext,
+    list: gpui_kit::ListState,
+    field: Entity<InputState>,
+}
+
+impl Page {
+    fn typed_in(at: usize, cx: &mut TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let line = |nth: usize| {
+            let field = (nth == at).then(|| input("Line", false, false));
+            let height = div().w_full().h(px(40.)).style().clone();
+            container_with_style(&format!("line {nth}"), height, field)
+        };
+        let lines = list_of((0..30).map(line).collect());
+        let window = cx.open_window(size(px(400.), px(500.)), |_, cx| {
+            PhonePage(cx.new(|_| ViewTree::new(lines)))
+        });
+        let tree = window.read_with(cx, |page, _| page.0.clone()).unwrap();
+        let mut native = VisualTestContext::from_window(window.into(), cx);
+        draw(&mut native);
+        let list = tree.read_with(&native, |tree, _| {
+            tree.variable_lists[&vec![named_id("list")]].state.clone()
+        });
+        list.scroll_to_reveal_item(at);
+        native.update(crate::render::refresh_and_draw);
+        draw(&mut native);
+        let field = native.update(|window, cx| {
+            let field = tree.read(cx).first_input_for_test().unwrap();
+            field.update(cx, |field, cx| field.focus(window, cx));
+            field
+        });
+        draw(&mut native);
+        Self {
+            window: window.into(),
+            native,
+            list,
+            field,
+        }
+    }
+
+    fn is_seen_above(&mut self, height: f32) -> bool {
+        draw(&mut self.native);
+        let line = (self.field).read_with(&self.native, |field, _| field.input_bounds());
+        line.top() >= px(0.) && line.bottom() <= px(height)
+    }
+
+    fn takes(&mut self, letters: &str) -> bool {
+        let written = |page: &Self| {
+            let field = &page.field;
+            field.read_with(&page.native, |field, _| field.value().to_string())
+        };
+        let before = written(self);
+        self.native.simulate_input(letters);
+        draw(&mut self.native);
+        written(self) == before + letters
+    }
+}
+
+#[gpui_kit::test]
+fn a_keyboard_that_takes_the_place_of_the_line_typed_in_brings_the_line_above_it(
+    cx: &mut TestAppContext,
+) {
+    let mut page = Page::typed_in(11, cx);
+    assert_eq!(page.list.logical_scroll_top().item_ix, 0, "it was in sight");
+    let above_the_keys = Bounds::new(Point::default(), size(px(400.), px(220.)));
+    (page.native).simulate_window_visual_viewport_change(page.window, above_the_keys);
+    draw(&mut page.native);
+    assert!(page.is_seen_above(220.));
+    assert!(page.takes("a"), "somebody hears what is typed");
+}
+
+#[gpui_kit::test]
+fn what_is_typed_in_a_line_scrolled_out_of_sight_is_written(cx: &mut TestAppContext) {
+    for (at, to) in [(2, 15), (22, 0)] {
+        let mut page = Page::typed_in(at, cx);
+        assert!(
+            page.is_seen_above(500.),
+            "the keys brought line {at} in sight"
+        );
+        page.list.scroll_to(gpui_kit::ListOffset {
+            item_ix: to,
+            offset_in_item: px(0.),
+        });
+        page.native.update(crate::render::refresh_and_draw);
+        draw(&mut page.native);
+        assert_eq!(
+            page.list.logical_scroll_top().item_ix,
+            to,
+            "it stays where it is taken"
+        );
+        assert!(!page.is_seen_above(500.), "line {at} from {to}");
+        assert!(page.takes("a"), "line {at} hears from {to}");
+    }
 }
 
 #[gpui_kit::test]

@@ -402,7 +402,7 @@ fn a_press_in_a_field_a_scroll_took_along_lands_on_the_letter_that_shows_there(
         ];
         native.update(|window, cx| {
             let field = &tree.read(cx).fields[&here[..]];
-            assert!(field.is_focused(window, cx), "scrolled by {by:?}");
+            assert!(field.is_focused(window), "scrolled by {by:?}");
             field.selection(cx)
         })
     };

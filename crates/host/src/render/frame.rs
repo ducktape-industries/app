@@ -111,7 +111,7 @@ impl ViewTree {
         let turned = self.turn_page(page, &was, &was_styled, &typed, cx);
         self.frames_go_with_the_page_beside(cx);
         let _asking = turned.is_some().then(|| gpui_kit::asking("open"));
-        self.names_heirs(&was, &was_styled, &stood, &turn, cx);
+        self.names_heirs(&was, &was_styled, &stood, &turn);
         self.sheets_leave(&was, &was_styled, &stood, &typed, cx);
         let copies = self.copies_over();
         stood.extend(self.kept_within(&copies));

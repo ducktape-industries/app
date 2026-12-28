@@ -205,6 +205,7 @@ impl ViewTree {
         if let Some((rows, into)) = self.rows_opened(&key, &state) {
             state.scroll_to_reveal_items(rows, into);
         }
+        state.keeps(self.row_typed_in(&key, window, cx));
         let level = self.rows_level();
         let listed = self.listed();
         let weak = cx.entity().downgrade();

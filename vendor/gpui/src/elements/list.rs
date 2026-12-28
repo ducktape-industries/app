@@ -100,6 +100,7 @@ struct StateInner {
     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
     follow_state: FollowState,
     measures_ahead: bool,
+    kept: Option<usize>,
 }
 
 /// The list's height, and that of an item it has not measured, as a drag of its scrollbar began.
@@ -299,6 +300,8 @@ struct LayoutItemsResponse {
     /// How tall the item before the one at the scroll top is, where it is laid out too.
     above: Pixels,
     item_layouts: VecDeque<ItemLayout>,
+    /// The item [`ListState::keeps`] names, where it is out of sight.
+    kept: Option<ItemLayout>,
     provisional: bool,
 }
 
@@ -458,6 +461,7 @@ impl ListState {
             item_measurement_ready: None,
             follow_state: FollowState::default(),
             measures_ahead: false,
+            kept: None,
         })))
     }
 
@@ -486,6 +490,12 @@ impl ListState {
     /// the list opens, and no frame lays out more than its view and one view of items ahead.
     pub fn set_measures_ahead(&self, measures_ahead: bool) {
         self.0.borrow_mut().measures_ahead = measures_ahead;
+    }
+
+    /// Has `item` drawn where it stands also while it is out of sight, as the one somebody types
+    /// in, whose field hears nothing in a frame that has not drawn it. None lets go of it.
+    pub fn keeps(&self, item: Option<usize>) {
+        self.0.borrow_mut().kept = item;
     }
 
     /// Pre-populate every unmeasured item with a uniform height hint so the scrollbar thumb
@@ -1717,11 +1727,20 @@ impl StateInner {
             }
         }
 
+        let is_out_of_sight =
+            |index: &usize| *index < count && item_layouts.iter().all(|item| item.index != *index);
+        let kept = self.kept.filter(is_out_of_sight).map(|index| {
+            let item = items.build(index, window, cx);
+            self.measured(index, [item.size].into_iter(), cx);
+            item
+        });
+
         LayoutItemsResponse {
             max_item_width,
             scroll_top,
             above,
             item_layouts,
+            kept,
             provisional,
         }
     }
@@ -1790,36 +1809,47 @@ impl StateInner {
             window.take_autoscroll();
 
             // Only paint the visible items, if there is actually any space for them (taking padding into account)
-            if bounds.size.height > padding.top + padding.bottom {
-                let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
-                item_origin.y -= layout_response.scroll_top.offset_in_item + layout_response.above;
-                let scroller = Some(self.scroll_target);
-                for item in &mut layout_response.item_layouts {
-                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                        window.with_scroller(scroller, bounds, |window| {
-                            item.element.prepaint_at(item_origin, window, cx);
-                        });
-                    });
-
-                    if let Some(autoscroll_bounds) = window.take_autoscroll()
-                        && autoscroll
-                    {
-                        let head = ListOffset {
-                            item_ix: item.index,
-                            offset_in_item: px(0.),
-                        };
-                        let room = bounds.size.height - padding.top - padding.bottom;
-                        let begins = bounds.top() + padding.top;
-                        let distance = to_be_shown(autoscroll_bounds, begins, room);
-                        if let Some(distance) = distance {
-                            return Err((head, begins - item_origin.y + distance));
-                        }
-                    }
-
-                    item_origin.y += item.size.height;
-                }
-            } else {
+            if bounds.size.height <= padding.top + padding.bottom {
                 layout_response.item_layouts.clear();
+            }
+            let begins = bounds.origin + point(padding.left, padding.top);
+            let scrolled = self.height_above(&layout_response.scroll_top);
+            let mut top =
+                begins.y - layout_response.scroll_top.offset_in_item - layout_response.above;
+            let in_a_row = layout_response.item_layouts.iter_mut().map(|item| {
+                let stands = top;
+                top += item.size.height;
+                (item, stands)
+            });
+            let kept = layout_response.kept.iter_mut().map(|item| {
+                let head = ListOffset {
+                    item_ix: item.index,
+                    offset_in_item: px(0.),
+                };
+                let stands = begins.y + self.height_above(&head) - scrolled;
+                (item, stands)
+            });
+            let scroller = Some(self.scroll_target);
+            for (item, top) in in_a_row.chain(kept) {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    window.with_scroller(scroller, bounds, |window| {
+                        item.element.prepaint_at(point(begins.x, top), window, cx);
+                    });
+                });
+
+                if let Some(autoscroll_bounds) = window.take_autoscroll()
+                    && autoscroll
+                {
+                    let head = ListOffset {
+                        item_ix: item.index,
+                        offset_in_item: px(0.),
+                    };
+                    let room = bounds.size.height - padding.top - padding.bottom;
+                    let distance = to_be_shown(autoscroll_bounds, begins.y, room);
+                    if let Some(distance) = distance {
+                        return Err((head, begins.y - top + distance));
+                    }
+                }
             }
 
             Ok(layout_response)
@@ -2177,7 +2207,10 @@ impl Element for List {
         });
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for item in &mut prepaint.layout.item_layouts {
+            let LayoutItemsResponse {
+                item_layouts, kept, ..
+            } = &mut prepaint.layout;
+            for item in item_layouts.iter_mut().chain(kept) {
                 item.element.paint(window, cx);
             }
         });

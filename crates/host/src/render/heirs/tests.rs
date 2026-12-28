@@ -122,22 +122,21 @@ fn by_all_of_it(
     was: &wire::Held,
     styles: &DrawnStyles,
     took: &[(Held, FocusHandle)],
-    cx: &App,
 ) -> Vec<Option<FocusHandle>> {
     let mut places = Vec::new();
     was.each(&mut |place, _| places.push(place.at.clone()));
     let places: Vec<_> = places.iter().map(Vec::as_slice).collect();
     let stood = stands_at(was, &places, styles);
     let stays: Vec<_> = (stood.iter())
-        .map(|(held, stand, _)| tree.stops_still(held, stand, cx))
+        .map(|(held, stand, _)| tree.stops_still(held, stand))
         .collect();
     let heirs = heirs(&stood, &stays);
     (took.iter())
         .map(|(held, handle)| {
-            let is_kept = tree.tab_handle(held, cx).as_ref() == Some(handle);
+            let is_kept = tree.tab_handle(held).as_ref() == Some(handle);
             let at = stood.iter().position(|(stood, ..)| stood == held);
             let heir = at.filter(|_| !is_kept).and_then(|at| heirs[at])?;
-            tree.tab_handle(&stood[heir].0, cx)
+            tree.tab_handle(&stood[heir].0)
         })
         .collect()
 }
@@ -162,11 +161,11 @@ fn what_stood_next_to_the_lost_says_what_all_that_stood_says(cx: &mut gpui_kit::
                 let took = with_handles(tree, &mut dice, cx);
                 let (was, styles) = (tree.tree.clone(), tree.styles.clone());
                 tree.replace(next, &[], cx);
-                let said = by_all_of_it(tree, &was, &styles, &took, cx);
+                let said = by_all_of_it(tree, &was, &styles, &took);
                 for ((held, lost), said) in took.iter().zip(said) {
                     let heir = heir_of(&tree.heirs, lost).map(|heir| heir.to.clone());
                     assert_eq!(heir, said, "of {held:?} in tree {seed}");
-                    let is_kept = tree.tab_handle(held, cx).as_ref() == Some(lost);
+                    let is_kept = tree.tab_handle(held).as_ref() == Some(lost);
                     heirs_named += usize::from(heir.is_some());
                     left_with_none += usize::from(heir.is_none() && !is_kept);
                 }

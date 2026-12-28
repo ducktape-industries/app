@@ -216,7 +216,7 @@ fn where_the_os_owns_touch_editing_the_host_only_focuses_and_picks_reach_the_foc
         let focused = native.update(|window, cx| {
             let tree = tree.read(cx);
             let field = tree.fields.values().next().expect("a field");
-            field.is_focused(window, cx)
+            field.is_focused(window)
         });
         assert!(focused, "{kind}: the long press focused the field");
         assert_eq!(

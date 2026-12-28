@@ -367,8 +367,8 @@ fn typed_input_state_is_scoped_by_its_authored_parent(cx: &mut gpui_kit::TestApp
                 cx,
             )
             .unwrap();
-            assert!(tree.target_focused(&left_path, window, cx));
-            assert!(!tree.target_focused(&right_path, window, cx));
+            assert!(tree.target_focused(&left_path, window));
+            assert!(!tree.target_focused(&right_path, window));
         });
     });
 
@@ -697,7 +697,7 @@ fn a_cursor_command_moves_the_caret_without_taking_the_keys(cx: &mut gpui_kit::T
             });
             let tree = tree.read(cx);
             let field = &tree.fields[path.as_slice()];
-            (field.is_focused(window, cx), field.selection(cx))
+            (field.is_focused(window), field.selection(cx))
         })
     };
     assert_eq!(
@@ -913,7 +913,7 @@ fn an_editor_of_less_height_than_its_lines_is_cut_there(cx: &mut gpui_kit::TestA
     for (y, is_in_it) in [(70., false), (30., true)] {
         native.simulate_click(gpui_kit::point(px(5.), px(y)), Default::default());
         let has_the_keys = native.update(|window, cx| {
-            tree.read(cx).fields[[named_id("document")].as_slice()].is_focused(window, cx)
+            tree.read(cx).fields[[named_id("document")].as_slice()].is_focused(window)
         });
         assert_eq!(has_the_keys, is_in_it, "a press at {y}");
     }
@@ -1218,8 +1218,8 @@ fn a_focus_takes_the_field_at_its_whole_path(cx: &mut gpui_kit::TestAppContext) 
                 cx,
             )
             .unwrap();
-            assert!(tree.target_focused(&alone, window, cx), "the one asked for");
-            assert!(!tree.target_focused(&nested, window, cx));
+            assert!(tree.target_focused(&alone, window), "the one asked for");
+            assert!(!tree.target_focused(&nested, window));
         })
     });
 }
@@ -1626,7 +1626,7 @@ fn esc_then_tab_leaves_the_field_and_any_other_key_takes_tab_back(
     native.update(crate::render::draw_frame);
     let path = [named_id("form"), named_id("doc")];
     let focused = |tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext| {
-        native.update(|window, cx| tree.read(cx).fields[path.as_slice()].is_focused(window, cx))
+        native.update(|window, cx| tree.read(cx).fields[path.as_slice()].is_focused(window))
     };
     focus(&tree, &mut native, &path);
     pressed(&mut native, &["escape", "a", "tab"]);

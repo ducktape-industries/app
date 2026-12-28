@@ -251,18 +251,13 @@ impl ViewTree {
     }
 
     #[cfg(test)]
-    pub(super) fn target_focused(
-        &self,
-        target: &[wire::ElementIdWire],
-        window: &Window,
-        cx: &App,
-    ) -> bool {
+    pub(super) fn target_focused(&self, target: &[wire::ElementIdWire], window: &Window) -> bool {
         if let Some((_, handle)) = self.focus_targets.get(target) {
             return handle.is_focused(window);
         }
         self.fields
             .get(target)
-            .is_some_and(|field| field.is_focused(window, cx))
+            .is_some_and(|field| field.is_focused(window))
     }
 
     /// Whether `command` needs nothing of the draw of the frame it came with, so that frame is drawn
