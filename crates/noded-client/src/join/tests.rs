@@ -48,6 +48,8 @@ struct Chain {
     later_request: bool,
     later_answers: bool,
     requests: u64,
+    made: u64,
+    overtaken: bool,
     asking: Option<identity::Asking>,
     answers: Vec<AskingAnswer>,
     joined: Option<(Vec<u8>, u64)>,
@@ -74,15 +76,10 @@ impl Chain {
 
     fn submitted(&mut self, submit: Submit) -> Submitted {
         let Frame { body, .. } = abi::decode(&submit.frame).unwrap();
-        let ran = self.ran(body.signer.clone(), abi::decode(&body.payload).unwrap());
-        let receipt = Receipt {
-            program: identity::PROGRAM.into(),
-            outcome: match ran {
-                Ok(output) => abi::Outcome::Applied { output },
-                Err(refusal) => abi::Outcome::Rejected(refusal),
-            },
-            events: Vec::new(),
-            nested: Vec::new(),
+        let foreseen = self.receipt(&body);
+        let carried = match std::mem::take(&mut self.overtaken) {
+            true => self.receipt(&body),
+            false => foreseen.clone(),
         };
         self.block();
         self.carried.push(Located {
@@ -96,10 +93,23 @@ impl Chain {
                 target: body.target,
                 size: 0,
                 payload: None,
-                receipt: Some(receipt.clone()),
+                receipt: Some(carried),
             },
         });
-        Submitted::Preconfirmed(receipt)
+        Submitted::Preconfirmed(foreseen)
+    }
+
+    fn receipt(&mut self, body: &wire::Body) -> Receipt {
+        let ran = self.ran(body.signer.clone(), abi::decode(&body.payload).unwrap());
+        Receipt {
+            program: identity::PROGRAM.into(),
+            outcome: match ran {
+                Ok(output) => abi::Outcome::Applied { output },
+                Err(refusal) => abi::Outcome::Rejected(refusal),
+            },
+            events: Vec::new(),
+            nested: Vec::new(),
+        }
     }
 
     fn ran(&mut self, signer: Vec<u8>, op: Op) -> Result<Vec<u8>, Refusal> {
@@ -107,6 +117,10 @@ impl Chain {
             return Err(Refusal::new(abi::reason::INVALID_INPUT, "no such op"));
         }
         match op {
+            Op::Create { .. } => {
+                self.made += 1;
+                Ok(abi::encode(&(ACCOUNT + self.made)))
+            }
             Op::AskToJoin { scheme, hello } => {
                 self.requests += 1;
                 self.answers.clear();
@@ -467,4 +481,12 @@ async fn a_network_from_before_codes_is_said_so() {
         Request::find(&old, "KQ4M-9XPT").await.err(),
         Some(Unjoined::BeforeCodes)
     );
+}
+
+#[tokio::test]
+async fn an_account_has_the_number_its_block_gave_and_not_the_one_the_node_foresaw() {
+    let node = Node::new().await;
+    node.chain.lock().unwrap().overtaken = true;
+    let made = crate::identity::account(&node.client(), NET, &NEW, "ada", None).await;
+    assert_eq!(made, Ok((ACCOUNT + 2, "ada".into())));
 }

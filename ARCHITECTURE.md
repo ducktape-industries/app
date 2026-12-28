@@ -298,9 +298,13 @@ programs and then moves the pin here.
   adding this device to one, signing in with a passkey) asks that and nothing
   else. An account is made there by invite alone, and the step that would ask
   for its name says so in place of it (`Account::uninvited`,
-  `crates/host/src/session/account.rs`). What a network takes from a key on no
-  account is asked with whether it is on one (`Account::resolve`), so that step
-  comes up knowing it.
+  `crates/host/src/session/account.rs`). The app tells its views of an account
+  once a block has carried the op that made it or put this device's key on it:
+  identity's client (`crates/noded-client/src/identity.rs`) asks the confirmed
+  layer alone. Before that block only the node's forecast shows the account,
+  under a number the block may not give, and what a view asks is answered as if
+  there were none. What a network takes from a key on no account is asked with
+  whether it is on one (`Account::resolve`), so that step comes up knowing it.
   The app reaches a node before its key opens, and before it has an account, so
   there what it asks is refused at first. No read asks again for itself: every
   client of a network tells whose key its node refused (`NetworkSeat::client`,

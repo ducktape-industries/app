@@ -13,7 +13,6 @@ pub use device_code::{
 };
 
 use crate::identity::{Unlanded, held, rejected, settled, told};
-use crate::wire::Layer;
 use crate::{Client, Error, Signer, words};
 
 /// Why a device is not on the account.
@@ -91,8 +90,8 @@ pub struct Device<'a> {
 }
 
 impl Device<'_> {
-    async fn told(&self, layer: Layer, query: &Query) -> Result<Reply, crate::Asked> {
-        told(self.client, self.network, layer, query, self.signer).await
+    async fn told(&self, query: &Query) -> Result<Reply, crate::Asked> {
+        told(self.client, self.network, query, self.signer).await
     }
 
     async fn land(&self, op: &Op) -> Result<Vec<u8>, Fault<Failed>> {
@@ -125,10 +124,7 @@ impl Network for Device<'_> {
     }
 
     async fn asking(&self, place: u64) -> Result<Standing, Fault<Failed>> {
-        match self
-            .told(Layer::Confirmed, &Query::Asking { place })
-            .await?
-        {
+        match self.told(&Query::Asking { place }).await? {
             Reply::Asking(None) => Ok(Standing::Nothing),
             Reply::Asking(Some(asking)) => Ok(standing(&asking)),
             _ => Err(self.misanswered()),
@@ -141,7 +137,7 @@ impl Network for Device<'_> {
             from: nth,
             limit: 1,
         };
-        let answers = match self.told(Layer::Confirmed, &one).await {
+        let answers = match self.told(&one).await {
             Ok(Reply::AskingAnswers(answers)) => answers,
             Ok(_) | Err(crate::Asked::Node(Error::Decode(_))) => return Ok(None),
             Err(asked) => return Err(asked.into()),
@@ -163,7 +159,7 @@ impl Network for Device<'_> {
 
     async fn generation(&self, key: &[u8]) -> Result<u64, Fault<Failed>> {
         let of_key = Query::Generation { key: key.to_vec() };
-        match self.told(Layer::Preconfirmed, &of_key).await? {
+        match self.told(&of_key).await? {
             Reply::Generation(generation) => Ok(generation),
             _ => Err(self.misanswered()),
         }

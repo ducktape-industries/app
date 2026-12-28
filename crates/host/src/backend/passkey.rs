@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use ducktape_locale::Phrase;
 #[cfg(feature = "passkey")]
-use identity::{CONSENT_NAMESPACE, Consent, Op, Query, Reply};
+use identity::{CONSENT_NAMESPACE, Consent, Op};
 #[cfg(feature = "passkey")]
 use keyscheme::KeyScheme;
 #[cfg(feature = "passkey")]
@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 use noded_client::form::url_encode;
 #[cfg(feature = "passkey")]
-use noded_client::identity::{admission, ask, number_of_key, submit};
+use noded_client::identity::{admission, number_of_key, submit};
 #[cfg(feature = "passkey")]
 use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
 
@@ -256,18 +256,10 @@ pub async fn create_account(
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
-    let number = match ask(
-        client,
-        network,
-        Query::OfKey {
-            key: device.clone(),
-        },
-        &*seat.query_signer(),
-    )
-    .await?
-    {
-        Reply::Number(Some(number)) => number,
-        _ => create_seated(client, seat, name).await?,
+    let reader = seat.query_signer();
+    let number = match number_of_key(client, network, device.clone(), &*reader).await? {
+        Some(number) => number,
+        None => create_seated(client, seat, name).await?,
     };
     let passkey = created(Touch::Create {
         user: user_handle(&genesis, number),
@@ -280,7 +272,7 @@ pub async fn create_account(
         abi::Scheme::Secp256r1,
         passkey.clone(),
         number,
-        &*seat.query_signer(),
+        &*reader,
     )
     .await?;
     let proof = (seat.seats())

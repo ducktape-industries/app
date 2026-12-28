@@ -7,7 +7,7 @@ use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
 
 use crate::landing::{Landed, Landing, land};
-use crate::wire::{Layer, salt};
+use crate::wire::Layer;
 use crate::{Asked, Client, Error, Signer, words};
 
 /// How long a consent stays good, in the chain's milliseconds.
@@ -61,19 +61,18 @@ pub async fn ask(
     query: Query,
     signer: &dyn Signer,
 ) -> Result<Reply, Missed> {
-    Ok(told(client, network, Layer::Preconfirmed, &query, signer).await?)
+    Ok(told(client, network, &query, signer).await?)
 }
 
 pub(crate) async fn told(
     client: &Client,
     network: &str,
-    layer: Layer,
     query: &Query,
     signer: &dyn Signer,
 ) -> Result<Reply, Asked> {
     let reply = client
         .role_query(
-            layer,
+            Layer::Confirmed,
             signer,
             network.as_bytes(),
             abi::role::IDENTITY,
@@ -144,7 +143,7 @@ async fn shown(
     signer: &dyn Signer,
 ) -> Result<Option<(u64, identity::Card)>, Asked> {
     let get = Query::Get { number };
-    match told(client, network, Layer::Preconfirmed, &get, signer).await? {
+    match told(client, network, &get, signer).await? {
         Reply::Account(Some(account)) => Ok(Some((number, account.card))),
         _ => Ok(None),
     }
@@ -182,7 +181,7 @@ async fn numbered(
     signer: &dyn Signer,
 ) -> Result<Option<u64>, Asked> {
     let of_key = Query::OfKey { key };
-    match told(client, network, Layer::Preconfirmed, &of_key, signer).await {
+    match told(client, network, &of_key, signer).await {
         Ok(Reply::Number(number)) => Ok(number),
         Ok(_) => Ok(None),
         Err(asked) => Err(asked),
@@ -230,7 +229,7 @@ pub async fn holds(
         return Ok(Holds::Nothing);
     };
     let get = Query::Get { number };
-    let told = match told(client, network, Layer::Preconfirmed, &get, signer).await {
+    let told = match told(client, network, &get, signer).await {
         Err(asked) if unauthorized(&asked) => return Ok(Holds::Nothing),
         told => told.map_err(Missed::from)?,
     };
@@ -249,7 +248,7 @@ async fn ask_if_known(
 ) -> Result<Option<Reply>, Phrase> {
     let asked = client
         .role_query(
-            Layer::Preconfirmed,
+            Layer::Confirmed,
             signer,
             network.as_bytes(),
             abi::role::IDENTITY,
@@ -323,7 +322,7 @@ pub async fn reads_as(
 ) -> Result<Option<u64>, Phrase> {
     let asked = client
         .role_query(
-            Layer::Preconfirmed,
+            Layer::Confirmed,
             signer,
             network.as_bytes(),
             abi::role::IDENTITY,
@@ -426,28 +425,6 @@ async fn chain_time(client: &Client) -> Result<u64, Phrase> {
     }
 }
 
-/// `op` in a frame `signer` signs, anchored at the node's tip, submitted.
-pub async fn submit_signed(
-    client: &Client,
-    network: &str,
-    op: &Op,
-    signer: &dyn Signer,
-) -> Result<Vec<u8>, Missed> {
-    let anchor = client.status().await?.anchor();
-    let target = client.bound(abi::role::IDENTITY).await?;
-    let frame = crate::wire::sign(
-        signer,
-        network.as_bytes(),
-        anchor,
-        Some(salt()),
-        &target,
-        abi::encode(op),
-    )
-    .await
-    .map_err(|refused| refused.0)?;
-    submit(client, frame.encode()).await
-}
-
 /// An invite a device came to the node by: its 32-byte public key, and its secret's signature over
 /// this use of it (identity's `InviteUse`, under `INVITE_NAMESPACE`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -501,7 +478,9 @@ pub async fn account(
                 account: number,
                 name: name.to_owned(),
             };
-            submit_signed(client, network, &rename, signer).await?;
+            settled(client, network, signer, &rename)
+                .await
+                .map_err(Unlanded::said)?;
             return Ok((number, name.to_owned()));
         }
         None => {}
@@ -510,7 +489,9 @@ pub async fn account(
         name: name.to_owned(),
         scheme: signer.scheme(),
     };
-    let output = submit_signed(client, network, &invited(create, invite), signer).await?;
+    let output = settled(client, network, signer, &invited(create, invite))
+        .await
+        .map_err(Unlanded::said)?;
     let number = abi::decode::<u64>(&output).map_err(|refusal| words::unread(&refusal.sentence))?;
     Ok((number, name.to_owned()))
 }
@@ -1092,8 +1073,8 @@ mod tests {
             name: "a".into(),
             scheme: abi::Scheme::Ed25519,
         };
-        let submitted = submit_signed(&client, "testkit", &create, &Refusing).await;
-        assert_eq!(submitted, Err(locked().into()));
+        let submitted = settled(&client, "testkit", &Refusing, &create).await;
+        assert_eq!(submitted, Err(Unlanded::Unsent(locked())));
         let asked = ask(&client, "testkit", Query::Get { number: 1 }, &Refusing).await;
         assert!(matches!(asked, Err(missed) if missed == locked().into()));
     }
