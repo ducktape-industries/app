@@ -60,7 +60,7 @@ use slotmap::SlotMap;
 use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     hash::Hash,
     iter::successors,
     mem,
@@ -109,6 +109,24 @@ struct More {
     listeners: Listeners,
     /// Set where a view is drawn.
     view: Option<ViewNode>,
+    /// Set for an element that has one.
+    place: Option<KeptPlace>,
+}
+
+/// Where the box of an element stands, for whoever asks that past the frame it was drawn in. The tree
+/// of each frame tells it, as the element is drawn and as its node is taken on without a drawing.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeptPlace(Rc<Cell<Option<Bounds<Pixels>>>>);
+
+impl KeptPlace {
+    /// None before the element is drawn.
+    pub(crate) fn get(&self) -> Option<Bounds<Pixels>> {
+        self.0.get()
+    }
+
+    fn tell(&self, laid: Option<&LaidBox>) {
+        self.0.set(laid.map(|laid| laid.bounds));
+    }
 }
 
 /// What an element listens to at the keyboard.
@@ -153,6 +171,7 @@ impl More {
             context: self.context.clone(),
             listeners: mem::take(&mut self.listeners),
             view,
+            place: self.place.clone(),
         }
     }
 }
@@ -500,6 +519,12 @@ impl DispatchTree {
         self.active_view().is_fitted = is_fitted;
     }
 
+    /// Has `place` be that of the element that is drawn now.
+    pub fn set_place(&mut self, place: &KeptPlace) {
+        place.tell(self.laid_now());
+        self.active_more().place = Some(place.clone());
+    }
+
     pub fn set_laid(&mut self, laid: LaidBox) {
         self.active_node().laid = Some(laid);
     }
@@ -649,6 +674,9 @@ impl DispatchTree {
             let is_apart = apart.holds(at, parent, node.laid.as_ref());
             let laid = (node.laid).map(|laid| laid.taken(taking, *taken, is_apart));
             *taken += 1;
+            if let Some(place) = more.as_ref().and_then(|more| more.place.as_ref()) {
+                place.tell(laid.as_ref());
+            }
 
             let context = more.as_ref().and_then(|more| more.context.clone());
             self.push(laid, more);

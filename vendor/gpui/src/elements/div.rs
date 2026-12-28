@@ -25,7 +25,7 @@ use crate::{
     MouseMoveEvent, MousePressureEvent, MouseUpEvent, Overflow, PanWay, ParentElement, PinchEvent,
     Pixels, Point, Position, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Shows,
     Size, Style, StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window,
-    WindowControlArea, point, px, size,
+    WindowControlArea, key_dispatch::KeptPlace, point, px, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -2765,6 +2765,7 @@ impl Interactivity {
                     // What the handle remembers is from the last frame, and is
                     // empty the first time the element is drawn.
                     scroll_handle_state.bounds = bounds;
+                    (window.next_frame.dispatch_tree).set_place(&scroll_handle_state.place);
                     scroll_to_bottom = mem::take(&mut scroll_handle_state.scroll_to_bottom);
                 }
                 scroll_handle.scroll_to_active_item();
@@ -2812,7 +2813,6 @@ impl Interactivity {
 
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
-                scroll_handle_state.bounds = bounds;
             }
             let clamped = *scroll_offset;
             drop(scroll_offset);
@@ -4924,7 +4924,9 @@ impl ScrollAnchor {
 struct ScrollHandleState {
     offset: Rc<RefCell<Point<Pixels>>>,
     scroll_target: ScrollTargetId,
+    /// Where it was drawn, with `child_bounds` in it.
     bounds: Bounds<Pixels>,
+    place: KeptPlace,
     max_offset: Point<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
     scroll_to_bottom: bool,
@@ -5024,14 +5026,17 @@ impl ScrollHandle {
         }
     }
 
-    /// Return the bounds into which this child is painted
+    /// Where the scroller stands in the frame drawn last, or in the one now drawn once it has come up
+    /// in it, also where that took it on without a drawing.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        self.0.borrow().bounds
+        self.0.borrow().place.get().unwrap_or_default()
     }
 
-    /// Get the bounds for a specific child.
+    /// Where a child is there while the scroller is at its start.
     pub fn bounds_for_item(&self, ix: usize) -> Option<Bounds<Pixels>> {
-        self.0.borrow().child_bounds.get(ix).cloned()
+        let state = self.0.borrow();
+        let went = state.place.get()?.origin - state.bounds.origin;
+        Some(*state.child_bounds.get(ix)? + went)
     }
 
     /// Update [ScrollHandleState]'s active item for scrolling to in prepaint

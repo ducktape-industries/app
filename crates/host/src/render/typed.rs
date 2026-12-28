@@ -23,7 +23,7 @@ pub(super) struct Typed {
 
 /// What a drawing of a field said.
 pub(super) struct Said {
-    bounds: Bounds<Pixels>,
+    drawn: gpui_kit::DrawnBounds,
     /// How far the scroller around it was scrolled.
     scrolled: Option<Pixels>,
     /// From where to where, down from its top, it asks to be in sight.
@@ -70,7 +70,7 @@ impl ViewTree {
         let earlier = field.said.take();
         let will_be_answered = earlier.is_some();
         field.said = Some(Said {
-            bounds,
+            drawn: window.drawn_bounds(bounds),
             scrolled,
             line: line.or(earlier.and_then(|it| it.line)),
         });
@@ -93,13 +93,14 @@ impl ViewTree {
     ) {
         let said = (self.fields.get_mut(path)).and_then(|field| field.said.take());
         let Some(Said {
-            bounds,
+            drawn,
             scrolled,
             line,
         }) = said
         else {
             return;
         };
+        let bounds = drawn.was(window);
         if let Some([top, bottom]) = line {
             let wanted = Reveal::Field {
                 top: f32::from(bounds.top()),

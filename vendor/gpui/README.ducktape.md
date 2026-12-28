@@ -469,10 +469,13 @@ Published sources and the Apache-2.0 license retained.
     `DrawnBounds::was` tells where the last one had it and `DrawnBounds::was_laid_at` where the layout
     had it then, so what is kept only for a later drawing to set out from needs no `Window::laid_at`,
     which has the view drawn whenever the layout moves it. `DrawnBounds::was_dropped` tells whether its
-    view was drawn again without it by then. Each view's node in the dispatch tree says how far scrolls
-    have taken the view since its drawing, and is told on when the view is taken with one around it. The
-    accessibility nodes are moved by the same distance. In gpui itself a click by a key,
-    and the start of a drag, whose press may have been scrolled away since, ask so. A listener called for a pointer over its element need not, as the pointer meets a view only
+    view was drawn again without it by then. What a scroller's handle says of where it is
+    (`ScrollHandle::bounds`, `ListState::viewport_bounds`, and where an item is in either) is where it
+    stands now too, for whoever measures what is in it against it: the node of its element keeps that
+    place (`KeptPlace`), and the tree that takes the node on tells it. Each view's node in the dispatch
+    tree says how far scrolls have taken the view since its drawing, and is told on when the view is
+    taken with one around it. The accessibility nodes are moved by the same distance. In gpui itself a
+    click by a key, and the start of a drag, whose press may have been scrolled away since, ask so. A listener called for a pointer over its element need not, as the pointer meets a view only
     where it was drawn, nor `on_drag_move`, as a drag moves none. gpui-base's reveal on Tab
     (`reveal_tab_focus.rs`) asks so of the control. No list of the host's hears it, and the test of a
     Tab below fails if one comes to and goes to the wrong place.
@@ -662,6 +665,7 @@ Published sources and the Apache-2.0 license retained.
   `a_reader_is_told_where_a_scroll_has_what_was_not_drawn`,
   `a_view_with_no_area_that_goes_by_what_is_in_sight_draws_once_it_is`,
   `a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now`,
+  `a_scroller_taken_along_out_of_sight_says_where_it_stands`,
   `a_place_kept_from_a_view_drawn_alone_after_a_scroll_is_where_it_stands`,
   `a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now`,
   `the_keys_moving_draw_the_view_they_left_and_the_one_they_reached`,

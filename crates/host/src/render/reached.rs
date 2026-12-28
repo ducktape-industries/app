@@ -96,10 +96,11 @@ impl ViewTree {
     ) -> impl IntoElement + use<> {
         let (layer, tree) = (self.layer_from, cx.entity().downgrade());
         gpui_kit::canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let _ = tree.update(cx, |tree, cx| {
                     let asks = (path.clone(), layout::Asks::Reached);
-                    tree.once_whole(asks, bounds, cx, move |tree, bounds, cx| {
+                    let drawn = window.drawn_bounds(bounds);
+                    tree.once_whole(asks, drawn, window, cx, move |tree, bounds, cx| {
                         tree.keys_shown = Some(path.clone());
                         if !tree.fills_its_scroller(&path, layer, bounds) {
                             let row = Reveal::Row {

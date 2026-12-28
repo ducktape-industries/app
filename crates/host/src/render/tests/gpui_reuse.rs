@@ -3269,6 +3269,33 @@ fn a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_scroller_taken_along_out_of_sight_says_where_it_stands(cx: &mut TestAppContext) {
+    let scroller = ScrollHandle::new();
+    let listed = ListState::new(1, ListAlignment::Top, px(0.));
+    let (tracks, shown) = (scroller.clone(), listed.clone());
+    let row = piece(cx, move |_, _| {
+        let holds = boxed(100., 20.).id("holds").overflow_y_scroll();
+        let holds = holds.track_scroll(&tracks).child(boxed(10., 60.));
+        let item = |_, _: &mut Window, _: &mut App| boxed(10., 20.).into_any_element();
+        let list = gpui_kit::list(shown.clone(), item).w(px(100.)).h(px(20.));
+        column().child(holds).child(list)
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    let drawn = renders([&row], &native);
+    for to in [20., 60.] {
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), drawn, "at {to} it is not drawn");
+        let scroller = [Some(scroller.bounds()), scroller.bounds_for_item(0)];
+        let list = [Some(listed.viewport_bounds()), listed.bounds_for_item(0)];
+        for (tops, stands) in [(scroller, 500. - to), (list, 520. - to)] {
+            let tops = tops.map(|at| at.expect("drawn").top());
+            assert_eq!(tops, [px(stands); 2], "at {to}");
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn a_place_kept_from_a_view_drawn_alone_after_a_scroll_is_where_it_stands(cx: &mut TestAppContext) {
     let kept: Kept = Default::default();
     let at = kept.clone();

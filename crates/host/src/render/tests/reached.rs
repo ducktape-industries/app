@@ -112,6 +112,16 @@ impl Shown {
     }
 }
 
+fn held(height: f32, rows: impl IntoIterator<Item = wire::Node>) -> wire::Node {
+    let mut held = div().w_full().h(px(height)).flex_none().flex().flex_col();
+    held.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    container_with_style("held", held.style().clone(), rows)
+}
+
+fn three_held() -> wire::Node {
+    held(200., ["one", "two", "three"].map(|key| stop(key, 150.)))
+}
+
 fn six_stops() -> wire::Node {
     let stops = ["one", "two", "three", "four", "five", "six"];
     scroller("page", stops.map(|key| stop(key, 150.)).to_vec())
@@ -131,11 +141,7 @@ fn a_control_the_keys_come_to_is_brought_into_sight(cx: &mut gpui_kit::TestAppCo
 fn a_control_the_keys_come_to_is_brought_into_sight_by_every_scroller_around_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    let mut held = div().w_full().h(px(200.)).flex_none().flex().flex_col();
-    held.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
-    let stops = ["one", "two", "three"].map(|key| stop(key, 150.));
-    let held = container_with_style("held", held.style().clone(), stops);
-    let page = vec![words("over", 300.), held, words("under", 300.)];
+    let page = vec![words("over", 300.), three_held(), words("under", 300.)];
     let mut shown = Shown::new(scroller("page", page), cx);
     shown.a_key("a");
     shown.focus(&["page", "held", "three"]);
@@ -169,33 +175,85 @@ fn a_press_moves_nothing(cx: &mut gpui_kit::TestAppContext) {
 }
 
 const BOXES_THAT_HAVE_EITHER_DRAWN_FIRST: std::ops::Range<usize> = 0..8;
+const IN_SIGHT_AND_FAR_BELOW: [f32; 2] = [300., 900.];
 
 fn grown(boxes: usize, to: f32, row: wire::Node) -> wire::Node {
     let over = (0..boxes).map(|at| words(&format!("box {at}"), 10.));
     let rows = over.chain([words("grows", to), row, words("under", 900.)]);
-    scroller("page", rows.collect())
+    let all = div().size_full().flex().flex_col().style().clone();
+    container_with_style("root", all, [scroller("page", rows.collect())])
 }
 
-fn flush_with_its_foot(boxes: usize, grown: f32) -> Option<f32> {
-    Some(400. - (boxes as f32 * 10. + grown + 40.))
+fn flush_with_the_foot_of(height: f32, boxes: usize, grown: f32) -> Option<f32> {
+    Some(400. - (boxes as f32 * 10. + grown + height))
+}
+
+fn marked(key: &str, is_marked: bool) -> wire::Node {
+    let mut row = words(key, 40.);
+    let acts = acts(&mut row);
+    acts.role = Some(Role::Group);
+    acts.aria.active_descendant = is_marked;
+    row
 }
 
 #[gpui_kit::test]
 fn a_marked_row_is_gone_to_where_what_grew_over_it_in_that_frame_has_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    let row = |is_marked| {
-        let mut row = words("row", 40.);
-        let acts = acts(&mut row);
-        acts.role = Some(Role::Group);
-        acts.aria.active_descendant = is_marked;
-        row
+    for tall in IN_SIGHT_AND_FAR_BELOW {
+        for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
+            let mut shown = Shown::new(grown(boxes, tall, marked("row", false)), cx);
+            shown.shows(grown(boxes, tall + 84., marked("row", true)));
+            let flush = flush_with_the_foot_of(40., boxes, tall + 84.);
+            let at = shown.scrolled(&["root", "page"]);
+            assert_eq!(at, flush, "under {boxes} boxes and {tall}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_that_shows_its_marked_row_stays_as_what_grew_over_both_moves_them(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let list = |mark: Option<usize>| {
+        held(
+            120.,
+            (0..6).map(|at| marked(&format!("row {at}"), mark == Some(at))),
+        )
     };
-    for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
-        let mut shown = Shown::new(grown(boxes, 300., row(false)), cx);
-        shown.shows(grown(boxes, 384., row(true)));
-        let flush = flush_with_its_foot(boxes, 384.);
-        assert_eq!(shown.scrolled(&["page"]), flush, "under {boxes} boxes");
+    for tall in IN_SIGHT_AND_FAR_BELOW {
+        for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
+            let mut shown = Shown::new(grown(boxes, tall, list(None)), cx);
+            shown.shows(grown(boxes, tall + 84., list(Some(2))));
+            let at = shown.scrolled(&["root", "page", "held"]);
+            assert_eq!(at, Some(0.), "under {boxes} boxes and {tall}");
+        }
+    }
+}
+
+fn keys_come_as_it_grows(
+    holds: impl Fn() -> wire::Node,
+    to: &[&str],
+    height: f32,
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for tall in IN_SIGHT_AND_FAR_BELOW {
+        for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
+            let mut shown = Shown::new(grown(boxes, tall, holds()), cx);
+            shown.a_key("a");
+            let target = to.iter().map(|key| named_id(key)).collect();
+            shown.native.update(|window, cx| {
+                shown.tree.update(cx, |tree, cx| {
+                    let command = wire::WidgetCommand::Focus { target };
+                    tree.execute_widget_command(command, window, cx).unwrap();
+                    tree.replace(grown(boxes, tall + 84., holds()), &[], cx);
+                });
+            });
+            shown.draws();
+            let flush = flush_with_the_foot_of(height, boxes, tall + 84.);
+            let at = shown.scrolled(&["root", "page"]);
+            assert_eq!(at, flush, "under {boxes} boxes and {tall}");
+        }
     }
 }
 
@@ -203,21 +261,15 @@ fn a_marked_row_is_gone_to_where_what_grew_over_it_in_that_frame_has_it(
 fn a_control_the_keys_come_to_is_gone_to_where_what_grew_over_it_in_that_frame_has_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
-        let mut shown = Shown::new(grown(boxes, 300., stop("row", 40.)), cx);
-        shown.a_key("a");
-        let target = ["page", "row"].map(named_id).to_vec();
-        shown.native.update(|window, cx| {
-            shown.tree.update(cx, |tree, cx| {
-                let command = wire::WidgetCommand::Focus { target };
-                tree.execute_widget_command(command, window, cx).unwrap();
-                tree.replace(grown(boxes, 384., stop("row", 40.)), &[], cx);
-            });
-        });
-        shown.draws();
-        let flush = flush_with_its_foot(boxes, 384.);
-        assert_eq!(shown.scrolled(&["page"]), flush, "under {boxes} boxes");
-    }
+    keys_come_as_it_grows(|| stop("row", 40.), &["root", "page", "row"], 40., cx);
+}
+
+#[gpui_kit::test]
+fn a_control_in_a_scroller_is_gone_to_where_what_grew_over_both_in_that_frame_has_them(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let last = ["root", "page", "held", "three"];
+    keys_come_as_it_grows(three_held, &last, 200., cx);
 }
 
 fn rows_of(name: &str, rows: &[u32], mark: u32, picked: Option<u32>) -> Vec<wire::Node> {

@@ -437,10 +437,12 @@ which that happens fails, and names the line that did it
 global's that is observed, and is told where it changes; one kept beside them
 (a `Cell`, a `static`) tells nobody. What only a drawing knows (a size it
 measured, what is in sight) is an event, or a call deferred until the draw is
-over. One frame may draw a view more than once, so such a call goes by what the
-last drawing said, never the first (`once_whole` in
-`crates/host/src/render/layout.rs`). Every window is drawn anew
-(`App::refresh_windows`) for a fact every drawing reads, as the look, the
+over. One frame may draw a view more than once, and a view out of sight goes
+along with what moves it and is not drawn again. So such a call goes by where
+the whole frame has what was drawn (`Window::drawn_bounds`, as `once_whole` in
+`crates/host/src/render/layout.rs` does), never by where a drawing had it. What
+a scroller's handle says of its place is that already. Every window is drawn
+anew (`App::refresh_windows`) for a fact every drawing reads, as the look, the
 language and the text size, and for no other: `clippy.toml` refuses it, and
 each place excepted says which fact.
 

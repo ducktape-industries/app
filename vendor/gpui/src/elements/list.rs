@@ -11,7 +11,7 @@ use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     Overflow, Pixels, Point, ScrollEvent, ScrollOffer, ScrollTargetId, Size, Style,
-    StyleRefinement, Styled, Window, point, px, size,
+    StyleRefinement, Styled, Window, key_dispatch::KeptPlace, point, px, size,
 };
 use refineable::Refineable as _;
 use std::{
@@ -83,7 +83,8 @@ impl std::fmt::Debug for ListState {
 
 struct StateInner {
     scroll_target: ScrollTargetId,
-    last_layout_bounds: Option<Bounds<Pixels>>,
+    /// Where the list stands, laid out as it was drawn last. None before that.
+    place: KeptPlace,
     last_padding: Option<Edges<Pixels>>,
     items: SumTree<ListItem>,
     scroll_anchor: Option<ScrollAnchor>,
@@ -443,7 +444,7 @@ impl ListState {
     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
         Self(Rc::new(RefCell::new(StateInner {
             scroll_target: ScrollTargetId::new(),
-            last_layout_bounds: None,
+            place: KeptPlace::default(),
             last_padding: None,
             items: Self::unmeasured_items(item_count, None),
             scroll_anchor: None,
@@ -611,7 +612,7 @@ impl ListState {
     /// not scrollable or the total content height is not yet known.
     pub fn is_scrolled_to_end(&self) -> Option<bool> {
         let state = self.0.borrow();
-        let bounds = state.last_layout_bounds?;
+        let bounds = state.place.get()?;
         let summary = state.items.summary();
         if summary.unknown_heights > 0 {
             return None;
@@ -871,7 +872,7 @@ impl ListState {
     /// last laid out.
     pub fn room_for_items(&self) -> Range<Pixels> {
         let state = &*self.0.borrow();
-        let bounds = state.last_layout_bounds.unwrap_or_default();
+        let bounds = state.place.get().unwrap_or_default();
         let padding = state.last_padding.unwrap_or_default();
         bounds.top() + padding.top..bounds.bottom() - padding.bottom
     }
@@ -894,7 +895,7 @@ impl ListState {
     pub fn bounds_for_item(&self, ix: usize) -> Option<Bounds<Pixels>> {
         let state = &*self.0.borrow();
 
-        let bounds = state.last_layout_bounds.unwrap_or_default();
+        let bounds = state.place.get().unwrap_or_default();
         let padding = state.last_padding.unwrap_or_default();
         let scroll_top = state.logical_scroll_top();
         if ix < scroll_top.item_ix {
@@ -983,7 +984,7 @@ impl ListState {
 
     /// Return the bounds of the viewport in pixels.
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
-        self.0.borrow().last_layout_bounds.unwrap_or_default()
+        self.0.borrow().place.get().unwrap_or_default()
     }
 
     /// Returns whether the item is entirely above the viewport, or `None` if
@@ -994,7 +995,7 @@ impl ListState {
     /// itself to zero height), so returning `None` in that case would make
     /// the answer oscillate from frame to frame.
     pub fn item_is_above_viewport(&self, ix: usize) -> Option<bool> {
-        let viewport_bounds = self.0.borrow().last_layout_bounds?;
+        let viewport_bounds = self.0.borrow().place.get()?;
 
         let scroll_top = self.logical_scroll_top();
         if ix < scroll_top.item_ix {
@@ -1013,7 +1014,7 @@ impl ListState {
     /// See [`Self::item_is_above_viewport`] for why a zero-height viewport
     /// still yields a definitive answer.
     pub fn item_is_below_viewport(&self, ix: usize) -> Option<bool> {
-        let viewport_bounds = self.0.borrow().last_layout_bounds?;
+        let viewport_bounds = self.0.borrow().place.get()?;
 
         let scroll_top = self.logical_scroll_top();
         if ix < scroll_top.item_ix {
@@ -1128,7 +1129,7 @@ fn replace_item_range(
 
 impl StateInner {
     fn max_scroll_offset(&self) -> Pixels {
-        let bounds = self.last_layout_bounds.unwrap_or_default();
+        let bounds = self.place.get().unwrap_or_default();
         let padding = self.last_padding.unwrap_or_default();
         let content_height = self.height_for_scrollbar() + padding.top + padding.bottom;
         (content_height - bounds.size.height).max(px(0.))
@@ -1165,7 +1166,7 @@ impl StateInner {
     /// How tall the view was for its items at the last layout.
     fn room(&self) -> Option<Pixels> {
         let padding = self.last_padding.unwrap_or_default();
-        let height = self.last_layout_bounds?.size.height;
+        let height = self.place.get()?.size.height;
         Some(height - padding.top - padding.bottom)
     }
 
@@ -1228,7 +1229,7 @@ impl StateInner {
         if self.reset || delta.y == px(0.) {
             return;
         }
-        let Some(height) = self.last_layout_bounds.map(|bounds| bounds.size.height) else {
+        let Some(height) = self.place.get().map(|bounds| bounds.size.height) else {
             return;
         };
 
@@ -1319,7 +1320,7 @@ impl StateInner {
     /// and no layout has more than a view of items to measure.
     fn scroll_from(&mut self, mut top: ListOffset, mut distance: Pixels) {
         let count = self.items.summary().count;
-        let view = self.last_layout_bounds.map(|bounds| bounds.size.height);
+        let view = self.place.get().map(|bounds| bounds.size.height);
         let leaves_what_is_in_sight = view.is_some_and(|view| distance.abs() >= view);
         if leaves_what_is_in_sight {
             let whole = self.items.summary().height_with(self.unknown_item());
@@ -1828,7 +1829,7 @@ impl StateInner {
     // Scrollbar support
 
     fn set_offset_from_scrollbar(&mut self, point: Point<Pixels>) {
-        if self.last_layout_bounds.is_none() {
+        if self.place.get().is_none() {
             return;
         }
         // Scrollbar drag positions are computed from the content height
@@ -1866,7 +1867,7 @@ impl StateInner {
 impl crate::KeyScrolled for ListState {
     fn reach(&self) -> Point<Pixels> {
         let state = self.0.borrow();
-        let bounds = state.last_layout_bounds.unwrap_or_default();
+        let bounds = state.place.get().unwrap_or_default();
         let more = match state.items.summary().unknown_heights {
             0 => px(0.),
             _ => bounds.size.height,
@@ -1940,7 +1941,7 @@ impl Element for List {
                 window.with_text_style(style.text_style().cloned(), |window| {
                     let state = &mut *self.state.0.borrow_mut();
 
-                    let available_height = if let Some(last_bounds) = state.last_layout_bounds {
+                    let available_height = if let Some(last_bounds) = state.place.get() {
                         last_bounds.size.height
                     } else {
                         // If we don't have the last layout bounds (first render),
@@ -1949,7 +1950,7 @@ impl Element for List {
                     };
                     let padding = content_insets(
                         &style,
-                        state.last_layout_bounds.unwrap_or_default().size,
+                        state.place.get().unwrap_or_default().size,
                         window.rem_size(),
                     );
 
@@ -2033,7 +2034,8 @@ impl Element for List {
         // invalidate all cached item heights
         let last_item_width =
             state
-                .last_layout_bounds
+                .place
+                .get()
                 .zip(state.last_padding)
                 .map(|(last_bounds, last_padding)| {
                     last_bounds.size.width - last_padding.along(Axis::Horizontal)
@@ -2055,7 +2057,7 @@ impl Element for List {
         }
 
         let is_shorter =
-            (state.last_layout_bounds).is_some_and(|last| bounds.size.height < last.size.height);
+            (state.place.get()).is_some_and(|last| bounds.size.height < last.size.height);
         if is_shorter {
             state.follow_state.view_got_shorter();
         }
@@ -2102,7 +2104,7 @@ impl Element for List {
         if measuring_continues {
             window.request_animation_frame();
         }
-        state.last_layout_bounds = Some(bounds);
+        (window.next_frame.dispatch_tree).set_place(&state.place);
         state.last_padding = Some(padding);
         let is_empty = state.items.summary().count == 0;
         let rests = state.rests_at_its_end() & !is_empty;

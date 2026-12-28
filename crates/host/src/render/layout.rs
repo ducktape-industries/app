@@ -4,7 +4,7 @@
 use super::*;
 use crate::render::native_id;
 use crate::runtime::Reveal;
-use gpui_kit::Overflow;
+use gpui_kit::{DrawnBounds, Overflow};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
@@ -344,7 +344,8 @@ impl ViewTree {
                 let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
                 let _ = weak.update(cx, |this, cx| {
                     let asks = (path.clone(), Asks::Marked);
-                    this.once_whole(asks, bounds, cx, move |this, bounds, cx| {
+                    let drawn = window.drawn_bounds(bounds);
+                    this.once_whole(asks, drawn, window, cx, move |this, bounds, cx| {
                         let before = this.revealed.insert(list, row);
                         let pointer = pointer.filter(|_| before.is_some());
                         let is_left = pointer.is_some() && !claim.is_picked;
@@ -373,19 +374,20 @@ impl ViewTree {
     pub(super) fn once_whole(
         &mut self,
         asks: (AuthoredPath, Asks),
-        bounds: Bounds<Pixels>,
+        drawn: DrawnBounds,
+        window: &Window,
         cx: &mut Context<Self>,
         answer: impl FnOnce(&mut Self, Bounds<Pixels>, &mut Context<Self>) + 'static,
     ) {
-        let will_be_answered = self.asked.insert(asks.clone(), bounds).is_some();
+        let will_be_answered = self.asked.insert(asks.clone(), drawn).is_some();
         if will_be_answered {
             return;
         }
         let tree = cx.entity().downgrade();
-        cx.defer(move |cx| {
+        window.defer(cx, move |window, cx| {
             let _ = tree.update(cx, |tree, cx| {
-                if let Some(bounds) = tree.asked.remove(&asks) {
-                    answer(tree, bounds, cx);
+                if let Some(drawn) = tree.asked.remove(&asks) {
+                    answer(tree, drawn.was(window), cx);
                 }
             });
         });
@@ -401,8 +403,8 @@ pub(super) enum Asks {
     Reached,
 }
 
-/// What asked in the frame being drawn, each where its last drawing there has it.
-pub(super) type Asked = HashMap<(AuthoredPath, Asks), Bounds<Pixels>>;
+/// What asked in the frame being drawn, each by its last drawing there.
+pub(super) type Asked = HashMap<(AuthoredPath, Asks), DrawnBounds>;
 
 /// The row a list marks: whether it is the picked one, and whether what scrolls down goes to it.
 #[derive(Clone, Copy)]

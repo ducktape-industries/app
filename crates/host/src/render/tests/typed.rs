@@ -388,6 +388,28 @@ fn a_field_brought_into_sight_stays_there_as_it_is_drawn_again(cx: &mut gpui_kit
     }
 }
 
+/// The pixels of a field, drawn at each of these heights in turn.
+struct DrawnAt {
+    tree: gpui_kit::WeakEntity<ViewTree>,
+    path: AuthoredPath,
+    tops: [Pixels; 2],
+}
+
+impl Render for DrawnAt {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawing = |top: Pixels| {
+            let field = crate::render::typed::Typed {
+                tree: self.tree.clone(),
+                path: self.path.clone(),
+                layer: 0,
+                pixels: div().w_full().h(px(26.)).into_any_element(),
+            };
+            div().absolute().w_full().top(top).child(field)
+        };
+        div().size_full().children(self.tops.map(drawing))
+    }
+}
+
 /// gpui gives up a drawing that does not fit and draws again before anything is shown. The first
 /// drawing here has the field where it never is: its list goes by the last.
 #[gpui_kit::test]
@@ -400,18 +422,13 @@ fn a_list_goes_along_with_no_drawing_that_was_given_up(cx: &mut gpui_kit::TestAp
         fields.next().expect("the name's field").clone()
     });
     let stands = handle.bounds().top() + scrolled.y + px(10. * 40. + 8.);
-    let drawing = |top: Pixels| {
-        let field = crate::render::typed::Typed {
-            tree: tree.downgrade(),
-            path: path.clone(),
-            layer: 0,
-            pixels: div().w_full().h(px(26.)).into_any_element(),
-        };
-        div().absolute().w_full().top(top).child(field)
+    let drawings = DrawnAt {
+        tree: tree.downgrade(),
+        path,
+        tops: [stands + px(8.), stands],
     };
-    native.draw(point(px(0.), px(0.)), size(px(400.), px(300.)), |_, _| {
-        let drawings = [stands + px(8.), stands].map(drawing);
-        div().size_full().children(drawings)
+    native.draw(point(px(0.), px(0.)), size(px(400.), px(300.)), |_, cx| {
+        cx.new(|_| drawings).into_any_element()
     });
     native.run_until_parked();
     assert_eq!(handle.offset(), scrolled);
