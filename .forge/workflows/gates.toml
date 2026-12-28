@@ -8,20 +8,21 @@ name = "gates"
 # host.toml (the host built with features no other job turns on) and web.toml (every test written for a browser),
 # both on a push to main, it is the one CI of this repository. It runs on a slot labelled `merge`, which only the
 # network's fastest machines carry, since every change behind a landing waits for it. No change waits on a Mac:
-# Mac-only code (macOS and iOS) is built on main by the stable release's macOS build and the TestFlight archive. The
-# unit job runs every test cargo finds in the workspace, a crate's tests/ folder included, so a new test file runs
-# without being named here; a target its manifest says `test = false` of is run by hand (ducktape-web's `live`,
-# which opens a real browser). A test against an in-process fake on loopback is a unit test (orthory,
-# dm-15-17/1105). A test the pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that
-# reason, and integration.toml runs those on dispatch. `--workspace` covers the forks under vendor/ as well: the
-# root Cargo.toml's members line names those left out and why, and lint.toml runs gpui's own tests. Every job that
-# builds runs cargo as the rust toolchain's `target-used cargo` and ends with `target-used sweep`, so its cache line
-# keeps only the units its build used.
+# Mac-only code (macOS and iOS) is built on main by the stable release's macOS build and the TestFlight archive.
+# The unit job runs every test cargo finds in the workspace, a crate's tests/ folder included, so a new test file
+# runs without being named here, each test program as soon as it is built and eight at once (the rust toolchain's
+# `beside`), so a change that breaks one leaves the line without the rest being built; a target its manifest says
+# `test = false` of is run by hand (ducktape-web's `live`, which opens a real browser). A test against an
+# in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the pods sandbox cannot run (it
+# allows no UDP and no unix socket) is #[ignore]d with that reason, and integration.toml runs those on dispatch.
+# `--workspace` covers the forks under vendor/ as well: the root Cargo.toml's members line names those left out and
+# why, and lint.toml runs gpui's own tests. Every job that builds runs cargo as the rust toolchain's `target-used
+# cargo` and ends with `target-used sweep`, so its cache line keeps only the units its build used.
 [[jobs]]
 id = "unit"
 runs-on = ["merge"]
 image = "rust-1.96.1"
 steps = [
-    "target-used cargo test --locked --workspace --tests --no-fail-fast",
+    "target-used beside 8 cargo test --locked --workspace --tests --no-fail-fast",
     "target-used sweep",
 ]

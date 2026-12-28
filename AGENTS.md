@@ -95,7 +95,9 @@ The app is a shell people keep on their machines for years, so little in it need
   fastest machines' slots, labelled `merge` (README.md). No change waits on a Mac: Mac-only code (macOS and
   iOS) is built on `main` by the stable release's macOS build (`ops/release-macos.sh`) and the TestFlight
   archive (`ops/testflight-archive.sh`).
-  It does not clone tools or invoke a shared execution wrapper.
+  What starts Cargo there is the rust toolchain's own: `target-used`, which keeps a cache line to what a build
+  used, and `beside`, which runs each test program as soon as it is built and stops the build at the first that
+  fails (core `ops/README.md`). No workflow clones tools.
   A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.
 - Nobody pushes to forge's `main`. Every piece of work, from anyone,
@@ -152,8 +154,9 @@ The app is a shell people keep on their machines for years, so little in it need
 
 ## Tests run beside each other
 
-A crate's tests run at once in one process, on a machine other builds keep busy. A test that leans
-on what they share fails by chance, and takes whatever change is staged out of `main`'s line.
+A crate's tests run at once in one process, beside the test programs of up to seven other crates, on a
+machine other builds keep busy. A test that leans on what they share fails by chance, and takes whatever
+change is staged out of `main`'s line.
 
 - A crate's tests end with its longest one, and every change in `main`'s line waits for that end.
   Each window a test leaves open is walked with Tab as the test ends (`crates/host/src/ax/held.rs`),

@@ -616,7 +616,10 @@ license every crate states, format, clippy with `-D warnings`, native and the wa
 release-notes and upstream-check scripts say of themselves), and `gates.toml`, run once in `main`'s merge line
 on the squash commit a change lands: the tests of every library, binary and `tests/` folder, `cargo test
 --locked --workspace --tests`, so a test file runs from the day it is written (a manifest's `test = false`
-leaves out one that needs what no job has, by hand then with `--test <name>`). A test of state the whole
+leaves out one that needs what no job has, by hand then with `--test <name>`). The rust toolchain's `beside`
+(core `ops/README.md`) runs each test program as soon as cargo has built it, eight at once, and the first one
+that fails stops the build, so the changes behind wait for no more of it; what was not built by then is not
+tested, and a second crate the change breaks may be named only in its next round. A test of state the whole
 process shares starts itself again in a process of its own (`crate::alone`). `lint.toml`'s `gates` runs gpui's
 own tests for a change that touches it. What `lint.toml` passed on a change's head stands for its squash
 (`stands`, in programs `crates/app/forge-ci/README.md`), and the merge line runs it only where the head did not
