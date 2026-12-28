@@ -1,7 +1,7 @@
 //! What a Mac's widgets (`packaging/widgets`) need of the app. macOS draws them from an extension of their own, with the
 //! app open or not, and that extension asks each network by itself, as this device's reader. Which networks those are,
 //! the reader's key on each and what stands unread here, the registrar keeps where the extension reads them
-//! (`crates/push`): a Mac takes no push, so its [`Device`] has no address and only reads. What opens the unread words
+//! (`crates/push`, whose device this Mac is by `src/device.rs`). What opens the unread words
 //! that were said sealed is kept there too, as the views lend it ([`lend`]). macOS asks the extension once an hour; the
 //! app has them read again once anything it keeps for them has moved, and as the person leaves it for the desktop.
 //!
@@ -12,41 +12,31 @@
 
 #![allow(unsafe_code, reason = "the C ABI to the Swift library in the bundle")]
 
-use crate::shell::entities::Entities;
 use ducktape_host::contract::Lent;
 use ducktape_host::locale::Phrase;
-use gpui_kit::{App, Entity};
-use push::{Address, Allowed, Device, Kept, Kind, Registrar, RelayAt, Woken};
+use push::Kept;
 use std::ffi::{CStr, CString, c_void};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 use wake::Store;
 use wake::swift::{Get, Set, Swift};
 
-/// What the widgets read, where this Mac has any.
-static KEPT: OnceLock<Kept> = OnceLock::new();
-
-/// The registrar that keeps what they read, for as long as the app runs.
-pub(crate) fn init(app: &Entities, cx: &mut App) -> Option<Entity<Registrar>> {
-    let library = library().filter(|_| crate::backend::config_is_default())?;
-    match Mac::load(&library) {
-        Ok(mac) => {
-            let mac = mac?;
-            KEPT.set(mac.items.clone()).ok();
-            Some(Registrar::start(Clone::clone(app), Arc::new(mac), cx))
-        }
-        Err(error) => {
+pub(crate) fn kept() -> Option<Kept> {
+    static KEPT: LazyLock<Option<Kept>> = LazyLock::new(|| {
+        let library = library().filter(|_| crate::backend::config_is_default())?;
+        load(&library).unwrap_or_else(|error| {
             tracing::warn!(target: "ducktape::app", %error, "this Mac's widgets have nothing to read");
             None
-        }
-    }
+        })
+    });
+    KEPT.clone()
 }
 
 /// Keeps `lent` where the widgets read it; nothing on a device that has none.
 pub(crate) async fn lend(lent: Lent) -> Result<(), Phrase> {
-    match KEPT.get() {
-        Some(items) => push::lend(&**items, lent).await,
+    match kept() {
+        Some(items) => push::lend(&*items, lent).await,
         None => Ok(()),
     }
 }
@@ -77,57 +67,6 @@ impl<S: Store> Store for Shown<S> {
     }
 }
 
-/// This Mac as the registrar needs it, over the library in the bundle.
-struct Mac {
-    items: Kept,
-    /// Wakes once per return of the app to the front.
-    in_front: async_channel::Receiver<()>,
-}
-
-impl Device for Mac {
-    fn kind(&self) -> Option<Kind> {
-        None
-    }
-
-    fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
-        Box::pin(std::future::ready(None))
-    }
-
-    fn allowed(&self) -> Allowed {
-        Allowed::Yes
-    }
-
-    fn moved(&self) -> async_channel::Receiver<()> {
-        self.in_front.clone()
-    }
-
-    fn items(&self) -> Kept {
-        self.items.clone()
-    }
-
-    fn reads_unwoken(&self) -> bool {
-        true
-    }
-
-    fn shows_unread(&self) -> bool {
-        true
-    }
-
-    fn show(&self, _: Woken) {}
-
-    fn allow(&self) -> Option<Box<dyn Fn()>> {
-        None
-    }
-}
-
-static IN_FRONT: OnceLock<async_channel::Sender<()>> = OnceLock::new();
-
-extern "C" fn came_in_front() {
-    if let Some(in_front) = IN_FRONT.get() {
-        in_front.try_send(()).ok();
-    }
-}
-
 fn refused() -> String {
     // SAFETY: null, or a string of the loader's own that stands until this thread's next call of it.
     let why = unsafe { libc::dlerror() };
@@ -140,55 +79,47 @@ fn refused() -> String {
     }
 }
 
-impl Mac {
-    /// None where this macOS has no widgets on its desktop.
-    fn load(library: &Path) -> Result<Option<Mac>, String> {
-        let path = CString::new(library.as_os_str().as_bytes()).map_err(|nul| nul.to_string())?;
-        // SAFETY: `path` lives for the call. The library is the bundle's own, and stays loaded.
-        let loaded = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if loaded.is_null() {
-            return Err(refused());
-        }
-        let named = |name: &CStr| {
-            // SAFETY: `loaded` is an open library, and `name` lives for the call.
-            let found = unsafe { libc::dlsym(loaded, name.as_ptr()) };
-            (!found.is_null()).then_some(found).ok_or_else(refused)
-        };
-        let get = named(c"ducktape_wake_item_get")?;
-        let set = named(c"ducktape_wake_item_set")?;
-        let start = named(c"ducktape_widgets_start")?;
-        let again = named(c"ducktape_widgets_read_again")?;
-        type Start = unsafe extern "C" fn(extern "C" fn()) -> bool;
-        type Again = unsafe extern "C" fn();
-        // SAFETY: `Shelf.swift` and `WakeStore.swift` export the four under these names with these types.
-        let (get, set, start, again) = unsafe {
-            (
-                std::mem::transmute::<*mut c_void, Get>(get),
-                std::mem::transmute::<*mut c_void, Set>(set),
-                std::mem::transmute::<*mut c_void, Start>(start),
-                std::mem::transmute::<*mut c_void, Again>(again),
-            )
-        };
-        let (sender, in_front) = async_channel::bounded(1);
-        let first = IN_FRONT.set(sender).is_ok();
-        // SAFETY: called once, on the main thread, as `Shelf.swift` asks, with a function that stands as long as the app.
-        if !first || !unsafe { start(came_in_front) } {
-            return Ok(None);
-        }
-        // SAFETY: the two keep `wake::swift`'s contract, and the library stays loaded.
-        let kept = unsafe { Swift::new(get, set) };
-        kept.get("push-networks")
-            .map_err(|refused| refused.english().to_string())?;
-        let items = Shown {
-            kept,
-            // SAFETY: takes nothing, on any thread.
-            read_again: Box::new(move || unsafe { again() }),
-        };
-        Ok(Some(Mac {
-            items: Arc::new(wake::OneByOne::new(items)),
-            in_front,
-        }))
+fn load(library: &Path) -> Result<Option<Kept>, String> {
+    let path = CString::new(library.as_os_str().as_bytes()).map_err(|nul| nul.to_string())?;
+    // SAFETY: `path` lives for the call. The library is the bundle's own, and stays loaded.
+    let loaded = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+    if loaded.is_null() {
+        return Err(refused());
     }
+    let named = |name: &CStr| {
+        // SAFETY: `loaded` is an open library, and `name` lives for the call.
+        let found = unsafe { libc::dlsym(loaded, name.as_ptr()) };
+        (!found.is_null()).then_some(found).ok_or_else(refused)
+    };
+    let get = named(c"ducktape_wake_item_get")?;
+    let set = named(c"ducktape_wake_item_set")?;
+    let start = named(c"ducktape_widgets_start")?;
+    let again = named(c"ducktape_widgets_read_again")?;
+    type Start = unsafe extern "C" fn() -> bool;
+    type Again = unsafe extern "C" fn();
+    // SAFETY: `Shelf.swift` and `WakeStore.swift` export the four under these names with these types.
+    let (get, set, start, again) = unsafe {
+        (
+            std::mem::transmute::<*mut c_void, Get>(get),
+            std::mem::transmute::<*mut c_void, Set>(set),
+            std::mem::transmute::<*mut c_void, Start>(start),
+            std::mem::transmute::<*mut c_void, Again>(again),
+        )
+    };
+    // SAFETY: called once, since `KEPT` holds what comes of it.
+    if !unsafe { start() } {
+        return Ok(None);
+    }
+    // SAFETY: the two keep `wake::swift`'s contract, and the library stays loaded.
+    let kept = unsafe { Swift::new(get, set) };
+    kept.get("push-networks")
+        .map_err(|refused| refused.english().to_string())?;
+    let items = Shown {
+        kept,
+        // SAFETY: takes nothing, on any thread.
+        read_again: Box::new(move || unsafe { again() }),
+    };
+    Ok(Some(Arc::new(wake::OneByOne::new(items))))
 }
 
 #[cfg(test)]
@@ -240,7 +171,7 @@ mod tests {
 
     #[test]
     fn a_library_that_is_not_there_is_said_and_an_app_that_is_no_bundle_looks_for_none() {
-        assert!(Mac::load(Path::new("/nowhere/libducktape_shelf.dylib")).is_err());
+        assert!(load(Path::new("/nowhere/libducktape_shelf.dylib")).is_err());
         assert_eq!(library(), None);
     }
 

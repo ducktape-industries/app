@@ -21,8 +21,8 @@ use web_sys::{
 pub struct Browser;
 
 impl Device for Browser {
-    fn kind(&self) -> Option<Kind> {
-        Some(Kind::Browser)
+    fn kind(&self) -> Kind {
+        Kind::Browser
     }
 
     fn address(&self, relay: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -53,8 +53,8 @@ impl Device for Browser {
         moves().1.clone()
     }
 
-    fn items(&self) -> Kept {
-        Arc::new(push::Secrets)
+    fn items(&self) -> Option<Kept> {
+        Some(Arc::new(push::Secrets))
     }
 
     fn reads_unwoken(&self) -> bool {

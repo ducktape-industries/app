@@ -39,8 +39,8 @@ struct Refusing {
 }
 
 impl push::Device for Refusing {
-    fn kind(&self) -> Option<Kind> {
-        Some(self.kind)
+    fn kind(&self) -> Kind {
+        self.kind
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -55,8 +55,8 @@ impl push::Device for Refusing {
         async_channel::bounded(1).1
     }
 
-    fn items(&self) -> Kept {
-        Arc::new(wake::OneByOne::new(Keys(self.locked.clone())))
+    fn items(&self) -> Option<Kept> {
+        Some(Arc::new(wake::OneByOne::new(Keys(self.locked.clone()))))
     }
 
     fn reads_unwoken(&self) -> bool {

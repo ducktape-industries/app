@@ -16,8 +16,8 @@ type Tokens = BTreeMap<String, String>;
 pub(crate) struct Handset;
 
 impl Device for Handset {
-    fn kind(&self) -> Option<Kind> {
-        Some(Kind::Phone)
+    fn kind(&self) -> Kind {
+        Kind::Phone
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -33,11 +33,11 @@ impl Device for Handset {
         crate::os::push_tokens_moved()
     }
 
-    fn items(&self) -> Kept {
+    fn items(&self) -> Option<Kept> {
         #[cfg(target_os = "ios")]
-        return items();
+        return Some(items());
         #[cfg(not(target_os = "ios"))]
-        return Arc::new(push::Secrets);
+        return Some(Arc::new(push::Secrets));
     }
 
     fn reads_unwoken(&self) -> bool {

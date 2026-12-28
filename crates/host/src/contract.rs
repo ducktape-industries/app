@@ -1045,12 +1045,16 @@ pub struct OsFacts {
     /// marks under a pointer itself.
     pub motion: motion::Idiom,
     /// The OS asks the person once whether the app may show notices at all
-    /// (a phone's own prompt, and its Settings switch after), and no
+    /// (a phone's own prompt or macOS's, and its Settings switch after), and no
     /// permission bar asks per program: a program they said nothing of
     /// here shows its banners, as the OS shows its pushed notices while
-    /// the app is closed (`notify::Settings::unasked`). The
-    /// desktop asks per program.
+    /// the app is closed (`notify::Settings::unasked`). Linux
+    /// asks nobody, so there the app asks per program.
     pub os_asks_notices: bool,
+    /// Notices show with the app in front too until the person says otherwise
+    /// (`notify::Settings::in_front`): a desktop's windows stand beside others,
+    /// where a phone's one screen, or a page's, is the app's alone.
+    pub notices_show_in_front: bool,
     /// A view's node feeds (`program.changes`, `chain.heads`) begin once it is first on screen: a
     /// phone's, which seats every program ahead of its opening (`Preload::Seat`). Begun, they go on
     /// while it is covered. A notifier, on no screen, begins at once.
@@ -2393,6 +2397,7 @@ pub mod testing {
                 draws_the_title_bar: DRAWS_THE_TITLE_BAR.get(),
                 motion: MOTION.get(),
                 os_asks_notices: false,
+                notices_show_in_front: true,
                 // the phone's, which the screen tests play
                 feeds_wait_for_screen: true,
             }

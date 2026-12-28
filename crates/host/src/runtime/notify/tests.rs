@@ -7,6 +7,7 @@ use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, UnreadTalk, 
 use super::chain_log::{READ_KEPT_FOR, log_path, stored_rows};
 use super::settings::{FRONT_PREF, NOTIFY_PREF, OTHER_NETWORK_PREF, OpensIn, Permission, Settings};
 use super::{checked, in_order};
+use crate::contract::OsFacts;
 use crate::runtime::WindowKey;
 use ducktape_locale::Phrase;
 use view_wire::{
@@ -301,10 +302,19 @@ fn the_log_keeps_every_row_until_cleared() {
 
 #[test]
 fn prefs_read_back_as_settings() {
-    let read = Settings::of(&serde_json::json!({}), false);
+    let device = |os_asks_notices, notices_show_in_front| OsFacts {
+        os_asks_notices,
+        notices_show_in_front,
+        ..crate::contract::os().facts()
+    };
+    let [linux, mac, phone] = [device(false, true), device(true, true), device(true, false)];
+    let read = Settings::of(&serde_json::json!({}), &linux);
     assert_eq!((read.banners, read.in_front), (true, true));
     assert_eq!(read.other_network, OpensIn::ThisWindow);
-    assert_eq!(read.unasked, None, "a desktop asks per program");
+    assert_eq!(
+        read.unasked, None,
+        "Linux asks nobody, so the app asks per program"
+    );
     let read = Settings::of(
         &serde_json::json!({
             NOTIFY_PREF: false, FRONT_PREF: "show", OTHER_NETWORK_PREF: "new_window",
@@ -313,26 +323,29 @@ fn prefs_read_back_as_settings() {
                 "notices": { "chat": "Silent", "forge": "nonsense" },
             }],
         }),
-        false,
+        &linux,
     );
     assert_eq!((read.banners, read.in_front), (false, true));
     assert_eq!(read.other_network, OpensIn::NewWindow);
     let here = crate::runtime::chain_named("home", &[1; 32]);
     assert_eq!(read.word(&here, "chat"), Some(Permission::Silent));
     assert_eq!(read.word(&here, "forge"), None);
-    let hidden = Settings::of(&serde_json::json!({ FRONT_PREF: "hide" }), false);
+    let hidden = Settings::of(&serde_json::json!({ FRONT_PREF: "hide" }), &linux);
     assert!(!hidden.in_front);
-    let invalid = Settings::of(&serde_json::json!({ FRONT_PREF: null }), false);
+    let invalid = Settings::of(&serde_json::json!({ FRONT_PREF: null }), &linux);
     assert!(!invalid.in_front);
-    assert!(!Settings::of(&serde_json::Value::Null, false).in_front);
-    let phone = Settings::of(&serde_json::json!({}), true);
-    assert!(!phone.in_front);
-    assert!(Settings::of(&serde_json::json!({ FRONT_PREF: "show" }), true).in_front);
-    assert_eq!(
-        phone.unasked,
-        Some(Permission::Allow),
-        "the OS asked for the whole app, and a program unasked here was held back"
-    );
+    assert!(!Settings::of(&serde_json::Value::Null, &linux).in_front);
+    let shown = serde_json::json!({ FRONT_PREF: "show" });
+    assert!(Settings::of(&shown, &phone).in_front);
+    for (device, in_front) in [(mac, true), (phone, false)] {
+        let read = Settings::of(&serde_json::json!({}), &device);
+        assert_eq!(read.in_front, in_front);
+        assert_eq!(
+            read.unasked,
+            Some(Permission::Allow),
+            "the OS asked for the whole app, and a program unasked here was held back"
+        );
+    }
 }
 
 #[test]

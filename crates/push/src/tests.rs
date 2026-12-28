@@ -59,6 +59,7 @@ struct Handset {
     asked: Arc<AtomicUsize>,
     moved: (async_channel::Sender<()>, async_channel::Receiver<()>),
     items: Arc<wake::OneByOne<Store>>,
+    keeps_items: bool,
     reads_unwoken: bool,
     cards: Option<cards::Shelf>,
 }
@@ -72,6 +73,7 @@ impl Default for Handset {
             asked: Arc::default(),
             moved: async_channel::bounded(1),
             items: Arc::default(),
+            keeps_items: true,
             reads_unwoken: false,
             cards: None,
         }
@@ -79,8 +81,8 @@ impl Default for Handset {
 }
 
 impl Device for Handset {
-    fn kind(&self) -> Option<Kind> {
-        Some(*self.kind.lock().unwrap())
+    fn kind(&self) -> Kind {
+        *self.kind.lock().unwrap()
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -95,8 +97,8 @@ impl Device for Handset {
         self.moved.1.clone()
     }
 
-    fn items(&self) -> Kept {
-        self.items.clone()
+    fn items(&self) -> Option<Kept> {
+        self.keeps_items.then(|| self.items.clone() as Kept)
     }
 
     fn reads_unwoken(&self) -> bool {
@@ -418,7 +420,7 @@ async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left(
     };
     let (url, network) = played::started();
     let device = Handset::default();
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     let settle = async |want: &Want| {
         let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, want, url, tongue).await
@@ -472,7 +474,7 @@ async fn a_network_that_answers_its_own_alone_is_asked_with_the_key_this_device_
     let (url, network) = played::started();
     network.lock().unwrap().answers_alone = Some(key.public_key());
     let device = Handset::default();
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     let settle = async |want: &Want| {
         let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, want, url, tongue).await
@@ -511,7 +513,7 @@ async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_
             reads_unwoken,
             ..Handset::default()
         };
-        let rows = Rows::new(device.items());
+        let rows = Rows::new(device.items.clone());
         let settle = async || {
             let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
             enroll::settle(&device, &rows, &asked, url, tongue).await
@@ -549,7 +551,7 @@ async fn a_key_that_waits_for_the_person_is_waited_for_and_never_asked_for() {
     };
     let (url, network) = played::started();
     let device = Handset::default();
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     let settle = async || {
         let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, &asked, url, tongue).await
@@ -579,7 +581,7 @@ async fn on_the_played(name: &str) -> (Handset, wake::Network, Arc<Mutex<played:
         ..row(&chain, 15, &hex_encode(&key.unwrap().public_key()))
     };
     let made = kept.clone();
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     rows.keep(&chain, |_| made).await.unwrap();
     (device, kept, network)
 }
@@ -589,7 +591,7 @@ async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_g
     let (device, kept, network) = on_the_played("push-answers").await;
     let chain = kept.chain.clone();
     let answer = async |chain: &str| {
-        let items = device.items();
+        let items = device.items.clone();
         answer(&*items, &format!("{chain}/43"), "on my way").await
     };
 
@@ -606,7 +608,7 @@ async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_g
         chain: FAR.into(),
         ..kept
     };
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     rows.keep(FAR, |_| elsewhere).await.unwrap();
     network.lock().unwrap().told = Some(played::told(Some(vec![7, 1])));
     assert!(answer(FAR).await.is_err(), "its node serves another");
@@ -617,7 +619,7 @@ async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_g
 async fn a_press_sends_its_op_as_this_account_to_the_program_that_showed_it() {
     let (device, kept, network) = on_the_played("push-presses").await;
     let press = async |chain: &str, op: &str| {
-        let items = device.items();
+        let items = device.items.clone();
         press(&*items, chain, "org/talk", op).await
     };
     assert_eq!(press(&kept.chain, "0701").await, Ok(()));
@@ -634,7 +636,7 @@ async fn a_press_sends_its_op_as_this_account_to_the_program_that_showed_it() {
 #[tokio::test]
 async fn a_network_whose_node_cannot_be_reached_is_left_once_it_can() {
     let device = Handset::default();
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     let kept = row(HOME, 15, "aa");
     let row = kept.clone();
     rows.keep(HOME, |_| row).await.unwrap();
@@ -661,7 +663,7 @@ async fn a_store_that_refuses_is_what_failed_and_the_network_hears_of_no_key_it_
     };
     let (url, network) = played::started();
     let device = Handset::default();
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     let settle = async || {
         let (url, tongue) = (Some(url.clone()), Tongue::ENGLISH);
         enroll::settle(&device, &rows, &asked, url, tongue).await
@@ -694,13 +696,21 @@ fn registrar(
     nodes: Vec<RecentEndpoint>,
     cx: &mut TestAppContext,
 ) -> (Entity<Registrar>, KnownNetwork, Arc<Handset>) {
+    registrar_of(Handset::default(), nodes, cx)
+}
+
+fn registrar_of(
+    device: Handset,
+    nodes: Vec<RecentEndpoint>,
+    cx: &mut TestAppContext,
+) -> (Entity<Registrar>, KnownNetwork, Arc<Handset>) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
     let known = KnownState::reached(nodes);
     let network = known_networks(&known.networks).remove(0);
     shared.known.update(cx, |entity, cx| entity.seed(known, cx));
-    let device = Arc::new(Handset::default());
+    let device = Arc::new(device);
     let handed = device.clone();
     let registrar = cx.update(|cx| Registrar::start(shared, handed, cx));
     registrar.update(cx, |this, cx| this.start_due(&[], cx));
@@ -933,7 +943,7 @@ async fn what_is_unread_stands_for_a_network_kept_after_its_last_notice(cx: &mut
         stood.unwrap().is_some()
     };
     assert!(!stood(cx).await, "it stands for a network not kept here");
-    let rows = Rows::new(device.items());
+    let rows = Rows::new(device.items.clone());
     rows.keep(AWAY, |_| row(AWAY, 15, "aa")).await.unwrap();
     registrar.update(cx, |this, cx| {
         this.settled(AWAY, Ok(Enrolled::On), cx);
@@ -1087,6 +1097,51 @@ fn a_phone_asks_whether_notices_show_once_the_person_has_an_account_and_not_befo
         notifications.rows_where(|entry| entry.tag == UNASKED)
     });
     assert!(offers.is_empty(), "a notice offers what was asked");
+}
+
+#[gpui_kit::test]
+fn a_mac_with_no_store_of_its_widgets_asks_too_and_says_of_itself_alone_what_it_refuses(
+    cx: &mut TestAppContext,
+) {
+    let mac = Handset {
+        kind: Mutex::new(Kind::Mac),
+        allowed: Mutex::new(Allowed::Unasked),
+        keeps_items: false,
+        ..Handset::default()
+    };
+    let (registrar, network, device) = registrar_of(mac, vec![endpoint(NODE)], cx);
+    let shared = registrar.read_with(cx, |this, _| this.shared.clone());
+    let asked = || device.asked.load(Ordering::Relaxed);
+    assert_eq!(asked(), 0, "asked one with no account");
+    has_an_account(&shared, cx);
+    assert_eq!(asked(), 1, "the first call would meet the question");
+    for (allowed, title, press) in [
+        (Allowed::Yes, None, None),
+        (
+            Allowed::No,
+            Some("Ducktape notifications are off on this Mac"),
+            Some("Open System Settings"),
+        ),
+        (
+            Allowed::Unasked,
+            Some("This Mac has not allowed Ducktape notifications yet"),
+            Some("Allow"),
+        ),
+    ] {
+        *device.allowed.lock().unwrap() = allowed;
+        registrar.update(cx, |this, cx| {
+            this.look_again(cx);
+            let refused = this.refused(Tongue::ENGLISH);
+            let first = refused.first();
+            let said = first.map(|refused| refused.title.to_string());
+            assert_eq!(said.as_deref(), title);
+            let said = first.and_then(|refused| Some(refused.press.as_ref()?.0.to_string()));
+            assert_eq!(said.as_deref(), press);
+            assert!(refused.len() < 2 && this.said(cx).is_empty());
+            assert_eq!(this.own(&network), None, "no network's come to a Mac");
+        });
+    }
+    assert_eq!(asked(), 1, "asked over a question that stands");
 }
 
 #[gpui_kit::test]

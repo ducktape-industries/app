@@ -8,14 +8,21 @@ use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, OpensIn, SOUND};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability};
-use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSSet, NSString};
+use objc2_app_kit::NSApplicationDidBecomeActiveNotification;
+use objc2_foundation::{
+    NSArray, NSBundle, NSDictionary, NSError, NSNotification, NSNotificationCenter, NSSet, NSString,
+};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
-    UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
-    UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter,
+    UNAlertStyle, UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
+    UNNotification, UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory,
+    UNNotificationCategoryOptions, UNNotificationDefaultActionIdentifier,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+    UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
+use push::Allowed;
+use std::ptr::NonNull;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 /// The userInfo key a banner carries what a click opens under (its centre
 /// row's id, [`UPDATES`], or a pushed notice's `duck://` link): macOS does
@@ -30,9 +37,113 @@ const UPDATES: &str = "updates";
 /// does; Decline takes the banner down, on this device alone (SPEC D11).
 const CALL: &str = "call";
 
-fn bundled() -> bool {
+const NOTICES_PAGE: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+
+fn bundle() -> Option<String> {
     // SAFETY: reading the main bundle's identifier is valid on any thread.
-    unsafe { NSBundle::mainBundle().bundleIdentifier().is_some() }
+    let identifier = unsafe { NSBundle::mainBundle().bundleIdentifier() };
+    identifier.map(|identifier| identifier.to_string())
+}
+
+pub(crate) fn bundled() -> bool {
+    bundle().is_some()
+}
+
+static LAST_READ: Mutex<Allowed> = Mutex::new(Allowed::Yes);
+
+type Moves = (async_channel::Sender<()>, async_channel::Receiver<()>);
+
+static MOVED: LazyLock<Moves> = LazyLock::new(|| async_channel::bounded(1));
+
+pub(crate) fn allowed() -> Allowed {
+    *LAST_READ.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn moved_or_came_in_front() -> async_channel::Receiver<()> {
+    MOVED.1.clone()
+}
+
+fn tell_moved() {
+    MOVED.0.try_send(()).ok();
+}
+
+fn read_what_macos_allows() {
+    let answered = block2::RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
+        // SAFETY: the centre's own settings, which stand for the call.
+        let (status, style) = unsafe {
+            let settings = settings.as_ref();
+            (settings.authorizationStatus(), settings.alertStyle())
+        };
+        let allowed = match status {
+            UNAuthorizationStatus::NotDetermined => Allowed::Unasked,
+            UNAuthorizationStatus::Denied => Allowed::No,
+            _ if style == UNAlertStyle::None => Allowed::No,
+            _ => Allowed::Yes,
+        };
+        let mut last = LAST_READ.lock().unwrap_or_else(PoisonError::into_inner);
+        if std::mem::replace(&mut *last, allowed) != allowed {
+            tell_moved();
+        }
+    });
+    // SAFETY: as in `post`; the block is copied by the framework.
+    unsafe {
+        UNUserNotificationCenter::currentNotificationCenter()
+            .getNotificationSettingsWithCompletionHandler(&answered);
+    }
+}
+
+fn granted_once_no_other_question_stands() -> bool {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let was_never_asked = allowed() == Allowed::Unasked;
+    let (said, heard) = std::sync::mpsc::channel();
+    let answered = block2::RcBlock::new(move |granted: Bool, _: *mut NSError| {
+        let _ = said.send(granted.as_bool());
+    });
+    // SAFETY: as in `post`; the block is copied by the framework.
+    unsafe {
+        UNUserNotificationCenter::currentNotificationCenter()
+            .requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::UNAuthorizationOptionAlert
+                    | UNAuthorizationOptions::UNAuthorizationOptionSound,
+                &answered,
+            );
+    }
+    drop(answered);
+    if was_never_asked {
+        read_what_macos_allows();
+    }
+    let granted = heard.recv().unwrap_or(false);
+    if was_never_asked {
+        read_what_macos_allows();
+    }
+    granted
+}
+
+pub(crate) fn ask_or_open_the_page_of_what_they_said() {
+    match (allowed(), bundle()) {
+        (Allowed::Unasked, _) => {
+            std::thread::spawn(granted_once_no_other_question_stands);
+        }
+        (_, Some(app)) => crate::shell::entities::open_page(format!("{NOTICES_PAGE}?id={app}")),
+        (_, None) => {}
+    }
+}
+
+fn read_again_as_the_app_comes_in_front() {
+    let came = block2::RcBlock::new(|_: NonNull<NSNotification>| {
+        read_what_macos_allows();
+        tell_moved();
+    });
+    // SAFETY: called on the main thread, where AppKit posts it; the centre keeps the block and its observer.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidBecomeActiveNotification),
+            None,
+            None,
+            &came,
+        );
+    }
 }
 
 declare_class!(
@@ -194,6 +305,8 @@ pub(super) fn start() {
     if bundled() {
         // SAFETY: as in `post`.
         unsafe { listen(&UNUserNotificationCenter::currentNotificationCenter()) };
+        read_what_macos_allows();
+        read_again_as_the_app_comes_in_front();
     }
 }
 
@@ -289,33 +402,16 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
             );
         (centre, request)
     };
-    // The person's word comes first: macOS asks them on the first
-    // banner, and answers every later ask from what they said. Unasked,
-    // the centre refuses every request.
+    if !granted_once_no_other_question_stands() {
+        return false;
+    }
     let (said, heard) = std::sync::mpsc::channel();
-    let asked = centre.clone();
-    let answered = block2::RcBlock::new(move |granted: Bool, _: *mut NSError| {
-        if !granted.as_bool() {
-            let _ = said.send(false);
-            return;
-        }
-        // the answer is whether the centre took it
-        let said = said.clone();
-        let added = block2::RcBlock::new(move |error: *mut NSError| {
-            let _ = said.send(error.is_null());
-        });
-        // SAFETY: as above.
-        unsafe { asked.addNotificationRequest_withCompletionHandler(&request, Some(&added)) };
+    let added = block2::RcBlock::new(move |error: *mut NSError| {
+        let _ = said.send(error.is_null());
     });
     // SAFETY: as above; the block is copied by the framework.
-    unsafe {
-        centre.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::UNAuthorizationOptionAlert
-                | UNAuthorizationOptions::UNAuthorizationOptionSound,
-            &answered,
-        );
-    }
-    drop(answered);
+    unsafe { centre.addNotificationRequest_withCompletionHandler(&request, Some(&added)) };
+    drop(added);
     heard.recv().unwrap_or(false)
 }
 

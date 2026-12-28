@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 // macOS holds the first until the person allows notices. A click on a banner
 // goes to the host as `Signal::BannerClick(click, activation)` through `Inbound`.
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(not(target_os = "macos"))]
@@ -327,7 +327,8 @@ impl OsServices for DesktopOs {
             floats: true,
             draws_the_title_bar: cfg!(target_os = "macos"),
             motion: ducktape_host::motion::POINTER,
-            os_asks_notices: false,
+            os_asks_notices: cfg!(target_os = "macos"),
+            notices_show_in_front: true,
             feeds_wait_for_screen: false,
         }
     }

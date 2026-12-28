@@ -121,7 +121,8 @@ pub(crate) fn clear(cards: &dyn Cards, chain: &str) {
 }
 
 async fn put_up(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Settled<()> {
-    let row = Rows::new(device.items()).of(&of.chain).await?;
+    let items = device.items().ok_or(Failed::Stopped(UNKNOWN))?;
+    let row = Rows::new(items.clone()).of(&of.chain).await?;
     let row = row.ok_or(Failed::Stopped(UNKNOWN))?;
     let want = Want::of(&row);
     let asking = Asking::at(row.url.clone(), &want).await?;
@@ -138,7 +139,7 @@ async fn put_up(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Settled<
     }
     let (who, face) = drawn_by(&row, progress.who).await;
     let seed = hex_encode(&rand::random::<[u8; 32]>());
-    let tongue = wake::tongue(&*device.items(), "").await;
+    let tongue = wake::tongue(&*items, "").await;
     let card = Card::of((&of.chain, &of.address), asks, seed, &progress, who, tongue);
     let shown = shown(&card, &progress)?;
     let most = said(&card, &Open::carried(vec![0; WORDS as usize]))?.len();

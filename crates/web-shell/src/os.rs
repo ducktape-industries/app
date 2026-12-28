@@ -270,6 +270,7 @@ impl OsServices for WebOs {
             draws_the_title_bar: false,
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,
+            notices_show_in_front: false,
             feeds_wait_for_screen: false,
         }
     }

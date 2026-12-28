@@ -142,7 +142,7 @@ impl Played {
     }
 
     async fn settles(&self, want: &Want) -> Settled<Enrolled> {
-        let rows = Rows::new(self.device.items());
+        let rows = Rows::new(self.device.items.clone());
         let (url, tongue) = (Some(self.url.clone()), Tongue::ENGLISH);
         enroll::settle(&self.device, &rows, want, url, tongue).await
     }

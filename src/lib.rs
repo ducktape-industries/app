@@ -8,6 +8,8 @@ use ducktape_host::ax;
 use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;
 mod clock;
+#[cfg(target_os = "macos")]
+mod device;
 #[cfg(not(target_arch = "wasm32"))]
 mod gateway;
 #[cfg(not(target_arch = "wasm32"))]

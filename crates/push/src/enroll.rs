@@ -648,11 +648,11 @@ async fn enroll(
         });
         asking.submit(program, op).await?;
     }
-    let items = device.items();
-    for woken in wake::read_again(&*items, &row, tongue).await {
+    let Rows(items) = rows;
+    for woken in wake::read_again(&**items, &row, tongue).await {
         device.show(woken);
     }
-    let through = wake::received(&*items, chain).await;
+    let through = wake::received(&**items, chain).await;
     if let Err(error) = asking.received(through).await {
         tracing::info!(target: "ducktape::push", chain, ?error,
             "this device did not say how far it received its notices");

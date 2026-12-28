@@ -50,8 +50,7 @@ pub enum Allowed {
 
 /// The device a shell runs on, as the registrar needs it.
 pub trait Device: Send + Sync {
-    /// The word a person has for this device; none where no page says what it refuses.
-    fn kind(&self) -> Option<Kind>;
+    fn kind(&self) -> Kind;
     /// Where a provider reaches this device through `relay`; none while it has no such address.
     fn address(&self, relay: RelayAt) -> rt::Fut<'static, Option<Address>>;
     /// Whether the person lets this device show notices.
@@ -59,7 +58,7 @@ pub trait Device: Send + Sync {
     /// Wakes once per move of either.
     fn moved(&self) -> async_channel::Receiver<()>;
     /// What the device's own push handler, or its widgets, read too.
-    fn items(&self) -> Kept;
+    fn items(&self) -> Option<Kept>;
     /// Whether its networks are read here with no push to say so: each then keeps a reader key of this device.
     fn reads_unwoken(&self) -> bool;
     /// Whether something of this device shows what is unread with the app closed.
@@ -231,7 +230,7 @@ type Answering = Rc<dyn Fn(&Network, &str) -> Option<StandingAnswer>>;
 pub struct Registrar {
     shared: Shared,
     device: Arc<dyn Device>,
-    rows: Rows,
+    rows: Option<Rows>,
     /// What this device's store said when it last refused the rows.
     unread: Option<Phrase>,
     moved: Moves,
@@ -252,8 +251,8 @@ pub struct Registrar {
     _observing: Vec<Subscription>,
 }
 
-/// The registrar of a desk whose device takes pushes, for the page that says whether notices come. A Mac's, which
-/// only keeps what its widgets read, is none of these.
+/// The registrar of a desk whose OS asks the person whether the app's notices show, for the page that says it: a
+/// browser's and a Mac's. Linux asks nobody.
 pub struct Registered(pub Entity<Registrar>);
 
 impl Global for Registered {}
@@ -262,6 +261,11 @@ impl Registered {
     pub fn of(cx: &App) -> Option<Entity<Registrar>> {
         cx.try_global::<Self>()
             .map(|registered| registered.0.clone())
+    }
+
+    pub fn take(cx: &mut App) -> Option<Entity<Registrar>> {
+        cx.has_global::<Self>()
+            .then(|| cx.remove_global::<Self>().0)
     }
 }
 
@@ -324,7 +328,7 @@ impl Registrar {
             });
             Self {
                 shared,
-                rows: Rows::new(device.items()),
+                rows: device.items().map(Rows::new),
                 unread: None,
                 device,
                 moved: Moves::default(),
@@ -356,7 +360,10 @@ impl Registrar {
     /// Keeps the language the app speaks now and what it calls its networks, for the pushes this device's
     /// handler says while it is closed: one after another, so what stands last is what is kept.
     fn speak(&mut self, cx: &mut Context<Self>) {
-        let (rows, tongue) = (self.rows.clone(), Tongue::of(cx));
+        let Some(rows) = self.rows.clone() else {
+            return;
+        };
+        let tongue = Tongue::of(cx);
         let names = names_beside_notices(&self.shared.known.read(cx).get().networks);
         let before = std::mem::replace(&mut self.speaking, Task::ready(()));
         self.speaking = cx.spawn(async move |_, _| {
@@ -372,10 +379,9 @@ impl Registrar {
     /// as the app is told of it, and as the rows are read, since a network may be kept after its last notice. One after
     /// another, as `speak`.
     fn stand(&mut self, cx: &mut Context<Self>) {
-        if !self.device.shows_unread() {
+        let Some(rows) = self.rows.clone().filter(|_| self.device.shows_unread()) else {
             return;
-        }
-        let rows = self.rows.clone();
+        };
         let before = std::mem::replace(&mut self.standing, Task::ready(()));
         self.standing = cx.spawn(async move |_, _| {
             before.await;
@@ -401,8 +407,6 @@ impl Registrar {
         }
     }
 
-    /// Has the person asked whether notices show once they have an account, since nothing is told anyone before. A phone's OS
-    /// asks over the app; a browser takes the question only within a press, so there a notice waits for one.
     fn offer_notices(&mut self, cx: &App) {
         let center = self.shared.notifications.read(cx).center();
         if self.device.allowed() != Allowed::Unasked {
@@ -412,12 +416,12 @@ impl Registrar {
             here.is_some() || listed.iter().any(|node| node.account.is_some())
         });
         let is_due = has_an_account & !self.has_offered;
-        let Some(kind) = self.device.kind().filter(|_| is_due) else {
+        if !is_due {
             return;
-        };
+        }
         self.has_offered = true;
-        match kind {
-            Kind::Phone => {
+        match self.device.kind() {
+            Kind::Phone | Kind::Mac => {
                 if let Some(ask) = self.device.allow() {
                     ask();
                 }
@@ -433,9 +437,7 @@ impl Registrar {
     /// What this device lets through of no network's, and that it did not keep what notices need: each said once,
     /// whichever network it stopped.
     pub fn refused(&self, tongue: Tongue) -> Vec<Refused> {
-        let Some(kind) = self.device.kind() else {
-            return Vec::new();
-        };
+        let kind = self.device.kind();
         let refusal = match self.device.allowed() {
             Allowed::Yes => None,
             Allowed::No => Some(Refusal::Off),
@@ -449,8 +451,9 @@ impl Registrar {
                 press: self.device.allow().map(|allow| (press, allow)),
             }
         });
-        let unkept = self.unkept().map(|said| Refused {
-            title: kind.kept_nothing(tongue),
+        let unkept = self.unkept().zip(kind.kept_nothing(tongue));
+        let unkept = unkept.map(|(said, title)| Refused {
+            title,
             body: Notices::Unkept(said.clone()).says(tongue),
             press: None,
         });
@@ -469,6 +472,9 @@ impl Registrar {
 
     /// What `network` has of its own to say; none where this device refuses and nothing of the network's is in the way.
     pub fn own(&self, network: &KnownNetwork) -> Option<Notices> {
+        if !self.device.kind().takes_pushes() {
+            return None;
+        }
         let notices = self.notices(network);
         let of_the_network = !matches!(notices, Notices::Unkept(_));
         let said = self.device.allowed() == Allowed::Yes || notices.stands_alone();
@@ -658,7 +664,9 @@ impl Registrar {
     /// Starts every look and every asking that is due, over the rows this device keeps now, once nothing
     /// lent here to an account it is no longer opens anything.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let rows = self.rows.clone();
+        let Some(rows) = self.rows.clone() else {
+            return;
+        };
         let here = (self.inputs.as_ref()).map(|(listed, _)| Here::of(listed, &self.nodes));
         self.reading = cx.spawn(async move |this, cx| {
             let read = on_runtime(async move {
@@ -734,6 +742,9 @@ impl Registrar {
     }
 
     fn settle(&mut self, want: Want, cx: &mut Context<Self>) {
+        let Some(rows) = self.rows.clone() else {
+            return;
+        };
         let served = self.nodes.iter().find(|(_, node)| {
             let reached = node.reached.as_ref();
             reached.is_some_and(|reached| {
@@ -741,7 +752,7 @@ impl Registrar {
             })
         });
         let node = served.map(|(url, _)| url.clone());
-        let (device, rows, tongue) = (self.device.clone(), self.rows.clone(), Tongue::of(cx));
+        let (device, tongue) = (self.device.clone(), Tongue::of(cx));
         let asked = want.clone();
         let look = cx.spawn(async move |this, cx| {
             let settling = enroll::settle(&*device, &rows, &asked, node, tongue);

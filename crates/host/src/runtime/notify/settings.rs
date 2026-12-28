@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use super::center::Center;
 use crate::backend::{edit_prefs, network_moves, networks_in, read_prefs, save_notices};
+use crate::contract::OsFacts;
 
 pub(super) const NOTIFY_PREF: &str = "desktop_notifications";
 pub(super) const FRONT_PREF: &str = "notify_in_front";
@@ -125,9 +126,9 @@ fn kept<R>(change: impl FnOnce(&mut Option<(u64, Settings)>) -> R) -> R {
 impl Settings {
     /// Off the prefs file, and kept for [`Settings::kept`].
     pub fn load() -> Self {
-        let asks = crate::contract::os().facts().os_asks_notices;
+        let facts = crate::contract::os().facts();
         let moves = network_moves::count();
-        let settings = Self::of(&read_prefs().unwrap_or_default(), asks);
+        let settings = Self::of(&read_prefs().unwrap_or_default(), &facts);
         kept(|kept| *kept = Some((moves, settings.clone())));
         settings
     }
@@ -150,7 +151,7 @@ impl Settings {
             .or(self.unasked)
     }
 
-    pub(super) fn of(prefs: &serde_json::Value, os_asks: bool) -> Self {
+    pub(super) fn of(prefs: &serde_json::Value, facts: &OsFacts) -> Self {
         let views = (networks_in(prefs).into_iter())
             .filter_map(|record| {
                 let words = (record.notices.iter())
@@ -162,13 +163,13 @@ impl Settings {
             banners: prefs[NOTIFY_PREF].as_bool().unwrap_or(true),
             in_front: match prefs.get(FRONT_PREF) {
                 Some(choice) => choice == "show",
-                None => prefs.is_object() && !os_asks,
+                None => prefs.is_object() && facts.notices_show_in_front,
             },
             other_network: (prefs[OTHER_NETWORK_PREF].as_str())
                 .and_then(OpensIn::of)
                 .unwrap_or_default(),
             views,
-            unasked: os_asks.then_some(Permission::Allow),
+            unasked: facts.os_asks_notices.then_some(Permission::Allow),
         }
     }
 }

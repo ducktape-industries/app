@@ -5109,7 +5109,7 @@ pub(crate) fn posted() -> UnboundedReceiver<Posted> {
     // hooks instead (the host's banner opener is `Boot::open`,
     // `open_banner`)
     #[cfg(not(target_arch = "wasm32"))]
-    crate::backend::auth_page::on_open_url(|url| post(Posted::Url(url)));
+    crate::backend::auth_page::on_open_url(open_page);
     #[cfg(not(target_arch = "wasm32"))]
     crate::update::on_moved(|| post(Posted::UpdatesMoved));
     *current = Some(send);
@@ -5120,6 +5120,11 @@ pub(crate) fn posted() -> UnboundedReceiver<Posted> {
 /// `Windows::posted`.
 pub(crate) fn open_banner(opened: crate::runtime::notify::Opened, activation: Option<String>) {
     post(Posted::Banner(opened, activation))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_page(url: String) {
+    post(Posted::Url(url));
 }
 
 fn post(posted: Posted) {

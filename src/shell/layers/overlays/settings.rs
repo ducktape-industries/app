@@ -862,22 +862,15 @@ impl OverlayLayer {
                     .child(kept(control))
             })
             .collect();
-        let mut while_closed = Vec::new();
+        let (mut refusals, mut while_closed) = (Vec::new(), Vec::new());
         if let Some(registrar) = push::Registered::of(cx) {
             let registrar = registrar.read(cx);
             for refused in registrar.refused(t) {
                 let press = refused.press.map(|(label, press)| {
                     let run = move |_: &mut App| press();
-                    ink::button(
-                        "notify/closed/allow",
-                        label,
-                        ink::Kind::Small,
-                        run,
-                        false,
-                        &ink,
-                    )
+                    ink::button("notify/allow", label, ink::Kind::Small, run, false, &ink)
                 });
-                while_closed.push(beside(
+                refusals.push(beside(
                     refused.title,
                     refused.body,
                     div().children(press),
@@ -903,6 +896,10 @@ impl OverlayLayer {
             .pb(px(12.))
             .border_b_1()
             .border_color(ink.line),
+        ]
+        .into_iter()
+        .chain(refusals)
+        .chain([
             setting(
                 say!(t, desktop_banners),
                 say!(t, pop_ups_on_your_desktop),
@@ -915,8 +912,7 @@ impl OverlayLayer {
                 front,
                 &ink,
             ),
-        ]
-        .into_iter()
+        ])
         .chain(other_network)
         .chain(while_closed)
         .chain([networks::eyebrow(say!(t, programs), &ink)])
@@ -1861,13 +1857,26 @@ mod tests {
         );
     }
 
-    /// A device whose person was never asked, and how often a press asked them.
-    #[derive(Default)]
-    struct Unasked(Arc<AtomicUsize>);
+    /// A device that shows no notices, and how often a press was for them.
+    struct Refusing {
+        kind: push::Kind,
+        allowed: push::Allowed,
+        asked: Arc<AtomicUsize>,
+    }
 
-    impl push::Device for Unasked {
-        fn kind(&self) -> Option<push::Kind> {
-            Some(push::Kind::Browser)
+    impl Refusing {
+        fn new(kind: push::Kind, allowed: push::Allowed) -> Self {
+            Self {
+                kind,
+                allowed,
+                asked: Arc::default(),
+            }
+        }
+    }
+
+    impl push::Device for Refusing {
+        fn kind(&self) -> push::Kind {
+            self.kind
         }
 
         fn address(&self, _: push::RelayAt) -> rt::Fut<'static, Option<push::Address>> {
@@ -1875,15 +1884,15 @@ mod tests {
         }
 
         fn allowed(&self) -> push::Allowed {
-            push::Allowed::Unasked
+            self.allowed
         }
 
         fn moved(&self) -> async_channel::Receiver<()> {
             async_channel::bounded(1).1
         }
 
-        fn items(&self) -> push::Kept {
-            Arc::new(push::Secrets)
+        fn items(&self) -> Option<push::Kept> {
+            Some(Arc::new(push::Secrets))
         }
 
         fn reads_unwoken(&self) -> bool {
@@ -1893,7 +1902,7 @@ mod tests {
         fn show(&self, _: push::Woken) {}
 
         fn allow(&self) -> Option<Box<dyn Fn()>> {
-            let asked = self.0.clone();
+            let asked = self.asked.clone();
             Some(Box::new(move || {
                 asked.fetch_add(1, Ordering::Relaxed);
             }))
@@ -1909,8 +1918,8 @@ mod tests {
         use crate::shell::panes_tests::{bell_over, settle, the_list_asks_at_once};
         cx.executor().allow_parking();
         let (app, key, view, mut native) = bell_over(&[], line("A notice"), cx);
-        let device = Unasked::default();
-        let asked = device.0.clone();
+        let device = Refusing::new(push::Kind::Browser, push::Allowed::Unasked);
+        let asked = device.asked.clone();
         native.update(|_, cx| {
             let registrar = push::Registrar::start(Shared::clone(&app), Arc::new(device), cx);
             cx.set_global(push::Registered(registrar));
@@ -1982,70 +1991,66 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_notifications_page_says_once_that_a_browser_allows_none_and_asks_from_there(
+    fn the_notifications_page_says_first_what_a_browser_or_a_mac_refuses_and_presses_for_it(
         cx: &mut TestAppContext,
     ) {
         cx.executor().allow_parking();
         let (app, _, view, mut native) = crate::shell::panes_tests::console(cx);
         let page = Overlay::Settings(SettingsPage::Notifications);
-        let drawn = |native: &mut VisualTestContext| {
-            let nodes = native.update(crate::shell::panes_tests::draw);
-            nodes.as_array().unwrap().clone()
-        };
-        let said = |nodes: &[serde_json::Value], id: &str| {
-            let id = format!("console:{id}");
-            let node = nodes.iter().find(|node| node["id"] == *id)?;
-            let words = node.get("value").unwrap_or(&node["name"]);
-            words.as_str().map(str::to_owned)
-        };
-        crate::shell::layers::tests::show(&view, Some(page), &mut native);
-        assert_eq!(
-            said(&drawn(&mut native), "While Ducktape is closed"),
-            None,
-            "a desk that takes no pushes says something of them"
-        );
-        crate::shell::layers::tests::show(&view, None, &mut native);
-
-        let device = Unasked::default();
-        let asked = device.0.clone();
         let known = KnownState::reached(vec![RecentEndpoint {
             url: "http://127.0.0.1:1".into(),
             network: "away".into(),
             genesis: Some([11; 32]),
             ..RecentEndpoint::default()
         }]);
-        native.update(|_, cx| {
-            app.known.update(cx, |entity, cx| entity.seed(known, cx));
-            let shared = Shared::clone(&app);
-            let registrar = push::Registrar::start(shared, Arc::new(device), cx);
-            cx.set_global(push::Registered(registrar));
-        });
-        crate::shell::layers::tests::show(&view, Some(page), &mut native);
-        let nodes = drawn(&mut native);
-        assert_eq!(
-            said(&nodes, "While Ducktape is closed").as_deref(),
-            Some("While Ducktape is closed")
-        );
-        let title = "This browser has not allowed Ducktape notifications yet";
-        assert_eq!(said(&nodes, title).as_deref(), Some(title));
-        assert_eq!(
-            said(&nodes, "away"),
-            None,
-            "a network says of itself what the browser refuses"
-        );
-        native.update(|window, cx| {
-            use crate::shell::layers::tests;
-            use ducktape_host::ax::{natives, shown};
-            let press = "notify/closed/allow";
-            let below = tests::native(None, press, window, cx)
-                .borrow()
-                .shown
-                .clone();
-            let over = below.clip(window).center();
-            shown::wheel(over, below.toward(window), window, cx);
-            let press = tests::native(None, press, window, cx);
-            natives::press(&press, "click", window, cx).unwrap_or_else(|(_, why)| panic!("{why}"));
-        });
-        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        native.update(|_, cx| app.known.update(cx, |entity, cx| entity.seed(known, cx)));
+        let drawn = |native: &mut VisualTestContext| -> Vec<String> {
+            crate::shell::layers::tests::show(&view, None, native);
+            crate::shell::layers::tests::show(&view, Some(page), native);
+            let nodes = native.update(crate::shell::panes_tests::draw);
+            let ids = nodes.as_array().unwrap().iter();
+            ids.filter_map(|node| Some(node["id"].as_str()?.strip_prefix("console:")?.to_owned()))
+                .collect()
+        };
+        let browser = "This browser has not allowed Ducktape notifications yet";
+        let mac = "Ducktape notifications are off on this Mac";
+        let nothing = drawn(&mut native);
+        for unsaid in [browser, mac, "While Ducktape is closed"] {
+            assert!(!nothing.iter().any(|id| id == unsaid), "{unsaid}");
+        }
+        for (kind, allowed, title) in [
+            (push::Kind::Browser, push::Allowed::Unasked, browser),
+            (push::Kind::Mac, push::Allowed::No, mac),
+        ] {
+            let device = Refusing::new(kind, allowed);
+            let asked = device.asked.clone();
+            native.update(|_, cx| {
+                let shared = Shared::clone(&app);
+                let registrar = push::Registrar::start(shared, Arc::new(device), cx);
+                cx.set_global(push::Registered(registrar));
+            });
+            let ids = drawn(&mut native);
+            let at = |id: &str| ids.iter().position(|drawn| drawn == id);
+            let said = at(title).unwrap_or_else(|| panic!("no {title}: {ids:?}"));
+            assert!(at("Desktop banners").is_some_and(|below| said < below));
+            for of_a_network in ["While Ducktape is closed", "away"] {
+                assert_eq!(at(of_a_network), None, "{kind:?} says it once, of itself");
+            }
+            native.update(|window, cx| {
+                use crate::shell::layers::tests;
+                use ducktape_host::ax::{natives, shown};
+                let press = "notify/allow";
+                let below = tests::native(None, press, window, cx)
+                    .borrow()
+                    .shown
+                    .clone();
+                let over = below.clip(window).center();
+                shown::wheel(over, below.toward(window), window, cx);
+                let press = tests::native(None, press, window, cx);
+                natives::press(&press, "click", window, cx)
+                    .unwrap_or_else(|(_, why)| panic!("{why}"));
+            });
+            assert_eq!(asked.load(Ordering::Relaxed), 1);
+        }
     }
 }

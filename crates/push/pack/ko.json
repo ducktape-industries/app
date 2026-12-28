@@ -71,6 +71,10 @@
     "Ducktape notifications are off in this browser",
     "이 브라우저에서 Ducktape 알림이 꺼져 있습니다"
   ],
+  "notices_are_off_on_this_mac": [
+    "Ducktape notifications are off on this Mac",
+    "이 Mac에서 Ducktape 알림이 꺼져 있습니다"
+  ],
   "notices_are_off_on_this_phone": [
     "Ducktape notifications are off on this phone",
     "이 휴대폰에서 Ducktape 알림이 꺼져 있습니다"
@@ -95,6 +99,14 @@
     "Once allowed, messages, approval requests and new versions come with the tab closed too.",
     "허용하면 탭을 닫아 두어도 메시지, 승인 요청, 새 버전 소식이 옵니다."
   ],
+  "once_allowed_they_show_whose_they_are": [
+    "Once allowed, a call, a message or an approval request shows who it is from.",
+    "허용하면 전화, 메시지, 승인 요청이 올 때 누가 보냈는지 바로 보입니다."
+  ],
+  "only_the_bell_counts_them": [
+    "When someone calls or writes, all that shows is a number on the bell.",
+    "누가 전화하거나 메시지를 보내도 종 모양 옆의 숫자로만 보입니다."
+  ],
   "open_phone_settings": [
     "Open phone settings",
     "휴대폰 설정 열기"
@@ -102,6 +114,10 @@
   "open_settings": [
     "Open settings",
     "설정 열기"
+  ],
+  "open_system_settings": [
+    "Open System Settings",
+    "시스템 설정 열기"
   ],
   "open_this_notice_and_allow_them": [
     "Open this notice and allow them, and messages and approval requests come with the tab closed too.",
@@ -146,6 +162,10 @@
   "this_is_over_already": [
     "this is over already",
     "이미 끝난 일입니다"
+  ],
+  "this_mac_has_not_allowed_notices": [
+    "This Mac has not allowed Ducktape notifications yet",
+    "이 Mac이 아직 Ducktape 알림을 허용하지 않았습니다"
   ],
   "this_phone_has_not_allowed_notices": [
     "This phone has not allowed Ducktape notifications yet",

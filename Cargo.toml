@@ -157,8 +157,8 @@ default = ["av", "call", "web"]
 ducktape-locale.workspace = true
 # what the host hands on to the shell (`Host::signals`)
 async-channel = "2"
-# whether each network's notices come to this device, for the page that says it; the browser's desk starts the registrar,
-# and so does a Mac for its widgets (`src/widgets.rs`)
+# whether this device shows notices and each network's come to it, for the page that says it; the browser's desk starts
+# the registrar, and so does a Mac (`src/device.rs`)
 push = { package = "ducktape-push", path = "crates/push" }
 publisher = { package = "ducktape-publisher", path = "crates/publisher" }
 # the items a Mac's widgets read, kept by the same registrar (`src/widgets.rs`)
@@ -227,7 +227,7 @@ block2 = "0.5"
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", default-features = false, features = ["std", "block2", "NSBundle", "NSString", "NSError", "NSDictionary", "NSObject", "NSSet", "NSNotification", "NSOperation", "NSGeometry", "NSThread"] }
 objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSColor", "NSControl", "NSFont", "NSGraphics", "NSHapticFeedback", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSMenuItemBadge", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSView", "NSWindow"] }
-objc2-user-notifications = { version = "0.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationSound", "UNNotificationTrigger", "UNNotification", "UNNotificationResponse", "UNNotificationAction", "UNNotificationCategory"] }
+objc2-user-notifications = { version = "0.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationSound", "UNNotificationTrigger", "UNNotification", "UNNotificationResponse", "UNNotificationAction", "UNNotificationCategory", "UNNotificationSettings"] }
 # This device's key in the data protection keychain, locked by Touch ID
 # (`backend/device_key.rs`): the Security framework's item calls, which
 # keystore's file keychain does not make. Both already in the graph under it.

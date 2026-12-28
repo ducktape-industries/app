@@ -744,6 +744,15 @@ folds into its row with a count. A notice with an `until` is never raised past i
 its banner comes down then. A view reads away only what it posted itself (`notify.seen`,
 `notify.seen_all`).
 
+Where the OS asks the person whether the app's notices show (`OsFacts::os_asks_notices`: macOS,
+a phone, a browser; Linux asks nobody), that one question is the only one: no window asks, and a
+view with no word shows its banners. The push registrar (`crates/push`) has it asked once the
+person has an account, since nobody is called or written to before; a browser takes the question
+only within a press, so there the bell offers it. macOS refuses every banner
+while its question stands, so the desktop's wait there for the answer (`src/os/macos.rs`), and a
+call that still rings shows then. What the person refused, Settings says first on its
+Notifications page, with the press that changes it; to close macOS's question is to refuse.
+
 What posts them with no pane open is a program's notifier
 (`crates/host/src/runtime/notifier.rs`): the headless half of its view, carried in the
 view's own module, one per listed program on every connected network. It decides what
@@ -816,13 +825,13 @@ that extension reads each network by itself, as this device's reader. What it re
 to keep (`crates/push`), as on every device: a row and a reader key for each network in the device's list, and which
 notices stand unread here, in a keychain group the two share, which signs nothing and holds no device key. The
 registrar never asks the person for the device key it enrolls that reader with; where Touch ID was not answered yet,
-the network waits for the answer the app is given. `src/widgets.rs` starts it, on a device no push reaches, keeps
-beside it what the views lend to open sealed words (`OsServices::lend`), and has the widgets read again once any of
-that was kept and as the person leaves the app. What is unread the extension knows from the app alone, since how far
-a person read is sealed for their devices and a Mac takes no push: the app's windows may be closed, but once it is
-quit, that one widget stands as the app left it until the app runs again. A network with no address of its own shows
-in no widget, the iPhone's included: the way to its node is opened inside the app (`crates/reach`), and an extension
-has none.
+the network waits for the answer the app is given. `src/device.rs` starts it, for a device no push reaches;
+`src/widgets.rs` keeps beside it what the views lend to open sealed words (`OsServices::lend`), and has the widgets
+read again once any of that was kept and as the person leaves the app. What is unread the extension knows from the
+app alone, since how far a person read is sealed for their devices and a Mac takes no push: the app's windows may be
+closed, but once it is quit, that one widget stands as the app left it until the app runs again. A network with no
+address of its own shows in no widget, the iPhone's included: the way to its node is opened inside the app
+(`crates/reach`), and an extension has none.
 
 Two facts decide which networks the desktop holds, each with one owner. The
 networks the device keeps (Recent: each network it joined, until the person

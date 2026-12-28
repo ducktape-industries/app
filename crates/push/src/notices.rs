@@ -7,14 +7,20 @@ use ducktape_host::locale::{Phrase, Tongue, Words};
 pub enum Kind {
     Phone,
     Browser,
+    Mac,
 }
 
 impl Kind {
+    pub(crate) fn takes_pushes(self) -> bool {
+        self != Kind::Mac
+    }
+
     /// The heading where this device did not keep what notices need.
-    pub(crate) fn kept_nothing(self, tongue: Tongue) -> Words {
+    pub(crate) fn kept_nothing(self, tongue: Tongue) -> Option<Words> {
         match self {
-            Kind::Phone => say!(tongue, notices_not_set_up_on_this_phone),
-            Kind::Browser => say!(tongue, notices_not_set_up_in_this_browser),
+            Kind::Phone => Some(say!(tongue, notices_not_set_up_on_this_phone)),
+            Kind::Browser => Some(say!(tongue, notices_not_set_up_in_this_browser)),
+            Kind::Mac => None,
         }
     }
 }
@@ -76,6 +82,11 @@ impl Refusal {
                 say!(tongue, allow_them_in_the_browsers_settings),
                 say!(tongue, open_settings),
             ],
+            (Refusal::Off, Kind::Mac) => [
+                say!(tongue, notices_are_off_on_this_mac),
+                say!(tongue, only_the_bell_counts_them),
+                say!(tongue, open_system_settings),
+            ],
             (Refusal::Unasked, Kind::Phone) => [
                 say!(tongue, this_phone_has_not_allowed_notices),
                 say!(tongue, once_allowed_they_come_with_ducktape_closed),
@@ -84,6 +95,11 @@ impl Refusal {
             (Refusal::Unasked, Kind::Browser) => [
                 say!(tongue, this_browser_has_not_allowed_notices),
                 say!(tongue, once_allowed_they_come_with_the_tab_closed),
+                say!(tongue, allow),
+            ],
+            (Refusal::Unasked, Kind::Mac) => [
+                say!(tongue, this_mac_has_not_allowed_notices),
+                say!(tongue, once_allowed_they_show_whose_they_are),
                 say!(tongue, allow),
             ],
         }

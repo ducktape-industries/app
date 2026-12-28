@@ -3945,7 +3945,7 @@ mod tests {
     }
 
     impl push::Device for Unasking {
-        fn kind(&self) -> Option<push::Kind> {
+        fn kind(&self) -> push::Kind {
             crate::device::Handset.kind()
         }
 
@@ -3961,8 +3961,8 @@ mod tests {
             crate::device::Handset.moved()
         }
 
-        fn items(&self) -> push::Kept {
-            Arc::new(Unasking)
+        fn items(&self) -> Option<push::Kept> {
+            Some(Arc::new(Unasking))
         }
 
         fn reads_unwoken(&self) -> bool {

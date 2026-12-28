@@ -84,6 +84,8 @@ pub(crate) use tab_steps::{tell as tell_the_tab, walk};
 pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
 pub(crate) use waited::{Waited, waited};
 pub(crate) use way_back::WayBack;
+#[cfg(target_os = "macos")]
+pub(crate) use windows::open_page;
 pub(crate) use windows::{OpenedUp, Posted, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
