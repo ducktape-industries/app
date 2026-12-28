@@ -1,12 +1,10 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-mod catalog;
 mod door;
 mod finding;
 mod node_methods;
-mod storage;
-mod traffic;
+mod tells;
 
 /// The network a test's views stand on: its own, as each test runs on a
 /// thread of its own.

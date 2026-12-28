@@ -17,16 +17,11 @@ mod door;
 mod interface;
 mod lane;
 mod link;
-mod processing;
-mod storage;
-mod traffic;
-pub(super) use catalog::{catalog, core, core_source, pack};
+mod tells;
 pub(super) use door::door;
 pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::link_read;
-pub(super) use processing::slow_blocks;
-pub(super) use storage::storage;
-pub(super) use traffic::traffic;
+pub(super) use tells::told;
 mod outbox;
 pub(super) use outbox::leave as leave_farewell;
 pub(in crate::runtime) use outbox::{
@@ -2133,33 +2128,6 @@ pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {
             epoch: status.epoch,
             identity: status.identity,
             contract: status.contract,
-        }))
-    })
-}
-
-pub(super) fn network(node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        if wire::decode_asked::<()>(&ask).is_err() {
-            return Err(malformed("chain.network takes no payload"));
-        }
-        let network = node.client.network().await.map_err(|error| match error {
-            noded_client::Error::Failed { status: 404, .. } => wire::Error::new(
-                refusal::UNKNOWN_REQUEST,
-                "This node doesn't report its validators' votes. Update the node.",
-            ),
-            error => refused(error),
-        })?;
-        let members = network
-            .members
-            .into_iter()
-            .map(|peer| methods::Peer {
-                key: peer.key,
-                signed: peer.signed,
-            })
-            .collect();
-        Ok(wire::encode(&methods::NetworkStatus {
-            height: network.height,
-            members,
         }))
     })
 }

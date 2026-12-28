@@ -349,7 +349,7 @@ newest Linux archive of each channel.
   Only the person's own no is refused `consent_refused`; an op they could not be asked about, since another
   card of that view waits or there is no window to ask in, is refused `not_asked`.
   Then `program.describe`,
-  `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
+  `chain.status`/`ask`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: the access info this node signs now, or the one held where it
   gives none, carrying a fresh invite secret for one more device, as a link that opens this app: `duck://#` and the access info's letters,
   which names no page and needs no server. The view draws it as a QR code or copies it,
@@ -744,23 +744,22 @@ finds every place of one:
 
 Both ids name where an install keeps its device key, so they change only for an app nobody has yet.
 
-## Slow-block observations
+## What the node tells
 
-The optional `chain.slow_blocks` method in the existing Chain capability reads
-`/v1/health?since=<height>` from the configured node, with the reader's pass as
-every read of the chain is, since a network may answer only its own accounts: a
-reader it turns away is told why in the network's words. `noded-client::health`
-decodes the existing JSON response; the host adapts it to view-wire's typed
-Borsh page. The view supplies an inclusive lower height, exclusive `before`
-cursor and explicit limit. Pages are newest first and retain the observation
-time, node start time/height and oldest remembered slow height. Each request
-is a fresh local observation, not a consistent snapshot across pages.
+`chain.ask` carries to the connected node what a view asks of it by a name, and brings back what it
+answers (`crates/host/src/runtime/kernel/node/tells.rs`). The app reads neither. The names, the asks and
+the answers are core's (`node_wire::tells`; its README, "What a node tells by name"), which the view
+links, so a view shows what a node learnt to tell after this app was built. A name leads to
+`/v1/tells/<name>` and to nothing else of the node. It goes with the reader's pass as every read of the
+chain does, since a network may answer only its own accounts: a reader it turns away is told why in the
+network's words. A name the node does not tell is `unknown_request`; its other refusals and a transport
+that fails stay errors, never an empty answer.
 
-Only slow blocks are remembered. Absence does not prove a fast block or zero
-processing, and no all-block percentiles can be inferred. Node refusals for a
-pruned/future lower height, transport failures and malformed JSON remain errors.
-The method is advertised by `host.methods` and uses the ordinary node-task
-lifecycle/cancellation path; no new role, scheduler or node roll is involved.
+A node from before the names, whose `/v1/capabilities` has no `tells`, is asked at the route it had for
+each of the eight things views read of it then (`crates/noded-client/src/tells/elder.rs`): its slow
+blocks are read out of `/v1/health`. Nothing is added to that file, and it goes with the last such node.
+A view from before `chain.ask` asks by the names it had, which view-wire turns into this one as its
+frame hands them over (`crates/host/src/runtime/view/older.rs`).
 
 ## Whose halo runs here
 
@@ -795,34 +794,6 @@ phone or in a browser. That halo serves at the same port at every start, the one
 `node.toml` keeps from the first (a free one for a run that finds another program there): an agent
 product's settings and a tunnel hold the address, so the app names no port of its own. `host.methods` advertises the method. A node's own key, which
 `chain.status` carries, is not its halo's.
-
-## What an offered core is built from
-
-The optional `chain.core_source` method answers what the core `chain.core` offers was built from:
-the repository, the commit, the build inputs and the newest protocol version it executes, as the bytes a
-vote for that core carries (`abi::protocol::Source`). The host asks the connected node's
-`/v1/core/source`, which reads the release the node follows. The answer is `None` where that release
-names no source, and `unknown_request` from a node older than the route. The two methods are separate
-reads, so a release may land between them: a vote takes the source only where its commit is the offer's. `host.methods` advertises
-the method.
-
-## Traffic observations
-
-The optional `chain.traffic` method in the existing Chain capability posts a
-Borsh request to the configured node's `/v1/traffic`. `noded-client::wire::traffic`
-is core's `node-wire` itself; the host validates and carries its typed page to
-view-wire through the ordinary asynchronous node-task lifecycle. `host.methods`
-advertises the method. A missing endpoint is `unknown_request`; other node
-refusals, transport failures and malformed replies remain errors, not zeroes.
-
-The caller supplies independent exclusive Halo lane/peer, peer and egress-service
-cursors and limits. Zero limits ask for totals without rows or continuation.
-Each response retains node identity, observation time, node start time/height
-and tip height. Counters are cumulative, reset with their owning node process,
-and are not a consistent snapshot across pages. Rates need two observations
-from the same node lifetime. Payload bytes are not physical interface bytes;
-blob transfers overlap Halo traffic. Peer connection paths and signed heights
-are separate observations, and unknown paths differ from no observed path.
 
 ## License
 

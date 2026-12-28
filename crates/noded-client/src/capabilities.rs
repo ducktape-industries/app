@@ -7,7 +7,7 @@ use crate::wire::{Follow, Layer, Writes, route};
 use crate::{Client, Error, Result, answered};
 
 pub use crate::wire::capabilities::{
-    BLOBS_RANGES_ZSTD, BLOBS_SIZES, FLUSHED, READ_PROTOCOL, SESSION_FOLLOWS, TX_FIND,
+    BLOBS_RANGES_ZSTD, BLOBS_SIZES, FLUSHED, READ_PROTOCOL, SESSION_FOLLOWS, TELLS, TX_FIND,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

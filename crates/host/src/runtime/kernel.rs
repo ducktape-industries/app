@@ -78,7 +78,7 @@ pub(super) use node::{
 };
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
-    network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
+    query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
 };
 #[cfg(feature = "ui")]
 pub(super) use node::{
@@ -390,8 +390,8 @@ pub(super) fn answer(
         (Capability::Chain, "status") => {
             spawn_asked(view, id, payload, status, "host_call.chain.status")
         }
-        (Capability::Chain, "network") => {
-            spawn_asked(view, id, payload, network, "host_call.chain.network")
+        (Capability::Chain, "ask") => {
+            spawn_asked(view, id, payload, node::told, "host_call.chain.ask")
         }
         (Capability::Chain, "blocks") => {
             spawn_asked(view, id, payload, blocks, "host_call.chain.blocks")
@@ -400,38 +400,9 @@ pub(super) fn answer(
             spawn_asked(view, id, payload, block, "host_call.chain.block")
         }
         (Capability::Chain, "tx") => spawn_asked(view, id, payload, tx, "host_call.chain.tx"),
-        (Capability::Chain, "traffic") => {
-            spawn_asked(view, id, payload, node::traffic, "host_call.chain.traffic")
-        }
-        (Capability::Chain, "storage") => {
-            spawn_asked(view, id, payload, node::storage, "host_call.chain.storage")
-        }
         (Capability::Chain, "door") => {
             spawn_asked(view, id, payload, node::door, "host_call.chain.door")
         }
-        (Capability::Chain, "catalog") => {
-            spawn_asked(view, id, payload, node::catalog, "host_call.chain.catalog")
-        }
-        (Capability::Chain, "core") => {
-            spawn_asked(view, id, payload, node::core, "host_call.chain.core")
-        }
-        (Capability::Chain, "core_source") => spawn_asked(
-            view,
-            id,
-            payload,
-            node::core_source,
-            "host_call.chain.core_source",
-        ),
-        (Capability::Chain, "packed") => {
-            spawn_asked(view, id, payload, node::pack, "host_call.chain.packed")
-        }
-        (Capability::Chain, "slow_blocks") => spawn_asked(
-            view,
-            id,
-            payload,
-            node::slow_blocks,
-            "host_call.chain.slow_blocks",
-        ),
         (Capability::Chain, "facts") => {
             spawn_asked(view, id, payload, facts, "host_call.chain.facts")
         }

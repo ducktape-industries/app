@@ -147,22 +147,6 @@ async fn a_view_query_reads_the_preconfirmed_layer_on_a_node_that_names_no_flush
 }
 
 #[tokio::test]
-async fn a_node_without_the_network_route_is_refused_at_once() {
-    let (node, server) = node_server(
-        "GET /v1/network HTTP/1.1",
-        vec![("404 Not Found", Vec::new())],
-    );
-    let refused = network(node, Vec::new()).await.unwrap_err();
-    server.join().unwrap();
-    assert_eq!(refused.code, refusal::UNKNOWN_REQUEST);
-    assert_eq!(
-        refused.message,
-        "This node doesn't report its validators' votes. Update the node."
-    );
-    assert!(!node::transport_failed(&refused), "the node's word");
-}
-
-#[tokio::test]
 async fn system_status_preserves_borsh_and_refusals() {
     let expected = noded_client::wire::Status {
         network: "test-network".into(),
@@ -932,82 +916,4 @@ fn a_manifest_names_the_group_the_app_lists_it_in() {
     let ungrouped = text.strip_suffix("\nMonitor").unwrap();
     let view = module(&[("ducktape.view.manifest", ungrouped.as_bytes())]);
     assert_eq!(crate::runtime::manifest_of(&view).group, None);
-}
-
-#[tokio::test]
-async fn slow_blocks_read_the_existing_json_endpoint_and_preserve_observation_metadata() {
-    let block = noded_client::wire::health::Slow {
-        height: 9,
-        total_ms: 150,
-        behind_ms: 10,
-        commands: 2,
-        commands_ms: 20,
-        executing_ms: 30,
-        committing_ms: 40,
-        verifying_ms: 5,
-        publishing_ms: 6,
-        recording_ms: 7,
-        proposer_ms: 3,
-        history_ms: 4,
-        receipting_ms: 8,
-        seating_ms: 9,
-        snapshot_ms: 10,
-        slowest: Some(noded_client::wire::health::Slowest {
-            ms: 25,
-            program: "chat".into(),
-            position: 2,
-            tx: "abcdef".into(),
-        }),
-        commit_step: Some(noded_client::wire::health::Step {
-            step: "merkleize".into(),
-            program: Some("chat".into()),
-            ms: 35,
-        }),
-        ..Default::default()
-    };
-    let expected: methods::SlowBlock =
-        serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
-    let mut health = noded_client::wire::health::Health {
-        now_ms: 2000,
-        block_time_ms: 100,
-        slow: vec![block],
-        ..Default::default()
-    };
-    health.build.started_ms = 1000;
-    health.build.started_at = 3;
-    health.tip.height = 12;
-    health.remembered.from = Some(4);
-    let body = serde_json::to_vec(&health).unwrap();
-    let (node, server) = node_server(
-        "GET /v1/health?since=4 HTTP/1.1",
-        vec![
-            ("200 OK", body),
-            (
-                "400 Bad Request",
-                br#"{"error":"the node keeps no block at 4"}"#.to_vec(),
-            ),
-        ],
-    );
-    let ask = wire::encode(&methods::SlowBlocksAsk {
-        since: 4,
-        before: Some(10),
-        limit: 1,
-    });
-    let answer = node::slow_blocks(node.clone(), ask.clone()).await.unwrap();
-    let page: methods::SlowBlocksPage = wire::decode(&answer).unwrap();
-    assert_eq!(page.blocks, [expected]);
-    assert_eq!(page.observed_at_ms, 2000);
-    assert_eq!(page.node_started_at_ms, 1000);
-    assert_eq!(page.node_started_at_height, 3);
-    assert_eq!(page.tip_height, 12);
-    assert_eq!(page.block_time_ms, 100);
-    assert_eq!(page.oldest_remembered, Some(4));
-    assert_eq!(page.next_before, None);
-    let refused = node::slow_blocks(node.clone(), ask).await.unwrap_err();
-    assert!(refused.message.contains("the node keeps no block at 4"));
-    assert_eq!(
-        node::slow_blocks(node, vec![1]).await.unwrap_err().code,
-        refusal::MALFORMED_REQUEST
-    );
-    assert_eq!(server.join().unwrap(), [Vec::<u8>::new(), Vec::new()]);
 }

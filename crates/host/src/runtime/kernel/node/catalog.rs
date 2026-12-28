@@ -1,97 +1,7 @@
-//! What the connected node offers its network through the typed Chain methods: its catalog of
-//! first-party apps, every blob its pack holds, and the core its release channel has. What a view
-//! puts of them (`op.put` of `BlobBody::Offered`) the seated key signs and the node fills itself.
+//! What `op.put` puts of what the connected node offers its network (`BlobBody::Offered`): the blobs of
+//! its pack, and the core its release channel has, which the seated key signs for and the node fills
+//! itself. What it offers a view asks the node (`chain.ask`).
 use super::*;
-
-pub(in crate::runtime::kernel) fn catalog(node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let ask = methods::ChainCatalog::decode_request(&ask).map_err(malformed)?;
-        let asked = noded::CatalogAsk {
-            after: ask.after,
-            limit: ask.limit,
-        };
-        let page = node
-            .client
-            .catalog(&asked)
-            .await
-            .map_err(|error| unknown_to("This node offers no catalog of apps.", error))?;
-        let page = methods::catalog::CatalogPage {
-            offered: page.offered.into_iter().map(offered).collect(),
-            next: page.next,
-        };
-        Ok(methods::ChainCatalog::encode_reply(&page))
-    })
-}
-
-pub(in crate::runtime::kernel) fn pack(node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let ask = methods::ChainPacked::decode_request(&ask).map_err(malformed)?;
-        let asked = noded::CatalogAsk {
-            after: ask.after,
-            limit: ask.limit,
-        };
-        let page =
-            node.client.pack(&asked).await.map_err(|error| {
-                unknown_to("This node does not say what its pack holds.", error)
-            })?;
-        let page = methods::catalog::PackPage {
-            packed: page.packed.iter().filter_map(packed).collect(),
-            next: page.next,
-        };
-        Ok(methods::ChainPacked::encode_reply(&page))
-    })
-}
-
-fn packed(held: &abi::open::Open<noded::Packed>) -> Option<methods::catalog::Packed> {
-    let read = held.read();
-    if read.is_none() {
-        tracing::warn!(target: "ducktape::app", "a blob this node's pack lists does not read here");
-    }
-    let held = read?;
-    Some(methods::catalog::Packed {
-        name: held.name,
-        kind: held.kind,
-        blob: blob_name(&held.blob),
-        len: held.len,
-    })
-}
-
-pub(in crate::runtime::kernel) fn core(node: Node, _: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let offer = offered_core(&node, Vec::new()).await?;
-        let binary = |binary: &noded::CoreBinary| methods::catalog::CoreBinary {
-            blob: blob_name(&binary.blob),
-            len: binary.len,
-        };
-        let platforms = offer.platforms.iter().map(|platform| {
-            let name = platform.name.clone();
-            methods::catalog::CorePlatform {
-                name,
-                node: binary(&platform.node),
-                halo: binary(&platform.halo),
-            }
-        });
-        Ok(methods::ChainCore::encode_reply(
-            &methods::catalog::CoreOffer {
-                node: offer.node,
-                executes: offer.executes,
-                commit: offer.commit.as_ref().map(blob_name),
-                platforms: platforms.collect(),
-            },
-        ))
-    })
-}
-
-pub(in crate::runtime::kernel) fn core_source(node: Node, _: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let source = node.client.core_source().await;
-        let source = source
-            .map_err(|error| unknown_to("This node does not say where its core is from.", error))?
-            .source;
-        let source = source.map(|source| source.bytes().to_vec());
-        Ok(methods::ChainCoreSource::encode_reply(&source))
-    })
-}
 
 /// The blobs of an `op.put` of what the node offers, `None` for a put of the view's own.
 pub(super) fn offered_in(
@@ -128,7 +38,7 @@ pub(super) async fn put_offered(node: Node, offered: Vec<blob::contract::Entry>)
     let ids = offered.iter().map(digest).collect::<Result<Vec<_>, _>>()?;
     let (cores, mut entries): (Vec<_>, Vec<_>) = offered
         .into_iter()
-        .partition(|entry| entry.kind == methods::catalog::CORE);
+        .partition(|entry| entry.kind == noded::CORE_KIND);
     let mut wanted = Vec::new();
     for core in cores {
         let is_held = held_since(&node, core.id).await?.is_some();
@@ -177,7 +87,7 @@ async fn offered_core(
     offer.map_err(|error| unknown_to("This node offers no core.", error))
 }
 
-fn unknown_to(words: &str, error: noded_client::Error) -> wire::Error {
+pub(super) fn unknown_to(words: &str, error: noded_client::Error) -> wire::Error {
     match error {
         noded_client::Error::Failed { status: 404, .. } => {
             wire::Error::new(refusal::UNKNOWN_REQUEST, words)
@@ -236,31 +146,6 @@ pub(in crate::runtime::kernel) async fn hold_codes(
     }
 }
 
-fn offered(app: noded::Offered) -> methods::catalog::Offered {
-    methods::catalog::Offered {
-        id: app.id,
-        title: app.title,
-        summary: app.summary,
-        roles: app.roles,
-        view: app.view,
-        founded: app.founded,
-        required: app.required,
-        needs: app.needs,
-        needed_by: app.needed_by,
-        code: blob_name(&app.code),
-        code_len: app.code_len,
-        params: app.params,
-    }
-}
-
-fn blob_name(id: &abi::BlobId) -> String {
-    let hash = match id {
-        abi::BlobId::Sha256(_) => "sha256",
-        abi::BlobId::Sha1(_) => "sha1",
-    };
-    format!("{hash}:{}", abi::hex(id.digest()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,7 +155,7 @@ mod tests {
         let id = abi::BlobId::Sha256([7; 32]);
         for kind in ["web", "program"] {
             let body = methods::BlobBody::Offered {
-                blob: blob_name(&id),
+                blob: format!("sha256:{}", "07".repeat(32)),
                 len: 9,
             };
             let kind = kind.to_owned();
@@ -285,9 +170,10 @@ mod tests {
     }
 
     #[test]
-    fn a_code_name_reads_back_as_the_blob_it_names() {
+    fn a_code_s_name_reads_as_the_blob_it_names() {
+        let name = format!("sha256:{}", "07".repeat(32));
         let id = abi::BlobId::Sha256([7; 32]);
-        assert_eq!(super::blob_named(&super::blob_name(&id)).ok(), Some(id));
-        assert!(super::blob_named("sha256:07").is_err());
+        assert_eq!(blob_named(&name).ok(), Some(id));
+        assert!(blob_named("sha256:07").is_err());
     }
 }

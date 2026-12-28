@@ -16,7 +16,6 @@ pub mod capabilities;
 pub mod endpoint;
 pub mod form;
 pub mod fs;
-pub mod health;
 pub mod hex;
 pub mod identity;
 pub mod ids;
@@ -27,6 +26,7 @@ mod listing;
 mod net;
 pub mod programs;
 mod session;
+mod tells;
 mod unpacked;
 #[cfg(not(target_family = "wasm"))]
 pub mod ways;
@@ -417,14 +417,6 @@ impl Client {
     /// Every member's sync state as the node sees it.
     pub async fn network(&self) -> Result<Network> {
         self.fetch(route::NETWORK).await
-    }
-
-    pub async fn traffic(&self, ask: &wire::traffic::Ask) -> Result<wire::traffic::Page> {
-        self.read_post(route::TRAFFIC, ask).await
-    }
-
-    pub async fn storage(&self, ask: &wire::storage::Ask) -> Result<wire::storage::Page> {
-        self.read_post(route::STORAGE, ask).await
     }
 
     pub async fn live_port(&self) -> Result<Option<u16>> {
@@ -834,10 +826,6 @@ impl Client {
         set_up(status, answer.bytes().await?.to_vec())
     }
 
-    pub async fn catalog(&self, asked: &wire::CatalogAsk) -> Result<wire::CatalogPage> {
-        self.read_post(route::CATALOG, asked).await
-    }
-
     pub async fn core(&self, asked: &wire::CoreAsk) -> Result<wire::CoreOffer> {
         let body = abi::encode(asked);
         let offered = self
@@ -853,17 +841,6 @@ impl Client {
             Some(offer) => Ok(offer),
             None => abi::decode(&offered).map_err(Error::Decode),
         }
-    }
-
-    pub async fn core_source(&self) -> Result<wire::CoreSource> {
-        self.read(route::CORE_SOURCE, |url, pass| async move {
-            answered(self.http().get_with(&url, &carrying(pass))).await
-        })
-        .await
-    }
-
-    pub async fn pack(&self, asked: &wire::CatalogAsk) -> Result<wire::PackPage> {
-        self.read_post(route::PACK, asked).await
     }
 
     pub async fn catalog_put(&self, frame: Vec<u8>) -> Result<Submitted> {
@@ -1319,8 +1296,7 @@ impl Signer for SeatedSigner {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     mod offered;
-    mod storage;
-    mod traffic;
+    mod tells;
 
     use super::*;
 
@@ -1431,26 +1407,6 @@ mod tests {
         *client.network.lock().unwrap() = Some("net".into());
         client.heard(anchor);
         client
-    }
-
-    #[tokio::test]
-    async fn the_slow_blocks_are_read_with_the_readers_pass_too() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let anchor = Tip {
-            height: 5,
-            id: [4; 32],
-        };
-        let client = read_by_a_signer(&listener, anchor);
-        let health = serde_json::to_vec(&wire::health::Health::default()).unwrap();
-        let served = tokio::spawn(served_once(listener, health));
-        let ask = health::SlowBlocksAsk {
-            since: 4,
-            ..health::SlowBlocksAsk::default()
-        };
-        client.slow_blocks(&ask).await.unwrap();
-        let (head, _) = served.await.unwrap();
-        assert_eq!(head.split(' ').nth(1), Some("/v1/health?since=4"));
-        assert!(pass_in(&head).is_some(), "{head}");
     }
 
     #[tokio::test]
