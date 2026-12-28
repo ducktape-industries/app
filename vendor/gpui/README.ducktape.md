@@ -1208,3 +1208,9 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/platform.rs`, `src/app.rs`, `src/app/test_context.rs`, `src/platform/test/platform.rs`.
   Tests: `crates/host/src/runtime/clipboard.rs`: `a_copy_is_done_only_once_the_clipboard_has_it`;
   `src/shell/ink.rs`: `a_copy_button_says_for_a_moment_how_each_press_went`.
+- **On a page a pasted file's path is no words.** `ClipboardItem::text` answers the paths of an item that has files and
+  no words, which a text field then types. A page's paths are the names `vendor/gpui-web` holds the browser's files
+  under, so there the item has no text, as one that holds a picture has none.
+  Files: `src/platform.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `a_pasted_files_path_is_no_words`; what a field does with such an item,
+  `vendor/gpui-base/src/input/base/state.rs`: `test_paste_without_text_leaves_the_selection_alone`.

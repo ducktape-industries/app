@@ -14,9 +14,26 @@ Published sources and the Apache-2.0 license retained.
   drop, so a drag that entered without them leaves and enters again with them just before it lands.
   Files: `src/events.rs`, `src/gpui_platform_web.rs`.
   Tests: none, a page's events need a canvas on a graphics device, which the gates' headless Chrome has not.
+- **A paste key brings what the clipboard holds, files too.** A browser gives a page the files of a clipboard with
+  the `paste` event of the key alone, and `navigator.clipboard`, which the published crate reads for a key the app
+  took, first asks the person. Such a key's own effect is no longer prevented: `src/paste.rs` keeps what its event
+  brings, a file under a path as a drop's is, and `read_from_clipboard_async` answers it until another press, a
+  screen reader's too, so a menu's Paste still asks the browser. Lines Windows ends with two characters come ended
+  with one.
+  Files: `src/paste.rs`, `src/events.rs`, `src/a11y.rs`, `src/platform.rs`, `src/window.rs`,
+  `src/gpui_platform_web.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `a_read_a_paste_key_caused_waits_for_what_the_key_brings`.
+- **The page draws on after its graphics are lost.** A browser takes them from every page when its graphics process
+  ends, as a driver's update or a sleep makes it. The published crate stops drawing then, for good. Here the window
+  opens a device anew on the same canvas, as a native one does, and draws all of itself: a WebGPU device as soon as the
+  lost one says so, a WebGL context once the browser gives it back, which it does by itself and only to a page that
+  prevented the loss's default. Chrome refuses either after several losses in a short time. WebGPU's refusal is told as
+  no graphics at the start is; of WebGL's Chrome tells the person itself, above the page.
+  Files: `src/events.rs`, `src/platform.rs`, `src/window.rs`.
+  Tests: none, a gate's Chrome has no graphics to lose. By hand: `Browser.crashGpuProcess` of the DevTools protocol.
 - **The page says itself why it cannot draw.** `WebPlatform::on_graphics_unavailable`, given before the app
-  runs, is told the error when no graphics device opens, in place of the published note over the page: the
-  app shows its own, in the person's language.
+  runs, is told the error when no graphics device opens, at the start or after a loss, in place of the published note
+  over the page: the app shows its own, in the person's language.
   Files: `src/platform.rs`.
   Tests: none, a page of the gates has no run of the platform.
 - **On a Mac the page's shortcut key is Command.** gpui-base and gpui-component choose most of their keys as

@@ -4,11 +4,12 @@ use crate::display::WebDisplay;
 use crate::events::EventListenerHandle;
 use crate::http_client::FetchHttpClient;
 use crate::keyboard::WebKeyboardLayout;
+use crate::paste::{PasteKey, with_line_ends};
 use crate::text_scale::TextScale;
 use crate::text_system::WebTextSystem;
 use crate::window::WebWindow;
 use anyhow::Result;
-use futures::channel::oneshot;
+use futures::{FutureExt as _, channel::oneshot};
 use gpui::{
     AccessibilityPreferences, Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor,
     ClipboardEntry, ClipboardItem, ClipboardReadError, ClipboardString, ClipboardWriteError,
@@ -41,8 +42,8 @@ pub struct WebPlatform {
     active_display: Rc<dyn PlatformDisplay>,
     callbacks: RefCell<WebPlatformCallbacks>,
     backend_preference: WebBackendPreference,
-    wgpu_context: Rc<RefCell<Option<WgpuContext>>>,
     prepared_window: Rc<RefCell<Option<PreparedWebWindow>>>,
+    paste_key: Rc<PasteKey>,
     window_lifecycle: Rc<Cell<WebWindowLifecycle>>,
     cursor_visible: Rc<Cell<bool>>,
     last_cursor_css: Rc<Cell<&'static str>>,
@@ -90,8 +91,10 @@ impl PlatformGestures for WebGestures {
 
 struct PreparedWebWindow {
     canvas: web_sys::HtmlCanvasElement,
-    surface: wgpu::Surface<'static>,
+    graphics: PreparedWebGraphics,
 }
+
+pub(crate) type GraphicsUnavailable = Rc<dyn Fn(&anyhow::Error)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WebWindowLifecycle {
@@ -149,7 +152,7 @@ struct WebPlatformCallbacks {
     validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_state_change: Option<Box<dyn FnMut()>>,
-    graphics_unavailable: Option<Box<dyn FnOnce(&anyhow::Error)>>,
+    graphics_unavailable: Option<GraphicsUnavailable>,
 }
 
 impl WebPlatform {
@@ -214,8 +217,8 @@ impl WebPlatform {
             active_display,
             callbacks: RefCell::new(WebPlatformCallbacks::default()),
             backend_preference,
-            wgpu_context: Rc::new(RefCell::new(None)),
             prepared_window: Rc::new(RefCell::new(None)),
+            paste_key: Rc::default(),
             window_lifecycle: Rc::new(Cell::new(WebWindowLifecycle::Available)),
             cursor_visible,
             last_cursor_css,
@@ -243,19 +246,25 @@ impl WebPlatform {
         self.reader.clone()
     }
 
-    pub fn on_graphics_unavailable(&self, told: impl FnOnce(&anyhow::Error) + 'static) {
-        self.callbacks.borrow_mut().graphics_unavailable = Some(Box::new(told));
+    /// Calls `told` where the page has no graphics to draw with: at its start, or once a browser
+    /// that took them away gives none anew.
+    pub fn on_graphics_unavailable(&self, told: impl Fn(&anyhow::Error) + 'static) {
+        self.callbacks.borrow_mut().graphics_unavailable = Some(Rc::new(told));
+    }
+
+    fn graphics_unavailable(&self) -> GraphicsUnavailable {
+        let told = self.callbacks.borrow().graphics_unavailable.clone();
+        told.unwrap_or_else(|| {
+            let browser_window = self.browser_window.clone();
+            Rc::new(move |error| show_graphics_unavailable_message(&browser_window, error))
+        })
     }
 }
 
 async fn initialize_graphics(
     browser_window: &web_sys::Window,
     preference: WebBackendPreference,
-) -> anyhow::Result<(
-    web_sys::HtmlCanvasElement,
-    WgpuContext,
-    wgpu::Surface<'static>,
-)> {
+) -> anyhow::Result<PreparedWebWindow> {
     match preference {
         WebBackendPreference::Auto => {
             let webgpu_canvas = WebWindow::prepare_canvas(browser_window)?;
@@ -267,9 +276,10 @@ async fn initialize_graphics(
                 ))
             };
             match webgpu_result {
-                Ok(PreparedWebGraphics { context, surface }) => {
-                    return Ok((webgpu_canvas, context, surface));
-                }
+                Ok(graphics) => Ok(PreparedWebWindow {
+                    canvas: webgpu_canvas,
+                    graphics,
+                }),
                 Err(webgpu_error) => {
                     let canvas: &web_sys::Element = webgpu_canvas.as_ref();
                     canvas.remove();
@@ -285,9 +295,10 @@ async fn initialize_graphics(
                             )
                         })?;
                     match WgpuContext::new_web(&webgl_canvas, WebBackendPreference::WebGl).await {
-                        Ok(PreparedWebGraphics { context, surface }) => {
-                            Ok((webgl_canvas, context, surface))
-                        }
+                        Ok(graphics) => Ok(PreparedWebWindow {
+                            canvas: webgl_canvas,
+                            graphics,
+                        }),
                         Err(webgl_error) => {
                             let canvas: &web_sys::Element = webgl_canvas.as_ref();
                             canvas.remove();
@@ -310,7 +321,7 @@ async fn initialize_graphics(
             };
             let canvas = WebWindow::prepare_canvas(browser_window)?;
             match WgpuContext::new_web(&canvas, preference).await {
-                Ok(PreparedWebGraphics { context, surface }) => Ok((canvas, context, surface)),
+                Ok(graphics) => Ok(PreparedWebWindow { canvas, graphics }),
                 Err(error) => {
                     let canvas: &web_sys::Element = canvas.as_ref();
                     canvas.remove();
@@ -347,30 +358,25 @@ impl Platform for WebPlatform {
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
-        let wgpu_context = self.wgpu_context.clone();
         let prepared_window = self.prepared_window.clone();
         let window_lifecycle = self.window_lifecycle.clone();
         let browser_window = self.browser_window.clone();
         let backend_preference = self.backend_preference;
-        let graphics_unavailable = self.callbacks.borrow_mut().graphics_unavailable.take();
+        let graphics_unavailable = self.graphics_unavailable();
         wasm_bindgen_futures::spawn_local(async move {
             match initialize_graphics(&browser_window, backend_preference).await {
-                Ok((canvas, context, surface)) => {
+                Ok(prepared) => {
                     log::info!(
                         "Browser graphics initialized successfully with {:?}",
-                        context.backend()
+                        prepared.graphics.context.backend()
                     );
-                    *wgpu_context.borrow_mut() = Some(context);
-                    *prepared_window.borrow_mut() = Some(PreparedWebWindow { canvas, surface });
+                    *prepared_window.borrow_mut() = Some(prepared);
                     on_finish_launching();
                 }
                 Err(error) => {
                     window_lifecycle.set(WebWindowLifecycle::Unavailable);
                     log::error!("Failed to initialize browser graphics: {error:#}");
-                    match graphics_unavailable {
-                        Some(told) => told(&error),
-                        None => show_graphics_unavailable_message(&browser_window, &error),
-                    }
+                    graphics_unavailable(&error);
                 }
             }
         });
@@ -435,24 +441,20 @@ impl Platform for WebPlatform {
             WebWindowLifecycle::Available => {}
         }
 
-        let context_ref = self.wgpu_context.borrow();
-        let context = context_ref
-            .as_ref()
-            .ok_or(WebWindowError::GraphicsInitializationPending)?;
-        let prepared_window = self
+        let PreparedWebWindow { canvas, graphics } = self
             .prepared_window
             .borrow_mut()
             .take()
             .ok_or(WebWindowError::GraphicsInitializationPending)?;
-        let canvas = prepared_window.canvas;
         let canvas_for_cleanup = canvas.clone();
 
         let window = WebWindow::new(
             handle,
             params,
-            context,
+            graphics,
+            self.graphics_unavailable(),
             canvas,
-            prepared_window.surface,
+            self.paste_key.clone(),
             self.browser_window.clone(),
             self.window_lifecycle.clone(),
             self.active_window.clone(),
@@ -680,6 +682,9 @@ impl Platform for WebPlatform {
     }
 
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        if let Some(brought) = self.paste_key.read() {
+            return self.foreground_executor.spawn(brought.map(Ok));
+        }
         let navigator = self.browser_window.navigator();
         if !clipboard_available(&navigator) {
             return Task::ready(Err(ClipboardReadError::Unavailable));
@@ -707,7 +712,8 @@ impl Platform for WebPlatform {
                     if mime_type == "text/plain" {
                         match read_clipboard_item_text(&item, &mime_type).await {
                             Ok(text) if !text.is_empty() => {
-                                entries.push(ClipboardEntry::String(ClipboardString::new(text)));
+                                let text = ClipboardString::new(with_line_ends(text));
+                                entries.push(ClipboardEntry::String(text));
                             }
                             Ok(_) => {}
                             Err(error) => log_clipboard_entry_error(&mime_type, &error),

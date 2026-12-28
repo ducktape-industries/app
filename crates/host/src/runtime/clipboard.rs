@@ -1,6 +1,6 @@
 //! The clipboard, read and written on the window thread for one view. A browser's page is answered
-//! late, once the person lets it read, so a read starts under the press and is waited for; it may refuse
-//! a write, so a view hears of one only once the clipboard has it.
+//! late, with what its paste key brings or once the person lets it read, so a read starts under the press
+//! and is waited for; it may refuse a write, so a view hears of one only once the clipboard has it.
 //! `clipboard.files` holds the files and pictures as a pick's are (`picker`), its text beside them.
 #[cfg(feature = "ui")]
 use super::Seat;
@@ -203,7 +203,8 @@ fn image(view: &mut View, id: u64, picture: methods::SaveFile, cx: &mut Context<
 fn files(view: &mut View, id: u64, read: Task<Read>) {
     let (held, pasted) = (view.picker.held(), view.by_hand.pasted());
     kernel::spawn_reply(view, id, async move {
-        let (mut text, mut paths, mut pictures) = (String::new(), Vec::new(), Vec::new());
+        let (mut text, mut paths) = (String::new(), Vec::new());
+        let mut pictures = Vec::new();
         for entry in seen(read.await)? {
             match entry {
                 ClipboardEntry::String(value) => {
@@ -215,23 +216,14 @@ fn files(view: &mut View, id: u64, read: Task<Read>) {
                 }
                 ClipboardEntry::Image(image) => {
                     let name = format!("image.{}", image.format.extension());
-                    pictures.push((name, image.bytes));
+                    let shell = crate::contract::os().files();
+                    pictures.push(picker::copied(shell, name, image.bytes));
                 }
             }
         }
-        let opened = rt::task::blocking(move || {
-            let mut files = pictures
-                .into_iter()
-                .map(|(name, bytes)| crate::files::Opened::bytes(name, &bytes))
-                .collect::<Result<Vec<_>, _>>()
-                .map(crate::files::handles)
-                .map_err(picker::fault)?;
-            files.extend(picker::open_paths(paths)?);
-            Ok(files)
-        });
-        let files = opened
-            .await
-            .unwrap_or_else(|error| Err(picker::fault(error.to_string())))?;
+        let opened = picker::opened(crate::contract::os().files(), paths);
+        let mut files = futures::future::try_join_all(pictures).await?;
+        files.extend(opened.await.map_err(picker::unopened)?);
         let files = held.hold(files);
         Ok(wire::encode(&methods::Pasted { files, text }))
     });

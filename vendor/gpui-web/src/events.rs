@@ -14,9 +14,11 @@ use gpui::{
     MouseUpEvent, NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
     ScrollSource, TouchEvent, TouchId, TouchPhase, point, px,
 };
+use gpui_renderer_wgpu::WebBackendPreference;
 use wasm_bindgen::prelude::*;
 
 use crate::ime_mirror::ImeMirror;
+use crate::paste::{KeyWent, with_line_ends};
 use crate::window::WebWindowInner;
 
 pub struct WebEventListeners {
@@ -196,8 +198,28 @@ impl WebWindowInner {
         handles.extend(self.register_appearance_change());
         handles.extend(self.register_fullscreen_change());
         handles.extend(self.register_viewport_changes());
+        handles.extend(self.register_graphics_loss());
 
         WebEventListeners { _handles: handles }
+    }
+
+    /// What a canvas hears of its WebGL context alone. The browser gives a lost one back only to a
+    /// page that kept it from its default, which is to leave it lost.
+    fn register_graphics_loss(self: &Rc<Self>) -> [EventListenerHandle; 2] {
+        let canvas: &web_sys::EventTarget = self.canvas.as_ref();
+        let lost = Rc::clone(self);
+        let restored = Rc::clone(self);
+        [
+            EventListenerHandle::add(canvas, "webglcontextlost", move |event| {
+                event.unchecked_ref::<web_sys::Event>().prevent_default();
+                lost.state.borrow().renderer.device_errors().lose();
+            }),
+            EventListenerHandle::add(canvas, "webglcontextrestored", move |_| {
+                wasm_bindgen_futures::spawn_local(
+                    Rc::clone(&restored).renew_graphics(WebBackendPreference::WebGl),
+                );
+            }),
+        ]
     }
 
     fn register_viewport_changes(self: &Rc<Self>) -> Vec<EventListenerHandle> {
@@ -284,6 +306,7 @@ impl WebWindowInner {
         self.listen("pointerdown", move |event: JsValue| {
             let event: web_sys::PointerEvent = event.unchecked_into();
             event.prevent_default();
+            this.paste_key.is_past();
 
             let pointer_type = event.pointer_type();
             let position = this.position_of(&event);
@@ -793,7 +816,8 @@ impl WebWindowInner {
             let event: web_sys::DragEvent = event.unchecked_into();
             event.prevent_default();
             let entered = FILE_DRAG.replace(false);
-            let paths = hold_dropped_files(&event);
+            let transfer = event.data_transfer();
+            let paths = transfer.map_or_else(Vec::new, |transfer| hold_files(&transfer));
             if paths.is_empty() {
                 if entered {
                     this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Exited));
@@ -858,6 +882,10 @@ impl WebWindowInner {
             };
             let is_written_by_the_browser =
                 is_written_by_the_browser(&event, &keystroke, this.is_mac);
+            let pastes = keystroke.pastes();
+            if pastes {
+                this.paste_key.goes_down();
+            }
 
             let result = this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
                 keystroke,
@@ -865,10 +893,22 @@ impl WebWindowInner {
                 prefer_character_input: false,
             }));
 
+            let went = match &result {
+                Some(result) if result.held => KeyWent::Held,
+                Some(result) if !result.propagate => KeyWent::ToTheApp,
+                _ => KeyWent::ToTheBrowser,
+            };
+            if pastes {
+                this.paste_key.went(went);
+            } else if went != KeyWent::Held {
+                this.paste_key.is_past();
+            }
+
             if let Some(result) = result {
                 if !result.propagate {
-                    // What such a key writes comes by an event after it, and waits behind it.
-                    let is_left_to_the_browser = result.held && is_written_by_the_browser;
+                    // What such a key writes comes by an event after it, and waits behind it. What
+                    // a paste key brings comes so too, to the app that took the key.
+                    let is_left_to_the_browser = pastes || result.held && is_written_by_the_browser;
                     if !is_left_to_the_browser {
                         event.prevent_default();
                     }
@@ -1173,7 +1213,7 @@ impl WebWindowInner {
     /// application-level paste action would behave.
     fn register_paste(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("paste", move |event: JsValue| {
+        self.listen_keys("paste", move |event: JsValue| {
             let event: web_sys::ClipboardEvent = event.unchecked_into();
             let Some(clipboard_data) = event.clipboard_data() else {
                 return;
@@ -1181,7 +1221,24 @@ impl WebWindowInner {
             let text = clipboard_data
                 .get_data("text/plain")
                 .ok()
-                .filter(|text| !text.is_empty());
+                .filter(|text| !text.is_empty())
+                .map(with_line_ends);
+
+            if this.paste_key.is_awaited() {
+                let mut entries = Vec::new();
+                if let Some(text) = &text {
+                    entries.push(ClipboardEntry::String(ClipboardString::new(text.clone())));
+                }
+                let paths = hold_files(&clipboard_data);
+                if !paths.is_empty() {
+                    let paths = ExternalPaths(paths.into_iter().collect());
+                    entries.push(ClipboardEntry::ExternalPaths(paths));
+                }
+                if this.paste_key.brings(ClipboardItem { entries }) {
+                    event.prevent_default();
+                    return;
+                }
+            }
 
             // File handles must be collected synchronously: the browser
             // clears `clipboardData`'s item list once this handler returns,
@@ -1461,10 +1518,7 @@ fn carries_files(event: &web_sys::DragEvent) -> bool {
     })
 }
 
-fn hold_dropped_files(event: &web_sys::DragEvent) -> Vec<PathBuf> {
-    let Some(transfer) = event.data_transfer() else {
-        return Vec::new();
-    };
+fn hold_files(transfer: &web_sys::DataTransfer) -> Vec<PathBuf> {
     let drop = DROPS.with(|drops| {
         drops.set(drops.get() + 1);
         drops.get()
@@ -1480,6 +1534,9 @@ fn hold_dropped_files(event: &web_sys::DragEvent) -> Vec<PathBuf> {
             (path, file)
         })
         .collect();
+    if files.is_empty() {
+        return Vec::new();
+    }
     DROPPED.with(|held| {
         let mut held = held.borrow_mut();
         held.clear();
@@ -1493,7 +1550,7 @@ fn hold_dropped_files(event: &web_sys::DragEvent) -> Vec<PathBuf> {
     })
 }
 
-/// The `File` the last drop holds under `path`, which it then holds no more.
+/// The `File` the last drop or paste holds under `path`, which it then holds no more.
 pub fn take_dropped_file(path: &Path) -> Option<web_sys::File> {
     DROPPED.with(|held| held.borrow_mut().remove(path))
 }

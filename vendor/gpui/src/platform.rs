@@ -3674,8 +3674,9 @@ impl ClipboardItem {
         }
     }
 
-    /// Concatenates together all the ClipboardString entries in the item.
-    /// Returns None if there were no ClipboardString entries.
+    /// The words of the item: its ClipboardString entries, or where it has none, the paths of the
+    /// files it names. A page has words alone: a path there is its own name for a file the browser
+    /// handed it, which says nothing to a person.
     pub fn text(&self) -> Option<String> {
         let mut answer = String::new();
 
@@ -3685,7 +3686,7 @@ impl ClipboardItem {
             }
         }
 
-        if answer.is_empty() {
+        if answer.is_empty() && !cfg!(target_family = "wasm") {
             for entry in self.entries.iter() {
                 if let ClipboardEntry::ExternalPaths(paths) = entry {
                     for path in &paths.0 {

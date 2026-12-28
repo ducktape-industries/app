@@ -509,6 +509,44 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_read_a_paste_key_caused_waits_for_what_the_key_brings() {
+        use futures::FutureExt as _;
+        use gpui_kit::ClipboardItem;
+        use gpui_kit::web::{KeyWent, PasteKey};
+        let copied = || ClipboardItem::new_string("two".into());
+        let paste = PasteKey::default();
+        paste.goes_down();
+        paste.went(KeyWent::ToTheApp);
+        let mut read = paste.read().expect("the key brings something");
+        assert_eq!((&mut read).now_or_never(), None);
+        paste.is_past();
+        assert!(paste.read().is_none(), "read after another press");
+        assert!(paste.brings(copied()), "the field pasted it too");
+        assert_eq!(read.now_or_never(), Some(Some(copied())));
+
+        paste.goes_down();
+        paste.went(KeyWent::Held);
+        assert!(!paste.brings(copied()), "nobody took the key yet");
+        let read = paste.read().expect("the key may still be the app's");
+        assert_eq!(read.now_or_never(), Some(Some(copied())));
+
+        paste.goes_down();
+        paste.went(KeyWent::ToTheBrowser);
+        assert!(!paste.is_awaited() && paste.read().is_none());
+    }
+
+    #[wasm_bindgen_test]
+    fn a_pasted_files_path_is_no_words() {
+        use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths};
+        let picture = std::path::PathBuf::from("/dropped/1/0/image.png");
+        let picture = ClipboardEntry::ExternalPaths(ExternalPaths([picture].into_iter().collect()));
+        let words = ClipboardEntry::String(ClipboardString::new("two".into()));
+        let says = |entries| ClipboardItem { entries }.text();
+        assert_eq!(says(vec![picture.clone()]), None);
+        assert_eq!(says(vec![picture, words]), Some("two".into()));
+    }
+
+    #[wasm_bindgen_test]
     async fn a_page_opened_from_the_app_gets_no_hold_on_it() {
         let channel = web_sys::BroadcastChannel::new("a-page-opened-from-the-app").unwrap();
         let (told, heard) = futures::channel::oneshot::channel::<Option<bool>>();

@@ -30,6 +30,8 @@ pub struct WgpuContext {
 #[derive(Default)]
 pub struct DeviceErrorState {
     lost: AtomicBool,
+    #[cfg(target_family = "wasm")]
+    when_lost: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     last_error: Mutex<(u64, Option<String>)>,
 }
 
@@ -41,7 +43,7 @@ impl DeviceErrorState {
             move |reason, message| {
                 log::error!("wgpu device lost: reason={reason:?}, message={message}");
                 if reason != wgpu::DeviceLostReason::Destroyed {
-                    errors.lost.store(true, Ordering::Relaxed);
+                    errors.lose();
                 }
             }
         });
@@ -55,6 +57,29 @@ impl DeviceErrorState {
     /// Returns true if the GPU device was lost (e.g., due to driver crash, suspend/resume).
     pub fn device_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Says that the device is gone. wgpu says so for a device it hears of; a page says it for
+    /// its WebGL context, whose loss the browser tells the canvas alone.
+    pub fn lose(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+        #[cfg(target_family = "wasm")]
+        {
+            let told = self.when_lost.lock().take();
+            if let Some(told) = told {
+                told();
+            }
+        }
+    }
+
+    /// Calls `told` once the device is lost, or at once where it is already: a page that shows
+    /// nothing new asks for no frame, so it would not learn of the loss by drawing.
+    #[cfg(target_family = "wasm")]
+    pub fn when_lost(&self, told: impl FnOnce() + Send + 'static) {
+        if self.device_lost() {
+            return told();
+        }
+        *self.when_lost.lock() = Some(Box::new(told));
     }
 
     fn record(&self, error: String) {

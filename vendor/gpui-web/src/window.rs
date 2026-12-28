@@ -5,7 +5,8 @@ use crate::events::{
     keystroke_inserts_text,
 };
 use crate::ime_mirror::ImeMirror;
-use crate::platform::WebWindowLifecycle;
+use crate::paste::PasteKey;
+use crate::platform::{GraphicsUnavailable, WebWindowLifecycle};
 use crate::viewport::WebViewport;
 use std::sync::Arc;
 use std::{cell::Cell, cell::RefCell, rc::Rc};
@@ -19,7 +20,10 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
     WindowInsets, WindowParams, WindowVisibility, px,
 };
-use gpui_renderer_wgpu::{WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_renderer_wgpu::{
+    PreparedWebGraphics, WebBackendPreference, WgpuBackend, WgpuContext, WgpuRenderer,
+    WgpuSurfaceConfig,
+};
 use wasm_bindgen::prelude::*;
 
 #[derive(Default)]
@@ -58,6 +62,8 @@ pub(crate) struct WebWindowMutableState {
 pub(crate) struct WebWindowInner {
     pub(crate) browser_window: web_sys::Window,
     pub(crate) canvas: web_sys::HtmlCanvasElement,
+    graphics_unavailable: GraphicsUnavailable,
+    pub(crate) paste_key: Rc<PasteKey>,
     pub(crate) ime_mirror: Rc<ImeMirror>,
     pub(crate) a11y: WebA11y,
     pub(crate) viewport: RefCell<WebViewport>,
@@ -150,9 +156,10 @@ impl WebWindow {
     pub(crate) fn new(
         _handle: AnyWindowHandle,
         _params: WindowParams,
-        context: &WgpuContext,
+        PreparedWebGraphics { context, surface }: PreparedWebGraphics,
+        graphics_unavailable: GraphicsUnavailable,
         canvas: web_sys::HtmlCanvasElement,
-        surface: wgpu::Surface<'static>,
+        paste_key: Rc<PasteKey>,
         browser_window: web_sys::Window,
         lifecycle: Rc<Cell<WebWindowLifecycle>>,
         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
@@ -175,7 +182,7 @@ impl WebWindow {
             transparent: false,
             preferred_present_mode: None,
         };
-        let renderer = WgpuRenderer::new_from_surface(context, surface, renderer_config)?;
+        let renderer = WgpuRenderer::new_from_surface(&context, surface, renderer_config)?;
 
         let touch_input = browser_window
             .match_media("(pointer: coarse)")
@@ -216,6 +223,8 @@ impl WebWindow {
         let inner = Rc::new(WebWindowInner {
             browser_window,
             canvas,
+            graphics_unavailable,
+            paste_key,
             ime_mirror,
             a11y,
             viewport: RefCell::new(viewport),
@@ -240,6 +249,7 @@ impl WebWindow {
         });
 
         reader.reads(&inner);
+        inner.renew_graphics_once_lost(&context);
 
         let raf_closure = inner.create_raf_closure();
         inner.wake_frame_loop();
@@ -394,17 +404,7 @@ impl WebWindow {
             // Render synchronously here so the newly resized CSS canvas is
             // never presented with its previous backing image stretched into
             // the new viewport dimensions.
-            inner.with_callback(
-                |callbacks| &mut callbacks.request_frame,
-                |callback| {
-                    callback(RequestFrameOptions {
-                        require_presentation: true,
-                        force_render: true,
-                        signal_at: None,
-                        signal_source: FrameRequestSource::NativeCallback,
-                    })
-                },
-            );
+            inner.draw_whole();
         })
     }
 }
@@ -496,6 +496,69 @@ impl WebWindowInner {
         *self.raf_function.borrow_mut() = Some(js_func);
 
         closure
+    }
+
+    fn draw_whole(&self) {
+        self.with_callback(
+            |callbacks| &mut callbacks.request_frame,
+            |callback| {
+                callback(RequestFrameOptions {
+                    require_presentation: true,
+                    force_render: true,
+                    signal_at: None,
+                    signal_source: FrameRequestSource::NativeCallback,
+                })
+            },
+        );
+    }
+
+    /// Opens the canvas's graphics anew once the browser has taken them away, as it takes every
+    /// page's when its graphics process ends: a driver is updated or reset, or a computer wakes.
+    /// WebGPU gives another device as soon as it is asked. A WebGL context comes back by itself,
+    /// and the canvas hears when (`register_graphics_loss`).
+    fn renew_graphics_once_lost(self: &Rc<Self>, context: &WgpuContext) {
+        if context.backend() != WgpuBackend::BrowserWebGpu {
+            return;
+        }
+        let (told, lost) = futures::channel::oneshot::channel();
+        context.errors().when_lost(move || {
+            told.send(()).ok();
+        });
+        let inner = Rc::downgrade(self);
+        wasm_bindgen_futures::spawn_local(async move {
+            if lost.await.is_ok()
+                && let Some(inner) = inner.upgrade()
+            {
+                inner.renew_graphics(WebBackendPreference::WebGpu).await;
+            }
+        });
+    }
+
+    /// Draws on from another device, with the window and all it holds as it was. Where the browser
+    /// gives none, whoever shows the page says so: it cannot draw that itself.
+    pub(crate) async fn renew_graphics(self: Rc<Self>, backend: WebBackendPreference) {
+        let renewed = match WgpuContext::new_web(&self.canvas, backend).await {
+            Ok(graphics) => self.draw_on(graphics),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = renewed {
+            log::error!("The page's graphics were lost and none came anew: {error:#}");
+            (self.graphics_unavailable)(&error);
+        }
+    }
+
+    fn draw_on(
+        self: &Rc<Self>,
+        PreparedWebGraphics { context, surface }: PreparedWebGraphics,
+    ) -> anyhow::Result<()> {
+        {
+            let mut state = self.state.borrow_mut();
+            state.renderer.recover(&context, surface)?;
+            state.max_texture_dimension = context.device.limits().max_texture_dimension_2d;
+        }
+        self.renew_graphics_once_lost(&context);
+        self.draw_whole();
+        Ok(())
     }
 
     pub(crate) fn wake_frame_loop(&self) {

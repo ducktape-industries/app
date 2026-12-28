@@ -28,6 +28,8 @@ mod keyboard;
 #[cfg(target_family = "wasm")]
 mod logging;
 #[cfg(target_family = "wasm")]
+mod paste;
+#[cfg(target_family = "wasm")]
 mod platform;
 #[cfg(any(target_family = "wasm", test))]
 mod run_replacements;
@@ -56,6 +58,8 @@ pub use http_client::{FetchCredentials, FetchHttpClient};
 pub use keyboard::WebKeyboardLayout;
 #[cfg(target_family = "wasm")]
 pub use logging::init_logging;
+#[cfg(target_family = "wasm")]
+pub use paste::{KeyWent, PasteKey};
 #[cfg(target_family = "wasm")]
 pub use platform::{WebPlatform, WebWindowError};
 #[cfg(target_family = "wasm")]

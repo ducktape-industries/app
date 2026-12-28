@@ -400,19 +400,10 @@ pub(super) fn dropped(
     paths: Vec<PathBuf>,
 ) -> tokio::sync::oneshot::Receiver<Phrase> {
     let held = view.picker.held.clone();
-    let shell = crate::contract::os()
-        .files()
-        .and_then(|files| files.dropped(&paths));
+    let opened = opened(crate::contract::os().files(), paths);
     let (tell, unopened) = tokio::sync::oneshot::channel();
     kernel::spawn_event(view, async move {
-        let opened = match shell {
-            Some(opened) => opened,
-            None => rt::task::blocking(move || crate::files::open_paths(paths))
-                .await
-                .unwrap_or_else(|error| Err(words::own(error.to_string())))
-                .map(crate::files::handles),
-        };
-        match opened {
+        match opened.await {
             Ok(files) => Some(wire::Event::FileDrop {
                 handler,
                 files: held.hold(files),
@@ -426,11 +417,54 @@ pub(super) fn dropped(
     unopened
 }
 
+/// The files a drop or a paste named by `paths`: the shell's own where it holds them, as a browser
+/// gives a page a file and no path to it, else the disk's.
 #[cfg(any(feature = "ui", test))]
-pub(super) fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Box<dyn Picked>>, wire::Error> {
+pub(super) fn opened(
+    shell: Option<&dyn Files>,
+    paths: Vec<PathBuf>,
+) -> impl std::future::Future<Output = Result<Vec<Box<dyn Picked>>, Phrase>> + use<> {
+    let held = shell.and_then(|files| files.dropped(&paths));
+    async move {
+        if let Some(held) = held {
+            return held;
+        }
+        rt::task::blocking(move || crate::files::open_paths(paths))
+            .await
+            .unwrap_or_else(|error| Err(words::own(error.to_string())))
+            .map(crate::files::handles)
+    }
+}
+
+/// A picture off the clipboard, held outside the app's memory for as long as a view keeps it: by the
+/// shell where there is no disk, as in a browser's page, else in a file without a name.
+#[cfg(any(feature = "ui", test))]
+pub(super) fn copied(
+    shell: Option<&dyn Files>,
+    name: String,
+    bytes: Vec<u8>,
+) -> impl std::future::Future<Output = Result<Box<dyn Picked>, wire::Error>> + use<> {
+    let held = shell.and_then(|files| files.hold(&name, &bytes));
+    async move {
+        if let Some(held) = held {
+            return held.map_err(fault);
+        }
+        let written = rt::task::blocking(move || crate::files::Opened::bytes(name, &bytes)).await;
+        let written = written.unwrap_or_else(|error| Err(error.to_string()));
+        Ok(Box::new(written.map_err(fault)?))
+    }
+}
+
+#[cfg(any(feature = "ui", test))]
+pub(super) fn unopened(why: Phrase) -> wire::Error {
+    fault(why.of(Tongue::English).to_string())
+}
+
+#[cfg(any(feature = "ui", test))]
+fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Box<dyn Picked>>, wire::Error> {
     crate::files::open_paths(paths)
         .map(crate::files::handles)
-        .map_err(|why| fault(why.of(Tongue::English).to_string()))
+        .map_err(unopened)
 }
 
 #[cfg(any(feature = "ui", test))]
@@ -555,6 +589,23 @@ mod tests {
         assert!(dropped(&view, 3, vec![file]).blocking_recv().is_err());
     }
 
+    #[test]
+    fn a_pasted_file_is_the_shells_where_it_holds_it_and_else_the_disks() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tape.txt");
+        std::fs::write(&file, b"tape").unwrap();
+        let name = |shell: Shell| {
+            let files = run(opened(Some(&shell), vec![file.clone()])).ok().unwrap();
+            files[0].name().to_owned()
+        };
+        let held: Box<dyn Picked> = Box::new(InParts {
+            name: "budget.xlsx".into(),
+            bytes: Vec::new(),
+        });
+        assert_eq!(name(shell(Some(Ok(Some(vec![held]))))), "budget.xlsx");
+        assert_eq!(name(shell(None)), "tape.txt");
+    }
+
     struct InParts {
         name: String,
         bytes: Vec<u8>,
@@ -596,6 +647,11 @@ mod tests {
             if let Some(picked) = self.picked.lock().unwrap().take() {
                 done(picked);
             }
+        }
+
+        fn dropped(&self, _: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, Phrase>> {
+            let held = self.picked.lock().unwrap().take()?;
+            Some(Ok(held.unwrap().unwrap_or_default()))
         }
 
         fn keep(
@@ -665,8 +721,8 @@ mod tests {
     #[test]
     fn a_pasted_picture_is_held_in_a_file_and_read_as_one() {
         let held = Held::default();
-        let picture = crate::files::Opened::bytes("image.png".into(), b"picture").unwrap();
-        let picked = held.hold(crate::files::handles(vec![picture]));
+        let picture = run(copied(None, "image.png".into(), b"picture".to_vec()));
+        let picked = held.hold(vec![picture.ok().unwrap()]);
         assert_eq!((picked[0].name.as_str(), picked[0].size), ("image.png", 7));
         assert_eq!(read(&held, 1, 2, 3), b"ctu");
     }

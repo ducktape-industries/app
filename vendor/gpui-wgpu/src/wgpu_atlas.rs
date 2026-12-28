@@ -276,6 +276,7 @@ impl WgpuAtlas {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();
             textures.color_texture_format = context.color_texture_format();
+            textures.max_texture_size = context.device.limits().max_texture_dimension_2d;
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
             textures.dropped_textures = false;

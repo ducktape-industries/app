@@ -728,9 +728,16 @@ pub trait Files: Send + Sync {
         done(Err("This device has no native file viewer.".into()));
         Box::new(|| {})
     }
-    /// The files a drop delivered as `paths` where the shell holds them; `None` opens them from disk.
+    /// The files a drop or a paste delivered as `paths` where the shell holds them; `None` opens them
+    /// from disk.
     fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, Phrase>> {
         let _ = paths;
+        None
+    }
+    /// A picture off the clipboard, where the shell keeps its bytes itself; `None` has a file on the
+    /// disk hold them.
+    fn hold(&self, name: &str, bytes: &[u8]) -> Option<Result<Box<dyn Picked>, String>> {
+        let _ = (name, bytes);
         None
     }
 }

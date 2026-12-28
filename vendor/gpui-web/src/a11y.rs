@@ -103,9 +103,11 @@ impl WebWindowInner {
         let act = {
             let this = Rc::downgrade(self);
             move |request| {
-                if let Some(this) = this.upgrade()
-                    && let Some(callbacks) = this.a11y.callbacks.borrow().as_ref()
-                {
+                let Some(this) = this.upgrade() else {
+                    return;
+                };
+                this.paste_key.is_past();
+                if let Some(callbacks) = this.a11y.callbacks.borrow().as_ref() {
                     (callbacks.action)(request);
                 }
             }

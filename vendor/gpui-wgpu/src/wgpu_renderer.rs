@@ -1142,12 +1142,6 @@ impl WgpuRenderer {
     pub fn draw(&mut self, scene: &Scene) -> bool {
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
-            if matches!(self.state, RendererState::Ready { .. }) {
-                log::error!(
-                    "Browser graphics context was lost; rendering has stopped. Reload the page to recover."
-                );
-                self.unconfigure_surface();
-            }
             return false;
         }
 
@@ -2362,14 +2356,7 @@ impl WgpuRenderer {
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
 
-        let config = WgpuSurfaceConfig {
-            size: gpui::Size {
-                width: gpui::DevicePixels(self.surface_config.width as i32),
-                height: gpui::DevicePixels(self.surface_config.height as i32),
-            },
-            transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
-            preferred_present_mode: Some(self.surface_config.present_mode),
-        };
+        let config = self.config_as_it_stands();
 
         let surface = if needs_new_context {
             log::warn!("GPU device lost, recreating context...");
@@ -2403,17 +2390,57 @@ impl WgpuRenderer {
         let gpu_context = Rc::clone(gpu_context);
         let ctx_ref = gpu_context.borrow();
         let context = ctx_ref.as_ref().expect("context should exist");
-
-        self.state = RendererState::Released;
-        self.atlas.handle_device_lost(context);
-
-        let is_bgr = self.is_bgr;
-        *self = Self::new_internal(
+        self.draw_on(
             Some(gpu_context.clone()),
             context,
             surface,
             config,
             needs_new_context,
+        )
+    }
+
+    /// Recovers from a lost GPU device on the `context` and `surface` a page opened anew for the
+    /// same canvas with [`WgpuContext::new_web`], which only the caller can await.
+    #[cfg(target_family = "wasm")]
+    pub fn recover(
+        &mut self,
+        context: &WgpuContext,
+        surface: wgpu::Surface<'static>,
+    ) -> anyhow::Result<()> {
+        let config = self.config_as_it_stands();
+        self.draw_on(None, context, surface, config, false)
+    }
+
+    fn config_as_it_stands(&self) -> WgpuSurfaceConfig {
+        WgpuSurfaceConfig {
+            size: gpui::Size {
+                width: gpui::DevicePixels(self.surface_config.width as i32),
+                height: gpui::DevicePixels(self.surface_config.height as i32),
+            },
+            transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
+            preferred_present_mode: Some(self.surface_config.present_mode),
+        }
+    }
+
+    /// Takes up another device, keeping the atlas its window holds.
+    fn draw_on(
+        &mut self,
+        gpu_context: Option<GpuContext>,
+        context: &WgpuContext,
+        surface: wgpu::Surface<'static>,
+        config: WgpuSurfaceConfig,
+        surface_configured: bool,
+    ) -> anyhow::Result<()> {
+        self.state = RendererState::Released;
+        self.atlas.handle_device_lost(context);
+
+        let is_bgr = self.is_bgr;
+        *self = Self::new_internal(
+            gpu_context,
+            context,
+            surface,
+            config,
+            surface_configured,
             self.compositor_gpu,
             self.atlas.clone(),
         )?;
@@ -2421,6 +2448,12 @@ impl WgpuRenderer {
 
         log::info!("GPU recovery complete");
         Ok(())
+    }
+
+    /// What this renderer's device says of itself.
+    #[cfg(target_family = "wasm")]
+    pub fn device_errors(&self) -> &Arc<DeviceErrorState> {
+        &self.device_errors
     }
 }
 

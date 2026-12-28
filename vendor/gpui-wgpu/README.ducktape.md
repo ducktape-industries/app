@@ -71,3 +71,9 @@ Published sources and the Apache-2.0 license retained.
   knows stands as drawn).
   Files: `src/wgpu_renderer.rs`.
   Tests: none, the renderer is made on a graphics device.
+- **A page's renderer recovers from a lost device.** `recover` is there on the web too, with the context and the surface
+  its window opened anew, and both ways end in `draw_on`. `DeviceErrorState::when_lost` tells the window of a loss, which a
+  page that draws nothing new would not notice, and `lose` marks one the canvas alone hears of, a WebGL context's. What
+  the page does with them is in `vendor/gpui-web/README.ducktape.md` (The page draws on after its graphics are lost).
+  Files: `src/wgpu_context.rs`, `src/wgpu_renderer.rs`, `src/wgpu_atlas.rs`.
+  Tests: none, the renderer is made on a graphics device.

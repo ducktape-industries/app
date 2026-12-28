@@ -275,13 +275,22 @@ impl Files for WebFiles {
                         .ok_or_else(|| {
                             let name = path.file_name().unwrap_or_default().to_string_lossy();
                             phrase(
-                                format!("{name} could not be opened. Drop it again."),
-                                format!("{name}을(를) 열지 못했습니다. 다시 끌어다 놓으세요."),
+                                format!("{name} could not be opened. Add it again."),
+                                format!("{name}을(를) 열지 못했습니다. 다시 추가하세요."),
                             )
                         })
                 })
                 .collect(),
         )
+    }
+
+    fn hold(&self, name: &str, bytes: &[u8]) -> Option<Result<Box<dyn Picked>, String>> {
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let file = web_sys::File::new_with_u8_array_sequence(&parts, name);
+        Some(match file {
+            Ok(file) => Ok(Box::new(WebPicked::held(file))),
+            Err(error) => Err(super::logged(&error)),
+        })
     }
 
     fn keep(&self, name: &str, parts: Parts, done: KeepDone) -> Unkeep {
@@ -351,6 +360,14 @@ mod tests {
         assert_eq!((picked.name(), picked.len()), ("tape.txt", 9));
         assert_eq!(read(&picked, 5, 4).await.unwrap(), b"tape");
         assert_eq!(read(&picked, 0, 4).await.unwrap(), b"duck");
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_picture_off_the_clipboard_is_held_as_a_picked_file_is() {
+        let held = WebFiles.hold("image.png", b"picture");
+        let picture = held.expect("the page has no disk").expect("held");
+        assert_eq!((picture.name(), picture.len()), ("image.png", 7));
+        assert_eq!(read(&*picture, 2, 3).await.unwrap(), b"ctu");
     }
 
     #[wasm_bindgen_test]
