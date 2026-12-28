@@ -2,7 +2,8 @@
 //! `assets/grammars`), so no network and no cleanup of one can take a language's colours away. The index
 //! (`code/grammars.json`) says which grammar reads a language, by its names, and its module's sha256; the shell hands a
 //! packed file over (`OsServices::grammar`), it is unpacked against `shared`, the runner keeps its module
-//! (`ViewRunner::module`), and the module's `highlight` export answers a text's spans by capture name.
+//! (`ViewRunner::module`), and the module's `highlight` export answers a text's spans by capture name. The languages a
+//! network adds to these are `runtime/kernel/languages.rs`'s.
 #[cfg(feature = "ui")]
 pub mod palette;
 
@@ -45,22 +46,40 @@ struct Index {
     languages: Vec<Indexed>,
 }
 
+/// One language of an index, by its name and by every other name and extension that means it.
 #[derive(serde::Deserialize)]
-struct Indexed {
-    language: String,
+pub(crate) struct Indexed {
+    pub(crate) language: String,
     names: Vec<String>,
+    #[serde(default)]
     module: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Grammar {
+pub(crate) struct Grammar {
     language: Arc<str>,
     module: [u8; 32],
 }
 
 fn index() -> &'static HashMap<String, Grammar> {
     static INDEX: OnceLock<HashMap<String, Grammar>> = OnceLock::new();
-    INDEX.get_or_init(|| read_index(include_str!("code/grammars.json")))
+    INDEX.get_or_init(|| {
+        read_index(include_bytes!("code/grammars.json"), Grammar::indexed)
+            .expect("the grammar index the app carries")
+    })
+}
+
+impl Grammar {
+    fn indexed(indexed: &Indexed) -> Self {
+        let module = noded_client::hex::hex_decode(&indexed.module)
+            .ok()
+            .and_then(|digest| digest.try_into().ok())
+            .expect("a grammar's module is named by its sha256");
+        Self {
+            language: indexed.language.as_str().into(),
+            module,
+        }
+    }
 }
 
 /// The sha256 of each module the app carries, which is what the runner keeps its code by.
@@ -68,63 +87,73 @@ pub(crate) fn modules() -> impl Iterator<Item = [u8; 32]> {
     index().values().map(|grammar| grammar.module)
 }
 
-fn read_index(json: &str) -> HashMap<String, Grammar> {
-    let index: Index = serde_json::from_str(json).expect("the grammar index the app carries");
-    let mut named = HashMap::new();
+/// What each name in an index means, as `of` makes it of the name's language: the first to give a name keeps it.
+pub(crate) fn read_index<T: Clone>(
+    json: &[u8],
+    of: impl Fn(&Indexed) -> T,
+) -> serde_json::Result<HashMap<String, T>> {
+    let index: Index = serde_json::from_slice(json)?;
+    let mut by_name = HashMap::new();
     for indexed in index.languages {
-        let module = noded_client::hex::hex_decode(&indexed.module)
-            .ok()
-            .and_then(|digest| digest.try_into().ok())
-            .expect("a grammar's module is named by its sha256");
-        let grammar = Grammar {
-            language: indexed.language.as_str().into(),
-            module,
-        };
+        let meant = of(&indexed);
         for name in std::iter::once(indexed.language).chain(indexed.names) {
-            named
+            by_name
                 .entry(name.to_lowercase())
-                .or_insert_with(|| grammar.clone());
+                .or_insert_with(|| meant.clone());
         }
     }
-    named
+    Ok(by_name)
 }
 
-/// The grammar that reads `language`: a fence's name, a file's name or its extension.
-fn named<'a>(index: &'a HashMap<String, Grammar>, language: &str) -> Option<&'a Grammar> {
+/// The names an index may know `language` by, the nearest first: a fence's name, a file's name, its extension.
+pub(crate) fn names(language: &str) -> impl Iterator<Item = String> + use<> {
     let language = language.trim().to_lowercase();
-    let file = language.rsplit('/').next().unwrap_or_default();
-    let extension = file.rsplit_once('.').map(|(_, extension)| extension);
-    [Some(language.as_str()), Some(file), extension]
+    let file = language.rsplit('/').next().unwrap_or_default().to_owned();
+    let extension = (file.rsplit_once('.')).map(|(_, extension)| extension.to_owned());
+    [Some(language), Some(file), extension]
         .into_iter()
         .flatten()
-        .find_map(|name| index.get(name))
 }
 
-type Made = Result<Arc<dyn KeptModule>, Read>;
-type Making = Shared<oneshot::Receiver<Made>>;
+/// The grammar the app carries under `name`.
+pub(crate) fn carried(name: &str) -> Option<&'static Grammar> {
+    index().get(name)
+}
 
-rt::process_wide!(
-    fn kept() -> BTreeMap<[u8; 32], Making> = BTreeMap::new();
-);
+/// The grammar the app carries for `language`.
+pub(crate) fn grammar(language: &str) -> Option<&'static Grammar> {
+    names(language).find_map(|name| carried(&name))
+}
 
-fn making(module: [u8; 32], prepare: rt::Fut<'static, Made>) -> Making {
+/// What is made once, on its own, for everyone who asks while it is on its way and after; all are told what it came to.
+pub(crate) type Making<T> = Shared<oneshot::Receiver<T>>;
+
+pub(crate) fn making<T: Clone + rt::MaybeSend + 'static>(make: rt::Fut<'static, T>) -> Making<T> {
     let (tell, made) = oneshot::channel();
     rt::task::spawn(async move {
-        let made = prepare.await;
-        if matches!(made, Err(Read::Unread)) {
-            kept(|kept| kept.remove(&module));
-        }
-        let _ = tell.send(made);
+        let _ = tell.send(make.await);
     });
     made.shared()
 }
 
+type Made = Result<Arc<dyn KeptModule>, Read>;
+
+rt::process_wide!(
+    fn kept() -> BTreeMap<[u8; 32], Making<Made>> = BTreeMap::new();
+);
+
 async fn made(module: [u8; 32], prepare: impl FnOnce() -> rt::Fut<'static, Made>) -> Made {
-    let making = kept(|kept| {
-        (kept.entry(module))
-            .or_insert_with(|| making(module, prepare()))
-            .clone()
-    });
+    let preparing = || {
+        let prepare = prepare();
+        making(Box::pin(async move {
+            let made = prepare.await;
+            if matches!(made, Err(Read::Unread)) {
+                kept(|kept| kept.remove(&module));
+            }
+            made
+        }))
+    };
+    let making = kept(|kept| kept.entry(module).or_insert_with(preparing).clone());
     making.await.unwrap_or(Err(Read::Unread))
 }
 
@@ -173,11 +202,15 @@ impl Unpacked {
     }
 }
 
-/// `text`'s spans in `language`, read by the module of its grammar.
+/// `text`'s spans in `language`, read by the grammar the app carries for it.
 pub async fn spans(language: &str, text: &str) -> Read {
-    let Some(grammar) = named(index(), language) else {
-        return Read::Plain;
-    };
+    match grammar(language) {
+        Some(grammar) => spans_by(grammar, text).await,
+        None => Read::Plain,
+    }
+}
+
+pub(crate) async fn spans_by(grammar: &Grammar, text: &str) -> Read {
     match made(grammar.module, || Box::pin(prepared(grammar.clone()))).await {
         Ok(module) => read(&grammar.language, &*module, text).await,
         Err(read) => read,
@@ -197,7 +230,13 @@ fn undrawn(language: &str, unanswered: Unanswered) -> Read {
 }
 
 async fn read(language: &str, module: &dyn KeptModule, text: &str) -> Read {
-    match module.call("highlight", text.as_bytes().to_vec()).await {
+    let answer = module.call("highlight", text.as_bytes().to_vec()).await;
+    answered(language, answer, text)
+}
+
+/// `text`'s spans as the module that reads `language` answered them.
+pub(crate) fn answered(language: &str, answer: Result<Vec<u8>, Unanswered>, text: &str) -> Read {
+    match answer {
         Ok(answer) => decoded(&answer, text).map_or(Read::Plain, Read::Spans),
         Err(unanswered) => undrawn(language, unanswered),
     }
@@ -351,17 +390,19 @@ mod tests {
 
     #[test]
     fn a_language_is_named_by_its_name_its_file_or_its_extension() {
-        let index = read_index(&format!(
+        let index = format!(
             r#"{{"languages":[{{"language":"rust","names":["rs"],"module":"{}"}}]}}"#,
             "ab".repeat(32)
-        ));
+        );
+        let index = read_index(index.as_bytes(), Grammar::indexed).expect("an index");
         let rust = Grammar {
             language: "rust".into(),
             module: [0xab; 32],
         };
+        let named = |language: &str| names(language).find_map(|name| index.get(&name));
         for language in ["rust", "Rust", " rs ", "src/main.rs", "main.RS"] {
-            assert_eq!(named(&index, language), Some(&rust), "{language}");
+            assert_eq!(named(language), Some(&rust), "{language}");
         }
-        assert_eq!(named(&index, "notes.txt"), None);
+        assert_eq!(named("notes.txt"), None);
     }
 }

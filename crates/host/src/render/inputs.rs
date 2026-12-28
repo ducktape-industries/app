@@ -754,9 +754,9 @@ impl ViewTree {
         };
         let code = field.code_in();
         let Some(reader) = reader.filter(|_| !code.is_empty()) else {
-            if field.coloured.take().is_some() {
+            (field.coloured, field.colouring) = (None, None);
+            if !field.colours.is_empty() {
                 field.colours.clear();
-                field.colouring = None;
                 field.paint_marks(cx);
             }
             return;
@@ -801,7 +801,6 @@ impl ViewTree {
         }
         if (read.iter()).any(|(_, read)| matches!(read, crate::code::Read::Unread)) {
             field.coloured = None;
-            return;
         }
         field.colours = (read.iter())
             .filter_map(|(from, read)| match read {
@@ -983,6 +982,11 @@ impl Field {
 
     pub(super) fn value(&self, cx: &App) -> String {
         engine!(&self.engine, |state| state.read(cx).value().to_string())
+    }
+
+    #[cfg(test)]
+    pub(super) fn colours(&self) -> &[(wire::TextRange, std::sync::Arc<str>)] {
+        &self.colours
     }
 
     #[cfg(test)]

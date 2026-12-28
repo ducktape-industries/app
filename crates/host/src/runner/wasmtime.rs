@@ -1118,8 +1118,8 @@ impl wasmtime::ResourceLimiter for ViewLimits {
 
 /// The view's exports and the memory their bytes cross in (`wire::abi`).
 /// `snapshot` and `restore` are optional (`ViewInstance`): a program's
-/// notifier hands no state over, and one entered by `Entries::Notifier`
-/// binds neither.
+/// notifier hands no state over, nor does a grammar, and one entered by
+/// anything but `Entries::View` binds neither.
 struct Exports {
     memory: Memory,
     alloc: TypedFunc<u32, u32>,

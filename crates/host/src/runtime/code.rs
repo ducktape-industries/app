@@ -1,5 +1,6 @@
 //! A view's code texts (`code.open`, `code.close`), each kept under the handle its rows name (`CodeLine`) until the view
-//! closes it or goes, and the reader its tree colours them and its other code through (`crate::code`).
+//! closes it or goes, and the reader its tree colours them and its other code through (`crate::code`, and what the
+//! view's network adds to it, `kernel/languages.rs`).
 use super::View;
 use super::wire::{
     self,
@@ -93,12 +94,14 @@ pub struct CodeReader {
 }
 
 impl CodeReader {
-    pub fn new(sources: Sources) -> Self {
+    pub fn on(network: &Arc<super::roster::Network>, sources: Sources) -> Self {
+        let on = super::roster::On::of(network);
         Self {
             sources,
-            spans: Arc::new(|language, text| {
+            spans: Arc::new(move |language, text| {
+                let on = on.clone();
                 let read = super::pictures::answered(async move {
-                    Ok(crate::code::spans(&language, &text).await)
+                    Ok(super::kernel::languages::spans(&on, &language, &text).await)
                 });
                 Box::pin(async move { read.await.unwrap_or(crate::code::Read::Unread) })
             }),

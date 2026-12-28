@@ -148,6 +148,13 @@ programs and then moves the pin here.
   each, and takes one of another device only where that one is later, so every
   network the person opens carries the same ones. Everything else in
   `prefs.json` stays with the device, and so do these where no sidebar is drawn.
+- **Coloured code.** The app carries the grammars that colour code on every network
+  and on none (`crates/host/src/code.rs`). The program in the network's `languages`
+  role adds languages of the network's own, and more names for those the app
+  carries, in custom sections of its code
+  (`crates/host/src/runtime/kernel/languages.rs`; `grammars/README.md`, "A network's
+  own languages"). A module the network wrote runs as a view does, seated and
+  metered; one the app carries runs unbounded.
 - **Back.** Each desktop window and the phone's stack keep one history
   (`crates/host/src/history.rs`), and no view keeps a trail of its own. A visit
   is a seat and the place its view named there (`host.navigate`). A seat handed

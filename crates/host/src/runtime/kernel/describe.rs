@@ -465,34 +465,41 @@ pub(super) mod tests {
 
     /// A node holding a program whose describe section is `wat`.
     fn serving(wat: &str) -> Served {
-        serving_section(::describe::SECTION, &wat::parse_str(wat).unwrap(), vec![])
+        let module = wat::parse_str(wat).unwrap();
+        serving_sections(&[(::describe::SECTION, &module[..])], vec![])
     }
 
     /// A node holding a program, the program's code, and the file its fetch is cached in.
     type Served = (FakeNode, abi::BlobId, std::path::PathBuf);
 
-    /// A node holding a program that carries `section` under `name`, answering `beside` as well.
-    pub(in crate::runtime::kernel) fn serving_section(
-        name: &str,
-        section: &[u8],
+    /// A node holding a program that carries `sections`, each with its name, answering `beside` as well.
+    pub(in crate::runtime::kernel) fn serving_sections(
+        sections: &[(&str, &[u8])],
         beside: Vec<(&'static str, Mode)>,
     ) -> Served {
-        let escaped: String = section.iter().map(|byte| format!("\\{byte:02x}")).collect();
-        let program =
-            wat::parse_str(format!(r#"(module (@custom "{name}" "{escaped}"))"#)).unwrap();
+        let sections: String = (sections.iter())
+            .map(|(name, section)| {
+                let escaped: String = section.iter().map(|byte| format!("\\{byte:02x}")).collect();
+                format!(r#"(@custom "{name}" "{escaped}")"#)
+            })
+            .collect();
+        let program = wat::parse_str(format!("(module {sections})")).unwrap();
         let mut framed = format!("blob {}\0", program.len()).into_bytes();
         framed.extend_from_slice(&program);
         let code = abi::BlobId::Sha256(sha2::Sha256::digest(&framed).into());
-        let cached = crate::backend::dirs()
-            .cache
-            .join("programs")
-            .join(abi::hex(code.digest()));
+        let cached = crate::backend::blobs::kept_path(&code);
         let _ = std::fs::remove_file(&cached);
         let mut routes = beside;
-        routes.push((
-            noded_client::wire::route::BLOBS,
-            Mode::Answer(abi::encode(&vec![Some(framed)])),
-        ));
+        routes.extend([
+            (
+                noded_client::wire::route::BLOBS,
+                Mode::Answer(abi::encode(&vec![Some(framed.clone())])),
+            ),
+            (
+                noded_client::wire::route::BLOB_GET,
+                Mode::Answer(abi::encode(&Some(framed))),
+            ),
+        ]);
         (fake_node(routes), code, cached)
     }
 

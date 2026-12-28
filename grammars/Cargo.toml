@@ -11,6 +11,11 @@ crate-type = ["cdylib"]
 [dependencies]
 arborium = { version = "=2.18.2", default-features = false }
 tree-sitter-nginx = { version = "=1.0.1", optional = true }
+tree-sitter-wesl = { version = "=0.1.0", optional = true }
+
+[package.metadata]
+# The languages the app does not carry: a network's program does (README.md, "A network's own languages").
+apart = ["wgsl"]
 
 [features]
 lang-ada = ["arborium/lang-ada"]
@@ -118,6 +123,7 @@ lang-verilog = ["arborium/lang-verilog"]
 lang-vhdl = ["arborium/lang-vhdl"]
 lang-vim = ["arborium/lang-vim"]
 lang-vue = ["arborium/lang-vue"]
+lang-wgsl = ["dep:tree-sitter-wesl"]
 lang-wit = ["arborium/lang-wit"]
 lang-x86asm = ["arborium/lang-x86asm"]
 lang-xml = ["arborium/lang-xml"]

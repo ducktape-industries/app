@@ -1458,6 +1458,7 @@ version = "0.1.0"
 dependencies = [
  "arborium",
  "tree-sitter-nginx",
+ "tree-sitter-wesl",
 ]
 
 [[package]]
@@ -1524,6 +1525,16 @@ name = "tree-sitter-nginx"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ad358057b6fa3bd3acaab22ab1c866d4746a2417d9f70b7e91cc7cc8732a5716"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-wesl"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a3c7d1b29fb828379d118b16b1ef735cfad38b17dd3e8e52ac33f1adf3eee7e"
 dependencies = [
  "cc",
  "tree-sitter-language",

@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 mod c;
-#[cfg(feature = "lang-nginx")]
-mod nginx;
+#[cfg(any(feature = "lang-nginx", feature = "lang-wgsl"))]
+mod own;
 
 const LANGUAGE: &str = env!("GRAMMAR");
 
@@ -17,10 +17,14 @@ thread_local! {
 
 fn grammars() -> GrammarStore {
     let store = GrammarStore::new();
-    #[cfg(feature = "lang-nginx")]
-    store.insert(LANGUAGE, Arc::new(nginx::grammar()));
+    #[cfg(any(feature = "lang-nginx", feature = "lang-wgsl"))]
+    store.insert(LANGUAGE, Arc::new(own::grammar()));
     store
 }
+
+/// What a network's module is entered by before its first text (`grammars/README.md`); the app's own are not.
+#[unsafe(no_mangle)]
+pub extern "C" fn init() {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: u32) -> *mut u8 {

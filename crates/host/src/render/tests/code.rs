@@ -75,11 +75,8 @@ fn span(range: std::ops::Range<usize>, capture: &str) -> Span {
     }
 }
 
-#[gpui_kit::test]
-fn each_block_of_code_in_a_field_is_read_in_the_language_it_names(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    cx.update(gpui_kit::init);
+/// A field that holds a block of rust, one of sh and one that names no language.
+fn fenced() -> wire::Node {
     let text = "```rust\nfn a\n```\n```sh\nls\n```\n```\nls\n```";
     let block = |range: std::ops::Range<usize>, language: &str| wire::TextMark {
         range: range.into(),
@@ -91,8 +88,16 @@ fn each_block_of_code_in_a_field_is_read_in_the_language_it_names(
     if let wire::Node::Field { marks, .. } = &mut field {
         *marks = vec![block(7..13, "rust"), block(22..26, "sh"), block(33..37, "")].into();
     }
+    field
+}
+
+#[gpui_kit::test]
+fn each_block_of_code_in_a_field_is_read_in_the_language_it_names(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
     let (reader, _, asked) = reading(vec![span(1..3, "keyword")]);
-    let (_tree, _native) = drawn(ViewTree::new(field).with_code(reader), cx);
+    let (_tree, _native) = drawn(ViewTree::new(fenced()).with_code(reader), cx);
     assert_eq!(
         *asked.lock().unwrap(),
         [
@@ -100,6 +105,27 @@ fn each_block_of_code_in_a_field_is_read_in_the_language_it_names(
             ("sh".into(), "\nls\n".into())
         ]
     );
+}
+
+#[gpui_kit::test]
+fn a_block_in_a_language_not_known_yet_leaves_the_others_their_colours(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let reader = CodeReader::of(Sources::default(), |language, _| {
+        let read = match &*language {
+            "rust" => Read::Spans([span(1..3, "keyword")].into()),
+            _ => Read::Unread,
+        };
+        Box::pin(futures::future::ready(read))
+    });
+    let (tree, native) = drawn(ViewTree::new(fenced()).with_code(reader), cx);
+    native.run_until_parked();
+    let colours = tree.read_with(&native, |tree, _| {
+        let field = tree.fields.values().next().expect("the field");
+        field.colours().to_vec()
+    });
+    assert_eq!(colours, [((8..10).into(), "keyword".into())]);
 }
 
 #[gpui_kit::test]

@@ -399,7 +399,7 @@ pub(super) fn node_of(chain: &str) -> Option<Node> {
 }
 
 /// The node `connection` names, if it names one.
-fn node_on(connection: &super::super::Connection) -> Option<Node> {
+pub(super) fn node_on(connection: &super::super::Connection) -> Option<Node> {
     match (&connection.client, &connection.network) {
         (Some(client), network) if !network.is_empty() => Some(Node {
             client: client.clone(),
@@ -2049,9 +2049,9 @@ pub(super) fn blob_section(node: Node, ask: Vec<u8>) -> Answered {
         let asked: methods::SectionAsk = wire::decode_asked(&ask).map_err(malformed)?;
         let id = blob_named(&asked.id)?;
         let section = held_or_refused(section_of(&node, &id, &asked.name).await)?;
-        Ok(wire::encode(
-            &section.map(|section| methods::Sectioned { section }),
-        ))
+        Ok(wire::encode(&section.map(|section| methods::Sectioned {
+            section: section.map(|section| section.to_vec()),
+        })))
     })
 }
 
@@ -2067,16 +2067,20 @@ async fn outlined(node: &Node, code: &abi::BlobId) -> Result<Outline, Fetch> {
     Ok(Outline::of(&code))
 }
 
-async fn section_of(node: &Node, code: &abi::BlobId, name: &str) -> Result<Option<Vec<u8>>, Fetch> {
+pub(super) async fn section_of(
+    node: &Node,
+    code: &abi::BlobId,
+    name: &str,
+) -> Result<Option<backend::blobs::Blob>, Fetch> {
     let apart = match in_parts(node, code).await {
         Some(components) => components.section(code, name).await?,
         None => None,
     };
     if let Some(section) = apart {
-        return Ok(section.map(|section| section.to_vec()));
+        return Ok(section);
     }
     let (code, _) = backend::blobs::kept_bytes(&node.client, code).await?;
-    Ok(backend::views::section(&code, name).map(<[u8]>::to_vec))
+    Ok(code.part(|code| backend::views::section(code, name)))
 }
 
 /// What reads `code` a part at a time, so a few bytes of a program do not bring its megabytes; none where this device

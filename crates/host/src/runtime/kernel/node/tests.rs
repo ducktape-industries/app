@@ -2744,7 +2744,7 @@ enum Tells {
 #[tokio::test]
 async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     use super::super::super::consent;
-    use crate::runtime::kernel::describe::tests::{asking as asking_of, serving_section};
+    use crate::runtime::kernel::describe::tests::{asking as asking_of, serving_sections};
     use ::describe::{Description, Value, field};
     use std::collections::BTreeMap;
     const KEEPER: &str = "keeps-policies";
@@ -2760,9 +2760,8 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
         next: None,
     });
     let answers = Mode::Answer(abi::encode(&abi::encode(&labels)));
-    let (served, code, cached) = serving_section(
-        abi::section::schema::SECTION,
-        &abi::encode(&interface),
+    let (served, code, cached) = serving_sections(
+        &[(abi::section::schema::SECTION, &abi::encode(&interface)[..])],
         vec![(noded::route::QUERY, answers)],
     );
     let network = crate::runtime::Network::new();

@@ -1381,6 +1381,7 @@ pub(super) fn relist(
 fn listing_moved() {
     rail_moved();
     super::kernel::describe::keep_listed();
+    super::kernel::languages::keep_listed();
 }
 
 pub(super) fn rail_moved() {

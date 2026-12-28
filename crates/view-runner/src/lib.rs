@@ -114,6 +114,7 @@ pub struct SeatId(pub &'static str, pub u64);
 pub enum Entries {
     View,
     Notifier,
+    Grammar,
 }
 
 pub mod testing {
@@ -134,7 +135,7 @@ pub mod testing {
 impl Entries {
     pub fn init(self) -> &'static str {
         match self {
-            Self::View => "init",
+            Self::View | Self::Grammar => "init",
             Self::Notifier => "notify_init",
         }
     }
@@ -143,6 +144,7 @@ impl Entries {
         match self {
             Self::View => "tick",
             Self::Notifier => "notify_tick",
+            Self::Grammar => "highlight",
         }
     }
 }

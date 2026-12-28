@@ -2633,7 +2633,7 @@ impl Seat {
                     &self.network,
                     self.program(),
                 ))
-                .with_code(crate::runtime::code::CodeReader::new(code))
+                .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)
                 .with_web_profile(&self.network, self.program());
             #[cfg(feature = "av")]

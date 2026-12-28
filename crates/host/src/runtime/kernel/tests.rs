@@ -127,6 +127,12 @@ pub(super) enum Mode {
     Redirect(String),
     /// Tells the test it was asked, then holds the request as `Stall` does.
     Told(std::sync::mpsc::Sender<()>),
+    /// Tells the test it was asked, then refuses with the status once the test lets the gate go.
+    Gated(
+        std::sync::mpsc::Sender<()>,
+        std::sync::Arc<tokio::sync::Mutex<()>>,
+        &'static str,
+    ),
 }
 
 /// A node on a local socket whose routes each answer one [`Mode`], one
@@ -185,6 +191,11 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
         Mode::Told(told) => {
             let _ = told.send(());
             hung_up(&mut stream);
+        }
+        Mode::Gated(told, gate, status) => {
+            let _ = told.send(());
+            drop(gate.blocking_lock());
+            respond(&mut stream, status, b"");
         }
         Mode::Redirect(to) => write!(
             stream,

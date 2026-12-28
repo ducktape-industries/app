@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Builds every grammar module and packs it for the app to carry: python3 build.py [ROOT], this checkout if omitted.
+"""Builds every grammar module the app carries and packs it: python3 build.py [ROOT], this checkout if omitted.
+Or builds the languages it is given for a network's program to carry: python3 build.py OUT LANGUAGE..., which writes
+each module as it is, `<language>.wasm`, and `LICENSES.txt`.
 
 Each `lang-*` feature is built alone for wasm32, as many at once as the machine has cores, each in a
 target dir of its own. One whose link leaves C functions undefined is built again with their `c-*`
@@ -12,7 +14,7 @@ Every module holds the same runtime beside its grammar, so the smallest is packe
 - `crates/host/src/code/grammars.json`: each language, every name and extension that means it, and the
   sha256 of its module;
 - `crates/host/src/code/packed.rs`: the packed files as the app holds them."""
-import concurrent.futures, hashlib, json, os, queue, re, shutil, subprocess, sys, tempfile
+import concurrent.futures, hashlib, json, os, queue, re, shutil, subprocess, sys, tempfile, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TARGET = "wasm32-unknown-unknown"
@@ -70,6 +72,12 @@ def languages():
     return {language: f"arborium-{crate}" if by == "arborium/lang-" else crate for language, by, crate in taken}
 
 
+def apart():
+    """The languages of the crate the app does not carry."""
+    with open(os.path.join(HERE, "Cargo.toml"), "rb") as manifest:
+        return tomllib.load(manifest)["package"]["metadata"]["apart"]
+
+
 def crates():
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"],
@@ -83,8 +91,13 @@ def folder(crate):
 
 def c_flags(listed):
     """just's scanner refuses to compile without assertions, which zig's cc turns off at -Oz; nginx's crate is not
-    arborium's, so it is told where arborium's C headers are."""
-    return {"just": "-UNDEBUG", "nginx": "-I" + os.path.join(folder(listed["arborium-sysroot"]), "wasm-sysroot")}
+    arborium's, so it is told where arborium's C headers are; and WGSL's scanner holds a log line nothing calls,
+    written with a sprintf no header here declares."""
+    return {
+        "just": "-UNDEBUG",
+        "nginx": "-I" + os.path.join(folder(listed["arborium-sysroot"]), "wasm-sysroot"),
+        "wgsl": "-Dsprintf(...)=0",
+    }
 
 
 def neutral_paths():
@@ -121,7 +134,7 @@ def built_in(language, flags, target):
         missing = undefined
 
 
-def built_modules(listed):
+def built_modules(listed, wanted):
     base = os.environ.get("CARGO_TARGET_DIR", os.path.join(HERE, "target"))
     workers = os.cpu_count() or 1
     targets = queue.Queue()
@@ -129,7 +142,7 @@ def built_modules(listed):
         targets.put(os.path.join(base, f"worker-{worker}"))
     built, failed, flags = {}, [], c_flags(listed)
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        asked = [pool.submit(build, language, flags.get(language, ""), targets) for language in languages()]
+        asked = [pool.submit(build, language, flags.get(language, ""), targets) for language in wanted]
         for done in concurrent.futures.as_completed(asked):
             language, module, why = done.result()
             if module is None:
@@ -198,8 +211,15 @@ def held(files):
 
 def main():
     root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(HERE)
-    listed = crates()
-    built = built_modules(listed)
+    listed, given = crates(), sys.argv[2:]
+    if given:
+        built = built_modules(listed, given)
+        os.makedirs(root, exist_ok=True)
+        for language, module in built.items():
+            open(os.path.join(root, f"{language}.wasm"), "wb").write(module)
+        open(os.path.join(root, "LICENSES.txt"), "w").write(licenses(built, listed))
+        return
+    built = built_modules(listed, [language for language in languages() if language not in apart()])
     assets, code = os.path.join(root, "assets/grammars"), os.path.join(root, "crates/host/src/code")
     shutil.rmtree(assets, ignore_errors=True)
     for folder in (assets, code):
