@@ -1,7 +1,6 @@
-//! The Container node, and the layout helpers the other renderers share:
-//! `reveals` scrolls to a node on the frame it claims, `over_padding`
-//! floats a bar or a `reveals` over a scroller without counting as its
-//! content, `bar` is a scroller's bar on each way it scrolls.
+//! The Container node, and what the other renderers share of layout: `reveals` scrolls to a node that
+//! claims, by where the frame has it once that is whole (`once_whole`), `over_padding` floats a bar or a
+//! `reveals` over a scroller without counting as its content, `bar` is a bar on each way it scrolls.
 use super::*;
 use crate::render::native_id;
 use crate::runtime::Reveal;
@@ -344,21 +343,25 @@ impl ViewTree {
             move |bounds, window, cx| {
                 let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
                 let _ = weak.update(cx, |this, cx| {
-                    let before = this.revealed.insert(list, row);
-                    let pointer = pointer.filter(|_| before.is_some());
-                    let is_left = pointer.is_some() && !claim.is_picked;
-                    if is_left || before.is_some_and(|before| before.path == path) {
-                        return;
-                    }
-                    let strip = this.reveal_along(&path, bounds);
-                    let scroller = match claim.is_shown {
-                        true => this.reveal(&path, bounds, pointer),
-                        false => None,
-                    };
-                    for moved in [strip, scroller].into_iter().flatten() {
-                        this.lets_go_of(&moved);
-                        this.touch_next(moved, cx);
-                    }
+                    let asks = (path.clone(), Asks::Marked);
+                    this.once_whole(asks, bounds, cx, move |this, bounds, cx| {
+                        let before = this.revealed.insert(list, row);
+                        let pointer = pointer.filter(|_| before.is_some());
+                        let is_left = pointer.is_some() && !claim.is_picked;
+                        let stays = is_left || before.is_some_and(|before| before.path == path);
+                        if stays {
+                            return;
+                        }
+                        let strip = this.reveal_along(&path, bounds);
+                        let scroller = match claim.is_shown {
+                            true => this.reveal(&path, bounds, pointer),
+                            false => None,
+                        };
+                        for moved in [strip, scroller].into_iter().flatten() {
+                            this.lets_go_of(&moved);
+                            this.touch(&moved, cx);
+                        }
+                    });
                 });
             },
             |_, _, _, _| {},
@@ -366,7 +369,40 @@ impl ViewTree {
         .absolute()
         .inset_0()
     }
+
+    pub(super) fn once_whole(
+        &mut self,
+        asks: (AuthoredPath, Asks),
+        bounds: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+        answer: impl FnOnce(&mut Self, Bounds<Pixels>, &mut Context<Self>) + 'static,
+    ) {
+        let will_be_answered = self.asked.insert(asks.clone(), bounds).is_some();
+        if will_be_answered {
+            return;
+        }
+        let tree = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = tree.update(cx, |tree, cx| {
+                if let Some(bounds) = tree.asked.remove(&asks) {
+                    answer(tree, bounds, cx);
+                }
+            });
+        });
+    }
 }
+
+/// How what is drawn asks to be in sight.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Asks {
+    /// As the row its list marks.
+    Marked,
+    /// As what the keys came to.
+    Reached,
+}
+
+/// What asked in the frame being drawn, each where its last drawing there has it.
+pub(super) type Asked = HashMap<(AuthoredPath, Asks), Bounds<Pixels>>;
 
 /// The row a list marks: whether it is the picked one, and whether what scrolls down goes to it.
 #[derive(Clone, Copy)]

@@ -168,6 +168,58 @@ fn a_press_moves_nothing(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(shown.scrolled(&["page"]), Some(0.), "a key pressed on it");
 }
 
+const BOXES_THAT_HAVE_EITHER_DRAWN_FIRST: std::ops::Range<usize> = 0..8;
+
+fn grown(boxes: usize, to: f32, row: wire::Node) -> wire::Node {
+    let over = (0..boxes).map(|at| words(&format!("box {at}"), 10.));
+    let rows = over.chain([words("grows", to), row, words("under", 900.)]);
+    scroller("page", rows.collect())
+}
+
+fn flush_with_its_foot(boxes: usize, grown: f32) -> Option<f32> {
+    Some(400. - (boxes as f32 * 10. + grown + 40.))
+}
+
+#[gpui_kit::test]
+fn a_marked_row_is_gone_to_where_what_grew_over_it_in_that_frame_has_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let row = |is_marked| {
+        let mut row = words("row", 40.);
+        let acts = acts(&mut row);
+        acts.role = Some(Role::Group);
+        acts.aria.active_descendant = is_marked;
+        row
+    };
+    for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
+        let mut shown = Shown::new(grown(boxes, 300., row(false)), cx);
+        shown.shows(grown(boxes, 384., row(true)));
+        let flush = flush_with_its_foot(boxes, 384.);
+        assert_eq!(shown.scrolled(&["page"]), flush, "under {boxes} boxes");
+    }
+}
+
+#[gpui_kit::test]
+fn a_control_the_keys_come_to_is_gone_to_where_what_grew_over_it_in_that_frame_has_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for boxes in BOXES_THAT_HAVE_EITHER_DRAWN_FIRST {
+        let mut shown = Shown::new(grown(boxes, 300., stop("row", 40.)), cx);
+        shown.a_key("a");
+        let target = ["page", "row"].map(named_id).to_vec();
+        shown.native.update(|window, cx| {
+            shown.tree.update(cx, |tree, cx| {
+                let command = wire::WidgetCommand::Focus { target };
+                tree.execute_widget_command(command, window, cx).unwrap();
+                tree.replace(grown(boxes, 384., stop("row", 40.)), &[], cx);
+            });
+        });
+        shown.draws();
+        let flush = flush_with_its_foot(boxes, 384.);
+        assert_eq!(shown.scrolled(&["page"]), flush, "under {boxes} boxes");
+    }
+}
+
 fn rows_of(name: &str, rows: &[u32], mark: u32, picked: Option<u32>) -> Vec<wire::Node> {
     let drawn = rows.iter().map(|&at| {
         let mut row = words(&format!("{name} {at}"), 40.);

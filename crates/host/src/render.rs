@@ -450,6 +450,7 @@ pub struct ViewTree {
     unfolds: unfolds::Unfolds,
     /// The row each list was last scrolled to or left alone at, as it came to claim.
     revealed: HashMap<AuthoredPath, layout::Revealed>,
+    asked: layout::Asked,
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
     variable_lists: HashMap<AuthoredPath, VariableList>,
@@ -616,6 +617,7 @@ impl ViewTree {
             unfolds: Default::default(),
 
             revealed: Default::default(),
+            asked: Default::default(),
 
             pressed_at: None,
             uniform_lists: HashMap::new(),
