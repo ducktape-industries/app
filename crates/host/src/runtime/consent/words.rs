@@ -470,7 +470,7 @@ pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
 /// The devices in one phrase, as a sentence names them.
 pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> Words {
     let named = devices.iter().map(|device| device.said().said(t));
-    let together = |one: Words, other| say!(t, one_and_other, one, other);
+    let together = |one: Words, other: Words| say!(t, one_and_other, one, other);
     named.reduce(together).unwrap_or_default()
 }
 

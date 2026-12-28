@@ -140,7 +140,8 @@ impl Desk {
         choices.read_with(&self.native, |choices, _| {
             let choices = choices.get().iter();
             choices
-                .map(|one| (one.name.clone(), one.picked, one.runs, one.hindered))
+                .map(|one| (one.name.english(), one))
+                .map(|(name, one)| (name.to_string(), one.picked, one.runs, one.hindered))
                 .collect()
         })
     }
@@ -210,6 +211,7 @@ fn row(chain: &str) -> SpotRow {
     SpotRow {
         kind: Phrase::as_is("Program"),
         title: Words::as_is("Chat"),
+        also: Words::default(),
         meta: Words::default(),
         spot: Spot::Open("chat"),
         held: false,

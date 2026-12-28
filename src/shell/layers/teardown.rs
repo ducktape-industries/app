@@ -368,7 +368,7 @@ fn waits_for(walk: &Walk, t: Tongue) -> Words {
     }
 }
 
-fn not_all_gone(state: &TeardownState, again: &str, t: Tongue) -> Words {
+fn not_all_gone(state: &TeardownState, again: &Words, t: Tongue) -> Words {
     match state.walk().and_then(Walk::blocked_by) {
         Some(Why::InDoubt) => say!(t, stopped_because_one_step_could, again),
         Some(_) => say!(t, step_was_refused_so_nothing, again),

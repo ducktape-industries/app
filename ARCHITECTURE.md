@@ -859,6 +859,16 @@ code that ships says each. A page's script (`crates/av/src/**/*.js`) answers wit
 a code or the browser's own words, never a sentence, and the Rust that called it
 words the code.
 
+What a view's manifest shows (its name and description, its group, its places,
+what it makes) is a `Phrase` too, though no pack of the app has it: the manifest
+brings each text in every language its view has (`view_wire::manifest::says`,
+`Phrase::shown`), and the layer that draws it says it to its reader. A program, a
+group or a label is known, sorted, folded and asked for by its English whoever
+reads, so nothing kept or sent moves with the language; the sidebar's and
+Spotlight's views are told both (`SlotRow::also`, `Creatable::said`), and a search
+takes either. A group that several views name reads as the first of them that has it
+in the reader's language does (`Phrase::alike`).
+
 A language of the app's is added by its files alone, `pack/<tag>.json` in every crate that
 has a pack: which languages the app brings is read from the files of its own
 (`crates/locale/build.rs`), and Settings lists each by the name it has for itself
@@ -867,18 +877,24 @@ has a pack: which languages the app brings is read from the files of its own
 A network may have a language the app does not bring, for itself, with no update of the app.
 The view in a network's profile role hears which languages the reader wants before
 any the app brings (`host.words_wanted`) and hands over what its network says for
-the app's sentences (`host.network_words`, `runtime/kernel/worn.rs`), and the app
-knows no program by it. `Known` keeps it for each network, in `words.json`
-(`backend/words.rs`), until the network is left. The app speaks with one network at
-a time, the first on the rail that has the language wanted most, so its menus keep
-their words from network to network and with none reached; Settings offers every
-language some network has. `ducktape_locale::network` holds the lines being said and
-checks each itself: a line is said only for a sentence the app has in the very
-English it was put for, whose values it fits, and which stands under
-`a_network_may_word` in its crate's `pack/en.json`. The rest stand under
-`no_network_may_word`, and the build refuses a sentence under neither. None that
+the app's sentences and for what the manifests of its own views show
+(`host.network_words`, `runtime/kernel/worn.rs`), and the app knows no program by it.
+`Known` keeps it for each network, in `words.json` (`backend/words.rs`), until the
+network is left. The app speaks the language wanted most that any network has, with
+every network that has it, the first on the rail before the next where two word one
+sentence or write numbers differently, and leaves out one whose numbers do not read.
+So its menus keep their words from network to network and with none reached; Settings
+offers every language some network has.
+`ducktape_locale::network` holds the lines being said and checks each itself: a line
+is said only over the very English it was put for, whose values it fits, and of the
+app's own sentences only for one that stands under `a_network_may_word` in its
+crate's `pack/en.json`. The rest stand under `no_network_may_word`, and the build
+refuses a sentence under neither. None that
 allows, deletes, leaves, stops, installs or signs, or says who or what asks for
-it, is open: with it one network could word the button that acts on another.
+it, is open: with it one network could word the button that acts on another. Nor does
+anything that stands in such a sentence keep a network's words, a program's name in
+the question whether to remove it among them: a `Phrase` is said there without them,
+and `Words`, said already, remember how they read without them.
 What asks for a yes speaks `Tongue::asking`, the app's own words alone, down to
 its Close: a consent card is drawn from words made in each language the app
 brings, and `crates/locale/src/bare.rs` refuses a dialog, a sheet or a bar that

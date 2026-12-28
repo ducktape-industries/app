@@ -109,10 +109,10 @@ fn shown<'a>(main: &'static str, goes_back: bool, cx: &'a mut TestAppContext) ->
         ..Default::default()
     };
     ducktape_host::runtime::seat_ticking_for_test(network, main, 320, &[frame]);
-    let desk = wire::manifest::Place {
+    let desk = ducktape_host::runtime::Place {
         route: "desk".into(),
         icon: "icons/house.svg".into(),
-        name: "Desk".into(),
+        name: Phrase::as_is("Desk"),
     };
     ducktape_host::runtime::name_places_for_test(network, main, &[desk]);
     sidebar_role(&shared, main, cx);

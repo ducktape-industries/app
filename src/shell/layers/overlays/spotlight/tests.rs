@@ -514,6 +514,7 @@ fn enter_is_named_for_what_it_does_and_an_act_by_its_own_name() {
     let row = |spot, held| SpotRow {
         kind: Phrase::default(),
         title: Words::default(),
+        also: Words::default(),
         meta: Words::default(),
         spot,
         held,

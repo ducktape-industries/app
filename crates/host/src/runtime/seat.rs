@@ -377,7 +377,7 @@ mod rekey_tests {
         let Slot::Compiled(listed) = &locked.slot else {
             panic!("the seat kept no listing");
         };
-        assert_eq!(listed.listing.name, "Telegram");
+        assert_eq!(listed.listing.name, Phrase::as_is("Telegram"));
         assert!(listed.held.is_none());
         assert!(
             module.upgrade().is_none(),
@@ -487,7 +487,7 @@ impl ViewCode {
             hash: [0; 32],
             held: Some(Arc::new(())),
             listing: Listing {
-                name: name.into(),
+                name: Phrase::as_is(name.to_owned()),
                 icon: icon.into(),
                 min_width,
                 wire: view_wire::WIRE_LEVEL.to_string(),

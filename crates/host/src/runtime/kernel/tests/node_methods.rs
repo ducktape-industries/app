@@ -1,6 +1,8 @@
 //! The node methods against a fake node: what each hands the node and what
 //! it makes of the answer.
 use super::*;
+use crate::runtime::{says_for_test, shown_for_test};
+use ducktape_locale::Phrase;
 
 fn call(target: &str, body: &[u8]) -> Vec<u8> {
     wire::encode(&methods::Call {
@@ -889,7 +891,7 @@ fn an_old_manifest_naming_targets_still_loads() {
     assert_eq!(
         crate::runtime::manifest_of(&view),
         crate::runtime::Listing {
-            name: "Old".into(),
+            name: Phrase::as_is("Old"),
             icon: String::new(),
             tint: view_wire::manifest::Tint::Teal,
             group: None,
@@ -898,7 +900,8 @@ fn an_old_manifest_naming_targets_still_loads() {
             places: Vec::new(),
             starts: None,
             notices: None,
-            description: "From before.".into(),
+            description: Phrase::as_is("From before."),
+            pack: None,
             min_width: 480,
             width: None,
             height: None,
@@ -911,11 +914,33 @@ fn an_old_manifest_naming_targets_still_loads() {
 }
 
 #[test]
+fn what_a_manifest_shows_is_read_in_each_language_its_view_has_it_in() {
+    let says = says_for_test(&[
+        ("Desk", "데스크"),
+        ("Monitor", "모니터링"),
+        ("Chat", "채팅"),
+    ]);
+    let text = format!(
+        "ducktape.view.manifest\nDesk\nWhere work is.\n\n320\n123\n\n\nnone\n420\n\n13\nMonitor\n\n780\n2\n\nChat,\n\n\n\ndesk icons/sun.svg Desk,more icons/box.svg More,\n\n\n\n\n{says}"
+    );
+    let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
+    let listing = crate::runtime::manifest_of(&view);
+    let desk = shown_for_test("Desk", "데스크");
+    assert_eq!(listing.name, desk);
+    assert_eq!(listing.group, Some(shown_for_test("Monitor", "모니터링")));
+    assert_eq!(listing.description, Phrase::as_is("Where work is."));
+    assert_eq!(listing.pack.as_deref(), Some("tests-view/manifest"));
+    let places = (listing.places.into_iter()).map(|place| (place.route, place.name));
+    let named = [("desk", desk), ("more", Phrase::as_is("More"))];
+    assert!(places.eq(named.map(|(route, name)| (route.to_owned(), name))));
+}
+
+#[test]
 fn a_manifest_names_the_group_the_app_lists_it_in() {
     let text = "ducktape.view.manifest\nNodes\n\nchain,\n480\n20\n\nicons/server.svg\nblue\n\n\n13\nMonitor";
     let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
     let listing = crate::runtime::manifest_of(&view);
-    assert_eq!(listing.group.as_deref(), Some("Monitor"));
+    assert_eq!(listing.group, Some(Phrase::as_is("Monitor")));
     let ungrouped = text.strip_suffix("\nMonitor").unwrap();
     let view = module(&[("ducktape.view.manifest", ungrouped.as_bytes())]);
     assert_eq!(crate::runtime::manifest_of(&view).group, None);

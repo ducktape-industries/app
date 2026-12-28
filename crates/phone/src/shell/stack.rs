@@ -9,11 +9,10 @@
 
 use ducktape_host::history::{Ahead, Arrival, History, Kept as Visits, Return, Steps, Stood};
 use ducktape_host::render::Uncovers;
-use ducktape_host::runtime::intern;
+use ducktape_host::runtime::{Place, intern};
 use rt::time::Instant;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use view_wire::manifest::Place;
 
 /// A tab root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -712,6 +711,7 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::locale::Phrase;
 
     #[test]
     fn a_new_seat_of_a_program_goes_over_it_and_back_returns_to_the_first() {
@@ -845,7 +845,7 @@ mod tests {
         let desk = Place {
             route: "desk".into(),
             icon: "icons/house.svg".into(),
-            name: "Desk".into(),
+            name: Phrase::as_is("Desk"),
         };
         assert!(
             !stack.set_places(vec![desk.clone()]),
@@ -960,7 +960,7 @@ mod tests {
         let place = |route: &str| Place {
             route: route.into(),
             icon: "icons/house.svg".into(),
-            name: route.into(),
+            name: Phrase::as_is(route.to_owned()),
         };
         let mut stack = Stack::default();
         let (sidebar, main) = stack.seat_main(Some("sidebar")).expect("seated");

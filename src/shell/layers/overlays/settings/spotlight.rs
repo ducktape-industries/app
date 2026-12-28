@@ -47,7 +47,10 @@ fn about(choice: &SpotlightChoice, alone: bool, t: Tongue) -> Words {
 fn name_of(choice: &SpotlightChoice, t: Tongue) -> Words {
     match &choice.from {
         None => say!(t, default_spotlight),
-        Some(from) => Words::as_is(format!("{} ({})", choice.name, from.network)),
+        Some(from) => {
+            let network = Phrase::as_is(format!("({})", from.network));
+            Phrase::joined([choice.name.clone(), network], " ").said(t)
+        }
     }
 }
 
@@ -220,7 +223,7 @@ impl OverlayLayer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Capability, Hindered, SpotlightChoice, SpotlightFrom, Tongue, about};
+    use super::{Capability, Hindered, Phrase, SpotlightChoice, SpotlightFrom, Tongue, about};
     use crate::shell::entities::{Entities, Overlay, SessionState, SettingsPage};
     use crate::shell::layers::WindowRoot;
     use crate::shell::layers::tests::{native, show};
@@ -241,7 +244,7 @@ mod tests {
                 network: "acme".into(),
                 program: PROGRAM.into(),
             }),
-            name: "Compact".into(),
+            name: Phrase::as_is("Compact"),
             picked: true,
             runs,
             hindered,

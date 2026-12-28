@@ -15,7 +15,7 @@ use ducktape_host::backend::SpotlightFrom;
 use ducktape_host::backend::blobs::Blob;
 use ducktape_host::backend::spotlight_view::{self, Version};
 use ducktape_host::backend::views;
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::render::ViewTree;
 use ducktape_host::render::spotlight::SpotlightRows;
 use ducktape_host::runtime::{
@@ -48,7 +48,7 @@ enum Theirs {
     /// It has yet to say what it lists.
     #[default]
     Unsaid,
-    Lists(Offered),
+    Lists(Box<Offered>),
     ListsNoMore,
     /// This device is not in it.
     Elsewhere,
@@ -92,7 +92,7 @@ impl Offers {
                 let unread = (rail.rows().iter())
                     .any(|row| (row.program == program) & (row.ships == Ships::Unknown));
                 theirs = Some(match listed {
-                    Some(offered) => Theirs::Lists(offered.clone()),
+                    Some(offered) => Theirs::Lists(Box::new(offered.clone())),
                     None if unread | (rail.list() != ProgramList::Read) => Theirs::Unsaid,
                     None => Theirs::ListsNoMore,
                 });
@@ -123,7 +123,7 @@ impl Offers {
 pub(crate) struct Choice {
     /// None for the app's own.
     pub(crate) from: Option<SpotlightFrom>,
-    pub(crate) name: String,
+    pub(crate) name: Phrase,
     pub(crate) picked: bool,
     pub(crate) runs: bool,
     pub(crate) hindered: Option<Hindered>,
@@ -722,21 +722,21 @@ impl SpotlightView {
         };
         let outdated = running.is_some_and(|it| reads.read(&it.seat).outdated().is_some());
         let picked = offers.picked.as_ref();
-        let line = |from: &SpotlightFrom, name: &str| Choice {
+        let line = |from: &SpotlightFrom, name: &Phrase| Choice {
             from: Some(from.clone()),
-            name: name.to_owned(),
+            name: name.clone(),
             picked: false,
             runs: false,
             hindered: None,
         };
         let mut choices = vec![Choice {
             from: None,
-            name: String::new(),
+            name: Phrase::default(),
             picked: picked.is_none(),
             runs: runs(None),
             hindered: None,
         }];
-        let listed = match &offers.theirs {
+        let listed: Option<&Offered> = match &offers.theirs {
             Theirs::Lists(offered) => Some(offered),
             _ => None,
         };
@@ -749,7 +749,7 @@ impl SpotlightView {
         let theirs = listed.map(|offered| &offered.from);
         let at = (choices.iter()).position(|one| theirs.is_some() & (one.from.as_ref() == theirs));
         let at = at.unwrap_or_else(|| {
-            choices.push(line(picked, "Spotlight"));
+            choices.push(line(picked, &Phrase::as_is("Spotlight")));
             choices.len() - 1
         });
         let runs = runs(Some(picked));
@@ -795,6 +795,7 @@ impl Numbering<'_> {
         SpotlightRow {
             row: self.number(row, &key),
             title: row.title.to_string(),
+            also: row.also.to_string(),
             meta: row.meta.to_string(),
             kind: row.kind.said(self.t).to_string(),
             network: network.unwrap_or_default(),
@@ -811,7 +812,10 @@ impl Numbering<'_> {
         for source in &found.sources {
             let mut sections = Vec::with_capacity(source.sections.len());
             for section in &source.sections {
-                let title = section.title.clone();
+                let title = section
+                    .title
+                    .as_ref()
+                    .map(|title| title.said(self.t).into());
                 let rows: Vec<SpotlightRow> =
                     section.rows.iter().map(|row| self.row(row)).collect();
                 let earlier = source.earlier & title.is_some();

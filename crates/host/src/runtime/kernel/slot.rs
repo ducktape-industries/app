@@ -18,6 +18,7 @@ struct Slot {
     seats: BTreeMap<(&'static str, u64), (String, u32)>,
     windows: HashMap<String, Watch<Windows>>,
     rails: HashMap<String, Watch<methods::SlotRail>>,
+    readers: HashMap<String, Tongue>,
     doorless: HashMap<String, Watch<methods::SlotDoorless>>,
     unread: HashMap<String, Watch<methods::SlotUnread>>,
     choices: Watch<methods::Choices>,
@@ -145,13 +146,21 @@ pub fn publish_windows(chain: &str, front: Option<u32>, windows: Vec<methods::Sl
     });
 }
 
-pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
-    watch(&mut slot().rails, chain).send_if_modified(|now| {
-        let moved = *now != rail;
-        *now = rail;
-        moved
-    });
+pub fn publish_rail(chain: &str, rail: methods::SlotRail, reader: Tongue) {
+    {
+        let mut slot = slot();
+        slot.readers.insert(chain.to_owned(), reader);
+        watch(&mut slot.rails, chain).send_if_modified(|now| {
+            let moved = *now != rail;
+            *now = rail;
+            moved
+        });
+    }
     create::republish(chain);
+}
+
+pub(super) fn reader(chain: &str) -> Tongue {
+    slot().readers.get(chain).copied().unwrap_or_default()
 }
 
 pub fn publish_doorless(chain: &str, doorless: methods::SlotDoorless) {
@@ -373,6 +382,12 @@ pub fn windows_for_test(chain: &str, program: &'static str, instance: u64) -> me
     let mut slot = slot();
     let here = here_of(&slot, program, instance);
     told(here, &watch(&mut slot.windows, chain).borrow())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn rail_for_test(chain: &str) -> methods::SlotRail {
+    let mut slot = slot();
+    watch(&mut slot.rails, chain).borrow().clone()
 }
 
 pub(super) fn follow_windows(view: &mut View, id: u64) {

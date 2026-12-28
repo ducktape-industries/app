@@ -10,6 +10,7 @@ use crate::backend::Retype;
 use crate::runtime::{Door, RailRow, Seat, Ships, Shown};
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
+use ducktape_host::locale::Phrase;
 use ducktape_host::session::{
     Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Standing, networks_of,
 };
@@ -97,7 +98,7 @@ pub(crate) enum MenuStates {
     Account {
         retype: Option<Retype>,
         view: Option<&'static str>,
-        others: Vec<(&'static str, String)>,
+        others: Vec<(&'static str, Phrase)>,
     },
     /// The view that lists them, none until it is seated.
     Notifications(Option<Box<SeatDrawn>>),

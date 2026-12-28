@@ -160,6 +160,29 @@ fn escaped(source: &str) -> Vec<&str> {
     given(source, "as_is(", is_a_sentence)
 }
 
+/// What `as_is` is given that the app said itself: as a plain text it no longer tells whether a network worded it.
+fn said_already(source: &str) -> Vec<&str> {
+    let in_part = |part| after_each(part, "as_is(").map(argument);
+    let given = shipped(source).into_iter().flat_map(in_part);
+    given
+        .filter(|given| given.contains("say!(") | given.contains(".said("))
+        .collect()
+}
+
+fn after_each<'a>(source: &'a str, call: &'static str) -> impl Iterator<Item = &'a str> {
+    let calls = source.match_indices(call);
+    calls.map(move |(at, _)| &source[at + call.len()..])
+}
+
+fn argument(rest: &str) -> &str {
+    let mut open = 0;
+    let end = rest.find(|sign: char| {
+        open += i32::from(sign == '(') - i32::from(sign == ')');
+        open < 0
+    });
+    &rest[..end.unwrap_or(rest.len())]
+}
+
 fn refused(source: &str) -> Vec<&str> {
     given(source, "Error::other(", is_a_sentence)
 }
@@ -288,6 +311,18 @@ fn no_shell_draws_words_in_one_language() {
 #[test]
 fn no_sentence_of_the_apps_is_passed_as_no_word_of_its() {
     let found = found_in(&SPEAKERS, "rs", escaped);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn what_the_app_said_is_passed_as_no_word_of_its_nowhere() {
+    let named = "Words::as_is(format!(\"{} ({at})\", name.said(t)))";
+    assert_eq!(
+        said_already(named),
+        ["format!(\"{} ({at})\", name.said(t))"]
+    );
+    assert!(said_already("Words::as_is(name).said(t)").is_empty());
+    let found = found_in(&SPEAKERS, "rs", said_already);
     assert!(found.is_empty(), "{found:#?}");
 }
 

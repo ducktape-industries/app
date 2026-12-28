@@ -447,7 +447,10 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     let mut view = View::from_bytes(&own_network(), "foreign", &bytes, "foreign")
         .expect("loaded all the same");
     assert_eq!(
-        (view.listing.name.as_str(), view.listing.wire.as_str()),
+        (
+            view.listing.name.english().as_str(),
+            view.listing.wire.as_str()
+        ),
         ("Foreign", "0")
     );
     // a tree whose second child is a node kind this app does not know

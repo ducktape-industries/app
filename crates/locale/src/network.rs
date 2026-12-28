@@ -1,7 +1,7 @@
-//! What a network says for the app's own sentences, in a language the app does not bring. The app speaks one such
-//! language at a time, of one network, so all of it stands here. A line is taken only where it reads and takes the values
-//! its English does, and is said only over that English and for one its crate says a network may word (`pack/en.json`): a
-//! network words no button that allows, deletes, leaves, stops or installs.
+//! What the networks say for the app's own sentences and for what their views' manifests show, in a language the app does
+//! not bring. The app speaks one such language at a time, so all of it stands here. A line is taken only where it reads
+//! and takes the values its English does, and is said only over that English and, of the app's own, for one its crate says
+//! a network may word (`pack/en.json`): a network words no button that allows, deletes, leaves, stops or installs.
 
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
@@ -9,7 +9,7 @@ use std::sync::{PoisonError, RwLock};
 use design::sentence::{Line, Pattern, Rules, Value, fits};
 pub use design::sentence::{Put, Written};
 
-use crate::{Text, Tongue, speaks};
+use crate::{InPack, Text, Tongue, speaks};
 
 /// The crates with a sentence a network may word, the app's own first.
 pub const OPEN_IN: [&str; 10] = [
@@ -48,35 +48,49 @@ fn change(change: impl FnOnce(&mut Network)) {
     change(&mut NETWORK.write().unwrap_or_else(PoisonError::into_inner));
 }
 
-/// The app says a sentence as `lines` has it wherever its reader's language is `tag`, until it is told otherwise.
-/// Refused where the network writes numbers in no way that reads.
-pub fn put(
+/// The app says a sentence as the first of `networks` that has it does, and writes numbers as the first of them does,
+/// wherever its reader's language is `tag`, until it is told otherwise. One whose numbers do not read is left out, and
+/// why is answered.
+pub fn put<'a, Said: IntoIterator<Item = Put>>(
     tag: &str,
-    written: Written,
-    lines: impl IntoIterator<Item = Put>,
-) -> Result<(), String> {
-    let rules = Rules::read(written)?;
+    networks: impl IntoIterator<Item = (Written<'a>, Said)>,
+) -> Vec<String> {
     let line = |put: Put| {
         fits(&put.line, &put.english).ok()?;
         let place = [put.of, put.name, put.english].map(Text::from);
         Some((place, Pattern::read(&put.line).ok()?))
     };
-    let lines: HashMap<_, _> = lines.into_iter().filter_map(line).collect();
+    let (mut rules, mut said, mut unread) = (None, HashMap::new(), Vec::new());
+    for (written, lines) in networks {
+        match Rules::read(written) {
+            Ok(read) => rules = rules.or(Some(read)),
+            Err(why) => {
+                unread.push(why);
+                continue;
+            }
+        }
+        for (place, line) in lines.into_iter().filter_map(line) {
+            said.entry(place).or_insert(line);
+        }
+    }
     change(|network| {
         let known = network.lines.take().map(|lines| lines.tongue.language());
+        let Some(rules) = rules.filter(|_| !said.is_empty()) else {
+            return;
+        };
         let tag = match known.filter(|known| *known == tag) {
             Some(known) => known,
             None => Box::leak(tag.into()),
         };
         network.revision += 1;
         let tongue = Tongue::put(tag, network.revision);
-        network.lines = (!lines.is_empty()).then_some(Lines {
+        network.lines = Some(Lines {
             tongue,
             rules,
-            lines,
+            lines: said,
         });
     });
-    Ok(())
+    unread
 }
 
 /// The app says its own words again.
@@ -95,6 +109,14 @@ pub(crate) fn tongue(tag: &str) -> Option<Tongue> {
 
 pub(crate) fn said(line: Line, values: &[Value]) -> Option<String> {
     let place = [line.pack.of, line.name, line.english()].map(Text::from);
-    let put = line.is_open.then_some(place)?;
-    reading(|Lines { rules, lines, .. }| Some(lines.get(&put)?.said(values, rules)))
+    said_at(line.is_open.then_some(place)?, values)
+}
+
+pub(crate) fn shown(pack: &InPack, english: &str) -> Option<String> {
+    let place = [&pack.of, &pack.name, english].map(|part| Text::from(part.to_owned()));
+    said_at(place, &[])
+}
+
+fn said_at(place: [Text; 3], values: &[Value]) -> Option<String> {
+    reading(|Lines { rules, lines, .. }| Some(lines.get(&place)?.said(values, rules)))
 }

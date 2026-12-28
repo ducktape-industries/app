@@ -356,7 +356,7 @@ fn why_no_view(network: &crate::runtime::Network, program: &str) -> Phrase {
     }
 }
 
-fn why_nothing_is_drawn(name: &str) -> Phrase {
+fn why_nothing_is_drawn(name: &Phrase) -> Phrase {
     phrase!(name_has_no_page_of, name)
 }
 

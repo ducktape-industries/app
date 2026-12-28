@@ -2862,9 +2862,8 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
 
 #[test]
 fn a_program_the_network_lists_no_more_goes_by_the_name_its_pane_says() {
-    use ducktape_host::locale::Tongue;
     let content = layout::Content::View("owner/foo-bar");
-    let label = super::panes::label(&[], content, Tongue::ENGLISH);
+    let label = super::panes::label(&[], content).english();
     let says = crate::runtime::name_as_read("owner/foo-bar");
     assert_eq!((label.as_str(), says.as_str()), ("Foo bar", "Foo bar"));
 }

@@ -211,10 +211,10 @@ pub fn costs(
         .map(|opened| {
             let program = opened.program;
             let name = home::name_in(home::row_of(rows, program).as_ref(), program);
+            let name = name.said(t);
             let seat = seats.read(cx).seat(opened.instance);
             let memory = seat.and_then(|seat| seat.read(cx).memory_bytes());
             let id = format!("debug/{}", ducktape_host::runtime::slug(program));
-            let name = Words::as_is(name);
             let cost = readout.cost(program, opened.instance, memory).lines(t);
             let lines: Vec<Words> = cost
                 .into_iter()

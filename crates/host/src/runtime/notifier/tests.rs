@@ -489,7 +489,7 @@ fn a_notifier_declaring_what_needs_a_person_is_refused() {
         &connection,
     ));
     let quiet = quiet.expect("starts beside a view that declares what needs a person");
-    assert_eq!(quiet.listing.name, "Quiet");
+    assert_eq!(quiet.listing.name, Phrase::as_is("Quiet"));
     assert!(quiet.notifier);
 }
 

@@ -441,7 +441,7 @@ pub fn tab(
             let in_settings = row.door == ducktape_host::runtime::Door::Settings;
             in_settings && ships_a_view && Some(row.program) != account_program
         })
-        .map(|row| (row.program, Words::as_is(row.label.clone())))
+        .map(|row| (row.program, row.label.said(t)))
         .collect();
     for (view, title) in grouped {
         let id = ducktape_host::runtime::intern(&format!("account/view/{view}"));

@@ -43,33 +43,31 @@ pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
     speak(Languages(languages), cx);
 }
 
-/// The app speaks with what a network says for its sentences, or with its own words alone.
+/// The app speaks with what these networks say in one language ([`ducktape_locale::put`]), or with its own words alone.
 #[cfg(feature = "ui")]
-pub(crate) fn network_says(said: Option<&NetworkSaid>, cx: &mut gpui_kit::App) {
-    let put = said.map(put);
-    if let Some(Err(error)) = &put {
-        tracing::warn!(target: "ducktape::app", %error, "a network's words do not read");
-    }
-    if !matches!(put, Some(Ok(()))) {
-        ducktape_locale::forget();
+pub(crate) fn networks_say(said: &[&NetworkSaid], cx: &mut gpui_kit::App) {
+    match said.first() {
+        Some(first) => {
+            for error in ducktape_locale::put(&first.language, said.iter().map(put)) {
+                tracing::warn!(target: "ducktape::app", %error, "a network's numbers do not read");
+            }
+        }
+        None => ducktape_locale::forget(),
     }
     if let Some(languages) = cx.try_global::<Languages>().cloned() {
         speak(languages, cx);
     }
 }
 
+/// One network's words as the app takes them. No digit follows the last character there is, so numbers with no zero do not
+/// read.
 #[cfg(feature = "ui")]
-fn put(said: &NetworkSaid) -> Result<(), String> {
-    let NetworkSaid {
-        language,
-        numbers,
-        lines,
-    } = said;
-    let zero = numbers.zero.chars().next();
+fn put<'a>(said: &&'a NetworkSaid) -> (Written<'a>, impl Iterator<Item = Put>) {
+    let NetworkSaid { numbers, lines, .. } = *said;
     let written = Written {
         plurals: &numbers.plurals,
         between: &numbers.between,
-        zero: zero.ok_or("a language with no digit for zero")?,
+        zero: numbers.zero.chars().next().unwrap_or(char::MAX),
         last: numbers.last,
         others: numbers.others,
         least: numbers.least,
@@ -80,7 +78,7 @@ fn put(said: &NetworkSaid) -> Result<(), String> {
         english: line.english.clone(),
         line: line.line.clone(),
     });
-    ducktape_locale::put(language, written, lines)
+    (written, lines)
 }
 
 #[cfg(feature = "ui")]
@@ -113,6 +111,7 @@ pub fn left_in_english(as_is: &[&str], cx: &gpui_kit::App) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use gpui_kit::AppContext as _;
+    use view_wire::methods::{NetworkLine, NetworkSaid, NumbersWritten};
 
     #[test]
     fn a_chosen_language_is_the_readers_only_one() {
@@ -131,6 +130,40 @@ mod tests {
         assert_eq!(spoken(cx), "응답이 멈췄습니다");
         cx.update(|cx| super::choose(Some("fr"), cx));
         assert_eq!(spoken(cx), "it stopped answering");
+    }
+
+    #[gpui_kit::test]
+    fn the_networks_speak_without_one_whose_numbers_do_not_read_and_word_no_closed_sentence(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let says = |zero: &str, line: &str| NetworkSaid {
+            language: "eo".into(),
+            numbers: NumbersWritten {
+                plurals: String::new(),
+                between: ".".into(),
+                zero: zero.into(),
+                last: 3,
+                others: 3,
+                least: 1,
+            },
+            lines: vec![NetworkLine {
+                of: "ducktape-host".into(),
+                name: "it_stopped_answering".into(),
+                english: "it stopped answering".into(),
+                line: line.into(),
+            }],
+        };
+        let (unread, read) = (says("", "ne"), says("0", "ne plu respondas"));
+        cx.update(|cx| {
+            super::choose(Some("eo"), cx);
+            super::networks_say(&[&unread, &read], cx);
+            let t = super::Tongue::of(cx);
+            let name = say!(t, it_stopped_answering);
+            assert_eq!(name, "ne plu respondas");
+            let asked = say!(t, forget_name, name);
+            assert_eq!(asked, "Forget it stopped answering?");
+            super::networks_say(&[], cx);
+        });
     }
 
     #[gpui_kit::test]

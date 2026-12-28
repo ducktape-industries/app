@@ -1043,6 +1043,10 @@
     "{session} asks to work this app's windows",
     "{session}에서 이 앱의 창을 조작하려고 합니다"
   ],
+  "settings": [
+    "Settings",
+    "설정"
+  ],
   "shown_replacement_did_not_publish": [
     "{shown}: the replacement did not publish a complete tree",
     "{shown}: 새 버전이 화면 전체를 그리지 않았습니다"

@@ -813,7 +813,7 @@ impl OverlayLayer {
             .map(|(row, week, chosen)| {
                 let program = row.program;
                 let at = crate::runtime::slug(program);
-                let name = super::super::tab_label(&row);
+                let name = row.label.said(t);
                 let heard = match week {
                     0 => say!(t, none_yet),
                     week => say!(t, heard_this_week, week),

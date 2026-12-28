@@ -550,7 +550,7 @@ fn the_strip_title_follows_the_rail(cx: &mut TestAppContext) {
     assert_eq!(rows(&mut native)[0].note, None, "the row is still Loading");
     assert_eq!(
         rows(&mut native)[0].label,
-        "Strip view",
+        Phrase::as_is("Strip view"),
         "the row kept its name"
     );
     assert_eq!(
@@ -684,4 +684,59 @@ fn a_pref_no_layer_draws_draws_nothing(cx: &mut TestAppContext) {
         root,
         "a pref no layer draws drew the window"
     );
+}
+
+#[gpui_kit::test]
+fn programs_and_groups_are_named_in_the_readers_language(cx: &mut TestAppContext) {
+    use crate::runtime::{says_for_test, seat_started_for_test, slot};
+    const FILES: &str = "chrome-names-files";
+    const TASKS: &str = "chrome-names-tasks";
+    const CHAIN: &str = "chrome-names#1";
+    let (app, _, view, mut native) = console(cx);
+    let says = says_for_test(&[
+        ("Files", "파일"),
+        ("Tasks", "할 일"),
+        ("Monitor", "모니터링"),
+    ]);
+    let files = [
+        ("name", "Files"),
+        ("group", "Monitor"),
+        ("says", says.as_str()),
+    ];
+    let tasks = [("name", "Tasks"), ("says", says.as_str())];
+    seat_started_for_test(&app.net.network, FILES, &files);
+    seat_started_for_test(&app.net.network, TASKS, &tasks);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
+    app.session.update(&mut native, |session, cx| {
+        let state = SessionState {
+            chain: CHAIN.into(),
+            ..session.get().clone()
+        };
+        session.seed(state, cx);
+    });
+    listed(&app, Roster::listing(&[FILES, TASKS]), &mut native);
+    pane(&view, PaneMessage::Select(TASKS), &mut native);
+    let korean = ["할 일", "모니터링"];
+    let english = ["Tasks", "Monitor"];
+    let mut drawn_in = |language: &str, own: [&str; 2], other: [&str; 2]| {
+        native.update(|_, cx| ducktape_host::locale::choose(Some(language), cx));
+        native.run_until_parked();
+        let shown = drawn(&mut native);
+        assert!(own.iter().all(|name| named(&shown, name)), "{shown:?}");
+        let painted: Vec<String> = native.update(|window, _| {
+            let words = window.painted_words().map(|(words, _)| words.to_string());
+            words.collect()
+        });
+        let left = |names: [&str; 2]| painted.iter().any(|words| names.contains(&words.as_str()));
+        assert!(!left(other), "{language}: {painted:?}");
+        let rail = slot::rail_for_test(CHAIN).rows;
+        let grouped = rail.into_iter().find(|row| row.program == FILES);
+        let grouped = grouped.expect("the slot is told of it");
+        (grouped.label, grouped.group, grouped.group_said)
+    };
+    let monitor = Some("Monitor".to_owned());
+    let told = ("파일".into(), monitor.clone(), Some("모니터링".into()));
+    assert_eq!(drawn_in("ko", korean, english), told);
+    let told = ("Files".into(), monitor, None);
+    assert_eq!(drawn_in("en", english, korean), told);
 }

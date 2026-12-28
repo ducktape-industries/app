@@ -4,7 +4,7 @@ use std::sync::{PoisonError, RwLock};
 
 use design::sentence::{Line, Value};
 
-use crate::{Text, network};
+use crate::{InPack, Text, network};
 
 include!(concat!(env!("OUT_DIR"), "/brings.rs"));
 
@@ -93,6 +93,13 @@ impl Tongue {
     pub(crate) fn line(self, line: Line, values: &[Value]) -> Text {
         let put = self.put.and_then(|_| network::said(line, values));
         put.map_or_else(|| line.brought(self.language, values), Text::from)
+    }
+
+    /// `english` of a view's manifest in this language, where the network or the view has it.
+    pub(crate) fn shown(self, pack: &InPack, english: &str) -> Option<Text> {
+        let put = self.put.and_then(|_| network::shown(pack, english));
+        let brought = || pack.line(self.language).map(str::to_owned);
+        put.or_else(brought).map(Text::from)
     }
 }
 

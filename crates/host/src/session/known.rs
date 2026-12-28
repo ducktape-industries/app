@@ -208,7 +208,7 @@ pub struct Known {
     recalled: BTreeMap<Wearer, Task<()>>,
     coming: BTreeMap<Wearer, Coming>,
     words: backend::NetworksWords,
-    spoken: Option<Arc<NetworkWords>>,
+    spoken: Vec<Arc<NetworkWords>>,
 }
 
 fn drawn(
@@ -258,7 +258,7 @@ impl Known {
             recalled: BTreeMap::new(),
             coming: BTreeMap::new(),
             words: backend::NetworksWords::load(),
-            spoken: None,
+            spoken: Vec::new(),
         };
         known.speak(cx);
         for (wearer, kept) in unread {
@@ -477,7 +477,7 @@ impl Known {
         cx.notify();
     }
 
-    /// The network of `genesis` has `words` now for the app's own sentences.
+    /// The network of `genesis` has `words` now for the app's own sentences and for what its views' manifests show.
     pub fn says(&mut self, genesis: &[u8; 32], words: NetworkWords, cx: &mut Context<Self>) {
         if self.state.of_genesis(genesis).is_some() {
             self.words.note(genesis, words);
@@ -493,16 +493,18 @@ impl Known {
 
     /// The app speaks with the words of the network that has them in the language its reader wants most.
     fn speak(&mut self, cx: &mut Context<Self>) {
-        let first = {
+        let words = {
             let languages = locale::languages(cx);
             let wanted = Tongue::wanted(&languages);
-            self.words.first_wanted(&self.state.networks, wanted)
+            self.words.wanted_most(&self.state.networks, wanted)
         };
-        let stands = first.as_ref().map(Arc::as_ptr) == self.spoken.as_ref().map(Arc::as_ptr);
-        if !stands {
-            let said = first.as_ref().and_then(|words| words.said.as_ref());
-            locale::network_says(said, cx);
-            self.spoken = first;
+        let spoken = self.spoken.iter().map(Arc::as_ptr);
+        if !words.iter().map(Arc::as_ptr).eq(spoken) {
+            let said: Vec<_> = (words.iter())
+                .filter_map(|words| words.said.as_ref())
+                .collect();
+            locale::networks_say(&said, cx);
+            self.spoken = words;
         }
     }
 
@@ -589,7 +591,7 @@ mod tests {
             recalled: BTreeMap::new(),
             coming: BTreeMap::new(),
             words: backend::NetworksWords::default(),
-            spoken: None,
+            spoken: Vec::new(),
         })
     }
 

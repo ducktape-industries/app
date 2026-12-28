@@ -69,7 +69,8 @@ pub use kernel::slot;
 pub use kernel::wire_line;
 pub use names::Names;
 pub use roster::{
-    Door, Link, Note, Prep, Props, RailRow, Ships, key_props, link_to, props, valid_route,
+    Door, Link, Note, Prep, Props, RailRow, Ships, group_said, key_props, link_to, props,
+    valid_route,
 };
 pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SidebarSays, SpotlightOffer,
@@ -152,6 +153,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+use ducktape_locale::{InPack, Phrase};
 
 use crate::contract::{
     Code, CodeSource, Fault, Landed, Landing, Prepared, SeatId, ViewInstance, ViewRunner,
@@ -521,16 +524,18 @@ pub mod pictures;
 /// whatever then fails says so: `View::failure`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
-    pub name: String,
+    pub name: Phrase,
     pub icon: String,
     pub tint: Tint,
-    pub group: Option<String>,
+    pub group: Option<Phrase>,
     pub order: Option<u32>,
     pub doorless: bool,
-    pub places: Vec<view_wire::manifest::Place>,
+    pub places: Vec<Place>,
     pub starts: Option<String>,
     pub notices: Option<String>,
-    pub description: String,
+    pub description: Phrase,
+    /// What a network knows the pack these names are in by.
+    pub pack: Option<String>,
     pub min_width: u32,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -538,6 +543,14 @@ pub struct Listing {
     pub shortcuts: Vec<view_wire::shortcuts::Declared>,
     pub shared_lanes: Vec<String>,
     pub wire: String,
+}
+
+/// A place a view's manifest names (`view_wire::manifest::Place`), its name as each reader reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub route: String,
+    pub icon: String,
+    pub name: Phrase,
 }
 
 /// `bytes`' manifest as the host reads it; empty and 0 for one whose
@@ -552,27 +565,45 @@ fn manifest_text(bytes: &[u8]) -> Option<&str> {
 }
 
 fn said_by(text: &str) -> Listing {
-    view_wire::manifest::Manifest::parse(text)
+    use view_wire::manifest;
+    let says = manifest::says(text);
+    let place = |place: manifest::Place| Place {
+        name: shown(&says, place.name),
+        route: place.route,
+        icon: place.icon,
+    };
+    manifest::Manifest::parse(text)
         .map(|manifest| Listing {
-            name: manifest.name,
+            name: shown(&says, manifest.name),
             icon: manifest.icon,
             tint: manifest.tint,
-            description: manifest.description,
+            description: shown(&says, manifest.description),
+            pack: Some(says.of.clone()).filter(|of| !of.is_empty()),
             min_width: manifest.min_width,
             width: manifest.width,
-            height: view_wire::manifest::height(text),
+            height: manifest::height(text),
             capabilities: manifest.capabilities,
-            group: view_wire::manifest::group(text),
-            order: view_wire::manifest::order(text),
-            doorless: view_wire::manifest::doorless(text),
-            places: view_wire::manifest::places(text),
-            starts: view_wire::manifest::starts(text),
-            notices: view_wire::manifest::notices(text),
-            shortcuts: view_wire::manifest::shortcuts(text),
-            shared_lanes: view_wire::manifest::shared_lanes(text),
+            group: manifest::group(text).map(|group| shown(&says, group)),
+            order: manifest::order(text),
+            doorless: manifest::doorless(text),
+            places: manifest::places(text).into_iter().map(place).collect(),
+            starts: manifest::starts(text),
+            notices: manifest::notices(text),
+            shortcuts: manifest::shortcuts(text),
+            shared_lanes: manifest::shared_lanes(text),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
+}
+
+/// `english` of a manifest in the pack its view keeps it in, for whichever reader comes.
+fn shown(says: &view_wire::manifest::Says, english: String) -> Phrase {
+    let pack = says.text(&english).map(|text| InPack {
+        of: says.of.clone(),
+        name: text.name.clone(),
+        lines: text.lines.clone(),
+    });
+    Phrase::shown(english, pack)
 }
 
 fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
@@ -585,7 +616,10 @@ fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
         manifest::takes(text),
         view::level(&listing.wire),
     );
-    create::seen(chain, program, manifest::creates(text));
+    let says = manifest::says(text);
+    let creates = manifest::creates(text).into_iter();
+    let creates = creates.map(|label| shown(&says, label)).collect();
+    create::seen(chain, program, creates);
     listing
 }
 
@@ -652,7 +686,7 @@ pub fn seat_reading_for_test(network: &Network, program: &'static str, read: boo
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_listed_for_test(network: &Network, program: &'static str, name: &str, compiling: bool) {
     let listing = Listing {
-        name: name.into(),
+        name: Phrase::as_is(name.to_owned()),
         ..Default::default()
     };
     network.faces.wear_for_test(program, Some(listing));
@@ -667,8 +701,8 @@ pub fn seat_listed_for_test(network: &Network, program: &'static str, name: &str
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &str, group: &str) {
     let listing = Listing {
-        name: name.into(),
-        group: Some(group.into()),
+        name: Phrase::as_is(name.to_owned()),
+        group: Some(Phrase::as_is(group.to_owned())),
         ..Default::default()
     };
     network.faces.wear_for_test(program, Some(listing));
@@ -697,7 +731,7 @@ pub fn seat_spotlight_for_test(
 ) {
     let asks = std::iter::once(&wire::methods::Capability::Spotlight).chain(more);
     let listing = Listing {
-        name: name.into(),
+        name: Phrase::as_is(name.to_owned()),
         capabilities: asks.copied().collect(),
         ..Default::default()
     };
@@ -713,7 +747,7 @@ pub fn seat_hearing_for_test(
     shortcuts: Vec<view_wire::shortcuts::Declared>,
 ) {
     let listing = Listing {
-        name: name.into(),
+        name: Phrase::as_is(name.to_owned()),
         shortcuts,
         ..Default::default()
     };
@@ -959,7 +993,7 @@ pub fn seat_ticking_on_for_test(
 
 /// The places `program`'s seated views name, as their manifest would.
 #[cfg(any(test, feature = "test-support"))]
-pub fn name_places_for_test(network: &Network, program: &str, places: &[wire::manifest::Place]) {
+pub fn name_places_for_test(network: &Network, program: &str, places: &[Place]) {
     let registry = lock(&network.seats);
     for (_, seat) in registry.iter().filter(|((name, _), _)| *name == program) {
         let mut seat = lock(seat);
@@ -1061,6 +1095,29 @@ pub fn routes_for_test(network: &Network, program: &str, instance: u64) -> Vec<S
         .collect()
 }
 
+/// The `says` line of a manifest whose view has each of `texts` in English and in Korean.
+#[cfg(any(test, feature = "test-support"))]
+pub fn says_for_test(texts: &[(&str, &str)]) -> String {
+    let texts = texts.iter().map(|(english, korean)| {
+        let name = english.to_lowercase().replace(' ', "_");
+        serde_json::json!({ "name": name, "lines": [["en", english], ["ko", korean]] })
+    });
+    let texts: Vec<_> = texts.collect();
+    serde_json::json!({ "of": "tests-view/manifest", "texts": texts }).to_string()
+}
+
+/// `english` of a manifest whose view keeps it in a pack that has `korean` too.
+#[cfg(any(test, feature = "test-support"))]
+pub fn shown_for_test(english: &str, korean: &str) -> Phrase {
+    let lines = [("en", english), ("ko", korean)];
+    let pack = InPack {
+        of: "tests-view/manifest".into(),
+        name: english.to_lowercase().replace(' ', "_"),
+        lines: lines.map(|(tag, line)| (tag.into(), line.into())).into(),
+    };
+    Phrase::shown(english.to_owned(), Some(pack))
+}
+
 /// Every drawn view of `program` gives itself `name`, as its manifest
 /// would: the rail reads it on its next refresh.
 #[cfg(any(test, feature = "test-support"))]
@@ -1069,7 +1126,7 @@ pub fn name_for_test(network: &Network, program: &str, name: &str) {
         if *seated == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
-            view.listing.name = name.into();
+            view.listing.name = Phrase::as_is(name.to_owned());
             let said = Some(view.listing.clone());
             network.faces.wear_for_test(seated, said);
         }

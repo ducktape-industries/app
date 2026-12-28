@@ -5,7 +5,7 @@
 use super::{Desk, Notifications, Overlay, Overlays, Popover, Prefs, Rail, Slice, Windows};
 use crate::shell::{WindowKey, WindowKind, layers, panes};
 use crate::ui::layout::{Content, Frame, Pane};
-use ducktape_host::locale::Words;
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{Derived, Reads, Trails};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, WeakEntity};
 use std::collections::BTreeMap;
@@ -149,8 +149,11 @@ impl Panes {
     }
 }
 
-fn beside(label: &Words, title: Option<&String>) -> Option<String> {
-    title.filter(|title| *label != title.as_str()).cloned()
+fn beside(label: &Phrase, title: Option<&String>, t: Tongue) -> Option<String> {
+    let names = [label.said(t), label.english()];
+    title
+        .filter(|title| !names.contains(&Words::as_is((*title).clone())))
+        .cloned()
 }
 
 impl PaneSources {
@@ -182,15 +185,15 @@ impl PaneSources {
         let pane = &layout.panes[index];
         let rows = reads.read(&self.rail).rows();
         let t = ducktape_host::locale::read(reads);
-        let label = panes::label(rows, pane.content, t);
+        let label = panes::label(rows, pane.content);
         PaneDrawn {
             here: true,
             covered: layout.desk.is_some() && layout.covered(index),
             index,
             nth: layout.nth(index),
             content: pane.content,
-            title: beside(&label, pane.title.as_ref()),
-            label,
+            title: beside(&label, pane.title.as_ref(), t),
+            label: label.said(t),
             frame: layout.frame(index),
             on_desk: self.kind == WindowKind::Console,
             strip_grows: self.asks(pane, reads),
@@ -214,10 +217,8 @@ impl PaneSources {
             pane.content.word(),
             pane.item.as_deref().unwrap_or_default(),
         );
-        let label = |content| {
-            let rows = reads.read(&self.rail).rows();
-            panes::label(rows, content, ducktape_host::locale::read(reads))
-        };
+        let t = ducktape_host::locale::read(reads);
+        let label = |content| panes::label(reads.read(&self.rail).rows(), content);
         let tab = |index: usize| {
             let pane = &layout.panes[index];
             let label = label(pane.content);
@@ -226,9 +227,9 @@ impl PaneSources {
                 instance: pane.instance,
                 content: pane.content,
                 icon: panes::icon(reads.read(&self.rail).rows(), pane.content),
-                title: beside(&label, pane.title.as_ref()),
+                title: beside(&label, pane.title.as_ref(), t),
                 name_is_out: pane.name_is_out(),
-                label,
+                label: label.said(t),
             }
         };
         let row = Some(layout.tabs(index)).filter(|row| on_desk & (row.len() > 1));
@@ -251,14 +252,14 @@ impl PaneSources {
             tabs,
             fits: 0,
             open,
-            title: beside(&label, pane.title.as_ref()),
+            title: beside(&label, pane.title.as_ref(), t),
             name_is_out: pane.name_is_out(),
             within: match pane.title {
                 Some(_) => within.to_vec(),
                 None => Vec::new(),
             },
             content: pane.content,
-            label,
+            label: label.said(t),
             is_view: pane.is_view(),
             pops_in: pane.pops_in() && !headless,
             asking: self.asks(pane, reads),
@@ -290,13 +291,16 @@ impl PaneSources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::shown_for_test;
 
     #[test]
     fn a_title_that_is_the_programs_name_again_is_not_drawn() {
-        let label = Words::as_is("Now");
-        let drawn = |title: &str| beside(&label, Some(&title.into()));
+        let label = shown_for_test("Now", "활동 현황");
+        let korean = Tongue::brought("ko");
+        let drawn = |title: &str| beside(&label, Some(&title.into()), korean);
         assert_eq!(drawn("Now"), None);
+        assert_eq!(drawn("활동 현황"), None);
         assert_eq!(drawn("Now and then"), Some("Now and then".into()));
-        assert_eq!(beside(&label, None), None);
+        assert_eq!(beside(&label, None, korean), None);
     }
 }

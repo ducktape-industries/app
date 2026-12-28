@@ -1,7 +1,6 @@
 //! What a typed text finds: the app's rows, and what each network's finder told.
 use super::*;
-use crate::runtime::{Door, Prep, Ships};
-use view_wire::manifest::Place;
+use crate::runtime::{Door, Place, Prep, Ships};
 
 const CHAIN: &str = "found-0a1b2c3d";
 
@@ -42,11 +41,11 @@ fn told(text: &str, rows: &[SlotFoundRow]) -> SlotFound {
 fn rail() -> [RailRow; 2] {
     [("notes", "Notes"), ("rooms", "Rooms")].map(|(program, label)| RailRow {
         program,
-        label: label.to_owned(),
+        label: Phrase::as_is(label),
         icon: String::new(),
         tint: Default::default(),
         group: None,
-        description: String::new(),
+        description: Phrase::default(),
         places: Vec::new(),
         note: None,
         ships: Ships::View,
@@ -59,6 +58,7 @@ fn row(title: &str, network: Option<RowNetwork>) -> SpotRow {
     SpotRow {
         kind: Phrase::as_is("Rooms"),
         title: Words::as_is(title.to_owned()),
+        also: Words::default(),
         meta: Words::default(),
         spot: Spot::Link(link(title)),
         held: false,
@@ -90,10 +90,13 @@ fn shows(text: &str, a: Option<SlotFound>, b: Option<SlotFound>) -> Vec<Source> 
     typed(text).found(offered, "").sources
 }
 
-fn in_sections(source: &Source) -> Vec<(Option<&str>, Vec<&str>)> {
+fn in_sections(source: &Source) -> Vec<(Option<Words>, Vec<&str>)> {
     let sections = source.sections.iter().map(|section| {
         let titles = section.rows.iter().map(|row| row.title.as_str());
-        (section.title.as_deref(), titles.collect())
+        (
+            section.title.as_ref().map(Phrase::english),
+            titles.collect(),
+        )
     });
     sections.collect()
 }
@@ -116,8 +119,8 @@ fn what_a_program_of_the_network_found_stands_by_its_name_or_under_that_of_its_p
         in_sections(&sources[0]),
         [
             (None, vec!["Plans"]),
-            (Some("Notes"), vec!["a plan of it", "no plan"]),
-            (Some("Unlisted"), vec!["the plan"]),
+            (Some(Words::as_is("Notes")), vec!["a plan of it", "no plan"]),
+            (Some(Words::as_is("Unlisted")), vec!["the plan"]),
         ]
     );
     assert_eq!(in_sections(&sources[1]), [(None, vec!["Planet"])]);
@@ -223,7 +226,7 @@ fn what_an_earlier_text_found_stands_by_its_words_and_by_a_name_that_still_fits(
         in_sections(&earlier[0]),
         [
             (None, vec!["Launch"]),
-            (Some("Notes"), vec!["we launder it"])
+            (Some(Words::as_is("Notes")), vec!["we launder it"])
         ]
     );
     assert_eq!(stands(&earlier[0]), (false, true, false));
@@ -246,7 +249,10 @@ fn a_thing_a_listed_row_already_opens_is_left_out() {
     assert!(shown.sources[0].in_front);
     assert_eq!(
         in_sections(&shown.sources[0]),
-        [(None, vec!["Plans"]), (Some("Notes"), vec!["plan b"])]
+        [
+            (None, vec!["Plans"]),
+            (Some(Words::as_is("Notes")), vec!["plan b"])
+        ]
     );
     assert_eq!(in_sections(&shown.sources[1]), [(None, vec![])], "no fit");
 }
@@ -257,7 +263,7 @@ fn a_place_in_an_app_a_page_of_the_apps_own_and_recovery_words_are_listed_by_nam
     rail[0].places = vec![Place {
         route: "invites".into(),
         icon: String::new(),
-        name: "Invites".into(),
+        name: Phrase::as_is("Invites"),
     }];
     let reached = Reached {
         chain: CHAIN.into(),

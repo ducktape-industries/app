@@ -68,7 +68,7 @@ use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::{Arrival, Steps};
 use ducktape_host::intro::{Intro, Step};
 use ducktape_host::kept::Keeper;
-use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
+use ducktape_host::locale::{InEach, Languages, Phrase, Tongue, Words};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::{Landing, MarkStands, OpeningMark, RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
@@ -986,6 +986,7 @@ impl Root {
         });
         let mut subscriptions = vec![
             cx.observe(&shared.rail, |root, _, cx| root.rail_moved(cx)),
+            cx.observe_global::<Languages>(|root, cx| root.publish_rail(cx)),
             cx.observe(&sidebar, |root, _, cx| root.main_moved(cx)),
             cx.observe(&shared.notifications, |_, notifications, cx| {
                 slot_feed::publish_unread(notifications.read(cx))
@@ -1342,7 +1343,7 @@ impl Root {
             Page::About(program) => home::row_of(rows, program).is_some(),
             Page::Group(group) => home::listed(rows)
                 .iter()
-                .any(|row| row.group.as_deref() == Some(*group)),
+                .any(|row| row.group_name().as_deref() == Some(*group)),
             Page::Network(network) => self.known_network(network, cx).is_some(),
             Page::Root(_) | Page::Program(..) => true,
         };
@@ -1934,8 +1935,12 @@ impl Root {
         wake_main(&self.stack, &self.shared.net.network, cx);
         self.places_moved(cx);
         self.publish_window(cx);
-        slot_feed::publish_rail(&chain, self.shared.rail.read(cx));
+        self.publish_rail(cx);
         slot_feed::publish_unread(self.shared.notifications.read(cx));
+    }
+
+    fn publish_rail(&self, cx: &App) {
+        slot_feed::publish_rail(&self.chain(cx), self.shared.rail.read(cx), Tongue::of(cx));
     }
 
     /// The view of the Notifications tab is seated once the network's programs are listed, ahead of
@@ -3100,9 +3105,9 @@ impl Root {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         let row = home::row_of(self.drawn.rows(cx), program);
-        let name = home::name_in(row.as_ref(), program);
+        let name = home::name_in(row.as_ref(), program).said(t);
         let has_a_view = row.as_ref().is_some_and(|row| row.ships == Ships::View);
-        let glyph = row.map(|row| home::glyph(&row, 40., look::ICON_SHEET, palette));
+        let glyph = row.map(|row| home::glyph(&row, 40., look::ICON_SHEET, palette, t));
         let heading = self.drawn.heading(cx);
         let network = heading.network.clone();
         let head = sheet::head(palette).child(
@@ -3120,7 +3125,7 @@ impl Root {
                         .child(
                             palette
                                 .line(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                                .heads("sheet/title", 1, Words::as_is(name)),
+                                .heads("sheet/title", 1, name),
                         )
                         .child(
                             palette
@@ -3286,12 +3291,12 @@ impl Root {
                 layer.child(body)
             }
             Page::Group(group) => {
-                let members: Vec<_> = home::listed(self.drawn.rows(cx))
-                    .into_iter()
-                    .filter(|row| row.group.as_deref() == Some(group))
+                let listed = home::listed(self.drawn.rows(cx));
+                let members: Vec<_> = (listed.iter())
+                    .filter(|row| row.group_name().as_deref() == Some(group))
                     .collect();
                 let badges = self.drawn.badges(cx).clone();
-                let page = group::page(group, &members, &badges, palette, cx);
+                let page = group::page(&members, &badges, palette, cx);
                 let body = safe().flex().flex_col().pb(edges.bottom).child(page);
                 layer.child(body)
             }
@@ -3308,7 +3313,7 @@ impl Root {
                 let drawn = (seat.as_ref()).filter(|seat| seat.read(cx).standin().is_none());
                 let held = drawn.is_some_and(|seat| running::holds_the_controls(seat, cx));
                 let title = (!held).then(|| {
-                    let name = Words::as_is(home::name_in(row.as_ref(), program));
+                    let name = home::name_in(row.as_ref(), program).said(Tongue::of(cx));
                     let view = (&*self.shared.net.network, program, instance);
                     running::title_row(name, seat.as_ref(), view, &self.controls, palette, cx)
                 });
@@ -3686,6 +3691,7 @@ mod tests {
     mod letters;
     mod links_across_networks;
     mod moved;
+    mod names;
     mod network_drawer;
     mod network_page;
     mod notice;
@@ -5101,10 +5107,10 @@ mod tests {
         };
         let network = &shared.net.network;
         ducktape_host::runtime::seat_ticking_for_test(network, MAIN, 320, &[listing]);
-        let desk = view_wire::manifest::Place {
+        let desk = ducktape_host::runtime::Place {
             route: "desk".into(),
             icon: "icons/house.svg".into(),
-            name: "Desk".into(),
+            name: Phrase::as_is("Desk"),
         };
         ducktape_host::runtime::name_places_for_test(network, MAIN, &[desk]);
         sidebar_role(&shared, MAIN, cx);

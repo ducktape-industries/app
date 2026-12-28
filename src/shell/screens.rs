@@ -2,10 +2,14 @@
 //! [`name_as_read`] says it, and an account name's initials. (screens_tests.rs pins
 //! `screens::initials`; the file keeps its name until that test moves.)
 use crate::runtime::{RailRow, name_as_read};
+use ducktape_host::locale::Phrase;
 
-pub(super) fn program_name(rail: &[RailRow], program: &str) -> String {
+pub(super) fn program_name(rail: &[RailRow], program: &str) -> Phrase {
     let row = rail.iter().find(|row| row.program == program);
-    row.map_or_else(|| name_as_read(program), |row| row.label.clone())
+    row.map_or_else(
+        || Phrase::as_is(name_as_read(program)),
+        |row| row.label.clone(),
+    )
 }
 
 pub(super) fn initials(name: &str) -> String {

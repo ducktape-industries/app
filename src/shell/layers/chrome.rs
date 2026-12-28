@@ -679,7 +679,7 @@ fn accessible_program_name_with_status_and_unread(
     badge: i64,
     t: Tongue,
 ) -> Words {
-    let shown = tab_label(row);
+    let shown = row.label.said(t);
     let name = match row.note {
         Some(note) => Words::joined([shown, note.said(t)], " · "),
         None => shown,
@@ -1136,9 +1136,8 @@ impl Chrome {
                 let program = row.program;
                 let selected = bar.tabs.focused == Some(program);
                 let badge = bar.tabs.badge(program);
-                let shown = tab_label(row);
-                let name =
-                    accessible_program_name_with_status_and_unread(row, badge, Tongue::of(cx));
+                let shown = row.label.said(t);
+                let name = accessible_program_name_with_status_and_unread(row, badge, t);
                 let icon = narrow.then(|| folded_icon(row)).flatten();
                 let shown: AnyElement = match (narrow, icon) {
                     (false, _) => shown.into_any_element(),
@@ -1192,7 +1191,7 @@ impl Chrome {
                                 .child(badge.to_string()),
                         )
                     });
-                self.carried_from(program, tab_label(row), tab, cx)
+                self.carried_from(program, row.label.said(t), tab, cx)
             })
             .collect();
         let titlebar = theme::traffic_lights(window);
@@ -1327,18 +1326,20 @@ impl Chrome {
             .iter()
             .any(|row| (bar.tabs.listed.iter()).any(|it| it.program == row.program));
         let filled = selected || open;
+        let t = Tongue::of(cx);
+        let said = crate::runtime::group_said(members, t);
+        let shown = match narrow {
+            false => said.to_string(),
+            true => said.chars().next().map(String::from).unwrap_or_default(),
+        };
         let name = match badge {
-            ..=0 => Words::as_is(group),
+            ..=0 => said,
             count => say!(
-                Tongue::of(cx),
+                t,
                 group_count_unread,
-                group,
+                group = said,
                 count = count.unsigned_abs()
             ),
-        };
-        let shown = match narrow {
-            false => group.to_owned(),
-            true => group.chars().next().map(String::from).unwrap_or_default(),
         };
         let (surface, muted) = (ink.surface, ink.muted);
         let toggle = self.toggle(menu);
@@ -1390,12 +1391,12 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let surface = ink.surface;
+        let (surface, t) = (ink.surface, Tongue::of(cx));
         let rows: Vec<_> = members
             .iter()
             .map(|row| {
                 let program = row.program;
-                let label = tab_label(row);
+                let label = row.label.said(t);
                 let overlays = self.overlays.clone();
                 let desk = self.window.clone();
                 let name = label.clone();
@@ -1432,7 +1433,7 @@ impl Chrome {
         self.hanging(
             "group-menu",
             Role::Menu,
-            Words::as_is(group),
+            crate::runtime::group_said(members, t),
             Hang::From(Anchor::TopLeft),
             240.,
             rows,
@@ -1472,16 +1473,16 @@ fn shelf<'a>(rows: &[&'a crate::runtime::RailRow]) -> Vec<Tab<'a>> {
         .iter()
         .filter(|row| row.door == crate::runtime::Door::Rail)
     {
-        let Some(group) = row.group.as_deref() else {
+        let Some(group) = row.group_name() else {
             shelf.push(Tab::Program(row));
             continue;
         };
         let at = shelf
             .iter()
-            .position(|tab| matches!(tab, Tab::Group(name, _) if *name == group));
+            .position(|tab| matches!(tab, Tab::Group(name, _) if *name == group.as_str()));
         match at.map(|at| &mut shelf[at]) {
             Some(Tab::Group(_, members)) => members.push(row),
-            _ => shelf.push(Tab::Group(crate::runtime::intern(group), vec![row])),
+            _ => shelf.push(Tab::Group(crate::runtime::intern(&group), vec![row])),
         }
     }
     shelf
@@ -1491,23 +1492,20 @@ fn folded_icon(row: &crate::runtime::RailRow) -> Option<SharedString> {
     (!row.icon.is_empty()).then(|| row.icon.clone().into())
 }
 
-pub(in crate::shell) fn tab_label(row: &crate::runtime::RailRow) -> Words {
-    Words::as_is(row.label.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use crate::runtime::RailRow;
+    use ducktape_host::locale::Phrase;
 
     #[test]
     fn a_group_is_one_tab_where_its_first_view_stood() {
         let row = |program: &'static str, group: Option<&str>| RailRow {
             program,
-            label: program.into(),
+            label: Phrase::as_is(program),
             icon: String::new(),
             tint: view_wire::manifest::Tint::None,
-            group: group.map(Into::into),
-            description: String::new(),
+            group: group.map(|group| Phrase::as_is(group.to_owned())),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: crate::runtime::Ships::View,
@@ -1556,11 +1554,11 @@ mod tests {
         let drawn = |icon: &str| {
             let row = RailRow {
                 program: "folded-tab",
-                label: "Folded".into(),
+                label: Phrase::as_is("Folded"),
                 icon: icon.into(),
                 tint: view_wire::manifest::Tint::None,
                 group: None,
-                description: String::new(),
+                description: Phrase::default(),
                 places: Vec::new(),
                 note: None,
                 ships: crate::runtime::Ships::View,

@@ -28,7 +28,7 @@ pub fn page(
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
-    let name = home::name_in(row.as_ref(), program);
+    let name = home::name_in(row.as_ref(), program).said(t);
     let ships_a_view = row.as_ref().is_some_and(|row| row.ships != Ships::Nothing);
     let has_no_page = (listing.as_ref()).is_some_and(Listing::only_lays_spotlight_out);
     let opens = ships_a_view && !has_no_page;
@@ -43,9 +43,9 @@ pub fn page(
             palette,
         ));
     let description = match (&listing, &row) {
-        (Some(listing), _) => Words::as_is(listing.description.clone()),
+        (Some(listing), _) => listing.description.said(t),
         (None, Some(_)) if !ships_a_view => say!(t, program_with_no_screen_of),
-        (None, Some(row)) => Words::as_is(row.description.clone()),
+        (None, Some(row)) => row.description.said(t),
         (None, None) => Words::as_is(""),
     };
     let mut words = div()
@@ -57,7 +57,7 @@ pub fn page(
         .child(
             palette
                 .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
-                .heads("about/title", 1, Words::as_is(name.clone())),
+                .heads("about/title", 1, name.clone()),
         );
     if !description.as_str().is_empty() {
         words = words.child(
@@ -71,7 +71,7 @@ pub fn page(
         .items_center()
         .gap(px(look::gap::LG))
         .p(px(look::GUTTER))
-        .children(row.map(|row| home::glyph(&row, 56., 28., palette)))
+        .children(row.map(|row| home::glyph(&row, 56., 28., palette, t)))
         .child(words);
     let open = opens.then(|| {
         join::button(
@@ -89,7 +89,7 @@ pub fn page(
             root.open(program, cx);
         }))
     });
-    let mut body = look::scrolls("about", Words::as_is(name), palette)
+    let mut body = look::scrolls("about", name, palette)
         .flex_1()
         .pb(ends_above)
         .child(hero)

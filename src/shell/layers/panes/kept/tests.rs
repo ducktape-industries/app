@@ -4,7 +4,6 @@ use crate::shell::entities::{Entities, Spot};
 use crate::shell::layers::tests::{self, frame, line, pane, pop_out, run_spot, tree_renders};
 use crate::shell::panes_tests::{bare_desk, console, key};
 use crate::shell::{PaneMessage, WindowRoot, layout};
-use ducktape_host::locale::Tongue;
 use ducktape_host::motion::LONGEST_KEPT;
 use gpui_kit::{
     Entity, LOADING_DELAY, Modifiers, Styled as _, TestAppContext, VisualTestContext, point, px,
@@ -46,7 +45,9 @@ fn last_tab_seen(
         let rows = app.rail.read(cx).rows();
         let label = |&program: &&'static str| {
             let content = layout::Content::View(program);
-            crate::shell::panes::label(rows, content, Tongue::ENGLISH).to_string()
+            crate::shell::panes::label(rows, content)
+                .english()
+                .to_string()
         };
         programs.iter().map(label).collect()
     });

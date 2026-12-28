@@ -261,7 +261,8 @@ impl Chrome {
         }
         for (program, label) in others {
             let id = format!("account-view/{}", crate::runtime::slug(program));
-            rows = rows.child(self.menu_row(id, Words::as_is(label), opens(program, None), ink));
+            let label = label.said(t);
+            rows = rows.child(self.menu_row(id, label, opens(program, None), ink));
         }
         if bar.debug {
             rows = rows.child(self.menu_row(

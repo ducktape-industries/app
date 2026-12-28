@@ -5,7 +5,7 @@ use super::faces::{Face, Faces};
 use super::names::Names;
 use super::*;
 use crate::shortcuts::Hears;
-use ducktape_locale::Phrase;
+use ducktape_locale::{Phrase, Tongue, Words};
 
 /// What every view is handed: its session, whether a node has said which account its key holds, and which
 /// programs the network runs under another id, which each view is told as its own program sees it.
@@ -726,7 +726,7 @@ impl Network {
     #[cfg(any(test, feature = "test-support"))]
     pub fn sized_for_test(&self, program: &'static str, width: Option<u32>, height: Option<u32>) {
         let listing = Listing {
-            name: program.into(),
+            name: Phrase::as_is(program),
             width,
             height,
             ..Default::default()
@@ -1485,7 +1485,7 @@ impl Note {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RailRow {
     pub program: &'static str,
-    pub label: String,
+    pub label: Phrase,
     /// The icon its view's manifest declares (`icons/hammer.svg`); empty
     /// until the manifest is read, and for a view that declares none (on the
     /// session's rail, also for one the app does not bundle).
@@ -1494,11 +1494,11 @@ pub struct RailRow {
     /// phone's Home (the desktop rail draws none). `Tint::None` until the
     /// manifest is read, and for a view that declares none.
     pub tint: Tint,
-    pub group: Option<String>,
+    pub group: Option<Phrase>,
     /// The manifest's description (Home's tile and product page); empty
     /// until the manifest is read.
-    pub description: String,
-    pub places: Vec<view_wire::manifest::Place>,
+    pub description: Phrase,
+    pub places: Vec<Place>,
     /// `Some` while the seat is on its way or failed; `None` once drawn.
     pub note: Option<Note>,
     pub ships: Ships,
@@ -1515,12 +1515,18 @@ pub enum Door {
     LinksOnly,
 }
 
+/// What `reader` calls the group these stand in.
+pub fn group_said(members: &[&RailRow], reader: Tongue) -> Words {
+    let group = members.iter().find_map(|row| row.group.as_ref());
+    group.map(|group| group.said(reader)).unwrap_or_default()
+}
+
 /// A view a network lists that a person can pick to lay Spotlight out: which code it is now, and
 /// what it asks for beside Spotlight, for which it is never run as one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpotlightOffer {
     pub program: &'static str,
-    pub name: String,
+    pub name: Phrase,
     pub code: (abi::BlobId, bool),
     pub asks_more: Vec<Capability>,
 }
@@ -1528,6 +1534,11 @@ pub struct SpotlightOffer {
 const SETTINGS_GROUP: &str = "Settings";
 
 impl RailRow {
+    /// The group it stands in, as its order, its fold and [`Door::Settings`] know it: in English whoever reads.
+    pub fn group_name(&self) -> Option<Words> {
+        self.group.as_ref().map(Phrase::english)
+    }
+
     pub fn coming(&self) -> bool {
         self.ships == Ships::Unknown && self.prep != Prep::Settled
     }
@@ -1613,66 +1624,78 @@ impl Roster {
             .filter(|program| Some(*program) != slotted)
             .collect();
         let registry = lock(seats);
-        let mut rows: Vec<((Option<String>, u32), RailRow)> = programs
-            .into_iter()
-            .map(|program| {
-                let seat = registry
-                    .iter()
-                    .filter(|((name, _), _)| *name == program)
-                    .min_by_key(|((_, instance), seat)| (readiness(&lock(seat).slot), *instance))
-                    .map(|(_, seat)| lock(seat));
-                let note = match seat.as_ref().map(|seat| &seat.slot) {
-                    Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced | Slot::Empty) => None,
-                    Some(Slot::Failed(_)) => Some(Note::Failed),
-                    _ => Some(Note::Loading),
-                };
-                let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
-                drop(seat);
-                let (ships, listing) = match faces.of(program) {
-                    Some(Face::View { listing, .. }) => (Ships::View, Some(listing)),
-                    Some(Face::NoView) => (Ships::Nothing, None),
-                    None => (Ships::Unknown, None),
-                };
-                let listing = listing.as_deref();
-                let label = listing
-                    .map(|listing| listing.name.clone())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| name_as_read(program));
-                let (icon, tint, description) = listing.map_or_else(Default::default, |listing| {
-                    let description = listing.description.clone();
-                    (listing.icon.clone(), listing.tint, description)
-                });
-                let group = match Some(program) == account {
-                    true => Some(SETTINGS_GROUP.to_owned()),
-                    false => listing.and_then(|listing| listing.group.clone()),
-                };
-                let places = listing.map(|listing| listing.places.clone());
-                let order = listing.and_then(|listing| listing.order);
-                let doorless = listing.is_some_and(|listing| listing.doorless);
-                let door = match (doorless, group.as_deref() == Some(SETTINGS_GROUP)) {
-                    (true, _) => Door::LinksOnly,
-                    (false, true) => Door::Settings,
-                    (false, false) => Door::Rail,
-                };
-                let place = (group.clone(), order.unwrap_or(u32::MAX));
-                let row = RailRow {
-                    program,
-                    label,
-                    icon,
-                    tint,
-                    group,
-                    description,
-                    places: places.unwrap_or_default(),
-                    note,
-                    ships,
-                    prep,
-                    door,
-                };
-                (place, row)
-            })
-            .collect();
+        let rows = programs.into_iter().map(|program| {
+            let seat = registry
+                .iter()
+                .filter(|((name, _), _)| *name == program)
+                .min_by_key(|((_, instance), seat)| (readiness(&lock(seat).slot), *instance))
+                .map(|(_, seat)| lock(seat));
+            let note = match seat.as_ref().map(|seat| &seat.slot) {
+                Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced | Slot::Empty) => None,
+                Some(Slot::Failed(_)) => Some(Note::Failed),
+                _ => Some(Note::Loading),
+            };
+            let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
+            drop(seat);
+            let (ships, listing) = match faces.of(program) {
+                Some(Face::View { listing, .. }) => (Ships::View, Some(listing)),
+                Some(Face::NoView) => (Ships::Nothing, None),
+                None => (Ships::Unknown, None),
+            };
+            let listing = listing.as_deref();
+            let label = listing
+                .map(|listing| listing.name.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| Phrase::as_is(name_as_read(program)));
+            let (icon, tint, description) = listing.map_or_else(Default::default, |listing| {
+                let description = listing.description.clone();
+                (listing.icon.clone(), listing.tint, description)
+            });
+            let group = match Some(program) == account {
+                true => Some(phrase!(settings)),
+                false => listing.and_then(|listing| listing.group.clone()),
+            };
+            let places = listing.map(|listing| listing.places.clone());
+            let order = listing.and_then(|listing| listing.order);
+            let doorless = listing.is_some_and(|listing| listing.doorless);
+            let group_name = group.as_ref().map(|group| group.english().to_string());
+            let door = match (doorless, group_name.as_deref() == Some(SETTINGS_GROUP)) {
+                (true, _) => Door::LinksOnly,
+                (false, true) => Door::Settings,
+                (false, false) => Door::Rail,
+            };
+            let place = (group_name, order.unwrap_or(u32::MAX));
+            let row = RailRow {
+                program,
+                label,
+                icon,
+                tint,
+                group,
+                description,
+                places: places.unwrap_or_default(),
+                note,
+                ships,
+                prep,
+                door,
+            };
+            (place, row)
+        });
+        let mut rows: Vec<((Option<String>, u32), RailRow)> = rows.collect();
         rows.sort_by(|(one, _), (other, _)| one.cmp(other));
+        for members in rows.chunk_by_mut(|((one, _), _), ((next, _), _)| one == next) {
+            read_the_group_alike(members.iter_mut().map(|(_, row)| &mut row.group).collect());
+        }
         rows.into_iter().map(|(_, row)| row).collect()
+    }
+}
+
+fn read_the_group_alike(groups: Vec<&mut Option<Phrase>>) {
+    let said: Vec<Phrase> = groups.iter().filter_map(|group| (*group).clone()).collect();
+    if said.len() > 1 {
+        let alike = Phrase::alike(said);
+        for group in groups {
+            *group = Some(alike.clone());
+        }
     }
 }
 
@@ -2169,7 +2192,8 @@ fn local_seat(link: &str, rows: &[RailRow]) -> Option<&'static str> {
         }
     }
     let mut matches = rows.iter().filter(|row| {
-        row.ships != Ships::Nothing && row.note.is_none() && row.label.to_lowercase() == name
+        let is_drawn = row.ships != Ships::Nothing && row.note.is_none();
+        is_drawn && row.label.english().to_lowercase() == name
     });
     let first = matches.next()?;
     matches.next().is_none().then_some(first.program)
@@ -2183,11 +2207,11 @@ mod local_link_tests {
     fn short_links_resolve_ids_and_unique_ready_labels() {
         let mut rows = vec![RailRow {
             program: "catalog",
-            label: "Preferences".into(),
+            label: Phrase::as_is("Preferences"),
             icon: String::new(),
             tint: Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: Ships::View,
@@ -2226,11 +2250,11 @@ mod local_link_tests {
         assert!(!valid_route(&"a".repeat(257)));
         rows.push(RailRow {
             program: "other",
-            label: "Preferences".into(),
+            label: Phrase::as_is("Preferences"),
             icon: String::new(),
             tint: Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: Ships::View,
@@ -2248,11 +2272,11 @@ mod local_link_tests {
     fn a_short_link_names_an_owner_name_program_by_its_name_while_it_is_the_one() {
         let shown = |program: &'static str| RailRow {
             program,
-            label: "Shown".into(),
+            label: Phrase::as_is("Shown"),
             icon: String::new(),
             tint: Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: Some(Note::Loading),
             ships: Ships::View,
@@ -2334,11 +2358,11 @@ mod local_link_tests {
     fn a_link_reads_as_one_thing() {
         let rows = [RailRow {
             program: "catalog",
-            label: "Preferences".into(),
+            label: Phrase::as_is("Preferences"),
             icon: String::new(),
             tint: Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: Ships::View,
@@ -2372,11 +2396,11 @@ mod local_link_tests {
     fn a_route_is_delivered_decoded() {
         let rows = [RailRow {
             program: "catalog",
-            label: "Preferences".into(),
+            label: Phrase::as_is("Preferences"),
             icon: String::new(),
             tint: Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: Ships::View,
@@ -2436,7 +2460,7 @@ mod rail_tests {
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
-        assert_eq!(row.label, "Rail tests unmounted");
+        assert_eq!(row.label, Phrase::as_is("Rail tests unmounted"));
         assert_eq!(row.note, Some(Note::Loading));
         assert_eq!(
             row.ships,
@@ -2456,7 +2480,8 @@ mod rail_tests {
         )])));
         let rows = Network::new().rail(&roster);
         let row = |name: &str| rows.iter().find(|row| row.program == name).expect("listed");
-        assert_eq!(row(account).group.as_deref(), Some(SETTINGS_GROUP));
+        let group = row(account).group_name();
+        assert_eq!(group.as_deref(), Some(SETTINGS_GROUP));
         assert_eq!(row(account).door, Door::Settings);
         assert_eq!(row(other).door, Door::Rail);
     }
@@ -2526,8 +2551,8 @@ mod rail_tests {
     fn a_view_with_no_door_of_its_own_stays_on_the_rail_and_a_link_opens_it() {
         let (doorless, settings) = ("rail-tests-doorless", "rail-tests-doorless-settings");
         let listing = |group: Option<&str>| Listing {
-            name: "Conversations".into(),
-            group: group.map(str::to_owned),
+            name: Phrase::as_is("Conversations"),
+            group: group.map(|group| Phrase::as_is(group.to_owned())),
             doorless: true,
             ..Default::default()
         };
@@ -2582,7 +2607,7 @@ mod rail_tests {
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
-        assert_eq!(row.label, "Owner named");
+        assert_eq!(row.label, Phrase::as_is("Owner named"));
         assert_eq!(row.note, Some(Note::Loading));
     }
 
@@ -2610,7 +2635,7 @@ mod rail_tests {
         assert_eq!(row(Slot::Loading), (Ships::Nothing, loading, Prep::Reading));
         assert_eq!(row(Slot::Empty), (Ships::Nothing, None, Prep::Settled));
         let forge = Listing {
-            name: "Forge".into(),
+            name: Phrase::as_is("Forge"),
             ..Default::default()
         };
         network.faces.wear_for_test(program, Some(forge));
@@ -2618,15 +2643,16 @@ mod rail_tests {
         assert_eq!(row(Slot::Listed), (Ships::View, loading, Prep::Waiting));
         assert_eq!(row(stopped()), (Ships::View, failed, Prep::Settled));
         let label = network.rail(&Roster::listing(&[program])).remove(0).label;
-        assert_eq!(label, "Forge", "a view failed since keeps its name");
+        let kept = Phrase::as_is("Forge");
+        assert_eq!(label, kept, "a view failed since keeps its name");
     }
 
     #[test]
     fn the_rail_lists_the_ordered_views_then_the_rest_then_each_group_by_name() {
         let listed = |order: Option<u32>, group: Option<&str>| Listing {
-            name: "Listed".into(),
+            name: Phrase::as_is("Listed"),
             order,
-            group: group.map(str::to_owned),
+            group: group.map(|group| Phrase::as_is(group.to_owned())),
             ..Default::default()
         };
         let faces = [
@@ -2665,13 +2691,53 @@ mod rail_tests {
     }
 
     #[test]
+    fn a_group_goes_by_its_english_name_and_reads_as_the_first_view_that_translates_it() {
+        let listed = |order: u32, group: Phrase| Listing {
+            name: Phrase::as_is("Listed"),
+            order: Some(order),
+            group: Some(group),
+            ..Default::default()
+        };
+        let monitor = |korean: &str| shown_for_test("Monitor", korean);
+        let faces = [
+            ("rail-group-untold", listed(1, Phrase::as_is("Monitor"))),
+            ("rail-group-told", listed(2, monitor("모니터링"))),
+            ("rail-group-otherwise", listed(3, monitor("감시"))),
+            ("rail-group-alone", listed(1, Phrase::as_is("Added"))),
+        ];
+        let network = Network::new();
+        let programs = faces.each_ref().map(|(program, _)| *program);
+        for (program, listing) in faces {
+            network.faces.wear_for_test(program, Some(listing));
+        }
+        let rail = network.rail(&Roster::listing(&programs)).into_iter();
+        let groups: Vec<_> = rail
+            .map(|row| {
+                let group = row.group.unwrap_or_default();
+                let said = [Tongue::ENGLISH, Tongue::brought("ko")].map(|t| group.said(t));
+                (row.program, said.map(String::from))
+            })
+            .collect();
+        let monitor = ["Monitor", "모니터링"].map(str::to_owned);
+        assert_eq!(
+            groups,
+            [
+                ("rail-group-alone", ["Added"; 2].map(str::to_owned)),
+                ("rail-group-untold", monitor.clone()),
+                ("rail-group-told", monitor.clone()),
+                ("rail-group-otherwise", monitor),
+            ]
+        );
+    }
+
+    #[test]
     fn a_row_wears_its_programs_face_at_every_stage_of_its_seat() {
         let program = "rail-tests-listed";
         let listing = Listing {
-            name: "Listed view".into(),
+            name: shown_for_test("Listed view", "실린 화면"),
             icon: "icons/hammer.svg".into(),
             tint: Tint::Orange,
-            description: "What it does".into(),
+            description: shown_for_test("What it does", "하는 일"),
             ..Default::default()
         };
         let seat = Mounted::seat();
@@ -2696,17 +2762,12 @@ mod rail_tests {
         for (stage, note) in stages {
             let row = row(stage);
             assert_eq!(
+                (row.label, row.icon.as_str(), row.tint, row.description),
                 (
-                    row.label.as_str(),
-                    row.icon.as_str(),
-                    row.tint,
-                    row.description.as_str()
-                ),
-                (
-                    "Listed view",
+                    shown_for_test("Listed view", "실린 화면"),
                     "icons/hammer.svg",
                     Tint::Orange,
-                    "What it does"
+                    shown_for_test("What it does", "하는 일")
                 )
             );
             assert_eq!(row.note, note);

@@ -195,9 +195,9 @@ pub(crate) fn row_networks(networks: &[SpotNetwork<'_>]) -> Vec<RowNetwork> {
         .collect()
 }
 
-fn owner_of(rail: &[RailRow], link: &str) -> String {
+fn owner_of(rail: &[RailRow], link: &str) -> Phrase {
     let Ok(link) = ducklink::Link::parse(link) else {
-        return String::new();
+        return Phrase::default();
     };
     screens::program_name(rail, &link.program)
 }
@@ -259,8 +259,9 @@ impl Told {
             } = found;
             let label = screens::program_name(rail, &program);
             let row = SpotRow {
-                kind: Phrase::as_is(label.clone()),
+                kind: label.clone(),
                 title: Words::as_is(title),
+                also: Words::default(),
                 meta: Words::as_is(meta),
                 spot: Spot::Link(link),
                 held: false,
@@ -378,7 +379,7 @@ impl Source {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Section {
-    pub(crate) title: Option<String>,
+    pub(crate) title: Option<Phrase>,
     pub(crate) rows: Vec<SpotRow>,
 }
 
@@ -392,10 +393,16 @@ pub(crate) fn listed(
     let row = |kind: Phrase, title: Words, meta: Words, spot, network| SpotRow {
         kind,
         title,
+        also: Words::default(),
         meta,
         spot,
         held: false,
         network,
+    };
+    let also = |name: &Phrase| {
+        name.translated(t)
+            .map(|_| name.english())
+            .unwrap_or_default()
     };
     let held = networks
         .iter()
@@ -412,27 +419,25 @@ pub(crate) fn listed(
         };
         rows.extend(views().map(|listed| SpotRow {
             kind: PROGRAM,
-            title: Words::as_is(listed.label.clone()),
-            meta: Words::as_is(listed.group.clone().unwrap_or_default()),
+            title: listed.label.said(t),
+            also: also(&listed.label),
+            meta: (listed.group.as_ref()).map_or_else(Words::default, |group| group.said(t)),
             spot: Spot::Open(listed.program),
             held: reached.held.contains(&listed.program),
             network: Some(named.clone()),
         }));
         let places = |listed: &RailRow| {
             let (chain, program) = (reached.chain.clone(), listed.program);
-            let kind = Phrase::as_is(listed.label.clone());
-            let on = named.clone();
+            let (kind, on) = (listed.label.clone(), named.clone());
             (listed.places.clone().into_iter()).filter_map(move |place| {
                 let tail: Vec<&str> = place.route.split('/').collect();
                 let link = ducklink::mint(&chain, program, &tail)?;
-                let (title, spot) = (Words::as_is(place.name), Spot::Link(link));
-                Some(row(
-                    kind.clone(),
-                    title,
-                    Words::default(),
-                    spot,
-                    Some(on.clone()),
-                ))
+                let (title, spot) = (place.name.said(t), Spot::Link(link));
+                let meta = Words::default();
+                Some(SpotRow {
+                    also: also(&place.name),
+                    ..row(kind.clone(), title, meta, spot, Some(on.clone()))
+                })
             })
         };
         rows.extend(views().flat_map(places));
@@ -440,7 +445,7 @@ pub(crate) fn listed(
             let owner = owner_of(reached.rail, &item.link);
             let spot = Spot::Link(item.link);
             row(
-                Phrase::as_is(owner),
+                owner,
                 Words::as_is(item.title),
                 Words::default(),
                 spot,
@@ -464,7 +469,7 @@ pub(crate) fn listed(
                 values: Vec::new(),
             });
             row(
-                Phrase::as_is(owner),
+                owner,
                 Words::as_is(title),
                 Words::as_is(act.place),
                 spot,
@@ -631,7 +636,7 @@ pub(crate) fn best_first(query: &str, offered: OnOffer) -> Vec<SpotRow> {
     let own = own.into_iter().filter(|row| fits(&folded, row));
     let mut rows: Vec<SpotRow> = theirs.chain(own).collect();
     if !folded.is_empty() {
-        rows.sort_by_key(|row| std::cmp::Reverse(Fit::of(&folded, &row.title, &row.meta)));
+        rows.sort_by_key(|row| std::cmp::Reverse(fit(&folded, row)));
     }
     rows
 }
@@ -651,7 +656,11 @@ fn add_unlisted(rows: &mut Vec<SpotRow>, named: impl IntoIterator<Item = SpotRow
 
 /// Whether a row fits what was typed, folded; every row fits nothing typed.
 fn fits(folded: &str, row: &SpotRow) -> bool {
-    folded.is_empty() || Fit::of(folded, &row.title, &row.meta).is_some()
+    folded.is_empty() || fit(folded, row).is_some()
+}
+
+fn fit(folded: &str, row: &SpotRow) -> Option<Fit> {
+    Fit::of(folded, &row.title, &row.meta).max(Fit::of(folded, &row.also, ""))
 }
 
 impl SpotlightState {
@@ -895,6 +904,7 @@ impl AskDrawn {
             let mut row = SpotRow {
                 kind: AGENT,
                 title: Words::as_is(agent.name.clone()),
+                also: Words::default(),
                 meta: Words::default(),
                 spot: Spot::Agent(agent.account),
                 held: false,
@@ -928,12 +938,13 @@ impl AskDrawn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::Prep;
+    use crate::runtime::{Place, Prep, shown_for_test};
 
     fn row(title: &str, meta: &str, spot: Spot) -> SpotRow {
         SpotRow {
             kind: COMMAND,
             title: Words::as_is(title.to_owned()),
+            also: Words::default(),
             meta: Words::as_is(meta.to_owned()),
             spot,
             held: false,
@@ -970,11 +981,11 @@ mod tests {
     fn rail_row(program: &'static str, label: &str, ships: Ships) -> RailRow {
         RailRow {
             program,
-            label: label.to_owned(),
+            label: Phrase::as_is(label.to_owned()),
             icon: String::new(),
             tint: Default::default(),
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships,
@@ -1120,9 +1131,58 @@ mod tests {
             .to_string();
         let task = ducklink::mint(&chain, "ducktape-industries/task", &["1594"]).unwrap();
         let page = ducklink::mint(&chain, "ducktape-industries/pages", &["1797461594"]).unwrap();
-        assert_eq!(owner_of(&rail, &task), "Tasks");
-        assert_eq!(owner_of(&rail, &page), "Pages");
-        assert_eq!(owner_of(&rail, "not a link"), "");
+        assert_eq!(owner_of(&rail, &task), Phrase::as_is("Tasks"));
+        assert_eq!(owner_of(&rail, &page), Phrase::as_is("Pages"));
+        assert_eq!(owner_of(&rail, "not a link"), Phrase::default());
+    }
+
+    #[test]
+    fn a_view_and_a_place_in_it_are_listed_as_the_reader_reads_them_and_found_by_the_english_too() {
+        let rail = [
+            RailRow {
+                label: shown_for_test("Files", "파일"),
+                group: Some(shown_for_test("More", "기타")),
+                places: vec![Place {
+                    route: "shared".into(),
+                    icon: String::new(),
+                    name: shown_for_test("Shared", "공유"),
+                }],
+                ..rail_row("files", "", Ships::View)
+            },
+            rail_row("forge", "Forge", Ships::View),
+        ];
+        let chain = ducklink::ChainId::of("duckpond", &[0; 32]).unwrap();
+        let networks = [SpotNetwork {
+            label: "duckpond".into(),
+            host: "duckpond.example".into(),
+            node: "https://duckpond.example".into(),
+            reached: Some(Reached {
+                chain: chain.to_string(),
+                connected: true,
+                rail: &rail,
+                findable: Vec::new(),
+                found: None,
+                acts: Vec::new(),
+                keyed: false,
+                without_an_account: false,
+                held: Vec::new(),
+            }),
+        }];
+        let korean = Tongue::brought("ko");
+        let finds = |typed: &str, t: Tongue| -> Vec<String> {
+            let folded = ::words::fold(typed);
+            (listed(&networks, t, false, None, None).rows())
+                .filter(|row| !matches!(row.spot, Spot::Network(_)) && row.network.is_some())
+                .filter(|row| fits(&folded, row))
+                .map(|row| format!("{} {} {}", row.kind.said(t), row.title, row.meta))
+                .collect()
+        };
+        let program = PROGRAM.said(korean);
+        assert_eq!(finds("파일", korean), [format!("{program} 파일 기타")]);
+        assert_eq!(finds("files", korean), [format!("{program} 파일 기타")]);
+        assert_eq!(finds("shared", korean), ["파일 공유 "]);
+        assert_eq!(finds("files", Tongue::ENGLISH), ["Program Files More"]);
+        assert!(finds("파일", Tongue::ENGLISH).is_empty());
     }
 
     #[test]

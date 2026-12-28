@@ -277,11 +277,13 @@ impl Spot {
     }
 }
 
-/// One row Spotlight lists: what it is (`kind`), its words, what running it does, and its network.
+/// One row Spotlight lists: what it is (`kind`), its words, the name it is found by beside its title
+/// (`also`), what running it does, and its network.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpotRow {
     pub(crate) kind: ducktape_host::locale::Phrase,
     pub(crate) title: ducktape_host::locale::Words,
+    pub(crate) also: ducktape_host::locale::Words,
     pub(crate) meta: ducktape_host::locale::Words,
     pub(crate) spot: Spot,
     pub(crate) held: bool,

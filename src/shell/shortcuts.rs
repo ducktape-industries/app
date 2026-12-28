@@ -794,7 +794,7 @@ impl Listed {
         acts.map(|act| One::View(Heard::act(act))).collect()
     }
 
-    fn that_have(&self, act: Act) -> Vec<String> {
+    fn that_have(&self, act: Act) -> Vec<Phrase> {
         let has = |view: &&Hears| {
             let mut shortcuts = view.shortcuts.iter();
             shortcuts.any(|one| one.which == Which::Act(act))
@@ -803,9 +803,15 @@ impl Listed {
         views.map(|view| view.name.clone()).collect()
     }
 
-    pub(crate) fn name_of(&self, program: &str) -> &str {
+    fn named_that_have(&self, act: Act, t: Tongue) -> Words {
+        let names = self.that_have(act).into_iter();
+        let names: Vec<Words> = names.map(|name| name.said(t)).collect();
+        in_line(&names, t)
+    }
+
+    pub(crate) fn name_of(&self, program: &str) -> Phrase {
         let view = self.views.iter().find(|view| view.program == program);
-        view.map(|view| &*view.name).unwrap_or_default()
+        view.map(|view| view.name.clone()).unwrap_or_default()
     }
 
     pub(crate) fn about(&self, one: &One, cx: &App) -> Option<Words> {
@@ -824,8 +830,8 @@ impl Listed {
         match &heard.says.which {
             Which::Act(_) if one.is_typed() => None,
             Which::Act(act) => {
-                let views = self.that_have(*act);
-                Some(say!(t, used_in, views = in_line(&views, t)))
+                let views = self.named_that_have(*act, t);
+                Some(say!(t, used_in, views))
             }
             Which::Own(_) => one.is_typed().then(|| say!(t, while_you_write)),
         }
@@ -857,10 +863,10 @@ impl Listed {
             Which::Act(_) if is_typed => {
                 return say!(t, while_you_write_this_is, name);
             }
-            Which::Act(act) => in_line(&self.that_have(*act), t),
+            Which::Act(act) => self.named_that_have(*act, t),
             Which::Own(_) => {
                 let program = heard.program.as_deref().unwrap_or_default();
-                Words::as_is(self.name_of(program).to_owned())
+                self.name_of(program).said(t)
             }
         };
         match is_typed {
@@ -882,12 +888,13 @@ fn is_one_press((does, key): (Does, &Keystroke), its: &Keystroke) -> bool {
     ((key.key == its.key) | is_among) & (key.modifiers == its.modifiers)
 }
 
-pub(crate) fn in_line(names: &[String], t: Tongue) -> Words {
+pub(crate) fn in_line(names: &[Words], t: Tongue) -> Words {
     match names {
         [first @ .., last] if !first.is_empty() => {
-            say!(t, listed_and_last, listed = first.join(", "), last)
+            let listed = Words::joined(first.iter().cloned(), ", ");
+            say!(t, listed_and_last, listed, last)
         }
-        _ => Words::as_is(names.concat()),
+        _ => Words::joined(names.iter().cloned(), ""),
     }
 }
 
@@ -905,7 +912,7 @@ fn one_of_each_program<'a>(views: impl Iterator<Item = &'a Hears>) -> Vec<Hears>
             }
         }
     }
-    each.sort_by_key(|view| view.name.to_lowercase());
+    each.sort_by_key(|view| view.name.english().to_lowercase());
     each
 }
 
@@ -1531,7 +1538,7 @@ mod tests {
         let manifest = format!("{}{line}\n", "\n".repeat(22));
         Hears {
             program,
-            name: name.to_owned(),
+            name: Phrase::as_is(name.to_owned()),
             shortcuts: view_wire::manifest::shortcuts(&manifest),
         }
     }
@@ -1574,8 +1581,9 @@ mod tests {
         let older = hears("us/notes", "Notes", r#"[{"act":"bold"}]"#);
         let newer = views();
         let each = one_of_each_program([&older].into_iter().chain(&newer));
-        let said = each.iter().map(|view| (&*view.name, view.shortcuts.len()));
-        assert_eq!(said.collect::<Vec<_>>(), [("Draws", 4), ("Notes", 4)]);
+        let said = (each.iter()).map(|view| (view.name.english(), view.shortcuts.len()));
+        let named = [("Draws", 4), ("Notes", 4)].map(|(name, has)| (Words::as_is(name), has));
+        assert_eq!(said.collect::<Vec<_>>(), named);
     }
 
     #[test]
@@ -1599,7 +1607,8 @@ mod tests {
         let listed = listed(&[]);
         assert_eq!(listed.writes(), [of_a_view("bold")]);
         assert_eq!(listed.finds(), [of_a_view("find")]);
-        assert_eq!(listed.that_have(Act::Find), ["Notes", "Draws"]);
+        let views = ["Notes", "Draws"].map(Phrase::as_is);
+        assert_eq!(listed.that_have(Act::Find), views);
     }
 
     #[test]

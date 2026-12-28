@@ -28,8 +28,7 @@ mod toast;
 
 pub(super) use carried::CarriedLayer;
 pub(super) use chrome::{
-    BAR, Chrome, Inset, NETWORK_RAIL, SIDEBAR, chrome_inset, sidebar_width_of, tab_label,
-    view_inset,
+    BAR, Chrome, Inset, NETWORK_RAIL, SIDEBAR, chrome_inset, sidebar_width_of, view_inset,
 };
 pub(super) use dot::StatusDot;
 #[cfg(test)]

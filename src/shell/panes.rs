@@ -7,21 +7,17 @@
 use super::*;
 use crate::ui::layout::Content;
 use ducktape_host::history::Arrival;
-use ducktape_host::locale::Words;
+use ducktape_host::locale::Phrase;
 use gpui_kit::{Context, Window};
 
-pub(in crate::shell) fn label(
-    rail: &[crate::runtime::RailRow],
-    content: Content,
-    t: ducktape_host::locale::Tongue,
-) -> Words {
+pub(in crate::shell) fn label(rail: &[crate::runtime::RailRow], content: Content) -> Phrase {
     match content {
-        Content::Empty => say!(t, empty_tab),
-        Content::Help => say!(t, help),
-        Content::Memory => say!(t, memory),
-        Content::Settings => say!(t, settings),
-        Content::HaloLog => say!(t, halo_log),
-        Content::View(program) => Words::as_is(screens::program_name(rail, program)),
+        Content::Empty => phrase!(empty_tab),
+        Content::Help => phrase!(help),
+        Content::Memory => phrase!(memory),
+        Content::Settings => phrase!(settings),
+        Content::HaloLog => phrase!(halo_log),
+        Content::View(program) => screens::program_name(rail, program),
     }
 }
 

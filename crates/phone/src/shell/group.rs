@@ -6,7 +6,7 @@ use super::{Root, home};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::runtime::RailRow;
+use ducktape_host::runtime::{RailRow, group_said};
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, div, px, relative,
@@ -25,6 +25,8 @@ pub fn tile(
 ) -> Stateful<Div> {
     let tile_id = format!("home/group/{}", ducktape_host::runtime::slug(group));
     let (ground, _) = palette.tint(Tint::None);
+    let t = Tongue::of(cx);
+    let said = group_said(members, t);
     let face = members.iter().take(4).fold(
         div()
             .size(px(FACE))
@@ -36,14 +38,14 @@ pub fn tile(
             .gap(px(look::gap::XXS))
             .p(px((FACE - 2. * MINI - look::gap::XXS) / 2.))
             .bg(ground),
-        |face, row| face.child(home::glyph(row, MINI, MINI / 2., palette)),
+        |face, row| face.child(home::glyph(row, MINI, MINI / 2., palette, t)),
     );
-    let names: Vec<&str> = members.iter().map(|row| row.label.as_str()).collect();
-    let holds = SharedString::from(names.join(", "));
+    let names = members.iter().map(|row| row.label.said(t));
+    let holds = SharedString::from(Words::joined(names, ", "));
     let tile = div()
         .id(SharedString::from(tile_id.clone()))
         .debug_selector(move || tile_id.clone())
-        .control(Role::Button, Words::as_is(group))
+        .control(Role::Button, said.clone())
         .aria_description(holds)
         .w(relative(1. / home::tiles_in_a_row(palette)))
         .flex()
@@ -60,7 +62,7 @@ pub fn tile(
                 .line(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
                 .max_w_full()
                 .text_center()
-                .child(group),
+                .child(said),
         )
         .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
@@ -70,19 +72,19 @@ pub fn tile(
 }
 
 pub fn page(
-    group: &'static str,
-    members: &[RailRow],
+    members: &[&RailRow],
     badges: &BTreeMap<&'static str, i64>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
     let bar = palette.in_a_bar();
-    let header = look::header("group/back", back, palette, Tongue::of(cx)).child(
+    let t = Tongue::of(cx);
+    let header = look::header("group/back", back, palette, t).child(
         bar.line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
             .flex_1()
             .min_w_0()
-            .heads("group/title", 1, Words::as_is(group)),
+            .heads("group/title", 1, group_said(members, t)),
     );
     let tiles: Vec<Stateful<Div>> = members
         .iter()

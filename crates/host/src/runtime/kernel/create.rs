@@ -1,15 +1,16 @@
-//! `slot.creatables`, `slot.create`, `host.create_asks` and `host.created`: the sidebar asks the
-//! view of a program to make one thing of a label its manifest names, the shell opens that
+//! `slot.creatables`, `slot.create`, `host.create_asks` and `host.created`: the sidebar asks a program's view to make
+//! one thing of a label its manifest names (its own label, whatever language it is read in), the shell opens that
 //! program's pane and hands it the ask, and the view answers once, or its pane or view going ends it.
 use super::handed::{self, Handed, Pane};
 use super::*;
+use ducktape_locale::Phrase;
 use std::collections::BTreeMap;
 
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Made = (String, String);
 
 struct Creates {
-    labels: BTreeMap<Made, Vec<String>>,
+    labels: BTreeMap<Made, Vec<Phrase>>,
     creatables: HashMap<String, Watch<methods::Creatables>>,
     asks: Handed<String, methods::CreateAsk, methods::Created>,
 }
@@ -40,7 +41,7 @@ fn creates() -> std::sync::MutexGuard<'static, Creates> {
 
 const UNHEARD: &str = "no view on this network's rail makes that";
 
-pub fn seen(chain: &str, program: &str, labels: Vec<String>) {
+pub fn seen(chain: &str, program: &str, labels: Vec<Phrase>) {
     {
         let mut creates = creates();
         let made = (chain.to_owned(), program.to_owned());
@@ -53,9 +54,9 @@ pub fn seen(chain: &str, program: &str, labels: Vec<String>) {
 }
 
 pub fn republish(chain: &str) {
-    let rail = slot::rail(chain);
+    let (rail, reader) = (slot::rail(chain), slot::reader(chain));
     let mut creates = creates();
-    let rows = makeable(&creates.labels, chain, &rail);
+    let rows = makeable(&creates.labels, chain, &rail, reader);
     slot::watch(&mut creates.creatables, chain).send_if_modified(|now| {
         let moved = now.rows != rows;
         now.rows = rows;
@@ -64,9 +65,10 @@ pub fn republish(chain: &str) {
 }
 
 fn makeable(
-    labels: &BTreeMap<Made, Vec<String>>,
+    labels: &BTreeMap<Made, Vec<Phrase>>,
     chain: &str,
     rail: &methods::SlotRail,
+    reader: Tongue,
 ) -> Vec<methods::Creatable> {
     (rail.rows.iter())
         .filter_map(|row| {
@@ -76,7 +78,8 @@ fn makeable(
         .flat_map(|(row, named)| {
             named.iter().map(|label| methods::Creatable {
                 program: row.program.clone(),
-                label: label.clone(),
+                label: label.english().to_string(),
+                said: label.translated(reader).map(String::from),
             })
         })
         .collect()
@@ -96,8 +99,12 @@ impl Drop for Asking {
 fn open(chain: &str, asked: methods::Creatable) -> Option<Asking> {
     let rail = slot::rail(chain);
     let mut creates = creates();
-    let made_here = makeable(&creates.labels, chain, &rail).contains(&asked);
-    if !made_here {
+    let listed = makeable(&creates.labels, chain, &rail, Tongue::ENGLISH);
+    let made_here = |made: &methods::Creatable| {
+        (made.program.as_str(), made.label.as_str())
+            == (asked.program.as_str(), asked.label.as_str())
+    };
+    if !listed.iter().any(made_here) {
         return None;
     }
     let ask = handed::next();
@@ -224,13 +231,18 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        slot::publish_rail(chain, methods::SlotRail { rows });
+        slot::publish_rail(chain, methods::SlotRail { rows }, slot::reader(chain));
+    }
+
+    fn makes(chain: &str, program: &str, label: &'static str) {
+        seen(chain, program, vec![Phrase::as_is(label)]);
     }
 
     fn asked(program: &str, label: &str) -> methods::Creatable {
         methods::Creatable {
             program: program.into(),
             label: label.into(),
+            said: None,
         }
     }
 
@@ -251,8 +263,8 @@ mod tests {
     #[test]
     fn what_the_rail_lists_and_a_manifest_names_is_creatable_and_nothing_else_is() {
         let chain = "create-listed-net";
-        seen(chain, "create-tests-chat", vec!["Chat".into()]);
-        seen(chain, "create-tests-pages", vec!["Page".into()]);
+        makes(chain, "create-tests-chat", "Chat");
+        makes(chain, "create-tests-pages", "Page");
         railed(chain, &["create-tests-chat", "create-tests-files"]);
         let listed = || {
             slot::watch(&mut creates().creatables, chain)
@@ -279,11 +291,47 @@ mod tests {
     }
 
     #[test]
+    fn a_label_is_told_in_the_readers_language_and_made_by_the_one_its_manifest_names() {
+        let (chain, program) = ("create-said-net", "create-tests-said");
+        let rail = || methods::SlotRail {
+            rows: vec![methods::SlotRow {
+                program: program.to_owned(),
+                ..Default::default()
+            }],
+        };
+        let labels = vec![
+            crate::runtime::shown_for_test("Chat", "채팅"),
+            Phrase::as_is("Forge"),
+        ];
+        seen(chain, program, labels);
+        let listed = || {
+            slot::watch(&mut creates().creatables, chain)
+                .borrow()
+                .rows
+                .clone()
+        };
+        slot::publish_rail(chain, rail(), Tongue::brought("ko"));
+        let in_korean = methods::Creatable {
+            said: Some("채팅".into()),
+            ..asked(program, "Chat")
+        };
+        assert_eq!(listed(), [in_korean.clone(), asked(program, "Forge")]);
+        let asking = open(chain, in_korean).expect("the label its manifest names");
+        hand(chain, asking.ask, 31);
+        let (_heard, mut asks) = hear((chain.to_owned(), 31));
+        let label = asks.try_recv().ok().map(|ask| ask.label);
+        assert_eq!(label.as_deref(), Some("Chat"));
+        assert!(open(chain, asked(program, "채팅")).is_none());
+        slot::publish_rail(chain, rail(), Tongue::ENGLISH);
+        assert_eq!(listed(), [asked(program, "Chat"), asked(program, "Forge")]);
+    }
+
+    #[test]
     fn each_network_lists_what_its_own_views_make() {
         let (here, there) = ("create-here-net", "create-there-net");
         railed(here, &["create-tests-both"]);
         railed(there, &["create-tests-both"]);
-        seen(here, "create-tests-both", vec!["Chat".into()]);
+        makes(here, "create-tests-both", "Chat");
         seen(there, "create-tests-both", Vec::new());
         let listed = |chain: &str| {
             slot::watch(&mut creates().creatables, chain)
@@ -300,7 +348,7 @@ mod tests {
     #[test]
     fn an_ask_handed_before_its_pane_hears_reaches_it_and_is_answered_once() {
         let chain = "create-answer-net";
-        seen(chain, "create-tests-answer", vec!["Chat".into()]);
+        makes(chain, "create-tests-answer", "Chat");
         railed(chain, &["create-tests-answer"]);
         let mut asking = open(chain, asked("create-tests-answer", "Chat")).unwrap();
         let ask = asking.ask;
@@ -326,7 +374,7 @@ mod tests {
     #[test]
     fn a_pane_that_goes_or_a_view_that_stops_hearing_cancels_what_it_was_handed() {
         let chain = "create-gone-net";
-        seen(chain, "create-tests-gone", vec!["Page".into()]);
+        makes(chain, "create-tests-gone", "Page");
         railed(chain, &["create-tests-gone"]);
         let mut closed = open(chain, asked("create-tests-gone", "Page")).unwrap();
         hand(chain, closed.ask, 11);
@@ -358,7 +406,7 @@ mod tests {
     #[test]
     fn an_ask_its_asker_let_go_of_is_never_handed() {
         let chain = "create-dropped-net";
-        seen(chain, "create-tests-dropped", vec!["Chat".into()]);
+        makes(chain, "create-tests-dropped", "Chat");
         railed(chain, &["create-tests-dropped"]);
         let asking = open(chain, asked("create-tests-dropped", "Chat")).unwrap();
         let ask = asking.ask;

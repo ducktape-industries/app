@@ -552,7 +552,7 @@ fn invite_create_is_a_role_views_own() {
     let _roles = acl_roles(&network);
     // a manifest name is the view's own word: the roster's program decides
     let mut named = view();
-    named.listing.name = "acl-programs".into();
+    named.listing.name = ducktape_locale::Phrase::as_is("acl-programs");
     assert!(answer(
         &mut named,
         Capability::Invite,
@@ -1905,7 +1905,7 @@ fn an_op_its_program_marks_waits_for_the_person_and_cancel_refuses_it() {
     list_marking(&network, "marks-hi", 0xa3, false, Some(HI), Some(&warns()));
     let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     let (mut view, heads, _node) = seated_view(&network, &seat);
-    view.listing.name = "Chat".into();
+    view.listing.name = ducktape_locale::Phrase::as_is("Chat");
     view.program = "acl-programs";
     submitted(&mut view, 1, "marks-hi");
     assert_eq!(outcome(&mut view), (1, Some(refusal::NEEDS_GESTURE.into())));
@@ -2369,7 +2369,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let mut view = view();
     // a manifest name that reads as a role's: the card asks all the same,
     // naming the roster's program
-    view.listing.name = "acl-valset".into();
+    view.listing.name = ducktape_locale::Phrase::as_is("acl-valset");
     let (told, heads) = std::sync::mpsc::channel();
     let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
     view.connection = {
@@ -3042,7 +3042,7 @@ fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
         ));
         refusal_code(view)
     };
-    view.listing.name = "network-art".into();
+    view.listing.name = ducktape_locale::Phrase::as_is("network-art");
     network
         .roster
         .bind(Some(abi::Roles::from_iter([("profile", "network-art")])));
@@ -3075,7 +3075,7 @@ fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
 fn a_networks_words_for_the_app_come_from_its_profile_role_alone() {
     let network = own_network();
     let mut view = view();
-    view.listing.name = "network-art".into();
+    view.listing.name = ducktape_locale::Phrase::as_is("network-art");
     let roles = abi::Roles::from_iter([("profile", "network-art")]);
     network.roster.bind(Some(roles));
     let words = methods::NetworkWords {

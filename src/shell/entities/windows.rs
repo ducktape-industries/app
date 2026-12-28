@@ -1511,7 +1511,7 @@ impl Windows {
             WindowKind::Console => ducktape_host::locale::Words::as_is("Ducktape"),
             WindowKind::Dialog(overlay) => overlay.title(t),
             WindowKind::View(content) => {
-                crate::shell::panes::label(net.rail.read(cx).rows(), content, t)
+                crate::shell::panes::label(net.rail.read(cx).rows(), content).said(t)
             }
         };
         // the launcher is a small window of a fixed size; the desk grows
@@ -2208,7 +2208,7 @@ impl Windows {
             .filter_map(|(key, own)| {
                 let content = own.desk.read(cx).get().panes.first()?.content;
                 let rail = own.net.rail.read(cx).rows();
-                Some((key.0, crate::shell::panes::label(rail, content, t)))
+                Some((key.0, crate::shell::panes::label(rail, content).said(t)))
             })
             .collect()
     }

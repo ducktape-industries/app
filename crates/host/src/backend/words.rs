@@ -1,6 +1,6 @@
-//! What each network this device knows says for the app's own sentences, as the view in its profile role last handed it
-//! over: `words.json` in the config directory, by genesis. It stands apart from prefs.json, which every setting reads
-//! whole. The app speaks with one of them ([`first_wanted`]).
+//! What each network this device knows says for the app's own sentences and for what its views' manifests show, as the view
+//! in its profile role last handed it over: `words.json` in the config directory, by genesis. It stands apart from
+//! prefs.json, which every setting reads whole. The app speaks one language of them ([`NetworksWords::wanted_most`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -77,23 +77,21 @@ impl NetworksWords {
         edit(move |kept| kept.retain(|genesis, _| !left.contains(genesis)));
     }
 
-    /// What the app speaks with: the words in the language `wanted` most, of the first of `records` that has any.
-    pub fn first_wanted(
+    /// What the app speaks with: the words in the language `wanted` most that any of `records` has, of each that has them.
+    pub fn wanted_most(
         &self,
         records: &[NetworkRecord],
         wanted: &[String],
-    ) -> Option<Arc<NetworkWords>> {
-        let in_language = |tag: &String| {
-            let mut kept = of(records).filter_map(|genesis| self.0.get(&genesis));
-            kept.find(|words| {
-                words
-                    .said
-                    .as_ref()
-                    .is_some_and(|said| speaks(&said.language, tag))
-            })
-            .cloned()
+    ) -> Vec<Arc<NetworkWords>> {
+        let in_language = |tag: &String| -> Vec<_> {
+            let kept = of(records).filter_map(|genesis| self.0.get(&genesis));
+            let speaks = |words: &&Arc<NetworkWords>| {
+                (words.said.as_ref()).is_some_and(|said| speaks(&said.language, tag))
+            };
+            kept.filter(speaks).cloned().collect()
         };
-        wanted.iter().find_map(in_language)
+        let mut of_each = wanted.iter().map(in_language);
+        of_each.find(|words| !words.is_empty()).unwrap_or_default()
     }
 
     /// The languages the networks of `records` have for the app beside those it brings, each once, by its own name.
@@ -148,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn the_app_speaks_the_language_wanted_most_and_the_first_network_that_has_it() {
+    fn the_app_speaks_the_language_wanted_most_with_each_network_that_has_it_in_the_rails_order() {
         let mut kept = NetworksWords::default();
         let records = [network(1), network(2), network(3)];
         kept.note(&[1; 32], words("fr"));
@@ -156,15 +154,16 @@ mod tests {
         kept.note(&[3; 32], words("de-AT"));
         let speaks = |records: &[NetworkRecord], wanted: &[&str]| {
             let wanted: Vec<String> = wanted.iter().map(|tag| (*tag).to_owned()).collect();
-            let first = kept.first_wanted(records, &wanted);
-            first.map(|words| words.said.as_ref().unwrap().language.clone())
+            let said = kept.wanted_most(records, &wanted).into_iter();
+            said.map(|words| words.said.as_ref().unwrap().language.clone())
+                .collect::<Vec<_>>()
         };
-        assert_eq!(speaks(&records, &["de-DE", "fr"]).as_deref(), Some("de"));
+        assert_eq!(speaks(&records, &["de-DE", "fr"]), ["de", "de-AT"]);
         let moved = [network(3), network(1), network(2)];
-        assert_eq!(speaks(&moved, &["de-DE", "fr"]).as_deref(), Some("de-AT"));
-        assert_eq!(speaks(&records, &["ja", "fr"]).as_deref(), Some("fr"));
-        assert_eq!(speaks(&records, &["ja"]), None);
-        assert_eq!(speaks(&records, &[]), None);
+        assert_eq!(speaks(&moved, &["de-DE", "fr"]), ["de-AT", "de"]);
+        assert_eq!(speaks(&records, &["ja", "fr"]), ["fr"]);
+        assert!(speaks(&records, &["ja"]).is_empty());
+        assert!(speaks(&records, &[]).is_empty());
     }
 
     #[test]

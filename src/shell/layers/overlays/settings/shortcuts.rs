@@ -90,23 +90,22 @@ fn taken(listed: &Listed, one: &One, by: &[Holder], cx: &App) -> Words {
             let each = by.iter().map(|holder| {
                 let whose = whose(listed, one, &holder.one, cx);
                 let left = held.said(&holder.one, &holder.left);
-                let left = match left.is_empty() {
+                match left.is_empty() {
                     true => say!(t, whose_is_left_with_none, whose),
                     false => say!(t, whose_keeps_left, whose, left),
-                };
-                left.to_string()
+                }
             });
-            let each: Vec<String> = each.collect();
+            let each: Vec<Words> = each.collect();
             say!(t, moved_here, each = in_line(&each, t))
         }
     };
     Words::joined(has.chain([left]), " ")
 }
 
-fn uses(listed: &Listed, one: &One, by: &[Holder], cx: &App) -> Vec<(String, Vec<String>)> {
-    let mut uses: Vec<(String, Vec<String>)> = Vec::new();
+fn uses(listed: &Listed, one: &One, by: &[Holder], cx: &App) -> Vec<(String, Vec<Words>)> {
+    let mut uses: Vec<(String, Vec<Words>)> = Vec::new();
     for holder in by {
-        let whose = whose(listed, one, &holder.one, cx).to_string();
+        let whose = whose(listed, one, &holder.one, cx);
         for key in &holder.has {
             let key = listed.held.on.says_for(&holder.one, key);
             match uses.iter_mut().find(|(its, _)| *its == key) {
@@ -208,7 +207,7 @@ impl OverlayLayer {
             if own.is_empty() {
                 continue;
             }
-            let name = Words::as_is(view.name.clone());
+            let name = view.name.said(t);
             let of = SharedString::from(format!("settings/shortcuts/of/{}", view.program));
             let named = div().id(of).child(subheading(name, ink).pt(px(24.)));
             groups.push(div().child(named));

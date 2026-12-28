@@ -400,7 +400,7 @@ fn listing(bytes: &[u8], shown: &str) -> Result<(Listing, Vec<String>), String> 
             .and_then(view_wire::manifest::Manifest::parse_noting)
             .ok_or_else(|| format!("{shown}: the notifier's manifest cannot be read"))?;
     let listing = Listing {
-        name: manifest.name,
+        name: Phrase::as_is(manifest.name),
         capabilities: manifest.capabilities,
         wire: manifest.wire_id,
         ..Listing::default()

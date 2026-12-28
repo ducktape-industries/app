@@ -9,6 +9,7 @@ use super::{Derived, Nets, Overlay, Overlays, Popover, Reads, Windows};
 use crate::runtime::{ProgramList, WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
+use ducktape_host::locale::{Languages, Tongue};
 use ducktape_host::session::slot_feed::{publish_rail, publish_unread, sidebar_of};
 use gpui_kit::{AnyEntity, AppContext as _, Context, Entity, Subscription, WeakEntity};
 use view_wire::methods::{SlotPane, SlotWindow};
@@ -18,7 +19,7 @@ pub(crate) struct SlotFeed {
     nets: Entity<Nets>,
     heard: Vec<Subscription>,
     slices: Vec<AnyEntity>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl SlotFeed {
@@ -35,6 +36,7 @@ impl SlotFeed {
             _observing: [
                 cx.observe(windows, |this, _, cx| this.rewire(cx)),
                 cx.observe(nets, |this, _, cx| this.rewire(cx)),
+                cx.observe_global::<Languages>(|this, cx| this.publish(cx)),
             ],
         };
         this.rewire(cx);
@@ -110,7 +112,7 @@ impl SlotFeed {
                 }
             }
             slot::publish_windows(&chain, front.map(number), shown);
-            publish_rail(&chain, net.rail.read(cx));
+            publish_rail(&chain, net.rail.read(cx), Tongue::of(cx));
             publish_unread(net.notifications.read(cx));
         }
     }

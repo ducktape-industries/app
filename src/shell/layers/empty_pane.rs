@@ -42,10 +42,15 @@ enum Pick {
     Search(String),
 }
 
-fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
+fn matching(rows: Vec<RailRow>, query: &str, t: Tongue) -> Vec<RailRow> {
     let query = query.trim().to_lowercase();
     rows.into_iter()
-        .filter(|row| super::tab_label(row).to_lowercase().contains(&query))
+        .filter(|row| {
+            let names = [row.label.said(t), row.label.english()];
+            names
+                .iter()
+                .any(|name| name.to_lowercase().contains(&query))
+        })
         .collect()
 }
 
@@ -406,7 +411,7 @@ impl EmptyPane {
             true => field.read(cx).value().to_string(),
             false => String::new(),
         };
-        let rows = matching(rail, &query);
+        let rows = matching(rail, &query, t);
         let typed_text = query.trim();
         let programs = rows.iter().map(|row| Pick::Program(row.program));
         let search = (!typed_text.is_empty()).then(|| Pick::Search(typed_text.to_owned()));
@@ -448,7 +453,7 @@ impl EmptyPane {
             let unread = badges.get(program).copied().filter(|count| *count > 0);
             let note = unread.map(|count| say!(t, count_unread, count = count.unsigned_abs()));
             let id = format!("empty/{}", crate::runtime::slug(program));
-            (id, super::tab_label(row), note, Pick::Program(program))
+            (id, row.label.said(t), note, Pick::Program(program))
         });
         let lines = programs.chain(searches).enumerate();
         let list = lines.map(|(nth, (id, name, note, opens))| {
@@ -691,17 +696,17 @@ fn command_field(field: &Entity<InputState>, lists: bool, cx: &App) -> AnyElemen
 
 #[cfg(test)]
 mod tests {
-    use super::{Tongue, empty_panes_message, matching};
-    use crate::runtime::{ProgramList, RailRow};
+    use super::{Phrase, Tongue, empty_panes_message, matching};
+    use crate::runtime::{ProgramList, RailRow, shown_for_test};
 
     fn row(program: &'static str, label: &str, empty: bool) -> RailRow {
         RailRow {
             program,
-            label: label.into(),
+            label: Phrase::as_is(label.to_owned()),
             icon: String::new(),
             tint: view_wire::manifest::Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: match empty {
@@ -723,7 +728,7 @@ mod tests {
             ]
         };
         let programs = |query| -> Vec<_> {
-            matching(rows(), query)
+            matching(rows(), query, Tongue::ENGLISH)
                 .into_iter()
                 .map(|row| row.program)
                 .collect()
@@ -733,6 +738,18 @@ mod tests {
         assert_eq!(programs("OR"), ["forge"]);
         assert_eq!(programs("e"), ["forge", "members"]);
         assert!(programs("zz").is_empty());
+        let files = || {
+            let label = shown_for_test("Files", "파일");
+            vec![RailRow {
+                label,
+                ..row("files", "", false)
+            }]
+        };
+        let korean = Tongue::brought("ko");
+        for query in ["file", "파일"] {
+            assert_eq!(matching(files(), query, korean).len(), 1, "{query}");
+        }
+        assert!(matching(files(), "파일", Tongue::ENGLISH).is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! draw it with. A face outlives its seats and the code it was read from, until newer code says another; it is kept on
 //! this device beside the network's list, and read back with it. What it shares holds for the code it was read from alone.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Faces {
@@ -45,6 +45,17 @@ impl Face {
 impl Faces {
     pub(super) fn of(&self, program: &str) -> Option<Face> {
         lock(&self.held).get(program).map(|held| held.face.clone())
+    }
+
+    /// The packs the names of these views are in.
+    pub(super) fn packs(&self) -> BTreeSet<String> {
+        let held = lock(&self.held);
+        let faces = held.values().map(|held| &held.face);
+        let packs = faces.filter_map(|face| match face {
+            Face::View { listing, .. } => listing.pack.clone(),
+            Face::NoView => None,
+        });
+        packs.collect()
     }
 
     /// Told each time a program's code was read, or a program left the list.
@@ -161,7 +172,7 @@ mod tests {
 
     fn name_of(faces: &Faces, program: &str) -> Option<String> {
         match faces.of(program)? {
-            Face::View { listing, .. } => Some(listing.name.clone()),
+            Face::View { listing, .. } => Some(listing.name.english().to_string()),
             Face::NoView => None,
         }
     }

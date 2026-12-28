@@ -284,6 +284,7 @@ impl OverlaySources {
             let filled = SpotRow {
                 kind: Phrase::default(),
                 title: Words::as_is(act.title.clone()),
+                also: Words::default(),
                 meta: about.map(Words::as_is).unwrap_or_default(),
                 spot: Spot::Act(act.clone()),
                 held: false,

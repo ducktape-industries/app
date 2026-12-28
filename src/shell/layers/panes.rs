@@ -879,7 +879,7 @@ impl PaneAction {
 
     fn parts(
         self,
-        label: &str,
+        label: &Words,
         content: Content,
         t: Tongue,
     ) -> (&'static str, Words, gpui_kit::assets::IconName) {
@@ -1244,7 +1244,7 @@ fn name_the_window(front: &StripDrawn, window: &mut Window) {
     window.set_window_title(&name);
 }
 
-fn window_name(label: &str, content: Content, t: Tongue) -> Words {
+fn window_name(label: &Words, content: Content, t: Tongue) -> Words {
     match content {
         Content::Empty => say!(t, empty_window),
         _ => say!(t, label_window, label),

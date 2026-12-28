@@ -259,7 +259,9 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     for seat in [&view, &none, &held] {
         wait_for_seat(seat, |seat| !seat.slot.loading());
     }
-    assert!(matches!(&lock(&view).slot, Slot::Compiled(code) if code.listing.name == "Alpha"));
+    assert!(
+        matches!(&lock(&view).slot, Slot::Compiled(code) if code.listing.name.english() == "Alpha")
+    );
     assert!(matches!(lock(&none).slot, Slot::Empty));
     assert!(matches!(lock(&held).slot, Slot::Failed(..)));
 }
@@ -338,7 +340,9 @@ fn a_read_that_panics_lands_failed_and_the_batch_flips() {
         matches!(&lock(&panics).slot, Slot::Failed(failure) if failure.to_string().contains("stopped reading")),
         "the panic not its failure"
     );
-    assert!(matches!(&lock(&beside).slot, Slot::Compiled(code) if code.listing.name == "Beside"));
+    assert!(
+        matches!(&lock(&beside).slot, Slot::Compiled(code) if code.listing.name.english() == "Beside")
+    );
 }
 
 /// Claim: a roster read that finds a program moved to new code over a view
@@ -479,7 +483,7 @@ fn landed(seat: &Mounted) -> String {
         Slot::Faced => "faced".into(),
         Slot::Listed => "listed".into(),
         Slot::Compiling => "compiling".into(),
-        Slot::Compiled(code) => format!("compiled {}", code.listing.name),
+        Slot::Compiled(code) => format!("compiled {}", code.listing.name.english()),
         Slot::Ready(_) => "ready".into(),
         Slot::Empty => "empty".into(),
         Slot::Failed(failure) => format!("failed: {failure}"),
@@ -1534,7 +1538,7 @@ fn a_network_taken_up_again_draws_its_rows_from_this_device_before_any_code_is_r
     let rows = again.rail(&again.roster);
     let row = |program| rows.iter().find(|row| row.program == program).unwrap();
     let seen = row(SEEN);
-    assert_eq!(seen.label, "Kept");
+    assert_eq!(seen.label.english(), "Kept");
     assert_eq!((seen.icon.as_str(), seen.tint), (ICON, Tint::Orange));
     assert_eq!(seen.ships, Ships::View);
     assert_eq!(row(VIEWLESS).ships, Ships::Nothing);
@@ -1565,10 +1569,13 @@ fn a_row_keeps_its_face_over_a_reconnect_and_new_code_until_the_new_code_says_an
     };
     let seat = || lock(&network.seats)[&(PROGRAM, 0)].clone();
     let says = |name: &str| match network.faces.of(PROGRAM) {
-        Some(Face::View { listing, .. }) => listing.name.starts_with(name),
+        Some(Face::View { listing, .. }) => listing.name.english().starts_with(name),
         _ => false,
     };
-    let label = || network.rail(&network.roster).remove(0).label;
+    let label = || {
+        let row = network.rail(&network.roster).remove(0);
+        row.label.english()
+    };
 
     connect(&first);
     wait_for_seat(&seat(), |_| says("One"));
@@ -1962,7 +1969,8 @@ fn a_program_never_opened_here_costs_its_face_and_an_opened_one_its_code_ahead()
     assert_eq!(node.lengths_read_of(&once_code), [once.view]);
     let rail = network.rail(&network.roster);
     let row = rail.iter().find(|row| row.program == NEVER).unwrap();
-    assert!(row.label.starts_with("Never"), "{}", row.label);
+    let label = row.label.english();
+    assert!(label.starts_with("Never"), "{label}");
     assert_eq!((row.note, row.ships), (None, Ships::View));
     assert_eq!(row.prep, Prep::Settled);
     let pane = mounted(&network, NEVER, 7601);
@@ -2112,11 +2120,20 @@ fn an_unopened_program_runs_no_init() {
     handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
     let seat = lock(&registry)[&("lazy-view", 0)].clone();
     wait_for_seat(&seat, |seat| !seat.slot.loading());
-    assert!(
-        matches!(
-            &lock(&seat).slot,
-            Slot::Compiled(view) if view.listing.name == "Lazy" && view.listing.icon.is_empty() && view.listing.min_width == 320
-        ),
+    let compiled = match &lock(&seat).slot {
+        Slot::Compiled(view) => {
+            let listing = &view.listing;
+            Some((
+                listing.name.clone(),
+                listing.icon.is_empty(),
+                listing.min_width,
+            ))
+        }
+        _ => None,
+    };
+    assert_eq!(
+        compiled,
+        Some((Phrase::as_is("Lazy"), true, 320)),
         "the unopened view did not land compiled and unstarted"
     );
     // asked again (the seat not yet asked of this node, as on a reconnect):
@@ -2440,8 +2457,13 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
     };
     queue(claim(7));
     start_parked(&seat, "quick-view");
-    assert!(
-        matches!(&lock(&seat).slot, Slot::Ready(view) if view.listing.name == "Quick" && view.instance == 7),
+    let started = match &lock(&seat).slot {
+        Slot::Ready(view) => Some((view.listing.name.clone(), view.instance)),
+        _ => None,
+    };
+    assert_eq!(
+        started,
+        Some((Phrase::as_is("Quick"), 7)),
         "the loader did not start the compiled view"
     );
 }
@@ -2541,8 +2563,7 @@ fn a_pane_opens_its_compiled_view_through_the_loader() {
     lock(&network.seats).insert((PROGRAM, 0), seat);
     let opened = mounted(&network, PROGRAM, 7101);
     start_parked(&opened, PROGRAM);
-    let started =
-        matches!(&lock(&opened).slot, Slot::Ready(view) if view.listing.name == "At once");
+    let started = matches!(&lock(&opened).slot, Slot::Ready(view) if view.listing.name.english() == "At once");
     lock(&network.seats).remove(&(PROGRAM, 7101));
     network
         .roster
@@ -2588,7 +2609,7 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
     let stepped = back.as_ref().map(|seat| {
         let locked = lock(seat);
         (
-            matches!(&locked.slot, Slot::Compiled(code) if code.listing.name == "Let go"),
+            matches!(&locked.slot, Slot::Compiled(code) if code.listing.name.english() == "Let go"),
             locked.instance,
         )
     });

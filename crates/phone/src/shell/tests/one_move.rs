@@ -126,7 +126,7 @@ fn no_draw_of_a_screen_opened_at_a_place_says_its_program_first(cx: &mut TestApp
     under_a_sheet(&root, UNDER, cx);
     let name = root.read_with(cx, |root, cx| {
         let row = home::row_of(root.drawn.rows(cx), SENT);
-        home::name_in(row.as_ref(), SENT)
+        home::name_in(row.as_ref(), SENT).english()
     });
     // each draw of the screen: whether it has a seat yet, and whether it says the program's name
     let draws = cx.update(|window, cx| {

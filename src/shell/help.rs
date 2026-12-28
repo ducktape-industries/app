@@ -95,7 +95,7 @@ pub(super) fn help_view(
         t.says(
             "Under Resources, a program with a list of its own unfolds it when clicked; the \
              arrow at the end of its row opens the program.",
-            "리소스에서 목록이 있는 프로그램은 누르면 목록이 펼쳐지고, 줄 끝의 화살표를 누르면 \
+            "‘앱’에서 목록이 있는 프로그램은 누르면 목록이 펼쳐지고, 줄 끝의 화살표를 누르면 \
              프로그램이 열립니다.",
         )
     });
@@ -388,8 +388,8 @@ fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
              program the network runs. Along the foot: {tail} {rail}"
         ),
         format!(
-            "위부터: 네트워크 이름; 검색; 다른 사람들이 방금 한 일을 보여 주는 지금; 데스크; 그다음 \
-             작업 공간(네트워크의 폴더와 내 개인 방) 또는 리소스(네트워크가 돌리는 모든 프로그램). \
+            "위부터: 네트워크 이름; 검색; 다른 사람들이 방금 한 일을 보여 주는 활동 현황; 데스크; 그다음 \
+             작업 공간(네트워크의 폴더와 내 개인 방) 또는 앱(네트워크가 돌리는 모든 프로그램). \
              아래쪽: {tail} {rail}"
         ),
     );

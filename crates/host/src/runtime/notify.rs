@@ -151,7 +151,8 @@ fn file_in(
 ) {
     let posting = Posting::of(view);
     let settings = Settings::kept();
-    let parts = (program, view.listing.name.as_str());
+    let name = view.listing.name.english();
+    let parts = (program, name.as_str());
     let Some((posted, raised)) = deliver(&posting, center, &settings, parts, notice, about) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };

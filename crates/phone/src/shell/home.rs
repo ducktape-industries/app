@@ -12,7 +12,7 @@ use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::render::Worn;
-use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships, name_as_read};
+use ducktape_host::runtime::{Door, Place, Prep, ProgramList, RailRow, Ships, name_as_read};
 use ducktape_host::session::Link;
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputMode, InputState};
@@ -25,7 +25,6 @@ use gpui_kit::{
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
-use view_wire::manifest::Place;
 
 /// The label over Home's grid of every program: the store's shape, never
 /// the store's word (SPEC §7.2, App Store 4.7), on screen wherever that grid is.
@@ -65,8 +64,11 @@ impl Drawn {
 }
 
 /// `program` by its `row`'s name, or by its own while the network lists none.
-pub fn name_in(row: Option<&RailRow>, program: &str) -> String {
-    row.map_or_else(|| name_as_read(program), |row| row.label.clone())
+pub fn name_in(row: Option<&RailRow>, program: &str) -> Phrase {
+    row.map_or_else(
+        || Phrase::as_is(name_as_read(program)),
+        |row| row.label.clone(),
+    )
 }
 
 /// Every program the network lists with a view, or still on its way, in
@@ -211,7 +213,7 @@ fn section_head(id: &'static str, label: Words, palette: Palette) -> Div {
 /// initial when it declares none, in the ink of the tint the manifest names
 /// on that tint's ground (SPEC §7.7; no tint: the neutral filled tile). The
 /// name it stands by says the initial.
-pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
+pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette, t: Tongue) -> Div {
     let (ground, ink) = palette.tint(row.tint);
     let tile = div()
         .size(px(side))
@@ -221,7 +223,7 @@ pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
         .justify_center()
         .bg(ground);
     if row.icon.is_empty() {
-        let initial = initial(&row.label);
+        let initial = initial(&row.label.said(t));
         let word = palette.in_a_mark();
         tile.child(a11y::said_otherwise(
             word.text(look::BODY, FontWeight::MEDIUM, ink)
@@ -237,8 +239,10 @@ pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
     }
 }
 
-fn answers(row: &RailRow, query: &str) -> bool {
-    query.is_empty() || row.label.to_lowercase().contains(query) || row.program.contains(query)
+fn answers(row: &RailRow, query: &str, t: Tongue) -> bool {
+    let names = [row.label.said(t), row.label.english()];
+    let is_named = names.iter().any(|name| name.to_lowercase().contains(query));
+    is_named || row.program.contains(query)
 }
 
 pub(super) const FILTER: Phrase = crate::sentences::filter_by_name;
@@ -450,9 +454,10 @@ pub(super) fn tile(
     let program = row.program;
     let at = ducktape_host::runtime::slug(program);
     let (tile_id, note_id) = (format!("{section}/{at}"), format!("{section}/{at}/note"));
-    let name = row.label.clone();
+    let t = Tongue::of(cx);
+    let name = row.label.said(t);
     let prepared = row.prep == Prep::Settled;
-    let mut face = glyph(row, 60., 30., palette);
+    let mut face = glyph(row, 60., 30., palette, t);
     if !prepared {
         face = div().child(face.opacity(look::PREPARING));
     }
@@ -472,10 +477,9 @@ pub(super) fn tile(
                 .right(px(-5.)),
         );
     }
-    let t = Tongue::of(cx);
     let called = match news {
         true => say!(t, name_new, name),
-        false => Words::as_is(name.clone()),
+        false => name.clone(),
     };
     let stage = row.note.map(|stage| stage.said(t));
     let tile = div()
@@ -645,24 +649,27 @@ pub fn home(
     let all = listed(&shown.rows);
     let (loading, connected) = (waits(&shown.rows), shown.heading.connected);
     let count = all.len();
-    let rows: Vec<RailRow> = all.into_iter().filter(|row| answers(row, &query)).collect();
+    let rows: Vec<RailRow> = all
+        .into_iter()
+        .filter(|row| answers(row, &query, t))
+        .collect();
     let badges: BTreeMap<&'static str, i64> = shown.badges.clone();
     let grid =
         |rows: &[&RailRow], section: &'static str, grouping: bool, cx: &mut Context<Root>| {
             let mut tiles: Vec<Stateful<Div>> = Vec::new();
-            let mut groups: Vec<&str> = Vec::new();
+            let mut groups: Vec<Words> = Vec::new();
             for &row in rows {
-                match row.group.as_deref().filter(|_| grouping) {
+                match row.group_name().filter(|_| grouping) {
                     Some(group) if groups.contains(&group) => {}
                     Some(group) => {
-                        groups.push(group);
                         let members: Vec<&RailRow> = rows
                             .iter()
                             .copied()
-                            .filter(|it| it.group.as_deref() == Some(group))
+                            .filter(|it| it.group_name().as_ref() == Some(&group))
                             .collect();
-                        let group = ducktape_host::runtime::intern(group);
-                        tiles.push(super::group::tile(group, &members, palette, cx));
+                        let known_by = ducktape_host::runtime::intern(&group);
+                        tiles.push(super::group::tile(known_by, &members, palette, cx));
+                        groups.push(group);
                     }
                     None => {
                         let news = badges.get(row.program).is_some_and(|count| *count > 0);
@@ -806,7 +813,7 @@ struct DockCell {
 fn cells(on: Tab, dock: Dock, t: Tongue) -> Vec<DockCell> {
     let place_cell = |place: &Place| DockCell {
         id: format!("tab/place/{}", place.route).into(),
-        label: Words::as_is(place.name.clone()),
+        label: place.name.said(t),
         icon: place.icon.clone().into(),
         chosen: on == Tab::Main && dock.showing.as_deref() == Some(place.route.as_str()),
         tab: Tab::Main,
@@ -966,27 +973,30 @@ pub(super) fn waits_for_its_first_tile(rail: &[RailRow]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_host::locale::Phrase;
-    use ducktape_host::runtime::Note;
+    use ducktape_host::runtime::{Note, shown_for_test};
     use view_wire::manifest::Tint;
 
     #[test]
     fn the_dock_draws_the_main_views_places_first_and_lights_the_one_it_shows() {
-        let place = |route: &str, name: &str| Place {
+        let place = |route: &str, name: Phrase| Place {
             route: route.into(),
             icon: "icons/house.svg".into(),
-            name: name.into(),
+            name,
         };
         let dock = |showing: Option<&str>| Dock {
             bar: vec![Tab::Main, Tab::Notifications, Tab::Account],
-            places: vec![place("desk", "Desk"), place("workspace", "Workspace")],
+            places: vec![
+                place("desk", shown_for_test("Desk", "데스크")),
+                place("workspace", Phrase::as_is("Workspace")),
+            ],
             showing: showing.map(str::to_owned),
         };
-        let drawn = |on: Tab, dock: Dock| -> Vec<(String, bool, Option<String>)> {
-            (cells(on, dock, Tongue::ENGLISH).into_iter())
+        let read = |on: Tab, dock: Dock, t: Tongue| -> Vec<(String, bool, Option<String>)> {
+            (cells(on, dock, t).into_iter())
                 .map(|cell| (cell.label.to_string(), cell.chosen, cell.route))
                 .collect()
         };
+        let drawn = |on: Tab, dock: Dock| read(on, dock, Tongue::ENGLISH);
         assert_eq!(
             drawn(Tab::Main, dock(Some("workspace"))),
             [
@@ -996,6 +1006,9 @@ mod tests {
                 ("Settings".to_owned(), false, None),
             ]
         );
+        let in_korean = read(Tab::Main, dock(None), Tongue::brought("ko")).into_iter();
+        let in_korean: Vec<_> = in_korean.map(|(label, ..)| label).collect();
+        assert_eq!(in_korean, ["데스크", "Workspace", "알림", "설정"]);
         let lit: Vec<_> = (drawn(Tab::Account, dock(Some("desk"))).into_iter())
             .filter(|(_, chosen, _)| *chosen)
             .map(|(label, ..)| label)
@@ -1104,11 +1117,11 @@ mod tests {
         let (doorless, chat) = ("home-started-doorless", "home-started-chat");
         seat_started_for_test(&network, doorless, &[("name", "Rooms"), ("doorless", "1")]);
         seat_started_for_test(&network, chat, &[("name", "Chat")]);
-        let shown: Vec<String> = listed(&network.rail(&Roster::listing(&[doorless, chat])))
+        let shown: Vec<Phrase> = listed(&network.rail(&Roster::listing(&[doorless, chat])))
             .into_iter()
             .map(|row| row.label)
             .collect();
-        assert_eq!(shown, ["Chat"]);
+        assert_eq!(shown, [Phrase::as_is("Chat")]);
     }
 
     #[test]
@@ -1127,17 +1140,32 @@ mod tests {
     fn row(label: &str, note: Option<Note>) -> RailRow {
         RailRow {
             program: "chat",
-            label: label.into(),
+            label: Phrase::as_is(label.to_owned()),
             icon: String::new(),
             tint: Tint::None,
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note,
             ships: Ships::View,
             prep: Prep::Settled,
             door: Door::Rail,
         }
+    }
+
+    #[test]
+    fn a_program_is_found_by_its_name_as_its_reader_reads_it_by_the_english_one_and_by_its_id() {
+        let files = RailRow {
+            program: "ducktape-industries/files",
+            label: shown_for_test("Files", "파일"),
+            ..row("", None)
+        };
+        let korean = Tongue::brought("ko");
+        for typed in ["", "file", "파일", "ducktape-ind"] {
+            assert!(answers(&files, typed, korean), "{typed}");
+        }
+        assert!(!answers(&files, "채팅", korean));
+        assert!(!answers(&files, "파일", Tongue::ENGLISH));
     }
 
     #[test]
@@ -1245,9 +1273,10 @@ mod tests {
 
     #[test]
     fn the_filter_reads_names_and_ids() {
-        assert!(answers(&row("Chat rooms", None), ""));
-        assert!(answers(&row("Chat rooms", None), "rooms"));
-        assert!(answers(&row("Rooms", None), "chat"));
-        assert!(!answers(&row("Rooms", None), "forge"));
+        let finds = |label, typed| answers(&row(label, None), typed, Tongue::ENGLISH);
+        assert!(finds("Chat rooms", ""));
+        assert!(finds("Chat rooms", "rooms"));
+        assert!(finds("Rooms", "chat"));
+        assert!(!finds("Rooms", "forge"));
     }
 }

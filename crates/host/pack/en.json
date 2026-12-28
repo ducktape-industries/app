@@ -114,6 +114,7 @@
     "sending": "Sending…",
     "sending_less_picture": "sending less picture",
     "sep": "Sep",
+    "settings": "Settings",
     "shown_replacement_did_not_publish": "{shown}: the replacement did not publish a complete tree",
     "shown_replacements_instance_died_before": "{shown}: the replacement's instance died before it took the state up ({death}); its replacement waits",
     "shown_runner_stopped_before_it": "{shown}: the runner stopped before it seated the view",

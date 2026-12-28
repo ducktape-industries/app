@@ -1,12 +1,14 @@
-//! What is said before its reader is known: a sentence and its values, kept until it is drawn.
+//! What is said before its reader is known: a sentence and its values, or a text a view's manifest shows, kept until it
+//! is drawn.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use design::sentence::{Given, Line};
 use serde::{Deserialize, Serialize};
 
 use crate::kit::Held;
-use crate::{BRINGS, Text, Tongue, Words};
+use crate::{BRINGS, Text, Tongue, Words, speaks};
 
 /// The app's words where no reader is at hand: a constant, a state, a kept notice, a refusal on its way to a window.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -17,8 +19,26 @@ enum Says {
     AsIs(Text),
     Sentence(Line, Vec<(&'static str, Held)>),
     Joined(Vec<Phrase>, &'static str),
+    Shown(Text, Arc<InPack>),
+    Alike(Vec<Phrase>),
     /// What was said in each language the app brought when it was put on the disk, by the language's tag.
     Kept(BTreeMap<String, String>),
+}
+
+/// A text of a view's manifest in the pack that has it: `of` and `name` are what a network knows the pack and the sentence
+/// by, and `lines` what the view itself brings, by each language's tag.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InPack {
+    pub of: String,
+    pub name: String,
+    pub lines: Vec<(String, String)>,
+}
+
+impl InPack {
+    pub(crate) fn line(&self, language: &str) -> Option<&str> {
+        let (_, line) = (self.lines.iter()).find(|(tag, _)| speaks(tag, language))?;
+        Some(line)
+    }
 }
 
 impl Default for Phrase {
@@ -41,6 +61,22 @@ impl Phrase {
         Self(Says::AsIs(text.into()))
     }
 
+    /// What a view's manifest shows, `english` for who asks by it, and in each language as `pack` has it. A manifest
+    /// that says it in no other gives none.
+    pub fn shown(english: impl Into<Text>, pack: Option<InPack>) -> Self {
+        let english = english.into();
+        match pack {
+            Some(pack) => Self(Says::Shown(english, Arc::new(pack))),
+            None => Self::as_is(english),
+        }
+    }
+
+    /// What several say with one English, such as the group some views stand in: read alike wherever it stands, as the
+    /// first of them that says it in the reader's language does.
+    pub fn alike(said: impl IntoIterator<Item = Phrase>) -> Self {
+        Self(Says::Alike(said.into_iter().collect()))
+    }
+
     /// Sentences that each stand whole, one after another.
     pub fn joined(said: impl IntoIterator<Item = Phrase>, between: &'static str) -> Self {
         Self(Says::Joined(said.into_iter().collect(), between))
@@ -56,11 +92,28 @@ impl Phrase {
 
     /// What it says to the reader `tongue` is for.
     pub fn said(&self, tongue: Tongue) -> Words {
-        Words::said(match &self.0 {
+        let (said, own) = (Words::said(self.text(tongue)), tongue.asking());
+        match tongue == own {
+            true => said,
+            false => said.beside(&self.text(own)),
+        }
+    }
+
+    fn text(&self, tongue: Tongue) -> Text {
+        match &self.0 {
             Says::AsIs(text) => text.clone(),
             Says::Sentence(line, held) => sentence(*line, held, tongue),
             Says::Joined(said, between) => {
-                Words::joined(said.iter().map(|said| said.said(tongue)), between).into()
+                let said: Vec<Text> = said.iter().map(|said| said.text(tongue)).collect();
+                said.join(between).into()
+            }
+            Says::Shown(english, pack) => {
+                (tongue.shown(pack, english)).unwrap_or_else(|| english.clone())
+            }
+            Says::Alike(said) => {
+                let translated = said.iter().find_map(|phrase| phrase.translated(tongue));
+                let english = || said.first().map(Phrase::english).unwrap_or_default();
+                translated.unwrap_or_else(english).into()
             }
             Says::Kept(said) => {
                 let said = [tongue, Tongue::ENGLISH].map(|tongue| said.get(tongue.language()));
@@ -71,19 +124,30 @@ impl Phrase {
                     .unwrap_or_default()
                     .into()
             }
-        })
+        }
     }
 
-    /// What it says in a log.
+    /// What it says in a log, and what a view's name, its group and what it makes are known and asked for by.
     pub fn english(&self) -> Words {
         self.said(Tongue::ENGLISH)
     }
+
+    /// What it says to the reader `tongue` is for, where that is not its English.
+    pub fn translated(&self, tongue: Tongue) -> Option<Words> {
+        Some(self.said(tongue)).filter(|said| *said != self.english())
+    }
 }
 
+/// What stands in a sentence no network may word is said in none's words either, a program's name in a question the person
+/// answers among them, and said already or not.
 fn sentence(line: Line, held: &[(&'static str, Held)], tongue: Tongue) -> Text {
+    let own = tongue.asking();
+    let within = if line.is_open { tongue } else { own };
     let said = |held: &Held| match held {
         Held::Text(text) => Some(text.clone()),
-        Held::Phrase(phrase) => Some(phrase.said(tongue).into()),
+        Held::Phrase(phrase) => Some(phrase.text(within)),
+        Held::Said(words) if within == own => Some(words.own().to_owned().into()),
+        Held::Said(words) => Some(words.clone().into()),
         Held::Number(_) => None,
     };
     let said: Vec<Option<Text>> = held.iter().map(|(_, held)| said(held)).collect();
@@ -99,12 +163,20 @@ fn sentence(line: Line, held: &[(&'static str, Held)], tongue: Tongue) -> Text {
 }
 
 /// One value for each language the app brings, for a card or a list made of many sentences; a network words none of them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct InEach<T>([T; BRINGS.len()]);
+/// What holds one is as large with one language as with ten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InEach<T>(Box<[T]>);
+
+impl<T: Default> Default for InEach<T> {
+    fn default() -> Self {
+        Self::made(|_| T::default())
+    }
+}
 
 impl<T> InEach<T> {
     pub fn made(make: impl Fn(Tongue) -> T) -> Self {
-        Self(BRINGS.map(|tag| make(Tongue::brought(tag))))
+        let each = BRINGS.into_iter().map(|tag| make(Tongue::brought(tag)));
+        Self(each.collect())
     }
 
     pub fn said(&self, tongue: Tongue) -> &T {
@@ -113,7 +185,7 @@ impl<T> InEach<T> {
     }
 
     pub fn change(&mut self, change: impl Fn(Tongue, &mut T)) {
-        for (tag, value) in BRINGS.into_iter().zip(&mut self.0) {
+        for (tag, value) in BRINGS.into_iter().zip(self.0.iter_mut()) {
             change(Tongue::brought(tag), value);
         }
     }

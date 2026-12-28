@@ -1,6 +1,7 @@
 //! The keys of shortcuts, so that no press is ever two of them (`Settled`), and the shortcuts views
 //! hear for themselves (`Heard`): the acts they share, and each program's own. The app's page lists
 //! them and keeps what the person picks (`Chosen`), and each view is told its own by the one rule.
+use ducktape_locale::Phrase;
 use std::collections::BTreeMap;
 use view_wire::gpui::{Keystroke, OperatingSystem};
 use view_wire::shortcuts::{Act, Declared, Keyed, Which, is_the_press, read};
@@ -137,7 +138,7 @@ impl<S: Shortcut> Settled<S> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hears {
     pub program: &'static str,
-    pub name: String,
+    pub name: Phrase,
     pub shortcuts: Vec<Declared>,
 }
 

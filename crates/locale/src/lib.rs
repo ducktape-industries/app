@@ -13,7 +13,7 @@ mod tongue;
 mod words;
 
 pub use network::{OPEN_IN, OWN_NAME, Put, Written, forget, put};
-pub use phrase::{InEach, Phrase};
+pub use phrase::{InEach, InPack, Phrase};
 #[cfg(feature = "ui")]
 pub use reader::{Languages, languages};
 pub use told::{Told, told};
@@ -40,8 +40,8 @@ macro_rules! sentences {
 #[macro_export]
 #[allow(clippy::crate_in_macro_def)]
 macro_rules! phrase {
-    (@ $value:ident) => { &$value };
-    (@ $value:ident = $given:expr) => { &$given };
+    (@ $value:ident) => { $crate::kit::Value::of(&$value).given() };
+    (@ $value:ident = $given:expr) => { $crate::kit::Value::of(&$given).given() };
     ($name:ident) => { crate::sentences::$name };
     ($name:ident, $($value:ident $(= $given:expr)?),+ $(,)?) => {
         crate::sentences::$name { $($value: $crate::phrase!(@ $value $(= $given)?)),+ }.said()

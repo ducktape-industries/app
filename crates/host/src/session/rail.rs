@@ -734,11 +734,11 @@ mod tests {
     fn view(program: &'static str, door: Door) -> RailRow {
         RailRow {
             program,
-            label: program.to_owned(),
+            label: Phrase::as_is(program),
             icon: String::new(),
             tint: Default::default(),
             group: None,
-            description: String::new(),
+            description: Phrase::default(),
             places: Vec::new(),
             note: None,
             ships: Ships::View,
