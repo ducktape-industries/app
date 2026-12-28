@@ -162,8 +162,35 @@ const MENU: u32 = 0xff00ff;
 /// A menu of a pane 200 wide, half of it past the pane, in the pane or in a dialog there. What holds
 /// it goes down as it closes.
 fn leaves(open: bool, in_a_dialog: bool) -> wire::Node {
+    let menu = wire::Node::Deferred {
+        priority: 1,
+        content: Box::new(wire::Node::Anchored {
+            anchor: wire::Anchor::TopLeft,
+            fit: wire::AnchoredFitMode::SnapToWindow,
+            position: Some([150., 20.]),
+            position_mode: wire::AnchoredPositionMode::Window,
+            offset: None,
+            children: vec![menu_that_goes()],
+        }),
+    };
+    let down = div().mt(px(if open { 0. } else { 40. })).style().clone();
+    let page = container_with_style("page", down, open.then_some(menu));
+    let page = match in_a_dialog {
+        true => wire::Node::Overlay {
+            id: named_id("form"),
+            label: Some("Form".into()),
+            on_dismiss: Some(DISMISS),
+            children: vec![container("base", []), page],
+            style: crate::render::test_style(div().size_full().style().clone()),
+        },
+        false => page,
+    };
+    sized("root", page, Some(fill()), Some(fill()))
+}
+
+fn menu_that_goes() -> wire::Node {
     let drawn = div().w(px(100.)).h(px(50.));
-    let menu = wire::Node::Container(view_wire::ContainerNode {
+    wire::Node::Container(view_wire::ContainerNode {
         id: Some(named_id("menu")),
         style: crate::render::test_style(drawn.bg(rgb(MENU)).style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
@@ -180,31 +207,7 @@ fn leaves(open: bool, in_a_dialog: bool) -> wire::Node {
             ..Default::default()
         })),
         children: Vec::new(),
-    });
-    let menu = wire::Node::Deferred {
-        priority: 1,
-        content: Box::new(wire::Node::Anchored {
-            anchor: wire::Anchor::TopLeft,
-            fit: wire::AnchoredFitMode::SnapToWindow,
-            position: Some([150., 20.]),
-            position_mode: wire::AnchoredPositionMode::Window,
-            offset: None,
-            children: vec![menu],
-        }),
-    };
-    let down = div().mt(px(if open { 0. } else { 40. })).style().clone();
-    let page = container_with_style("page", down, open.then_some(menu));
-    let page = match in_a_dialog {
-        true => wire::Node::Overlay {
-            id: named_id("form"),
-            label: Some("Form".into()),
-            on_dismiss: Some(DISMISS),
-            children: vec![container("base", []), page],
-            style: crate::render::test_style(div().size_full().style().clone()),
-        },
-        false => page,
-    };
-    sized("root", page, Some(fill()), Some(fill()))
+    })
 }
 
 /// How far right the menu is painted, and from how far down.
@@ -245,6 +248,108 @@ fn a_menu_past_its_pane_leaves_whole(cx: &mut gpui_kit::TestAppContext) {
             native.update(crate::render::refresh_and_draw);
         }
         assert_eq!(painted_to(&mut native), None, "and is gone");
+    }
+}
+
+const DIALOG: u32 = 0x00ffff;
+
+#[derive(Clone, Copy)]
+enum Over {
+    Menu,
+    /// In the menu's own overlay, in its place.
+    Card,
+    Dialog,
+    /// A modal: lower in the layer than any overlay.
+    Sheet,
+}
+
+/// A page with `shown` over it, all in one layer.
+fn under(shown: &[Over]) -> wire::Node {
+    let shown = shown.iter().map(|over| {
+        let drawn = |id| {
+            let mut fills = div().size_full().min_h(px(40.)).bg(rgb(DIALOG));
+            container_with_style(id, fills.style().clone(), [])
+        };
+        let (id, shown) = match over {
+            Over::Menu => ("menu-layer", menu_that_goes()),
+            Over::Card => ("menu-layer", drawn("card")),
+            Over::Dialog => ("dialog-layer", drawn("dialog")),
+            Over::Sheet => {
+                return wire::Node::Sheet {
+                    id: named_id("sheet"),
+                    label: Some("Browse".into()),
+                    style: crate::render::test_style(gpui_kit::StyleRefinement::default()),
+                    detents: vec![1.],
+                    on_dismiss: Some(DISMISS),
+                    docks_below: Some(0.),
+                    child: Box::new(drawn("browse")),
+                };
+            }
+        };
+        wire::Node::Overlay {
+            id: named_id(id),
+            label: None,
+            on_dismiss: Some(DISMISS),
+            children: vec![container(&format!("{id}-base"), []), shown],
+            style: crate::render::test_style(div().size_full().style().clone()),
+        }
+    });
+    let page = container("page", shown);
+    sized("root", page, Some(fill()), Some(fill()))
+}
+
+#[gpui_kit::test]
+fn a_menu_goes_under_what_it_opened_and_over_what_it_was_opened_in(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use Over::{Card, Dialog, Menu, Sheet};
+    cx.update(gpui_kit::init);
+    let menus: [(&str, &[&[Over]], u32); 7] = [
+        ("opens a dialog", &[&[Menu], &[Dialog]], DIALOG),
+        (
+            "goes once the dialog is there",
+            &[&[Menu], &[Menu, Dialog], &[Dialog]],
+            DIALOG,
+        ),
+        ("opens a sheet", &[&[Menu], &[Sheet]], DIALOG),
+        ("opens a card in its own place", &[&[Menu], &[Card]], DIALOG),
+        (
+            "is in a dialog",
+            &[&[Dialog], &[Dialog, Menu], &[Dialog]],
+            MENU,
+        ),
+        (
+            "is over a sheet",
+            &[&[Sheet], &[Sheet, Menu], &[Sheet]],
+            MENU,
+        ),
+        (
+            "is in a dialog as a sheet comes under that",
+            &[&[Dialog], &[Dialog, Menu], &[Sheet, Dialog]],
+            MENU,
+        ),
+    ];
+    for (menu, drawn, lies_over) in menus {
+        let window = cx.open_window(size(px(400.), px(300.)), |_, _| ViewTree::new(under(&[])));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        for shown in drawn {
+            tree.update(&mut native, |tree, cx| tree.replace(under(shown), &[], cx));
+            native.update(crate::render::draw_frame);
+        }
+        let painted = native.update(|window, _| {
+            let quads = window.painted_quads();
+            let colours = quads.iter().filter_map(|quad| quad.background.as_solid());
+            let of = |colour: gpui_kit::Hsla| {
+                [MENU, DIALOG]
+                    .into_iter()
+                    .find(|own| colour == rgb(*own).into())
+            };
+            colours.filter_map(of).collect::<Vec<_>>()
+        });
+        assert!(painted.contains(&MENU), "{menu}, on its way: {painted:x?}");
+        assert!(painted.contains(&DIALOG), "{menu}: {painted:x?}");
+        assert_eq!(painted.last(), Some(&lies_over), "{menu}: {painted:x?}");
     }
 }
 

@@ -4,6 +4,7 @@
 use super::*;
 use gpui_kit::AvailableSpace;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -21,6 +22,10 @@ pub(super) struct Portal(Rc<RefCell<Waiting>>);
 #[derive(Default)]
 struct Waiting {
     placed: Vec<Placed>,
+    /// How many times what waits here was drawn, and of each thing drawn the last time, by its place
+    /// and what it shows there, the drawing it came with.
+    drawings: u64,
+    came: HashMap<(u64, Thing), u64>,
     drawn_in: Option<gpui_kit::EntityId>,
     is_over_window: bool,
 }
@@ -59,10 +64,51 @@ impl Portal {
         waiting.placed.push(placed);
     }
 
+    /// What is to be drawn, the lowest first: by priority, then as the tree has it. What leaves has no
+    /// priority any more: it goes down under all that came after it, as far as what it lay over. So a
+    /// menu goes under the dialog or the sheet it opened, and stays over the dialog it was opened in.
     fn take(&self, window: &Window) -> Vec<Placed> {
-        let mut waiting = self.0.borrow_mut();
+        let waiting = &mut *self.0.borrow_mut();
         waiting.drawn_in = Some(window.current_view());
-        std::mem::take(&mut waiting.placed)
+        waiting.drawings += 1;
+        let mut placed = std::mem::take(&mut waiting.placed);
+        let came = std::mem::take(&mut waiting.came);
+        let mut alike = HashMap::<u64, u64>::new();
+        for placed in &mut placed {
+            if !placed.leaves {
+                let thing = (placed.key, placed.shows.take());
+                placed.rank.came = came.get(&thing).copied().unwrap_or(waiting.drawings);
+                waiting.came.insert(thing, placed.rank.came);
+            }
+            let nth = alike.entry(placed.key).or_default();
+            let mut hasher = std::hash::DefaultHasher::new();
+            (placed.key, *nth).hash(&mut hasher);
+            *nth += 1;
+            placed.key = hasher.finish();
+        }
+        placed.sort_by_key(|placed| placed.rank.priority);
+        for at in 0..placed.len() {
+            let Placed {
+                leaves: true, rank, ..
+            } = placed[at]
+            else {
+                continue;
+            };
+            let lay_under_it = |under: &Placed| !under.leaves && under.rank.came <= rank.came;
+            let lowest = placed[..at].iter().rposition(lay_under_it);
+            let lowest = lowest.map_or(0, |under| under + 1);
+            let came_since = placed[lowest..at].iter().position(|over| !over.leaves);
+            if let Some(over_it) = came_since {
+                placed[lowest + over_it..=at].rotate_right(1);
+            }
+        }
+        placed
+    }
+
+    /// Where what comes with the drawing under way lies.
+    fn newest(&self, priority: usize) -> Rank {
+        let came = self.0.borrow().drawings;
+        Rank { priority, came }
     }
 
     /// Whether the view that is drawn, which draws what waits here, has nothing to draw.
@@ -73,10 +119,16 @@ impl Portal {
     }
 }
 
-/// The portals whose draws are drawn now, and at which priority: one placed in them is drawn where
-/// it is.
+/// Where a thing lies in a layer: at its priority, and there since the drawing it came with.
+#[derive(Clone, Copy)]
+pub(super) struct Rank {
+    priority: usize,
+    came: u64,
+}
+
+/// The portals whose draws are drawn now, and where in each: one placed in them is drawn where it is.
 #[derive(Clone, Default)]
-struct Draining(Vec<(Portal, usize)>);
+struct Draining(Vec<(Portal, Rank)>);
 
 /// What a tree lends each frame in it that shares its layer.
 #[derive(Clone, PartialEq)]
@@ -185,9 +237,23 @@ impl Element for OverWindow {
     }
 }
 
+/// What a place in a layer shows, by the id of the outermost node drawn there: one overlay may show a
+/// menu and then the dialog that the menu opened.
+type Thing = Option<wire::ElementIdWire>;
+
+fn shown_by(node: &wire::Node) -> Thing {
+    match node {
+        wire::Node::Deferred { content, .. } => shown_by(content),
+        wire::Node::Anchored { children, .. } => children.first().and_then(shown_by),
+        node => node.identity().cloned(),
+    }
+}
+
 pub(super) struct Placed {
     key: u64,
-    priority: usize,
+    shows: Thing,
+    rank: Rank,
+    leaves: bool,
     bounds: Option<Bounds<Pixels>>,
     element: AnyElement,
 }
@@ -208,25 +274,42 @@ impl ViewTree {
         let Some(portal) = self.portal.clone() else {
             return self.over(|this| this.node(content, window, cx));
         };
-        let content = self.over(|this| this.node(content, window, cx));
-        self.put_in(&portal, content, (*priority).min(VIEW_CEILING), cx)
+        let drawn = self.over(|this| this.node(content, window, cx));
+        let priority = (*priority).min(VIEW_CEILING);
+        self.put_in(&portal, drawn, priority, cx)
+            .showing(content)
+            .into_any_element()
+    }
+
+    /// Draws what stood in the layer over the tree at `rank`, and leaves, laid out as `leaving` in the
+    /// box it stands in.
+    pub(super) fn leave_in(
+        &self,
+        layer: &Portal,
+        leaving: AnyElement,
+        rank: Rank,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let mut leaving = self.put_in(layer, leaving, rank.priority, cx);
+        leaving.left = Some(rank);
+        leaving.into_any_element()
     }
 
     /// Draws `content`, laid out in the box it stands in, in `portal`.
-    pub(super) fn put_in(
+    fn put_in(
         &self,
         portal: &Portal,
         content: AnyElement,
         priority: usize,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> SlotDeferred {
         self.owned().placed_in_an_outer_layer = true;
         let is_lent = (self.lent.as_ref()).is_some_and(|lent| lent.portal == *portal);
         let content = match is_lent {
             true => super::pointer::lifted(cx.entity_id(), content),
             false => content,
         };
-        deferred(content, priority, portal).into_any_element()
+        deferred(content, priority, portal)
     }
 
     /// The layer over the whole tree: what the tree around it lends, else its own.
@@ -295,6 +378,8 @@ fn slot(child: AnyElement, priority: usize, destination: Destination) -> SlotDef
     SlotDeferred {
         child: Some(Inside(child, scopes.clone()).into_any_element()),
         priority,
+        shows: None,
+        left: None,
         scopes,
         destination,
     }
@@ -303,8 +388,19 @@ fn slot(child: AnyElement, priority: usize, destination: Destination) -> SlotDef
 pub(super) struct SlotDeferred {
     child: Option<AnyElement>,
     priority: usize,
+    shows: Thing,
+    /// Of what leaves, where it lay.
+    left: Option<Rank>,
     scopes: Scopes,
     destination: Destination,
+}
+
+impl SlotDeferred {
+    /// Says that what is drawn here is `node`: another one here later came later.
+    pub(super) fn showing(mut self, node: &wire::Node) -> Self {
+        self.shows = shown_by(node);
+        self
+    }
 }
 
 fn filling() -> gpui_kit::Style {
@@ -379,7 +475,9 @@ impl Element for SlotDeferred {
         });
         let placed = Placed {
             key,
-            priority: self.priority,
+            shows: self.shows.take(),
+            rank: self.left.unwrap_or_else(|| portal.newest(self.priority)),
+            leaves: self.left.is_some(),
             bounds,
             element,
         };
@@ -441,31 +539,25 @@ impl Element for Portaled {
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let tip = self.1.take();
-        let mut placed = self.0.take(window);
-        placed.sort_by_key(|placed| placed.priority);
-        let mut seen = std::collections::HashMap::<u64, u64>::new();
-        let mut draws = |mut element: AnyElement, at: Bounds<Pixels>, priority| {
+        let placed = self.0.take(window);
+        let mut draws = |mut element: AnyElement, at: Bounds<Pixels>, rank| {
             let room = at.size.map(AvailableSpace::Definite);
-            draining((&self.0, priority), window, |window| {
+            draining((&self.0, rank), window, |window| {
                 element.prepaint_as_root(at.origin, room, window, cx)
             });
             element
         };
         let mut drawn = Vec::with_capacity(placed.len());
         for placed in placed {
-            let nth = seen.entry(placed.key).or_default();
-            let mut hasher = std::hash::DefaultHasher::new();
-            (placed.key, *nth).hash(&mut hasher);
-            *nth += 1;
             let at = placed.bounds.unwrap_or(bounds);
             let element = div()
-                .id(ElementId::Integer(hasher.finish()))
+                .id(ElementId::Integer(placed.key))
                 .w(at.size.width)
                 .h(at.size.height)
                 .child(placed.element);
-            drawn.push(draws(element.into_any_element(), at, placed.priority));
+            drawn.push(draws(element.into_any_element(), at, placed.rank));
         }
-        drawn.extend(tip.map(|tip| draws(tip, bounds, TIP)));
+        drawn.extend(tip.map(|tip| draws(tip, bounds, self.0.newest(TIP))));
         drawn
     }
 
@@ -700,13 +792,13 @@ impl Element for Layer {
 }
 
 fn draining<R>(
-    (portal, priority): (&Portal, usize),
+    (portal, rank): (&Portal, Rank),
     window: &mut Window,
     f: impl FnOnce(&mut Window) -> R,
 ) -> R {
     let around = window.provided::<Draining>();
     let mut draining = around.map_or_else(Draining::default, |around| (*around).clone());
-    draining.0.push((portal.clone(), priority));
+    draining.0.push((portal.clone(), rank));
     window.provide(draining, f)
 }
 
@@ -714,11 +806,11 @@ fn drains(portal: &Portal, window: &Window) -> bool {
     drawn_at(portal, window).is_some()
 }
 
-/// The priority of the draw in `portal` that what is drawn now is part of.
-pub(super) fn drawn_at(portal: &Portal, window: &Window) -> Option<usize> {
+/// Where in `portal` the draw lies that what is drawn now is part of.
+pub(super) fn drawn_at(portal: &Portal, window: &Window) -> Option<Rank> {
     let draining = window.provided::<Draining>()?;
     let mut draining = draining.0.iter();
-    draining.find_map(|(drains, priority)| (drains == portal).then_some(*priority))
+    draining.find_map(|(drains, rank)| (drains == portal).then_some(*rank))
 }
 
 struct Inside(AnyElement, Scopes);

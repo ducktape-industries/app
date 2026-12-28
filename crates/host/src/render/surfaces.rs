@@ -166,7 +166,9 @@ impl ViewTree {
                 Some((portal, priority)) => {
                     let lifted = super::pointer::lifted(cx.entity_id(), layer);
                     let rank = super::deferred::overlay(priority);
-                    super::deferred::over_layer(lifted, rank, &portal).into_any_element()
+                    super::deferred::over_layer(lifted, rank, &portal)
+                        .showing(modal)
+                        .into_any_element()
                 }
                 None => layer,
             };

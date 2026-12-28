@@ -889,7 +889,9 @@ impl ViewTree {
         let tree = cx.entity_id();
         let layer = super::pointer::lifted(tree, layer);
         match self.over_the_tree() {
-            Some(portal) => deferred::over_tree(layer, tree, &portal).into_any_element(),
+            Some(portal) => deferred::over_tree(layer, tree, &portal)
+                .showing(node)
+                .into_any_element(),
             None => layer,
         }
     }

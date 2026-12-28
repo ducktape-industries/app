@@ -280,8 +280,8 @@ struct Placed {
     extent: super::extent::Extent,
     ground: Rc<Ground>,
     within: Bounds<Pixels>,
-    /// The priority in the layer over its tree, where it was drawn there.
-    over: Option<usize>,
+    /// Where in the layer over its tree it lay, where it was drawn there.
+    over: Option<super::deferred::Rank>,
     moved: Option<SetOff>,
     /// How far from where it rests the last drawing had it.
     off: Point<Pixels>,
@@ -1848,7 +1848,7 @@ impl ViewTree {
 
     /// What leaves and is drawn in `holder`, or over the tree, each in a part of its own: a drawing of
     /// one on its way draws nothing else. One that stood in the layer over the tree, as a menu does,
-    /// leaves in that layer.
+    /// leaves in that layer, under what came there since.
     pub(super) fn ghosts(
         &mut self,
         holder: Option<&AuthoredPath>,
@@ -1881,7 +1881,7 @@ impl ViewTree {
                 .child(leaving)
                 .into_any_element();
             Some(match layer.zip(ghost.placed.over) {
-                Some((layer, priority)) => self.put_in(&layer, leaving, priority, cx),
+                Some((layer, rank)) => self.leave_in(&layer, leaving, rank, cx),
                 None => leaving,
             })
         });
