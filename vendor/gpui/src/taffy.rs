@@ -31,14 +31,23 @@ type NodeContext = StackSafe<Box<dyn Measure>>;
 
 /// What a measured element answered.
 #[derive(Clone, Copy)]
-pub(crate) struct Measured {
-    pub(crate) size: Size<Pixels>,
-    pub(crate) holds: Holds,
+pub struct Measured {
+    /// The size it takes.
+    pub size: Size<Pixels>,
+    /// What it is drawn by from then on.
+    pub holds: Holds,
+}
+
+impl From<Size<Pixels>> for Measured {
+    fn from(size: Size<Pixels>) -> Self {
+        let holds = Holds::This;
+        Self { size, holds }
+    }
 }
 
 /// By which answer a measured element is drawn once it gave one.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Holds {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holds {
     /// By this one, whatever it was asked.
     This,
     /// By the one before it, which this one leaves as it is or draws the same.

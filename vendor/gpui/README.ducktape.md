@@ -383,7 +383,8 @@ Published sources and the Apache-2.0 license retained.
       has to have gone equally far, in whole device pixels, and one that is shown to its end has to be as
       long as it was. So a column in the middle of a row goes along by half of what the row grows. A
       measured element must also be drawn by the answer it held (`Holds`): a text says so when it wraps
-      where it did.
+      where it did, and an element of another crate by what it answers `Window::request_measured_layout`
+      (`Measured`), as `gpui-base`'s field does.
     - A box that is not shown may lie anywhere and be of any size. What is over all of it is put where it
       is now (`Refitted`): its hitbox, so a row is hovered and pressed as far as it reaches, its node in
       the accessibility tree, and the background and the border of its style. The scene holds each of
@@ -398,7 +399,7 @@ Published sources and the Apache-2.0 license retained.
       it is drawn it counts as moved: it is drawn where it stands before it hears a pointer, and with a
       view in it that is drawn, as nobody told that one where it is laid now.
   - A view is taken around the views in it (`window/around.rs`) where all that is its own would do and one of
-    those has to be drawn. A list, a field and a row that is cut each draw at every size, and without this so
+    those has to be drawn. A list, a field that scrolls and a row that is cut each draw at every size, and without this so
     does each view they lie in, up to the window. What a view reaches, asks and holds is therefore kept
     apart for itself and with the views in it (`own` in `Prepainted` and `Painted`), and whether it would do is
     asked again of its own. It is then taken in runs between the views in it, and each of those is prepainted
@@ -576,6 +577,9 @@ Published sources and the Apache-2.0 license retained.
   `a_row_is_kept_at_every_width_that_nothing_in_it_shows`,
   `a_row_is_drawn_at_each_width_that_something_in_it_shows`,
   `words_are_drawn_at_the_widths_that_wrap_them_otherwise`,
+  `a_field_is_drawn_at_the_widths_that_break_its_rows_otherwise`,
+  `a_field_is_drawn_at_each_width_that_something_in_it_goes_by`,
+  `a_field_kept_at_another_width_takes_a_press_as_far_as_it_reaches`,
   `a_view_is_kept_in_one_that_is_drawn_and_draws_in_one_that_is_kept`,
   `what_changes_in_a_view_kept_at_another_width_is_drawn_as_wide_as_that_is`,
   `a_ground_with_no_room_shows_once_its_row_has_some`,

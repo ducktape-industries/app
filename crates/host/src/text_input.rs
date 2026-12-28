@@ -85,6 +85,7 @@ impl<M: InputModeKind> TextInput<M> {
             },
         )
         .moving_along()
+        .showing(gpui_kit::Shows::Nothing)
         .absolute()
         .size_0()
     }

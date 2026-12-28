@@ -688,6 +688,12 @@ impl ViewTree {
             }
             Engine::Area(state) => {
                 let pressed = path.clone();
+                let area = Textarea::new(state).when_some(token, |area, token| area.token(token));
+                // A height it is given may be less than its rows come to.
+                let area = match fills {
+                    true => (div().size_full().overflow_hidden().child(area)).into_any_element(),
+                    false => area.into_any_element(),
+                };
                 let words = div()
                     .id(host_id("words"))
                     .relative()
@@ -702,10 +708,7 @@ impl ViewTree {
                     .child(
                         div()
                             .w_full()
-                            .child(
-                                Textarea::new(state)
-                                    .when_some(token, |area, token| area.token(token)),
-                            )
+                            .child(area)
                             .child(contract.element())
                             .children(touch_handles)
                             .when(fills, |field| field.h_full())

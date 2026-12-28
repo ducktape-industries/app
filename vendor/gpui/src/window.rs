@@ -6798,25 +6798,25 @@ impl Window {
     ///
     /// The given closure is invoked at layout time with the known dimensions and available space and
     /// returns a `Size`. It is invoked every frame; see [`Self::request_keyed_measured_layout`] to
-    /// keep the measured sizes while what they depend on is unchanged.
+    /// keep the measured sizes while what they depend on is unchanged. An element that may still be
+    /// drawn as it was returns [`Measured`], which says so: its view then keeps its drawing.
     ///
     /// It must answer by those two alone and never by what it was asked before: an element that is
     /// drawn again where it lies is asked all of it once more, and where it answers otherwise the
     /// layout around it no longer holds, so the whole draw is given up and begun again.
     ///
     /// This method should only be called as part of the request_layout or prepaint phase of element drawing.
-    pub fn request_measured_layout<F>(&mut self, style: Style, measure: F) -> LayoutId
+    pub fn request_measured_layout<F, A>(&mut self, style: Style, measure: F) -> LayoutId
     where
-        F: Fn(Size<Option<Pixels>>, Size<AvailableSpace>, &mut Window, &mut App) -> Size<Pixels>
-            + 'static,
+        F: Fn(Size<Option<Pixels>>, Size<AvailableSpace>, &mut Window, &mut App) -> A + 'static,
+        A: Into<Measured> + 'static,
     {
         self.request_keyed_measure(
             &style,
             (),
             |_, _| false,
-            move |_, known_dimensions, available_space, _, window, cx| Measured {
-                size: measure(known_dimensions, available_space, window, cx),
-                holds: Holds::This,
+            move |_, known_dimensions, available_space, _, window, cx| {
+                measure(known_dimensions, available_space, window, cx).into()
             },
         )
     }

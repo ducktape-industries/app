@@ -150,6 +150,110 @@ fn words_are_drawn_at_the_widths_that_wrap_them_otherwise(cx: &mut TestAppContex
     assert_eq!(seen, [true; 2]);
 }
 
+/// A field that is as tall as its rows, and its state.
+fn field(
+    cx: &mut TestAppContext,
+    holds: impl Fn(TextareaState) -> TextareaState + 'static,
+) -> (Entity<Piece>, Entity<TextareaState>) {
+    let made = Rc::new(OnceCell::new());
+    let state = made.clone();
+    let row = piece(cx, move |window, cx| {
+        let new =
+            |cx: &mut Context<_>| holds(TextareaState::new(window, cx).auto_grow(1, usize::MAX));
+        div().child(Textarea::new(state.get_or_init(|| cx.new(new))))
+    });
+    open(&row, cx);
+    (row, made.get().unwrap().clone())
+}
+
+#[gpui_kit::test]
+fn a_field_is_drawn_at_the_widths_that_break_its_rows_otherwise(cx: &mut TestAppContext) {
+    let (row, _) = field(cx, |state| state.default_value("words"));
+    assert_eq!(drawn_in([&row], cx), [never()]);
+    let (row, _) = field(cx, |state| state);
+    assert_eq!(drawn_in([&row], cx), [never()]);
+
+    let said = "some words to wrap in a narrow column, and more of them in a wide one";
+    let (row, state) = field(cx, move |state| state.default_value(said));
+    let (root, room) = in_a_room(&row, cx);
+    let mut native = open(&root, cx);
+    // Every drawing leaves the field's rows as the whole one has them.
+    let rows = |native: &mut VisualTestContext| {
+        is_drawn_as_a_whole_window_is(native);
+        let at = |index| {
+            state.read_with(native, |state, _| {
+                state.range_to_bounds(&(index..index + 1))
+            })
+        };
+        let begins = at(0).unwrap().origin;
+        let laid = (0..said.len()).map(|index| at(index).map(|laid| laid.origin - begins));
+        laid.collect::<Vec<_>>()
+    };
+    let mut seen = [false; 2];
+    let mut before = rows(&mut native);
+    for wide in (160..400).step_by(6).chain((160..400).rev().step_by(7)) {
+        let drawn = renders([&row], &native);
+        room.set(wide as f32);
+        change(&root, &mut native);
+        let is_drawn = renders([&row], &native) != drawn;
+        let now = rows(&mut native);
+        let is_wrapped_otherwise = now != before;
+        assert_eq!(is_drawn, is_wrapped_otherwise, "{wide}");
+        seen[usize::from(is_wrapped_otherwise)] = true;
+        before = now;
+    }
+    assert_eq!(seen, [true; 2]);
+}
+
+#[gpui_kit::test]
+fn a_field_is_drawn_at_each_width_that_something_in_it_goes_by(cx: &mut TestAppContext) {
+    let hint = "a hint too long for any of the rooms it is shown in, so that it is cut there";
+    let drawn = [
+        ("a hint", field(cx, move |state| state.placeholder(hint))),
+        (
+            "from its end",
+            field(cx, |state| state.default_value("שלום")),
+        ),
+        ("capped", {
+            field(cx, |state| state.auto_grow(1, 8).default_value("words"))
+        }),
+        ("on one row", {
+            field(cx, |state| state.soft_wrap(false).default_value("words"))
+        }),
+    ];
+    for (what, (row, _)) in drawn {
+        assert_eq!(drawn_in([&row], cx), [WIDTHS.to_vec()], "{what}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_field_kept_at_another_width_takes_a_press_as_far_as_it_reaches(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (row, state) = field(cx, |state| state.default_value("words"));
+    let (root, room) = in_a_room(&row, cx);
+    let mut native = open(&root, cx);
+    for (wide, is_there) in [(350., true), (300., false), (340., true)] {
+        let away = point(px(390.), px(390.));
+        native.simulate_mouse_move(away, None, Default::default());
+        native.update(|window, cx| {
+            window.blur(cx);
+            state.update(cx, |state, cx| state.set_selected_range(0..0, cx));
+        });
+        change(&row, &mut native);
+        let before = renders([&row], &native);
+        room.set(wide);
+        change(&root, &mut native);
+        assert_eq!(renders([&row], &native), before, "{wide}");
+        let at = point(px(330.), px(5.));
+        native.simulate_mouse_move(at, None, Default::default());
+        native.simulate_click(at, Default::default());
+        let caret = state.read_with(&native, |state, _| state.cursor());
+        let expected = if is_there { "words".len() } else { 0 };
+        assert_eq!(caret, expected, "{wide}");
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
 #[gpui_kit::test]
 fn a_view_is_kept_in_one_that_is_drawn_and_draws_in_one_that_is_kept(cx: &mut TestAppContext) {
     let inner = piece(cx, |_, _| div().bg(red()).child("words"));

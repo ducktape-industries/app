@@ -135,6 +135,20 @@ Published sources and the Apache-2.0 license retained.
   `a_capped_field_scrolled_to_its_end_or_to_its_caret_shows_its_last_row_above_its_bar`.
   `crates/host/src/render/tests/gpui_reuse.rs`:
   `a_field_that_wraps_into_other_rows_at_each_width_is_drawn_once`.
+- **A field that grows keeps its drawing while its rows break where they did.** The published field is drawn
+  again at each width, though its rows go from where it begins and are the same at most of them. Asked how
+  tall it is at a width, it now says whether that leaves the rows it is drawn with as they are
+  (`InputBaseState::drawn_rows`), so gpui takes its drawing along as it does a text's. What of a field does
+  go by where it ends says so (`Shows::Box`): a hint, which is cut there, a line that begins there, a
+  ground as wide as the field, the box round a block of code, a token, a frame round a range. One that wraps and has no most rows holds all its
+  rows at any width (`holds_all_its_rows`): it has no scroll bar and cuts nothing off, so the fill under
+  code in its first row or its last is as high there as in any other. Whoever lays one out in less height
+  than its rows come to cuts it, as the host does (`crates/host/src/render/inputs.rs`).
+  Files: `src/input/base/element.rs`, `src/input/base/state.rs`.
+  Tests: `crates/host/src/render/tests/gpui_reuse/fit.rs`:
+  `a_field_is_drawn_at_the_widths_that_break_its_rows_otherwise`,
+  `a_field_is_drawn_at_each_width_that_something_in_it_goes_by`,
+  `a_field_kept_at_another_width_takes_a_press_as_far_as_it_reaches`.
 - **A field follows its caret while it holds the keyboard.** The published field brings a caret it has not
   drawn before into view whether or not anyone writes there. The app's fields are handed their text with the
   caret at its end, so a code block one only reads opened scrolled to the end of its last line, with the

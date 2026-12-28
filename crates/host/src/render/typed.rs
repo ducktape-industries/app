@@ -181,6 +181,11 @@ impl Element for Typed {
         true
     }
 
+    /// Where the field is matters while it has the keys, and it is drawn wherever it goes then.
+    fn shows(&self) -> gpui_kit::Shows {
+        gpui_kit::Shows::Nothing
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,

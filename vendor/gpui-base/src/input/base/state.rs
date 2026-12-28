@@ -540,6 +540,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) last_bounds: Option<Bounds<Pixels>>,
     /// The same, for whoever reads it past that drawing.
     pub(super) drawn: Option<DrawnBounds>,
+    /// The version of the rows ([`DisplayMap::rows_version`]) it was drawn with. While a width it is
+    /// asked for leaves them as they are, so is its drawing.
+    pub(super) drawn_rows: Option<usize>,
     /// The fully visible part of the window this input last asked its scroll
     /// containers to reveal it in, while focused. `None` while unfocused.
     pub(super) revealed_viewport: Option<Bounds<Pixels>>,
@@ -975,9 +978,17 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// caret in view by moving its own offset, and never has a viewport a
     /// user could drag. Adding the editor scrollbar to every input put a
     /// thumb inside every text field, which is a control the field does not
-    /// have.
+    /// have. One that holds all its rows has nothing to scroll either.
     pub(crate) fn shows_scrollbar(&self) -> bool {
-        self.is_multi_line()
+        self.is_multi_line() && !self.holds_all_its_rows()
+    }
+
+    /// Whether its rows are all in its box, whatever that is: it wraps them to the width it is given
+    /// and is as tall as they come to. Nothing scrolls in it then, and it cuts nothing off: whoever
+    /// lays it out in less height does.
+    pub(super) fn holds_all_its_rows(&self) -> bool {
+        let is_as_tall = self.mode.is_auto_grow() && self.mode.max_rows() == usize::MAX;
+        self.is_multi_line() && self.soft_wrap && is_as_tall
     }
 
     pub fn is_multi_line(&self) -> bool {
@@ -1169,6 +1180,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             prepaint_caret_geometry: None,
             last_bounds: None,
             drawn: None,
+            drawn_rows: None,
             revealed_viewport: None,
             last_gutter_bounds: None,
             last_selected_range: None,
@@ -6945,7 +6957,10 @@ impl<M: InputModeKind> InputBaseState<M> {
                 }
             })
             .flex_grow_1()
-            .overflow_x_hidden()
+            .map(|this| match self.holds_all_its_rows() {
+                true => this.min_w_0(),
+                false => this.overflow_x_hidden(),
+            })
             .when(self.is_multi_line(), |this| {
                 this.pt(self.editor_paddings.top)
                     .pr(self.editor_paddings.right)

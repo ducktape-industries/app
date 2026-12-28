@@ -10,11 +10,11 @@ use gpui::{
     ElementInputHandler, Entity, GlobalElementId,
 };
 use gpui::{
-    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, LayoutId,
-    LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Path,
-    Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style,
-    Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent, TouchPhase, TruncateFrom,
-    UnderlineStyle, Window, fill, point, px, relative, size,
+    HighlightStyle, Hitbox, HitboxBehavior, Holds, Hsla, InteractiveElement, IntoElement, LayoutId,
+    LongPressEvent, Measured, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    ParentElement as _, Path, Pixels, Point, Position, ShapedLine, SharedString, Shows, Size,
+    StrikethroughStyle, Style, Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent,
+    TouchPhase, TruncateFrom, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 use ropey::Rope;
 use smallvec::SmallVec;
@@ -4512,6 +4512,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         true
     }
 
+    /// Its rows, which it says are others where a width breaks them otherwise
+    /// ([`InputBaseState::drawn_rows`]). What of its drawing goes by where its box ends says so there.
+    fn shows(&self) -> Shows {
+        Shows::Place
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -4600,9 +4606,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     let rows = state.text.lines_len().max(state.mode.min_rows());
                     let rows = rows.min(state.mode.max_rows());
                     let height = ceil_to_device_pixel(rows * line_height, scale_factor);
-                    return size(Self::least_width(state, window, cx), height);
+                    return Measured {
+                        size: size(Self::least_width(state, window, cx), height),
+                        holds: Holds::TheOneBefore,
+                    };
                 };
-                let height = field.update(cx, |state, cx| {
+                let (height, holds) = field.update(cx, |state, cx| {
                     // No gutter in auto grow; only a left scrollbar's
                     // clearance comes off the width, as in prepaint.
                     let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
@@ -4616,9 +4625,16 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     let rows = state.mode.rows() * line_height + bar;
                     // A capped field gives the bar its room out of the rows it shows, down to one.
                     let cap = state.mode.max_rows() * line_height;
-                    rows.min(cap.max(line_height + bar))
+                    let holds = match state.drawn_rows == Some(state.display_map.rows_version()) {
+                        true => Holds::TheOneBefore,
+                        false => Holds::This,
+                    };
+                    (rows.min(cap.max(line_height + bar)), holds)
                 });
-                size(width, ceil_to_device_pixel(height, scale_factor))
+                Measured {
+                    size: size(width, ceil_to_device_pixel(height, scale_factor)),
+                    holds,
+                }
             },
         );
         (layout_id, tokens)
@@ -5327,8 +5343,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let mut around = self.state.read(cx).editor_paddings;
         around.bottom += bar_height;
         let frame = input_bounds.extend(around);
-        let frame_hitbox = window.insert_hitbox(frame, HitboxBehavior::Normal);
+        let padded =
+            (frame != input_bounds).then(|| window.insert_hitbox(frame, HitboxBehavior::Normal));
         let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
+        let frame_hitbox = padded.unwrap_or_else(|| hitbox.clone());
         self.request_reveal(
             input_bounds,
             &cursor_infos,
@@ -5384,6 +5402,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 )
             });
             state.last_layout = Some(last_layout.clone());
+            state.drawn_rows = Some(state.display_map.rows_version());
             state.last_bounds = Some(bounds);
             state.drawn = Some(window.drawn_bounds(bounds));
             state.last_cursor = Some(state.cursor());
@@ -5397,6 +5416,24 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.deferred_scroll_offset = None;
             state.deferred_scroll_y_f64 = None;
         });
+
+        // Each of these is laid out in the room beside its rows, or by it.
+        let state = self.state.read(cx);
+        let shows_a_hint = is_empty && !self.placeholder.is_empty();
+        let has_a_line_from_its_end =
+            (last_layout.lines.iter()).any(|line| line.align != TextAlign::Left);
+        if !state.holds_all_its_rows()
+            || shows_a_hint
+            || has_a_line_from_its_end
+            || !line_boxes.is_empty()
+            || !line_decoration_layout.backgrounds.is_empty()
+            || !spacer_backgrounds.is_empty()
+            || !folded_lines.backgrounds.is_empty()
+            || !token_elements.is_empty()
+            || !range_decoration_frames.is_empty()
+        {
+            window.shows(Shows::Box);
+        }
 
         PrepaintState {
             token_elements,

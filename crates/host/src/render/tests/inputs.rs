@@ -901,6 +901,25 @@ fn a_shrunk_editor_is_as_tall_as_all_of_its_lines(cx: &mut gpui_kit::TestAppCont
 }
 
 #[gpui_kit::test]
+fn an_editor_of_less_height_than_its_lines_is_cut_there(cx: &mut gpui_kit::TestAppContext) {
+    let words = "one\ntwo\nthree\nfour\nfive\nsix";
+    let mut authored = div()
+        .w(px(240.))
+        .h(px(40.))
+        .text_size(px(14.))
+        .line_height(px(20.));
+    let root = area("document", None, words, authored.style().clone());
+    let (tree, mut native) = mounted(root, cx);
+    for (y, is_in_it) in [(70., false), (30., true)] {
+        native.simulate_click(gpui_kit::point(px(5.), px(y)), Default::default());
+        let has_the_keys = native.update(|window, cx| {
+            tree.read(cx).fields[[named_id("document")].as_slice()].is_focused(window, cx)
+        });
+        assert_eq!(has_the_keys, is_in_it, "a press at {y}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_growing_editor_holds_its_lines_whole_at_a_fractional_scale(cx: &mut gpui_kit::TestAppContext) {
     for (words, lines) in [("one line", 1.), ("one\ntwo\nthree", 3.)] {
         let mut authored = div().w(px(240.)).text_size(px(14.)).line_height(px(23.));
