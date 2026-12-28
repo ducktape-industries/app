@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-LABEL = "Desktop stable and TestFlight"
+LABEL = "Desktop stable"
 
 
 def posts(notes, manifest, room):

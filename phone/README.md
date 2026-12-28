@@ -272,11 +272,33 @@ a new document or a changed served list closes them.
 
 ## How a build reaches TestFlight
 
-The phone app is built once, by the stable release: a `stable` dispatch at a `main` commit starts
-`.forge/workflows/release-phone.toml` beside the desktop's `release-stable.toml`, and its `testflight` job uploads the
-build as soon as it is archived, with no second dispatch and no wait for the desktop's builds, publish or mirror. A run
-waits only for a started run of its own file (`supersede`, forge-ci's README § Runs), so a stable dispatched while an
-earlier one still builds for the desktop reaches TestFlight without waiting for that one to end:
+The phone has a release of its own: a `phone` dispatch at a `main` commit runs `.forge/workflows/release-phone.toml`, and
+nothing else uploads a build, a `stable` dispatch included.
+
+**At most one goes up a day, and none when nothing that landed changes the app on a phone** (eddy, engineering 22297).
+Apple mails every tester about every build, and while each desktop release sent a phone build along, 18 went up in 28
+hours (task 2794). The day is New Zealand's, where eddy reads that mail. Only a security fix or an app that can't be used
+goes up beside the day's build. Whoever sends the build keeps this: no code counts the days.
+
+Apple documents no way for an upload to keep that mail from the team's own testers. Each tester can turn it off for
+themselves: in the TestFlight app, the app's page, Notifications.
+
+This lists what landed since the newest build in anything the phone's libraries are built from, once `git fetch --tags`
+has run:
+
+```sh
+cargo tree --locked -p ducktape-phone -p ducktape-wake-extension --target aarch64-apple-ios -e normal,build --prefix none |
+  sed -n "s|.*($PWD/\([^)]*\)).*|\1|p" | sort -u |
+  xargs git log "$(git tag --list 'testflight/*' --sort=-version:refname | head -1)..origin/main" -- \
+    phone assets pack publisher.env Cargo.lock
+```
+
+Most days it lists something, since `crates/host` is the desktop's and the pages' too. So read each one: it is a reason to
+send when a person on a phone would notice it, or when a view waits for it (a view that asks the app something new is Set
+only once the newest TestFlight build answers it too, tools `docs/deploy-check.md`). What a view or a program changes
+reaches the phone without a build.
+
+The dispatch runs two jobs:
 
 1. **archive** (a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
@@ -290,9 +312,8 @@ earlier one still builds for the desktop reaches TestFlight without waiting for 
    it: iOS refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
    commit's code; it holds no key. The Mac release slot takes one build at a time, the oldest
-   queued first, and a dispatch queues its workflows in the order of their names, so the archive goes before the Mac app
-   of its own dispatch and waits there only for a build queued earlier. A failed archive holds back TestFlight alone, and
-   the desktop release goes out.
+   queued first, so an archive sent just before a `stable` goes ahead of that release's long Mac build, and one sent after
+   it waits for it.
 2. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `archive`): its `testflight` tool (`ops/signer/README.md`) runs
    nothing of the built commit. It takes the archive the `archive` job kept, as the signer hands it over. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
@@ -329,10 +350,10 @@ distribution certificates); notarization alone works with less.
 
 ### Running it by hand
 
-- Forge `Dispatch` of `stable` at an `app` `main` commit: release-phone's `testflight` uploads once its `archive` passes,
-  whatever the desktop's jobs do. A failed job, the phone's or the desktop's, is that job's rerun. A second `Dispatch` of
-  the same commit uploads nothing new: a phone run going or passed there answers it, and one that archives again fails on
-  the build number TestFlight already has.
+- Forge `{"dispatch": {"repo": "app", "at": {"oid": "<commit>"}, "event_type": "phone", "payload": ""}}` at a commit of
+  `main`: `testflight` uploads once `archive` passes. A failed job is that job's rerun. A second dispatch of the same
+  commit uploads nothing new: a run going or passed there answers it, and one that archives again fails on the build
+  number TestFlight already has.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 

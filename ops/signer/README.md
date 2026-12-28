@@ -14,11 +14,10 @@ fetch `duck://` sources from it. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `release-phone.toml`'s
 `testflight` job (as soon as its `archive` passed), which names signer-eddy too: it uploads the phone archive
-that job kept, and builds nothing. One `stable` dispatch starts that workflow and `release-stable.toml`, and each push to `main`
-`release-development.toml`, each a run of its own, so no release waits for another's to end, an earlier dispatch's included, and a failed one holds back
+that job kept, and builds nothing. A `phone` dispatch starts that workflow, a `stable` one `release-stable.toml`, and each push to `main`
+`release-development.toml`, each a run of its own, so no release waits for another's to end and a failed one holds back
 itself alone; the phone's and the stable desktop's share the Mac release slot, and all three this signer. The signer takes one job at a time and
-holds this one until Apple has processed the build; the stable desktop's first signature is due after the Mac build that
-starts behind the archive, so it waits for Apple only when Apple takes longer than that build. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the job `notes`,
+holds this one until Apple has processed the build, so a desktop signature that falls due meanwhile waits for Apple. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the job `notes`,
 `ops/release-notes.py`, which gathers the notes since the stable release the mirror offered before this one, so
 `mirror` waits on it): it asks the signer to post those notes under the release `publish` signed, in the room the job's env `ROOM`
 names, which the signer's config bounds (`publish.app.announce.rooms`).

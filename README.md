@@ -705,8 +705,7 @@ the reply, not the elapsed time or a count of frames.
 
 The stable channel (see [Install](#install)) is built on forge by
 `.forge/workflows/release-stable.toml`, a `stable` dispatch at a `main` commit (a cut release is
-stable: nothing promotes it, and the same dispatch builds the phone's and uploads it to TestFlight in a run of its own,
-`.forge/workflows/release-phone.toml`, `phone/README.md`): Linux as a compute run wanting `after-landing` (`ops/release-linux.sh`, whose CEF
+stable: nothing promotes it): Linux as a compute run wanting `after-landing` (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS as a
 compute run on the Mac release slot (`mac-release`, a reserved slot forge alone
@@ -732,8 +731,8 @@ compilers write the cargo home, the checkout, the target dir and `$HOME` as
 `/cargo`, `/app`, `/target` and `/home`, and fails when a built binary still
 holds one of the build machine's own paths: a panic location or backtrace
 names no one's home folder.
-The phone's TestFlight archive builds on the same Mac release slot and takes the same signer
-(`.forge/workflows/release-phone.toml`, `phone/README.md`).
+The phone's build goes to TestFlight by a `phone` dispatch of its own, at most one a day
+(`.forge/workflows/release-phone.toml`, `phone/README.md`), on the same Mac release slot and through the same signer.
 
 ## Another publisher
 

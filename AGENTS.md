@@ -63,7 +63,8 @@ frame: who has to know of a step decides the road it takes (22147).
 
 The app is a shell people keep on their machines for years, so little in it needs to change
 (orthory, engineering 17984 to 17992). What does change goes out as soon as it is in: releases are
-kept few by changing the app less, never by holding one back (orthory, QA 7754).
+kept few by changing the app less, never by holding one back (orthory, QA 7754). The iPhone's builds
+alone are held to one a day, since Apple mails every tester about each (eddy, engineering 22297).
 
 - A change to what an installed app runs lands for one of five reasons alone: it makes the app
   faster, it closes a security hole, it repairs an app that can't be used, orthory or eddy asked for
@@ -76,9 +77,11 @@ kept few by changing the app less, never by holding one back (orthory, QA 7754).
 - What no installed app runs (tests, documents, `ops/`, workflows) says `Why the app: not in it`.
 - Each landing is a development release, so `main` is always fit to go out: a change that needs a
   newer core or a newer program lands once that is out.
-- The stable release, the phone's with it, is one forge op at a commit of `main`,
+- The desktop's stable release is one forge op at a commit of `main`,
   `{"dispatch": {"repo": "app", "at": {"oid": "<commit>"}, "event_type": "stable", "payload": ""}}`,
   sent whenever something that landed since the newest tag `release/stable/<sequence>` is needed there.
+  The iPhone's is the same op with `"event_type": "phone"`, at most once a day and never when nothing
+  that landed changes the app on a phone (`phone/README.md`, How a build reaches TestFlight).
 
 ## Delivery
 

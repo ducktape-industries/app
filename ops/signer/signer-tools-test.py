@@ -363,12 +363,12 @@ class ReleaseWorkflows(unittest.TestCase):
                 self.assertEqual(elsewhere, [], f"{workflow}'s {job['id']}: a release serves every network, so only the mirror it publishes to is asked")
                 self.assertLessEqual(set(job.get("needs", [])), ids, f"{workflow}'s {job['id']} needs a job that is not there")
 
-    def test_each_landing_is_a_development_release_and_a_dispatch_the_stable_one(self):
-        stable = {"dispatch": ["stable"], "trigger": False, "supersede": "waiting"}
+    def test_each_landing_is_a_development_release_and_the_others_are_dispatched_apart(self):
+        stable, phone = ({"dispatch": [event], "trigger": False, "supersede": "waiting"} for event in ("stable", "phone"))
         landing = {"push": ["main"], "trigger": False, "supersede": "waiting", "awaited": True}
         self.assertEqual({workflow: parsed["on"] for workflow, parsed in self.workflows.items()},
-                         {"release-development.toml": landing, "release-phone.toml": stable, "release-stable.toml": stable},
-                         "what landed is on the development channel without anybody sending it, and the phone goes out with the stable desktop")
+                         {"release-development.toml": landing, "release-phone.toml": phone, "release-stable.toml": stable},
+                         "what landed is on the development channel without anybody sending it, and the stable desktop and the phone are each sent alone")
 
     def test_a_mirrored_release_is_handed_its_mac_builds_symbols(self):
         mirrors = {workflow: job for workflow, parsed in self.workflows.items() for job in parsed["jobs"] if job["steps"] == ["r2-mirror"]}
@@ -376,17 +376,13 @@ class ReleaseWorkflows(unittest.TestCase):
         for workflow, job in mirrors.items():
             self.assertIn("macos", job["needs"], f"{workflow}: the build's own outputs go with the next release")
 
-    def test_the_phone_waits_on_no_build_of_the_desktops(self):
-        phone = self.workflows["release-phone.toml"]
-        self.assertEqual([job["id"] for job in phone["jobs"]], ["archive", "testflight"],
+    def test_only_the_phones_own_dispatch_uploads_to_testflight(self):
+        uploads = [(file, parsed["on"].get("dispatch")) for file, parsed in self.workflows.items()
+                   for job in parsed["jobs"] if job["steps"] == ["testflight"]]
+        self.assertEqual(uploads, [("release-phone.toml", ["phone"])],
+                         "Apple mails every tester about every build, so none goes up beside another release (phone/README.md, How a build reaches TestFlight)")
+        self.assertEqual([job["id"] for job in self.workflows["release-phone.toml"]["jobs"]], ["archive", "testflight"],
                          "a run waits for a started run of its file, so a desktop job in the phone's file is one the next phone build waits for")
-        dispatched = [(file, job) for file, parsed in self.workflows.items()
-                      if "stable" in parsed["on"].get("dispatch", []) for job in parsed["jobs"]]
-        steps = [file for file, job in dispatched if job["steps"] == ["testflight"]]
-        self.assertEqual(steps, ["release-phone.toml"], "the phone's upload stands in its own file alone")
-        shared = [(file, job["id"]) for file, job in dispatched if "mac-release" in job["runs-on"]]
-        self.assertEqual(shared[0], ("release-phone.toml", "archive"),
-                         "the Mac release slot takes one build at a time, in the order of the files' names and then of their jobs, so the phone's few minutes go first")
 
 
 class Modes(unittest.TestCase):
@@ -1047,7 +1043,7 @@ class Announce(unittest.TestCase):
         root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
         self.assertEqual((root["id"], root["room"]), ("release-stable-1792500000", "release"))
         self.assertEqual(root["text"].splitlines(), [
-            "**Desktop stable and TestFlight 0.1.0+c0ffeec: what's new**",
+            "**Desktop stable 0.1.0+c0ffeec: what's new**",
             "• A long press on a message opens its menu.",
             "• Pictures cost less memory.",
         ])
