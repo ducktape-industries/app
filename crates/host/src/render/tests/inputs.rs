@@ -2647,6 +2647,55 @@ fn under_ios_the_field_draws_its_caret_where_it_lays_out_the_text(
 }
 
 #[gpui_kit::test]
+fn a_bold_word_ends_where_the_view_says_it_does_as_the_writer_goes_on(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let words = "a **b**";
+    let bold = wire::TextMark {
+        range: (2..7).into(),
+        mark: wire::Mark::Strong,
+    };
+    let frame = |read: u64| {
+        let mut field = area("doc", None, words, div().w(px(240.)).style().clone());
+        if let wire::Node::Field {
+            marks, revision, ..
+        } = &mut field
+        {
+            *marks = vec![bold.clone()].into();
+            *revision = read;
+        }
+        field
+    };
+    let (tree, mut native) = mounted(frame(0), cx);
+    let path = [named_id("doc")];
+    focus(&tree, &mut native, &path);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let mut typed = |letter: &str| {
+        native.simulate_input(letter);
+        native.run_until_parked();
+        let heard = last_change(&events);
+        native.update(|window, cx| {
+            let read = [(path.to_vec(), heard.revision)];
+            tree.update(cx, |tree, cx| {
+                tree.replace(frame(heard.revision), &read, cx)
+            });
+            crate::render::draw_frame(window, cx);
+        });
+        heard.marks.expect("the field's marks")[0].range.end
+    };
+    assert_eq!(
+        typed("c"),
+        8,
+        "the field takes what is typed at a bold word as bold"
+    );
+    assert_eq!(
+        typed("d"),
+        7,
+        "until the view has read it and says where the word ends"
+    );
+}
+
+#[gpui_kit::test]
 fn hidden_markup_takes_no_room_until_the_caret_is_at_its_words(cx: &mut gpui_kit::TestAppContext) {
     let words = "ab **cd** ef";
     let (plain, _) = laid_out_carets(words, Vec::new(), px(300.), cx);

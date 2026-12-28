@@ -144,6 +144,7 @@ pub(super) struct Field {
     view_marks: Box<[wire::TextMark]>,
     conceal: Vec<wire::TextConceal>,
     view_conceal: Box<[wire::TextConceal]>,
+    view_revision: u64,
     colors: MarkColors,
     generation: u64,
     text: String,
@@ -275,18 +276,17 @@ impl ViewTree {
         let marks_moved = field.view_marks != *marks;
         if marks_moved {
             field.view_marks.clone_from(marks);
-            let on_this_document = field.generation == *generation;
-            if on_this_document {
-                field.restyle(marks, *revision, cx);
-            }
         }
         let conceal_moved = field.view_conceal != *conceal;
         if conceal_moved {
             field.view_conceal.clone_from(conceal);
-            let on_this_document = field.generation == *generation;
-            if on_this_document {
-                field.reconceal(conceal, *revision, cx);
-            }
+        }
+        let of_a_later_text = field.view_revision != *revision;
+        field.view_revision = *revision;
+        let is_told = marks_moved | conceal_moved | of_a_later_text;
+        if is_told & (field.generation == *generation) {
+            field.restyle(marks, *revision, cx);
+            field.reconceal(conceal, *revision, cx);
         }
         if marks_moved | conceal_moved {
             field.hold_look(*generation, marks, conceal);
@@ -468,6 +468,7 @@ impl ViewTree {
             view_marks: marks.clone(),
             conceal: words.conceal,
             view_conceal: conceal.clone(),
+            view_revision: *revision,
             colors: MarkColors::of(cx),
             generation: *generation,
             text: String::new(),
@@ -1271,12 +1272,20 @@ impl Field {
     }
 
     fn restyle(&mut self, marks: &[wire::TextMark], revision: u64, cx: &mut App) {
-        self.marks = wire::carry_marks(marks, self.edits_since(revision));
+        let told = wire::carry_marks(marks, self.edits_since(revision));
+        if self.marks == told {
+            return;
+        }
+        self.marks = told;
         self.paint_marks(cx);
     }
 
     fn reconceal(&mut self, conceal: &[wire::TextConceal], revision: u64, cx: &mut App) {
-        self.conceal = wire::carry_conceal(conceal, self.edits_since(revision));
+        let told = wire::carry_conceal(conceal, self.edits_since(revision));
+        if self.conceal == told {
+            return;
+        }
+        self.conceal = told;
         self.paint_marks(cx);
         self.conceal_markup(cx);
     }
