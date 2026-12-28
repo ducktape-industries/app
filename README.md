@@ -649,27 +649,28 @@ leaves out one that needs what no job has, by hand then with `--test <name>`). T
 that fails stops the build, so the changes behind wait for no more of it; what was not built by then is not
 tested, and a second crate the change breaks may be named only in its next round. A test of state the whole
 process shares starts itself again in a process of its own (`crate::alone`). `lint.toml`'s `gates` runs gpui's
-own tests for a change that touches it. What `lint.toml` passed on a change's head stands for its squash
-(`stands`, in programs `crates/app/forge-ci/README.md`), and the merge line runs it only where the head did not
-pass. `host.toml` builds the host with the features no other job turns on, and `web.toml` runs every test
-written for a browser, both on a push to `main` and not in the line, since a landing seldom moves their
-answers; a red one is told in the conversation of the change that landed. A unit test the pods sandbox cannot
-run (it allows no UDP and no unix socket) is `#[ignore]`d with that reason, and
-`.forge/workflows/integration.toml` runs those with `-- --ignored` on the compute slots labelled `udp`, whose
-sandbox gives a run loopback UDP and Unix sockets of its own, on an `integration` dispatch only. `lint.toml`'s
-jobs leave only pass or fail, so they ask for a slot labelled `check`. So does `gates.toml`'s, but it asks for
-`merge` in its place: every change behind a landing waits for it, and compute hands a run to the machine
-holding the fewest, however fast that machine is. A network that hosts this repository rules `check` on the
-terms of the compute slots that take its checks (halo `terms`) and `merge` on the slots of its fastest
-machines alone, or they wait in compute's queue; a slot kept `reserved` because its machine may build nothing
-that ships takes both. The Linux jobs of `release-development.toml`, which each landing starts, and of `release-stable.toml`, and
-`host.toml`'s and `web.toml`'s, ask for `after-landing`: every change in line waits for the `merge` machines,
-so a network rules that label on the slots of other machines, which may build what ships, and no release holds
-up the next landing. Every Linux job that builds, here and in the release workflows, runs cargo as the rust
-toolchain's `target-used cargo` and ends with `target-used sweep`, so its cache line keeps only the units its
-build used. The `wasm` job of `lint.toml` lints everything a page is built from (`ops/web/clippy.sh`), and
-`web.toml` runs the browser's tests in a headless Chrome (`ops/web/test.sh`, which finds the crates that hold
-one by their `wasm_bindgen_test`).
+own tests for a change that touches it, and its scripts beside clippy, so one run names the red of each. What
+`lint.toml` passed on a change's head stands for its squash (`stands`, in programs
+`crates/app/forge-ci/README.md`), and the merge line runs it only where the head did not pass. `host.toml`
+builds the host with the features no other job turns on, and `web.toml` runs every test written for a browser,
+both on a push to `main` and not in the line, since a landing seldom moves their answers; a red one is told in
+the conversation of the change that landed. A unit test the pods sandbox cannot run (it allows no UDP and no
+unix socket) is `#[ignore]`d with that reason, and `.forge/workflows/integration.toml` runs those with `--
+--ignored` on the compute slots labelled `udp`, whose sandbox gives a run loopback UDP and Unix sockets of its
+own, on an `integration` dispatch only. `lint.toml`'s jobs leave only pass or fail, so they ask for a slot
+labelled `check`. So does `gates.toml`'s, but it asks for `merge` in its place: every change behind a landing
+waits for it, and compute hands a run to the machine holding the fewest, however fast that machine is. A
+network that hosts this repository rules `check` on the terms of the compute slots that take its checks (halo
+`terms`) and `merge` on the slots of its fastest machines alone, or they wait in compute's queue; a slot kept
+`reserved` because its machine may build nothing that ships takes both. The Linux jobs of
+`release-development.toml`, which each landing starts, and of `release-stable.toml`, and `host.toml`'s and
+`web.toml`'s, ask for `after-landing`: every change in line waits for the `merge` machines, so a network rules
+that label on the slots of other machines, which may build what ships, and no release holds up the next
+landing. Every Linux job that builds, here and in the release workflows, runs cargo as the rust toolchain's
+`target-used cargo` and ends with `target-used sweep`, so its cache line keeps only the units its build used.
+The `wasm` job of `lint.toml` lints everything a page is built from (`ops/web/clippy.sh`), and `web.toml` runs
+the browser's tests in a headless Chrome (`ops/web/test.sh`, which finds the crates that hold one by their
+`wasm_bindgen_test`).
 
 In a host layout test a seat can receive a `ListRequest` as soon as its
 window opens. A test view with no more rows to show answers `unchanged`.
