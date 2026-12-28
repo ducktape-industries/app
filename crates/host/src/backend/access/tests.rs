@@ -95,6 +95,33 @@ fn an_invite_joins_what_is_held() {
 }
 
 #[test]
+fn a_device_invite_carries_the_newest_word_of_its_own_node() {
+    let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
+    let other = PrivateKey::decode(Copying(&[2; 32])).unwrap();
+    let mut known = known();
+    let carries = |known: &[NetworkRecord], now: Option<Pass>| {
+        let (key, text) = inviting(known, URL, now)?;
+        let invite = Pass::read(&text).unwrap();
+        assert_eq!(invite.invite_key().map(Vec::from), Some(key));
+        Some(invite.signed)
+    };
+    let held = pass(&node, 2, None);
+    let newer = pass(&node, 3, None);
+    let says_newer = Some(newer.signed.clone());
+    assert_eq!(carries(&known, None), None);
+    assert_eq!(carries(&known, Some(newer.clone())), says_newer);
+    assert!(noted(&mut known, URL, held.clone()));
+    assert_eq!(carries(&known, Some(newer)), says_newer);
+    for stands in [
+        None,
+        Some(pass(&node, 1, None)),
+        Some(pass(&other, 9, None)),
+    ] {
+        assert_eq!(carries(&known, stands), Some(held.signed.clone()));
+    }
+}
+
+#[test]
 fn another_node_at_a_url_drops_the_access_held_there_and_its_own_node_keeps_it() {
     let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
     let other = PrivateKey::decode(Copying(&[2; 32])).unwrap();

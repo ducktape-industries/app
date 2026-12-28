@@ -74,7 +74,7 @@ pub fn holds_access(_: &str) -> bool {
 
 /// A device holds no access info to hand out without `reach`.
 #[cfg(not(feature = "reach"))]
-pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
+pub async fn device_invite(_: &noded_client::Client) -> Option<(Vec<u8>, String)> {
     None
 }
 pub use choices::{

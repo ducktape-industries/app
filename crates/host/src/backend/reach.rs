@@ -3,7 +3,7 @@
 //! access info is held, and how far each has come. A test's nodes are its own thread's, as its
 //! records are.
 
-use ducktape_locale::{Phrase, Tongue, Words};
+use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -190,6 +190,12 @@ pub fn unreached(reaching: &Reaching) -> Phrase {
             "This device could not start reaching nodes from anywhere",
             "이 기기가 어디서나 노드에 연결하는 기능을 시작하지 못했습니다",
             why,
+        ),
+        Reaching::Unmet(steps) if steps.is_empty() => phrase(
+            "This network names no server that leads a device to its computers, so no invite brings \
+             one in yet. Someone who is in it has to have one named, and then make a new invite.",
+            "이 네트워크에는 기기를 데려올 서버가 아직 정해져 있지 않아 초대로 들어올 수 없습니다. \
+             이미 들어와 있는 사람이 서버를 정하고 초대를 새로 만들어야 합니다.",
         ),
         Reaching::Unmet(steps) => Phrase::each(|tongue| {
             let declined = steps.iter().find(|(_, unmet)| *unmet == Unmet::Declined);

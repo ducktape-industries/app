@@ -336,8 +336,8 @@ newest Linux archive of each channel.
   card of that view waits or there is no window to ask in, is refused `not_asked`.
   Then `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
-  `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
-  secret for one more device, as a link that opens this app: `duck://#` and the access info's letters,
+  `invite.device` (with feature `reach`: the access info this node signs now, or the one held where it
+  gives none, carrying a fresh invite secret for one more device, as a link that opens this app: `duck://#` and the access info's letters,
   which names no page and needs no server. The view draws it as a QR code or copies it,
   and registers the secret's key with identity `Invite`),
   `blob.get` (a blob's body, kept on disk by its id once read, or once put from here), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.visit` (a link opened where the view stands, in a new pane beside it, or in a window of its own; a pane is a window too in the headless layout, and on a phone goes over the view; wherever it was to open, a program whose view is in a live room takes it in that view, since a second one would take the call from the first), `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.page` (what an `https://` page says of itself in its Open Graph tags: its title, its description and its picture, drawn anew as a JPEG, read by this device (`crates/page-reader`) as any visitor's; only an address the person typed or pasted in that view, whole and once, given at a click, at Enter or by the paste key, so that no view sends what it read off in an address of its own making (`crates/host/src/runtime/by_hand.rs`); the desktop and the phone, host feature `page-reader`), `link.read` (what a `duck://` file or blob holds, a range at a time, off the node its chain names), `host.widget` (a tree
@@ -619,7 +619,7 @@ on the squash commit a change lands: the tests of every library, binary and `tes
 leaves out one that needs what no job has, by hand then with `--test <name>`). A test of state the whole
 process shares starts itself again in a process of its own (`crate::alone`). `lint.toml`'s `gates` runs gpui's
 own tests for a change that touches it. What `lint.toml` passed on a change's head stands for its squash
-(`stands`, programs' `crates/app/forge-ci/README.md`), and the merge line runs it only where the head did not
+(`stands`, in programs `crates/app/forge-ci/README.md`), and the merge line runs it only where the head did not
 pass. `host.toml` builds the host with the features no other job turns on, and `web.toml` runs every test
 written for a browser, both on a push to `main` and not in the line, since a landing seldom moves their
 answers; a red one is told in the conversation of the change that landed. A unit test the pods sandbox cannot

@@ -2174,7 +2174,7 @@ fn makes_no_invite(reads_access: bool) -> &'static str {
 
 pub(super) fn device_invite(node: Node, _: Vec<u8>) -> Answered {
     Box::pin(async move {
-        let Some((key, text)) = crate::backend::device_invite(node.client.endpoint()) else {
+        let Some((key, text)) = crate::backend::device_invite(&node.client).await else {
             let said = makes_no_invite(crate::backend::READS_ACCESS);
             return Err(wire::Error::new(refusal::INVITE_UNSUPPORTED, said));
         };

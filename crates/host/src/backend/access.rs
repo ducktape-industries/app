@@ -139,11 +139,16 @@ pub(super) fn invite_signs(url: &str, namespace: &[u8], message: &[u8]) -> Optio
     held.pass.invite_signs(namespace, message)
 }
 
-/// A fresh device invite to the node at `url`: its secret's public key, and the link that carries
-/// the secret with the node's access info.
-pub fn device_invite(url: &str) -> Option<(Vec<u8>, String)> {
-    let held = held_at(&networks(), url)?;
-    let pass = Pass::inviting(held.pass.signed);
+pub async fn device_invite(client: &noded_client::Client) -> Option<(Vec<u8>, String)> {
+    let answer = client.access(None).await.ok();
+    let now = answer.and_then(|text| Pass::read(&text).ok());
+    inviting(&networks(), client.endpoint(), now)
+}
+
+fn inviting(records: &[NetworkRecord], url: &str, now: Option<Pass>) -> Option<(Vec<u8>, String)> {
+    let held = held_at(records, url).map(|held| held.pass);
+    let newer = now.and_then(|now| kept(held.as_ref(), now));
+    let pass = Pass::inviting(newer.or(held)?.signed);
     Some((pass.invite_key()?.to_vec(), pass.linked()))
 }
 
