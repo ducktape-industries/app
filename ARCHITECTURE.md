@@ -983,7 +983,11 @@ of it all is laid out by a view the person picks in Settings › Spotlight: the
 app's own (`assets/spotlight`), or one a network they are in lists, which is a
 program's view that declares `Capability::Spotlight` and nothing beside it. A
 network that chose it would fight the others over a screen that shows them
-all.
+all. Under each name that page says first what a person gets, in the view's own
+words: the description in its manifest, the carried one's
+(`carried_spotlight_says_of_itself`) as a network's
+(`SpotlightOffer::says_of_itself`). The app adds only what it knows itself: how
+new versions come, or why the one picked does not run here.
 
 `SpotlightView` (`src/shell/entities/spotlight_view.rs`), one for the whole
 app, runs that view. It hands over what was found (`spotlight.found`) or,

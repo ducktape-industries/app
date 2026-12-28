@@ -20,7 +20,7 @@ use ducktape_host::render::ViewTree;
 use ducktape_host::render::spotlight::SpotlightRows;
 use ducktape_host::runtime::{
     Intent, Placed, ProgramList, Seat, Ships, SpotlightFeed, SpotlightLists, SpotlightOffer, Turn,
-    may_lay_out,
+    carried_spotlight_says_of_itself, may_lay_out,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Pixels, Subscription, Task,
@@ -124,6 +124,7 @@ pub(crate) struct Choice {
     /// None for the app's own.
     pub(crate) from: Option<SpotlightFrom>,
     pub(crate) name: Phrase,
+    pub(crate) says_of_itself: Phrase,
     pub(crate) picked: bool,
     pub(crate) runs: bool,
     pub(crate) hindered: Option<Hindered>,
@@ -722,9 +723,10 @@ impl SpotlightView {
         };
         let outdated = running.is_some_and(|it| reads.read(&it.seat).outdated().is_some());
         let picked = offers.picked.as_ref();
-        let line = |from: &SpotlightFrom, name: &Phrase| Choice {
+        let line = |from: &SpotlightFrom, name: &Phrase, says: &Phrase| Choice {
             from: Some(from.clone()),
             name: name.clone(),
+            says_of_itself: says.clone(),
             picked: false,
             runs: false,
             hindered: None,
@@ -732,6 +734,7 @@ impl SpotlightView {
         let mut choices = vec![Choice {
             from: None,
             name: Phrase::default(),
+            says_of_itself: carried_spotlight_says_of_itself(),
             picked: picked.is_none(),
             runs: runs(None),
             hindered: None,
@@ -742,14 +745,17 @@ impl SpotlightView {
         };
         let picks = (offers.every.iter())
             .filter(|offered| offered.view.asks_more.is_empty() | (listed == Some(offered)));
-        choices.extend(picks.map(|offered| line(&offered.from, &offered.view.name)));
+        choices.extend(
+            picks.map(|Offered { from, view }| line(from, &view.name, &view.says_of_itself)),
+        );
         let Some(picked) = picked else {
             return choices;
         };
         let theirs = listed.map(|offered| &offered.from);
         let at = (choices.iter()).position(|one| theirs.is_some() & (one.from.as_ref() == theirs));
         let at = at.unwrap_or_else(|| {
-            choices.push(line(picked, &Phrase::as_is("Spotlight")));
+            let name = Phrase::as_is("Spotlight");
+            choices.push(line(picked, &name, &Phrase::default()));
             choices.len() - 1
         });
         let runs = runs(Some(picked));

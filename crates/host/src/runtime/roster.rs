@@ -626,6 +626,7 @@ impl Network {
                     Some(SpotlightOffer {
                         program,
                         name: listing.name.clone(),
+                        says_of_itself: listing.description.clone(),
                         code,
                         asks_more,
                     })
@@ -1540,6 +1541,7 @@ pub fn group_said(members: &[&RailRow], reader: Tongue) -> Words {
 pub struct SpotlightOffer {
     pub program: &'static str,
     pub name: Phrase,
+    pub says_of_itself: Phrase,
     pub code: (abi::BlobId, bool),
     pub asks_more: Vec<Capability>,
 }

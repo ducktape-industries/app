@@ -299,6 +299,14 @@
     "the browser's console",
     "브라우저 콘솔"
   ],
+  "built_into_app_and_updated": [
+    "Built into the app and updated with it.",
+    "앱에 들어 있어 앱과 함께 업데이트됩니다."
+  ],
+  "built_into_app_when_network": [
+    "Built into the app. When a network you are in offers a Spotlight of its own, you can pick it here.",
+    "앱에 들어 있습니다. 들어가 있는 네트워크가 Spotlight를 따로 제공하면 여기서 고를 수 있습니다."
+  ],
   "bundled_fonts_not_in_footprint": [
     "BUNDLED FONTS · NOT IN THE FOOTPRINT",
     "번들 글꼴 · 사용량에 들지 않음"
@@ -1023,10 +1031,6 @@
     "Founding stopped",
     "네트워크 만들기가 멈췄습니다"
   ],
-  "from": [
-    "From",
-    "제공"
-  ],
   "from_network_itself": [
     "From {network} itself",
     "{network} 네트워크에서 바로"
@@ -1258,14 +1262,6 @@
   "it_cant_show_whom_you_can_ask": [
     "It can’t show whom you can ask.",
     "물어볼 에이전트를 보여 주지 못하고 있습니다."
-  ],
-  "it_comes_with_app_and": [
-    "It comes with the app and changes when the app is updated.",
-    "앱에 들어 있습니다. 앱을 업데이트할 때 함께 바뀝니다."
-  ],
-  "it_comes_with_app_when": [
-    "It comes with the app. When a network you are in offers one, it is listed here too.",
-    "앱에 들어 있습니다. 들어가 있는 네트워크가 Spotlight를 제공하면 여기에 함께 나옵니다."
   ],
   "it_did_not_take_this": [
     "it did not take this launch",
@@ -1791,10 +1787,6 @@
     "The network of the node in {at} isn't known: {why}",
     "{at}의 노드가 어느 네트워크의 것인지 알 수 없습니다: {why}"
   ],
-  "network_offers_it_when_network": [
-    "{network} offers it. When {network} changes it, yours changes too.",
-    "{network} 네트워크가 제공합니다. {network}에서 고치면 자동으로 바뀝니다."
-  ],
   "network_s_spotlight_stopped": [
     "{network}’s Spotlight stopped",
     "{network}의 Spotlight가 멈췄습니다"
@@ -1854,6 +1846,10 @@
   "new_versions": [
     "New versions",
     "새 버전"
+  ],
+  "new_versions_come_straight_from": [
+    "New versions come straight from {network}, with no app update.",
+    "새 버전은 {network}에서 바로 옵니다. 앱을 업데이트하지 않아도 됩니다."
   ],
   "new_window": [
     "New window",
@@ -2347,10 +2343,6 @@
     "Opens Ducktape without a window when you log in, so a node that stopped while it was closed runs again.",
     "로그인하면 창 없이 Ducktape를 열어, 앱이 닫혀 있는 동안 멈춘 노드가 다시 돌아가게 합니다."
   ],
-  "opens_what_you_pick_here": [
-    "{opens} What you pick here is used on every computer of yours.",
-    "{opens} 여기서 고른 것은 내가 쓰는 모든 컴퓨터에 적용됩니다."
-  ],
   "or": [
     "or",
     "또는"
@@ -2450,6 +2442,10 @@
   "prepared_wasm_native_heap": [
     "PREPARED WASM · NATIVE HEAP",
     "준비한 WASM · 네이티브 힙"
+  ],
+  "press_chord_to_find_things": [
+    "Press {chord} to find things on all your networks or ask an agent.",
+    "{chord} 창에서 모든 네트워크를 한 번에 찾아보고 에이전트에게 물어볼 수도 있습니다."
   ],
   "press_keys": [
     "Press keys…",
@@ -2982,6 +2978,10 @@
   "spotlight_stopped": [
     "Spotlight stopped",
     "Spotlight가 멈췄습니다"
+  ],
+  "spotlight_you_pick_here_opens": [
+    "The Spotlight you pick here opens on all your computers.",
+    "여기서 고른 Spotlight는 내가 쓰는 모든 컴퓨터에서 열립니다."
   ],
   "stable": [
     "Stable",
@@ -3783,10 +3783,6 @@
     "Window by its place",
     "순서로 창 고르기"
   ],
-  "window_chord_opens": [
-    "The window {chord} opens.",
-    "{chord}로 여는 창입니다."
-  ],
   "window_could_not_be_opened": [
     "The window could not be opened: {error}",
     "창을 열지 못했습니다: {error}"
@@ -3798,10 +3794,6 @@
   "window_menu": [
     "Window menu",
     "창 메뉴"
-  ],
-  "window_search_opens": [
-    "The window Search opens.",
-    "검색을 누르면 열리는 창입니다."
   ],
   "windows": [
     "Windows",

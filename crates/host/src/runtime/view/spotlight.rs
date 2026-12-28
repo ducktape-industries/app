@@ -134,6 +134,13 @@ pub fn may_lay_out(code: &[u8]) -> bool {
     crate::runtime::manifest_of(code).only_lays_spotlight_out()
 }
 
+pub fn carried_spotlight_says_of_itself() -> Phrase {
+    static SAYS: OnceLock<Phrase> = OnceLock::new();
+    let read =
+        || crate::runtime::manifest_of(&crate::backend::spotlight_view::carried()).description;
+    SAYS.get_or_init(read).clone()
+}
+
 /// What `frame` brings that a view laying out Spotlight may not place, `None` where all of it may
 /// stand or the view lays out no Spotlight.
 pub(super) fn beyond(frame: &wire::Frame, declared: &[Capability]) -> Option<&'static str> {

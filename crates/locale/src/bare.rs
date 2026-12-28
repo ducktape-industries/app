@@ -131,7 +131,8 @@ fn beside_tests(source: &str) -> Option<(&str, &str)> {
     for line in source[at..].split_inclusive('\n') {
         end += line.len();
         if !is_above(line) {
-            let opens = line.trim_end().ends_with('{');
+            let line = line.trim_end();
+            let opens = line.ends_with('{') || line.contains("fn ") && line.ends_with(['(', '<']);
             let closes = source[end..].find("\n}").filter(|_| opens);
             end += closes.map_or(0, |closes| closes + 2);
             break;
@@ -278,6 +279,7 @@ fn words_in_one_language_are_told_from_marks_names_and_numbers() {
         ".child(format!(\"{major}.{minor}\"))",
         ".child(say!(t, try_again))",
         "#[cfg(test)]\nmod tests {\n.child(\"Try again\")\n}\n",
+        "#[cfg(any(test, feature = \"test-support\"))]\npub fn seat(\n    name: &str,\n) {\n.child(\"Try again\")\n}\n",
     ] {
         assert!(drawn_bare(marked).is_empty(), "{marked}");
         let after = format!("{marked}\n.child(\"Close\")");

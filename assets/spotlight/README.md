@@ -5,9 +5,10 @@ all; for someone whose picked view lays no asking out, it lays out that alone. I
 `crates/app/spotlight-view` of the `programs` repository, taken as any network's own Spotlight is
 (`crates/host/src/runtime/view/spotlight.rs` says what one may ask for).
 
-Its `ducktape.source` section names the `programs` commit it was built from, one the workspace pinned (`Cargo.toml`).
-The pin may move on without it, since the wire only grows. No app build makes it: whoever changes the view builds it
-there, with
+Its `ducktape.source` section names the `programs` commit it was built from. The commit the workspace pins (`Cargo.toml`)
+may be older or newer: the wire only grows, and this view asks for nothing but Spotlight, as a network's own does, which is
+often newer than the app that runs it. Settings › Spotlight reads what it says a person gets with it from its manifest.
+No app build makes it: whoever changes the view builds it there, with
 
 ```sh
 make wasm-program P=spotlight-view

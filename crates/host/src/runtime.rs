@@ -93,7 +93,9 @@ use seat::{
     view_override,
 };
 pub use view::Holding;
-pub use view::spotlight::{SpotlightFeed, SpotlightLists, may_lay_out};
+pub use view::spotlight::{
+    SpotlightFeed, SpotlightLists, carried_spotlight_says_of_itself, may_lay_out,
+};
 use view::{Redraw, Topic, View};
 
 #[cfg(test)]
@@ -733,6 +735,7 @@ pub fn seat_spotlight_for_test(
     let asks = std::iter::once(&wire::methods::Capability::Spotlight).chain(more);
     let listing = Listing {
         name: Phrase::as_is(name.to_owned()),
+        description: Phrase::as_is(format!("What {name} does.")),
         capabilities: asks.copied().collect(),
         ..Default::default()
     };

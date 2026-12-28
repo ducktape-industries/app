@@ -14,12 +14,11 @@ use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::*;
 use view_wire::methods::Capability;
 
-/// What the line says under a view's name: where it is from, or why it is not what runs here.
-fn about(choice: &SpotlightChoice, alone: bool, t: Tongue) -> Words {
+fn what_the_app_knows_of(choice: &SpotlightChoice, alone: bool, t: Tongue) -> Words {
     let Some(from) = &choice.from else {
         return match alone {
-            true => say!(t, it_comes_with_app_when),
-            false => say!(t, it_comes_with_app_and),
+            true => say!(t, built_into_app_when_network),
+            false => say!(t, built_into_app_and_updated),
         };
     };
     let network = &from.network;
@@ -28,7 +27,7 @@ fn about(choice: &SpotlightChoice, alone: bool, t: Tongue) -> Words {
         false => say!(t, default_is_used_for_now),
     };
     match (choice.hindered, choice.runs) {
-        (None, _) => say!(t, network_offers_it_when_network, network),
+        (None, _) => say!(t, new_versions_come_straight_from, network),
         (Some(Hindered::Elsewhere), false) => say!(t, this_computer_is_not_in, network),
         (Some(Hindered::ListedNoMore), false) => say!(t, network_no_longer_offers_it, network),
         (Some(Hindered::Elsewhere | Hindered::ListedNoMore), true) => {
@@ -70,11 +69,12 @@ impl OverlayLayer {
             return Vec::new();
         };
         let t = Tongue::of(cx);
-        let opens = match shortcuts::label(Does::Search, cx) {
-            Some(chord) => say!(t, window_chord_opens, chord),
-            None => say!(t, window_search_opens),
-        };
-        let what = say!(t, opens_what_you_pick_here, opens);
+        let alone = choices.len() == 1;
+        let chord = shortcuts::label(Does::Search, cx);
+        let chord = chord.map_or(crate::sentences::search, Phrase::as_is);
+        let finds = phrase!(press_chord_to_find_things, chord);
+        let picks = (!alone).then_some(crate::sentences::spotlight_you_pick_here_opens);
+        let what = Phrase::joined([finds].into_iter().chain(picks), " ").said(t);
         let head = [
             heading(say!(t, spotlight), ink),
             note("settings/spotlight/about", what, ink.muted)
@@ -82,7 +82,6 @@ impl OverlayLayer {
                 .border_b_1()
                 .border_color(ink.line),
         ];
-        let alone = choices.len() == 1;
         let lines = (choices.iter().enumerate())
             .map(|(nth, choice)| self.spotlight_line(nth, choice, alone, ink, t, cx));
         head.into_iter().chain(lines).collect()
@@ -109,6 +108,13 @@ impl OverlayLayer {
             let label = say!(t, use_);
             ink::button_named(id("/use"), label, named, ink::Kind::Small, picks, ink)
         });
+        let says_of_itself = (!choice.says_of_itself.is_empty()).then(|| {
+            note(
+                id("/says-of-itself"),
+                choice.says_of_itself.said(t),
+                ink.ink,
+            )
+        });
         let title = div()
             .flex()
             .flex_wrap()
@@ -125,11 +131,17 @@ impl OverlayLayer {
             .border_b_1()
             .border_color(ink.line)
             .child(labelled(
-                div().flex().flex_col().gap(px(4.)).child(title).child(note(
-                    id("/about"),
-                    about(choice, alone, t),
-                    ink.muted,
-                )),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(title)
+                    .children(says_of_itself)
+                    .child(note(
+                        id("/about"),
+                        what_the_app_knows_of(choice, alone, t),
+                        ink.muted,
+                    )),
             ))
             .children(uses.map(kept))
     }
@@ -172,7 +184,6 @@ impl OverlayLayer {
             body: say!(t, this_spotlight_sees_what_you),
             source: None,
             facts: vec![
-                fact(say!(t, from), Words::as_is(network.clone())),
                 fact(say!(t, used_on), say!(t, every_computer_of_yours)),
                 fact(say!(t, new_versions), say!(t, come_by_themselves)),
             ],
@@ -223,7 +234,9 @@ impl OverlayLayer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Capability, Hindered, Phrase, SpotlightChoice, SpotlightFrom, Tongue, about};
+    use super::{
+        Capability, Hindered, Phrase, SpotlightChoice, SpotlightFrom, Tongue, what_the_app_knows_of,
+    };
     use crate::shell::entities::{Entities, Overlay, SessionState, SettingsPage};
     use crate::shell::layers::WindowRoot;
     use crate::shell::layers::tests::{native, show};
@@ -234,7 +247,8 @@ mod tests {
     const PAGE: Option<Overlay> = Some(Overlay::Settings(SettingsPage::Spotlight));
 
     fn says(choice: &SpotlightChoice) -> [String; 2] {
-        [Tongue::ENGLISH, Tongue::brought("ko")].map(|t| about(choice, false, t).to_string())
+        [Tongue::ENGLISH, Tongue::brought("ko")]
+            .map(|t| what_the_app_knows_of(choice, false, t).to_string())
     }
 
     fn of_acme(runs: bool, hindered: Option<Hindered>) -> SpotlightChoice {
@@ -245,6 +259,7 @@ mod tests {
                 program: PROGRAM.into(),
             }),
             name: Phrase::as_is("Compact"),
+            says_of_itself: Phrase::default(),
             picked: true,
             runs,
             hindered,
@@ -252,12 +267,12 @@ mod tests {
     }
 
     #[test]
-    fn a_line_says_where_it_is_from_or_why_it_does_not_run_and_what_does_meanwhile() {
+    fn a_line_says_how_new_versions_come_or_why_it_does_not_run_and_what_does_meanwhile() {
         assert_eq!(
             says(&of_acme(true, None)),
             [
-                "acme offers it. When acme changes it, yours changes too.",
-                "acme 네트워크가 제공합니다. acme에서 고치면 자동으로 바뀝니다."
+                "New versions come straight from acme, with no app update.",
+                "새 버전은 acme에서 바로 옵니다. 앱을 업데이트하지 않아도 됩니다."
             ]
         );
         assert_eq!(
@@ -295,6 +310,17 @@ mod tests {
         show(&root, PAGE, &mut native);
         settle(&mut native);
         (app, root, native)
+    }
+
+    #[gpui_kit::test]
+    fn each_line_says_in_its_views_own_words_what_a_person_gets(cx: &mut TestAppContext) {
+        let (_, _, mut native) = offered_one(cx);
+        let nodes = native.update(draw).to_string();
+        let own = crate::runtime::carried_spotlight_says_of_itself().english();
+        assert!(!own.as_str().is_empty(), "the app's own says what it does");
+        for said in [own.as_str(), "What Compact does."] {
+            assert!(nodes.contains(said), "{said}: {nodes}");
+        }
     }
 
     fn picked(app: &Entities, native: &VisualTestContext) -> Option<SpotlightFrom> {
