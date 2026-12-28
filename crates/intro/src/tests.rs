@@ -500,43 +500,87 @@ const TREMBLES: f32 = 0.035;
 /// The first of a few beats on which nothing hangs.
 const NOTHING_HANGS: i64 = 4;
 
+/// A few cells each way, the whole of them in one light.
+struct Lit {
+    gpu: Gpu,
+    grid: Grid,
+    press: Press,
+    light: Texture,
+}
+
+impl Lit {
+    const SIDE: usize = 64;
+    const SIZE: [u32; 2] = [Self::SIDE as u32; 2];
+
+    fn new() -> Self {
+        let gpu = gpu();
+        let room = Room {
+            size: [Self::SIDE as f32; 2],
+            ..LARGE
+        };
+        Self {
+            grid: room.grid(),
+            press: Press::new(&gpu, Self::SIZE),
+            light: gpu.texture("light", Self::SIZE, stage::LIGHT),
+            gpu,
+        }
+    }
+
+    /// Which kind each of them is at a beat, as light as this.
+    fn laid(&self, look: &seen::Look, own: &mut seen::Seen, beat: i64, shade: f32) -> Vec<u8> {
+        let shade = Color {
+            r: f64::from(shade),
+            ..Color::WHITE
+        };
+        let (gpu, light) = (&self.gpu, view(&self.light));
+        let mut encoder = (gpu.device).create_command_encoder(&CommandEncoderDescriptor::default());
+        drop(gpu::filling(
+            &mut encoder,
+            &light,
+            None,
+            LoadOp::Clear(shade),
+        ));
+        (self.press).lay(&mut encoder, &light, (&self.grid, look), own, beat);
+        gpu.queue.submit([encoder.finish()]);
+        gpu.read(&own.laid)
+    }
+}
+
 #[test]
 fn a_shade_that_trembles_at_a_step_keeps_its_print() {
-    const SIDE: usize = 64;
-    let gpu = gpu();
-    let room = Room {
-        size: [SIDE as f32; 2],
-        ..LARGE
-    };
-    let (grid, size) = (room.grid(), [SIDE as u32; 2]);
-    let press = Press::new(&gpu, size);
-    let light = gpu.texture("light", size, stage::LIGHT);
+    let lit = Lit::new();
     for dark in [false, true] {
-        let roll = thing(&gpu, Figure::Roll, grid, dark);
+        let roll = thing(&lit.gpu, Figure::Roll, lit.grid, dark);
         let fit = roll.look().fit;
         for (step, _) in fit.steps {
-            let mut own = seen::Seen::new(&gpu, size);
+            let mut own = seen::Seen::new(&lit.gpu, Lit::SIZE);
             let mut beat = NOTHING_HANGS;
             let mut printed = |ink: f32| {
                 let spread = if dark { ink } else { 1. - ink };
-                let shade = Color {
-                    r: f64::from(fit.range[0] + spread * (fit.range[1] - fit.range[0])),
-                    ..Color::WHITE
-                };
-                let lit = view(&light);
-                let mut encoder =
-                    (gpu.device).create_command_encoder(&CommandEncoderDescriptor::default());
-                drop(gpu::filling(&mut encoder, &lit, None, LoadOp::Clear(shade)));
-                press.lay(&mut encoder, &lit, (&grid, roll.look()), &mut own, beat);
-                gpu.queue.submit([encoder.finish()]);
+                let shade = fit.range[0] + spread * (fit.range[1] - fit.range[0]);
+                let kinds = lit.laid(roll.look(), &mut own, beat, shade);
                 beat += 1;
-                gpu.read(&own.laid)[SIDE * SIDE / 2 + SIDE / 2]
+                kinds[Lit::SIDE * Lit::SIDE / 2 + Lit::SIDE / 2]
             };
             let [stood, less, more, gone] =
                 [1., -1., 1., -2.].map(|by| printed(step + by * TREMBLES));
             assert_eq!([less, more], [stood; 2], "dark {dark}, at {step}");
             assert_ne!(gone, stood, "dark {dark}, past {step}");
         }
+    }
+}
+
+/// So many beats that runs of tiles have hung at either edge.
+const BEATS: i64 = 70;
+
+#[test]
+fn what_hangs_at_the_edge_of_a_lit_pond_is_no_empty_box() {
+    let lit = Lit::new();
+    let pond = thing(&lit.gpu, Figure::Pond, lit.grid, false);
+    let mut own = seen::Seen::new(&lit.gpu, Lit::SIZE);
+    for beat in 0..BEATS {
+        let kinds = lit.laid(pond.look(), &mut own, beat, 0.);
+        assert!(!kinds.is_empty() && !kinds.contains(&0), "at {beat}");
     }
 }
 

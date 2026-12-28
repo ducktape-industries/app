@@ -7,11 +7,10 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use objc2_metal::{MTLTextureType, MTLTextureUsage};
 use wgpu::hal::api::Metal;
-use wgpu::hal::metal;
+use wgpu::hal::{self, Instance as _, metal};
 use wgpu::{
-    Backends, Device, DeviceDescriptor, Instance, InstanceDescriptor, InstanceFlags, Limits,
-    PollType, Queue, RequestAdapterOptions, SubmissionIndex, TextureUses, TextureView,
-    TextureViewDescriptor,
+    Adapter, Device, DeviceDescriptor, DownlevelFlags, Instance, InstanceFlags, Limits, PollType,
+    Queue, SubmissionIndex, TextureUses, TextureView, TextureViewDescriptor,
 };
 
 use crate::FORMAT;
@@ -19,15 +18,7 @@ use crate::FORMAT;
 /// What to make pictures with.
 pub fn device(cx: &App) -> Task<Option<(Device, Queue)>> {
     cx.background_spawn(async {
-        let instance = Instance::new(InstanceDescriptor {
-            backends: Backends::METAL,
-            flags: InstanceFlags::empty(),
-            memory_budget_thresholds: Default::default(),
-            backend_options: Default::default(),
-            display: None,
-        });
-        let asked = RequestAdapterOptions::default();
-        let adapter = instance.request_adapter(&asked).await.ok()?;
+        let adapter = adapter()?;
         let limits = Limits::downlevel_webgl2_defaults();
         let asked = DeviceDescriptor {
             required_limits: limits.using_resolution(adapter.limits()),
@@ -35,6 +26,32 @@ pub fn device(cx: &App) -> Task<Option<(Device, Queue)>> {
         };
         adapter.request_device(&asked).await.ok()
     })
+}
+
+/// The graphics processor pictures are made on. Nothing is drawn indirectly, so its device is one that can't: as wgpu opens any other
+/// it tries indirect command buffers out, and Metal ends the whole process at that where it has none, as in the simulator. Strict,
+/// wgpu's Metal half leaves the try out. Its other half is not strict: that turns away what is short of WebGPU, the simulator's among
+/// them.
+fn adapter() -> Option<Adapter> {
+    let desc = hal::InstanceDescriptor {
+        name: "ducktape-gpu-canvas",
+        flags: InstanceFlags::STRICT_WEBGPU_COMPLIANCE,
+        memory_budget_thresholds: Default::default(),
+        backend_options: Default::default(),
+        telemetry: None,
+        display: None,
+    };
+    // SAFETY: Metal's instance is these flags alone
+    let metal = unsafe { metal::Instance::init(&desc) }.ok()?;
+    // SAFETY: as above, and no surface is named
+    let found = unsafe { metal.enumerate_adapters(None) };
+    let mut adapter = found.into_iter().next()?;
+    let can = &mut adapter.capabilities.downlevel.flags;
+    can.remove(DownlevelFlags::INDIRECT_EXECUTION);
+    // SAFETY: it was just made, and nobody else holds it
+    let instance = unsafe { Instance::from_hal::<Metal>(metal) };
+    // SAFETY: the adapter is that very instance's
+    Some(unsafe { instance.create_adapter_from_hal(adapter) })
 }
 
 pub struct Canvas {

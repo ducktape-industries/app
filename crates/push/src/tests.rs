@@ -51,6 +51,7 @@ impl wake::Store for Store {
 }
 
 struct Handset {
+    kind: Mutex<Kind>,
     address: Mutex<Option<Address>>,
     allowed: Mutex<Allowed>,
     asked: Arc<AtomicUsize>,
@@ -63,6 +64,7 @@ struct Handset {
 impl Default for Handset {
     fn default() -> Self {
         Self {
+            kind: Mutex::new(Kind::Phone),
             address: Mutex::new(Some(apple("a1"))),
             allowed: Mutex::new(Allowed::Yes),
             asked: Arc::default(),
@@ -76,7 +78,7 @@ impl Default for Handset {
 
 impl Device for Handset {
     fn kind(&self) -> Option<Kind> {
-        Some(Kind::Phone)
+        Some(*self.kind.lock().unwrap())
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -1052,11 +1054,45 @@ fn a_person_reads_what_the_phone_refuses_once_and_of_a_network_only_what_is_its_
     });
 }
 
+fn has_an_account(shared: &Shared, cx: &mut TestAppContext) {
+    shared.account.update(cx, |account, cx| {
+        let found = AccountState {
+            account: Some(Some((3, "ada".into()))),
+            ..AccountState::default()
+        };
+        account.seed(found, None, None, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_phone_asks_whether_notices_show_once_the_person_has_an_account_and_not_before(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    let shared = registrar.read_with(cx, |this, _| this.shared.clone());
+    let looks_again =
+        |cx: &mut TestAppContext| registrar.update(cx, |this, cx| this.look_again(cx));
+    *device.allowed.lock().unwrap() = Allowed::Unasked;
+    looks_again(cx);
+    let asked = || device.asked.load(Ordering::Relaxed);
+    assert_eq!(asked(), 0, "asked one with no account");
+    has_an_account(&shared, cx);
+    assert_eq!(asked(), 1);
+    looks_again(cx);
+    assert_eq!(asked(), 1, "asked over a question that stands");
+    let offers = shared.notifications.read_with(cx, |notifications, _| {
+        notifications.rows_where(|entry| entry.tag == UNASKED)
+    });
+    assert!(offers.is_empty(), "a notice offers what was asked");
+}
+
 #[gpui_kit::test]
 fn a_person_with_an_account_is_offered_notices_nobody_asked_them_about_until_they_answer(
     cx: &mut TestAppContext,
 ) {
     let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    *device.kind.lock().unwrap() = Kind::Browser;
     let shared = registrar.read_with(cx, |this, _| this.shared.clone());
     let offers = |cx: &mut TestAppContext| -> Vec<_> {
         shared.notifications.read_with(cx, |notifications, _| {
@@ -1070,19 +1106,9 @@ fn a_person_with_an_account_is_offered_notices_nobody_asked_them_about_until_the
         *device.allowed.lock().unwrap() = allowed;
         looks_again(cx);
     };
-    let has_an_account = |cx: &mut TestAppContext| {
-        shared.account.update(cx, |account, cx| {
-            let found = AccountState {
-                account: Some(Some((3, "ada".into()))),
-                ..AccountState::default()
-            };
-            account.seed(found, None, None, cx);
-        })
-    };
     answers(Allowed::Unasked, cx);
     assert!(offers(cx).is_empty(), "offered to one with no account");
-    has_an_account(cx);
-    cx.run_until_parked();
+    has_an_account(&shared, cx);
     let [(row, false)] = offers(cx)[..] else {
         panic!("not one unread offer: {:?}", offers(cx));
     };
@@ -1110,7 +1136,7 @@ fn a_person_with_an_account_is_offered_notices_nobody_asked_them_about_until_the
     assert!(offers(cx).is_empty(), "one the person cleared came back");
 
     for answer in [Allowed::Yes, Allowed::No] {
-        let [title, body] = Kind::Browser.offers_notices();
+        let [title, body] = notices::offered();
         center.lock().post_host(title, body, UNASKED, 1);
         answers(answer, cx);
         assert!(offers(cx).is_empty(), "still offered after {answer:?}");

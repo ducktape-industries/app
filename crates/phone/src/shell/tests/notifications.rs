@@ -32,6 +32,7 @@ impl wake::Store for Keys {
 }
 
 struct Refusing {
+    kind: Kind,
     allowed: Mutex<Allowed>,
     locked: Arc<AtomicBool>,
     pressed: Arc<AtomicUsize>,
@@ -39,7 +40,7 @@ struct Refusing {
 
 impl push::Device for Refusing {
     fn kind(&self) -> Option<Kind> {
-        Some(Kind::Phone)
+        Some(self.kind)
     }
 
     fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
@@ -82,6 +83,7 @@ fn the_offer_of_notices_picked_in_the_list_asks_whether_they_show_before_that_tu
     cx: &mut TestAppContext,
 ) {
     let device = Arc::new(Refusing {
+        kind: Kind::Browser,
         allowed: Mutex::new(Allowed::Unasked),
         locked: Arc::default(),
         pressed: Arc::default(),
@@ -107,7 +109,7 @@ fn the_offer_of_notices_picked_in_the_list_asks_whether_they_show_before_that_tu
     let (_, stack, cx) = shown(true, shared.clone(), stack, cx);
     click("tab/notifications", cx);
     let offers = shared.notifications.read_with(cx, |it, _| {
-        it.rows_where(|entry| entry.title == "Get notifications on this phone")
+        it.rows_where(|entry| entry.title == "Get notifications in this browser")
     });
     let [offer] = &offers[..] else {
         panic!("not one offer: {offers:?}");
@@ -122,6 +124,7 @@ fn settings_says_each_thing_the_phone_refuses_once_and_looks_again_as_it_opens(
     cx: &mut TestAppContext,
 ) {
     let device = Arc::new(Refusing {
+        kind: Kind::Phone,
         allowed: Mutex::new(Allowed::Yes),
         locked: Arc::default(),
         pressed: Arc::default(),

@@ -71,8 +71,8 @@
 //! - `ducktape_phone_sent(id, title, why)`: the words typed on the notice
 //!   `id` were sent, both others null; or were not, and what says so. Any
 //!   thread.
-//! - `ducktape_phone_allow_notices()`: the person pressed to let notices
-//!   show. Any thread.
+//! - `ducktape_phone_allow_notices()`: the person has an account now, or
+//!   pressed to let notices show. Any thread.
 //! - `ducktape_phone_banner(json) -> handed`: this phone's own banner of a
 //!   notice, its payload as JSON (`os::banner_payload`). Any thread (the
 //!   host's banner queue's).

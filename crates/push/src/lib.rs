@@ -404,19 +404,32 @@ impl Registrar {
         }
     }
 
+    /// Has the person asked whether notices show once they have an account, since nothing is told anyone before. A phone's OS
+    /// asks over the app; a browser takes the question only within a press, so there a notice waits for one.
     fn offer_notices(&mut self, cx: &App) {
-        let mut center = self.shared.notifications.read(cx).center().lock();
+        let center = self.shared.notifications.read(cx).center();
         if self.device.allowed() != Allowed::Unasked {
-            return center.withdraw_host(UNASKED);
+            return center.lock().withdraw_host(UNASKED);
         }
         let has_an_account = self.inputs.as_ref().is_some_and(|(listed, here)| {
             here.is_some() || listed.iter().any(|node| node.account.is_some())
         });
         let is_due = has_an_account & !self.has_offered;
-        if let Some(kind) = self.device.kind().filter(|_| is_due) {
-            let [title, body] = kind.offers_notices();
-            center.post_host_unless_it_stands(title, body, UNASKED, wall());
-            self.has_offered = true;
+        let Some(kind) = self.device.kind().filter(|_| is_due) else {
+            return;
+        };
+        self.has_offered = true;
+        match kind {
+            Kind::Phone => {
+                if let Some(ask) = self.device.allow() {
+                    ask();
+                }
+            }
+            Kind::Browser => {
+                let [title, body] = notices::offered();
+                let mut center = center.lock();
+                center.post_host_unless_it_stands(title, body, UNASKED, wall());
+            }
         }
     }
 

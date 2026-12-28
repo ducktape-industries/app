@@ -286,7 +286,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     // once the person allows alerts (iOS asks once)
     UIApplication.shared.registerForRemoteNotifications()
     Ring.alerts()
-    Ring.ask()
     Ring.categories()
     if #available(iOS 16.2, *) { Cards.follow() }
     if let mode = ProcessInfo.processInfo.environment["DUCKTAPE_RING_TEST"] { test(mode) }
@@ -306,7 +305,8 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     ])
   }
 
-  /// iOS asks the person for this app's alerts, once ever; what they said goes to Rust.
+  /// iOS asks the person for this app's alerts, once ever and over whatever they look at, so when is Rust's to say
+  /// (`allow`); what they said goes back to it.
   private static func ask() {
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
       NSLog("ducktape ring: alerts \(allowed ? "allowed" : "not allowed")\(error.map { ": \($0)" } ?? "")")
@@ -325,7 +325,8 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     }
   }
 
-  /// The person pressed for this app's notices: asked, or, since iOS asks once, on to the app's page in Settings.
+  /// The person has an account now, or pressed for this app's notices: asked, or, since iOS asks once, on to the app's page
+  /// in Settings.
   static func allow() {
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       if settings.authorizationStatus == .notDetermined { return ask() }
@@ -751,7 +752,7 @@ public func ducktapePhoneSent(
   DispatchQueue.main.async { Ring.sent(id, unsent) }
 }
 
-/// The person pressed for this app's notices (Rust's `os::allow_notices`). Any thread.
+/// The person has an account now, or pressed for this app's notices (Rust's `os::allow_notices`). Any thread.
 @_cdecl("ducktape_phone_allow_notices")
 public func ducktapePhoneAllowNotices() {
   Ring.allow()

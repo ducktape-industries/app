@@ -272,12 +272,12 @@ fn hanging(@builtin(vertex_index) i: u32, @builtin(instance_index) which: u32) -
     return Hung(select(place, vec4(2.0, 2.0, 2.0, 1.0), y < 0), run.w);
 }
 
-// It shows what was there a moment ago, some tiles aside.
+// It shows what was there a moment ago, some tiles aside. From beyond the edge there is nothing to show, and what stands stays.
 @fragment
 fn hung(run: Hung) -> @location(0) u32 {
     let i = vec2<i32>(run.on.xy) - vec2(run.aside, 0);
     if !within(i) {
-        return 0u;
+        discard;
     }
     return textureLoad(before, i, 0).r;
 }

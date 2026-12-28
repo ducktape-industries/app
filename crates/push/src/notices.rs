@@ -24,28 +24,20 @@ impl Kind {
         };
         tongue.says(english, korean)
     }
+}
 
-    pub(crate) fn offers_notices(self) -> [Phrase; 2] {
-        match self {
-            Kind::Phone => [
-                phrase("Get notifications on this phone", "이 휴대폰에서 알림 받기"),
-                phrase(
-                    "Open this notice and allow them, and messages and approval requests come with Ducktape closed too.",
-                    "이 알림을 눌러 허용하면, 앱을 닫아 두어도 메시지와 승인 요청이 옵니다.",
-                ),
-            ],
-            Kind::Browser => [
-                phrase(
-                    "Get notifications in this browser",
-                    "이 브라우저에서 알림 받기",
-                ),
-                phrase(
-                    "Open this notice and allow them, and messages and approval requests come with the tab closed too.",
-                    "이 알림을 눌러 허용하면, 탭을 닫아 두어도 메시지와 승인 요청이 옵니다.",
-                ),
-            ],
-        }
-    }
+/// The notice whose press has a browser ask whether notices show.
+pub(crate) fn offered() -> [Phrase; 2] {
+    [
+        phrase(
+            "Get notifications in this browser",
+            "이 브라우저에서 알림 받기",
+        ),
+        phrase(
+            "Open this notice and allow them, and messages and approval requests come with the tab closed too.",
+            "이 알림을 눌러 허용하면, 탭을 닫아 두어도 메시지와 승인 요청이 옵니다.",
+        ),
+    ]
 }
 
 /// Whether one network's notices come to this device, as far as that network goes.
