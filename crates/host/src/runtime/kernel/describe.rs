@@ -248,6 +248,7 @@ pub(super) mod tests {
             network: "test#1".into(),
             seat: Some(crate::backend::test_seat("test#1")),
             on: On::of(network),
+            unsealing: Default::default(),
         }
     }
 

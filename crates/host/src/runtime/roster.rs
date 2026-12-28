@@ -250,6 +250,7 @@ pub struct Network {
     pub(super) notifiers: super::notifier::Notifiers,
     pub(super) outbox: super::kernel::WriteQueue,
     given: Mutex<std::collections::HashMap<&'static str, crate::backend::blobs::Blob>>,
+    pub(super) unsealing: super::unseal::ByProgram,
 }
 
 impl Drop for Network {
@@ -316,6 +317,7 @@ impl Network {
             notifiers: Default::default(),
             outbox: Default::default(),
             given: Default::default(),
+            unsealing: Default::default(),
         });
         lock(&network.connection).on = On::of(&network);
         let mut every = lock(every());

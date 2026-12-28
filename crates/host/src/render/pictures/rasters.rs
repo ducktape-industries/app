@@ -62,14 +62,15 @@ enum Entry {
     /// Decoding off the UI thread, drawn meanwhile from what was held before.
     Pending {
         _decoding: Task<()>,
+        keys: usize,
         whole: Option<Whole>,
         halvings: u32,
         before: Option<Held>,
     },
     /// Decoded.
     Drawn(Held),
-    /// Its bytes did not read or decode.
-    Failed,
+    /// Its bytes did not read or decode while its blobs were named with so many keys: another may open them.
+    Failed { keys: usize },
 }
 
 impl Entry {
@@ -77,7 +78,7 @@ impl Entry {
         match self {
             Self::Pending { whole, .. } => whole.map(|whole| whole.bytes),
             Self::Drawn(held) => Some(held.whole.bytes),
-            Self::Failed => None,
+            Self::Failed { .. } => None,
         }
     }
 
@@ -85,7 +86,7 @@ impl Entry {
         match self {
             Self::Drawn(held) => Some(held),
             Self::Pending { before, .. } => before.as_ref(),
-            Self::Failed => None,
+            Self::Failed { .. } => None,
         }
     }
 }
@@ -258,10 +259,11 @@ impl Rasters {
         self.bytes
     }
 
-    pub(super) fn show(&mut self, key: RasterKey) -> Shown {
+    /// What there is of a picture whose blobs are named with `keys` keys by now.
+    pub(super) fn show(&mut self, key: RasterKey, keys: usize) -> Shown {
         let (held, is_decoding) = match self.entries.get_mut(&key) {
-            None => return Shown::Undecoded,
-            Some(Entry::Failed) => return Shown::Failed,
+            Some(Entry::Failed { keys: had }) if *had == keys => return Shown::Failed,
+            None | Some(Entry::Failed { .. }) => return Shown::Undecoded,
             Some(Entry::Pending { before: None, .. }) => return Shown::Pending,
             Some(Entry::Pending {
                 before: Some(held), ..
@@ -278,7 +280,7 @@ impl Rasters {
         }
     }
 
-    pub(super) fn decoding(&mut self, key: RasterKey, decoding: Task<()>) {
+    pub(super) fn decoding(&mut self, key: RasterKey, keys: usize, decoding: Task<()>) {
         #[cfg(test)]
         {
             self.decodes += 1;
@@ -291,6 +293,7 @@ impl Rasters {
             key,
             Entry::Pending {
                 _decoding: decoding,
+                keys,
                 whole: before.as_ref().map(|held| held.whole),
                 halvings: 0,
                 before,
@@ -298,8 +301,8 @@ impl Rasters {
         );
     }
 
-    pub(super) fn failed(&mut self, key: RasterKey) {
-        self.entries.insert(key, Entry::Failed);
+    pub(super) fn failed(&mut self, key: RasterKey, keys: usize) {
+        self.entries.insert(key, Entry::Failed { keys });
     }
 
     fn halvings_of(&mut self, key: RasterKey, decoded: Whole, budget: u64) -> (u32, Told) {
@@ -325,6 +328,7 @@ impl Rasters {
         budget: u64,
     ) -> Landed {
         let Some(Entry::Pending {
+            keys,
             whole,
             halvings,
             before,
@@ -342,7 +346,7 @@ impl Rasters {
                     error = reason,
                     "a picture the view named did not read or decode; drawing what is held of it, or its fallback"
                 );
-                Some(before.map_or(Entry::Failed, |held| {
+                Some(before.map_or(Entry::Failed { keys }, |held| {
                     Entry::Drawn(Held {
                         halvings: held.halvings_its_share_asks,
                         ..held
@@ -398,7 +402,7 @@ impl Rasters {
             *self.in_sight.entry(*key).or_default() |= in_sight;
         }
         self.entries.retain(|key, entry| match entry {
-            Entry::Failed => self.in_sight.contains_key(key),
+            Entry::Failed { .. } => self.in_sight.contains_key(key),
             Entry::Pending { .. } | Entry::Drawn(_) => true,
         });
         let whole_bytes = |seen: bool| {
@@ -452,7 +456,7 @@ impl Rasters {
                 .filter(|(key, _)| !self.is_drawn(**key))
                 .filter_map(|(key, entry)| match entry {
                     Entry::Drawn(held) => Some((*key, held.used)),
-                    Entry::Pending { .. } | Entry::Failed => None,
+                    Entry::Pending { .. } | Entry::Failed { .. } => None,
                 })
                 .min_by_key(|(_, used)| *used)
                 .map(|(key, _)| key);
@@ -594,7 +598,7 @@ mod tests {
 
         fn decodes(&mut self, raster: u64, picture: Result<RenderImage, String>) -> Landed {
             let key = key(raster);
-            self.rasters.decoding(key, Task::ready(()));
+            self.rasters.decoding(key, 0, Task::ready(()));
             let landed = picture.map(|picture| {
                 let whole = of_bytes(picture.bytes());
                 let (halvings, _) = self.rasters.halvings_of(key, whole, self.budget);
@@ -604,7 +608,7 @@ mod tests {
         }
 
         fn shows(&mut self, raster: u64) -> Shown {
-            self.rasters.show(key(raster))
+            self.rasters.show(key(raster), 0)
         }
 
         fn held(&self, raster: u64) -> Option<Arc<RenderImage>> {
@@ -692,7 +696,7 @@ mod tests {
             assert_eq!(cache.draws(&[2], &[1]), [1, 2], "the two change places");
             assert!(cache.draws(&[2], &[1]).is_empty(), "each is told once");
             assert!(matches!(cache.shows(2), Shown::AtAnotherShare(_)));
-            cache.rasters.decoding(key(2), Task::ready(()));
+            cache.rasters.decoding(key(2), 0, Task::ready(()));
             let Shown::Drawn(meanwhile) = cache.shows(2) else {
                 panic!("what was held of it is drawn while it decodes");
             };
@@ -751,7 +755,7 @@ mod tests {
         cache.decodes(1, Ok(a_picture(32)));
         let small = cache.held(1);
         cache.draws(&[11, 2], &[]);
-        cache.rasters.decoding(key(11), Task::ready(()));
+        cache.rasters.decoding(key(11), 0, Task::ready(()));
         cache.decodes(2, Ok(a_picture(64)));
         assert!(matches!(cache.shows(11), Shown::Pending));
         assert_eq!(cache.rasters.at_another_size(key(11)), small);

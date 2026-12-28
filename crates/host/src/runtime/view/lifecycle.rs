@@ -730,6 +730,7 @@ impl View {
             clipboard: _,
             code_texts: _,
             picker: _,
+            unsealing: _,
             clocks: _,
             fault: _,
             past_memory: _,
@@ -1158,6 +1159,9 @@ impl View {
                 return Err(phrase!(shown_runner_stopped_before_it, shown));
             }
         };
+        let network = connection.on.get();
+        let unsealing = network.map(|network| network.unsealing.of(program));
+        let unsealing = unsealing.unwrap_or_default();
         Ok(Self {
             connection,
             activation: None,
@@ -1246,6 +1250,7 @@ impl View {
             clipboard: Default::default(),
             code_texts: Default::default(),
             picker: Default::default(),
+            unsealing,
             clocks: Vec::new(),
             fault: None,
             past_memory: false,

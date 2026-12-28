@@ -4,6 +4,7 @@
 //! node cannot be reached for that program's word the first time, since nobody could be told what they sign. A
 //! subscription is one long task writing items.
 use super::super::picker;
+use super::super::unseal::{ToSeal, Unsealing};
 use super::*;
 use crate::backend::blobs::Fetch;
 use crate::backend::views::{Components, Outline};
@@ -53,6 +54,8 @@ pub(super) struct Node {
     pub(super) network: String,
     pub(super) seat: Option<backend::NetworkSeat>,
     pub(super) on: super::super::roster::On,
+    /// What opens the blobs the asking view named so (`blob.unseal`); nothing for a node no view asks.
+    pub(super) unsealing: Unsealing,
 }
 
 impl Node {
@@ -385,11 +388,14 @@ pub(super) fn connected(view: &mut View, id: u64) -> Option<Node> {
         );
         return None;
     }
-    let node = node_on(&view.connection);
-    if node.is_none() {
+    let Some(node) = node_on(&view.connection) else {
         view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
-    }
-    node
+        return None;
+    };
+    Some(Node {
+        unsealing: view.unsealing.clone(),
+        ..node
+    })
 }
 
 pub(super) fn node_of(chain: &str) -> Option<Node> {
@@ -406,6 +412,7 @@ pub(super) fn node_on(connection: &super::super::Connection) -> Option<Node> {
             network: network.clone(),
             seat: connection.seat.clone(),
             on: connection.on.clone(),
+            unsealing: Unsealing::default(),
         }),
         _ => None,
     }
@@ -1252,6 +1259,7 @@ enum Body {
         offset: u64,
         len: u64,
     },
+    Sealed(ToSeal),
 }
 
 impl Blob {
@@ -1260,6 +1268,7 @@ impl Blob {
         match &self.body {
             Body::Bytes(bytes) => bytes.len() as u64,
             Body::Picked { len, .. } => *len,
+            Body::Sealed(segment) => segment.len(),
         }
     }
 
@@ -1285,6 +1294,14 @@ impl Blob {
                     .map(|part| part.map_err(picker::fault));
                 Box::pin(header.chain(body))
             }
+            Body::Sealed(segment) => {
+                let segment = segment.clone();
+                let left = async move {
+                    let sealed = segment.sealed().await;
+                    sealed.map(|mut sealed| sealed.split_off(body_skipped as usize))
+                };
+                Box::pin(header.chain(futures::stream::once(left)))
+            }
         }
     }
 }
@@ -1296,6 +1313,10 @@ fn blobs_of(view: &View, put: methods::PutBlobs) -> Result<Vec<Blob>, wire::Erro
     if put.blobs.is_empty() {
         return Err(malformed("`op.put` names no blob"));
     }
+    let picked = |file| {
+        let held = view.picker.picked(file);
+        held.ok_or_else(|| malformed(format!("file {file} is not one the view holds")))
+    };
     let blob = |methods::NewBlob { kind, body }| {
         if !blob::is_kind(&kind) {
             return Err(malformed(
@@ -1305,10 +1326,7 @@ fn blobs_of(view: &View, put: methods::PutBlobs) -> Result<Vec<Blob>, wire::Erro
         let body = match body {
             methods::BlobBody::Bytes(bytes) => Body::Bytes(bytes),
             methods::BlobBody::Picked { file, offset, len } => {
-                let picked = view
-                    .picker
-                    .picked(file)
-                    .ok_or_else(|| malformed(format!("file {file} is not one the view holds")))?;
+                let picked = picked(file)?;
                 if offset.checked_add(len).is_none_or(|end| end > picked.len()) {
                     return Err(malformed(format!(
                         "{len} bytes from {offset} run past file {file}'s {} bytes",
@@ -1320,6 +1338,11 @@ fn blobs_of(view: &View, put: methods::PutBlobs) -> Result<Vec<Blob>, wire::Erro
                     offset,
                     len,
                 }
+            }
+            methods::BlobBody::Sealed { file, index, key } => {
+                let segment = ToSeal::of(picked(file)?, index, key);
+                let none = || malformed(format!("file {file} has no segment {index}"));
+                Body::Sealed(segment.ok_or_else(none)?)
             }
             methods::BlobBody::Offered { .. } => {
                 return Err(malformed(
@@ -1438,15 +1461,10 @@ async fn picture_shrunk(node: Node, ask: methods::ShrinkPicture) -> Answer {
 async fn whole_of(node: &Node, blobs: Vec<[u8; 32]>) -> Result<Vec<u8>, wire::Error> {
     let ids: Vec<_> = blobs.into_iter().map(abi::BlobId::Sha256).collect();
     let mut loaded = std::collections::BTreeMap::new();
-    crate::backend::blobs::kept_bytes_each(
-        &node.client,
-        &ids,
-        |_| {},
-        |id, result| {
-            loaded.insert(id, result.map(|(body, _)| body));
-        },
-    )
-    .await;
+    let landed = |id, read| {
+        loaded.insert(id, read);
+    };
+    (node.unsealing.read_each(&node.client, &ids, landed)).await;
     let mut bytes = Vec::new();
     for id in &ids {
         match loaded.get(id) {
@@ -1526,15 +1544,10 @@ async fn previewed(
         .collect();
     let ids: Vec<_> = ids.into_iter().collect();
     let mut loaded = std::collections::BTreeMap::new();
-    crate::backend::blobs::kept_bytes_each(
-        &node.client,
-        &ids,
-        |_| {},
-        |id, result| {
-            loaded.insert(id, result.map(|(body, _)| std::sync::Arc::new(body)));
-        },
-    )
-    .await;
+    let landed = |id, read: Result<_, Fetch>| {
+        loaded.insert(id, read.map(std::sync::Arc::new));
+    };
+    (node.unsealing.read_each(&node.client, &ids, landed)).await;
     let items = ask
         .files
         .into_iter()
@@ -1600,8 +1613,8 @@ fn blob_bodies(
 
 #[cfg(feature = "ui")]
 async fn blob_body(node: &Node, digest: [u8; 32]) -> Result<Vec<u8>, wire::Error> {
-    let read = backend::blobs::kept_bytes(&node.client, &abi::BlobId::Sha256(digest)).await;
-    let Some(body) = held_or_refused(read.map(|(body, _)| body))? else {
+    let id = abi::BlobId::Sha256(digest);
+    let Some(body) = held_or_refused(node.unsealing.read(&node.client, &id).await)? else {
         let hex = noded_client::hex::hex_encode(&digest);
         let missing = format!("the node holds no blob sha256:{hex}");
         return Err(wire::Error::new(refusal::NODE_FAILED, missing));
@@ -2082,10 +2095,19 @@ fn held_or_refused<T>(read: Result<T, Fetch>) -> Result<Option<T>, wire::Error> 
 pub(super) fn blob_get(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let id = blob_id(&ask)?;
-        let read = backend::blobs::kept_bytes(&node.client, &id).await;
-        let body = held_or_refused(read.map(|(body, _)| body))?;
+        let body = held_or_refused(node.unsealing.read(&node.client, &id).await)?;
         Ok(wire::encode(&body.map(|body| body.to_vec())))
     })
+}
+
+pub(super) fn unseal(view: &mut View, id: u64, payload: &[u8]) {
+    match wire::decode_asked::<methods::Unseal>(payload) {
+        Ok(file) => {
+            view.unsealing.takes(file);
+            view.done(id);
+        }
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
 }
 
 pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {

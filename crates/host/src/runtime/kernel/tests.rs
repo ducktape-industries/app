@@ -152,6 +152,7 @@ pub(super) fn fake_node(routes: Vec<(&'static str, Mode)>) -> FakeNode {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     node.client.heard_capabilities(Default::default());
     let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

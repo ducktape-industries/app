@@ -37,6 +37,7 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let ask = wire::encode(&methods::CreateInvite { ttl_days: 7 });
     let refusal = invite(node, ask).await.unwrap_err();
@@ -222,6 +223,7 @@ fn counted_changes_node(
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     handle().spawn(async move {
         use futures::{SinkExt as _, StreamExt as _};
@@ -333,6 +335,7 @@ fn flaky_changes_node() -> Flaky {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let up = Arc::new(AtomicBool::new(true));
     let instead = Arc::new(std::sync::Mutex::new(None::<Page>));
@@ -828,6 +831,7 @@ fn put_node(carried: Option<abi::Outcome>) -> PutNode {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let fake = PutNode {
         node,
@@ -1152,6 +1156,45 @@ async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
     );
 }
 
+/// A segment of a picked file goes up sealed, the same bytes at each read of it, from wherever an upload goes on.
+#[tokio::test]
+async fn a_put_seals_the_segments_of_a_picked_file() {
+    use futures::TryStreamExt as _;
+    use seal::segments;
+    const KEY: [u8; 32] = [7; 32];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("film.mov");
+    let file: Vec<u8> = (0..segments::SEGMENT + 5).map(|at| at as u8).collect();
+    std::fs::write(&path, &file).unwrap();
+    let view = view();
+    let handle = view.picker.pick(vec![path])[0].file;
+    let segment = |file, index| methods::NewBlob {
+        kind: "chunk".into(),
+        body: methods::BlobBody::Sealed {
+            file,
+            index,
+            key: KEY,
+        },
+    };
+    for (file, index) in [(handle, 2), (handle, u64::MAX), (handle + 1, 0)] {
+        let refused = asked(&view, vec![segment(file, index)]).err().unwrap();
+        assert_eq!(refused.code, refusal::MALFORMED_REQUEST);
+    }
+    let blobs = put_of(&view, vec![segment(handle, 0), segment(handle, 1)]);
+    let mut opened = Vec::new();
+    for (index, put) in (0..).zip(&blobs) {
+        let framed: Vec<u8> = put.framed_from(0).try_concat().await.unwrap();
+        let (header, body) = blob::parse(&framed).unwrap();
+        assert_eq!((&*header.kind, header.len), ("chunk", put.len()));
+        opened.extend(segments::open(&KEY, index, index == 1, body).unwrap());
+        for skipped in [1, framed.len() - 3, framed.len()] {
+            let left: Vec<u8> = put.framed_from(skipped as u64).try_concat().await.unwrap();
+            assert!(left == framed[skipped..]);
+        }
+    }
+    assert!(opened == file);
+}
+
 fn offered(kind: &str, blob: &str, len: u64) -> methods::NewBlob {
     methods::NewBlob {
         kind: kind.to_owned(),
@@ -1272,6 +1315,7 @@ fn parted_node(total: u64, first_part_keeps: usize) -> (Node, Parted) {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let parted = Parted {
         kept: Default::default(),
@@ -1540,6 +1584,7 @@ fn unanswered_put_node() -> (Node, tokio::sync::watch::Receiver<bool>) {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let (began, beginning) = tokio::sync::watch::channel(false);
     let (cut, cutting) = tokio::sync::watch::channel(false);
@@ -1660,6 +1705,7 @@ async fn a_put_of_a_file_whose_size_changed_since_the_pick_is_a_host_fault() {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let refusal = put(nowhere, blobs, |_| {}).await.unwrap_err();
     assert_eq!(refusal.code, refusal::HOST_FAULT);
@@ -1847,6 +1893,7 @@ fn heads_node(tip: u64) -> HeadsNode {
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let (told, sockets) = std::sync::mpsc::channel();
     let (tip, heads) = tokio::sync::watch::channel(tip);
@@ -2026,6 +2073,7 @@ fn a_query_is_signed_by_its_networks_seated_key_else_the_devices_reader() {
         network: "other-network".into(),
         seat: Some(crate::backend::test_seat("other-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     node.client.heard(TIP);
     node.client.heard_capabilities(Default::default());
@@ -2193,6 +2241,7 @@ fn watch_node_at(
         network: "watch-network".into(),
         seat: Some(crate::backend::test_seat("watch-network")),
         on: super::super::super::roster::On::of(&network),
+        unsealing: Default::default(),
     };
     let (saw, seen) = std::sync::mpsc::channel();
     let (push, pushes) = tokio::sync::mpsc::unbounded_channel::<noded::Pushed>();

@@ -80,7 +80,7 @@ pub(super) use node::{
 };
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
-    query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
+    query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, unseal, watch,
 };
 #[cfg(feature = "ui")]
 pub(super) use node::{
@@ -471,6 +471,7 @@ pub(super) fn answer(
         // arise.
         (Capability::Op, "put") => spawn_put(view, id, payload),
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
+        (Capability::Blob, "unseal") => unseal(view, id, payload),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")
         }

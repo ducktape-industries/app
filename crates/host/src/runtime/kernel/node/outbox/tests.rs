@@ -777,6 +777,7 @@ async fn a_write_with_no_key_open_is_refused_locked() {
         network: "outbox-locked".into(),
         seat: Some(network("locked")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     let refused = hold(node, "chat", call(&[1])).await.unwrap_err();
     assert_eq!(refused.code, refusal::SESSION_LOCKED);

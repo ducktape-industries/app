@@ -264,6 +264,8 @@ pub(super) struct View {
     /// each after it; and the files of the latest pick, held open for the
     /// view's `op.put`.
     pub picker: picker::Picker,
+    /// What opens the blobs its program's views named so (`blob.unseal`).
+    pub unsealing: super::unseal::Unsealing,
     /// The view's `clock.ticks` subscriptions: the period it asked for and
     /// the instant its next item is due. A view has no clock of its own,
     /// so periodic view subscriptions use this list — driven from the window

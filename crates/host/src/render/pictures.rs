@@ -37,7 +37,7 @@ async fn decoded(decode: Decode, fit: RasterFit) -> Result<(RenderImage, Whole),
     Ok((image, whole))
 }
 
-fn start_decode(key: RasterKey, decode: Decode, fit: RasterFit, cx: &mut App) {
+fn start_decode(key: RasterKey, keys: usize, decode: Decode, fit: RasterFit, cx: &mut App) {
     let background = cx.background_executor().clone();
     let landing = cx.spawn(async move |cx| {
         let landed = match background.spawn(decoded(decode, fit)).await {
@@ -51,7 +51,7 @@ fn start_decode(key: RasterKey, decode: Decode, fit: RasterFit, cx: &mut App) {
         };
         cx.update(|cx| rasters::land(key, landed, cx));
     });
-    cx.default_global::<Rasters>().decoding(key, landing);
+    cx.default_global::<Rasters>().decoding(key, keys, landing);
 }
 
 fn with_raster(
@@ -329,12 +329,18 @@ impl ViewTree {
         let origin =
             (self.supplies.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
         let rasters = cx.default_global::<Rasters>();
-        let picture = match data {
-            Some(wire::ImageData::Blobs(ids)) => rasters.named(("blobs", origin.network, ids)),
-            _ => rasters.named(("held", origin, hash)),
+        let (picture, keys) = match data {
+            Some(wire::ImageData::Blobs(ids)) => {
+                let reader = self.supplies.reader.as_ref();
+                let opened_for = reader.and_then(|reader| reader.opened_for(ids));
+                let (program, keys) = opened_for.unzip();
+                let picture = rasters.named(("blobs", origin.network, program, ids));
+                (picture, keys.unwrap_or_default())
+            }
+            _ => (rasters.named(("held", origin, hash)), 0),
         };
         let key = rasters.key(picture, fit);
-        let (is_to_decode, its_own) = match rasters.show(key) {
+        let (is_to_decode, its_own) = match rasters.show(key, keys) {
             Shown::Undecoded => (true, Shown::Pending),
             Shown::AtAnotherShare(image) => (true, Shown::Drawn(image)),
             shown => (false, shown),
@@ -362,7 +368,7 @@ impl ViewTree {
                     let Shown::Pending = shown else {
                         return (key, shown);
                     };
-                    cx.default_global::<Rasters>().failed(key);
+                    cx.default_global::<Rasters>().failed(key, keys);
                     return (key, Shown::Failed);
                 };
                 Decode::Read(read)
@@ -372,7 +378,7 @@ impl ViewTree {
                     .unwrap_or_else(|| Arc::new(data.clone())),
             ),
         };
-        start_decode(key, decode, fit, cx);
+        start_decode(key, keys, decode, fit, cx);
         (key, shown)
     }
 

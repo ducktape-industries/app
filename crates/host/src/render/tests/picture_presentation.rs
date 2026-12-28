@@ -288,6 +288,80 @@ fn a_reopened_view_draws_its_pictures_from_the_cache_without_reading_or_decoding
     assert_eq!(rasters(&mut reopened).len(), 2);
 }
 
+fn unseals(key: u8) -> wire::methods::Unseal {
+    let named = crate::runtime::pictures::blob_id(&blob_named());
+    let Some(abi::BlobId::Sha256(blob)) = named else {
+        panic!("a picture's blob is named by sha256");
+    };
+    wire::methods::Unseal {
+        key: [key; 32],
+        blobs: vec![blob],
+    }
+}
+
+#[gpui_kit::test]
+fn a_picture_a_wrong_key_did_not_open_is_drawn_once_the_right_one_is_named_and_stays(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let is_right = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let has_the_right_key = is_right.clone();
+    let reader = crate::runtime::pictures::PictureReader::of(move |_| {
+        let answer = match has_the_right_key.load(std::sync::atomic::Ordering::Relaxed) {
+            true => Ok(png(40, 20)),
+            false => Err(ducktape_locale::Phrase::as_is("sealed")),
+        };
+        Box::pin(futures::future::ready(answer))
+    });
+    let reader = reader.opening(unseals(8));
+    let (_, mut forged) = drawn(
+        ViewTree::new(blob_picture(4)).with_reader(reader.clone()),
+        cx,
+    );
+    forged.update(crate::render::refresh_and_draw);
+    assert!(drew(&mut forged, "fallback"));
+    assert_eq!(decodes(&mut forged), 1, "not read again under the same key");
+
+    is_right.store(true, std::sync::atomic::Ordering::Relaxed);
+    let reader = reader.opening(unseals(7));
+    let (_, mut real) = drawn(
+        ViewTree::new(blob_picture(4)).with_reader(reader.clone()),
+        cx,
+    );
+    assert_eq!(decodes(&mut real), 2, "read again under the new one");
+    assert!(!drew(&mut real, "fallback"));
+    assert_eq!(rasters(&mut real).len(), 1);
+
+    let _ = reader.opening(unseals(9));
+    arrives_whole(&mut real);
+    assert!(!drew(&mut real, "loading") && !drew(&mut real, "fallback"));
+    assert_eq!(
+        decodes(&mut real),
+        2,
+        "a wrong key named later takes nothing"
+    );
+}
+
+#[gpui_kit::test]
+fn a_picture_opened_for_one_program_is_not_drawn_in_anothers_view_that_names_its_blobs(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (reader, _) = reading(Ok(png(40, 20)));
+    let reader = reader.opening(unseals(7));
+    let (_, mut opened) = drawn(ViewTree::new(blob_picture(4)).with_reader(reader), cx);
+    assert_eq!(decodes(&mut opened), 1);
+
+    let (reader, asked) = reading(Err(ducktape_locale::Phrase::as_is("sealed")));
+    let (_, mut other) = drawn(ViewTree::new(blob_picture(4)).with_reader(reader), cx);
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        1,
+        "read by the other view itself"
+    );
+    assert!(drew(&mut other, "fallback"));
+}
+
 #[gpui_kit::test]
 fn a_released_tree_leaves_its_rasters_and_their_atlas_tiles_for_the_next_view(
     cx: &mut gpui_kit::TestAppContext,

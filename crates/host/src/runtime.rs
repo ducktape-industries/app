@@ -42,6 +42,7 @@ mod roster;
 mod seat;
 mod secret;
 mod store;
+mod unseal;
 #[cfg(feature = "ui")]
 pub(crate) use by_hand::{Gives, addresses};
 #[cfg(feature = "web")]

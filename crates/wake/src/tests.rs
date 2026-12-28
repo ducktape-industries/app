@@ -1139,7 +1139,7 @@ fn talking() -> (Member, Vec<u8>) {
 fn said_sealed(ada: &mut Member, text: &str) -> Open<Answered> {
     let said = SealedPost {
         message_id: "design-7".into(),
-        blocks: vec![Paragraph::paragraph(text)],
+        said: vec![Paragraph::paragraph(text)].into(),
     };
     let plain = borsh::to_vec(&said).unwrap();
     let sealed = Sealed {

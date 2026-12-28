@@ -181,7 +181,11 @@ fn read_file(view: &mut View, id: u64, payload: &[u8]) {
     });
 }
 
-async fn read_whole(picked: &dyn Picked, offset: u64, len: u64) -> Result<Vec<u8>, wire::Error> {
+pub(super) async fn read_whole(
+    picked: &dyn Picked,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<u8>, wire::Error> {
     use futures::StreamExt as _;
     let mut parts = picked.read(offset, len);
     let mut bytes = Vec::new();

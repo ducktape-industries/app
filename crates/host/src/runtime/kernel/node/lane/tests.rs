@@ -74,6 +74,7 @@ where
         network: "test-network".into(),
         seat: Some(backend::test_seat("test-network")),
         on: On::of(&network),
+        unsealing: Default::default(),
     };
     let (heard, asked) = channel();
     let (tells, telling) = unbounded_channel();

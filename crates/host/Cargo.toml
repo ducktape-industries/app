@@ -143,6 +143,7 @@ blob.workspace = true
 borsh.workspace = true
 programs.workspace = true
 mls-keys.workspace = true
+seal.workspace = true
 # how a link under one program names a resource of another (`session/rail.rs`)
 resource-path.workspace = true
 notifications-contract.workspace = true

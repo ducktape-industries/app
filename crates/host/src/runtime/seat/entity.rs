@@ -138,6 +138,7 @@ struct Adopted {
     owed: bool,
     code: crate::runtime::code::Sources,
     held: picker::Held,
+    unsealing: crate::runtime::unseal::Unsealing,
     pressed: bool,
 }
 
@@ -2321,6 +2322,7 @@ impl Seat {
             owed: view.replies.answer_owed(),
             code: view.code_texts.clone(),
             held: view.picker.held(),
+            unsealing: view.unsealing.clone(),
             pressed: view.pressed(),
         });
         let commands = view.widget_commands.len();
@@ -2630,6 +2632,7 @@ impl Seat {
             owed,
             code,
             held,
+            unsealing,
             pressed,
         } = adopted;
         // a first view here, or a new deployment's: its minimum may be
@@ -2664,6 +2667,7 @@ impl Seat {
                 .with_reader(crate::runtime::pictures::PictureReader::on(
                     &self.network,
                     self.program(),
+                    unsealing,
                 ))
                 .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)

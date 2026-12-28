@@ -21,6 +21,7 @@ pub(super) fn node_server(
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     node.client
         .heard_capabilities(noded_client::capabilities::Capabilities::named(vec![
@@ -106,6 +107,7 @@ async fn read_at_the_layer_its_node_names(named: (&'static str, Vec<u8>)) -> Vec
         network: "test-network".into(),
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
+        unsealing: Default::default(),
     };
     node.client.heard(noded_client::wire::Tip {
         height: 1,
@@ -592,6 +594,51 @@ async fn blob_get_reads_a_blob_from_the_node_once_and_from_disk_after() {
     assert_eq!(wire::decode::<Option<Vec<u8>>>(&answer).unwrap(), None);
 }
 
+#[tokio::test]
+async fn a_view_reads_the_blobs_it_names_with_their_key_opened() {
+    use sha2::Digest as _;
+    let key = [7; 32];
+    let sealed = seal::segments::seal(&key, 0, true, b"a map").unwrap();
+    let framed = blob::frame("chunk", &sealed).unwrap();
+    let digest: [u8; 32] = sha2::Sha256::digest(&framed).into();
+    let kept = crate::backend::blobs::kept_path(&abi::BlobId::Sha256(digest));
+    let _ = std::fs::remove_file(&kept);
+    let held = fake_node(vec![(
+        noded_client::wire::route::BLOB_GET,
+        Mode::Answer(abi::encode(&Some(framed))),
+    )]);
+    let mut view = view();
+    let unseal = methods::Unseal {
+        key,
+        blobs: vec![digest],
+    };
+    view.answer(
+        wire::Request {
+            id: 1,
+            kind: methods::BlobUnseal::KIND.into(),
+            payload: methods::BlobUnseal::encode_request(&unseal),
+        },
+        &None,
+    );
+    assert_eq!(refusal_code(&mut view), None);
+    let ask = wire::encode(&format!("sha256:{}", abi::hex(&digest)));
+    let read = async |unsealing| {
+        let node = node::Node {
+            unsealing,
+            ..held.node.clone()
+        };
+        let answer = blob_get(node, ask.clone()).await.unwrap();
+        wire::decode::<Option<Vec<u8>>>(&answer).unwrap().unwrap()
+    };
+    assert_eq!(read(view.unsealing.clone()).await, b"a map");
+    assert_eq!(
+        read(Default::default()).await,
+        sealed,
+        "no other view's to read"
+    );
+    let _ = std::fs::remove_file(&kept);
+}
+
 fn module(sections: &[(&str, &[u8])]) -> Vec<u8> {
     fn leb(mut n: usize, out: &mut Vec<u8>) {
         loop {
@@ -781,6 +828,7 @@ async fn a_program_the_index_places_is_read_in_parts_and_its_code_is_not_fetched
         network: "fake-network".into(),
         seat: Some(crate::backend::test_seat("fake-network")),
         on: crate::runtime::roster::On::of(&fake.network),
+        unsealing: Default::default(),
     };
     let id = format!("sha256:{}", abi::hex(code.digest()));
     let view = crate::backend::views::section(&body, crate::backend::views::VIEW_SECTION).unwrap();

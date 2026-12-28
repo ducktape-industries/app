@@ -8,6 +8,7 @@ fn node(network: &Arc<crate::runtime::roster::Network>) -> Node {
         network: "standing-network".into(),
         seat: Some(crate::backend::test_seat("standing-network")),
         on: crate::runtime::roster::On::of(network),
+        unsealing: Default::default(),
     }
 }
 

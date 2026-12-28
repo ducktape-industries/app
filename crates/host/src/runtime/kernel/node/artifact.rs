@@ -333,6 +333,7 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, NoNode> {
                 network: connection.network,
                 seat: connection.seat,
                 on: connection.on,
+                unsealing: Default::default(),
             });
         }
         on.push(connection.chain);

@@ -18,7 +18,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use view_wire as wire;
 
-use crate::backend::blobs::{Blob, Fetch, kept_bytes_each};
+use super::unseal::Unsealing;
+use crate::backend::blobs::{Blob, Fetch};
 
 /// A seat's picture bytes by content hash, each held once: the seat's
 /// store (this module) owns and evicts them, and hands every tree it draws
@@ -92,27 +93,30 @@ pub struct PictureReader {
     read: Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync>,
     stream: Arc<Stream>,
     origin: Origin,
+    unsealing: Unsealing,
 }
 
 impl PictureReader {
-    pub fn on(network: &Arc<super::Network>, program: &'static str) -> Self {
+    pub fn on(network: &Arc<super::Network>, program: &'static str, unsealing: Unsealing) -> Self {
         let on = super::roster::On::of(network);
-        let streaming = on.clone();
+        let streaming = (on.clone(), unsealing.clone());
+        let reading = (on, unsealing.clone());
         Self {
             read: Arc::new(move |ids| {
-                let on = on.clone();
-                answered(async move { read_blobs(on, ids).await })
+                let (on, unsealing) = reading.clone();
+                answered(async move { read_blobs(on, unsealing, ids).await })
             }),
             stream: Arc::new(move |ids, each, end| {
-                let on = streaming.clone();
+                let (on, unsealing) = streaming.clone();
                 Streaming(rt::task::spawn(async move {
-                    end(stream_blobs(on, ids, each).await)
+                    end(stream_blobs(on, unsealing, ids, each).await)
                 }))
             }),
             origin: Origin {
                 network: network.id,
                 program,
             },
+            unsealing,
         }
     }
 
@@ -123,6 +127,7 @@ impl PictureReader {
         Self {
             read,
             origin: Origin::default(),
+            unsealing: Unsealing::default(),
             stream: Arc::new(move |ids, mut each, end| {
                 let reads = reads.clone();
                 Streaming(rt::task::spawn(async move {
@@ -139,8 +144,23 @@ impl PictureReader {
         }
     }
 
+    #[cfg(test)]
+    pub fn opening(self, file: wire::methods::Unseal) -> Self {
+        self.unsealing.takes(file);
+        self
+    }
+
     pub fn origin(&self) -> Origin {
         self.origin
+    }
+
+    /// The program a picture of these blobs is opened for (`blob.unseal`), no other's to see, and how many keys its
+    /// views named them with. None for one every view reads alike.
+    pub fn opened_for(&self, ids: &[String]) -> Option<(&'static str, usize)> {
+        let keys = self
+            .unsealing
+            .keys_of(ids.iter().filter_map(|id| blob_id(id)));
+        (keys > 0).then_some((self.origin.program, keys))
     }
 
     pub fn read(&self, ids: Vec<abi::BlobId>) -> Read {
@@ -213,26 +233,26 @@ fn next_landed(slots: &mut [Slot], at: usize) -> Option<Result<Blob, Fetch>> {
     }
 }
 
-async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<u8>, Phrase> {
-    let bodies = on.asked(|client| bodies_of(client, &ids)).await;
+async fn read_blobs(
+    on: super::roster::On,
+    unsealing: Unsealing,
+    ids: Vec<abi::BlobId>,
+) -> Result<Vec<u8>, Phrase> {
+    let bodies = on.asked(|client| bodies_of(client, &unsealing, &ids)).await;
     let bodies = bodies.map_err(|fetch| fetch.said())?;
     joined_within(&bodies, crate::backend::memory_bounds().picture_bytes)
 }
 
 async fn bodies_of(
     client: Option<crate::backend::RpcClient>,
+    unsealing: &Unsealing,
     ids: &[abi::BlobId],
 ) -> Result<Vec<Blob>, Fetch> {
     let client = client.ok_or_else(|| Fetch::Unreachable(noded_client::words::no_node()))?;
     let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
-    kept_bytes_each(
-        &client,
-        ids,
-        |_| {},
-        |id, answer| {
-            land(ids, &mut slots, id, answer.map(|(body, _)| body));
-        },
-    )
+    (unsealing.read_each(&client, ids, |id, answer| {
+        land(ids, &mut slots, id, answer);
+    }))
     .await;
     (slots.into_iter())
         .map(|slot| match slot {
@@ -258,6 +278,7 @@ fn joined_within<B: std::ops::Deref<Target = [u8]>>(
 
 async fn stream_blobs(
     on: super::roster::On,
+    unsealing: Unsealing,
     ids: Vec<abi::BlobId>,
     mut each: Each,
 ) -> Result<(), Phrase> {
@@ -267,22 +288,17 @@ async fn stream_blobs(
     let client = client_of(&on)?;
     let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
     let (mut handed, mut failed) = (0, None);
-    kept_bytes_each(
-        &client,
-        &ids,
-        |_| {},
-        |id, answer| {
-            land(&ids, &mut slots, id, answer.map(|(body, _)| body));
-            while let Some(answer) = next_landed(&mut slots, handed) {
-                handed += 1;
-                match (answer, &failed) {
-                    (Ok(body), None) => each(body.to_vec()),
-                    (Err(fetch), None) => failed = Some(fetch.said()),
-                    (_, Some(_)) => {}
-                }
+    (unsealing.read_each(&client, &ids, |id, answer| {
+        land(&ids, &mut slots, id, answer);
+        while let Some(answer) = next_landed(&mut slots, handed) {
+            handed += 1;
+            match (answer, &failed) {
+                (Ok(body), None) => each(body.to_vec()),
+                (Err(fetch), None) => failed = Some(fetch.said()),
+                (_, Some(_)) => {}
             }
-        },
-    )
+        }
+    }))
     .await;
     if let Some(failed) = failed {
         return Err(failed);
@@ -469,7 +485,7 @@ mod tests {
         use crate::runtime::roster::{asked, hanging_up};
         let network = super::super::Network::new();
         let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
-        let reader = PictureReader::on(&network, "pictures-again");
+        let reader = PictureReader::on(&network, "pictures-again", Unsealing::default());
         let reads: [&dyn Fn() -> Read; 2] = [
             &|| reader.read(vec![abi::BlobId::Sha256([0x5b; 32])]),
             &|| picture_of(&network, [0x5c; 32]),
@@ -557,7 +573,7 @@ mod tests {
     #[test]
     fn a_file_read_on_no_node_says_so_in_both_languages() {
         let network = super::super::Network::new();
-        let reader = PictureReader::on(&network, "pictures-on-no-node");
+        let reader = PictureReader::on(&network, "pictures-on-no-node", Unsealing::default());
         let (tell, told) = std::sync::mpsc::channel();
         let _reading = reader.stream(
             vec![abi::BlobId::Sha256([0x5d; 32])],
