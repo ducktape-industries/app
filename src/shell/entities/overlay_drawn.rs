@@ -66,7 +66,7 @@ pub(crate) struct NetworksShown {
     pub(crate) halo: ducktape_host::session::HaloState,
     pub(crate) halo_on: bool,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
-    pub(crate) network: Option<ducktape_host::backend::NetworkPlace>,
+    pub(crate) network: Option<super::NetworkShown>,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.

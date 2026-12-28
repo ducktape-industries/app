@@ -157,6 +157,7 @@ fn lands_on_the_console(spot: &Spot) -> bool {
             | NetworkAction::Apart(_)
             | NetworkAction::Move(..)
             | NetworkAction::Forget(_)
+            | NetworkAction::Leave(_)
             | NetworkAction::Verify(_),
         ) => false,
     }

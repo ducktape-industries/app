@@ -5,7 +5,7 @@ use super::open_networks::OpenNetworks;
 use super::{Common, Net, OpenedUp, Slice, Teardown, Windows};
 use crate::backend::NodeStatus;
 use ducktape_host::backend::{NetworkPlace, quickchat};
-use ducktape_host::session::{Derived, Reads, StatusSource, Visit};
+use ducktape_host::session::{Derived, KnownNetwork, Reads, StatusSource, Visit};
 use gpui_kit::{
     App, AppContext as _, AppLifecyclePhase, Context, Entity, EntityId, EventEmitter, Subscription,
     WeakEntity,
@@ -35,8 +35,8 @@ pub(crate) enum NetsEvent {
     Held(Net),
     /// A Net is held no more: disconnected, its seats placed nowhere.
     Dropped(Net),
-    /// A Net's teardown ended: its network left and its node forgotten.
-    TornDown(Net),
+    /// A Net left its network, which this device forgets.
+    Left(Net),
     /// A Net reached a network open on screen that has not connected since the app started.
     Reopened(Net, String),
 }
@@ -306,8 +306,8 @@ impl Nets {
                 this.keep_open(cx);
                 this.sync_shown(cx);
             }),
-            cx.observe(&net.teardown, move |this, teardown, cx| {
-                this.teardown_moved(id, &teardown, cx)
+            cx.observe(&net.teardown, |this, teardown, cx| {
+                this.teardown_moved(&teardown, cx)
             }),
         ];
         self.held.push(Held {
@@ -441,51 +441,45 @@ impl Nets {
         self.common.center.lock().console = in_a_console.then(shown).flatten();
     }
 
-    fn teardown_moved(
-        &mut self,
-        id: EntityId,
-        teardown: &Entity<Teardown>,
-        cx: &mut Context<Self>,
-    ) {
+    fn teardown_moved(&mut self, teardown: &Entity<Teardown>, cx: &mut Context<Self>) {
         if !teardown.read(cx).get().all_gone() {
             return;
         }
-        let Some(net) = self.held_of(id) else {
-            return;
-        };
         let Some(ended) = teardown.read(cx).get().ends.clone() else {
             return;
         };
         teardown.update(cx, |teardown, cx| teardown.close(cx));
-        let state = net.session.read(cx).get();
-        let in_hand = NetworkPlace {
-            network: state.network.clone(),
-            founded: state.founded,
-            genesis: state.genesis,
-        };
-        let ended = NetworkPlace::from(&ended);
-        if !ended.is(&in_hand) {
-            return self.forget_network(&ended, cx);
-        }
-        let url = state.connected_rpc.clone();
-        net.session
-            .update(cx, |session, cx| session.forget(&url, cx));
-        let in_front = self.shown(cx).first() == Some(&net);
-        if !in_front {
-            net.session.update(cx, |session, cx| session.disconnect(cx));
-        }
-        cx.emit(NetsEvent::TornDown(net));
+        self.forget_network(&NetworkPlace::from(&ended), cx);
     }
 
-    fn forget_network(&self, ended: &NetworkPlace, cx: &mut Context<Self>) {
-        let known = self.common.known.clone();
-        let networks = ducktape_host::session::known_networks(&known.read(cx).get().networks);
-        let of_it = networks.iter().filter(|network| network.place().is(ended));
-        let nodes = of_it.flat_map(|network| &network.nodes);
-        let urls: Vec<String> = nodes.map(|node| node.url.clone()).collect();
-        for url in urls {
-            known.update(cx, |known, cx| known.forget(&url, cx));
+    /// The network at `node` forgotten on this device, as the person was asked.
+    pub(crate) fn forget_network_of(&mut self, node: &str, cx: &mut Context<Self>) {
+        let network = (self.known_networks(cx).into_iter()).find(|network| network.holds(node));
+        if let Some(network) = network {
+            self.forget_network(&network.place(), cx);
         }
+    }
+
+    /// Every Net on `network` leaves it, whichever window shows it, and its nodes go.
+    fn forget_network(&mut self, network: &NetworkPlace, cx: &mut Context<Self>) {
+        let of_it = self.known_networks(cx).into_iter();
+        let of_it: Vec<_> = of_it.filter(|it| it.place().is(network)).collect();
+        for chain in of_it.iter().filter_map(KnownNetwork::chain) {
+            self.open.passed_over(&chain);
+        }
+        let nodes: Vec<String> = of_it.iter().flat_map(KnownNetwork::urls).collect();
+        for net in self.held() {
+            let left =
+                (net.session).update(cx, |session, cx| session.leave_network(network, &nodes, cx));
+            if left {
+                cx.emit(NetsEvent::Left(net));
+            }
+        }
+        (self.common.known.clone()).update(cx, |known, cx| known.forget_all(&nodes, cx));
+    }
+
+    fn known_networks(&self, cx: &App) -> Vec<KnownNetwork> {
+        ducktape_host::session::known_networks(&self.common.known.read(cx).get().networks)
     }
 
     #[cfg(test)]

@@ -982,6 +982,62 @@ fn a_network_forgotten_from_another_net_leaves_the_consoles_rail(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_network_forgotten_whole_is_left_by_the_windows_that_show_it(cx: &mut TestAppContext) {
+    use ducktape_host::session::NetworkAction::Leave;
+    let two = two("nets-leave-behind", cx);
+    on_one_desk(&two, cx);
+    act(&two, Leave(A.into()), &two.b, cx);
+    assert_eq!(names_on_rail(&two, cx), ["nets-b"]);
+    assert_eq!(chain_of(&two.a, cx), "", "A is still followed");
+    assert!(net_of(&two.app, two.console, cx) == two.b, "B was left too");
+}
+
+#[gpui_kit::test]
+fn the_network_in_front_forgotten_leaves_its_console_at_connect(cx: &mut TestAppContext) {
+    use ducktape_host::session::NetworkAction::Leave;
+    let two = two("nets-leave-front", cx);
+    on_one_desk(&two, cx);
+    act(&two, Leave(B.into()), &two.b, cx);
+    let after = net_of(&two.app, two.console, cx);
+    assert!(
+        after != two.b,
+        "the console stayed on the network forgotten"
+    );
+    assert_eq!(chain_of(&after, cx), "");
+    let screen = (after.screen).read_with(cx, |screen, _| *screen.get());
+    assert_eq!(screen, Screen::Connect);
+    let held = (two.app.nets).read_with(cx, |nets, _| nets.held().contains(&two.b));
+    assert!(!held, "B's Net outlived the device forgetting B");
+}
+
+#[gpui_kit::test]
+fn a_networks_page_opened_from_settings_brings_the_console_forward(cx: &mut TestAppContext) {
+    use super::{Raised, SettingsPage};
+    use ducktape_host::session::NetworkPage;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let (app, console, a) = on_a("nets-page", cx);
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(SettingsPage::Networks), cx)
+    });
+    cx.run_until_parked();
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let heard = raised.clone();
+    let _hears = cx.update(|cx| {
+        cx.subscribe(&app.windows, move |_, Raised(key): &Raised, _| {
+            heard.borrow_mut().push(*key)
+        })
+    });
+    let page = NetworkPage::Logo("nets-page");
+    (app.windows).update(cx, |windows, cx| windows.open_network_page(page, &a, cx));
+    cx.run_until_parked();
+    assert_eq!(raised.borrow().last(), Some(&console), "behind Settings");
+}
+
+#[gpui_kit::test]
 fn settings_follows_the_console_through_a_parked_console(cx: &mut TestAppContext) {
     let two = two("nets-settings-view", cx);
     two.app.windows.update(cx, |windows, cx| {

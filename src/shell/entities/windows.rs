@@ -21,6 +21,7 @@ use crate::shell::layouts::{self, DrawnLayout};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Content, Layout, Pane};
+use ducktape_host::backend::NetworkPlace;
 use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::{Arrival, Kept};
@@ -521,7 +522,7 @@ impl Windows {
                 self.links_asking_their_item.retain(|_, (on, ..)| on != net);
                 cx.notify();
             }
-            NetsEvent::TornDown(net) => {
+            NetsEvent::Left(net) => {
                 if net == self.home() {
                     self.leave(cx);
                 }
@@ -3045,7 +3046,8 @@ impl Windows {
         self.open_seat(program, None, None, on, cx);
     }
 
-    /// The page a network's own row in Settings opens, at the route its view names for it.
+    /// The page a network's own row in Settings opens, at the route its view names for it. Settings may stand in a
+    /// window over the console, so the console that shows the page comes forward.
     pub(crate) fn open_network_page(
         &mut self,
         page: NetworkPage,
@@ -3054,6 +3056,10 @@ impl Windows {
     ) {
         let route = page.route().map(str::to_owned);
         self.open_seat(page.program(), route, None, on, cx);
+        let shows_it = !self.headless() & (on == self.home());
+        if let Some(console) = self.console().filter(|_| shows_it) {
+            self.raise(console, cx);
+        }
     }
 
     pub(crate) fn open_another(
@@ -4324,6 +4330,9 @@ impl Windows {
             NetworkAction::Move(node, before) => (self.common.known.clone())
                 .update(cx, |known, cx| known.move_network(&node, before, cx)),
             NetworkAction::Forget(node) => from.update(cx, |session, cx| session.forget(&node, cx)),
+            NetworkAction::Leave(node) => {
+                (self.nets.clone()).update(cx, |nets, cx| nets.forget_network_of(&node, cx))
+            }
             NetworkAction::Verify(on) => {
                 from.update(cx, |session, cx| session.set_verification(on, cx))
             }
@@ -4501,6 +4510,12 @@ impl Windows {
                 .desk
                 .update(cx, |desk, cx| desk.popin(pane, Arrival::Front, cx));
         }
+    }
+
+    /// Whether a window here is on `network`, which forgetting it leaves.
+    pub(crate) fn is_on(&self, network: &NetworkPlace, cx: &App) -> bool {
+        let on_it = |net: &Net| net.session.read(cx).get().is_on(network);
+        self.shown_nets().iter().any(on_it)
     }
 
     fn shows(&self, net: &Net) -> bool {

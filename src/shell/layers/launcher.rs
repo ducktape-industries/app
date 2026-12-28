@@ -22,8 +22,8 @@
 //! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, Entities, Founding, Known, Net, Observed, Overlay, Overlays, Prefs, Progress, Screen,
-    Session, Slice, Teardown, WayBack, Windows,
+    Account, Entities, Founding, Known, Net, NetworkShown, Observed, Overlay, Overlays, Prefs,
+    Progress, Screen, Session, Slice, Teardown, WayBack, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -31,7 +31,7 @@ use super::super::spin::Spin;
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{InputKind, Stage, Step, Waiting};
+use ducktape_host::session::{InputKind, LocalNodes, Stage, Step, Waiting};
 use ducktape_host::word_places::WordPlaces;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -362,6 +362,7 @@ pub(in crate::shell) struct LauncherLayer {
     windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     known: Observed<Known>,
+    nodes: Observed<LocalNodes>,
     overlays: Entity<Overlays>,
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
@@ -373,6 +374,7 @@ pub(in crate::shell) struct LauncherLayer {
     quiz: Option<[usize; 3]>,
     choices: founding::Choices,
     arranging: bool,
+    forgets: Option<NetworkShown>,
     _subscriptions: [Subscription; 8],
 }
 
@@ -589,6 +591,7 @@ impl LauncherLayer {
             windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
             known: Observed::new(&entities.known, cx),
+            nodes: Observed::new(&entities.common.local_nodes, cx),
             key,
             overlays,
             spin,
@@ -601,6 +604,7 @@ impl LauncherLayer {
             quiz: None,
             choices: founding::Choices::new(cx),
             arranging: false,
+            forgets: None,
             _subscriptions: subscriptions,
         }
     }
@@ -677,6 +681,7 @@ impl LauncherLayer {
         if was == now {
             return;
         }
+        self.forgets = None;
         if was == Screen::Desk {
             self.draw_figure(cx);
         }

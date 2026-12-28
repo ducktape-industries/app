@@ -16,7 +16,7 @@ use noded_client::endpoint::local_url;
 use noded_client::wire::OnRouter;
 use noded_client::words::{because, failed_at, own};
 
-use super::{Down, Failure, Outside, Prefs, Renewal, Slice, spawn_on_runtime};
+use super::{Down, Failure, KnownNetwork, Outside, Prefs, Renewal, Slice, spawn_on_runtime};
 use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
 
 /// Why the app stopped a node, which decides what follows its end.
@@ -69,6 +69,8 @@ pub struct LocalNodesShown {
     pub of_network: BTreeMap<(String, u64), (PathBuf, NodeRun)>,
     pub doors: BTreeMap<PathBuf, Door>,
     pub down: BTreeMap<PathBuf, Down>,
+    /// The workspaces whose node the app runs were read, or `unlisted` says why not.
+    pub read: bool,
     /// Why this computer's workspaces could not all be read, so a node may run here unshown.
     pub unlisted: Option<Phrase>,
     /// Each workspace whose network did not read, and why.
@@ -77,6 +79,17 @@ pub struct LocalNodesShown {
     pub ungiven: Option<Phrase>,
     /// Whether the OS opens the app at login, as last read or set.
     pub login: Option<Result<bool, Phrase>>,
+}
+
+impl LocalNodesShown {
+    /// Whether `network` may be forgotten here. Not while the app keeps a node of it, which would run on where no list
+    /// shows it, so such a network goes only by being ended; nor before the workspaces here told whether it does.
+    pub fn may_forget(&self, network: &KnownNetwork) -> bool {
+        let key = (network.name.clone(), network.founded);
+        let its_node = self.of_network.get(&key);
+        let is_kept = its_node.is_some_and(|(_, run)| !matches!(run, NodeRun::Apart(_)));
+        self.read & !is_kept
+    }
 }
 
 /// This computer's own node of one network. One the app runs is it by answering where the network is reached too: one
@@ -684,6 +697,7 @@ impl LocalNodes {
             of_network: of_network.collect(),
             doors: self.doors.clone(),
             down: down.collect(),
+            read: self.local.is_none() | self.own_read,
             unlisted: (self.unlisted.as_ref())
                 .or(self.unread_apart.as_ref())
                 .cloned(),

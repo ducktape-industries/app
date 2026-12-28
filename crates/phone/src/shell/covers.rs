@@ -111,8 +111,9 @@ impl Root {
         if self.scan.is_some() {
             return Some(Cover::Scan);
         }
+        let sheet = self.sheet.map(Cover::Sheet);
         if self.drawn.joining(cx) {
-            return None;
+            return sheet;
         }
         if let Some((ask, _)) = &self.consent {
             return Some(Cover::Consent(*ask));
@@ -120,7 +121,7 @@ impl Root {
         if self.alert.is_some() {
             return Some(Cover::Alert);
         }
-        self.sheet.map(Cover::Sheet)
+        sheet
     }
 
     /// `drawn`, all the window draws: Escape is Back in it while something stands over its page.

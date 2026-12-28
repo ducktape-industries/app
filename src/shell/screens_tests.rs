@@ -20,7 +20,7 @@ mod roving;
 mod seeds;
 mod sidebar;
 pub(in crate::shell) mod told;
-use super::entities::{Account, AccountStep, Overlay, Popover, Screen, SettingsPage};
+use super::entities::{Account, AccountStep, Entities, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};
 use super::layouts::DrawnLayout;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
@@ -818,9 +818,12 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
     press("Open testkit", &mut native);
     let testkit = native.update(draw);
     find(&testkit, "Button", "Use http://127.0.0.1:3");
-    for url in ["http://127.0.0.1:1", "http://127.0.0.1:3"] {
-        find(&testkit, "Button", &format!("Forget {url}"));
-    }
+    find(&testkit, "Button", "Forget http://127.0.0.1:3");
+    find(&testkit, "Button", "Forget testkit");
+    assert!(
+        !offered(&testkit, "Forget http://127.0.0.1:1"),
+        "the node in hand is forgotten under the app"
+    );
     assert!(
         !offered(&testkit, used),
         "the node in hand is offered again"
@@ -829,13 +832,135 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
     press("Open away", &mut native);
     let away = native.update(draw);
     find(&away, "Button", "Use http://127.0.0.1:2");
-    find(&away, "Button", "Forget http://127.0.0.1:2");
+    find(&away, "Button", "Forget away");
+    assert!(
+        !offered(&away, "Forget http://127.0.0.1:2"),
+        "a network goes unasked with its last node"
+    );
     for page in [&list, &testkit, &away] {
         assert!(
             !offered(page, "Switch to "),
             "Settings switches networks, as the rail and Search do"
         );
     }
+}
+
+fn keeps_away(app: &Entities, native: &mut VisualTestContext) {
+    let away = crate::backend::RecentEndpoint {
+        url: "http://127.0.0.1:2".into(),
+        network: "away".into(),
+        founded: 2,
+        genesis: Some([2; 32]),
+        ..Default::default()
+    };
+    (app.known).update(native, |known, cx| known.note(away, None, cx));
+    native.run_until_parked();
+}
+
+fn kept_networks(app: &Entities, native: &VisualTestContext) -> Vec<String> {
+    app.known.read_with(native, |known, _| {
+        let networks = known.get().networks.iter();
+        networks.map(|record| record.network.clone()).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn settings_forgets_a_network_only_once_its_question_is_answered(cx: &mut TestAppContext) {
+    use crate::shell::layers::tests::press;
+    let networks = Overlay::Settings(SettingsPage::Networks);
+    let (view, mut native) = open((seeds::desk(), networks), cx);
+    let app = entities(&view, &mut native);
+    keeps_away(&app, &mut native);
+    press("Open away", &mut native);
+    press("Forget away", &mut native);
+    let asked = native.update(draw);
+    find(&asked, "Heading", "Forget away?");
+    assert_eq!(kept_networks(&app, &native), ["away"], "forgotten unasked");
+    press("Cancel", &mut native);
+    find(&native.update(draw), "Button", "Back to Networks");
+    press("Forget away", &mut native);
+    press("Forget this network", &mut native);
+    assert_eq!(kept_networks(&app, &native), [""; 0]);
+    let list = native.update(draw);
+    find(&list, "Heading", "Networks");
+    assert!(
+        list.to_string()
+            .contains("This computer has joined no network yet."),
+        "an empty list asks for one to be chosen: {list}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_recent_network_is_forgotten_only_once_its_question_is_answered(cx: &mut TestAppContext) {
+    use crate::shell::layers::tests::press;
+    let (view, mut native) = open(Seed::boot(), cx);
+    let app = entities(&view, &mut native);
+    keeps_away(&app, &mut native);
+    let forget = |native: &mut VisualTestContext| {
+        let nodes = native.update(draw);
+        let at = middle(&nodes, "shell:forget/http://127.0.0.1:2");
+        native.simulate_click(at, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+    };
+    forget(&mut native);
+    find(&native.update(draw), "Heading", "Forget away?");
+    assert_eq!(kept_networks(&app, &native), ["away"], "forgotten unasked");
+    press("Cancel", &mut native);
+    find(&native.update(draw), "Heading", "Connect to a network");
+    forget(&mut native);
+    press("Forget this network", &mut native);
+    assert_eq!(kept_networks(&app, &native), [""; 0]);
+    find(&native.update(draw), "Heading", "Connect to a network");
+}
+
+fn keeps_away_with_its_node(app: &Entities, native: &mut VisualTestContext) {
+    keeps_away(app, native);
+    app.common.local_nodes.update(native, |nodes, cx| {
+        let away = ("away".to_owned(), 2);
+        let run = ducktape_host::session::NodeRun::Stopped;
+        nodes.seed("/nodes/away".into(), away, run, cx)
+    });
+    native.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn recent_forgets_no_network_whose_node_the_app_keeps(cx: &mut TestAppContext) {
+    let forgets = "shell:forget/http://127.0.0.1:2";
+    let offers = |nodes: &serde_json::Value| {
+        let nodes = nodes.as_array().unwrap();
+        nodes.iter().any(|node| node["id"] == forgets)
+    };
+    let (view, mut native) = open(Seed::boot(), cx);
+    let app = entities(&view, &mut native);
+    keeps_away(&app, &mut native);
+    let recent = native.update(draw);
+    assert!(
+        offers(&recent),
+        "a network with no node here stays for good"
+    );
+    native.simulate_click(middle(&recent, forgets), gpui_kit::Modifiers::none());
+    native.run_until_parked();
+    find(&native.update(draw), "Heading", "Forget away?");
+    keeps_away_with_its_node(&app, &mut native);
+    let recent = native.update(draw);
+    find(&recent, "Heading", "Connect to a network");
+    assert!(
+        !offers(&recent),
+        "its node would run on with no list to show it"
+    );
+}
+
+#[gpui_kit::test]
+fn settings_ends_a_network_whose_node_the_app_keeps_and_forgets_it_not(cx: &mut TestAppContext) {
+    let networks = Overlay::Settings(SettingsPage::Networks);
+    let (view, mut native) = open((seeds::desk(), networks), cx);
+    let app = entities(&view, &mut native);
+    keeps_away_with_its_node(&app, &mut native);
+    super::layers::tests::press("Open away", &mut native);
+    let page = super::layers::tests::drawn(&mut native);
+    let shown = |name: &str| super::layers::tests::named(&page, name);
+    assert!(shown("End away"), "{page:?}");
+    assert!(!shown("Forget away"), "{page:?}");
 }
 
 fn testpond_page(url: &str, cx: &mut TestAppContext) -> (Entity<WindowRoot>, VisualTestContext) {

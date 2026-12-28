@@ -1,16 +1,20 @@
 //! Settings › Networks: a row for each network this device knows, which opens that network's own
 //! page in the same pane (its nodes, this computer's node and halo, checking, leaving it), and what
-//! holds for every network. While a network ends here, its sheet takes the pane.
+//! holds for every network. While a network ends here, or is asked to be forgotten, a sheet takes the pane.
 use super::super::OverlayLayer;
 use super::{halo, heading, node, setting};
 use crate::a11y::Control as _;
-use crate::shell::entities::{DialogShown, NetworksShown, Overlays, Phase, Session, Windows};
+use crate::shell::entities::{
+    DialogShown, Forgets, NetworksShown, Overlays, Phase, Session, Windows,
+};
 use crate::shell::ink::{self, Ink, capitals, sans, words};
+use crate::shell::layers::sheet::{Answers, forgetting};
 use crate::shell::layers::teardown;
-use ducktape_host::backend::RecentEndpoint;
+use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
+use ducktape_teardown::Ending;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use noded_client::endpoint::has_address;
@@ -19,6 +23,10 @@ use std::rc::Rc;
 const INTRO: Both<&str> = Both::new(
     "The networks this computer has joined. Choose one to see its nodes and settings.",
     "이 컴퓨터가 참여한 네트워크입니다. 하나를 고르면 그 네트워크의 노드와 설정을 봅니다.",
+);
+const NONE_YET: Both<&str> = Both::new(
+    "This computer has joined no network yet.",
+    "이 컴퓨터가 참여한 네트워크가 아직 없습니다.",
 );
 const VERIFY_HINT: Both<&str> = Both::new(
     "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.",
@@ -46,18 +54,46 @@ impl OverlayLayer {
         let t = Tongue::of(cx);
         if states.teardown.phase() != Phase::Closed {
             let sheet = teardown::sheet(&states.teardown, &self.teardown, ink, t);
-            return vec![div().child(sheet)];
+            return vec![div().child(sheet.stacked("teardown", ink))];
         }
         let acts = Acts {
             windows: self.app.windows.clone(),
             from: self.session.clone(),
         };
         let networks = &states.networks;
-        let open = (states.network.as_ref())
-            .and_then(|place| networks.iter().find(|network| network.place().is(place)));
+        let open = states.network.as_ref().and_then(|shown| {
+            let network = networks
+                .iter()
+                .find(|network| network.place().is(&shown.place))?;
+            let may_forget = states.nodes.may_forget(network);
+            Some((network, shown.forgets.filter(|_| may_forget)))
+        });
         match open {
-            Some(network) => self.network_page(network, &states, &acts, ink, cx),
+            Some((network, Some(forgets))) => {
+                let sheet = forgetting(
+                    network,
+                    forgets,
+                    self.forget_answers(network, &acts),
+                    ink,
+                    t,
+                );
+                vec![div().child(sheet.stacked("forget", ink))]
+            }
+            Some((network, None)) => self.network_page(network, &states, &acts, ink, cx),
             None => self.network_list(&states, &acts, ink, t),
+        }
+    }
+
+    fn forget_answers(&self, network: &KnownNetwork, acts: &Acts) -> Answers {
+        let shows = |shown: Option<NetworkPlace>| {
+            let overlays = self.overlays.clone();
+            Box::new(move |cx: &mut App| Overlays::show_network(&overlays, shown.clone(), cx))
+        };
+        Answers {
+            windows: acts.windows.clone(),
+            from: acts.from.clone(),
+            kept: shows(Some(network.place())),
+            gone: shows(None),
         }
     }
 
@@ -83,7 +119,11 @@ impl OverlayLayer {
                 .child(eyebrow(t.says("Every network", "모든 네트워크"), ink))
                 .child(login)
         });
-        let intro = ink::note("networks-intro", INTRO.said(t), ink.muted)
+        let intro = match states.networks.is_empty() {
+            true => NONE_YET.said(t),
+            false => INTRO.said(t),
+        };
+        let intro = ink::note("networks-intro", intro, ink.muted)
             .pb(px(16.))
             .border_b_1()
             .border_color(ink.line);
@@ -234,7 +274,7 @@ impl OverlayLayer {
                 move |cx: &mut App| windows.update(cx, |windows, cx| windows.open_halo_log(cx));
             halo::section(&self.net.halo, states, open_log, ink, t)
         });
-        let leave = self.leave(network, states, ink, t);
+        let leave = self.leave(network, states, acts, ink, t);
         [div().child(back), head]
             .into_iter()
             .chain(settings)
@@ -246,10 +286,13 @@ impl OverlayLayer {
             .collect()
     }
 
+    /// The ways out of `network`: ended with the node of it the app keeps here, else forgotten, this computer's key kept
+    /// or removed. A node being taken over is ended once it is the app's, so until then there is none.
     fn leave(
         &self,
         network: &KnownNetwork,
         states: &NetworksShown,
+        acts: &Acts,
         ink: &Ink,
         t: Tongue,
     ) -> Option<Div> {
@@ -261,7 +304,47 @@ impl OverlayLayer {
         let key = (network.name.clone(), network.founded);
         let node_here =
             (states.nodes.of_network.get(&key)).is_some_and(|(_, run)| run.is_the_apps());
-        let ending = states.teardown.offered_for(&chain, node_here)?;
+        let may_forget = states.nodes.may_forget(network);
+        let ending = (states.teardown.offered_for(&chain, node_here))
+            .filter(|ending| may_forget | (*ending != Ending::Keys));
+        let forget = may_forget.then(|| self.forget(network, acts, ink, t));
+        let end = ending.map(|ending| self.end(ending, chain, network, ink, t));
+        let rows: Vec<_> = forget.into_iter().chain(end).collect();
+        (!rows.is_empty()).then(|| section(t.says("Leave", "떠나기"), rows, ink))
+    }
+
+    fn forget(&self, network: &KnownNetwork, acts: &Acts, ink: &Ink, t: Tongue) -> Div {
+        let (overlays, windows) = (self.overlays.clone(), acts.windows.clone());
+        let place = network.place();
+        let label = network.label();
+        let button = ink::drawn(
+            SharedString::from(format!("settings/leave/{}", network.node())).into(),
+            t.says("Forget…", "잊기…"),
+            t.says(format!("Forget {label}"), format!("{label} 잊기")),
+            ink::Kind::Small,
+            move |_, _, cx| {
+                let forgets = Forgets::of(&place, windows.read(cx), cx);
+                Overlays::ask_to_forget(&overlays, place.clone(), forgets, cx)
+            },
+            ink::Press::Ready,
+            ink,
+        );
+        let title = t.says("Forget this network", "이 네트워크 잊기");
+        let hint = t.says(
+            "Takes it off this computer. The network, your account and this computer's key stay.",
+            "이 컴퓨터의 목록에서 지웁니다. 네트워크와 내 계정, 이 컴퓨터의 키는 그대로입니다.",
+        );
+        setting(title, hint, button, ink)
+    }
+
+    fn end(
+        &self,
+        ending: Ending,
+        chain: ducktape_teardown::Chain,
+        network: &KnownNetwork,
+        ink: &Ink,
+        t: Tongue,
+    ) -> Div {
         let offer = teardown::offered(ending, &network.name, t);
         let teardown = self.teardown.clone();
         let button = ink::drawn(
@@ -276,8 +359,7 @@ impl OverlayLayer {
             ink::Press::Ready,
             ink,
         );
-        let row = setting(offer.title, offer.hint, button, ink);
-        Some(section(t.says("Leave", "떠나기"), [row], ink))
+        setting(offer.title, offer.hint, button, ink)
     }
 }
 

@@ -163,6 +163,11 @@ fn standing(network: &str, away: bool, t: Tongue) -> Words {
     }
 }
 
+/// What keeps a halo that starts from being listed: its network, while it can't be reached.
+fn held_up(network: &str, away: bool, t: Tongue) -> Option<Words> {
+    away.then(|| standing(network, away, t))
+}
+
 /// Where a halo stands, as a row says it.
 struct Said {
     title: Words,
@@ -231,7 +236,8 @@ fn running(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) ->
     let state = &states.halo;
     match &state.run {
         HaloRun::Off | HaloRun::Starting => {
-            Said::waiting(t.says("Starting", "시작하는 중"), None, ink).row(ink)
+            let held_up = held_up(&states.name, state.away, t);
+            Said::waiting(t.says("Starting", "시작하는 중"), held_up, ink).row(ink)
         }
         HaloRun::Listed => {
             let detail = standing(&states.name, state.away, t);
@@ -555,12 +561,22 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t
 
 #[cfg(test)]
 mod tests {
-    use super::{Tongue, standing};
+    use super::{Tongue, held_up, standing};
 
     #[test]
     fn a_halo_is_said_to_be_listed_only_while_it_reaches_its_network() {
         let said = |away| standing("testpond", away, Tongue::English);
         assert_eq!(said(false), "Listed on testpond");
         assert_eq!(said(true), "Can't connect to testpond right now");
+    }
+
+    #[test]
+    fn a_halo_that_starts_says_so_when_its_network_is_out_of_reach() {
+        let said = |away| held_up("testpond", away, Tongue::English);
+        assert_eq!(said(false), None);
+        assert_eq!(
+            said(true),
+            Some(standing("testpond", true, Tongue::English))
+        );
     }
 }

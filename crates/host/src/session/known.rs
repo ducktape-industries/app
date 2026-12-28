@@ -338,6 +338,13 @@ impl Known {
         self.reread(cx);
     }
 
+    pub fn forget_all(&mut self, urls: &[String], cx: &mut Context<Self>) {
+        for url in urls {
+            backend::forget_endpoint(url);
+        }
+        self.reread(cx);
+    }
+
     /// `node` answered at `url`: what is held to reach another node there is let go.
     #[cfg(feature = "reach")]
     pub(super) fn answered(&mut self, url: &str, node: &[u8], cx: &mut Context<Self>) {

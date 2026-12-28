@@ -18,6 +18,7 @@ mod panes;
 mod root;
 #[cfg(test)]
 mod root_tests;
+mod sheet;
 #[cfg(test)]
 mod still_tests;
 mod teardown;

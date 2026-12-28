@@ -1,6 +1,6 @@
 //! What Settings' feed and the halo log's window draw alike: a line's colours and its marks, whether the
 //! halo runs, what stands where no line does, and the way back to the newest.
-use super::{Asked, Reader, Showing};
+use super::{Asked, Least, Reader, Showing};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, Kind, sans, words};
 use ducktape_host::contract::HaloLog;
@@ -117,6 +117,23 @@ pub(in crate::shell) fn reading(read: &Reader, ink: &Ink, t: Tongue) -> Option<D
     })
 }
 
+fn none_found(asked: &Asked, t: Tongue) -> Words {
+    match (asked.has_words(), asked.least) {
+        (true, _) | (_, Least::Any) => t.says(
+            "No line kept holds that. The whole log was searched.",
+            "찾는 줄이 없습니다. 로그의 처음까지 모두 찾았습니다.",
+        ),
+        (false, Least::Warnings) => t.says(
+            "No warnings or errors. The whole log was searched.",
+            "경고도 오류도 없습니다. 로그의 처음까지 모두 찾았습니다.",
+        ),
+        (false, Least::Errors) => t.says(
+            "No errors. The whole log was searched.",
+            "오류가 없습니다. 로그의 처음까지 모두 찾았습니다.",
+        ),
+    }
+}
+
 /// What stands in the lines' stead, that there are none or that they can't be read, and over them,
 /// away from the newest, the way back to it.
 pub(in crate::shell) fn over(
@@ -134,10 +151,7 @@ pub(in crate::shell) fn over(
         (None, Showing::Lines) => None,
         (None, Showing::Reading) => Some(reading_said(read.asked(), t)),
         (None, Showing::Nothing) => Some(t.says("No lines yet", "아직 줄이 없습니다")),
-        (None, Showing::NothingFound) => Some(t.says(
-            "No line kept holds that. The whole log was searched.",
-            "찾는 줄이 없습니다. 로그의 처음까지 모두 찾았습니다.",
-        )),
+        (None, Showing::NothingFound) => Some(none_found(read.asked(), t)),
     };
     let finds_nothing = read.unread().is_none() && read.showing() == Showing::NothingFound;
     let mut over = Vec::new();

@@ -6,9 +6,9 @@ use super::{
     Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Slice, Wearer,
     on_runtime, spawn_on_runtime,
 };
-use crate::backend;
 #[cfg(feature = "reach")]
 use crate::backend::reach::Reaching;
+use crate::backend::{self, NetworkPlace};
 use crate::runtime::{Roster, notify};
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 #[cfg(feature = "reach")]
@@ -210,6 +210,17 @@ impl SessionState {
             endpoint,
             ..Self::default()
         }
+    }
+
+    /// The node in hand is one of `network`'s.
+    pub fn is_on(&self, network: &NetworkPlace) -> bool {
+        let in_hand = NetworkPlace {
+            network: self.network.clone(),
+            founded: self.founded,
+            genesis: self.genesis,
+        };
+        let one_is_in_hand = !self.connected_rpc.is_empty();
+        one_is_in_hand && in_hand.is(network)
     }
 
     /// The node in hand is the one at `origin`, and it answers.
@@ -2163,6 +2174,11 @@ impl Session {
     /// A node taken off this device, and the attempt to reach it over: its answer does not bring it back.
     pub fn forget(&mut self, url: &str, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.reach_no_more(url, cx);
+        (self.known.clone()).update(cx, |known, cx| known.forget(url, cx));
+    }
+
+    fn reach_no_more(&mut self, url: &str, cx: &mut Context<Self>) {
         let in_hand = self.state.connected_rpc == url;
         let asked = self.state.reaching == url;
         let tried = self.tried.as_ref().is_some_and(|it| it.origin == url);
@@ -2171,21 +2187,36 @@ impl Session {
             self.request_over(cx);
             self.let_go(cx);
         }
-        (self.known.clone()).update(cx, |known, cx| known.forget(url, cx));
+    }
+
+    /// Off `network` when it is the one in hand, and any attempt to reach one of its `nodes` over; whether it was in hand.
+    pub fn leave_network(
+        &mut self,
+        network: &NetworkPlace,
+        nodes: &[String],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let at_a_node_of_it = nodes.contains(&self.state.connected_rpc);
+        let on_it = at_a_node_of_it | self.state.is_on(network);
+        if on_it {
+            self.disconnect(cx);
+        }
+        for node in nodes {
+            self.reach_no_more(node, cx);
+        }
+        on_it
     }
 
     /// The network `node` is of taken off this device with every node of it, left first when it is the one in hand.
     pub fn forget_network(&mut self, node: &str, cx: &mut Context<Self>) {
-        let networks = super::networks_of(self.known.read(cx).get(), &self.state);
+        let known = self.known.clone();
+        let networks = super::known_networks(&known.read(cx).get().networks);
         let Some(network) = networks.into_iter().find(|network| network.holds(node)) else {
             return;
         };
-        if network.current() {
-            self.disconnect(cx);
-        }
-        for node in &network.nodes {
-            self.forget(&node.url, cx);
-        }
+        let nodes = network.urls();
+        self.leave_network(&network.place(), &nodes, cx);
+        known.update(cx, |known, cx| known.forget_all(&nodes, cx));
     }
 
     /// A failure said under the address field (a window that would not

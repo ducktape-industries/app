@@ -285,7 +285,7 @@ pub enum Ending {
     Node,
     /// A node of this computer is a member beside others: it leaves, and the rest go on.
     Member,
-    /// No node kept here names it: only this computer's key folder and device key go.
+    /// No node kept here names it: this computer's key folder, device key and halo there go.
     Keys,
 }
 

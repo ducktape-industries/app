@@ -1,21 +1,79 @@
-//! The Connect screen, first in the launcher: a node address, the nodes
-//! reached before, and why the last try did not land.
+//! The Connect screen, first in the launcher: a node address, the networks
+//! reached before, each forgotten once asked where it may be, and why the last
+//! try did not land.
 
-use super::super::super::entities::{Founding, Progress};
+use super::super::super::entities::{Forgets, Founding, NetworkShown, Progress};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::TextField;
+use super::super::sheet::{Answers, forgetting};
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
-use ducktape_host::session::Entry;
+use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::session::{Entry, KnownNetwork, LocalNodesShown};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl LauncherLayer {
-    pub(super) fn connect(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+    fn asks_to_forget(&mut self, asked: Option<NetworkShown>, cx: &mut Context<Self>) {
+        self.forgets = asked;
+        cx.notify();
+    }
+
+    fn forget_screen(
+        &self,
+        networks: &[KnownNetwork],
+        nodes: &LocalNodesShown,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let NetworkShown { place, forgets } = self.forgets.as_ref()?;
+        let network = (networks.iter())
+            .find(|network| network.place().is(place))
+            .filter(|network| nodes.may_forget(network))?;
+        let t = Tongue::of(cx);
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
+        let over = || {
+            let this = cx.weak_entity();
+            Box::new(move |cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.asks_to_forget(None, cx));
+            })
+        };
+        let answers = Answers {
+            windows: self.windows.clone(),
+            from: self.session.entity().clone(),
+            kept: over(),
+            gone: over(),
+        };
+        let sheet = forgetting(network, (*forgets)?, answers, &ink, t);
+        let screen = LauncherScreen {
+            id: "forget",
+            caption: Words::as_is(network.label()),
+            now: None,
+            footer: Footer {
+                actions: sheet.verbs,
+                ..Footer::default()
+            },
+            label: t.says("Network", "네트워크"),
+            headline: sheet.title,
+            lead: Some(sheet.lead),
+            body: sheet.body,
+        };
+        Some(self.frame(screen, window, cx))
+    }
+
+    pub(super) fn connect(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let t = Tongue::of(cx);
         let session = self.session.read(cx).get();
         let known = self.known.read(cx).get();
+        let networks = ducktape_host::session::networks_of(known, session);
+        let nodes = self.nodes.read(cx).shown();
+        if let Some(asked) = self.forget_screen(&networks, &nodes, window, cx) {
+            return asked;
+        }
         let reaching = known.named(&session.reaching);
         let reaching = reaching.of(t);
         let ink = Ink::of(
@@ -77,21 +135,16 @@ impl LauncherLayer {
             below,
             &ink,
         );
-        let networks = ducktape_host::session::networks_of(known, session);
         let rows = networks.iter().map(|network| {
             let entry = network.node_in_use();
             let pick_windows = self.windows.clone();
             let pick_target = entry.url.clone();
-            let forget_session = self.session.entity().clone();
-            let forget_target = entry.url.clone();
+            let forgets = network.place();
             let name = network.name.clone();
             let danger = ink.danger;
             let pick = ink::reaching(div())
                 .id(SharedString::from(format!("recent/{}", entry.url)))
-                .control(
-                    Role::Button,
-                    ducktape_host::locale::Words::as_is(entry.label()),
-                )
+                .control(Role::Button, Words::as_is(entry.label()))
                 .when_some(network.chain_told_apart(), |pick, chain| {
                     pick.aria_description(chain)
                 })
@@ -142,8 +195,8 @@ impl LauncherLayer {
                 .control(
                     Role::Button,
                     t.says(
-                        format!("Forget {}", entry.label()),
-                        format!("{} 잊기", entry.label()),
+                        format!("Forget {}", network.label()),
+                        format!("{} 잊기", network.label()),
                     ),
                 )
                 .cursor_pointer()
@@ -151,9 +204,11 @@ impl LauncherLayer {
                 .child(sans(400, 15.).child(on_the_line(
                     icon("icons/x.svg", ink.muted).hover(move |style| style.text_color(danger)),
                 )))
-                .on_click(move |_, _, cx| {
-                    forget_session.update(cx, |session, cx| session.forget(&forget_target, cx))
-                });
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let place = forgets.clone();
+                    let forgets = Some(Forgets::of(&place, this.windows.read(cx), cx));
+                    this.asks_to_forget(Some(NetworkShown { place, forgets }), cx)
+                }));
             div()
                 .flex()
                 .items_baseline()
@@ -162,7 +217,9 @@ impl LauncherLayer {
                 .border_b_1()
                 .border_color(ink.line)
                 .child(crate::a11y::keyboard(pick, ink.ink))
-                .child(crate::a11y::keyboard(forget, ink.ink))
+                .when(nodes.may_forget(network), |row| {
+                    row.child(crate::a11y::keyboard(forget, ink.ink))
+                })
         });
         let recent = (!known.networks.is_empty()).then(|| {
             div()

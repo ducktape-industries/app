@@ -88,6 +88,15 @@ fn a_search_leaves_the_lines_that_hold_it_from_the_whole_log_and_goes_on_as_line
 }
 
 #[gpui_kit::test]
+fn a_log_with_no_errors_says_so_and_never_that_words_were_not_found(cx: &mut TestAppContext) {
+    let halos = Halos::new();
+    halos.write(0..60);
+    let mut native = opened(&halos, cx);
+    click(&mut native, "Errors");
+    assert!(says(&mut native, "No errors. The whole log was searched."));
+}
+
+#[gpui_kit::test]
 fn a_line_that_comes_leaves_what_is_being_typed_into_the_search(cx: &mut TestAppContext) {
     let halos = Halos::new();
     halos.write(0..60);

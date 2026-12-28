@@ -9,10 +9,10 @@ use super::{Page, Root, about, account, direct, home, join, networks, notificati
 use ducktape_host::a11y;
 use ducktape_host::backend::has_address;
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Phrase, Tongue, Words};
+use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
-    Direct, KnownNetwork, Link, NetworkAction, NetworkPage, SessionState, networks_of,
+    Direct, ForgetAsk, KnownNetwork, Link, NetworkAction, NetworkPage, SessionState, networks_of,
 };
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,6 +22,8 @@ use gpui_kit::{
 };
 
 const HERO: f32 = 56.;
+
+const PHONE: Both<&str> = Both::new("phone", "휴대폰");
 
 /// What names `network` while its page or sheet is open: its chain, else a node of it.
 pub(super) fn key(network: &KnownNetwork) -> &'static str {
@@ -232,32 +234,11 @@ impl Root {
     ) -> Option<(Words, AnyElement)> {
         let network = self.drawn_network(named, cx)?;
         let t = Tongue::of(cx);
-        let name = network.label();
-        let title = t.says(
-            format!("Forget {name}?"),
-            format!("{name} 네트워크를 잊을까요?"),
-        );
-        let (english, korean) = match network.current() {
-            true => (
-                format!("This phone leaves {name} and drops its nodes and notification choices."),
-                format!(
-                    "이 휴대폰이 {name} 네트워크에서 나가고, 저장해 둔 노드와 알림 설정을 지웁니다."
-                ),
-            ),
-            false => (
-                format!("This phone drops the nodes and notification choices it keeps for {name}."),
-                format!("이 휴대폰에 저장해 둔 {name} 네트워크의 노드와 알림 설정을 지웁니다."),
-            ),
-        };
-        let said = t.says(
-            format!(
-                "{english} The network, your account on it and this phone's key stay, so you can join again."
-            ),
-            format!(
-                "{korean} 네트워크와 내 계정, 이 휴대폰의 키는 그대로 남아 언제든 다시 참여할 수 있습니다."
-            ),
-        );
-        let forget = t.says("Forget this network", "이 네트워크 잊기");
+        let ForgetAsk {
+            title,
+            said,
+            forget,
+        } = network.asks_to_forget(network.current(), PHONE, t);
         let forget = join::button(
             "forget/yes",
             forget,

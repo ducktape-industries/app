@@ -12,7 +12,7 @@ use noded_client::wire::OnRouter;
 use super::super::tests::{Heads, heads, session, source};
 use super::super::{
     Down, Failure, KnownState, Link, Outside, Prefs, Renewal, Session, SessionState, Slice,
-    StatusSource, telling,
+    StatusSource, known_networks, telling,
 };
 use super::{LocalNodes, NodeHere, NodeRun, Removal};
 use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
@@ -774,6 +774,34 @@ fn a_node_that_does_not_read_is_never_taken_for_none(cx: &mut TestAppContext) {
 
     let (_, nodes) = launched_beside(vec![Err(unread())], cx);
     assert_eq!(here(&nodes, cx), says_why);
+}
+
+#[gpui_kit::test]
+fn a_network_may_be_forgotten_only_once_the_app_is_known_to_keep_no_node_of_it(
+    cx: &mut TestAppContext,
+) {
+    let (network, founded) = home();
+    let reached = KnownState::reached(vec![crate::backend::RecentEndpoint {
+        url: SOMEWHERE_ELSE.to_owned(),
+        network,
+        founded,
+        ..Default::default()
+    }]);
+    let home_net = known_networks(&reached.networks).remove(0);
+    let may_forget = |nodes: &Entity<LocalNodes>, cx: &mut TestAppContext| {
+        nodes.read_with(cx, |nodes, _| nodes.shown().may_forget(&home_net))
+    };
+    let (played, nodes) = launched(cx);
+    assert!(!may_forget(&nodes, cx), "no workspace was read yet");
+    played.found(Ok(vec![holds_home(true)]));
+    cx.run_until_parked();
+    assert!(!may_forget(&nodes, cx), "its stopped node is on no list");
+
+    let (_, nodes) = launched_beside(refused_apart(), cx);
+    assert!(may_forget(&nodes, cx), "the app keeps no such node");
+    nodes.update(cx, |nodes, cx| nodes.bring_back(OWN.into(), cx));
+    cx.run_until_parked();
+    assert!(!may_forget(&nodes, cx), "the node becomes the app's");
 }
 
 #[gpui_kit::test]

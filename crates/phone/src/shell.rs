@@ -1086,6 +1086,9 @@ impl Root {
             window,
             |root, _, _: &join::Scans, window, cx| scan::open(root, window, cx),
         ));
+        subscriptions.push(cx.subscribe(&join, |root, _, forgets: &join::Forgets, cx| {
+            root.show(Sheet::ForgetNetwork(forgets.0), cx)
+        }));
         let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
         let drawn = drawn::Drawn::new(&shared, cx);
         subscriptions.push(drawn.as_networks_change(Self::keep_listed_pages, cx));
@@ -2070,7 +2073,13 @@ impl Root {
             self.shut_scan(cx);
             return true;
         }
-        match join::step(*self.shared.screen.read(cx).get()) {
+        let step = join::step(*self.shared.screen.read(cx).get());
+        let sheet_over_the_join = step.is_some() & self.sheet.is_some();
+        if sheet_over_the_join {
+            self.close_sheet(cx);
+            return true;
+        }
+        match step {
             Some(join::Step::Node) => return false,
             // iOS's Back is only the swipe, which the account step refuses
             // as Expo's code does (`gestureEnabled: false`): its way out is
@@ -2191,7 +2200,11 @@ impl Root {
         let screen = *self.shared.screen.read(cx).get();
         if let Some(step) = join::step(screen) {
             let connecting = self.shared.session.read(cx).get().connecting;
-            let back = [self.scan.is_some(), step != join::Step::Node];
+            let back = [
+                self.scan.is_some(),
+                self.sheet.is_some(),
+                step != join::Step::Node,
+            ];
             let steps = Steps {
                 back: back.into_iter().filter(|is_one| *is_one).count(),
                 forward: 0,
@@ -2830,6 +2843,34 @@ impl Root {
         }
     }
 
+    /// The sheet up, or one going, over the screen in `edges`.
+    fn sheet_over(
+        &mut self,
+        edges: &gpui_kit::Edges<gpui_kit::Pixels>,
+        window: &mut Window,
+        palette: look::Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.drawn_sheet.is_none() {
+            self.sheet_height.set(None);
+        }
+        let sheet = motion::idiom().sheet;
+        let comes_and_goes = (sheet, sheet);
+        let shown = motion::follow(
+            &mut self.drawn_sheet,
+            self.sheet,
+            comes_and_goes,
+            window,
+            cx,
+        )?;
+        let mut at = sheet_at(shown.at(), &self.sheet_height, true, edges, window);
+        let under_the_finger = self.sheet_held(cx).filter(|_| !shown.leaving);
+        if let Some(held) = under_the_finger {
+            at.progress = held;
+        }
+        self.sheet(shown.what, at, window, palette, cx)
+    }
+
     /// The sheet up, drawn where `at` says: the frame over the window with
     /// its content. Add a device going draws what it showed as it went.
     fn sheet(
@@ -3395,6 +3436,24 @@ impl Root {
     }
 }
 
+fn sheet_at(
+    (progress, slides, leaving): (f32, bool, bool),
+    height: &Rc<Cell<Option<gpui_kit::Pixels>>>,
+    drags: bool,
+    edges: &gpui_kit::Edges<gpui_kit::Pixels>,
+    window: &Window,
+) -> sheet::At {
+    sheet::At {
+        bottom: edges.bottom,
+        room: window.viewport_size().height - edges.top,
+        progress,
+        slides,
+        leaving,
+        height: height.clone(),
+        drags,
+    }
+}
+
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -3471,8 +3530,11 @@ impl Render for Root {
                 .pr(edges.right)
                 .pb(edges.bottom)
                 .child(self.join.clone());
+            let join = self.covers.ground(join);
+            let sheet = self.sheet_over(&edges, window, palette, cx);
             return root
-                .child(self.covers.ground(join))
+                .child(join)
+                .children(sheet)
                 .children(notice.map(|notice| notice.drawn))
                 .children(passing);
         }
@@ -3542,31 +3604,7 @@ impl Render for Root {
             window,
             cx,
         ));
-        let room = viewport.height - edges.top;
-        let sheet = motion::idiom().sheet;
-        let sheets = (sheet, sheet);
-        let at = |(progress, slides, leaving), height: &Rc<Cell<_>>, drags| sheet::At {
-            bottom: edges.bottom,
-            room,
-            progress,
-            slides,
-            leaving,
-            height: height.clone(),
-            drags,
-        };
-        if self.drawn_sheet.is_none() {
-            self.sheet_height.set(None);
-        }
-        if let Some(shown) = motion::follow(&mut self.drawn_sheet, self.sheet, sheets, window, cx) {
-            let mut at = at(shown.at(), &self.sheet_height, true);
-            // under the finger, where it has it
-            if let Some(held) = self.sheet_held(cx).filter(|_| !shown.leaving) {
-                at.progress = held;
-            }
-            if let Some(sheet) = self.sheet(shown.what, at, window, palette, cx) {
-                root = root.child(sheet);
-            }
-        }
+        root = root.children(self.sheet_over(&edges, window, palette, cx));
         let alerts = (motion::ALERT_IN, motion::ALERT_OUT);
         let alert = self.alert.clone();
         if let Some(shown) = motion::follow(&mut self.drawn_alert, alert, alerts, window, cx) {
@@ -3577,8 +3615,11 @@ impl Render for Root {
         if self.drawn_consent.is_none() {
             self.consent_height.set(None);
         }
-        if let Some(shown) = motion::follow(&mut self.drawn_consent, asked, sheets, window, cx) {
-            let at = at(shown.at(), &self.consent_height, false);
+        let sheet = motion::idiom().sheet;
+        if let Some(shown) =
+            motion::follow(&mut self.drawn_consent, asked, (sheet, sheet), window, cx)
+        {
+            let at = sheet_at(shown.at(), &self.consent_height, false, &edges, window);
             root = root.child(self.consent_sheet(shown.what, at, palette, cx));
         }
         root.children(notice.map(|notice| notice.drawn))

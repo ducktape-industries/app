@@ -5,6 +5,7 @@
 use super::about;
 use super::field::{Field, Under};
 use super::look::{self, Labelled as _, Palette, Spoken as _};
+use super::network;
 use super::row::{self, Row};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{READS_ACCESS, has_address};
@@ -14,7 +15,7 @@ use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
 use ducktape_host::session::{
-    AccountStep, Linking, Screen, SessionState, Shared, Typed, Uninvited,
+    AccountStep, KnownNetwork, Linking, Screen, SessionState, Shared, Typed, Uninvited,
 };
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
@@ -94,6 +95,9 @@ pub struct Stayed;
 
 pub(super) struct Scans;
 
+/// The × beside a network in Recent: whether to forget it is asked first, by its `network::key`.
+pub(super) struct Forgets(pub(super) &'static str);
+
 /// The join's screens.
 pub struct Join {
     shared: Shared,
@@ -105,6 +109,8 @@ pub struct Join {
     pub(super) scroll: ScrollHandle,
     /// The name step was opened from Settings, and its Back goes there.
     from_settings: bool,
+    /// The address form was drawn since this step began: a node given there is reached with it on screen.
+    form: bool,
     recovery: recovery::Fields,
     _subscriptions: Vec<Subscription>,
 }
@@ -181,11 +187,13 @@ impl Join {
             name_keys,
             scroll: ScrollHandle::new(),
             from_settings: false,
+            form: false,
             recovery: recovery::Fields::new(window, cx),
             _subscriptions: subscriptions,
         };
         join.screen_moved(window, cx);
-        if last.is_none() && step(*join.shared.screen.read(cx).get()) == Some(Step::Node) {
+        let asks_for_an_address = join.shown(cx) == Some(Step::Node) && join.reached(cx).is_none();
+        if last.is_none() && asks_for_an_address {
             join.node.update(cx, |node, cx| node.focus(window, cx));
         }
         join
@@ -207,8 +215,8 @@ impl Join {
         }
     }
 
-    fn switching(&self, cx: &Context<Self>) -> bool {
-        step(*self.shared.screen.read(cx).get()).is_none()
+    fn switching(&self, cx: &App) -> bool {
+        self.shown(cx).is_none()
     }
 
     /// The address screen as it first opens: nothing typed or refused, scrolled to its top (the
@@ -357,6 +365,9 @@ impl Join {
         if matches!(shown, None | Some(Step::Node)) {
             self.from_settings = false;
         }
+        if shown != Some(Step::Node) {
+            self.form = false;
+        }
         for (field, on) in [(&self.node, Step::Node), (&self.name, Step::Name)] {
             if shown != Some(on) && field.read(cx).focus_handle(cx).is_focused(window) {
                 window.blur(cx);
@@ -372,46 +383,112 @@ impl Join {
         cx.notify();
     }
 
-    fn node_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let palette = look::palette(cx);
-        let t = Tongue::of(cx);
-        let session = self.shared.session.read(cx).get().clone();
+    fn unlocking(&self, cx: &App) -> bool {
+        matches!(self.shared.screen.read(cx).get(), Screen::Unlock { .. })
+    }
+
+    /// Why the address step got nowhere, as its field says it.
+    fn problem(&self, cx: &App) -> Option<Phrase> {
+        let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
-        let switching = self.switching(cx);
-        let unlocking = matches!(self.shared.screen.read(cx).get(), Screen::Unlock { .. });
-        let problem = match switching {
+        match self.switching(cx) {
             true => Some(session.unreached.clone())
                 .filter(|said| !said.is_empty())
                 .or_else(|| self.refused.clone()),
             false => [&session.endpoint_error, &session.unreached, &session.error]
                 .into_iter()
-                .chain(unlocking.then_some(&account.error))
+                .chain(self.unlocking(cx).then_some(&account.error))
                 .find(|said| !said.is_empty())
                 .cloned(),
         }
-        .map(|said| said.of(t).clone());
-        let known = self.shared.known.read(cx).get().clone();
-        let reaching = if session.connecting {
-            Some(host_of(known.named(&session.reaching).of(t)).to_owned())
-        } else if unlocking && problem.is_none() {
-            Some(host_of(known.named(&session.connected_rpc).of(t)).to_owned())
-        } else {
-            None
+    }
+
+    /// The node being reached, as this phone names it.
+    fn reached(&self, cx: &App) -> Option<String> {
+        let session = self.shared.session.read(cx).get();
+        let known = self.shared.known.read(cx).get();
+        let node = match session.connecting {
+            true => &session.reaching,
+            false if self.unlocking(cx) & self.problem(cx).is_none() => &session.connected_rpc,
+            false => return None,
         };
+        Some(host_of(known.named(node).of(Tongue::of(cx))).to_owned())
+    }
+
+    /// The node reached with no address asked for: the one this phone opens with, or a link's. Its
+    /// wait stands alone, for a form drawn meanwhile would ask for what is known and go again.
+    fn reached_unasked(&self, cx: &App) -> Option<String> {
+        let nothing_to_say = self.problem(cx).is_none();
+        self.reached(cx).filter(|_| nothing_to_say & !self.form)
+    }
+
+    fn reaching_step(&self, host: &str, cx: &mut Context<Self>) -> Div {
+        let palette = look::palette(cx);
+        let said = reaching(host, Tongue::of(cx));
+        let words = palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+            .text_center()
+            .heads("join/reaching", 1, said)
+            .debug_selector(|| "join/reaching".to_owned());
+        div()
+            .flex_grow(1.)
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(look::GUTTER))
+            .child(div().flex_1())
+            .child(loading_circle(px(look::ICON_HIT), palette.muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .pt(px(look::gap::LG))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(look::gap::SM))
+                    .child(words)
+                    .child(self.stops_reaching(palette, cx)),
+            )
+    }
+
+    fn stops_reaching(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = Tongue::of(cx);
+        button(
+            "join/cancel",
+            t.says("Cancel", "취소"),
+            Kind::Quiet,
+            None,
+            false,
+            palette,
+        )
+        .on_press(cx.listener(|this, _, _, cx| this.leave(cx)))
+    }
+
+    fn node_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let palette = look::palette(cx);
+        let t = Tongue::of(cx);
+        let session = self.shared.session.read(cx).get().clone();
+        let switching = self.switching(cx);
+        let problem = self.problem(cx).map(|said| said.of(t).clone());
+        let known = self.shared.known.read(cx).get().clone();
+        let reaching = self.reached(cx);
         let focused = self.node.read(cx).focus_handle(cx).is_focused(window);
         let (title, said) = match switching {
             true => (
                 None,
                 t.says(
                     format!(
-                        "This phone stays on {} until the switch is done. If the other network has \
-                         no account for this phone yet, you can make a new one there, or approve this \
-                         phone from a computer that is signed in.",
+                        "This phone stays on {} until the switch is done. If you have an account on \
+                         the other network, approve this phone next from a device that is signed in. \
+                         If not, some networks let you make one, and others need an invite.",
                         session.network
                     ),
                     format!(
-                        "전환이 끝날 때까지 이 휴대폰은 {}에 그대로 있습니다. 다른 네트워크에 이 휴대폰의 \
-                         계정이 아직 없으면, 거기서 새로 만들거나 로그인된 컴퓨터에서 이 휴대폰을 승인하세요.",
+                        "전환이 끝날 때까지 이 휴대폰은 {}에 그대로 있습니다. 다른 네트워크에 계정이 있으면, \
+                         다음 화면에서 로그인된 다른 기기로 이 휴대폰을 승인하세요. 없으면 바로 만들 수 있는 곳도 \
+                         있고, 초대를 받아야 하는 곳도 있습니다.",
                         session.network
                     ),
                 ),
@@ -419,10 +496,10 @@ impl Join {
             false => (
                 Some(t.says("Join a network", "네트워크 참여")),
                 t.says(
-                    "If the network has no account for this phone yet, you can make a new one here, \
-                     or approve this phone from a computer that is signed in.",
-                    "네트워크에 이 휴대폰의 계정이 아직 없으면, 여기서 새로 만들거나 로그인된 컴퓨터에서 \
-                     이 휴대폰을 승인하세요.",
+                    "Already have an account there? Approve this phone next from a device that is \
+                     signed in. If not, some networks let you make one, and others need an invite.",
+                    "그 네트워크에 계정이 있으면, 다음 화면에서 로그인된 다른 기기로 이 휴대폰을 승인하세요. \
+                     없으면 바로 만들 수 있는 곳도 있고, 초대를 받아야 하는 곳도 있습니다.",
                 ),
             ),
         };
@@ -537,19 +614,8 @@ impl Join {
             });
         top = top.child(detent(verification)).child(connect.w_full());
         if busy && !switching {
-            top = top.child(
-                div().flex().justify_center().child(
-                    button(
-                        "join/cancel",
-                        t.says("Cancel", "취소"),
-                        Kind::Quiet,
-                        None,
-                        false,
-                        palette,
-                    )
-                    .on_press(cx.listener(|this, _, _, cx| this.leave(cx))),
-                ),
-            );
+            top =
+                top.child((div().flex().justify_center()).child(self.stops_reaching(palette, cx)));
         }
         let mut body = look::scrolls("join", t.says("Join a network", "네트워크 참여"), palette)
             .flex_grow(1.)
@@ -575,8 +641,7 @@ impl Join {
             );
         }
         for (at, network) in networks.iter().enumerate() {
-            let node = network.node_in_use();
-            body = body.child(self.recent(at, node, &session.connected_rpc, palette, cx));
+            body = body.child(self.recent(at, network, palette, cx));
         }
         div()
             .flex_grow(1.)
@@ -590,12 +655,12 @@ impl Join {
     fn recent(
         &self,
         at: usize,
-        node: &ducktape_host::backend::RecentEndpoint,
-        current: &str,
+        network: &KnownNetwork,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
+        let node = network.node_in_use();
         let url = node.url.clone();
         let title = if node.network.is_empty() {
             node.host().to_owned()
@@ -604,15 +669,15 @@ impl Join {
         };
         let title = Words::as_is(title);
         let caption = has_address(&node.url).then(|| Words::as_is(node.url.clone()));
-        let current = (node.url == current).then(|| t.says("Current", "현재"));
-        let forgotten = node.url.clone();
+        let current = (network.current()).then(|| t.says("Current", "현재"));
+        let named = network::key(network);
         let forget = div()
             .id(SharedString::from(format!("join/forget/{at}")))
             .control(
                 Role::Button,
                 t.says(
-                    format!("Forget {}", node.named()),
-                    format!("{} 잊기", node.named()),
+                    format!("Forget {}", network.label()),
+                    format!("{} 잊기", network.label()),
                 ),
             )
             .debug_selector(move || format!("join/forget/{at}"))
@@ -627,11 +692,7 @@ impl Join {
                     .size(px(look::ICON_HIT))
                     .text_color(palette.muted()),
             )
-            .on_press(cx.listener(move |this, _, _, cx| {
-                this.shared
-                    .session
-                    .update(cx, |session, cx| session.forget(&forgotten, cx));
-            }));
+            .on_press(cx.listener(move |_, _, _, cx| cx.emit(Forgets(named))));
         let forget = a11y::keyboard(forget, palette.foreground());
         let beside = Words::joined(caption.iter().chain(&current).cloned(), ". ");
         let pick = div()
@@ -1139,6 +1200,7 @@ impl Join {
 
 impl EventEmitter<Stayed> for Join {}
 impl EventEmitter<Scans> for Join {}
+impl EventEmitter<Forgets> for Join {}
 
 impl Render for Join {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1147,7 +1209,14 @@ impl Render for Join {
             Some(Step::Name) => self.name_step(window, cx),
             Some(Step::Recover) => self.recover_step(window, cx),
             Some(Step::Phrase) => self.phrase_step(window, cx),
-            Some(Step::Node) | None => self.node_step(window, cx),
+            Some(Step::Node) => match self.reached_unasked(cx) {
+                Some(host) => self.reaching_step(&host, cx),
+                None => {
+                    self.form = true;
+                    self.node_step(window, cx)
+                }
+            },
+            None => self.node_step(window, cx),
         }
     }
 }
@@ -1365,6 +1434,8 @@ pub(super) mod tests {
     use ducktape_host::session::tests::joining;
     use gpui_kit::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext};
     use noded_client::join::Unjoined;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::time::Duration;
 
     #[test]
@@ -1631,17 +1702,75 @@ pub(super) mod tests {
         let recent = shared.known.read_with(cx, |known, _| known.get().recent());
         assert_eq!(recent.first().map(|node| node.url.as_str()), Some(ORIGIN));
 
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let heard = asked.clone();
+        let _hears = cx.update(|_, cx| {
+            cx.subscribe(&join, move |_, asks: &Forgets, _| {
+                heard.borrow_mut().push(asks.0)
+            })
+        });
         press(cx, "join/forget/0");
+        let known = shared.known.read_with(cx, |known, _| known.get().clone());
+        assert_eq!(known.networks.len(), 1, "× forgot it unasked");
+        let named = ducktape_host::session::known_networks(&known.networks);
+        assert_eq!(*asked.borrow(), [network::key(&named[0])]);
         let after = shared
             .session
             .read_with(cx, |session, _| session.get().clone());
-        let known = shared.known.read_with(cx, |known, _| known.get().clone());
-        assert!(known.networks.is_empty(), "× forgot nothing");
         assert!(
             !after.connecting && !after.connected,
-            "× reached the node it forgot"
+            "× reached the node it is beside"
         );
         assert_eq!(screen(cx), Screen::Connect);
+    }
+
+    #[gpui_kit::test]
+    fn a_node_nobody_gave_is_waited_for_with_no_form_and_one_given_keeps_the_form(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        (shared.session).update(cx, |session, cx| session.connect(ORIGIN.into(), cx));
+        let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
+        cx.run_until_parked();
+        let drawn = |cx: &mut VisualTestContext| {
+            ["join/reaching", "join/node"].map(|id| cx.debug_bounds(id).is_some())
+        };
+        assert_eq!(drawn(cx), [true, false], "asked for an address it has");
+        press(cx, "join/cancel");
+        assert_eq!(drawn(cx), [false, true]);
+
+        cx.update(|window, cx| {
+            let field = join.read(cx).node.clone();
+            field.update(cx, |field, cx| field.set_value(ORIGIN, window, cx));
+        });
+        press(cx, "join/connect");
+        let connecting = (shared.session).read_with(cx, |session, _| session.get().connecting);
+        assert!(connecting, "Continue reached nothing");
+        assert_eq!(drawn(cx), [false, true], "the form went at Continue");
+    }
+
+    #[gpui_kit::test]
+    fn whether_passkeys_work_here_is_known_before_a_network_and_after_it_is_left(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::contract::testing::passkeys_for_test;
+        passkeys_for_test(Some(Err(phrase(
+            "Not at this address.",
+            "이 주소에서는 안 됩니다.",
+        ))));
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let (_join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
+        let offers = |cx: &mut VisualTestContext| {
+            (shared.account).read_with(cx, |account, _| account.offers_passkeys())
+        };
+        until(cx, |cx| !offers(cx));
+        (shared.account).update(cx, |account, cx| account.leave_network(cx));
+        assert!(!offers(cx), "left with the network");
+        passkeys_for_test(None);
     }
 
     #[gpui_kit::test]

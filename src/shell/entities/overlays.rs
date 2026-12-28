@@ -5,7 +5,7 @@
 //! over the window in front; the rest open on the console or in a dialog window.
 //! Its methods are the one writer; it closes itself when the network is
 //! left (its `Session` observer).
-use super::{Session, SessionState};
+use super::{Session, SessionState, Windows};
 use ducktape_host::backend::NetworkPlace;
 use ducktape_host::locale::Both;
 use gpui_kit::{App, Context, Entity, Subscription};
@@ -215,6 +215,8 @@ pub(crate) struct ActSpot {
     pub(crate) chain: String,
     pub(crate) instance: u64,
     pub(crate) key: u64,
+    /// The act's own word for itself, which its row's Enter says.
+    pub(crate) name: String,
     pub(crate) title: String,
     pub(crate) inputs: Vec<(String, String)>,
     pub(crate) values: Vec<String>,
@@ -250,6 +252,7 @@ fn network_key(action: &ducktape_host::session::NetworkAction) -> String {
         NetworkAction::Apart(url) => format!("apart/{url}"),
         NetworkAction::Move(url, to) => format!("move/{url}/{to}"),
         NetworkAction::Forget(url) => format!("forget/{url}"),
+        NetworkAction::Leave(url) => format!("leave/{url}"),
         NetworkAction::Verify(on) => format!("verify/{on}"),
     }
 }
@@ -319,12 +322,35 @@ impl SpotRow {
     }
 }
 
+/// The network whose page Settings shows, and whether it stands at the question before the network is forgotten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NetworkShown {
+    pub(crate) place: NetworkPlace,
+    pub(crate) forgets: Option<Forgets>,
+}
+
+/// Forgetting a network, asked first. `Leaving`: a window here is on it, as the question was opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Forgets {
+    Leaving,
+    Unopened,
+}
+
+impl Forgets {
+    pub(crate) fn of(place: &NetworkPlace, windows: &Windows, cx: &App) -> Self {
+        match windows.is_on(place, cx) {
+            true => Self::Leaving,
+            false => Self::Unopened,
+        }
+    }
+}
+
 pub(crate) struct Overlays {
     session: Option<Entity<Session>>,
     open: Option<Overlay>,
     page: SettingsPage,
     devices_opened: bool,
-    network: Option<NetworkPlace>,
+    network: Option<NetworkShown>,
     left_by_keys: bool,
     _session: Option<Subscription>,
 }
@@ -479,23 +505,44 @@ impl Overlays {
         });
     }
 
-    pub(crate) fn network(&self) -> Option<&NetworkPlace> {
+    pub(crate) fn network(&self) -> Option<&NetworkShown> {
         self.network.as_ref()
     }
 
     pub(crate) fn show_network(this: &Entity<Self>, network: Option<NetworkPlace>, cx: &mut App) {
-        this.update(cx, |overlays, cx| {
-            if overlays.network != network {
-                overlays.network = network;
-                cx.notify();
-            }
+        let shown = network.map(|place| NetworkShown {
+            place,
+            forgets: None,
         });
+        this.update(cx, |overlays, cx| overlays.shows(shown, cx));
     }
 
-    /// How many screens stand here over the window's own: what covers it, and a network's page in it.
+    /// The question before the network at `place` is forgotten, over its page.
+    pub(crate) fn ask_to_forget(
+        this: &Entity<Self>,
+        place: NetworkPlace,
+        forgets: Forgets,
+        cx: &mut App,
+    ) {
+        let shown = NetworkShown {
+            place,
+            forgets: Some(forgets),
+        };
+        this.update(cx, |overlays, cx| overlays.shows(Some(shown), cx));
+    }
+
+    fn shows(&mut self, network: Option<NetworkShown>, cx: &mut Context<Self>) {
+        if self.network != network {
+            self.network = network;
+            cx.notify();
+        }
+    }
+
+    /// How many screens stand here over the window's own: what covers it, a network's page in it, and its question.
     pub(crate) fn steps_back(&self) -> usize {
+        let asks = (self.network.as_ref()).is_some_and(|network| network.forgets.is_some());
         match self.open.is_some_and(Overlay::covers) {
-            true => 1 + usize::from(self.network.is_some()),
+            true => 1 + usize::from(self.network.is_some()) + usize::from(asks),
             false => 0,
         }
     }
@@ -505,6 +552,13 @@ impl Overlays {
         let _timed = timed();
         let was_covered = self.steps_back() > 0;
         match self.network.take() {
+            Some(asked) if asked.forgets.is_some() => {
+                let page = NetworkShown {
+                    forgets: None,
+                    ..asked
+                };
+                self.shows(Some(page), cx);
+            }
             Some(_) => cx.notify(),
             None => self.set(None, cx),
         }
@@ -583,7 +637,9 @@ mod tests {
             founded: 1,
             genesis: None,
         };
-        let shown = |cx: &mut TestAppContext| overlays.read_with(cx, |it, _| it.network().cloned());
+        let shown = |cx: &mut TestAppContext| {
+            overlays.read_with(cx, |it, _| it.network().map(|shown| shown.place.clone()))
+        };
         let networks = Overlay::Settings(SettingsPage::Networks);
         overlays.update(cx, |it, cx| it.open(networks, cx));
         cx.update(|cx| Overlays::show_network(&overlays, Some(place.clone()), cx));
@@ -597,6 +653,40 @@ mod tests {
             None,
             "Settings closed forgets the network it showed"
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_question_before_a_network_is_forgotten_is_one_step_over_its_page(
+        cx: &mut TestAppContext,
+    ) {
+        let (_session, overlays) = overlays(cx);
+        let place = NetworkPlace {
+            network: "testkit".into(),
+            founded: 1,
+            genesis: None,
+        };
+        let networks = Overlay::Settings(SettingsPage::Networks);
+        overlays.update(cx, |it, cx| it.open(networks, cx));
+        cx.update(|cx| Overlays::show_network(&overlays, Some(place.clone()), cx));
+        cx.update(|cx| Overlays::ask_to_forget(&overlays, place, Forgets::Leaving, cx));
+        let stands = |cx: &mut TestAppContext| {
+            overlays.read_with(cx, |it, _| {
+                let asks = it.network().map(|shown| shown.forgets.is_some());
+                (it.steps_back(), asks)
+            })
+        };
+        let mut walked = vec![stands(cx)];
+        for _ in 0..3 {
+            overlays.update(cx, |it, cx| it.step_back(cx));
+            walked.push(stands(cx));
+        }
+        let steps = [(3, Some(true)), (2, Some(false)), (1, None), (0, None)];
+        assert_eq!(
+            walked, steps,
+            "× Back does not walk the question's own steps"
+        );
+        overlays.update(cx, |it, cx| it.open(networks, cx));
+        assert_eq!(stands(cx), (1, None), "Settings opened again still asks");
     }
 
     #[gpui_kit::test]

@@ -423,3 +423,43 @@ fn forgetting_the_network_in_hand_leaves_for_an_empty_join(cx: &mut TestAppConte
     assert_eq!(typed, "", "the address of the network forgotten");
     assert!(drawn("join/connect", cx));
 }
+
+#[gpui_kit::test]
+fn recent_on_the_join_forgets_a_network_only_once_answered(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_north(cx);
+    (shared.session).update(cx, |session, cx| session.disconnect(cx));
+    run_out(cx);
+    let known = nodes(&shared, cx);
+    click("join/forget/0", cx);
+    assert!(drawn("forget/yes", cx));
+    root.update(cx, |root, cx| root.back(cx));
+    run_out(cx);
+    assert!(!drawn("forget/yes", cx), "Back left the question up");
+    assert_eq!(nodes(&shared, cx), known);
+
+    click("join/forget/0", cx);
+    click("forget/yes", cx);
+    assert_eq!(sheet_up(&root, cx).0, None);
+    let left = ["join/forget/0", "join/forget/1"].map(|row| drawn(row, cx));
+    assert_eq!(left, [true, false]);
+    assert!(nodes(&shared, cx).len() < known.len());
+}
+
+#[gpui_kit::test]
+fn the_question_over_the_join_takes_the_keys_and_escape_gives_them_back(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_north(cx);
+    (shared.session).update(cx, |session, cx| session.disconnect(cx));
+    run_out(cx);
+    let known = nodes(&shared, cx);
+    cx.simulate_keystrokes("tab");
+    frames(cx);
+    told::tab_to("Button Forget south", cx);
+    told::press("enter", cx);
+    run_out(cx);
+    assert_eq!(told::with_the_keys(cx), "Dialog Forget south?");
+    cx.simulate_keystrokes("escape");
+    run_out(cx);
+    assert_eq!(sheet_up(&root, cx).0, None);
+    assert_eq!(told::with_the_keys(cx), "Button Forget south");
+    assert_eq!(nodes(&shared, cx), known);
+}

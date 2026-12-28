@@ -589,10 +589,12 @@ impl Account {
         self.approve_found = None;
         self.let_in = None;
         let welcome = self.state.welcome;
+        let passkeys_refused = self.state.passkeys_refused.clone();
         self.edit(
             |state| {
                 *state = AccountState {
                     welcome,
+                    passkeys_refused,
                     ..AccountState::default()
                 }
             },
@@ -698,7 +700,9 @@ impl Account {
         self.tell_an_only_key(cx);
     }
 
-    fn ask_passkeys(&mut self, cx: &mut Context<Self>) {
+    /// Whether passkeys work where the app runs. No network says it, so it is asked before there is one,
+    /// and leaving one keeps the answer.
+    pub(super) fn ask_passkeys(&mut self, cx: &mut Context<Self>) {
         let Some(passkeys) = contract::os().passkeys() else {
             return;
         };

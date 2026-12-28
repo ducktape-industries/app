@@ -4,6 +4,7 @@
 
 use super::{KnownState, SessionState, Wearer};
 use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
+use crate::locale::{Both, Tongue, Words};
 use crate::render::Worn;
 use std::collections::BTreeMap;
 
@@ -40,10 +41,21 @@ pub enum NetworkAction {
     Apart(String),
     /// Stand this node's network before the network at this place on the rail, last past the end.
     Move(String, usize),
-    /// Take this node off the list.
+    /// Take this node off the list, its network keeping another.
     Forget(String),
+    /// Forget this node's network with every node of it, left first where it is open. A shell asks the person before it
+    /// ([`KnownNetwork::asks_to_forget`]).
+    Leave(String),
     /// Verify everything on the node in hand, or stop.
     Verify(bool),
+}
+
+/// What is asked before a network is forgotten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForgetAsk {
+    pub title: Words,
+    pub said: Words,
+    pub forget: Words,
 }
 
 /// Where rows are drawn: a switcher only switches, the rail's tile menu switches and opens apart,
@@ -112,9 +124,7 @@ pub fn node_of_chain(records: &[NetworkRecord], chain: &str) -> Option<String> {
 pub fn nodes_of_chain(records: &[NetworkRecord], chain: &str) -> Vec<String> {
     let network = (known_networks(records).into_iter())
         .find(|network| network.chain().as_deref() == Some(chain));
-    network.map_or_else(Vec::new, |network| {
-        network.nodes.into_iter().map(|node| node.url).collect()
-    })
+    network.map_or_else(Vec::new, |network| network.urls())
 }
 
 /// The chain id of the network `url` is a node of.
@@ -138,6 +148,11 @@ impl KnownNetwork {
     /// The node a path that wants one node of this network reaches: its most recent.
     pub fn node(&self) -> &str {
         &self.nodes[0].url
+    }
+
+    /// Where its nodes are reached, most recent first.
+    pub fn urls(&self) -> Vec<String> {
+        self.nodes.iter().map(|node| node.url.clone()).collect()
     }
 
     /// The node at `url` is one of its nodes.
@@ -199,14 +214,50 @@ impl KnownNetwork {
         }
     }
 
-    /// What the manager offers on one of its nodes: reaching it unless it is in hand, forgetting it.
+    /// What the manager offers on one of its nodes: reaching it and forgetting it, unless it is in hand. The last node
+    /// is forgotten only with the network, which is asked for by itself ([`NetworkAction::Leave`]).
     pub fn node_offers(&self, node: &RecentEndpoint) -> Vec<NetworkAction> {
         let in_hand = self.in_hand.as_deref() == Some(node.url.as_str());
-        (!in_hand)
-            .then(|| NetworkAction::Switch(node.url.clone()))
-            .into_iter()
-            .chain(std::iter::once(NetworkAction::Forget(node.url.clone())))
+        if in_hand {
+            return Vec::new();
+        }
+        let keeps_another = self.nodes.len() > 1;
+        let forget = keeps_another.then(|| NetworkAction::Forget(node.url.clone()));
+        std::iter::once(NetworkAction::Switch(node.url.clone()))
+            .chain(forget)
             .collect()
+    }
+
+    /// What a person reads before this network is forgotten here: what goes, what stays, and what coming back takes.
+    /// `leaves` says a window here is on it; `device` names what they hold.
+    pub fn asks_to_forget(&self, leaves: bool, device: Both<&str>, t: Tongue) -> ForgetAsk {
+        let name = self.label();
+        let (here, here_ko) = (device.of(Tongue::English), device.of(Tongue::Korean));
+        let (goes, goes_ko) = match leaves {
+            true => (
+                format!("This {here} leaves {name} and drops its nodes and notification choices."),
+                format!(
+                    "이 {here_ko}에서 {name} 네트워크를 떠나고, 저장해 둔 노드와 알림 설정을 지웁니다."
+                ),
+            ),
+            false => (
+                format!(
+                    "This {here} drops the nodes and notification choices it keeps for {name}."
+                ),
+                format!("이 {here_ko}에 저장해 둔 {name} 네트워크의 노드와 알림 설정을 지웁니다."),
+            ),
+        };
+        ForgetAsk {
+            title: t.says(
+                format!("Forget {name}?"),
+                format!("{name} 네트워크를 잊을까요?"),
+            ),
+            said: t.says(
+                format!("{goes} The network, your account on it and this {here}'s key stay, so you can join again with the address of any of its nodes."),
+                format!("{goes_ko} 네트워크와 내 계정, 이 {here_ko}의 키는 그대로 남아, 노드 주소만 있으면 언제든 다시 참여할 수 있습니다."),
+            ),
+            forget: t.says("Forget this network", "이 네트워크 잊기"),
+        }
     }
 
     /// Its nodes other than the one in hand, which the node menu reaches.
@@ -410,18 +461,16 @@ mod tests {
         assert!(away.offers(Surface::Manager, false).is_empty());
         assert_eq!(
             away.node_offers(&away.nodes[0]),
-            [
-                NetworkAction::Switch("http://there".into()),
-                NetworkAction::Forget("http://there".into()),
-            ]
+            [NetworkAction::Switch("http://there".into())],
+            "× a network's last node is forgotten by itself, and the network goes unasked"
         );
         assert_eq!(
             home.offers(Surface::Manager, true),
             [NetworkAction::Verify(true)]
         );
-        assert_eq!(
-            home.node_offers(&home.nodes[0]),
-            [NetworkAction::Forget("http://here".into())]
+        assert!(
+            home.node_offers(&home.nodes[0]).is_empty(),
+            "× the node in hand is forgotten under the app"
         );
         assert_eq!(
             home.node_offers(&home.nodes[1]),

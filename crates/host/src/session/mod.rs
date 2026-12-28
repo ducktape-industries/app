@@ -53,7 +53,7 @@ pub use local_nodes::{
     forgotten as node_forgotten, removed as node_removed,
 };
 pub use networks::{
-    KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
+    ForgetAsk, KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
     names_beside_notices, networks_of, node_of_chain, nodes_of_chain,
 };
 pub use node::{
@@ -205,7 +205,11 @@ impl Net {
             let (screen, prefs, known) =
                 (screen.clone(), common.prefs.clone(), common.known.clone());
             let keys = common.keys.clone();
-            cx.new(|_| Account::new(screen, prefs, known, keys))
+            cx.new(|cx| {
+                let mut account = Account::new(screen, prefs, known, keys);
+                account.ask_passkeys(cx);
+                account
+            })
         };
         let session = {
             let (chain, account, screen) = (chain.clone(), account.clone(), screen.clone());

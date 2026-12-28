@@ -5,7 +5,7 @@ use super::super::super::entities::{Founding, NodeAt, Phase};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::super::teardown::Sheet;
+use super::super::teardown;
 use super::{Footer, LauncherLayer, LauncherScreen, narrow, walk};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
@@ -185,7 +185,7 @@ impl LauncherLayer {
         let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.teardown.read(cx).get();
-        let sheet = Sheet::of(state, self.teardown.entity(), &ink, t);
+        let sheet = teardown::sheet(state, self.teardown.entity(), &ink, t);
         self.frame(
             LauncherScreen {
                 id: "giving-up",

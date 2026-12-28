@@ -47,6 +47,7 @@ fn acted(
         chain,
         instance,
         key,
+        name: String::new(),
         title: String::new(),
         inputs: Vec::new(),
         values,

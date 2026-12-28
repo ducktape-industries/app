@@ -3,6 +3,7 @@
 
 use super::super::entities::{Phase, Teardown, TeardownState};
 use super::super::ink::*;
+use super::sheet::Sheet;
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_teardown::{
@@ -57,7 +58,7 @@ impl Said {
             },
             Ending::Keys => Said {
                 title: t.says(format!("Remove the key for {name} from this computer"), format!("이 컴퓨터에서 {name} 키 제거")),
-                lead: t.says(format!("Only this computer's key folder and device key for {name} go, in this order. Nothing on the network changes, and it keeps running on its own nodes."), format!("이 컴퓨터에 있는 {name}의 키 폴더와 기기 키만 이 순서대로 사라집니다. 네트워크에서는 아무것도 바뀌지 않고, 네트워크는 자기 노드에서 계속 돌아갑니다.")),
+                lead: t.says("Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes.", "아래 항목이 이 컴퓨터에서 이 순서대로 모두 사라집니다. 네트워크에서는 아무것도 바뀌지 않고, 네트워크는 자기 노드에서 계속 돌아갑니다."),
                 act: t.says("Remove key", "키 제거"),
                 under_way: t.says(format!("Removing the key for {name}"), format!("{name} 키 제거 중")),
                 ended: t.says(format!("Removed the key for {name}"), format!("{name} 키를 제거했습니다")),
@@ -114,8 +115,8 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
         Ending::Keys => (
             t.says("Remove this computer's key", "이 컴퓨터의 키 제거"),
             t.says(
-                format!("Deletes the key this computer signs with on {name}. The network and everyone on it carry on."),
-                format!("이 컴퓨터가 {name}에서 서명할 때 쓰는 키를 지웁니다. 네트워크와 그 위의 모든 사람은 그대로입니다."),
+                format!("Deletes the key this computer signs with on {name}, and this computer's halo there. An account with no other device or recovery key can't be used again by anyone. {next}"),
+                format!("이 컴퓨터가 {name}에서 서명할 때 쓰는 키와 이 컴퓨터의 halo를 지웁니다. 다른 기기나 복구 키가 없는 계정은 누구도 다시 쓸 수 없습니다. {next}"),
             ),
             t.says("Remove key…", "키 제거…"),
         ),
@@ -135,77 +136,23 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
     }
 }
 
-/// The sheet's parts, which Settings stacks in its pane and the launcher sets in its own frame.
-pub(super) struct Sheet {
-    pub(super) title: Words,
-    pub(super) lead: Words,
-    pub(super) body: Vec<AnyElement>,
-    pub(super) verbs: Vec<AnyElement>,
-}
-
 pub(super) fn sheet(
     state: &TeardownState,
     teardown: &Entity<Teardown>,
     ink: &Ink,
     t: Tongue,
-) -> AnyElement {
-    let sheet = Sheet::of(state, teardown, ink, t);
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(24.))
-        .text_color(ink.ink)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(crate::a11y::heading(
-                    sans(600, 20.).id("teardown-title"),
-                    2,
-                    sheet.title,
-                ))
-                .child(
-                    crate::a11y::live(
-                        note_text(ink.muted).id("teardown-lead"),
-                        Role::Status,
-                        accesskit::Live::Polite,
-                        sheet.lead.clone(),
-                    )
-                    .child(sheet.lead),
-                ),
-        )
-        .children(sheet.body)
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(12.))
-                .children(sheet.verbs),
-        )
-        .into_any_element()
-}
-
-impl Sheet {
-    pub(super) fn of(
-        state: &TeardownState,
-        teardown: &Entity<Teardown>,
-        ink: &Ink,
-        t: Tongue,
-    ) -> Sheet {
-        let name = state.ends.as_ref().map_or_else(
-            || t.says("this network", "이 네트워크"),
-            |ends| Words::as_is(ends.name.clone()),
-        );
-        let said = Said::on_the_sheet(state, &name, t);
-        let (title, lead) = titled(state, &said, t);
-        Sheet {
-            title,
-            lead,
-            body: body(state, &name, teardown, ink, t),
-            verbs: verbs(state, &said, teardown, ink, t),
-        }
+) -> Sheet {
+    let name = state.ends.as_ref().map_or_else(
+        || t.says("this network", "이 네트워크"),
+        |ends| Words::as_is(ends.name.clone()),
+    );
+    let said = Said::on_the_sheet(state, &name, t);
+    let (title, lead) = titled(state, &said, t);
+    Sheet {
+        title,
+        lead,
+        body: body(state, &name, teardown, ink, t),
+        verbs: verbs(state, &said, teardown, ink, t),
     }
 }
 
@@ -1059,7 +1006,7 @@ mod tests {
         assert!(
             named(
                 &confirming,
-                "Only this computer's key folder and device key for home-net go, in this order. Nothing on the network changes, and it keeps running on its own nodes."
+                "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes."
             ),
             "{confirming:?}"
         );
@@ -1479,7 +1426,7 @@ mod tests {
         let shown = drawn(&mut native);
         assert!(named(&shown, "Delete the network's keys"), "{shown:?}");
         assert!(!named(&shown, "Stop the node"), "{shown:?}");
-        let unchanged = "Only this computer's key folder and device key for home-net go, in this order. Nothing on the network changes, and it keeps running on its own nodes.";
+        let unchanged = "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes.";
         assert!(named(&shown, unchanged), "{shown:?}");
         let risk = "Delete /nodes/9c0d1e2f too. The network this node ran may stop for everyone, for good.";
         press(risk, &mut native);

@@ -393,6 +393,7 @@ pub(crate) fn listed(
                 chain: offered.chain,
                 instance: offered.instance,
                 key: act.key,
+                name: act.name,
                 title: title.clone(),
                 inputs,
                 values: Vec::new(),
@@ -1316,6 +1317,7 @@ mod act_tests {
                 chain: "pond-chain".into(),
                 instance: 4,
                 key: 9,
+                name: "Rename".into(),
                 title: "Rename · Plans".into(),
                 inputs: vec![
                     ("title".into(), "The new title".into()),

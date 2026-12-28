@@ -15,6 +15,7 @@ use crate::shell::keys;
 use ducktape_host::backend::SpotlightFrom;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::spotlight::{DrawnRow, SpotlightRows};
+use ducktape_host::session::NetworkAction;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -192,18 +193,7 @@ impl OverlayLayer {
             .is_some_and(|framing| framing.layout == crate::shell::layouts::DrawnLayout::Headless);
         let opens_another =
             headless & (picked.as_ref()).is_some_and(|row| matches!(row.spot, Spot::Open(_)));
-        let switches = picked.as_ref().is_some_and(|row| {
-            let switches_network = matches!(
-                row.spot,
-                Spot::Network(ducktape_host::session::NetworkAction::Switch(_))
-            );
-            row.held || switches_network
-        });
-        let opens = match switches {
-            true => t.says("Switch", "전환"),
-            false => t.says("Open", "열기"),
-        };
-        let mut verbs = vec![(opens, vec![Cap::Enter])];
+        let mut verbs = vec![(enters(picked.as_ref(), t), vec![Cap::Enter])];
         if opens_another {
             verbs.push((
                 t.says("New window", "새 창"),
@@ -794,12 +784,22 @@ fn address(picked: &Picked, here: &str) -> Option<String> {
     }
 }
 
+/// What Enter does to the row picked: an act of a view says it in the act's own word.
+fn enters(picked: Option<&SpotRow>, t: Tongue) -> Words {
+    let switches = t.says("Switch", "전환");
+    match picked.map(|row| (&row.spot, row.held)) {
+        Some((Spot::Act(act), _)) => Words::as_is(act.name.clone()),
+        Some((Spot::Network(NetworkAction::Switch(_)), _) | (_, true)) => switches,
+        Some(_) | None => t.says("Open", "열기"),
+    }
+}
+
 fn lead(spot: &Spot) -> IconName {
     use crate::backend::Appearance;
     match spot {
         Spot::Open(_) | Spot::Another(_) => IconName::WindowRestore,
-        Spot::Network(ducktape_host::session::NetworkAction::Add) => IconName::Plus,
-        Spot::Network(ducktape_host::session::NetworkAction::Manage) => IconName::Settings,
+        Spot::Network(NetworkAction::Add) => IconName::Plus,
+        Spot::Network(NetworkAction::Manage) => IconName::Settings,
         Spot::Network(_) => IconName::Globe,
         Spot::Link(_) => IconName::FileText,
         Spot::Act(_) => IconName::PanelLeft,

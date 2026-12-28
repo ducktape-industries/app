@@ -521,7 +521,7 @@ impl OverlayLayer {
                 false => ink.ink,
             })
             .cursor_pointer()
-            .on_click(cx.listener(|this, _, window, cx| this.stops_listening(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.listens_anew(window, cx)))
             .child(
                 crate::a11y::said_otherwise(mono(400, 13.))
                     .text_color(match waits {
@@ -620,6 +620,15 @@ impl OverlayLayer {
             _hears: hears,
             _leaves: leaves,
         });
+        self.stop(LISTENS, cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// The field pressed while it listens: whatever was pressed before, it waits for keys again.
+    fn listens_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(listening) = self.listening.as_mut() {
+            listening.stands = Stands::Listens;
+        }
         self.stop(LISTENS, cx).focus(window, cx);
         cx.notify();
     }
@@ -812,7 +821,11 @@ mod tests {
         let both = [told_as("T"), told_as("N")].join(", ");
         assert_eq!(as_it_came, format!("New tab, {both}"));
         press(&as_it_came, &mut native);
-        assert!(named(&drawn(&mut native), "New keys for New tab"));
+        press("New keys for New tab", &mut native);
+        assert!(
+            named(&drawn(&mut native), "New keys for New tab"),
+            "pressed again, it heard no more keys"
+        );
         presses("f9", &mut native);
         assert!(named(&drawn(&mut native), "New tab, F9"));
 

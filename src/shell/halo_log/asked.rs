@@ -28,6 +28,10 @@ impl Asked {
         }
     }
 
+    pub(in crate::shell) fn has_words(&self) -> bool {
+        !self.words.is_empty()
+    }
+
     pub(in crate::shell) fn takes(&self, line: &HaloLine) -> bool {
         let level = match self.least {
             Least::Any => true,

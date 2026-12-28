@@ -451,6 +451,9 @@ impl Root {
             NetworkAction::Forget(node) => {
                 session.update(cx, |session, cx| session.forget(&node, cx))
             }
+            NetworkAction::Leave(node) => {
+                session.update(cx, |session, cx| session.forget_network(&node, cx))
+            }
             NetworkAction::Verify(on) => {
                 session.update(cx, |session, cx| session.set_verification(on, cx))
             }

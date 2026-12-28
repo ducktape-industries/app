@@ -1,6 +1,6 @@
 //! What Enter runs in Search and what a row shows, over the app's own view.
-use super::{Enter, META_SHOWS, OverlayLayer, ROW, shows};
-use crate::shell::entities::{Entities, Overlay, SessionState, Spot};
+use super::{Enter, META_SHOWS, OverlayLayer, ROW, enters, shows};
+use crate::shell::entities::{ActSpot, Entities, Overlay, SessionState, Spot, SpotRow};
 use crate::shell::layers::WindowRoot;
 use crate::shell::layers::tests::{open_now, show};
 use crate::shell::panes_tests::{console, settle};
@@ -345,4 +345,36 @@ fn enter_runs_no_row_the_view_squeezed_or_put_where_nobody_sees_it() {
     assert!(!shows(place(-500., 0., 596.)));
     assert!(!shows(place(0., -40., 596.)), "above the first line");
     assert!(!shows(place(0., 900., 596.)), "below the last");
+}
+
+#[test]
+fn enter_is_named_for_what_it_does_and_an_act_by_its_own_name() {
+    use ducktape_host::locale::{Phrase, Tongue, Words};
+    use ducktape_host::session::NetworkAction;
+    let row = |spot, held| SpotRow {
+        kind: Phrase::default(),
+        title: Words::default(),
+        meta: Words::default(),
+        spot,
+        held,
+        network: None,
+    };
+    let remove = Spot::Act(ActSpot {
+        chain: "spotlight-acts".into(),
+        instance: 1,
+        key: 1,
+        name: "Remove".into(),
+        title: "Remove · Plans".into(),
+        inputs: Vec::new(),
+        values: Vec::new(),
+    });
+    let switch = Spot::Network(NetworkAction::Switch("http://a".into()));
+    let rows = [
+        row(remove, false),
+        row(switch, false),
+        row(Spot::Open("ducktape-industries/chat"), true),
+        row(Spot::Settings, false),
+    ];
+    let said = rows.map(|row| enters(Some(&row), Tongue::English).to_string());
+    assert_eq!(said, ["Remove", "Switch", "Switch", "Open"]);
 }
