@@ -1,5 +1,6 @@
 // The browser's key signs off the page's thread: the page starts one module worker on this same file, which loads the page's own bindings and module and runs `signSealed`.
 // A worker that fails refuses what it was asked and is let go; the next signature starts another.
+// The bindings import this file too, and Safari runs it again in the worker for that, since it keeps a worker's own script apart from what the script imports: the first run alone listens.
 
 const SIGNER = 'ducktape-signer';
 
@@ -42,7 +43,7 @@ export function signApart(bindings, module, seal, sealed, namespace, message) {
     });
 }
 
-if (typeof WorkerGlobalScope !== 'undefined' && self.name === SIGNER) {
+if (typeof WorkerGlobalScope !== 'undefined' && self.name === SIGNER && !self.onmessage) {
     let page = null;
     const load = async (bindings, module) => {
         const { initSync, signSealed } = await import(bindings);

@@ -408,6 +408,52 @@ pub(super) mod tests {
         }
     }
 
+    #[wasm_bindgen(inline_js = "
+        export async function refusedWhereTheFileRunsTwice(bindings, module, seal, sealed) {
+            const loaded = performance.getEntriesByType('resource').map(({ name }) => name);
+            const file = loaded.find(name => name.endsWith('/signer.js'));
+            const again = `export * from '${bindings}'; import '${file}?again';`;
+            const importing = URL.createObjectURL(new Blob([again], { type: 'text/javascript' }));
+            const worker = new Worker(file, { type: 'module', name: 'ducktape-signer' });
+            worker.postMessage({ bindings: importing, module });
+            const refusals = [];
+            for (const id of [1, 2]) {
+                const answered = new Promise(resolve => worker.onmessage = resolve);
+                const empty = new Uint8Array();
+                worker.postMessage({ id, seal, sealed, namespace: empty, message: empty });
+                refusals.push((await answered).data.refused);
+            }
+            worker.terminate();
+            return refusals.filter(refused => refused).join();
+        }
+    ")]
+    extern "C" {
+        #[wasm_bindgen(js_name = refusedWhereTheFileRunsTwice)]
+        fn refused_where_the_file_runs_twice(
+            bindings: &str,
+            module: &JsValue,
+            seal: &CryptoKey,
+            sealed: &JsValue,
+        ) -> Promise;
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_worker_whose_file_runs_again_as_its_bindings_import_it_goes_on_signing() {
+        on_the_pages_own_workers();
+        idb::open().await.expect("IndexedDB opens");
+        made("again").await.expect("a key is made");
+        let seal = SEALS.with(|seals| seals.borrow().get("again").cloned());
+        let sealed = idb::get(idb::KEYS, &seed_name("again")).await;
+        let (seal, sealed) = (seal.expect("its seal"), sealed.expect("the store answers"));
+        let sealed = sealed.expect("its seed");
+        let refused = BINDINGS.with(|bindings| {
+            let module = wasm_bindgen::module();
+            refused_where_the_file_runs_twice(bindings, &module, &seal, &sealed)
+        });
+        let refused = JsFuture::from(refused).await.expect("it answers twice");
+        assert_eq!(refused.as_string().as_deref(), Some(""));
+    }
+
     #[wasm_bindgen_test]
     async fn a_seed_that_does_not_open_is_refused_and_the_next_signature_is_made() {
         on_the_pages_own_workers();

@@ -4404,6 +4404,7 @@ dependencies = [
  "rand 0.8.8",
  "serde_json",
  "tokio",
+ "tracing",
  "view-wire",
  "wasm-bindgen",
  "wasm-bindgen-futures",
