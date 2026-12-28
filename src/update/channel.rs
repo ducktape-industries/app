@@ -437,6 +437,12 @@ impl Updater {
         answered && refused_nothing
     }
 
+    pub(super) fn knows_of_no_check(&self) -> bool {
+        let refused_nothing_before =
+            matches!(&self.phase, Phase::Idle(idle) if idle.refused.is_none());
+        refused_nothing_before && self.checked.is_none() && self.banner.is_none()
+    }
+
     pub(super) fn shown(&self) -> Shown {
         Shown::of(&self.reading(), Tongue::English)
     }

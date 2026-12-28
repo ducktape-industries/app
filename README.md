@@ -414,7 +414,8 @@ newest Linux archive of each channel.
   and changes nothing where the app follows it already;
 - `--automatic on|off` switches updating by itself and checks the channel at
   once;
-- `--status` says how updates stand and asks for nothing.
+- `--status` says how updates stand and asks for nothing. With Ducktape closed
+  it does not know what an earlier check found, and says so.
 
 While Ducktape runs, the command says what it asks to that copy over the
 profile's socket and answers at once; `--status` then says how far it is.

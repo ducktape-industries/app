@@ -724,6 +724,32 @@ mod linux {
     }
 
     #[test]
+    fn a_shell_hears_that_a_closed_app_keeps_no_check_and_never_that_none_was_made() {
+        use crate::update::command::{Asked, NO_CHECK_IS_KEPT, said_where_none_runs};
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        publish(
+            &bucket,
+            Channel::Stable,
+            installed.pinned_sequence(),
+            &release_of(script("a")),
+        );
+        let ask = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            let asked = Asked::parse(&args).unwrap();
+            let mut updater = updater(&layout, &bucket, Channel::Stable);
+            block(updater.do_what_a_shell_asked(&client(), asked)).unwrap();
+            said_where_none_runs(&updater)
+        };
+        let checked = ask(&[]);
+        assert!(checked.contains("checked at"), "{checked}");
+        let status = ask(&["--status"]);
+        assert!(status.contains(NO_CHECK_IS_KEPT), "{status}");
+        assert!(status.ends_with("channel stable, automatic on"), "{status}");
+    }
+
+    #[test]
     fn a_shell_settles_no_release_that_has_yet_to_come_up() {
         use crate::update::command::Asked;
         let bucket = Bucket::new();

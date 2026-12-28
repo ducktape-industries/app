@@ -14,6 +14,7 @@ const USAGE: &str =
 const GOES_ON: &str =
     "The Ducktape that runs does it now: `ducktape-app update --status` says how it stands";
 const HELD_ELSEWHERE: &str = "another Ducktape, or another `ducktape-app update`, holds this install: ask again once it ends";
+pub(super) const NO_CHECK_IS_KEPT: &str = "what the last check found is not kept while Ducktape is closed: `ducktape-app update` checks now and takes what is newer";
 
 /// The presses a shell makes for a person; none of them asks only how updates stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,8 +151,20 @@ fn done_here(asked: Asked) -> Result<Told, Refusal> {
     runtime.block_on(updater.do_what_a_shell_asked(&channel::client(), asked))?;
     Ok(Told {
         taken: updater.answered_and_refused_nothing(),
-        said: standing(&updater.shown()),
+        said: said_where_none_runs(&updater),
     })
+}
+
+pub(super) fn said_where_none_runs(updater: &Updater) -> String {
+    let shown = updater.shown();
+    match updater.knows_of_no_check() {
+        true => format!(
+            "{}: {NO_CHECK_IS_KEPT}\n{}",
+            super::version(),
+            choices(&shown)
+        ),
+        false => standing(&shown),
+    }
 }
 
 fn the_installs_updater() -> Result<Updater, Refusal> {
@@ -194,16 +207,20 @@ fn standing(shown: &Shown) -> String {
         true => "checking now; before this check, ",
         false => "",
     };
+    format!(
+        "{}: {checking}{}{beside}\n{}",
+        super::version(),
+        shown.status,
+        choices(shown),
+    )
+}
+
+fn choices(shown: &Shown) -> String {
     let automatic = match shown.automatic {
         true => "on",
         false => "off",
     };
-    format!(
-        "{}: {checking}{}{beside}\nchannel {}, automatic {automatic}",
-        super::version(),
-        shown.status,
-        shown.channel.name(),
-    )
+    format!("channel {}, automatic {automatic}", shown.channel.name())
 }
 
 #[cfg(test)]
