@@ -238,10 +238,11 @@ impl Rail {
             network_in_hand,
             rows: !self.rows.is_empty(),
             manifests: !self.rows.iter().any(RailRow::coming),
+            a_node_listed_them: self.list == ProgramList::Read,
         };
         match taken(&parsed, taker, &named) {
             Some(taken) => taken,
-            None if waits_for_views(&parsed, read, &named) => Opening::Waiting,
+            None if waits_for_views(&parsed, read, lists, &named) => Opening::Waiting,
             None => self.drawn(parsed, chain, &named),
         }
     }
@@ -463,6 +464,7 @@ struct Read {
     network_in_hand: bool,
     rows: bool,
     manifests: bool,
+    a_node_listed_them: bool,
 }
 
 struct Named<'r> {
@@ -480,7 +482,7 @@ fn elsewhere(parsed: &Link, here: &str) -> Option<Opening> {
     })
 }
 
-fn waits_for_views(parsed: &Link, read: Read, named: &Named) -> bool {
+fn waits_for_views(parsed: &Link, read: Read, lists: impl Fn(&str) -> bool, named: &Named) -> bool {
     if !read.network_in_hand {
         return false;
     }
@@ -489,7 +491,8 @@ fn waits_for_views(parsed: &Link, read: Read, named: &Named) -> bool {
         Link::Chain(link) => {
             let a_manifest_picks_its_view =
                 link.program == named.conversations || (named.serves_files)(&link.program);
-            a_manifest_picks_its_view && !read.manifests
+            let may_yet_be_listed = !read.a_node_listed_them && !lists(&link.program);
+            may_yet_be_listed || (a_manifest_picks_its_view && !read.manifests)
         }
         Link::View { .. } | Link::Web(_) | Link::Unknown => false,
     }
@@ -858,6 +861,42 @@ mod tests {
         assert_eq!(opened, Opening::Waiting);
     }
 
+    #[gpui_kit::test]
+    fn a_link_to_a_program_added_since_this_device_kept_the_list_opens_once_the_list_is_read(
+        cx: &mut TestAppContext,
+    ) {
+        let here = "added-since-test#0a1b2c3d";
+        let (_send, changes) = futures::channel::mpsc::unbounded();
+        let session = cx.update(crate::session::tests::session);
+        session.update(cx, |session, cx| {
+            let state = crate::session::SessionState {
+                chain: here.to_owned(),
+                ..Default::default()
+            };
+            session.seed(state, cx)
+        });
+        let network = crate::runtime::Network::new();
+        let kept = Roster::kept_listing(&["chat"]);
+        let rail = cx.new(|cx| Rail::new(network, kept, changes, &session, cx));
+        let opened = |program: &str, cx: &mut TestAppContext| {
+            let link = ducklink::mint(here, program, &["a"]).unwrap();
+            rail.read_with(cx, |rail, app| rail.opening(&link, here, app))
+        };
+        let seat = |program| Opening::Seat {
+            program,
+            route: Some("a".into()),
+            notice: None,
+        };
+        assert_eq!(opened("chat", cx), seat("chat"));
+        assert_eq!(opened("added-since", cx), Opening::Waiting);
+        let read = Roster::listing(&["chat", "added-since"]);
+        rail.update(cx, |rail, cx| rail.read_off(read, cx));
+        assert_eq!(opened("added-since", cx), seat("added-since"));
+        let without_it = Roster::listing(&["chat"]);
+        rail.update(cx, |rail, cx| rail.read_off(without_it, cx));
+        assert!(matches!(opened("added-since", cx), Opening::Nothing(_)));
+    }
+
     #[test]
     fn a_link_waits_only_for_what_picks_its_view() {
         let here = "testkit#0a1b2c3d";
@@ -869,23 +908,32 @@ mod tests {
             network_in_hand: true,
             rows: false,
             manifests: false,
+            a_node_listed_them: false,
         };
         let rows_only = Read {
             network_in_hand: true,
             rows: true,
             manifests: false,
+            a_node_listed_them: true,
         };
         let all = Read {
             network_in_hand: true,
             rows: true,
             manifests: true,
+            a_node_listed_them: true,
         };
         let none_in_hand = Read {
             network_in_hand: false,
             rows: false,
             manifests: false,
+            a_node_listed_them: false,
         };
-        let waits = |parsed: &Link, read: Read| waits_for_views(parsed, read, &named());
+        let kept = Read {
+            a_node_listed_them: false,
+            ..all
+        };
+        let lists = |program: &str| program != "added-since";
+        let waits = |parsed: &Link, read: Read| waits_for_views(parsed, read, lists, &named());
         let conversation = to(here, conversations::PROGRAM);
         assert!(waits(&conversation, unread));
         assert!(waits(&conversation, rows_only));
@@ -893,12 +941,15 @@ mod tests {
         assert!(waits(&to(here, files::PROGRAM), rows_only));
         assert!(waits(&to(here, "chat"), unread));
         assert!(!waits(&to(here, "chat"), rows_only));
+        assert!(!waits(&to(here, "chat"), kept));
+        assert!(waits(&to(here, "added-since"), kept));
+        assert!(!waits(&to(here, "added-since"), all));
         let renamed = Named {
             conversations: conversations::PROGRAM.to_owned(),
             serves_files: Box::new(|program| program == "renamed-files"),
         };
         let renamed_files = to(here, "renamed-files");
-        assert!(waits_for_views(&renamed_files, rows_only, &renamed));
+        assert!(waits_for_views(&renamed_files, rows_only, lists, &renamed));
         assert!(!waits(&renamed_files, rows_only));
         let web = Link::Web("https://ducktape.dev".into());
         assert!(waits(&web, unread));

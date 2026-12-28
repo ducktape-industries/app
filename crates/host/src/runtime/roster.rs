@@ -1117,6 +1117,15 @@ impl Roster {
         roster
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn kept_listing(programs: &[&str]) -> Self {
+        let roster = Self::listing(programs);
+        let mut bound = roster.bound();
+        (bound.listed, bound.recalled) = (Listed::Asked, true);
+        drop(bound);
+        roster
+    }
+
     /// Lists what `listed` lists, as a node's read would: a test's.
     #[cfg(any(test, feature = "test-support"))]
     pub fn relist_from(&self, listed: &Roster) {
