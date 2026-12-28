@@ -2351,13 +2351,19 @@ fn a_field_that_wraps_into_other_rows_at_each_width_is_drawn_once(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn a_view_with_an_edge_between_pixels_draws_where_that_is_snapped_otherwise(
+fn a_view_with_an_edge_between_pixels_draws_where_what_it_shows_is_snapped_apart(
     cx: &mut TestAppContext,
 ) {
     type Holding = fn(gpui_kit::Div) -> gpui_kit::Div;
-    let across: Holding = |row| row.justify_center().child(boxed(9.5, 10.).bg(red()));
-    let down: Holding = |row| row.items_center().child(boxed(10., 9.5).bg(red()));
-    for (between, drawn) in [(across, 1), (down, 0)] {
+    let ground: Holding = |row| row.justify_center().child(boxed(9.5, 10.).bg(red()));
+    let alone: Holding = |row| row.justify_center().child(boxed(9.5, 10.).shadow_sm());
+    let beside_words: Holding = |row| {
+        let words = div().absolute().top_0().left_0().child("words");
+        let row = row.relative().justify_center().child(words);
+        row.child(boxed(9.5, 10.).shadow_sm())
+    };
+    let down: Holding = |row| row.items_center().child(boxed(10., 9.5).shadow_sm());
+    for (between, drawn) in [(ground, 0), (alone, 0), (beside_words, 1), (down, 0)] {
         let row = piece(cx, move |_, _| between(boxed(100., 30.).bg(blue()).flex()));
         let (root, room) = in_the_middle(&row, cx);
         let mut native = open(&root, cx);

@@ -347,8 +347,9 @@ Published sources and the Apache-2.0 license retained.
     (`LastDrawing::is_laid_alike`). What asks `Window::laid_at`, as a declared motion does to know a new
     place from a scroll, has the view it is in drawn once the layout moves that. And each edge is snapped
     to a device pixel by where the layout has it, so a view that comes to lie another part of a pixel off
-    is drawn if an edge in it lies at other than whole pixels from its own that way
-    (`Window::takes_in_edges`): down for one that moved down, across for one that moved across. Then
+    is gone through box by box, as one of another size is (`Window::fit`), if an edge in it lies at other
+    than whole pixels from its own that way (`Window::takes_in_edges`): down for one that moved down,
+    across for one that moved across. Then
     there are two cases, and a view that is in neither draws. Both go by the box the view reaches: its
     own bounds and those of every element and hitbox in it, also of one with no area, which may ask as it
     draws whether it is in sight, and all it painted, what was clipped away too, and each letter a line
@@ -368,10 +369,12 @@ Published sources and the Apache-2.0 license retained.
       the view does. So the rows of a scroller go along with the pane that both are in, whose width an
       edge changes, and a row stands where the box that clips it grows. Only a view that goes by what is
       in sight, or holds something that stays, needs all that clips it to have stood.
-  - A view that is given another size keeps its drawing if nothing it shows tells that size from the one
-    it was drawn at (`Window::fit`). Every row of a pane is as wide as the pane, so without this each
-    move of the pane's edge draws them all, though a row whose words wrap as they did comes out as it
-    was. Each element says how much of its box it shows (`Element::shows`, or `Window::shows` for what
+  - A view that is given another size, or comes to lie another part of a device pixel off, keeps its
+    drawing if nothing it shows tells that from what it was drawn at (`Window::fit`). Every row of a pane
+    is as wide as the pane, so without this each move of the pane's edge draws them all, though a row
+    whose words wrap as they did comes out as it was. A table in the middle of the pane goes by half of
+    what that grows, so where that is half a device pixel its cells are a pixel wider, a pixel narrower
+    or as wide as they were, and none of them shows it. Each element says how much of its box it shows (`Element::shows`, or `Window::shows` for what
     only its drawing tells): nothing of it, where it begins, or all of it. All of it is what an element
     that says nothing is taken to answer, since a wrong yes shows a wrong picture and a wrong no costs a
     drawing. A plain box shows nothing until it paints a shadow or cuts what it holds; words show where
@@ -585,7 +588,8 @@ Published sources and the Apache-2.0 license retained.
   `a_ground_with_no_room_shows_once_its_row_has_some`,
   `a_row_kept_at_another_width_goes_where_the_ones_over_it_push_it`,
   `a_row_kept_at_another_width_hears_the_pointer_as_far_as_it_reaches`,
-  `a_place_kept_from_a_drawing_tells_how_wide_its_row_is_now`;
+  `a_place_kept_from_a_drawing_tells_how_wide_its_row_is_now`,
+  `a_table_in_the_middle_of_its_room_is_kept_at_every_width_of_that`;
   `crates/host/src/render/tests/gpui_reuse/around.rs`:
   `a_view_is_kept_around_one_that_is_drawn`,
   `a_view_is_kept_around_a_field_given_another_width`,
@@ -642,7 +646,7 @@ Published sources and the Apache-2.0 license retained.
   `a_part_of_a_view_that_moved_is_drawn_into_the_layout_it_has`,
   `a_view_as_wide_as_a_room_that_is_dragged_draws_once_at_each_width`,
   `a_view_in_a_group_that_grows_moves_along_and_answers_its_hover`,
-  `a_view_with_an_edge_between_pixels_draws_where_that_is_snapped_otherwise`,
+  `a_view_with_an_edge_between_pixels_draws_where_what_it_shows_is_snapped_apart`,
   `what_goes_by_its_place_in_the_layout_draws_as_that_changes_and_by_no_scroll`,
   `what_changes_in_a_view_the_layout_took_along_has_that_one_drawn_once`,
   `a_view_goes_along_with_a_scroll_after_what_it_holds_was_drawn_alone`,

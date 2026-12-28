@@ -413,3 +413,36 @@ fn a_place_kept_from_a_drawing_tells_how_wide_its_row_is_now(cx: &mut TestAppCon
     }
     assert_eq!(renders([&row], &native), before);
 }
+
+#[gpui_kit::test]
+fn a_table_in_the_middle_of_its_room_is_kept_at_every_width_of_that(cx: &mut TestAppContext) {
+    let fields: [_; 3] = std::array::from_fn(|_| field(cx, |state| state.default_value("a")).0);
+    let cells = fields.each_ref().map(|held| {
+        let held = held.clone();
+        piece(cx, move |_, _| {
+            let edge = div().absolute().top_0().bottom_0().left_0().w(px(1.));
+            let cell = div().relative().px(px(8.)).child(held.clone().retained());
+            cell.child(edge.bg(green()))
+        })
+    });
+    let held = cells.clone();
+    let table = piece(cx, move |_, _| {
+        let share = |cell: &Entity<Piece>| div().flex_1().min_w_0().child(cell.clone().retained());
+        // No cell is whole device pixels wide.
+        let line = div().flex().w(px(201.)).border_1().border_color(green());
+        let line = line.children(held.iter().map(share));
+        div().flex().justify_center().child(line)
+    });
+    let ([one, two, three], [in_one, in_two, in_three]) = (&cells, &fields);
+    let views = [&table, one, two, three, in_one, in_two, in_three];
+    let (root, room) = in_a_room(&table, cx);
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(point(px(390.), px(390.)), None, Default::default());
+    for wide in WIDTHS {
+        let before = renders(views, &native);
+        room.set(wide);
+        change(&root, &mut native);
+        assert_eq!(renders(views, &native), before, "{wide}");
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}

@@ -776,7 +776,7 @@ impl LastDrawing {
     /// Whether `now` has the view as it was drawn, where it was.
     fn stands_in(&self, now: &PrepaintInputs) -> bool {
         let was = &self.inputs;
-        let is_there = was.at == now.at && self.is_laid_alike(&now.laid) && !self.is_refitted();
+        let is_there = was.at == now.at && self.is_laid_alike(now) && !self.is_refitted();
         is_there && was.clip == now.clip && was.around == now.around
     }
 
@@ -788,7 +788,7 @@ impl LastDrawing {
         self.is_all_in_its_place()
             && now.around.pose.transformation == TransformationMatrix::unit()
             && self.inputs.around == now.around
-            && self.is_laid_alike(&now.laid)
+            && self.is_laid_alike(now)
             && (!goes_by_its_clip || self.inputs.clip == now.clip)
     }
 
@@ -798,9 +798,10 @@ impl LastDrawing {
             && self.painted_none_itself(|index| index.input_handlers_index)
     }
 
-    /// Whether what is in the view is drawn the same where the layout has it `now`.
-    fn is_laid_alike(&self, now: &Laid) -> bool {
-        let (was, between) = (&self.inputs.laid, self.reach.between_pixels);
+    /// Whether what is in the view is laid out the same where the layout has it `now`.
+    pub(super) fn is_laid_alike(&self, now: &PrepaintInputs) -> bool {
+        let (was, now) = (&self.inputs.laid, &now.laid);
+        let between = self.reach.between_pixels;
         let is_snapped_alike = |axis: Axis| {
             was.into_pixel.along(axis) == now.into_pixel.along(axis) || !between.along(axis)
         };

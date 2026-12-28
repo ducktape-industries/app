@@ -1,8 +1,8 @@
-//! Whether a view's last drawing is right at another size than it was drawn at. The layout says where
-//! each element in the view lies now, and each element what it shows of its box. Where every box that is
-//! shown went the same way, the drawing is taken there whole; a box that shows nothing is put where the
-//! layout has it, with what is over all of it: its ground and its border, its hitbox and its node of the
-//! accessibility tree.
+//! Whether a view's last drawing is right at another size than it was drawn at, or elsewhere in a device
+//! pixel, where the edges in it are snapped otherwise. The layout says where each element in the view
+//! lies now, and each element what it shows of its box. Where every box that is shown went the same way,
+//! the drawing is taken there whole; a box that shows nothing is put where the layout has it, with what
+//! is over all of it: its ground and its border, its hitbox and its node of the accessibility tree.
 
 use super::{HitboxId, Pixels, Window, reuse::LastDrawing, reuse::PrepaintInputs};
 use crate::{Bounds, LayoutId, Point, Size, key_dispatch::DispatchNodeId};
@@ -49,7 +49,7 @@ pub(crate) struct Taking {
     /// How far of that the layout has no part in.
     pub(crate) offset: Point<Pixels>,
     /// Where the box of each of its nodes is now, if it does not go along. None at all where the view
-    /// has the size it had.
+    /// is laid out as it was.
     pub(crate) boxes: Vec<Option<Bounds<Pixels>>>,
 }
 
@@ -196,8 +196,9 @@ impl Window {
         }
     }
 
-    /// Has `last` be the drawing of a view that has the size it is given `now`, where nothing it shows
-    /// tells that from the one it was drawn at. False where the view has to be drawn.
+    /// Has `last` be the drawing of a view that has the size it is given `now` and lies as far into a
+    /// device pixel, where nothing it shows tells that from what it was drawn at. False where the view
+    /// has to be drawn.
     pub(super) fn fit(&mut self, last: &mut LastDrawing, now: &PrepaintInputs) -> bool {
         let tree = &self.rendered_frame.dispatch_tree;
         // One that is taken around the views in it has to know where they lie now.
@@ -207,7 +208,7 @@ impl Window {
         };
         let offset = now.offset() - root.offset;
         last.taking.offset = offset;
-        if last.stood_at() == root.bounds && has_its_size {
+        if last.stood_at() == root.bounds && has_its_size && last.is_laid_alike(now) {
             return true;
         }
         if root.is_apart || last.goes_by_its_place() {
