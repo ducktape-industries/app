@@ -155,6 +155,35 @@ fn an_agents_list_holds_once_what_was_found_by_name_and_nothing_that_only_says_i
 }
 
 #[test]
+fn a_thing_found_stands_before_what_can_be_done_with_it() {
+    let star = || SpotRow {
+        spot: Spot::Act(ActSpot {
+            chain: "a".into(),
+            instance: 1,
+            key: 1,
+            name: "Star".into(),
+            title: "Star · Reading list".into(),
+            inputs: Vec::new(),
+            values: Vec::new(),
+        }),
+        ..row("Star · Reading list", Some(network("a")))
+    };
+    let offered = || {
+        let page = told("list", &[found("Reading list", "notes", true)]);
+        OnOffer {
+            networks: vec![of("a", vec![star()], Some(page))],
+            own: Vec::new(),
+        }
+    };
+    let stand = ["Reading list", "Star · Reading list"];
+    let sources = typed("list").found(offered(), "a").sources;
+    assert_eq!(in_sections(&sources[0]), [(None, stand.to_vec())]);
+    let rows = best_first("list", offered());
+    let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, stand);
+}
+
+#[test]
 fn a_network_says_by_itself_that_it_still_looks_and_that_it_missed_some() {
     let quiet = (false, false, false);
     let how = |a: Option<SlotFound>| stands(&shows("plan", a, None)[0]);
@@ -171,8 +200,13 @@ fn a_network_says_by_itself_that_it_still_looks_and_that_it_missed_some() {
         ..told("plan", rows)
     };
     assert_eq!(how(Some(more_comes(&[]))), (true, false, false));
-    let some = more_comes(&[says("a plan")]);
-    assert_eq!(how(Some(some)), quiet, "what came first is no wait");
+    let some = || Some(more_comes(&[says("a plan")]));
+    assert_eq!(how(some()), quiet, "what came first is no wait");
+    let settled = |a: Option<SlotFound>| !shows("plan", a, None)[0].unsettled;
+    assert!(settled(None), "nobody looks there");
+    assert!(!settled(Some(told("pla", &[]))), "an earlier text's");
+    assert!(!settled(some()), "one program is still out");
+    assert!(settled(Some(told("plan", &[says("a plan")]))));
     let nothing_typed = shows("", Some(told("", &[])), None);
     assert_eq!(stands(&nothing_typed[0]), quiet);
 }

@@ -361,6 +361,7 @@ pub(crate) struct Source {
     pub(crate) in_front: bool,
     pub(crate) searching: bool,
     pub(crate) earlier: bool,
+    pub(crate) unsettled: bool,
     /// Not all of it was looked through, or none of it: nobody there finds, or its node is not reached.
     pub(crate) missed: bool,
     pub(crate) sections: Vec<Section>,
@@ -651,6 +652,7 @@ fn add_unlisted(rows: &mut Vec<SpotRow>, named: impl IntoIterator<Item = SpotRow
             rows.push(row);
         }
     }
+    rows.sort_by_key(|row| matches!(row.spot, Spot::Act(_)));
 }
 
 /// Whether a row fits what was typed, folded; every row fits nothing typed.
@@ -701,6 +703,7 @@ impl SpotlightState {
                 in_front: network.chain == chain_in_front,
                 searching: false,
                 earlier: false,
+                unsettled: false,
                 missed: looks,
                 sections: Vec::new(),
             };
@@ -714,6 +717,7 @@ impl SpotlightState {
                     true => told.searching & found_nothing,
                     false => told.text.is_empty(),
                 };
+                source.unsettled = !is_current | told.searching;
                 source.missed = told.missed;
                 add_unlisted(&mut rows, told.named);
                 says = told.says;
@@ -729,6 +733,7 @@ impl SpotlightState {
             in_front: false,
             searching: false,
             earlier: false,
+            unsettled: false,
             missed: false,
             sections: vec![Section {
                 title: None,

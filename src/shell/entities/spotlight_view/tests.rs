@@ -1,7 +1,7 @@
 //! The view that lays Spotlight out, by what the person picked, what its network lists and what
 //! came of its code.
 use super::super::spotlight::{Section, Source};
-use super::super::{Entities, Overlay, RowNetwork, SessionState, Spot, SpotlightMode};
+use super::super::{ActSpot, Entities, Overlay, RowNetwork, SessionState, SpotlightMode};
 use super::*;
 use crate::backend::{RecentRow, SpotlightRecent};
 use crate::shell::layers::WindowRoot;
@@ -227,6 +227,7 @@ fn found(rows: Vec<SpotRow>) -> ForTheView {
         in_front: false,
         searching: false,
         earlier: false,
+        unsettled: false,
         missed: false,
         sections: vec![section],
     };
@@ -262,6 +263,48 @@ fn a_row_keeps_its_number_whatever_is_found_around_it(cx: &mut TestAppContext) {
     );
     let twice = numbers(vec![row("a"), row("a")]);
     assert_ne!(twice[0], twice[1], "a row found twice stands twice");
+}
+
+#[gpui_kit::test]
+fn enter_changes_nothing_while_the_thing_itself_may_still_be_found(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open();
+    let star = || SpotRow {
+        spot: Spot::Act(ActSpot {
+            chain: "a".into(),
+            instance: 1,
+            key: 1,
+            name: "Star".into(),
+            title: "Star · Chat".into(),
+            inputs: Vec::new(),
+            values: Vec::new(),
+        }),
+        title: Words::as_is("Star · Chat"),
+        ..row("a")
+    };
+    let mut enter_runs = |rows: Vec<SpotRow>, unsettled: bool, goes_to_it: bool| {
+        let ForTheView::Found(found) = found(rows) else {
+            panic!("rows were found")
+        };
+        let mut found = (*found).clone();
+        found.sources[0].unsettled = unsettled;
+        let found = ForTheView::Found(Rc::new(found));
+        (desk.view).update(&mut desk.native, |view, cx| view.feed(&found, cx));
+        settle(&mut desk.native);
+        let laid = desk.laid().expect("a list");
+        let first = laid.order[0];
+        laid.has_the_row_enter_runs(goes_to_it.then_some(first))
+    };
+    assert!(
+        !enter_runs(vec![star()], true, false),
+        "nothing answered yet"
+    );
+    assert!(
+        enter_runs(vec![star()], true, true),
+        "the person went to it"
+    );
+    assert!(enter_runs(vec![row("a"), star()], true, false), "it opens");
+    assert!(enter_runs(vec![star()], false, false), "it is all there is");
 }
 
 #[gpui_kit::test]

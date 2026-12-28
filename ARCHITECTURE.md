@@ -942,7 +942,9 @@ What a network answered last stands until it answers the text typed
 (`Source::earlier`), none too, so no row goes and comes back as a person types;
 an emptied field starts over. Enter waits for the list of the text typed and runs the picked row, only
 where the person can see it. The first row, which nobody went to, runs only once
-the text typed found it (`Laid::has_the_row_enter_runs`).
+the text typed found it, and an act (Star · Reading list) only once every network
+has answered that text in full, since the thing it is done to stands before it and
+may still come (`Laid::has_the_row_enter_runs`).
 
 An outside session looks for a text of its own, not the one typed, so it asks the
 finders beside the person (`slot::find`): its text stands in `slot.typed` under a

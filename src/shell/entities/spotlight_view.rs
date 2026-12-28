@@ -8,7 +8,7 @@
 //! handed leaves it. A picked one's new versions come from the network it was picked from, and the
 //! last that ran is kept on this device.
 use super::spotlight::{Askable, Asking, ForTheView, Found, ListFor};
-use super::{Derived, Known, Net, Prefs, Reads, Slice, SpotRow, spawn_on_runtime};
+use super::{Derived, Known, Net, Prefs, Reads, Slice, Spot, SpotRow, spawn_on_runtime};
 use crate::backend::SpotlightRecent;
 use crate::shell::WindowKey;
 use ducktape_host::backend::SpotlightFrom;
@@ -192,11 +192,12 @@ struct Fed {
     lists: SpotlightLists,
 }
 
-/// What of a list waits for a network to answer its text: the rows an earlier text found, and whether
-/// any network has yet to.
+/// What of a list waits for a network to answer its text: the rows that may give way to one still to
+/// come, which are those an earlier text found and each act while the thing it is done to may still be
+/// found, and whether any network has yet to answer.
 #[derive(Clone, Debug, Default)]
 struct Out {
-    earlier: Rc<HashSet<u64>>,
+    unsure: Rc<HashSet<u64>>,
     any: bool,
 }
 
@@ -236,12 +237,10 @@ impl Laid {
         pick.filter(|row| self.at.contains_key(row)).or(self.start)
     }
 
-    /// Whether Enter has its row: the one the person went to, or the one the list starts at once the
-    /// text typed found it, not an earlier one. With no row, whether none is still to come.
     pub(crate) fn has_the_row_enter_runs(&self, pick: Option<u64>) -> bool {
         let is_theirs = pick.is_some_and(|row| self.at.contains_key(&row));
         let is_found = match &self.start {
-            Some(start) => !self.out.earlier.contains(start),
+            Some(start) => !self.out.unsure.contains(start),
             None => !self.out.any,
         };
         is_theirs | is_found
@@ -799,7 +798,7 @@ impl Numbering<'_> {
             meta: row.meta.to_string(),
             kind: row.kind.of(self.t).to_string(),
             network: network.unwrap_or_default(),
-            app: matches!(row.spot, super::Spot::Open(_)),
+            app: matches!(row.spot, Spot::Open(_)),
             used: ran.map_or(0, |(_, times)| u32::try_from(times).unwrap_or(u32::MAX)),
             last_used: ran.and_then(|(at, _)| u32::try_from(at).ok()),
         }
@@ -807,16 +806,23 @@ impl Numbering<'_> {
 
     fn found(&mut self, found: &Found) -> (SpotlightFound, Out) {
         let mut sources = Vec::with_capacity(found.sources.len());
-        let mut earlier = HashSet::new();
+        let mut unsure = HashSet::new();
+        let unsettled = found.sources.iter().any(|source| source.unsettled);
         for source in &found.sources {
             let mut sections = Vec::with_capacity(source.sections.len());
             for section in &source.sections {
                 let title = section.title.clone();
                 let rows: Vec<SpotlightRow> =
                     section.rows.iter().map(|row| self.row(row)).collect();
-                if source.earlier & title.is_some() {
-                    earlier.extend(rows.iter().map(|row| row.row));
-                }
+                let earlier = source.earlier & title.is_some();
+                let is_unsure =
+                    |row: &SpotRow| earlier | (unsettled & matches!(row.spot, Spot::Act(_)));
+                let numbered = section.rows.iter().zip(&rows);
+                unsure.extend(
+                    numbered
+                        .filter(|(row, _)| is_unsure(row))
+                        .map(|(_, row)| row.row),
+                );
                 sections.push(SpotlightSection {
                     title: title.unwrap_or_default(),
                     rows,
@@ -831,7 +837,7 @@ impl Numbering<'_> {
             });
         }
         let out = Out {
-            earlier: Rc::new(earlier),
+            unsure: Rc::new(unsure),
             any: (found.sources.iter()).any(|source| source.searching | source.earlier),
         };
         let text = found.text.clone();
