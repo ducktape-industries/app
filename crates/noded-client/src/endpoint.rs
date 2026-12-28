@@ -75,9 +75,34 @@ pub fn port_on_this_computer(origin: &str) -> Option<u16> {
     url.port_or_known_default().filter(|_| here)
 }
 
+/// Where a client on this computer reaches a node of it that is bound at `at`: one bound at every address is at this
+/// computer's own.
+pub fn local_url(at: std::net::SocketAddr) -> String {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    let is_every_address = at.ip().is_unspecified();
+    let ip = match at {
+        _ if !is_every_address => at.ip(),
+        SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+        SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+    };
+    format!("http://{}", SocketAddr::new(ip, at.port()))
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_bound_at_every_address_is_reached_at_this_computers_own() {
+        for (bound, url) in [
+            ("127.0.0.1:8545", "http://127.0.0.1:8545"),
+            ("0.0.0.0:8545", "http://127.0.0.1:8545"),
+            ("[::]:8545", "http://[::1]:8545"),
+            ("192.0.2.7:8545", "http://192.0.2.7:8545"),
+        ] {
+            assert_eq!(local_url(bound.parse().unwrap()), url);
+        }
+    }
 
     #[test]
     fn a_node_at_a_loopback_address_runs_on_this_computer() {

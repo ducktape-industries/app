@@ -1,5 +1,5 @@
-//! Invites to the network, which the Account view's Invites pane asks for: a validator node this computer runs signs
-//! them by its own `ducktape invite`. No key of a node's is read here.
+//! Invites to the network, which the Account view's Invites pane asks for: the validator node this computer runs of it
+//! signs them with its key.
 
 use ducktape_host::locale::{Both, Phrase};
 use view_wire::methods::refusal;
@@ -18,7 +18,7 @@ pub(crate) async fn mint(client: &RpcClient, ttl_days: u64) -> Result<String, vi
         view_wire::Error::new(refusal::INVITE_UNSUPPORTED, said)
     };
     let network = (status.network, status.time);
-    let signed = super::local_node::invite(&network, ttl_days.saturating_mul(24)).await;
+    let signed = super::local_node::invite(client, &network, ttl_days.saturating_mul(24)).await;
     signed
         .map_err(unsupported)?
         .ok_or_else(|| unsupported(NONE_HERE.into()))

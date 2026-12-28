@@ -388,7 +388,7 @@ async fn encoded(
     convert::op_bytes(program, &interface, op)
 }
 
-async fn submit(
+pub(crate) async fn submit(
     client: &RpcClient,
     status: &Status,
     key: Arc<dyn noded_client::Signer>,

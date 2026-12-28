@@ -38,10 +38,9 @@ use crate::motion;
 #[cfg(feature = "ui")]
 use crate::runtime::notify::Opened;
 use crate::runtime::notify::{Click, Notice};
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::{Both, Phrase, Tongue};
 #[cfg(feature = "ui")]
 use gpui_kit::{AppLifecyclePhase, Bounds, Pixels, Window, WindowInsets};
-use noded_client::words::{because, own};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -499,10 +498,11 @@ pub enum HaloStop {
 }
 
 /// The nodes this computer runs for the app, each by its workspace's own `ducktape`: the signed release a founding is
-/// given, which starts apart from the app, moves itself to each core its network votes for, and is watched to its end by
-/// `ducktape watch` and stopped by `ducktape stop`. The app exchanges it only for a node that did not start, as its person
-/// asks for that node back: a network that runs keeps the core its votes chose. A node its person runs apart from the
-/// app is only looked at, until they ask the app for it.
+/// given, which starts apart from the app and moves itself to each core its network votes for. Core's own code gets,
+/// starts, watches and stops one, for the app as for the command line and a service, and any of them may have started it.
+/// The app exchanges a `ducktape` only for a node that did not start, as its person asks for that node back: a network
+/// that runs keeps the core its votes chose. A node its person runs apart from the app is only looked at, until they ask
+/// the app for it.
 pub trait LocalNode: Send + Sync {
     /// The workspace a founding here starts its node in: one the app made whose node holds no
     /// network yet, else a new one, so no node that holds a network is started over.
@@ -514,7 +514,7 @@ pub trait LocalNode: Send + Sync {
     fn apart(&self) -> rt::Fut<'static, Vec<Result<Apart, Phrase>>>;
     /// Makes the node its person runs apart in `workspace` one the app runs: exchanges its `ducktape` as `renew` does,
     /// keeps the address it answers at, and lists its folder, left where it is, with `workspaces` from then on. Until
-    /// the newest is there it changes nothing. The service manager lets go of the node as it next starts.
+    /// the newest is there it changes nothing. A service that keeps the node goes on keeping it.
     fn take_over(
         &self,
         workspace: PathBuf,
@@ -531,25 +531,23 @@ pub trait LocalNode: Send + Sync {
     /// one in `~/.local/bin`, and answers which it gave one. It runs from the node's next start.
     fn give_each_its_own(&self) -> rt::Fut<'static, Result<Vec<PathBuf>, Phrase>>;
     /// Exchanges the `ducktape` of `workspace`, whatever network it holds, for the release's where that is newer, and
-    /// answers `Held` where it is not. A node there runs it from its next start, and becomes the core its network voted
-    /// for all the same.
+    /// answers `Held` where it is not, or where its node serves. A node there runs it from `start_anew`, and becomes the
+    /// core its network voted for all the same.
     fn renew(
         &self,
         workspace: PathBuf,
         fetching: Fetched,
     ) -> rt::Fut<'static, Result<Release, Phrase>>;
-    /// `ducktape start` in `workspace`: what it printed.
+    /// Has the node in `workspace` run, by its service where one keeps it, unless it runs already: where it answers.
     fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>>;
-    /// `ducktape watch` in `workspace`: how its node ended, once it has.
+    /// As `start`, where `workspace` was just given another `ducktape`: a node that runs there without serving is ended
+    /// and started on that one, and a service that keeps it runs that one from then on.
+    fn start_anew(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>>;
+    /// How the node in `workspace` ended, once it has.
     fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>>;
-    /// `ducktape stop` in `workspace`, answered once its node has ended.
+    /// Stops the node in `workspace`, by its service where one keeps it, so that it stays stopped until somebody starts
+    /// it: answered once it has ended.
     fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>>;
-    /// Keeps that the person stopped the node in `workspace`, or forgets it.
-    fn keep_stopped(
-        &self,
-        workspace: PathBuf,
-        stopped: bool,
-    ) -> rt::Fut<'static, Result<(), Phrase>>;
     /// Keeps that the person has yet to be told what a copy of the key of the node in `workspace`
     /// is for, or that they were.
     fn keep_key_untold(
@@ -639,16 +637,18 @@ pub struct Kept {
     /// The workspace.
     pub workspace: PathBuf,
     /// The network it holds, by its name and when it was founded: `None` before one is founded
-    /// there, and why not where its `ducktape` cannot say.
+    /// there, and why where that does not read.
     pub network: Result<Option<(String, u64)>, Phrase>,
-    /// The person stopped its node; it stays stopped until they start it.
+    /// Somebody stopped its node; it stays stopped until somebody starts it.
     pub stopped: bool,
+    /// The URL its node answers at, while it runs, whoever started it.
+    pub answers: Option<String>,
     /// Its node founded the network, and the person has yet to be told to copy its key, which
     /// helps once another computer holds the network too.
     pub key_untold: bool,
 }
 
-/// What `ducktape start` printed.
+/// A node that was started, or ran already.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Started {
     /// The URL the node answers at.
@@ -663,72 +663,7 @@ pub struct Started {
     pub started: bool,
 }
 
-fn misprinted(verb: &str, printed: &str, why: &Phrase) -> Phrase {
-    because(
-        format!("ducktape {verb} printed {printed}"),
-        format!("ducktape {verb} 명령이 {printed}을(를) 출력했습니다"),
-        why,
-    )
-}
-
-fn without(field: &str) -> Phrase {
-    phrase(format!("no {field}"), format!("{field} 값이 없습니다"))
-}
-
-impl Started {
-    /// Its one line of JSON.
-    pub fn read(printed: &str) -> Result<Started, Phrase> {
-        let printed = printed.trim();
-        let refused = |field: &str| misprinted("start", printed, &without(field));
-        let value: serde_json::Value = serde_json::from_str(printed)
-            .map_err(|error| misprinted("start", printed, &own(error)))?;
-        let address = value["address"].as_str();
-        let address = address.ok_or_else(|| refused("address"))?;
-        let workspace = value["workspace"].as_str();
-        let workspace = workspace.ok_or_else(|| refused("workspace"))?;
-        let pid = value["pid"]
-            .as_u64()
-            .and_then(|pid| u32::try_from(pid).ok());
-        let pid = pid.ok_or_else(|| refused("pid"))?;
-        let started = value["started"].as_bool();
-        let started = started.ok_or_else(|| refused("started"))?;
-        Ok(Started {
-            address: address.to_owned(),
-            setup_code: value["setup_code"].as_str().map(str::to_owned),
-            workspace: PathBuf::from(workspace),
-            pid,
-            started,
-        })
-    }
-}
-
-/// What `ducktape founded` printed: the network its workspace holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Founded {
-    /// By its name and when it was founded, in ms; `None` before one is founded or joined there.
-    pub network: Option<(String, u64)>,
-}
-
-impl Founded {
-    /// Its one line of JSON.
-    pub fn read(printed: &str) -> Result<Founded, Phrase> {
-        let printed = printed.trim();
-        let refused = |field: &str| misprinted("founded", printed, &without(field));
-        let value: serde_json::Value = serde_json::from_str(printed)
-            .map_err(|error| misprinted("founded", printed, &own(error)))?;
-        let network = match (&value["network"], &value["time"]) {
-            (serde_json::Value::Null, serde_json::Value::Null) => None,
-            (network, time) => {
-                let network = network.as_str().ok_or_else(|| refused("network"))?;
-                let time = time.as_u64().ok_or_else(|| refused("time"))?;
-                Some((network.to_owned(), time))
-            }
-        };
-        Ok(Founded { network })
-    }
-}
-
-/// How a node ended, as `ducktape watch` says it.
+/// How a node ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeEnd {
     /// A signal or a shutdown asked it to stop.
@@ -743,39 +678,11 @@ pub enum NodeEnd {
         log: PathBuf,
     },
     /// It stopped to run the core its network's vote adopted for this protocol version, which
-    /// its workspace now holds and `ducktape start` runs.
+    /// its workspace now holds and its next start runs.
     Outdated {
         /// The protocol version.
         version: u64,
     },
-}
-
-impl NodeEnd {
-    /// Its one line of JSON.
-    pub fn read(printed: &str) -> Result<NodeEnd, Phrase> {
-        let printed = printed.trim();
-        let refused = |field: &str| misprinted("watch", printed, &without(field));
-        let value: serde_json::Value = serde_json::from_str(printed)
-            .map_err(|error| misprinted("watch", printed, &own(error)))?;
-        let log = value["log"].as_str().ok_or_else(|| refused("log"))?;
-        match value["ended"].as_str() {
-            Some("asked") => Ok(NodeEnd::Asked),
-            Some("crashed") => Ok(NodeEnd::Crashed),
-            Some("failed") => Ok(NodeEnd::Failed {
-                said: value["said"].as_str().unwrap_or_default().to_owned(),
-                log: PathBuf::from(log),
-            }),
-            Some("outdated") => {
-                let version = value["version"].as_u64();
-                let version = version.ok_or_else(|| refused("version"))?;
-                Ok(NodeEnd::Outdated { version })
-            }
-            _ => {
-                let why = phrase("no end it knows", "아는 결과가 없습니다");
-                Err(misprinted("watch", printed, &why))
-            }
-        }
-    }
 }
 
 /// A file's bytes in parts, as what reads them makes them.
@@ -1369,6 +1276,7 @@ pub fn os() -> &'static Arc<dyn OsServices> {
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     use super::*;
+    use ducktape_locale::phrase;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);

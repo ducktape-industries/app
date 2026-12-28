@@ -1914,14 +1914,14 @@ impl Session {
         starts_over
     }
 
-    /// A node the app does not run tells nobody that it came up or went down, so it is read as its answers come or stop.
+    /// A node something else keeps tells nobody that it came up or went down, so it is read as its answers come or stop.
     fn look_at_its_node(&self, cx: &mut Context<Self>) {
         let is_here = noded_client::endpoint::is_on_this_computer(&self.state.connected_rpc);
         if !is_here {
             return;
         }
         if let Some(nodes) = LocalNodes::of(cx) {
-            nodes.update(cx, |nodes, cx| nodes.look_apart(cx));
+            nodes.update(cx, |nodes, cx| nodes.look(cx));
         }
     }
 

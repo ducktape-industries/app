@@ -32,7 +32,7 @@ impl Computer for ThisComputer {
     }
 
     fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
-        Box::pin(async move { super::local_node::key_of(&workspace).await })
+        Box::pin(async move { super::local_node::key_of(workspace).await })
     }
 
     fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {

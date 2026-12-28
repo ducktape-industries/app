@@ -326,6 +326,8 @@ programs and then moves the pin here.
   places here, so only this computer can keep a file. A folder its person
   made, whose node the app only took over (`Workspace::stays`), is no such
   place: the node stops and is let go (`What::LetGo`), and the folder stays.
+  A node a service of the OS keeps is taken from it as it stops, or the next
+  login would start it again.
   `walk_tests.rs` holds a walk at every step in every such state, and a new
   step joins it there.
 - **When a write goes.** A network's outbox (`crates/host/src/runtime/kernel/node/outbox.rs`)
@@ -951,10 +953,13 @@ key step, the bar, the sidebar, an empty pane and Settings say one thing, in the
 words `crates/host/src/session/down.rs` holds. What brings such a node back is
 one press everywhere (`Session::poll_now`): a stopped node starts as it is; one
 that failed is first given the channel's node, where that is a later release
-than the one it holds (`src/backend/local_node.rs`), and then starts. The app
-replaces a node on that press and at no other time. A node its person started
-without the app is only read (`LocalNode::apart`), as the app opens
-and as its answers stop or come; it is this network's by its name, its founding
+than the one it holds, and then starts. Core's `node_home` does each of these,
+for the app (`src/backend/local_node.rs`) as for the `ducktape` command. The app
+replaces a node on that press and at no other time. This computer's nodes are
+read as the app opens and as the network's answers stop or come, so one of the
+app's that the OS's service manager brought back shows as running
+(`Event::Answers`). A node its person started without the app is only read
+(`LocalNode::apart`); it is this network's by its name, its founding
 and the port it answers at, since another copy of its folder holds the same key.
 The same press takes it over (`LocalNode::take_over`), and a link to its folder
 under `nodes` is what says from then on that the app runs it.

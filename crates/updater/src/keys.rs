@@ -110,14 +110,6 @@ impl TrustedKeys {
         self.keys_until(sequence).1
     }
 
-    pub fn signing_since(&self, sequence: u64) -> Vec<PublicKey> {
-        let (replaced, signer) = self.keys_until(sequence);
-        let later = self.handovers.iter().skip(replaced.len());
-        std::iter::once(signer)
-            .chain(later.map(|handover| handover.to))
-            .collect()
-    }
-
     pub fn signing_key_for(&self, seed: &str, sequence: u64) -> Result<SigningKey, String> {
         let signer = signing_key_from_hex(seed)
             .ok_or("RELEASE_SIGNING_KEY is not 64 hex characters (a 32-byte ed25519 seed)")?;

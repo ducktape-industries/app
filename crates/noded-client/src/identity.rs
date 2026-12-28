@@ -358,6 +358,21 @@ pub async fn by_invite_alone(
     }
 }
 
+/// Whether the node that signs by `key` is a validator of the network, whose invites alone it takes.
+pub async fn validates(client: &Client, network: &str, key: &dyn Signer) -> Result<bool, Phrase> {
+    use abi::carrier::{self, valset};
+    let read = abi::encode(&carrier::Read::Valset(valset::Read::Validators));
+    let (layer, on) = (Layer::Confirmed, network.as_bytes());
+    let asked = client.query(layer, key, on, carrier::PROGRAM, read).await;
+    let reply = asked.map_err(Asked::said)?;
+    match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
+        carrier::Answer::Valset(valset::Answer::Validators(validators)) => {
+            Ok(validators.contains(&key.public_key()))
+        }
+        _ => Err(words::misanswered("valset", network)),
+    }
+}
+
 /// An admission of `key` (of `scheme`) onto `account`, at the generation
 /// identity holds for that key, good for [`CONSENT_TTL_MS`]: the preimage a
 /// key already on the account signs to consent.
@@ -825,6 +840,26 @@ mod tests {
         assert_eq!(told(Ok(QueryPolicy::Open)).await, Ok(false));
         assert_eq!(told(Err(abi::reason::UNSUPPORTED)).await, Ok(false));
         assert!(told(Err(abi::reason::PROTOCOL)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_node_validates_its_network_where_its_key_is_among_the_validators() {
+        use abi::carrier::{self, valset};
+        let among = async |validators: Vec<Vec<u8>>| {
+            let answers = move |read: carrier::Read| {
+                assert_eq!(read, carrier::Read::Valset(valset::Read::Validators));
+                let validators = valset::Answer::Validators(validators.clone());
+                Ok(carrier::Answer::Valset(validators))
+            };
+            let (client, _) = node_serving(identity::PROGRAM, carrier::PROGRAM, answers).await;
+            validates(&client, "testkit", &FixedSigner).await
+        };
+        let another = vec![0; 32];
+        assert_eq!(among(vec![another.clone()]).await, Ok(false));
+        assert_eq!(
+            among(vec![another, FixedSigner.public_key()]).await,
+            Ok(true)
+        );
     }
 
     #[tokio::test]
