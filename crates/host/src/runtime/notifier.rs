@@ -170,29 +170,44 @@ fn with_this_threads_prefs<R: Future>(run: R) -> impl Future<Output = R::Output>
     }
 }
 
+/// One notifier to start: its program, its code, whether that is the view itself, and its stop.
+type Starting = (
+    &'static str,
+    abi::BlobId,
+    bool,
+    tokio::sync::watch::Receiver<bool>,
+);
+
+/// `programs`' notifiers, that of the program in the `sidebar` role before the rest are looked into:
+/// what a person presses in the app itself waits for it.
+async fn start(programs: Vec<Starting>, asked_of: Connection) {
+    let network = asked_of.on.get();
+    let slotted = network.and_then(|network| network.roster.slotted());
+    let (first, rest): (Vec<_>, Vec<_>) = programs
+        .into_iter()
+        .partition(|(program, ..)| Some(*program) == slotted);
+    for programs in [first, rest] {
+        if !programs.is_empty() {
+            start_each(programs, &asked_of).await;
+        }
+    }
+}
+
 /// Each of `programs`' notifiers out of its code, each on a thread of its own until its stop.
 /// They are found and loaded one after another on one thread, so a set's
 /// first read holds one blob's pieces at a time, on one thread, whatever
 /// the roster lists.
-async fn start(
-    programs: Vec<(
-        &'static str,
-        abi::BlobId,
-        bool,
-        tokio::sync::watch::Receiver<bool>,
-    )>,
-    asked_of: Connection,
-) {
+async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
     let codes = (programs.iter())
         .filter(|(.., stopped)| !*stopped.borrow())
         .map(|(_, code, bare, _)| (*code, *bare))
         .collect();
-    let ahead = read_ahead(codes, &asked_of).await;
+    let ahead = read_ahead(codes, asked_of).await;
     for (program, code, bare, stopped) in programs {
         if *stopped.borrow() {
             continue;
         }
-        let loaded = load(program, &code, bare, ahead.as_ref(), &asked_of);
+        let loaded = load(program, &code, bare, ahead.as_ref(), asked_of);
         let Some(loaded) = until_stopped(stopped.clone(), loaded).await else {
             continue;
         };

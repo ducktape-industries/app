@@ -706,7 +706,9 @@ What posts them with no pane open is a program's notifier
 view's own module, one per listed program on every connected network. It decides what
 becomes a notice, for whom and in what words, and the app only runs it and carries what
 it asks. It is started with the roster and stopped as its program leaves it, its code
-moves, the node changes or the network is left. One whose code could not be read is started
+moves, the node changes or the network is left. Those of a network start one after
+another, that of the program in its `sidebar` role before all others: it answers what a
+person types and presses in the app itself. One whose code could not be read is started
 by the next read of the roster, which the next block brings where no node could be asked.
 One that ended by itself, its code not loading or trapping, is started again only by other
 code, another connection or the views starting over, since the same code would end again.

@@ -346,6 +346,33 @@ fn a_rosters_programs_are_looked_into_one_at_a_time() {
     assert_eq!(node.held(), (1, 1), "one blob asked at a time");
 }
 
+/// Every other program's code is held back here until the node goes, and the one in the `sidebar`
+/// role is listed after them all.
+#[test]
+fn the_notifier_in_the_sidebar_role_waits_for_no_other() {
+    let _serial = serial();
+    let program = "notifier-tests-slotted";
+    allow(program);
+    let blob = blob_carrying(&notifier_posting("Slotted", "notify,", &mention()));
+    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
+    let held_back = (0..20).map(|n| {
+        let other = format!("notifier-tests-held-back-{n}");
+        listed(&other, other.as_bytes())
+    });
+    let mut programs: Vec<Program> = held_back.collect();
+    programs.push(listed(program, &blob));
+    let roster = &node.network.roster;
+    roster.lock().clone_from(&programs);
+    let slotted = [(crate::runtime::slot::ROLE, program)];
+    roster.bind(Some(abi::Roles::from_iter(slotted)));
+    let notifiers = Notifiers::default();
+    notifiers.reconcile(&node.asked_of, &programs);
+    let tag = format!("{program}/#general");
+    crate::contract::testing::wait_for_banners(|asked| {
+        asked.iter().any(|banner| banner.tag == tag)
+    });
+}
+
 #[test]
 fn a_blocked_programs_notifier_runs_on() {
     let program = "notifier-tests-blocked";
