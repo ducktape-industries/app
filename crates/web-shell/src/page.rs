@@ -515,6 +515,15 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_keyboard_over_the_page_takes_its_height_from_it_and_a_zoom_takes_none() {
+        use gpui_kit::web::keyboard_over;
+        assert_eq!(keyboard_over(713., 713., 1.), 0.);
+        assert_eq!(keyboard_over(713., 413., 1.), 300.);
+        assert_eq!(keyboard_over(713., 740., 1.), 0.);
+        assert_eq!(keyboard_over(713., 356., 2.), 0.);
+    }
+
+    #[wasm_bindgen_test]
     fn shift_turns_a_mouses_wheel_sideways_and_a_mac_has_turned_it_already() {
         let moved = |x: f64, y: f64, shift: bool, is_mac: bool| {
             let turned = web_sys::WheelEventInit::new();

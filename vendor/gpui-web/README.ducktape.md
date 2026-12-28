@@ -118,6 +118,15 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/viewport.rs`, `src/window.rs`.
   Tests: `crates/host/src/render/tests/gpui_reuse.rs`:
   `what_covers_the_window_draws_the_views_that_go_by_it_and_told_again_none`.
+- **A phone's keyboard is an inset of the window.** A browser lays the keyboard over the page and tells of it by the
+  visual viewport alone, which the published crate hands on without saying what covers the rest. gpui names the
+  keyboard's part of a window apart (`WindowInsets::ime`), and an app that lays itself out by the insets, as ours does
+  on an iPhone, drew its message box behind the keyboard in a browser. Here `ime` is what of the canvas lies below the
+  part in sight (`keyboard_over`), and nothing while the page is zoomed, when the visual viewport says nothing of a
+  keyboard.
+  Files: `src/viewport.rs`, `src/gpui_platform_web.rs`.
+  Tests: `crates/web-shell/src/page.rs`:
+  `a_keyboard_over_the_page_takes_its_height_from_it_and_a_zoom_takes_none`.
 - **The browser's answer to a copy is heard, and a picture is copied.** The published crate drops what
   `clipboard.writeText` answers and writes nothing for an item without text. `write_to_clipboard_async` waits for the
   answer, and `write_to_clipboard` goes through it and logs a refusal. A PNG is the one picture every browser takes,

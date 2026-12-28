@@ -67,4 +67,6 @@ pub use paste::{KeyWent, PasteKey};
 #[cfg(target_family = "wasm")]
 pub use platform::{WebPlatform, WebWindowError};
 #[cfg(target_family = "wasm")]
+pub use viewport::keyboard_over;
+#[cfg(target_family = "wasm")]
 pub use window::WebWindow;

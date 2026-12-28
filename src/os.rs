@@ -14,7 +14,7 @@ use ducktape_host::contract::{
 };
 use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::runtime::notify::{Click, Notice, OpensIn, Settings};
-use gpui_kit::{Window, WindowInsets};
+use gpui_kit::Window;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -301,10 +301,6 @@ impl OsServices for DesktopOs {
 
     fn banners(&self) -> &dyn Banners {
         &DesktopBanners
-    }
-
-    fn insets(&self, _: &Window) -> WindowInsets {
-        WindowInsets::default()
     }
 
     fn soft_keyboard(&self, _: &Window, _: SoftKeyboard) {}

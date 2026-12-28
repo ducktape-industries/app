@@ -128,14 +128,10 @@ pub trait OsServices: Send + Sync + 'static {
     /// OS banners: post and withdraw. A click comes back as
     /// [`Signal::BannerClick`].
     fn banners(&self) -> &dyn Banners;
-    /// Safe area and keyboard for `window`, as gpui's `WindowInsets`, where
-    /// the shell's window reaches under them (the phone). Zero, the default,
-    /// on the desktop and in a browser.
-    /// A host built without `ui` has neither; one built beside a
-    /// shell that has them (one workspace build) takes the desktop's.
+    /// What of `window` its platform lays under the safe area and the software keyboard.
     #[cfg(feature = "ui")]
-    fn insets(&self, _window: &Window) -> WindowInsets {
-        WindowInsets::default()
+    fn insets(&self, window: &Window) -> WindowInsets {
+        window.insets()
     }
     /// Show the software keyboard for the focused field, its keys the kind
     /// the field names (gpui's own request names none), or hide it.

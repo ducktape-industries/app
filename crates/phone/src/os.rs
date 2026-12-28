@@ -125,7 +125,7 @@ use ducktape_host::runtime::notify::Notice;
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::runtime::notify::{Click, NoticeKind};
 #[cfg(not(target_arch = "wasm32"))]
-use gpui_kit::{App, WindowInsets};
+use gpui_kit::App;
 use gpui_kit::{AppLifecyclePhase, Context, Subscription, Window};
 use std::collections::HashSet;
 use std::path::Path;
@@ -1072,10 +1072,6 @@ impl OsServices for PhoneOs {
             graphics: None,
             regions: None,
         })
-    }
-
-    fn insets(&self, window: &Window) -> WindowInsets {
-        window.insets()
     }
 
     fn soft_keyboard(&self, window: &Window, want: SoftKeyboard) {

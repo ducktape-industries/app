@@ -117,6 +117,11 @@ impl WebViewport {
         let y = (top - canvas_bounds.top()).clamp(0., canvas_bounds.height());
         let right = (left + width - canvas_bounds.left()).clamp(x, canvas_bounds.width());
         let bottom = (top + height - canvas_bounds.top()).clamp(y, canvas_bounds.height());
+        let zoom = (window.visual_viewport()).map_or(1., |viewport| viewport.scale());
+        let ime = Edges {
+            bottom: px(keyboard_over(canvas_bounds.height(), bottom, zoom) as f32),
+            ..Edges::default()
+        };
         let visible_bounds = Bounds::new(
             point(px(x as f32), px(y as f32)),
             size(px((right - x) as f32), px((bottom - y) as f32)),
@@ -135,6 +140,7 @@ impl WebViewport {
         self.visible_bounds = visible_bounds;
         self.insets = WindowInsets {
             safe_area,
+            ime,
             ..WindowInsets::default()
         };
         Ok(())
@@ -224,6 +230,14 @@ impl WebViewport {
             None => window.document()?.document_element()?.client_height() as f64,
         };
         Some((layout_height - viewport.height()).max(0.))
+    }
+}
+
+pub fn keyboard_over(canvas_height: f64, shown_to: f64, zoom: f64) -> f64 {
+    let is_zoomed = (zoom - 1.).abs() >= 0.001;
+    match is_zoomed {
+        true => 0.,
+        false => (canvas_height - shown_to).max(0.),
     }
 }
 
