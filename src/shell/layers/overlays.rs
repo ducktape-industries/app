@@ -70,6 +70,7 @@ pub(in crate::shell) struct OverlayLayer {
     view_memory_refused: Option<Both<&'static str>>,
     spotlight_rows: gpui_kit::ScrollHandle,
     enters: Option<spotlight::Enter>,
+    list_waits: bool,
     asks_to_use: Option<ducktape_host::backend::SpotlightFrom>,
     listening: Option<settings::Listening>,
     listens: FocusHandle,
@@ -172,16 +173,23 @@ impl OverlayLayer {
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
             }),
-            cx.subscribe(&field, |this, field, event: &InputEvent, cx| match event {
-                InputEvent::PressEnter { .. } => this.submit(cx),
-                InputEvent::Change => {
-                    this.enters = None;
-                    let query = field.read(cx).value().to_string();
-                    this.spotlight
-                        .update(cx, |spotlight, cx| spotlight.set_query(query, cx));
-                }
-                _ => {}
-            }),
+            cx.subscribe_in(
+                &field,
+                window,
+                |this, field, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit(cx),
+                    InputEvent::Change => {
+                        this.enters = None;
+                        let query = field.read(cx).value().to_string();
+                        this.spotlight
+                            .update(cx, |spotlight, cx| spotlight.set_query(query, cx));
+                        if this.list_waits {
+                            this.list_moved(window, cx);
+                        }
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(&cx.entity(), window, |this, _, _: &Shown, window, cx| {
                 this.entered(window, cx)
             }),
@@ -223,6 +231,7 @@ impl OverlayLayer {
             view_memory_refused: None,
             spotlight_rows: Default::default(),
             enters: None,
+            list_waits: false,
             asks_to_use: None,
             listening: None,
             listens: cx.focus_handle(),

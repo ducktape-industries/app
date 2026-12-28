@@ -83,9 +83,18 @@ impl std::ops::DerefMut for Spotlight {
 }
 
 impl Spotlight {
+    /// The field says `query` after an edit. One that leaves its words as they were, as the end of a
+    /// composition does, is no typing.
     pub(crate) fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "reducer.overlay");
-        self.edit(|spotlight| spotlight.typed(query), cx);
+        self.edit(
+            |spotlight| {
+                if spotlight.query != query {
+                    spotlight.typed(query);
+                }
+            },
+            cx,
+        );
     }
 
     pub(crate) fn opened(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -318,6 +327,14 @@ impl ForTheView {
     pub(crate) fn asks(&self) -> bool {
         matches!(self, Self::Ask(_))
     }
+
+    /// It holds no row that was found for its text.
+    pub(crate) fn finds_nothing(&self) -> bool {
+        match self {
+            Self::Found(found) => found.sources.iter().all(Source::finds_nothing),
+            Self::Ask(_) => false,
+        }
+    }
 }
 
 /// Whom the person can ask, network by network, and where what they asked stands. What they type is
@@ -347,6 +364,15 @@ pub(crate) struct Source {
     /// Not all of it was looked through, or none of it: nobody there finds, or its node is not reached.
     pub(crate) missed: bool,
     pub(crate) sections: Vec<Section>,
+}
+
+impl Source {
+    /// What says an earlier text stands under a title until the network answers for this one; a row
+    /// with no title fits this one by its name.
+    fn finds_nothing(&self) -> bool {
+        let found = |section: &Section| section.title.is_none() | !self.earlier;
+        !(self.sections.iter()).any(|section| found(section) & !section.rows.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

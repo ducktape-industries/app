@@ -144,6 +144,11 @@ actions!(
 /// Subscribe to [`InputEditsEvent`] for the immutable edits associated with a
 /// change. `Change` itself remains available for consumers that only need a
 /// notification.
+///
+/// Each edit of the text is a change, that of a letter an input method is still
+/// composing as well, and so is the end of a composition that made any. Whoever
+/// needs the words finished passes over each that comes while
+/// [`InputBaseState::is_composing`].
 #[derive(Clone)]
 pub enum InputEvent {
     Change,
@@ -523,8 +528,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) selected_unit: Option<SelectionUnit>,
     /// The marked range is the temporary insert text on IME typing.
     pub(super) ime_marked_range: Option<CursorSelection>,
-    /// Text before an unannounced IME composition, until the next change.
-    ime_original_text: Option<Rope>,
+    /// The composition that is open edited the text.
+    ime_edited: bool,
     pub(super) last_layout: Option<LastLayout>,
     /// Fresh caret geometry stashed during prepaint for caret-anchored popups.
     ///
@@ -1151,7 +1156,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             selections: Selections::default(),
             selected_unit: None,
             ime_marked_range: None,
-            ime_original_text: None,
+            ime_edited: false,
             input_bounds: Bounds::default(),
             selecting: false,
             touch_selection: Default::default(),
@@ -1520,7 +1525,6 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.set_ignoring(true);
         self.emit_events = false;
         self.replace_text(content.text().clone(), window, cx);
-        self.ime_original_text = None;
         self.install_tokens(content);
         self.undo_manager.set_ignoring(false);
         self.emit_events = true;
@@ -2043,17 +2047,28 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// Report the change with its own snapshot before the legacy notification.
-    fn emit_change(&mut self, cx: &mut Context<Self>) {
-        if let Some(original) = self.ime_original_text.take() {
-            self.last_input_edits = vec![(
-                Self::full_input_edit(&original, &self.text),
-                self.text.clone(),
-            )];
-        }
+    fn emit_change(&self, cx: &mut Context<Self>) {
         cx.emit(InputEditsEvent {
             edits: self.last_input_edits.clone(),
         });
         cx.emit(InputEvent::Change);
+    }
+
+    /// Ends a composition whose words stay as they stand. Whoever waited for
+    /// them to be finished hears of it as a change with no edit in it.
+    fn end_composition(&mut self, cx: &mut Context<Self>) {
+        // Only a composition has a transaction to close. Platforms also end one
+        // where none is open, and committing then would close a group the host
+        // opened.
+        if self.ime_marked_range.take().is_none() {
+            return;
+        }
+        self.undo_manager.commit_transaction();
+        if self.ime_edited && self.emit_events {
+            self.last_input_edits.clear();
+            self.emit_change(cx);
+        }
+        cx.notify();
     }
 
     fn full_input_edit(old_text: &Rope, new_text: &Rope) -> InputEdit {
@@ -5992,23 +6007,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let had_marked_range = self.ime_marked_range.take().is_some();
-        // Only a composition has a transaction to close. Platforms also send this
-        // without one, and committing then would close a group the host opened.
-        if had_marked_range {
-            self.undo_manager.commit_transaction();
-        }
-        // Unmarking keeps the preedit as committed text, which marked edits
-        // never reported. Android keyboards compose every word and often end
-        // with only this call (hiding the keyboard, moving the caret).
-        if self.ime_original_text.as_ref() == Some(&self.text) {
-            self.ime_original_text = None;
-        } else if self.ime_original_text.is_some() && self.emit_events {
-            self.emit_change(cx);
-        }
-        if had_marked_range {
-            cx.notify();
-        }
+        self.end_composition(cx);
         self.tell_platform(window);
     }
 
@@ -6036,10 +6035,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             && !new_text.is_empty()
             && new_text.chars().all(|c| c == '\n' || c == '\r')
         {
-            // The composition's transaction closes as `unmark_text` closes it.
-            if self.ime_marked_range.take().is_some() {
-                self.undo_manager.commit_transaction();
-            }
+            self.end_composition(cx);
             self.undo_manager.break_transaction_coalescing();
             if !std::mem::take(&mut self.return_text_taken) && self.emit_events {
                 cx.emit(InputEvent::PressEnter {
@@ -6317,6 +6313,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         // A change in editability can discard the transaction for a live preedit.
         let opens_transaction =
             self.ime_marked_range.is_none() || !self.undo_manager.has_open_transaction();
+        self.ime_edited &= self.ime_marked_range.is_some();
         if opens_transaction {
             // Even a canceled preedit separates the typing gestures on either
             // side; its no-op transaction must not reconnect those gestures.
@@ -6349,8 +6346,6 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
 
         let auto_closed_pairs_before = self.mode.auto_closed_pairs().clone();
         let old_text = self.text.clone();
-        // Marked text does not emit `InputEvent::Change`, so no edit belongs to
-        // the most recent change after it.
         self.last_input_edits.clear();
         self.mode.adjust_auto_closed_pair(&range, new_text.len());
         self.text.replace(range.clone(), new_text);
@@ -6371,9 +6366,6 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             }
         }
 
-        if self.ime_original_text.is_none() {
-            self.ime_original_text = Some(old_text.clone());
-        }
         M::adjust_annotations(self, &range, new_text.len());
         self.adjust_concealed(&range, new_text.len());
         if let Some(diagnostics) = self.mode.diagnostics_mut() {
@@ -6436,6 +6428,14 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         }
         if new_text.is_empty() {
             self.undo_manager.commit_transaction();
+        }
+        // A platform also marks a word that stands there already, which is no edit.
+        let marks_what_stands = old_text.slice(range.clone()) == *new_text;
+        self.ime_edited |= !marks_what_stands;
+        if !marks_what_stands && self.emit_events {
+            let edit = super::mode::replacement_input_edit(&old_text, &self.text, &range, new_text);
+            self.last_input_edits.push((edit, self.text.clone()));
+            self.emit_change(cx);
         }
         self.tell_platform(window);
         cx.notify();
@@ -12369,9 +12369,11 @@ mod tests {
             });
         });
         let events = observed.borrow();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 3);
         let mut text = String::new();
-        replay_input_edits(&mut text, &events[0]);
+        for event in events.iter() {
+            replay_input_edits(&mut text, event);
+        }
         assert_eq!(text, "你");
     }
 
@@ -12395,9 +12397,11 @@ mod tests {
             });
         });
         let events = observed.borrow();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 3);
         let mut text = String::new();
-        replay_input_edits(&mut text, &events[0]);
+        for event in events.iter() {
+            replay_input_edits(&mut text, event);
+        }
         assert_eq!(text, "x");
     }
 
@@ -12535,7 +12539,7 @@ mod tests {
             (observe, subscribe)
         });
 
-        // Case 1: marked range covers existing text (text unchanged from ime_original_text).
+        // Case 1: marked range covers existing text, which is no change.
         // unmark_text must still notify so the composition underline is cleared.
         cx.update(|window, cx| {
             input.update(cx, |state, cx| {
@@ -12545,7 +12549,7 @@ mod tests {
         });
         cx.run_until_parked();
         notify_count.set(0);
-        change_count.set(0);
+        assert_eq!(change_count.get(), 0);
 
         cx.update(|window, cx| {
             input.update(cx, |state, cx| {
@@ -12566,7 +12570,8 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(notify_count.get(), 1);
 
-        // Case 2: marked text changed the content; unmark_text emits Change and notifies.
+        // Case 2: marked text changed the content, which was told as it was marked;
+        // unmark_text tells that it is finished and notifies.
         cx.update(|window, cx| {
             input.update(cx, |state, cx| {
                 state.replace_and_mark_text_in_range(None, "!", Some(1..1), window, cx);
@@ -12575,7 +12580,7 @@ mod tests {
         });
         cx.run_until_parked();
         notify_count.set(0);
-        change_count.set(0);
+        assert_eq!(change_count.get(), 1);
 
         cx.update(|window, cx| {
             input.update(cx, |state, cx| {
@@ -12585,7 +12590,60 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(notify_count.get(), 1);
-        assert_eq!(change_count.get(), 1);
+        assert_eq!(change_count.get(), 2);
+    }
+
+    /// Whoever goes by what a field says is told of each letter as it shows, and once the words are
+    /// finished, however the composition ends.
+    #[gpui::test]
+    fn a_letter_being_composed_is_told_as_it_shows(cx: &mut TestAppContext) {
+        use crate::input::InputState;
+
+        let input_view = InputView::build(cx, |state| state.default_value(""));
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+        let told = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = told.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&input, move |input, event: &InputEvent, cx| {
+                let input = input.read(cx);
+                match event {
+                    InputEvent::Change => {
+                        let told = (input.value().to_string(), input.is_composing());
+                        heard.borrow_mut().push(told);
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        heard.borrow_mut().push(("enter".into(), false))
+                    }
+                    _ => {}
+                }
+            })
+        });
+        let mut tell = |act: &dyn Fn(&mut InputState, &mut Window, &mut Context<InputState>)| {
+            cx.update(|window, cx| input.update(cx, |state, cx| act(state, window, cx)));
+            std::mem::take(&mut *told.borrow_mut())
+        };
+        for (shown, goes_on) in [("ㅎ", true), ("하", true), ("한", true), ("", false)] {
+            let told = tell(&|state, window, cx| {
+                state.replace_and_mark_text_in_range(None, shown, None, window, cx)
+            });
+            assert_eq!(told, [(shown.to_owned(), goes_on)]);
+        }
+        fn compose(state: &mut InputState, window: &mut Window, cx: &mut Context<InputState>) {
+            state.set_value("", window, cx);
+            state.replace_and_mark_text_in_range(None, "글", None, window, cx);
+        }
+        let written = || ("글".to_owned(), true);
+        let finished = || ("글".to_owned(), false);
+        assert_eq!(tell(&compose), [written()]);
+        let told = tell(&|state, window, cx| state.unmark_text(window, cx));
+        assert_eq!(told, [finished()]);
+        assert_eq!(tell(&compose), [written()]);
+        let told = tell(&|state, window, cx| state.replace_text_in_range(None, "글", window, cx));
+        assert_eq!(told, [finished()]);
+        assert_eq!(tell(&compose), [written()]);
+        let told = tell(&|state, window, cx| state.replace_text_in_range(None, "\n", window, cx));
+        assert_eq!(told, [finished(), ("enter".to_owned(), false)]);
     }
 
     /// Leaving a field commits an in-progress IME composition instead of
@@ -12618,7 +12676,7 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        changes.set(0);
+        assert_eq!(changes.get(), 1);
 
         // Focus moves away, for example to a button or another field.
         cx.update(|window, cx| {
@@ -12631,7 +12689,7 @@ mod tests {
                 assert_eq!(state.value(), "ni");
             });
         });
-        assert_eq!(changes.get(), 1);
+        assert_eq!(changes.get(), 2, "the word is finished");
     }
 
     #[gpui::test]

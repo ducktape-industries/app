@@ -486,6 +486,11 @@ impl SpotlightView {
         self.listed.as_ref().is_some_and(ForTheView::asks)
     }
 
+    /// The window lists what a text found, not whom to ask, nor nothing yet.
+    pub(crate) fn lists_what_was_found(&self) -> bool {
+        matches!(self.listed, Some(ForTheView::Found(_)))
+    }
+
     /// The one that lays out what the window lists now.
     fn in_front(&self) -> Option<&Running> {
         let for_ask = self.for_ask.as_ref().filter(|_| self.asks());

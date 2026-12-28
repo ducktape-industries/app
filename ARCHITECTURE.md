@@ -890,18 +890,21 @@ network that chose it would fight the others over a screen that shows them
 all.
 
 `SpotlightView` (`src/shell/entities/spotlight_view.rs`), one for the whole
-app, runs that view. It hands over what was found (`spotlight.found`) or, while
-the person asks, whom they can ask and where their question stands
+app, runs that view. It hands over what was found (`spotlight.found`) or,
+while the person asks, whom they can ask and where their question stands
 (`spotlight.ask`), with a number for each row, and the list the view laid out
-last (`Laid`) stands whole until it has laid out the next. The view says where
-each row stands (`Node::SpotlightRow`) and draws what stands around them. The
-rest is the app's: it draws the row over all of that, tells a screen reader of
-it where the view put it, so the rows are read in their order, runs it on a
-person's press, and keeps the field, its Search | Ask switch, what a row runs
-and what is typed for an action, none of which the view is told. An
-agent's list (the app gateway) is not the view's: it stands by how well each
-row fits, whatever the person picked. Opened as a page, by a link to its
-program, such a view has nothing to draw and its seat says so
+last (`Laid`) stands whole until it has laid out the next. A syllable that
+still lacks a letter most often finds nothing, so nothing found while the
+field composes is not handed over: the list before it stands until the next
+letter finds something or the syllable is done (`OverlayLayer::list_moved`).
+The view says where each row stands (`Node::SpotlightRow`) and draws what
+stands around them. The rest is the app's: it draws the row over all of that,
+tells a screen reader of it where the view put it, so the rows are read in
+their order, runs it on a person's press, and keeps the field, its Search |
+Ask switch, what a row runs and what is typed for an action, none of which the
+view is told. An agent's list (the app gateway) is not the view's: it stands
+by how well each row fits, whatever the person picked. Opened as a page, by a
+link to its program, such a view has nothing to draw and its seat says so
 (`Listing::only_lays_spotlight_out`); its page on the phone offers no Open.
 
 What a person types to an agent is told to no view that lays Spotlight out: the

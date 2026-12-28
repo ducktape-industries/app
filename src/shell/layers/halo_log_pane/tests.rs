@@ -306,7 +306,9 @@ fn a_line_that_comes_leaves_what_is_being_typed_into_the_search(cx: &mut TestApp
             field.replace_and_mark_text_in_range(None, "하", None, window, cx)
         })
     });
-    halos.write(60..61);
+    native.run_until_parked();
+    assert!(runs(&mut native).is_empty());
+    halos.write_line(60, tracing::Level::INFO, "하루가 지났습니다");
     native.run_until_parked();
     assert!(shows(&mut native, 60, HIGH));
     let typed = search.read_with(&native, |field, _| field.value().to_string());

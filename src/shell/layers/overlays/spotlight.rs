@@ -451,12 +451,15 @@ impl OverlayLayer {
     }
 
     /// What was found, whom the person can ask, or how it is drawn, moved: the view that lays the
-    /// list out is handed it while this window shows the list.
+    /// list out is handed it while this window shows the list. Nothing found for a syllable that is
+    /// still being written, or for a text typed over since, is no answer yet: what stood before stays
+    /// until the next letter finds something, or the syllable is done.
     pub(super) fn list_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let over = self.key;
         let list = self.drawn.read(cx).get().spotlight.clone();
         let Some(SpotlightList::ByTheView(listed)) = list else {
             self.enters = None;
+            self.list_waits = false;
             (self.spotlight_view).update(cx, |view, cx| view.hide(over, cx));
             return;
         };
@@ -504,9 +507,16 @@ impl OverlayLayer {
                 draws: Rc::new(draws),
             },
         };
-        self.spotlight_view.update(cx, |view, cx| {
+        let is_composing = self.field.read(cx).is_composing();
+        let is_behind = listed.of() != self.spotlight.read(cx).get().list_for();
+        self.list_waits = self.spotlight_view.update(cx, |view, cx| {
             view.show(shown, cx);
-            view.feed(&listed, cx);
+            let is_no_answer = (is_composing | is_behind) & listed.finds_nothing();
+            let waits = is_no_answer & view.lists_what_was_found();
+            if !waits {
+                view.feed(&listed, cx);
+            }
+            waits
         });
     }
 

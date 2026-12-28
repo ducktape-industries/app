@@ -1,7 +1,8 @@
 //! The native text fields the shell's layers type into, as an element over
 //! a field's state (`bare`). Each field is made with the layer that draws
 //! it and owns what is typed: every change goes out from its event
-//! (`NativeInput::new`), and nothing is written into it at a draw. What
+//! (`NativeInput::new`), a letter still being composed as any other, and
+//! nothing is written into it at a draw. What
 //! the model resets without typing (a password wiped as its step goes, the
 //! address rewritten to the node reached) the layer writes into the field
 //! from its observers; a field of something kept follows it by itself (`shows`).

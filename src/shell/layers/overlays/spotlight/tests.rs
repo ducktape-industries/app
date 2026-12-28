@@ -102,6 +102,20 @@ impl Typing {
         settle(&mut self.native);
     }
 
+    /// A letter comes into the syllable at the caret, which now reads so.
+    fn composes(&mut self, syllable: &str) {
+        let composed = (self.native)
+            .with_input_handler(|field| field.replace_and_mark_text_in_range(None, syllable, None));
+        composed.expect("the field has the keys");
+        settle(&mut self.native);
+    }
+
+    fn syllable_is_done(&mut self) {
+        let done = (self.native).with_input_handler(|field| field.unmark_text());
+        done.expect("the field has the keys");
+        settle(&mut self.native);
+    }
+
     fn answers(&mut self, text: &str, found: &[&str]) {
         let message = |said: &&str| SlotFoundRow {
             title: said.to_string(),
@@ -295,6 +309,37 @@ fn nothing_matches_is_said_only_of_a_text_that_was_answered(cx: &mut TestAppCont
     assert!(search.says("Nothing matches “zebrax”"), "it went out");
     search.answers("zebra", &[]);
     assert!(search.says("Nothing matches “zebra”"));
+}
+
+/// The first letter of a syllable finds no word it is in, and neither does one that lacks its last.
+#[gpui_kit::test]
+fn a_list_stays_until_the_syllable_being_written_finds_something_or_is_done(
+    cx: &mut TestAppContext,
+) {
+    let mut search = Typing::open(cx);
+    search.composes("정");
+    search.answers("정", &["정리할 일"]);
+    search.syllable_is_done();
+    search.composes("ㄹ");
+    assert_eq!(search.listed(), ["정리할 일"], "nothing answered it yet");
+    search.answers("정ㄹ", &[]);
+    assert_eq!(
+        search.listed(),
+        ["정리할 일"],
+        "it went between two syllables"
+    );
+    search.composes("리");
+    search.answers("정리", &["정리"]);
+    assert_eq!(search.listed(), ["정리"], "found as it is written");
+    search.composes("맂");
+    search.answers("정맂", &[]);
+    assert_eq!(search.listed(), ["정리"]);
+    search.syllable_is_done();
+    assert_eq!(search.listed(), [""; 0]);
+    assert!(
+        search.says("Nothing matches “정맂”"),
+        "the syllable is done"
+    );
 }
 
 #[gpui_kit::test]

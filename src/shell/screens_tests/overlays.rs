@@ -1224,3 +1224,58 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_takes_questions(cx: &mu
     press("escape", &mut native);
     assert_eq!(open_now(&view, &mut native), None, "one Escape closes it");
 }
+
+/// The first letter of a Korean word puts the agents away as a Latin one does, so the Enter that ends
+/// its syllable asks. The syllable's end is no letter: agents brought up over it stay for that Enter.
+#[gpui_kit::test]
+fn a_syllable_being_composed_is_typed_in_spotlight(cx: &mut TestAppContext) {
+    let mut seed = seeds::desk();
+    seed.roster = Default::default();
+    seed.session.chain = "composes".into();
+    let (view, mut native) = open(seed, cx);
+    let app = entities(&view, &mut native);
+    super::activate(&mut native);
+    let notifier =
+        crate::runtime::slot::errands::Notifier::listening("composes", SlotAskable::Nobody);
+    notifier.says(SlotAskable::These(Vec::new()));
+    native.run_until_parked();
+    native.update(draw);
+    let spotlight = app
+        .windows
+        .read_with(&native, |windows, _| windows.spotlight().clone());
+    let now = |native: &VisualTestContext| {
+        spotlight.read_with(native, |spotlight, _| spotlight.get().clone())
+    };
+    let press = |keys: &str, native: &mut VisualTestContext| {
+        native.simulate_keystrokes(keys);
+        native.run_until_parked();
+        native.update(draw);
+    };
+    let writes = |syllable: &str, is_done: bool, native: &mut VisualTestContext| {
+        let written = native.with_input_handler(|field| match is_done {
+            true => field.replace_text_in_range(None, syllable),
+            false => field.replace_and_mark_text_in_range(None, syllable, None),
+        });
+        written.expect("the field has the keys");
+        native.run_until_parked();
+        native.update(draw);
+    };
+
+    press("secondary-e", &mut native);
+    press("down", &mut native);
+    assert!(now(&native).choosing, "the agents are up");
+    writes("ㅎ", false, &mut native);
+    assert!(!now(&native).choosing, "a letter puts them away");
+    assert_eq!(now(&native).query, "ㅎ");
+    writes("한", false, &mut native);
+    spotlight.update(&mut native, |spotlight, cx| spotlight.choose(true, cx));
+    writes("한", true, &mut native);
+    assert!(now(&native).choosing, "the syllable's end is no letter");
+    assert_eq!(now(&native).query, "한");
+
+    press("escape", &mut native);
+    press("tab", &mut native);
+    assert_eq!(now(&native).looks_for(), "한");
+    writes("글", false, &mut native);
+    assert_eq!(now(&native).looks_for(), "한글", "searched as it shows");
+}

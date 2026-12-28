@@ -248,7 +248,13 @@ impl WordPlaces {
 
     fn changed(&mut self, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.every_word_was_asked_for = false;
-        let now = self.places[nth].input.read(cx).value().to_string();
+        let input = self.places[nth].input.read(cx);
+        // a space in what is being composed is the input method's, not the person's
+        if input.is_composing() {
+            self.told(PlacesEvent::Typed, cx);
+            return;
+        }
+        let now = input.value().to_string();
         let change = Change::of(&self.places[nth].before, &now);
         match change {
             Change::Letters => self.settled(nth, cx),
@@ -465,6 +471,45 @@ mod tests {
         cx.update(|window, cx| window.blur(cx));
         cx.run_until_parked();
         assert_eq!(soft_keyboard_asked_for_test().last(), Some(&"hide"));
+    }
+
+    /// A Pinyin input method spaces what it composes: no space parts two words until it is done.
+    #[gpui_kit::test]
+    fn a_word_being_composed_stays_in_its_place_until_it_is_done(cx: &mut TestAppContext) {
+        let (drawn, cx) = drawn(cx);
+        let first = first_place(cx);
+        cx.simulate_click(first, Modifiers::none());
+        for composed in ["le", "le g", "le gal"] {
+            cx.with_input_handler(|place| {
+                place.replace_and_mark_text_in_range(None, composed, None)
+            })
+            .expect("the place has the keys");
+            cx.run_until_parked();
+            let composing = sheet(&drawn, cx);
+            assert_eq!(composing.letters[..2], [composed, ""]);
+            assert_eq!(composing.keys, Some(0));
+        }
+        cx.with_input_handler(|place| place.replace_text_in_range(None, "legal"))
+            .expect("the place has the keys");
+        cx.run_until_parked();
+        let done = sheet(&drawn, cx);
+        assert_eq!(done.letters[..2], ["legal", ""]);
+        assert_eq!(done.keys, Some(0));
+        type_letters(" ", cx);
+        assert_eq!(sheet(&drawn, cx).keys, Some(1));
+
+        cx.with_input_handler(|place| {
+            place.replace_and_mark_text_in_range(None, "winner thank", None);
+            place.unmark_text();
+        })
+        .expect("the place has the keys");
+        cx.run_until_parked();
+        let pasted = sheet(&drawn, cx);
+        assert_eq!(
+            pasted.letters[1..3],
+            ["winner", "thank"],
+            "judged once it is done"
+        );
     }
 
     #[gpui_kit::test]

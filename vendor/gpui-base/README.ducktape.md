@@ -315,6 +315,18 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/out_of_sight.rs`: `whatever_a_row_holds_goes_with_a_scroll`,
   `a_press_in_a_field_a_scroll_took_along_lands_on_the_letter_that_shows_there`,
   `the_row_that_is_typed_into_goes_with_each_scroll`.
+- **A letter being composed is a change.** The published field tells of no `InputEvent::Change` while an input
+  method composes, only once the composition ends, so whoever goes by it stood a syllable behind what the field
+  shows: in ⌘K Enter chose an agent off a list that was to go with the first letter typed, and a search looked for
+  a Korean word without its last syllable. Each edit of the composition is now told as any other is, its
+  `InputEditsEvent` with it, and one that marks words as they stand is none. The end of a composition that made any
+  is a change as well, with no edit in it where the words stay as they stand (`unmark_text`, a blur, a software
+  keyboard's Return), so whoever needs them finished passes over what comes while `is_composing()` and hears the
+  end. The text from before a composition, kept to tell of it at its end, is gone.
+  Files: `src/input/base/state.rs`.
+  Tests: `a_letter_being_composed_is_told_as_it_shows`, `test_unmark_text_notifies_when_clearing_marked_range`,
+  `input_edits_event_replays_ime_commit`, and in the app's `src/shell/screens_tests/overlays.rs`:
+  `a_syllable_being_composed_is_typed_in_spotlight`.
 - **A field tells nobody that it was laid out.** The published field notifies itself from its own prepaint each
   time its box, the size of its text or its caret came out otherwise, for a view that reads the caret as it
   renders. A notify raised in a draw asks for no frame, so such a view read it a frame late; and it marks the
