@@ -344,6 +344,7 @@ pub(crate) struct Source {
     pub(crate) in_front: bool,
     pub(crate) searching: bool,
     pub(crate) earlier: bool,
+    /// Not all of it was looked through, or none of it: nobody there finds, or its node is not reached.
     pub(crate) missed: bool,
     pub(crate) sections: Vec<Section>,
 }
@@ -674,7 +675,7 @@ impl SpotlightState {
                 in_front: network.chain == chain_in_front,
                 searching: false,
                 earlier: false,
-                missed: false,
+                missed: looks,
                 sections: Vec::new(),
             };
             let mut says = Vec::new();

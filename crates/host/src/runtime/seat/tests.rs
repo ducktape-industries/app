@@ -1249,6 +1249,44 @@ fn a_roles_answer_refused_or_unreadable_lists_no_program_and_is_asked_again() {
     }
 }
 
+#[test]
+fn a_finder_is_still_to_come_only_while_another_read_of_the_programs_follows() {
+    let node = FakeNode::serving(
+        "finder-of-an-unread-list",
+        vec![listed("finder-unlisted", "finder")],
+        Vec::new(),
+        RolesAnswer::Refused,
+        Vec::new(),
+    );
+    let network = &node.network;
+    let told = crate::runtime::slot::follow_offers(&node.asked_of.chain);
+    let is_to_come = || *network.finders_to_come().borrow() > 0;
+    let is_refused = || {
+        let read = read_roster(node.asked_of.clone(), &network.roster, &network.seats);
+        handle().block_on(read).is_none()
+    };
+    network.notifiers.reached();
+    assert!(is_to_come());
+    assert!(is_refused());
+    assert!(!is_to_come(), "no read lists its programs");
+
+    lock(&network.connection).rev += 1;
+    network.notifiers.reached();
+    assert!(is_refused());
+    assert!(is_to_come(), "the read before was the last node's");
+
+    let asked_of = lock(&network.connection).clone();
+    let unreached = Failure::Unreachable(noded_client::words::own("no route"));
+    network.notifiers.unlisted(&asked_of, &unreached);
+    assert!(is_to_come(), "the next block reads");
+    network.notifiers.stop_all();
+    assert!(!is_to_come());
+    assert!(
+        !told.has_changed().unwrap(),
+        "whoever else is on this chain was told of this network's own"
+    );
+}
+
 fn renames_of(answers: &Answers) -> ::programs::Reply {
     ::programs::Reply::Renames(
         answers

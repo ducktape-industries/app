@@ -142,3 +142,22 @@ fn a_session_hears_what_a_network_has_by_a_name_once_it_looked_and_opens_it(
     assert!(!rows.is_empty(), "the app's own");
     assert_eq!(missed, Vec::<String>::new());
 }
+
+#[gpui_kit::test]
+fn a_session_hears_of_a_network_whose_finder_is_on_its_way_once_it_came(cx: &mut TestAppContext) {
+    const TEXT: &str = "asked before it came";
+    let mut outside = Outside::of_an_app_on("gateway-to-come#0a1b2c3e", cx);
+    let to_come = outside.app.net.network.finder_to_come_for_test();
+    let mut listed = outside.looks_for(TEXT);
+    let asks = slot::asks_for_test();
+    assert!(
+        asks.iter().all(|ask| ask.text != TEXT),
+        "nobody listens yet"
+    );
+    assert_eq!(listed.try_recv(), Ok(None));
+    drop(to_come);
+    settle(&mut outside.native);
+    outside.network_answers(TEXT, SlotFound::default());
+    let answered = listed.try_recv();
+    assert!(matches!(answered, Ok(Some(AppAnswer::Actions { .. }))));
+}

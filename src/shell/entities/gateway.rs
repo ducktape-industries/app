@@ -9,8 +9,8 @@ use gpui_kit::{App, AsyncApp, Task};
 use super::actions::Answers;
 use super::{ActSpot, Entities, Spot, SpotRow, WindowEntities, act_of_key};
 use crate::gateway::{Acted, Action, ActionInput, AppAnswer, AppVerb, Opens, Shown, WindowRow};
+use crate::runtime::WindowKey;
 use crate::runtime::acts::Ran;
-use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 
 pub(crate) fn answer(
@@ -63,19 +63,16 @@ fn acted(
 }
 
 fn searched(app: &Entities, query: String, cx: &App) -> Task<AppAnswer> {
-    let chains = match query.trim() {
+    let finds = match query.trim() {
         "" => None,
-        _ => Some(super::actions::chains_connected(app, cx)),
+        text => Some(super::actions::find(app, text, cx)),
     };
     let app = app.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let answers = match &chains {
-            Some(chains) => slot::find(query.trim(), chains).await,
-            None => Answers::new(),
-        };
+        let answers = futures::future::OptionFuture::from(finds).await;
         cx.update(|cx| {
-            let rows = super::actions::rows(&app, &query, &answers, cx);
-            let missed = chains.map(|_| super::actions::missed(&app, &answers, cx));
+            let missed = (answers.as_ref()).map(|found| super::actions::missed(&app, found, cx));
+            let rows = super::actions::rows(&app, &query, &answers.unwrap_or_default(), cx);
             AppAnswer::Actions {
                 rows: rows.into_iter().map(action).collect(),
                 missed: missed.unwrap_or_default(),

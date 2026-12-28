@@ -922,9 +922,13 @@ the network is in front. The app tells every finder the text typed
 (`slot.found`), those found by name apart from those found by what is written
 in them, each under its program (`crates/host/src/runtime/kernel/slot.rs`). Whom
 it asks and how it orders them is the finder's to say, so a program nobody here
-has heard of is found with the rest. A network where nobody listens finds
-nothing of its own and is never said to be searching. The app's own pages are
-its own to name: it lists them in Search itself and tells a view of them
+has heard of is found with the rest. That nothing matches is said of what was
+looked through: from the connect until its finder listens a network is still
+searching (`Network::finders_to_come`), and one where nobody finds, since that
+notifier's first turn did not follow `slot.typed`, it could not be read or
+stopped, or no node is reached, counts as not looked through
+(`Source::missed`). The app's own pages
+are its own to name: it lists them in Search itself and tells a view of them
 (`host.pages`), by a key only `host.show` reads.
 
 What a network answered last stands until it answers the text typed
@@ -936,9 +940,10 @@ the text typed found it (`Laid::has_the_row_enter_runs`).
 An outside session looks for a text of its own, not the one typed, so it asks the
 finders beside the person (`slot::find`): its text stands in `slot.typed` under a
 number of its own while the session waits, and each finder answers it once, whole.
-Nothing the person sees moves. The wait ends as each finder asked has answered or
-ended, never by a clock, and only connected networks are asked, since one whose
-node does not answer has nothing to end it. The session is told which networks
+All are asked once none is still on its way (`Network::finder_settles`). Nothing
+the person sees moves. The wait ends as each finder asked has answered or ended,
+never by a clock, and only connected networks are asked, since one whose node
+does not answer has nothing to end it. The session is told which networks
 were not looked through whole, or an empty list would read as "no such thing". It
 is given names alone, never what a message or a page says: what a grant lets a
 session do is find a thing and open it before the person.

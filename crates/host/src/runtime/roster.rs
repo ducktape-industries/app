@@ -433,6 +433,7 @@ impl Network {
         }
         self.notifiers.stop_all();
         let snapshot = self.take(client, seat, verified);
+        self.notifiers.reached();
         super::kernel::say_kept(self, &snapshot);
         spawn_roster_read(self.clone(), snapshot, || {});
         Ok(())
@@ -1684,7 +1685,7 @@ fn spawn_roster_read(
     asked_of: Connection,
     then: impl FnOnce() + Send + 'static,
 ) -> bool {
-    let on = network.clone();
+    let (on, left) = (network.clone(), asked_of.clone());
     let spawned = rt::task::worker("roster", async move {
         use futures::FutureExt as _;
         let read = std::panic::AssertUnwindSafe(async {
@@ -1699,6 +1700,7 @@ fn spawn_roster_read(
                 "the read of the network's programs stopped",
                 "네트워크의 프로그램을 읽다가 멈췄습니다",
             ));
+            network.notifiers.unlisted(&asked_of, &stopped);
             network.roster.read_failed(&network.seats, stopped);
         }
         then();
@@ -1708,6 +1710,7 @@ fn spawn_roster_read(
             format!("no thread to read the programs on: {error}"),
             format!("프로그램을 읽을 스레드를 만들지 못했습니다: {error}"),
         ));
+        on.notifiers.unlisted(&left, &failure);
         on.roster.read_failed(&on.seats, failure);
         tracing::warn!(
             target: "ducktape::app",
@@ -1784,7 +1787,11 @@ pub(super) async fn read_roster(
         Err(_) if left.stale() => None,
         Err((reason, error)) => {
             tracing::warn!(target: "ducktape::app", reason, %error, "the node's programs were not read");
-            roster.read_failed(registry, Failure::of(error));
+            let failure = Failure::of(error);
+            if let Some(network) = left.on.get() {
+                network.notifiers.unlisted(&left, &failure);
+            }
+            roster.read_failed(registry, failure);
             None
         }
     }

@@ -305,6 +305,53 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
     assert!(notifiers.running().is_empty());
 }
 
+/// The one that finds is on its way from the connect until its first turn. From then on it finds, or
+/// nobody does, by whether that turn listens for what is typed.
+#[test]
+fn what_is_typed_is_still_looked_for_until_the_one_that_finds_listens_or_ran_without() {
+    let _serial = serial();
+    let after_its_first_turn = |program: &'static str, first_turn: Vec<wire::Request>| {
+        allow(program);
+        let notifier = notifier_asking("Finder", "notify,slot,", first_turn);
+        let blob = blob_carrying(&notifier);
+        let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
+        let (network, chain) = (&node.network, node.asked_of.chain.as_str());
+        let bound = abi::Roles::from_iter([(slot::ROLE, program)]);
+        network.roster.bind(Some(bound));
+        network.roster.list_for_test(listed(program, &blob));
+        let session = super::super::props(true, "fake-network#00000000", "ab", Some(Some(2)), "");
+        network.set_props(session);
+        let mut moved = slot::follow_offers(chain);
+        let is_to_come = || *network.finders_to_come().borrow() > 0;
+
+        assert!(!is_to_come(), "nothing is connected");
+        network.notifiers.reached();
+        assert!(is_to_come(), "its programs are not read");
+        let starting = (network.notifiers).starting(&node.asked_of, &[listed(program, &blob)]);
+        assert!(is_to_come(), "its code is not read");
+        handle().block_on(async {
+            starting.expect("nothing to start").await;
+            network.finder_settles().await;
+            let found = slot::found(chain);
+            network.notifiers.stop_all();
+            while slot::found(chain).is_some() {
+                moved.changed().await.unwrap();
+            }
+            found
+        })
+    };
+    let listens = wire::Request {
+        id: 2,
+        kind: "slot.typed".into(),
+        payload: wire::encode(&()),
+    };
+    let posts = || posting(&mention());
+    let found = after_its_first_turn("notifier-tests-finds", vec![posts(), listens]);
+    assert_eq!(found, Some(wire::methods::SlotFound::default()));
+    let found = after_its_first_turn("notifier-tests-finds-nothing", vec![posts()]);
+    assert_eq!(found, None);
+}
+
 /// The same code would end again at every read, so it is not started at each: it is tried again
 /// where a view that failed is.
 #[test]
@@ -558,7 +605,7 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
             .await
             .unwrap();
         tokio::select! {
-            () = drive(notifier, props, key) => panic!("the notifier ended"),
+            () = drive(notifier, props, key, None) => panic!("the notifier ended"),
             () = moved => {}
         }
     });

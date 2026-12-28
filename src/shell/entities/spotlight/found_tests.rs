@@ -158,7 +158,7 @@ fn an_agents_list_holds_once_what_was_found_by_name_and_nothing_that_only_says_i
 fn a_network_says_by_itself_that_it_still_looks_and_that_it_missed_some() {
     let quiet = (false, false, false);
     let how = |a: Option<SlotFound>| stands(&shows("plan", a, None)[0]);
-    assert_eq!(how(None), quiet, "nobody listens there");
+    assert_eq!(how(None), (false, false, true), "nobody looked there");
     assert_eq!(how(Some(told("", &[]))), (true, false, false), "not heard");
     assert_eq!(how(Some(told("plan", &[]))), quiet);
     let missed = SlotFound {

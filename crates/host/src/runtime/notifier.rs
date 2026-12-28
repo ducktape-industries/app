@@ -47,6 +47,43 @@ impl Drop for Running {
 #[derive(Default)]
 pub(super) struct Notifiers {
     running: Mutex<HashMap<&'static str, Running>>,
+    /// How many hold that the one that finds ([`slot::finds`]) is on its way: until it listens, or none will.
+    to_come: tokio::sync::watch::Sender<usize>,
+    /// Held while it waits for a read to start it: from a connect until the network's programs are read,
+    /// and from a read of its code that no node answered until the next.
+    awaits_a_read: Mutex<Option<ToCome>>,
+}
+
+/// Held by whoever brings the one that finds, one start's beside the next one's.
+struct ToCome(tokio::sync::watch::Sender<usize>);
+
+impl ToCome {
+    fn new(held: &tokio::sync::watch::Sender<usize>) -> Self {
+        held.send_if_modified(|held| {
+            *held += 1;
+            *held == 1
+        });
+        Self(held.clone())
+    }
+}
+
+impl Drop for ToCome {
+    fn drop(&mut self) {
+        self.0.send_if_modified(|held| {
+            *held -= 1;
+            *held == 0
+        });
+    }
+}
+
+/// One notifier to start: its program, the code it is in and whether that is the view itself, what stops
+/// it, and, of the one that finds, that it is on its way.
+struct Starting {
+    program: &'static str,
+    code: abi::BlobId,
+    bare: bool,
+    stopped: tokio::sync::watch::Receiver<bool>,
+    to_come: Option<ToCome>,
 }
 
 impl Network {
@@ -86,9 +123,42 @@ impl Network {
             let _ = send.unbounded_send((program, intent));
         }
     }
+
+    /// More than none while the notifier that finds here is on its way: what is typed is still looked for.
+    pub(crate) fn finders_to_come(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.notifiers.to_come.subscribe()
+    }
+
+    /// Over once the notifier that finds here listens, or none will.
+    pub fn finder_settles(&self) -> impl Future<Output = ()> + use<> {
+        let mut to_come = self.finders_to_come();
+        async move {
+            let _ = to_come.wait_for(|held| *held == 0).await;
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn finder_to_come_for_test(&self) -> impl Sized + use<> {
+        ToCome::new(&self.notifiers.to_come)
+    }
 }
 
 impl Notifiers {
+    /// A node was reached, whose programs are read next.
+    pub(super) fn reached(&self) {
+        let to_come = ToCome::new(&self.to_come);
+        *lock(&self.awaits_a_read) = Some(to_come);
+    }
+
+    /// A read of the network's programs failed: the one that finds is still to come only where another
+    /// read follows by itself, or a later connection's does.
+    pub(super) fn unlisted(&self, asked_of: &Connection, failure: &super::seat::Failure) {
+        let mut awaits_a_read = lock(&self.awaits_a_read);
+        if !failure.asks_again_by_itself() && !asked_of.stale() {
+            *awaits_a_read = None;
+        }
+    }
+
     pub(super) fn reconcile(&self, asked_of: &Connection, programs: &[Program]) {
         let Some(starting) = self.starting(asked_of, programs) else {
             return;
@@ -107,6 +177,7 @@ impl Notifiers {
         programs: &[Program],
     ) -> Option<impl Future<Output = ()> + use<>> {
         let wanted = wanted(programs);
+        let finds = asked_of.on.roster().slotted();
         let mut running = lock(&self.running);
         running.retain(|program, run| {
             let listed = wanted.get(program).map(|(code, _)| code);
@@ -118,15 +189,24 @@ impl Notifiers {
                 let (stop, stopped) = tokio::sync::watch::channel(false);
                 let rev = asked_of.rev;
                 running.insert(program, Running { code, rev, stop });
-                starting.push((program, code, bare, stopped));
+                let to_come = (finds == Some(program)).then(|| ToCome::new(&self.to_come));
+                starting.push(Starting {
+                    program,
+                    code,
+                    bare,
+                    stopped,
+                    to_come,
+                });
             }
         }
+        *lock(&self.awaits_a_read) = None;
         (!starting.is_empty()).then(|| start(starting, asked_of.clone()))
     }
 
     /// Every notifier stopped.
     pub(super) fn stop_all(&self) {
         lock(&self.running).clear();
+        *lock(&self.awaits_a_read) = None;
     }
 
     /// The views start over (`Network::views_start_over`): each one that ended is let go, for the
@@ -135,12 +215,21 @@ impl Notifiers {
         lock(&self.running).retain(|_, run| !run.ended());
     }
 
-    /// The code of `program`'s notifier, the one `stopped` stops, could not be read.
-    fn unread(&self, program: &str, stopped: &tokio::sync::watch::Receiver<bool>) {
+    /// The code of `program`'s notifier, the one `stopped` stops, could not be read, so the next read that
+    /// lists it starts it: the one that finds is `to_come` where a read follows by itself.
+    fn unread(
+        &self,
+        program: &str,
+        stopped: &tokio::sync::watch::Receiver<bool>,
+        to_come: Option<ToCome>,
+    ) {
         let mut running = lock(&self.running);
         let started_again_since = *stopped.borrow();
         if !started_again_since {
             running.remove(program);
+            if to_come.is_some() {
+                *lock(&self.awaits_a_read) = to_come;
+            }
         }
     }
 
@@ -170,22 +259,12 @@ fn with_this_threads_prefs<R: Future>(run: R) -> impl Future<Output = R::Output>
     }
 }
 
-/// One notifier to start: its program, its code, whether that is the view itself, and its stop.
-type Starting = (
-    &'static str,
-    abi::BlobId,
-    bool,
-    tokio::sync::watch::Receiver<bool>,
-);
-
-/// `programs`' notifiers, that of the program in the `sidebar` role before the rest are looked into:
-/// what a person presses in the app itself waits for it.
+/// `programs`' notifiers, the one that finds ([`slot::finds`]) before the rest are looked into: what a
+/// person types and presses in the app itself waits for it.
 async fn start(programs: Vec<Starting>, asked_of: Connection) {
-    let network = asked_of.on.get();
-    let slotted = network.and_then(|network| network.roster.slotted());
     let (first, rest): (Vec<_>, Vec<_>) = programs
         .into_iter()
-        .partition(|(program, ..)| Some(*program) == slotted);
+        .partition(|starting| starting.to_come.is_some());
     for programs in [first, rest] {
         if !programs.is_empty() {
             start_each(programs, &asked_of).await;
@@ -199,11 +278,18 @@ async fn start(programs: Vec<Starting>, asked_of: Connection) {
 /// the roster lists.
 async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
     let codes = (programs.iter())
-        .filter(|(.., stopped)| !*stopped.borrow())
-        .map(|(_, code, bare, _)| (*code, *bare))
+        .filter(|starting| !*starting.stopped.borrow())
+        .map(|starting| (starting.code, starting.bare))
         .collect();
     let ahead = read_ahead(codes, asked_of).await;
-    for (program, code, bare, stopped) in programs {
+    for starting in programs {
+        let Starting {
+            program,
+            code,
+            bare,
+            stopped,
+            to_come,
+        } = starting;
         if *stopped.borrow() {
             continue;
         }
@@ -219,8 +305,10 @@ async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
             Ok(None) => continue,
             Err(error) => {
                 refused(program, &error.to_string());
-                network.notifiers.unread(program, &stopped);
-                if super::seat::Failure::of(error).asks_again_by_itself() {
+                let is_asked_again = super::seat::Failure::of(error).asks_again_by_itself();
+                let to_come = to_come.filter(|_| is_asked_again);
+                network.notifiers.unread(program, &stopped, to_come);
+                if is_asked_again {
                     network.roster.asks_at_the_next_block();
                 }
                 continue;
@@ -228,7 +316,7 @@ async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
         };
         let (session, key) = (network.props.subscribe(), network.key.subscribe());
         let run = async move {
-            let _stopped = until_stopped(stopped, drive(notifier, session, key)).await;
+            let _stopped = until_stopped(stopped, drive(notifier, session, key, to_come)).await;
         };
         #[cfg(any(test, feature = "test-support"))]
         let run = with_this_threads_prefs(run);
@@ -382,11 +470,13 @@ async fn until_stopped<T>(
 
 /// Starts `notifier` (`init`) and turns it: on its first turn, each answer, each
 /// session move, each clock item due, and again soon while it says busy.
-/// A trap ends it, as one ends a view.
+/// A trap ends it, as one ends a view. Its first turn asks for all it follows, so one that finds
+/// listens from then on, and one that does not follow what is typed is not waited for (`to_come`).
 async fn drive(
     mut notifier: View,
     mut session: tokio::sync::watch::Receiver<Option<Props>>,
     mut key: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
+    mut to_come: Option<ToCome>,
 ) {
     if let Err(reason) = notifier
         .inited(&format!("{} notifier", notifier.program))
@@ -422,6 +512,7 @@ async fn drive(
         seated.clone_from(&current);
         notifier.set_key(key_now);
         let again = redrawn(&mut notifier, &current).await;
+        drop(to_come.take());
         gauge.set(notifier.memory_bytes() as u64, notifier.memory_resident());
         let network = notifier.connection.on.get();
         for intent in std::mem::take(&mut notifier.intents) {

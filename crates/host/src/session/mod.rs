@@ -245,7 +245,7 @@ impl Net {
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
         let notifications = cx.new(|_| Notifications::new(common.center.clone(), network.clone()));
         notifications.update(cx, |notifications, cx| notifications.follow(&session, cx));
-        let offers = cx.new(|cx| Offers::new(&session, cx));
+        let offers = cx.new(|cx| Offers::new(&session, network.clone(), cx));
         common
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));

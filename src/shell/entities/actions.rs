@@ -28,16 +28,23 @@ fn networks<'a>(app: &Entities, reads: &Reads<'a>) -> Vec<SpotNetwork<'a>> {
     super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads)
 }
 
+/// What the finder of each network connected finds of `text`. One still on its way is asked as well, once
+/// it listens.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn chains_connected(app: &Entities, cx: &App) -> Vec<String> {
-    ducktape_host::session::read_once(
-        |reads| {
-            let reached = networks(app, reads).into_iter().filter_map(|on| on.reached);
-            let connected = reached.filter(|reached| reached.connected);
-            connected.map(|reached| reached.chain).collect()
-        },
-        cx,
-    )
+pub(crate) fn find(app: &Entities, text: &str, cx: &App) -> impl Future<Output = Answers> + use<> {
+    let mut nets = app.nets.read(cx).held();
+    nets.retain(|net| net.session.read(cx).get().connected);
+    let chains = nets
+        .iter()
+        .map(|net| net.session.read(cx).get().chain.clone());
+    let chains: Vec<String> = chains.collect();
+    let settle = nets.iter().map(|net| net.network.finder_settles());
+    let settle = futures::future::join_all(settle);
+    let text = text.to_owned();
+    async move {
+        settle.await;
+        crate::runtime::slot::find(&text, &chains).await
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

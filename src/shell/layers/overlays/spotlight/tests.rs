@@ -66,6 +66,10 @@ impl Typing {
         static OPENED: AtomicU32 = AtomicU32::new(0);
         let on = format!("spotlight-typed-{}", OPENED.fetch_add(1, Ordering::Relaxed));
         slot::find_for_test(&on, SlotFound::default());
+        Self::on(on, cx)
+    }
+
+    fn on(on: String, cx: &mut TestAppContext) -> Self {
         let (app, _, root, mut native) = console(cx);
         let on_a_network = SessionState {
             connected: true,
@@ -290,6 +294,17 @@ fn nothing_matches_is_said_only_of_a_text_that_was_answered(cx: &mut TestAppCont
     assert!(!search.says("“zebra”"), "nothing answered \"zebra\" yet");
     assert!(search.says("Nothing matches “zebrax”"), "it went out");
     search.answers("zebra", &[]);
+    assert!(search.says("Nothing matches “zebra”"));
+}
+
+#[gpui_kit::test]
+fn nothing_matches_is_not_said_while_the_one_that_finds_is_on_its_way(cx: &mut TestAppContext) {
+    let mut search = Typing::on("spotlight-to-come".into(), cx);
+    let to_come = search.app.net.network.finder_to_come_for_test();
+    search.types("zebra");
+    assert!(!search.says("Nothing matches"), "nobody looked yet");
+    drop(to_come);
+    settle(&mut search.native);
     assert!(search.says("Nothing matches “zebra”"));
 }
 
