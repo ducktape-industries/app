@@ -4145,6 +4145,12 @@ impl Windows {
                 }
                 None
             }
+            Opened::WhetherNoticesShow => {
+                if let Some(registrar) = push::Registered::of(cx) {
+                    registrar.update(cx, |registrar, cx| registrar.allow(cx));
+                }
+                None
+            }
         }
     }
 

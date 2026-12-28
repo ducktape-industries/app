@@ -2089,6 +2089,51 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_bell_offers_notices_nobody_asked_about_and_the_press_on_that_row_alone_asks(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::shell::entities::Popover;
+        cx.executor().allow_parking();
+        let (app, _, view, mut native) = crate::shell::panes_tests::console(cx);
+        let device = Unasked::default();
+        let asked = device.0.clone();
+        native.update(|_, cx| {
+            let registrar = push::Registrar::start(Shared::clone(&app), Arc::new(device), cx);
+            cx.set_global(push::Registered(registrar));
+            app.account.update(cx, |account, cx| {
+                let found = ducktape_host::session::AccountState {
+                    account: Some(Some((3, "ada".into()))),
+                    ..Default::default()
+                };
+                account.seed(found, None, None, cx);
+            });
+        });
+        native.run_until_parked();
+        let title = "Get notifications in this browser";
+        let offers = (app.notifications).read_with(&native, |notifications, _| {
+            notifications.rows_where(|entry| entry.title == title)
+        });
+        let [offer] = &offers[..] else {
+            panic!("not one offer: {offers:?}");
+        };
+        let bell = Some(Overlay::Menu(Popover::Notifications));
+        crate::shell::layers::tests::show(&view, bell, &mut native);
+        native.update(crate::shell::panes_tests::draw);
+        assert_eq!(asked.load(Ordering::Relaxed), 0, "asked with no press");
+        native.update(|window, cx| {
+            let row = format!("notif/{}", offer.id);
+            let row = crate::shell::layers::tests::native(None, &row, window, cx);
+            ducktape_host::ax::natives::press(&row, "click", window, cx)
+                .unwrap_or_else(|(_, why)| panic!("{why}"));
+        });
+        assert_eq!(
+            asked.load(Ordering::Relaxed),
+            1,
+            "the question missed its press"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_view_allowed_the_microphone_is_listed_until_it_is_removed(cx: &mut TestAppContext) {
         use ducktape_host::runtime::devices::{Device, Grantee, grants};
         cx.executor().allow_parking();

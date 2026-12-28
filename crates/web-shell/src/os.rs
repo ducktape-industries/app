@@ -13,7 +13,7 @@ mod passkeys;
 pub mod secrets;
 
 use crate::shell::Shell;
-pub use banners::{ask, ask_on_first_gesture, bannered, hear, permission};
+pub use banners::{bannered, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, CodeStore, Dirs, Files, KeyKind, KeyLevel, KeyRefusal,
     KeyStorage, Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices,

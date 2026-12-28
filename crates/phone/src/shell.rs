@@ -495,7 +495,10 @@ fn log_os_notices(cx: &mut App) {
 fn banner_opened(opened: Banner, _activation: Option<String>) {
     match opened {
         Banner::Link { link, .. } => crate::os::link(link),
-        Banner::Updates | Banner::RecoveryKey { .. } | Banner::NodeKey { .. } => {}
+        Banner::Updates
+        | Banner::RecoveryKey { .. }
+        | Banner::NodeKey { .. }
+        | Banner::WhetherNoticesShow => {}
     }
 }
 
@@ -2434,6 +2437,10 @@ impl Root {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
             Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
             Some(Banner::Link { link, .. }) => self.take_link(link, cx),
+            Some(Banner::WhetherNoticesShow) => {
+                let registrar = cx.global::<Phone>().registrar.clone();
+                registrar.update(cx, |registrar, cx| registrar.allow(cx));
+            }
             Some(Banner::NodeKey { .. }) | None => {}
         }
     }

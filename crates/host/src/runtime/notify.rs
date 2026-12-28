@@ -20,7 +20,8 @@ mod settings;
 mod tests;
 
 pub use center::{
-    CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeKind, UnreadItem, UnreadTalk, center, wall,
+    CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeKind, UNASKED, UnreadItem, UnreadTalk,
+    center, wall,
 };
 #[cfg(feature = "ui")]
 pub(crate) use center::{FOUNDER_KEY, NODE_KEY, ONLY_KEY};
@@ -668,6 +669,8 @@ pub enum Opened {
         network: String,
         key: std::path::PathBuf,
     },
+    /// The device's own question whether notices show, asked by `push::Registrar::allow` within the press.
+    WhetherNoticesShow,
 }
 
 /// What opens what a banner click names: the shell's `Boot::open`, which
@@ -723,10 +726,6 @@ pub fn opened(click: Click) -> Option<Opened> {
     }
 }
 
-/// What a row of `chain`'s log opens: the host's update notice Settings ›
-/// Updates, its notices of an only key the making of another and of a
-/// node's key the saving of a copy, its other rows nothing; a view's row
-/// its link (or its view's seat) on that chain's network.
 pub fn row_opens(chain: String, entry: Entry, opens_in: Option<OpensIn>) -> Option<Opened> {
     if let Some(chain) = entry.opens_recovery_key() {
         let chain = chain.to_owned();
@@ -735,6 +734,9 @@ pub fn row_opens(chain: String, entry: Entry, opens_in: Option<OpensIn>) -> Opti
     if let Some((network, key)) = entry.opens_node_key() {
         let (network, key) = (network.to_owned(), key.to_owned());
         return Some(Opened::NodeKey { network, key });
+    }
+    if entry.opens_the_question_whether_notices_show() {
+        return Some(Opened::WhetherNoticesShow);
     }
     match (entry.opens_updates(), entry.host()) {
         (true, _) => Some(Opened::Updates),

@@ -23,7 +23,7 @@ pub use wake::{Items, Woken};
 
 use ducktape_host::contract::Lent;
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words, phrase};
-use ducktape_host::runtime::notify::center;
+use ducktape_host::runtime::notify::{UNASKED, center, wall};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
 use ducktape_host::session::{KnownNetwork, Shared, names_beside_notices, networks_of, on_runtime};
 use enroll::{Enrolled, Failed, Rows, Settled, Want};
@@ -246,6 +246,7 @@ pub struct Registrar {
     nodes: BTreeMap<String, Node>,
     followed: Option<Followed>,
     answering: Answering,
+    has_offered: bool,
     reading: Task<()>,
     speaking: Task<()>,
     standing: Task<()>,
@@ -338,6 +339,7 @@ impl Registrar {
                 answering: Rc::new(|network, program| {
                     runtime::standing_answer(network, program, &abi::encode(&Query::Routed))
                 }),
+                has_offered: false,
                 reading: Task::ready(()),
                 speaking: Task::ready(()),
                 standing: Task::ready(()),
@@ -393,6 +395,29 @@ impl Registrar {
         self.sync(cx);
         self.look(cx);
         cx.notify();
+    }
+
+    pub fn allow(&mut self, cx: &mut Context<Self>) {
+        match self.device.allow() {
+            Some(allow) => allow(),
+            None => self.look_again(cx),
+        }
+    }
+
+    fn offer_notices(&mut self, cx: &App) {
+        let mut center = self.shared.notifications.read(cx).center().lock();
+        if self.device.allowed() != Allowed::Unasked {
+            return center.withdraw_host(UNASKED);
+        }
+        let has_an_account = self.inputs.as_ref().is_some_and(|(listed, here)| {
+            here.is_some() || listed.iter().any(|node| node.account.is_some())
+        });
+        let is_due = has_an_account & !self.has_offered;
+        if let Some(kind) = self.device.kind().filter(|_| is_due) {
+            let [title, body] = kind.offers_notices();
+            center.post_host_unless_it_stands(title, body, UNASKED, wall());
+            self.has_offered = true;
+        }
     }
 
     /// What this device lets through of no network's, and that it did not keep what notices need: each said once,
@@ -556,6 +581,7 @@ impl Registrar {
             self.inputs = inputs;
             moved = true;
         }
+        self.offer_notices(cx);
         if moved {
             self.look(cx);
         }

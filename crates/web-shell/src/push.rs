@@ -75,7 +75,7 @@ impl Device for Browser {
     /// None once the person said no: a browser lets no page ask again, or open its settings.
     fn allow(&self) -> Option<Box<dyn Fn()>> {
         let unasked = self.allowed() == Allowed::Unasked;
-        unasked.then(|| Box::new(crate::os::ask) as Box<dyn Fn()>)
+        unasked.then(|| Box::new(ask) as Box<dyn Fn()>)
     }
 }
 
@@ -86,9 +86,18 @@ fn moves() -> &'static Moves {
     MOVES.get_or_init(|| async_channel::bounded(1))
 }
 
-/// The person answered whether notices show.
-pub fn permission_moved() {
-    moves().0.try_send(()).ok();
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the press that asked for this question and nothing else"
+)]
+fn ask() {
+    let Ok(answered) = Notification::request_permission() else {
+        return;
+    };
+    wasm_bindgen_futures::spawn_local(async move {
+        let _answered = JsFuture::from(answered).await;
+        moves().0.try_send(()).ok();
+    });
 }
 
 /// Hears what the push workers say to this page: the link of a pressed notice, and what one showed, which goes where

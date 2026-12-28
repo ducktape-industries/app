@@ -6,6 +6,7 @@ use crate::enroll::{
 };
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::{Both, Tongue};
+use ducktape_host::runtime::notify::{Opened, row_opens};
 use ducktape_host::session::{AccountState, Chain, KnownState, SessionState, known_networks};
 use futures::executor::block_on;
 use gpui_kit::TestAppContext;
@@ -13,6 +14,7 @@ use noded_client::hex::hex_encode;
 use push_contract::{Registration, Routed};
 use std::cell::RefCell;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use wake::Sealing;
 
 mod cards;
@@ -51,6 +53,7 @@ impl wake::Store for Store {
 struct Handset {
     address: Mutex<Option<Address>>,
     allowed: Mutex<Allowed>,
+    asked: Arc<AtomicUsize>,
     moved: (async_channel::Sender<()>, async_channel::Receiver<()>),
     items: Arc<wake::OneByOne<Store>>,
     reads_unwoken: bool,
@@ -62,6 +65,7 @@ impl Default for Handset {
         Self {
             address: Mutex::new(Some(apple("a1"))),
             allowed: Mutex::new(Allowed::Yes),
+            asked: Arc::default(),
             moved: async_channel::bounded(1),
             items: Arc::default(),
             reads_unwoken: false,
@@ -106,7 +110,10 @@ impl Device for Handset {
     fn show(&self, _: Woken) {}
 
     fn allow(&self) -> Option<Box<dyn Fn()>> {
-        Some(Box::new(|| {}))
+        let asked = self.asked.clone();
+        Some(Box::new(move || {
+            asked.fetch_add(1, Ordering::Relaxed);
+        }))
     }
 }
 
@@ -1043,6 +1050,71 @@ fn a_person_reads_what_the_phone_refuses_once_and_of_a_network_only_what_is_its_
             assert_eq!(this.own(&network), Some(no_push));
         }
     });
+}
+
+#[gpui_kit::test]
+fn a_person_with_an_account_is_offered_notices_nobody_asked_them_about_until_they_answer(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    let shared = registrar.read_with(cx, |this, _| this.shared.clone());
+    let offers = |cx: &mut TestAppContext| -> Vec<_> {
+        shared.notifications.read_with(cx, |notifications, _| {
+            let rows = notifications.rows_where(|entry| entry.tag == UNASKED);
+            rows.iter().map(|row| (row.id, row.read)).collect()
+        })
+    };
+    let looks_again =
+        |cx: &mut TestAppContext| registrar.update(cx, |this, cx| this.look_again(cx));
+    let answers = |allowed: Allowed, cx: &mut TestAppContext| {
+        *device.allowed.lock().unwrap() = allowed;
+        looks_again(cx);
+    };
+    let has_an_account = |cx: &mut TestAppContext| {
+        shared.account.update(cx, |account, cx| {
+            let found = AccountState {
+                account: Some(Some((3, "ada".into()))),
+                ..AccountState::default()
+            };
+            account.seed(found, None, None, cx);
+        })
+    };
+    answers(Allowed::Unasked, cx);
+    assert!(offers(cx).is_empty(), "offered to one with no account");
+    has_an_account(cx);
+    cx.run_until_parked();
+    let [(row, false)] = offers(cx)[..] else {
+        panic!("not one unread offer: {:?}", offers(cx));
+    };
+    assert_eq!(device.asked.load(Ordering::Relaxed), 0, "asked unpressed");
+
+    let opened = shared
+        .notifications
+        .update(cx, |notifications, cx| notifications.open(row, cx));
+    let opens = row_opens(HOME.into(), opened.unwrap(), None);
+    assert!(matches!(opens, Some(Opened::WhetherNoticesShow)));
+    registrar.update(cx, |this, cx| this.allow(cx));
+    assert_eq!(device.asked.load(Ordering::Relaxed), 1);
+    looks_again(cx);
+    assert_eq!(
+        offers(cx),
+        [(row, true)],
+        "one closed unanswered goes or is new"
+    );
+
+    let center = shared
+        .notifications
+        .read_with(cx, |it, _| it.center().clone());
+    center.lock().withdraw_host(UNASKED);
+    looks_again(cx);
+    assert!(offers(cx).is_empty(), "one the person cleared came back");
+
+    for answer in [Allowed::Yes, Allowed::No] {
+        let [title, body] = Kind::Browser.offers_notices();
+        center.lock().post_host(title, body, UNASKED, 1);
+        answers(answer, cx);
+        assert!(offers(cx).is_empty(), "still offered after {answer:?}");
+    }
 }
 
 #[test]

@@ -30,11 +30,7 @@ fn node_key(network: &str, key: &Path) -> String {
 
 fn post(center: &CenterHandle, tag: &str, [title, body]: [Phrase; 2]) -> bool {
     let mut held = center.lock();
-    let stands = held.host_row_stands(tag);
-    if !stands {
-        held.post_host(title, body, tag, wall());
-    }
-    !stands
+    held.post_host_unless_it_stands(title, body, tag, wall())
 }
 
 fn tell(

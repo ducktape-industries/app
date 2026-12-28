@@ -1,6 +1,6 @@
 # What std answers with a panic in a browser, which stops the page for good: ducktape-rt holds what stands in its
-# place. And drawing every window anew and a copy nobody hears refused, as the workspace's clippy.toml has them. The
-# browser lint (clippy.sh) reads this file, not the workspace's clippy.toml, so only code built for a page is held to it.
+# place. What spends a person's press. And drawing every window anew and a copy nobody hears refused, as the workspace's
+# clippy.toml has them: the browser lint (clippy.sh) reads this file in its place, for code built for a page alone.
 disallowed-methods = [
     { path = "std::process::id", reason = "std panics in a page; use ducktape_rt::process::id" },
     { path = "std::env::temp_dir", reason = "std panics in a page, which has no filesystem" },
@@ -9,4 +9,5 @@ disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "std panics in a page; use ducktape_rt::time" },
     { path = "gpui::App::refresh_windows", allow-invalid = true, reason = "it draws every window anew and says nothing of what changed; keep the fact in an entity and let what draws it observe it (ARCHITECTURE.md, The entity graph)" },
     { path = "gpui::App::write_to_clipboard", allow-invalid = true, reason = "it says nothing of a browser that refused it; copy with ducktape_host::copies, or wait for write_to_clipboard_async, before saying that it was copied" },
+    { path = "web_sys::Notification::request_permission", allow-invalid = true, reason = "WebKit spends the person's press on it, and refuses what else that press began; offer push::Device::allow as a press of its own (crates/web-shell/README.md)" },
 ]

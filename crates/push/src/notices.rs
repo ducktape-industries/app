@@ -1,6 +1,6 @@
 //! What a person reads of notifications on this device: what the device itself does not let through, said once, and of
 //! each network what is its own.
-use ducktape_host::locale::{Phrase, Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
 
 /// The device a shell runs on, by the word a person has for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,28 @@ impl Kind {
             ),
         };
         tongue.says(english, korean)
+    }
+
+    pub(crate) fn offers_notices(self) -> [Phrase; 2] {
+        match self {
+            Kind::Phone => [
+                phrase("Get notifications on this phone", "이 휴대폰에서 알림 받기"),
+                phrase(
+                    "Open this notice and allow them, and messages and approval requests come with Ducktape closed too.",
+                    "이 알림을 눌러 허용하면, 앱을 닫아 두어도 메시지와 승인 요청이 옵니다.",
+                ),
+            ],
+            Kind::Browser => [
+                phrase(
+                    "Get notifications in this browser",
+                    "이 브라우저에서 알림 받기",
+                ),
+                phrase(
+                    "Open this notice and allow them, and messages and approval requests come with the tab closed too.",
+                    "이 알림을 눌러 허용하면, 탭을 닫아 두어도 메시지와 승인 요청이 옵니다.",
+                ),
+            ],
+        }
     }
 }
 

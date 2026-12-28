@@ -153,6 +153,7 @@ mod tests {
             Opened::Updates => "updates",
             Opened::RecoveryKey { .. } => "recovery key",
             Opened::NodeKey { .. } => "node key",
+            Opened::WhetherNoticesShow => "whether notices show",
         });
     }
 

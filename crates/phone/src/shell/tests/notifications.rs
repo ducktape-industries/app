@@ -78,6 +78,46 @@ fn drawn(id: &'static str, cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui_kit::test]
+fn a_press_on_the_offer_of_notices_asks_whether_they_show(cx: &mut TestAppContext) {
+    let device = Arc::new(Refusing {
+        allowed: Mutex::new(Allowed::Unasked),
+        locked: Arc::default(),
+        pressed: Arc::default(),
+    });
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let (shared, stack) = cx.update(seated);
+    let of_the_phone = device.clone();
+    cx.update(|cx| {
+        let registrar = push::Registrar::start(shared.clone(), of_the_phone.clone(), cx);
+        let phone = cx.global_mut::<Phone>();
+        phone.device = of_the_phone;
+        phone.registrar = registrar;
+        shared.account.update(cx, |account, cx| {
+            let found = ducktape_host::session::AccountState {
+                account: Some(Some((9, "ada".into()))),
+                ..Default::default()
+            };
+            account.seed(found, None, None, cx);
+        });
+    });
+    let notifications = shared.notifications.clone();
+    let (_, _, cx) = shown(true, shared, stack, cx);
+    click("tab/notifications", cx);
+    run_out(cx);
+    let offers = notifications.read_with(cx, |it, _| {
+        it.rows_where(|entry| entry.title == "Get notifications on this phone")
+    });
+    let [offer] = &offers[..] else {
+        panic!("not one offer: {offers:?}");
+    };
+    assert_eq!(device.pressed.load(Ordering::Relaxed), 0);
+    let row = Box::leak(format!("notifications/{}", offer.id).into_boxed_str());
+    click(row, cx);
+    assert_eq!(device.pressed.load(Ordering::Relaxed), 1);
+}
+
+#[gpui_kit::test]
 fn settings_says_each_thing_the_phone_refuses_once_and_looks_again_as_it_opens(
     cx: &mut TestAppContext,
 ) {

@@ -196,6 +196,7 @@ pub const HOST: &str = "ducktape";
 pub(crate) const ONLY_KEY: &str = "only-key/";
 pub(crate) const FOUNDER_KEY: &str = "founder-key/";
 pub(crate) const NODE_KEY: &str = "node-key/";
+pub const UNASKED: &str = "notices-unasked";
 
 pub(super) const DEVICE_ROW_ID_BIT: u64 = 1 << 63;
 
@@ -254,6 +255,10 @@ impl Entry {
         let tag = self.host().then_some(self.tag.as_str())?;
         let (network, key) = tag.strip_prefix(NODE_KEY)?.split_once('/')?;
         Some((network, Path::new(key)))
+    }
+
+    pub fn opens_the_question_whether_notices_show(&self) -> bool {
+        self.host() & (self.tag == UNASKED)
     }
 }
 
@@ -683,6 +688,20 @@ impl Center {
             ..Entry::default()
         }));
         self.device_moved();
+    }
+
+    pub fn post_host_unless_it_stands(
+        &mut self,
+        title: Phrase,
+        body: Phrase,
+        tag: &str,
+        wall: i64,
+    ) -> bool {
+        let stands = self.host_row_stands(tag);
+        if !stands {
+            self.post_host(title, body, tag, wall);
+        }
+        !stands
     }
 
     pub(crate) fn host_row_stands(&self, tag: &str) -> bool {

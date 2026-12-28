@@ -283,7 +283,6 @@ fn launch(
     };
     crate::os::hear(inbound.clone());
     crate::tab_history::hear(inbound.clone());
-    crate::os::ask_on_first_gesture();
     crate::push::follow(inbound.clone());
     follow_visibility(inbound);
     crate::push::tell_of_the_home_screen(&shared, cx);

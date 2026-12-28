@@ -3,7 +3,7 @@
 
 use ducktape_host::contract::{Banners, Inbound, Signal};
 use ducktape_host::runtime::notify::{Click, Notice};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use wasm_bindgen::JsCast as _;
@@ -42,46 +42,6 @@ pub fn bannered(chain: &str, tag: &str) -> bool {
             .values()
             .any(|kept| kept.chain == chain && kept.tag == tag)
     })
-}
-
-/// Has the browser ask the person whether notices show, and tells the registrar's device they answered.
-pub fn ask() {
-    let Ok(answered) = Notification::request_permission() else {
-        return;
-    };
-    wasm_bindgen_futures::spawn_local(async move {
-        let _answered = wasm_bindgen_futures::JsFuture::from(answered).await;
-        crate::push::permission_moved();
-    });
-}
-
-pub fn ask_on_first_gesture() {
-    if permission() != Some(NotificationPermission::Default) {
-        return;
-    }
-    let Some(document) = crate::node::page().document() else {
-        return;
-    };
-    let asked = Cell::new(false);
-    let ask = Closure::<dyn Fn()>::new(move || {
-        if asked.replace(true) {
-            return;
-        }
-        if permission() == Some(NotificationPermission::Default) {
-            ask();
-        }
-    });
-    for gesture in ["click", "keydown"] {
-        let listened = document.add_event_listener_with_callback_and_bool(
-            gesture,
-            ask.as_ref().unchecked_ref(),
-            true,
-        );
-        if let Err(error) = listened {
-            web_sys::console::error_2(&"banners are never asked for".into(), &error);
-        }
-    }
-    ask.forget();
 }
 
 pub struct WebBanners;
