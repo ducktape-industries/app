@@ -4,6 +4,7 @@
 //! (`halo_log`).
 use std::collections::BTreeMap;
 use std::io;
+use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -300,12 +301,7 @@ impl Runs {
             join: Some(asked.join.clone()),
             ..Bootstrap::default()
         };
-        let serving = {
-            let folder = folder.to_owned();
-            Box::new(move |key, http| {
-                self.tell(&folder, HaloTold::Serving(HaloServing { key, http }))
-            })
-        };
+        let vouch = proven_by(vouch);
         let reach = {
             let folder = folder.to_owned();
             Arc::new(move |reach: Reach| {
@@ -313,16 +309,48 @@ impl Runs {
                 self.tell(&folder, HaloTold::Reaches(reaches))
             })
         };
-        let by = RunBy::Host {
-            stop: stopped,
-            vouch: proven_by(vouch),
-            serving,
-            reach,
+        let (mut stop, mut asked_at) = (stopped, None);
+        loop {
+            let serving = {
+                let folder = folder.to_owned();
+                Box::new(move |key, http| {
+                    self.tell(&folder, HaloTold::Serving(HaloServing { key, http }))
+                })
+            };
+            let by = RunBy::Host {
+                stop,
+                vouch: vouch.clone(),
+                serving,
+                reach: reach.clone(),
+                asked_at,
+            };
+            let ran = process::run(
+                &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
+            );
+            asked_at = match end_of(ran) {
+                ControlFlow::Continue(at) => Some(at),
+                ControlFlow::Break(end) => return end,
+            };
+            stop = match self.runs_again(folder) {
+                Some(stop) => stop,
+                None => return HaloEnd::Stopped(HaloStop::Ended),
+            };
+        }
+    }
+
+    /// Stands a new run where the last one ended, unless its end was asked meanwhile.
+    fn runs_again(&self, folder: &Path) -> Option<oneshot::Receiver<()>> {
+        let mut folders = self.folders();
+        let running = folders.get_mut(folder)?.run.as_mut()?;
+        if running.ended.is_some() {
+            return None;
+        }
+        let (stop, stopped) = oneshot::channel();
+        *running = Running {
+            stop: Some(stop),
+            ..Running::default()
         };
-        let ran = process::run(
-            &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
-        );
-        end_of(ran)
+        Some(stopped)
     }
 }
 
@@ -365,12 +393,14 @@ fn retire_released_binary() {
     }
 }
 
-fn end_of(ran: Result<(), Ended>) -> HaloEnd {
-    match ran {
+/// The end a run came to, or the height at which it was asked to start again.
+fn end_of(ran: Result<(), Ended>) -> ControlFlow<HaloEnd, u64> {
+    ControlFlow::Break(match ran {
         Ok(()) => HaloEnd::Stopped(HaloStop::Ended),
+        Err(Ended::AskedAgain { at }) => return ControlFlow::Continue(at),
         Err(Ended::EndpointLost) => HaloEnd::EndpointLost,
         Err(Ended::Failed(said)) => HaloEnd::Stopped(HaloStop::Failed(said)),
-    }
+    })
 }
 
 /// The end a run is told by: the app's own word for it (`asked`), unless the app only gave up on a
@@ -480,19 +510,48 @@ mod tests {
         HaloTold::Serving(at_its_door())
     }
 
+    fn returned() -> HaloEnd {
+        HaloEnd::Stopped(HaloStop::Ended)
+    }
+
     fn unstopped() -> oneshot::Sender<()> {
         oneshot::channel().0
     }
 
     #[test]
     fn only_a_lost_endpoint_ends_as_lost_and_a_run_that_returns_unasked_ended_by_itself() {
-        assert_eq!(end_of(Err(Ended::EndpointLost)), HaloEnd::EndpointLost);
-        let failed = end_of(Err(Ended::Failed("no owner".to_owned())));
+        let ends = |ran| end_of(ran).break_value();
+        assert_eq!(ends(Err(Ended::EndpointLost)), Some(HaloEnd::EndpointLost));
+        let failed = Ended::Failed("no owner".to_owned());
+        let why = HaloStop::Failed("no owner".to_owned());
+        assert_eq!(ends(Err(failed)), Some(HaloEnd::Stopped(why)));
+        assert_eq!(ends(Ok(())), Some(returned()));
+        assert_eq!(ends(Err(Ended::AskedAgain { at: 91 })), None);
         assert_eq!(
-            failed,
-            HaloEnd::Stopped(HaloStop::Failed("no owner".to_owned()))
+            end_of(Err(Ended::AskedAgain { at: 91 })),
+            ControlFlow::Continue(91)
         );
-        assert_eq!(end_of(Ok(())), HaloEnd::Stopped(HaloStop::Ended));
+    }
+
+    #[test]
+    fn a_halo_asked_to_start_again_runs_on_for_its_hearers_unless_its_end_was_asked() {
+        let folder = std::env::temp_dir().join("halo-asked-again");
+        assert!(RUNS.runs_again(&folder).is_none());
+        let (told, mut hearing) = unbounded();
+        assert_eq!(RUNS.hear(&folder, told, unstopped()), Heard::Fresh);
+        RUNS.tell(&folder, serving());
+        let mut stopped = RUNS.runs_again(&folder).unwrap();
+        assert_eq!(RUNS.served_at(&folder), None);
+        assert_eq!(told_so_far(&mut hearing), vec![serving()]);
+        assert_eq!(stopped.try_recv(), Ok(None));
+        RUNS.ended(&mut RUNS.folders(), &folder, HaloEnd::Asked);
+        assert_eq!(stopped.try_recv(), Ok(Some(())));
+        assert!(RUNS.runs_again(&folder).is_none());
+        RUNS.finished(&folder, |asked| told_end(asked, returned()));
+        assert_eq!(
+            told_so_far(&mut hearing),
+            vec![HaloTold::Ended(HaloEnd::Asked)]
+        );
     }
 
     #[test]
@@ -515,7 +574,7 @@ mod tests {
         let unlisted = HaloEnd::Stopped(HaloStop::Unlisted("503: not listed".to_owned()));
         RUNS.ended(&mut RUNS.folders(), &folder, unlisted.clone());
         assert_eq!(stopped.try_recv(), Ok(Some(())));
-        RUNS.finished(&folder, |ended| ended.unwrap_or(end_of(Ok(()))));
+        RUNS.finished(&folder, |ended| ended.unwrap_or(returned()));
         assert_eq!(told_so_far(&mut hearing), vec![HaloTold::Ended(unlisted)]);
         let run = RUNS.folders().get(&folder).map(|it| it.run.is_some());
         assert_eq!(run, Some(false));
@@ -532,7 +591,7 @@ mod tests {
             told(&unlisted, &HaloEnd::EndpointLost),
             HaloEnd::EndpointLost
         );
-        assert_eq!(told(&unlisted, &end_of(Ok(()))), unlisted);
+        assert_eq!(told(&unlisted, &returned()), unlisted);
         assert_eq!(told(&HaloEnd::Asked, &failed), HaloEnd::Asked);
         assert_eq!(told_end(None, failed.clone()), failed);
     }

@@ -213,6 +213,7 @@ async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follo
 }
 
 const CLOSED: Both<&str> = Both::new("the node closed the session", "노드가 연결을 닫았습니다");
+const FINISHED: Both<&str> = Both::new("the node ended the follow", "노드가 따라가기를 끝냈습니다");
 
 fn why(error: Error) -> Phrase {
     match error {
@@ -238,6 +239,7 @@ impl Loss {
         };
         match ended {
             Ended::Refused { status, body } => refusal(status, true, &body),
+            Ended::Finished => Error::Transport(FINISHED.into()),
             Ended::Cut(why) => Error::Transport(own(why)),
             Ended::Lost(why) => Error::Transport(said(&why).unwrap_or_else(|| own(why))),
         }

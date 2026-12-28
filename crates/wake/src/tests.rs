@@ -1259,6 +1259,10 @@ async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_rea
                 text: text.into(),
                 mark,
                 link: link.map(str::to_owned),
+                line: Grown::default(),
+                at: Grown::default(),
+                more: Grown::default(),
+                press: Grown::default(),
             })
         };
         let panel = Panel {
@@ -1271,6 +1275,10 @@ async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_rea
                 row(None, PanelMark::Other(99), None),
             ],
             link: None,
+            titles: Grown::default(),
+            about: Grown::default(),
+            progress: Grown::default(),
+            drawn: Grown::default(),
         };
         vec![(ProgramId::from("org/work"), Open::from(panel))]
     };
