@@ -28,9 +28,8 @@ Published sources and the Apache-2.0 license retained.
   hold the memory that image needs. A frame on a lost device is refused too. It then imports the frame (its
   memory released with the texture; planes are one buffer when their fds open the same file), acquires it
   from the foreign queue family, copies it on the GPU into a texture of its own, releases it back and waits
-  for the copy, so CEF may reuse the buffer once its callback returns. That texture stands under a placeholder
-  `RenderImage`'s id, and the atlas hands it out as that image's tile, so `paint_image` draws it with no
-  upload. `imports_dmabufs` says whether the device can. Each page's first frame is logged with its size,
+  for the copy, so CEF may reuse the buffer once its callback returns. That texture is a `TextureImage` (the
+  next entry). `imports_dmabufs` says whether the device can. Each page's first frame is logged with its size,
   format, modifier, planes, dmabuf size and the adapter.
   Files: `src/dmabuf.rs`, `src/dmabuf/tests.rs`, `src/gpui_renderer_wgpu.rs`, `src/wgpu_context.rs`,
   `src/wgpu_atlas.rs`, `src/wgpu_renderer.rs`, `Cargo.toml`.
@@ -40,6 +39,14 @@ Published sources and the Apache-2.0 license retained.
   `a_modifier_whose_images_cannot_be_copied_from_is_refused`,
   `an_image_the_device_imports_at_its_size_is_taken`, `an_image_the_device_does_not_import_is_refused`,
   `an_image_its_dmabuf_holds_is_taken`, `an_image_larger_than_its_dmabuf_is_refused`.
+- **A texture somebody else drew is an image (Linux).** `TextureImage` puts a texture of the renderer's own
+  device under a placeholder `RenderImage`'s id, and the atlas hands it out as that image's tile, so
+  `paint_image` draws it with no upload and no copy. `drawing_device` gives that device and its queue: what is
+  submitted there before a frame is in that frame, so nobody waits for it. The web view's frames
+  (`copy_dmabuf`) and the figures of the first opening (`crates/gpu-canvas/src/linux.rs`) come this way.
+  The headless renderer says its device too.
+  Files: `src/texture_image.rs`, `src/gpui_renderer_wgpu.rs`, `src/wgpu_atlas.rs`, `src/wgpu_renderer.rs`.
+  Tests: `crates/host/src/render/tests/intro_pixels.rs`, through the headless renderer.
 - **Text is not hinted.** The published text system snaps a face's heights and horizontal strokes to whole
   pixels but not its vertical ones, which squashed bold text; Core Text on macOS does not hint either.
   Files: `src/cosmic_text_system.rs`.

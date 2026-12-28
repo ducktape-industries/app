@@ -3961,6 +3961,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ducktape-gpu-canvas"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui_platform_apple",
+ "gpui_renderer_wgpu",
+ "image",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "objc2-metal 0.3.2",
+ "wgpu",
+]
+
+[[package]]
 name = "ducktape-home"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/core?rev=93f11ed5b7a0e0c8200ba7a11b1a204d1e05b860#93f11ed5b7a0e0c8200ba7a11b1a204d1e05b860"
@@ -3991,6 +4005,8 @@ dependencies = [
  "ducktape-a11y-platform",
  "ducktape-av",
  "ducktape-founding",
+ "ducktape-gpu-canvas",
+ "ducktape-intro",
  "ducktape-locale",
  "ducktape-page-reader",
  "ducktape-publisher",
@@ -4104,6 +4120,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "wat",
+]
+
+[[package]]
+name = "ducktape-intro"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "swash",
+ "wgpu",
 ]
 
 [[package]]
@@ -4331,6 +4356,7 @@ dependencies = [
  "ducktape-locale",
  "futures",
  "gpui-kit",
+ "gpui_platform_apple",
  "gpui_platform_linux",
  "gpui_renderer_wgpu",
  "image",
@@ -6345,6 +6371,7 @@ dependencies = [
  "objc2-core-text",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-security",

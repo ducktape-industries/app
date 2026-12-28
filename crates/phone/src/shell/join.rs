@@ -192,11 +192,18 @@ impl Join {
             _subscriptions: subscriptions,
         };
         join.screen_moved(window, cx);
-        let asks_for_an_address = join.shown(cx) == Some(Step::Node) && join.reached(cx).is_none();
-        if last.is_none() && asks_for_an_address {
-            join.node.update(cx, |node, cx| node.focus(window, cx));
-        }
+        join.takes_the_keys(window, cx);
         join
+    }
+
+    /// The address in hand as the first step comes up, where one is asked for and no network's stands
+    /// in it already.
+    pub(super) fn takes_the_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let nothing_typed = self.node.read(cx).value().is_empty();
+        let asked_for = (self.shown(cx) == Some(Step::Node)) & self.reached(cx).is_none();
+        if nothing_typed & asked_for {
+            self.node.update(cx, |node, cx| node.focus(window, cx));
+        }
     }
 
     fn go(&mut self, cx: &mut Context<Self>) {
@@ -1639,7 +1646,7 @@ pub(super) mod tests {
         touch_first_for_test(false);
     }
 
-    pub(super) fn press(cx: &mut VisualTestContext, id: &'static str) {
+    pub(in crate::shell) fn press(cx: &mut VisualTestContext, id: &'static str) {
         let at = cx
             .debug_bounds(id)
             .unwrap_or_else(|| panic!("{id} not drawn"));

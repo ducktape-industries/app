@@ -3332,6 +3332,7 @@ impl Windows {
     }
 
     fn join_by(&mut self, access: String, cx: &mut Context<Self>) {
+        (self.common.prefs).update(cx, |prefs, cx| prefs.pass_intro(cx));
         self.add(cx);
         let session = self.home().session.clone();
         session.update(cx, |session, cx| session.set_endpoint(access, cx));

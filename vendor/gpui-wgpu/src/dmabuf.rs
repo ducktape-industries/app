@@ -1,23 +1,20 @@
 // ducktape: frames another process renders into dmabufs (CEF's web pages), copied on the GPU into
-// a texture this renderer owns and handed out as an image's atlas tile (`WgpuAtlas`), so they draw
-// with no upload. README.ducktape.md has the whole change.
-use std::cell::RefCell;
-use std::collections::HashMap;
+// a texture an image draws from (`TextureImage`), so they draw with no upload. README.ducktape.md has
+// the whole change.
 use std::ffi::CStr;
 use std::fmt;
 use std::io::{Seek as _, SeekFrom};
 use std::os::fd::{AsRawFd as _, BorrowedFd, IntoRawFd as _};
 use std::os::unix::fs::MetadataExt as _;
-use std::rc::{Rc, Weak};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use ash::{ext, khr, vk};
-use gpui::{ImageId, RenderImage};
-use parking_lot::Mutex;
+use gpui::RenderImage;
 use wgpu::hal::{self, api::Vulkan};
 
-use crate::{GpuContext, WgpuContext};
+use crate::TextureImage;
+use crate::texture_image::context;
 
 const IMPORT: [&CStr; 4] = [
     khr::external_memory_fd::NAME,
@@ -31,12 +28,6 @@ const IMPORT_NEEDS: [&CStr; 4] = [
     khr::bind_memory2::NAME,
     khr::get_memory_requirements2::NAME,
 ];
-
-thread_local! {
-    static CONTEXT: RefCell<Weak<RefCell<Option<WgpuContext>>>> = RefCell::default();
-}
-
-static IMAGES: LazyLock<Mutex<HashMap<ImageId, wgpu::Texture>>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DmabufFormat {
@@ -117,51 +108,6 @@ impl fmt::Display for DmabufRefusal {
 
 impl std::error::Error for DmabufRefusal {}
 
-/// A texture of this renderer's that `image` draws from wherever it is painted.
-pub struct DmabufImage {
-    image: Arc<RenderImage>,
-    texture: wgpu::Texture,
-    device: Arc<wgpu::Device>,
-}
-
-impl DmabufImage {
-    pub fn image(&self) -> &Arc<RenderImage> {
-        &self.image
-    }
-
-    fn fits(
-        &self,
-        context: &WgpuContext,
-        size: wgpu::Extent3d,
-        format: wgpu::TextureFormat,
-    ) -> bool {
-        let same_device = Arc::ptr_eq(&self.device, &context.device);
-        let same_size = self.texture.size() == size;
-        let same_format = self.texture.format() == format;
-        same_device & same_size & same_format
-    }
-}
-
-impl Drop for DmabufImage {
-    fn drop(&mut self) {
-        IMAGES.lock().remove(&self.image.id);
-    }
-}
-
-pub(crate) fn remember(context: &GpuContext) {
-    CONTEXT.with_borrow_mut(|remembered| *remembered = Rc::downgrade(context));
-}
-
-pub(crate) fn texture(image: ImageId) -> Option<wgpu::Texture> {
-    IMAGES.lock().get(&image).cloned()
-}
-
-fn context() -> Option<WgpuContext> {
-    let shared = CONTEXT.with_borrow(Weak::upgrade)?;
-    let context = shared.borrow().clone();
-    context
-}
-
 /// Whether frames in dmabufs can be copied in: the renderer runs on Vulkan with the device
 /// extensions that import them.
 pub fn imports_dmabufs() -> bool {
@@ -182,7 +128,7 @@ fn imports(device: &wgpu::Device) -> bool {
 /// has read the dmabuf, so its owner may reuse it.
 pub fn copy_dmabuf(
     frame: &Dmabuf,
-    into: &mut Option<DmabufImage>,
+    into: &mut Option<TextureImage>,
     placeholder: impl FnOnce() -> Arc<RenderImage>,
 ) -> Result<()> {
     let context = context().context("no GPU context yet")?;
@@ -219,17 +165,15 @@ pub fn copy_dmabuf(
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let image = placeholder();
-        IMAGES.lock().insert(image.id, texture.clone());
-        *into = Some(DmabufImage {
-            image,
+        *into = Some(TextureImage::new(
+            (*context.device).clone(),
             texture,
-            device: context.device.clone(),
-        });
+            placeholder(),
+        ));
     }
     let target = into
         .as_ref()
-        .map(|image| &image.texture)
+        .map(TextureImage::texture)
         .context("no target")?;
     let acquire = ownership(&context.device, image, Ownership::Acquire)?;
     let mut encoder = context

@@ -48,6 +48,9 @@ pub struct Prefs {
     pub spotlight_recent: backend::SpotlightRecent,
     /// The app asked once whether to open at login, answered either way.
     pub login_asked: bool,
+    /// The intro waits for whoever opens the app first here: true until `pass_intro`, and never on a
+    /// device that knew a network as it started.
+    pub intro_waits: bool,
     pub language: Option<String>,
     /// Video calls and H.264 video files on Linux use Cisco's OpenH264 binary; on until turned off.
     pub openh264: bool,
@@ -214,6 +217,7 @@ impl Prefs {
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
             login_asked: backend::load_login_asked(),
+            intro_waits: backend::load_intro_waits(),
             language: backend::language_of(&choices),
             spotlight: backend::spotlight_of(&choices),
             shortcuts: backend::shortcuts_of(&choices),
@@ -402,6 +406,13 @@ impl Slice<Prefs> {
         let _timed = timed();
         backend::save_login_asked(asked);
         self.edit(|prefs| prefs.login_asked = asked, cx);
+    }
+
+    /// Past the intro for good, however it ended: seen through, skipped, or an invite opened over it.
+    pub fn pass_intro(&mut self, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_intro_passed();
+        self.edit(|prefs| prefs.intro_waits = false, cx);
     }
 
     pub fn set_launcher_shortcut(&mut self, chord: Option<String>, cx: &mut Context<Self>) {

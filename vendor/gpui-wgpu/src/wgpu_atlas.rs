@@ -77,7 +77,7 @@ struct WgpuAtlasTextures {
     dropped_texture_count: u64,
     #[cfg(not(target_family = "wasm"))]
     reclaim_poll: Arc<Mutex<ReclaimPollState>>,
-    /// The tiles of images drawn from a texture of their own (`crate::dmabuf`).
+    /// The tiles of images drawn from a texture of their own (`crate::texture_image`).
     #[cfg(target_os = "linux")]
     external: FxHashMap<ImageId, AtlasTile>,
 }
@@ -424,7 +424,7 @@ impl WgpuAtlasTextures {
         if let Some(tile) = self.external.get(&params.image_id) {
             return Some(tile.clone());
         }
-        let texture = crate::dmabuf::texture(params.image_id)?;
+        let texture = crate::texture_image::texture(params.image_id, &self.device)?;
         let size = Size {
             width: DevicePixels(texture.width() as i32),
             height: DevicePixels(texture.height() as i32),

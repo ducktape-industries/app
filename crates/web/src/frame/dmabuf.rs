@@ -5,12 +5,12 @@ use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;
-use gpui_wgpu::{Dmabuf, DmabufFormat, DmabufImage, DmabufPlane, DmabufRect};
+use gpui_wgpu::{Dmabuf, DmabufFormat, DmabufPlane, DmabufRect, TextureImage};
 
 /// The texture the page's frames land in.
 #[derive(Default)]
 pub(crate) struct Dmabufs {
-    image: Option<DmabufImage>,
+    image: Option<TextureImage>,
 }
 
 impl Dmabufs {

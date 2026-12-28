@@ -54,3 +54,13 @@ Published sources and the Apache-2.0 license retained.
   copy to a drawable needs; the published crate does so in debug builds alone.
   Files: `src/metal_renderer.rs`, `src/metal_atlas.rs`.
   Tests: `a_window_of_which_parts_are_drawn_is_as_one_drawn_whole`, on a Mac with a Metal device.
+- **Buffers somebody else draws into.** `SurfacePool` hands out `32BGRA` pixel buffers of one size, each an
+  IOSurface, and `texture` is a Metal texture over one, on whatever device is asked for: another renderer, or
+  a web view, draws into it, and `paint_surface` samples it in place, so no picture is read back or copied on
+  its way. The pool hands a buffer out again only once nobody holds it, and the entry on BGRA surfaces holds
+  what a frame samples, so nothing is drawn over while it shows. Metal does not order the work of two queues:
+  whoever draws into a buffer has it finished before it is painted. The web views' frames
+  (`crates/web/src/frame/surface.rs`) and the first opening's figures (`crates/gpu-canvas/src/apple.rs`)
+  come so.
+  Files: `src/surface_pool.rs`, `src/gpui_platform_apple.rs`, `Cargo.toml`.
+  Tests: none, only an Apple system makes an IOSurface.

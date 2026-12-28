@@ -336,10 +336,17 @@ impl Shared {
         Self::for_test_on(Network::for_test(roster), center, cx)
     }
 
+    /// On a device past its intro. Nobody is told of that here: whoever begins to follow the prefs while a
+    /// change of them is on its way hears neither that one nor the next.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test_on(network: Arc<Network>, center: CenterHandle, cx: &mut App) -> Self {
         let mut common = Common::new(center, mpsc::unbounded().1, cx);
         common.reach = tests::still();
+        let prefs = Prefs {
+            intro_waits: false,
+            ..common.prefs.read(cx).get().clone()
+        };
+        (common.prefs).update(cx, |held, _| *held = Slice::new(prefs));
         let net = Net::new(&common, network, cx);
         Self::of(&common, &net)
     }

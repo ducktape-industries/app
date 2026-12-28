@@ -106,7 +106,7 @@ ducktape-host = { path = "../host", features = ["wasmtime", "door"] }
 gpui-kit = "=1.1.0"
 # a push read from its network, and a ring followed, on the OS's own threads (`ringing`)
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
-ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
+ducktape-host = { path = "../host", default-features = false, features = ["intro", "live-client", "sockets"] }
 # the camera an invite's QR code is scanned through (`shell/scan.rs`), and on iOS a call's voice I/O, whose
 # life the launcher's CallKit call follows
 ducktape-av = { path = "../av", features = ["scan"] }

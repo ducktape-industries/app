@@ -198,6 +198,11 @@ pub fn networks_in(prefs: &Value) -> Vec<NetworkRecord> {
     }
 }
 
+/// Whether `prefs` ever kept a network: the list stays once written, empty where every one was let go.
+pub(super) fn ever_kept(prefs: &Value) -> bool {
+    prefs[KEPT].is_array() || !former::networks_in(prefs).is_empty()
+}
+
 /// Changes the records and keeps them, less every one with no node left or with the chain id of one
 /// before it. Every reader hears of it now, and again where the device refuses it, when they stand
 /// as they did.

@@ -359,6 +359,8 @@ mod home_bar;
 mod host_ids;
 mod inputs;
 mod inspect;
+#[cfg(target_os = "linux")]
+mod intro_pixels;
 mod kept_trees;
 mod keys;
 mod layout;

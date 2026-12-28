@@ -1,0 +1,30 @@
+# ducktape-gpu-canvas: pictures made on the graphics processor away from the thread that draws a
+# window, and laid on its page by the app's own renderer as they are. No picture is read back or
+# uploaded on its way there. How a texture reaches the renderer is the one thing each system has its
+# own way for, and that is all this crate holds: Linux in `linux.rs`, macOS and iOS in `apple.rs`. A
+# browser has no use of it yet, so there is nothing here for one. Whoever makes the pictures brings
+# their own passes (`crates/intro` does); the host has no OS code of its own.
+
+[package]
+name = "ducktape-gpu-canvas"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "Textures drawn off the window's thread and laid on its page by the app's own renderer"
+
+[dependencies]
+gpui = "=0.3.0"
+# the version gpui draws with on Linux, whose device it is given there
+wgpu = { version = "31.0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0" }
+image = { version = "0.25", default-features = false }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+gpui_platform_apple = "=0.3.0"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLTexture"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["metal"] }

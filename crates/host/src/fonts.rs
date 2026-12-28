@@ -4,7 +4,19 @@
 pub const FAMILY_UI: &str = "Instrument Sans";
 pub const FAMILY_MONO: &str = "IBM Plex Mono";
 
-pub const BUNDLED_FACES: &[&[u8]] = &[
+static HANGUL: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Regular.otf");
+static HANGUL_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Pretendard-Bold.otf");
+
+/// What the intro prints its figures with, which the window's own text does not go through: the faces as their files hold them.
+#[cfg(feature = "intro")]
+pub(crate) static INTRO: ducktape_intro::Faces = ducktape_intro::Faces {
+    sans: include_bytes!("../../../assets/fonts/Geist-Regular.ttf"),
+    mono: include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf"),
+    korean: HANGUL,
+    korean_bold: HANGUL_BOLD,
+};
+
+pub static BUNDLED_FACES: &[&[u8]] = &[
     include_bytes!("../../../assets/fonts/InstrumentSans-Regular.ttf"),
     include_bytes!("../../../assets/fonts/InstrumentSans-Italic.ttf"),
     include_bytes!("../../../assets/fonts/InstrumentSans-Medium.ttf"),
@@ -17,10 +29,10 @@ pub const BUNDLED_FACES: &[&[u8]] = &[
     include_bytes!("../../../assets/fonts/IBMPlexMono-SemiBold.ttf"),
     include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf"),
     include_bytes!("../../../assets/fonts/IBMPlexMono-BoldItalic.ttf"),
-    include_bytes!("../../../assets/fonts/Pretendard-Regular.otf"),
+    HANGUL,
     include_bytes!("../../../assets/fonts/Pretendard-Medium.otf"),
     include_bytes!("../../../assets/fonts/Pretendard-SemiBold.otf"),
-    include_bytes!("../../../assets/fonts/Pretendard-Bold.otf"),
+    HANGUL_BOLD,
     include_bytes!("../../../assets/fonts/D2Coding-Regular.ttf"),
     include_bytes!("../../../assets/fonts/D2Coding-Bold.ttf"),
 ];

@@ -5,7 +5,8 @@
 //! person carries over all of it (`CarriedLayer`, console only) and
 //! the node's breath (`StatusDot`). Before the desk the console draws its
 //! launcher screen (`LauncherLayer`) and the figure over the well that
-//! screen lays out. What the window says (`Notices`) stands over the desk or
+//! screen lays out, and over it, for whoever opens the app for the first time, the
+//! intro (`ducktape_host::intro`). What the window says (`Notices`) stands over the desk or
 //! the launcher, which begins under it. The console the app opens with has its
 //! network's logo, or the app's mark, over it, on its way to where it stands (`render::OpeningMark`).
 //! Every cached layer under it hits while nothing it observes moved (P6):
@@ -30,6 +31,7 @@ use super::{
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
+use ducktape_host::intro::{Intro, Step};
 use ducktape_host::render::OpeningMark;
 use ducktape_host::session::TextSize;
 use gpui_kit::{
@@ -60,6 +62,8 @@ pub(in crate::shell) struct WindowRoot {
     pub(in crate::shell) overlay_layer: Option<Entity<OverlayLayer>>,
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
+    /// What the first opening shows over the launcher, with what is heard of it.
+    intro: Option<(Entity<Intro>, Subscription)>,
     opening: Option<OpeningMark>,
     notices: Notices,
     stands: Stands,
@@ -130,6 +134,14 @@ impl WindowRoot {
                 .update(cx, |windows, _| windows.is_the_first(key));
         let opening = first.then(|| OpeningMark::new(own.landing.clone()));
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
+        let title = theme::traffic_lights(window).map_or(px(0.), |_| px(BAR));
+        let intro = launcher
+            .as_ref()
+            .and_then(|_| Intro::waiting(&app.prefs, &own.net.screen, title, window, cx))
+            .map(|intro| {
+                let heard = cx.subscribe_in(&intro, window, Self::intro_steps);
+                (intro, heard)
+            });
         let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
         let notices = Notices::new(&app, key, &own, cx);
         let stands = own.stands.clone();
@@ -184,6 +196,7 @@ impl WindowRoot {
             carried,
             overlay_layer,
             launcher,
+            intro,
             opening,
             notices,
             stands,
@@ -197,6 +210,20 @@ impl WindowRoot {
             text_size_hovered: own.text_size_hovered,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn intro_steps(
+        &mut self,
+        _: &Entity<Intro>,
+        step: &Step,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match step {
+            Step::Uncovered => self.focus.focus(window, cx),
+            Step::Gone => self.intro = None,
+        }
+        cx.notify();
     }
 
     /// Whether this window has dialogs over it now: a view's own window only while one is open.
@@ -461,15 +488,23 @@ impl Render for WindowRoot {
                 let dialog = div().size_full().children(menu).children(overlays);
                 under(below().child(dialog).into_any_element()).into_any_element()
             }
-            (true, Some(launcher)) => div()
-                .size_full()
-                .child(under(
-                    below()
-                        .child(AnyView::from(launcher.clone()).cached(layer()))
-                        .into_any_element(),
-                ))
-                .children(overlays)
-                .into_any_element(),
+            (true, Some(launcher)) => {
+                let intro = self.intro.as_ref().map(|(intro, _)| intro.clone());
+                let covered = (intro.as_ref()).is_some_and(|intro| intro.read(cx).covers());
+                let launcher = (!covered).then(|| {
+                    under(
+                        below()
+                            .child(AnyView::from(launcher.clone()).cached(layer()))
+                            .into_any_element(),
+                    )
+                });
+                div()
+                    .size_full()
+                    .children(launcher)
+                    .children(intro)
+                    .children(overlays)
+                    .into_any_element()
+            }
             _ if control_center => {
                 let column = match drawn.waits_on_key {
                     true => Some(self.opens_the_key(&ink, cx)),

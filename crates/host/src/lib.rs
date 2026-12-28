@@ -22,6 +22,8 @@
 //!   (`GET /inspect/memory`).
 //! - [`motion`]: how a phone moves: each transition's duration and curve,
 //!   Reduce Motion's cross-fade, a motion under way.
+//! - [`intro`] (feature `intro`, on by default; a browser's shell leaves it off): the first
+//!   opening, laid by both shells over their first screen.
 //! - [`ruler`]: a ruler slid under a line to pick one of a few numbers, which the phone's
 //!   text size setting draws.
 //! - [`platform`]: the platform a shell runs on, which each wraps before it opens a window, so a look
@@ -72,6 +74,9 @@ pub mod frames;
 pub mod haptics;
 pub mod history;
 pub mod http1;
+#[cfg(feature = "ui")]
+#[cfg_attr(not(feature = "intro"), path = "intro/none.rs")]
+pub mod intro;
 #[cfg(feature = "ui")]
 pub mod kept;
 pub mod locale;

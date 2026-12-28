@@ -363,7 +363,7 @@ impl WgpuRenderer {
             )?),
         };
         #[cfg(target_os = "linux")]
-        crate::dmabuf::remember(&gpu_context);
+        crate::texture_image::remember(&gpu_context);
 
         let atlas = Arc::new(WgpuAtlas::from_context(context));
 
@@ -2485,6 +2485,8 @@ impl HeadlessRenderTarget {
 ))]
 pub struct WgpuHeadlessRenderer {
     context: WgpuContext,
+    // ducktape: what `drawing_device` answers from, as it does from a window's own
+    _shared: GpuContext,
     core: WgpuRendererCore,
     render_target: Option<HeadlessRenderTarget>,
     observed_error_generation: u64,
@@ -2724,9 +2726,13 @@ impl WgpuHeadlessRenderer {
             target_format,
             wgpu::CompositeAlphaMode::Opaque,
         );
+        let shared = Rc::new(RefCell::new(Some(context.clone())));
+        #[cfg(target_os = "linux")]
+        crate::texture_image::remember(&shared);
 
         Ok(Self {
             context,
+            _shared: shared,
             core,
             render_target: None,
             observed_error_generation,

@@ -1,22 +1,18 @@
 //! macOS frames: CEF's IOSurface copied on the GPU, while CEF still holds it, into an
-//! IOSurface-backed BGRA buffer from one CoreVideo pool per frame size, which gpui samples in place.
+//! IOSurface-backed BGRA buffer of one pool per frame size, which gpui samples in place.
 
-use std::ptr::{self, NonNull};
+use std::ptr::NonNull;
+
+use gpui_platform_apple::surface_pool::{SurfacePool, surface_texture};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFType};
-use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetIOSurface, CVPixelBufferPool, kCVPixelBufferHeightKey,
-    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
-    kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
-    kCVReturnSuccess,
-};
+use objc2_core_foundation::CFRetained;
+use objc2_core_video::CVPixelBuffer;
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::{
     MTLBlitCommandEncoder as _, MTLCommandBuffer as _, MTLCommandEncoder as _, MTLCommandQueue,
-    MTLCreateSystemDefaultDevice, MTLDevice, MTLOrigin, MTLPixelFormat, MTLSize, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLOrigin, MTLSize, MTLTexture, MTLTextureUsage,
 };
 
 pub(crate) type Buffer = CFRetained<CVPixelBuffer>;
@@ -29,18 +25,12 @@ pub(crate) fn copies() -> bool {
 #[derive(Default)]
 pub(crate) struct Surfaces {
     gpu: Option<Gpu>,
-    pool: Option<Pool>,
+    pool: Option<SurfacePool>,
 }
 
 struct Gpu {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-}
-
-/// One frame size's pool.
-struct Pool {
-    size: (usize, usize),
-    pool: CFRetained<CVPixelBufferPool>,
 }
 
 impl Surfaces {
@@ -66,18 +56,22 @@ impl Surfaces {
         if !(inside_width & inside_height) {
             return None;
         }
-        let fits = self.pool.as_ref().is_some_and(|pool| pool.size == size);
+        let fits = (self.pool.as_ref()).is_some_and(|pool| pool.size() == size);
         if !fits {
-            self.pool = Pool::new(size);
+            self.pool = SurfacePool::new(size);
         }
-        let buffer = self.pool.as_ref()?.buffer()?;
-        let target = CVPixelBufferGetIOSurface(Some(&buffer))?;
+        let pool = self.pool.as_ref()?;
+        let buffer = pool.buffer()?;
         if self.gpu.is_none() {
             self.gpu = Gpu::new();
         }
         let gpu = self.gpu.as_ref()?;
-        let from = gpu.texture(surface, surface.width(), surface.height())?;
-        let to = gpu.texture(&target, size.0, size.1)?;
+        let (whole, read) = (
+            (surface.width(), surface.height()),
+            MTLTextureUsage::ShaderRead,
+        );
+        let from = surface_texture(&gpu.device, surface, whole, read)?;
+        let to = pool.texture(&gpu.device, &buffer, read)?;
         gpu.blit(&from, origin, size, &to)?;
         Some(buffer)
     }
@@ -88,27 +82,6 @@ impl Gpu {
         let device = MTLCreateSystemDefaultDevice()?;
         let queue = device.newCommandQueue()?;
         Some(Self { device, queue })
-    }
-
-    fn texture(
-        &self,
-        surface: &IOSurfaceRef,
-        width: usize,
-        height: usize,
-    ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
-        // SAFETY: a 2D BGRA texture of the surface's own size, read and written by blits only
-        unsafe {
-            let descriptor =
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    MTLPixelFormat::BGRA8Unorm,
-                    width,
-                    height,
-                    false,
-                );
-            descriptor.setUsage(MTLTextureUsage::ShaderRead);
-            self.device
-                .newTextureWithDescriptor_iosurface_plane(&descriptor, surface, 0)
-        }
     }
 
     /// Copies `size` of `from` at `origin` to the top left of `to`, and waits for the GPU to.
@@ -139,53 +112,5 @@ impl Gpu {
         commands.commit();
         commands.waitUntilCompleted();
         Some(())
-    }
-}
-
-impl Pool {
-    fn new(size: (usize, usize)) -> Option<Self> {
-        let format = CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32);
-        let width = CFNumber::new_i32(i32::try_from(size.0).ok()?);
-        let height = CFNumber::new_i32(i32::try_from(size.1).ok()?);
-        let surface = CFDictionary::<CFType, CFType>::empty();
-        let metal = CFNumber::new_i32(1);
-        // SAFETY: CoreVideo's attribute keys are immutable statics
-        let keys = unsafe {
-            [
-                kCVPixelBufferPixelFormatTypeKey,
-                kCVPixelBufferWidthKey,
-                kCVPixelBufferHeightKey,
-                kCVPixelBufferIOSurfacePropertiesKey,
-                kCVPixelBufferMetalCompatibilityKey,
-            ]
-        };
-        let values: [&CFType; 5] = [&format, &width, &height, &surface, &metal];
-        let buffers = CFDictionary::from_slices(&keys, &values);
-        let mut pool = ptr::null_mut();
-        // SAFETY: the dictionary maps CoreVideo's keys to values of the types it reads, and
-        // `pool` outlives the call
-        let status = unsafe {
-            CVPixelBufferPool::create(
-                None,
-                None,
-                Some(buffers.as_opaque()),
-                NonNull::from(&mut pool),
-            )
-        };
-        let pool = NonNull::new(pool).filter(|_| status == kCVReturnSuccess)?;
-        // SAFETY: CoreVideo hands the pool over retained
-        let pool = unsafe { CFRetained::from_raw(pool) };
-        Some(Self { size, pool })
-    }
-
-    fn buffer(&self) -> Option<Buffer> {
-        let mut buffer = ptr::null_mut();
-        // SAFETY: `buffer` outlives the call
-        let status = unsafe {
-            CVPixelBufferPool::create_pixel_buffer(None, &self.pool, NonNull::from(&mut buffer))
-        };
-        let buffer = NonNull::new(buffer).filter(|_| status == kCVReturnSuccess)?;
-        // SAFETY: CoreVideo hands the buffer over retained
-        Some(unsafe { CFRetained::from_raw(buffer) })
     }
 }

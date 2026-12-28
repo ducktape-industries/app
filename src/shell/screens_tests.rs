@@ -13,6 +13,7 @@ macro_rules! each {
     )+};
 }
 
+mod intro;
 mod korean;
 mod launcher;
 mod overlays;

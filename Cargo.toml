@@ -386,6 +386,10 @@ opt-level = 3
 [profile.dev.package.ducktape-av]
 opt-level = 3
 
+# shapes the first opening's figures and sets their print, a few million points of it, before a page can turn to one
+[profile.dev.package.ducktape-intro]
+opt-level = 3
+
 # Optimize the native render and text stack without slowing unrelated workspace crates.
 [profile.dev.package.gpui]
 opt-level = 2

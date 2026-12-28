@@ -996,6 +996,18 @@ while it is on its way shows where it comes to rest. Only the drawing takes
 time: the screen takes presses from the frame it is there, whether the node
 answers or not, and nothing waits for the mark.
 
+Whoever opens the app for the first time, before any network, meets the intro
+(`crates/host/src/intro.rs`): five pages about what ducktape is, one view both
+shells lay over their first screen. `Prefs` alone owns whether it still waits.
+It does until its reader goes past it, opens an invite, or this device keeps a
+network, and it is kept nowhere before that, so an app that ends midway shows it
+from its start again. The reader turns the pages; time moves only the drawing. Its
+figures are `crates/intro`'s, drawn on the graphics processor away from the
+thread that draws the page, into textures the window's renderer samples in
+place (`crates/gpu-canvas`), so nothing is read back or copied. Where no such
+device is found, or it refuses any of them, the pages stand without them. A
+browser's shell is built without it (the host's feature `intro`).
+
 While no program is listed yet, the same mark stands in the programs' place, in
 the middle of the desk or of the phone's Home
 (`crates/host/src/render/app_mark.rs`). It never moves there. It stands alone

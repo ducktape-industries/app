@@ -52,6 +52,7 @@ cef = [
     "dep:objc2-io-surface",
     "dep:objc2-metal",
     "dep:gpui_wgpu",
+    "dep:gpui_platform_apple",
     "dep:log",
 ]
 native = ["dep:gpui-kit", "dep:futures", "dep:url"]
@@ -102,8 +103,9 @@ libc = { workspace = true, optional = true }
 # where cef-dll-sys unpacked it (only a direct dependent sees that)
 [target.'cfg(target_os = "macos")'.dependencies]
 cef-dll-sys = { version = "=158.1.1", default-features = false, optional = true }
-# frames as IOSurface-backed pixel buffers from a CoreVideo pool (`src/frame/surface.rs`), in the
-# versions gpui's renderer draws surfaces with
+# frames as IOSurface-backed pixel buffers of the renderer's own pool (`src/frame/surface.rs`), in the
+# versions it draws surfaces with
+gpui_platform_apple = { version = "=0.3.0", optional = true }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFRunLoop"], optional = true }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVPixelBufferPool", "CVReturn", "objc2-io-surface"], optional = true }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2", "objc2-core-foundation"], optional = true }

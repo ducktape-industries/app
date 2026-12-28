@@ -1,0 +1,33 @@
+# ducktape-intro — the figures of the app's first opening, and nothing of the app.
+#
+# Five things in three dimensions (a roll of tape, a pond, a track, an engine,
+# the tape paid out) lit on the graphics processor, broken into a few kinds of
+# small print, and the way one falls apart into the next. It is given a device,
+# asked for a moment, and paints it into a texture; whose device and texture
+# that are, which page is up, what is said beside it and when it is asked are
+# the host's (`crates/host/src/intro.rs`). It has no gpui and no window. Why it
+# looks as it does is the first design's own repository, forge `mash`.
+# From the workspace root:
+#   cargo test --locked -p ducktape-intro
+
+[package]
+name = "ducktape-intro"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "The figures of the app's first opening, drawn on the graphics processor"
+
+[dependencies]
+# what the shaders are given, as bytes
+bytemuck = { version = "1", features = ["derive"] }
+# the print's letters, as gpui's own text systems rasterize theirs on Linux
+swash = "0.2.6"
+# the version gpui draws with on Linux, whose device it is given there
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["gles", "vulkan"] }

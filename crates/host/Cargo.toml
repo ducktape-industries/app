@@ -18,7 +18,7 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["wasmtime", "ui", "live-client", "sockets"]
+default = ["wasmtime", "ui", "intro", "live-client", "sockets"]
 # the wasmtime view runner (`runner::WasmtimeRunner`) and `program.describe`
 # on it: the desktop. Off for iOS, where views run in
 # JavaScriptCore (`crates/host-jsc`) and no process of ours may JIT.
@@ -39,6 +39,8 @@ ui = [
     "dep:gif",
     "dep:ducktape-a11y-platform",
 ]
+# the first opening (`intro.rs`), on in every shell people install; a browser's has none
+intro = ["ui", "dep:ducktape-intro", "dep:ducktape-gpu-canvas"]
 # the live lane's client (`backend/live/client.rs`): QUIC to the node's UDP port and its
 # `/v1/live` websocket, in a browser the websocket alone. Without it every `live.*` request is
 # refused `live_unavailable`.
@@ -111,6 +113,9 @@ gpui-kit = { version = "=1.1.0", optional = true, default-features = false, feat
 hdrhistogram = { version = "7.6.0", default-features = false }
 gpui-base = { version = "=1.1.0", optional = true }
 ducktape-a11y-platform = { path = "../a11y-platform", optional = true }
+# feature `intro` only: its figures, and the textures they reach the page as
+ducktape-intro = { path = "../intro", optional = true }
+ducktape-gpu-canvas = { path = "../gpu-canvas", optional = true }
 unicode-segmentation = "1"
 futures.workspace = true
 async-channel = "2"

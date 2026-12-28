@@ -66,6 +66,7 @@ use ducktape_host::backend::app_log::Launches;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal};
 use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::{Arrival, Steps};
+use ducktape_host::intro::{Intro, Step};
 use ducktape_host::kept::Keeper;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
@@ -858,6 +859,8 @@ pub struct Root {
     shared: Shared,
     window: gpui_kit::AnyWindowHandle,
     join: Entity<join::Join>,
+    /// What the first opening shows over the join, with what is heard of it.
+    intro: Option<(Entity<Intro>, Subscription)>,
     scan: Option<(gpui_kit::AnyView, Subscription)>,
     stack: Entity<Stack>,
     sheet: Option<Sheet>,
@@ -1089,6 +1092,11 @@ impl Root {
         subscriptions.push(cx.subscribe(&join, |root, _, forgets: &join::Forgets, cx| {
             root.show(Sheet::ForgetNetwork(forgets.0), cx)
         }));
+        let intro = Intro::waiting(&shared.prefs, &shared.screen, px(0.), window, cx);
+        let intro = intro.map(|intro| {
+            let heard = cx.subscribe_in(&intro, window, Self::intro_steps);
+            (intro, heard)
+        });
         let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
         let drawn = drawn::Drawn::new(&shared, cx);
         subscriptions.push(drawn.as_networks_change(Self::keep_listed_pages, cx));
@@ -1096,6 +1104,7 @@ impl Root {
             shared,
             window: window.window_handle(),
             join,
+            intro,
             scan: None,
             stack,
             sheet: None,
@@ -1411,11 +1420,28 @@ impl Root {
 
     fn bring(&mut self, access: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.scan = None;
+        self.shared
+            .prefs
+            .update(cx, |prefs, cx| prefs.pass_intro(cx));
         if join::step(*self.shared.screen.read(cx).get()).is_none() {
             self.show(Sheet::Switch, cx);
         }
         self.join
             .update(cx, |join, cx| join.bring(access, window, cx));
+    }
+
+    fn intro_steps(
+        &mut self,
+        _: &Entity<Intro>,
+        step: &Step,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match step {
+            Step::Uncovered => (self.join).update(cx, |join, cx| join.takes_the_keys(window, cx)),
+            Step::Gone => self.intro = None,
+        }
+        cx.notify();
     }
 
     fn shut_scan(&mut self, cx: &mut Context<Self>) {
@@ -3519,6 +3545,10 @@ impl Render for Root {
             return root.child(over).children(passing);
         }
         if joining {
+            let intro = self.intro.as_ref().map(|(intro, _)| intro.clone());
+            if let Some(intro) = (intro.as_ref()).filter(|intro| intro.read(cx).covers()) {
+                return root.child(intro.clone());
+            }
             let join = div()
                 .id("joining")
                 .flex_1()
@@ -3534,6 +3564,7 @@ impl Render for Root {
             let sheet = self.sheet_over(&edges, window, palette, cx);
             return root
                 .child(join)
+                .children(intro)
                 .children(sheet)
                 .children(notice.map(|notice| notice.drawn))
                 .children(passing);
@@ -3639,6 +3670,7 @@ mod tests {
     mod face;
     #[path = "https.rs"]
     mod https;
+    mod intro;
     mod invites;
     mod korean;
     mod leaving;

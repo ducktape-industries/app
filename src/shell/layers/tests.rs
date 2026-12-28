@@ -48,7 +48,10 @@ impl Seed {
             screen: Screen::Connect,
             phrase: None,
             found: None,
-            prefs: Prefs::load(),
+            prefs: Prefs {
+                intro_waits: false,
+                ..Prefs::load()
+            },
             active: None,
             layout: None,
             toast: ducktape_host::locale::Phrase::default(),

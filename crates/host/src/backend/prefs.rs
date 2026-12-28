@@ -194,6 +194,18 @@ pub fn save_login_asked(asked: bool) -> Landing {
     edit_prefs(move |prefs| prefs["login_asked"] = serde_json::json!(asked))
 }
 
+/// Whether the intro still waits for this device's first person: nobody has gone past it, and no
+/// network was ever kept here. Prefs that do not read are no first install.
+pub fn load_intro_waits() -> bool {
+    read_prefs().is_ok_and(|prefs| {
+        prefs["intro_passed"].as_bool() != Some(true) && !super::networks::ever_kept(&prefs)
+    })
+}
+
+pub fn save_intro_passed() -> Landing {
+    edit_prefs(|prefs| prefs["intro_passed"] = serde_json::json!(true))
+}
+
 /// Whether the launcher's drawings move; on unless turned off.
 pub fn load_motion() -> bool {
     read_prefs().unwrap_or_default()["motion"]
@@ -445,6 +457,34 @@ mod tests {
         assert!(save_text_size(None).stands());
         assert_eq!(load_text_size(), None);
         assert!(read_prefs().unwrap().get("text_size").is_none());
+    }
+
+    #[test]
+    fn the_intro_waits_on_a_device_with_no_network_until_someone_goes_past_it() {
+        assert!(load_intro_waits(), "a first install");
+        assert!(save_debug(true).stands());
+        assert!(load_intro_waits(), "another key says nothing of it");
+        assert!(save_intro_passed().stands());
+        assert!(!load_intro_waits(), "and it is kept");
+    }
+
+    #[test]
+    fn the_intro_never_waits_on_a_device_that_kept_a_network_even_once_it_is_gone() {
+        let node = "http://127.0.0.1:1";
+        assert!(load_intro_waits());
+        crate::backend::note_endpoint(
+            crate::backend::RecentEndpoint {
+                url: node.to_owned(),
+                network: "garden".to_owned(),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(!load_intro_waits());
+        crate::backend::forget_endpoint(node);
+        assert!(crate::backend::networks().is_empty());
+        assert!(!load_intro_waits());
+        assert!(read_prefs().unwrap().get("intro_passed").is_none());
     }
 
     #[test]

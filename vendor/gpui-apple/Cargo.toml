@@ -170,8 +170,11 @@ features = [
     "CVPixelBuffer",
     "CVMetalTexture",
     "CVMetalTextureCache",
+    "CVPixelBufferIOSurface",
+    "CVPixelBufferPool",
     "CVReturn",
     "objc2",
+    "objc2-io-surface",
     "objc2-metal",
 ]
 default-features = false
@@ -209,6 +212,16 @@ features = [
 ]
 default-features = false
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-io-surface]
+version = "0.3.2"
+features = [
+    "std",
+    "IOSurfaceRef",
+    "objc2",
+    "objc2-core-foundation",
+]
+default-features = false
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-metal]
 version = "0.3.2"
 features = [
@@ -216,6 +229,7 @@ features = [
     "block2",
     "dispatch2",
     "objc2-core-foundation",
+    "objc2-io-surface",
     "MTLAllocation",
     "MTLBlitCommandEncoder",
     "MTLBuffer",
