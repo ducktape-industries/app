@@ -1,5 +1,5 @@
 //! What a terminal is told as a founding's steps move on: each step's line whenever it changes, and
-//! what comes of the step once, as it has begun.
+//! what comes of the step as soon as the founding says it, again only where it says otherwise.
 
 use noded_client::wire::setup::{Progress, Step};
 
@@ -11,16 +11,16 @@ impl Told {
     pub fn lines(&mut self, steps: &[Step]) -> Vec<String> {
         let mut lines = Vec::new();
         for (nth, step) in steps.iter().enumerate() {
-            let before = self.0.get(nth);
-            if before.is_some_and(|before| line(before) == line(step)) {
-                continue;
-            }
-            let Some(line) = line(step) else {
+            let Some(now) = line(step) else {
                 continue;
             };
-            lines.push(line);
-            let has_begun = before.is_none_or(|before| before.progress == Progress::Waiting);
-            if has_begun && !step.about.is_empty() {
+            let before = self.0.get(nth);
+            let begun = before.filter(|before| before.progress != Progress::Waiting);
+            if begun.and_then(line).as_ref() != Some(&now) {
+                lines.push(now);
+            }
+            let told = begun.map_or("", |before| before.about.as_str());
+            if !step.about.is_empty() && step.about != told {
                 lines.push(format!("{:>6}  {}", "", step.about));
             }
         }
@@ -72,6 +72,28 @@ mod tests {
             Told::default().lines(&[step("", Progress::Done)]),
             ["  done  Making your network  ", about],
             "a run that finds the step done tells it too"
+        );
+    }
+
+    #[test]
+    fn what_comes_of_a_step_is_told_when_it_is_said_and_again_only_where_it_changed() {
+        let mut told = Told::default();
+        let says = |about: &str, caption: &str| Step {
+            about: about.into(),
+            ..step(caption, Progress::Running)
+        };
+        let asking = "   ...  Making your network  Asking";
+        let starting = "   ...  Making your network  Starting";
+        assert_eq!(told.lines(&[says("", "Asking")]), [asking]);
+        let updates = "Updates come from harbor.";
+        let about = "        Updates come from harbor.";
+        assert_eq!(told.lines(&[says(updates, "Starting")]), [starting, about]);
+        assert!(told.lines(&[says(updates, "Starting")]).is_empty());
+        assert_eq!(told.lines(&[says(updates, "Asking")]), [asking]);
+        let none = "Updates do not come yet.";
+        assert_eq!(
+            told.lines(&[says(none, "Asking")]),
+            ["        Updates do not come yet."]
         );
     }
 }
