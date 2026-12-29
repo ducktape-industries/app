@@ -7,9 +7,6 @@ use gpui_kit::{Bounds, Pixels, size};
 const PHONES: [[f32; 2]; 2] = [[390., 844.], [375., 667.]];
 const SIZES: [u64; 3] = [23, 33, 53];
 
-/// Its numbers pass under the one in its middle, whose line is as wide as the ruler.
-const RULER: &str = "account/text-size";
-
 type Painted = Vec<(String, Bounds<Pixels>)>;
 
 fn over_others(painted: &Painted) -> impl Iterator<Item = String> {
@@ -37,9 +34,6 @@ fn crowded(cx: &mut VisualTestContext) -> Vec<String> {
         .collect();
     let covered = ["sheet", "alert", "consent"].map(|cover| cx.debug_bounds(cover).is_some());
     if covered == [false; 3] {
-        let ruler = cx.debug_bounds(RULER).unwrap_or_default();
-        let (_, painted) = (painted.into_iter())
-            .partition::<Painted, _>(|(_, place)| ruler.contains(&place.center()));
         crowded.extend(over_others(&painted));
     }
     crowded

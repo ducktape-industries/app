@@ -58,6 +58,7 @@ mod slot;
 #[cfg(not(target_arch = "wasm32"))]
 mod spent;
 pub mod stack;
+mod steady;
 pub mod swipe;
 
 use ducktape_host::a11y::{self, Control as _};
@@ -917,7 +918,7 @@ pub struct Root {
     shares_log: bool,
     home_scroll: gpui_kit::ScrollHandle,
     settings_scroll: gpui_kit::ScrollHandle,
-    text_ruler: ducktape_host::ruler::Ruler,
+    text_size_place: steady::Steady,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
     /// How far in (points) iOS's swipe back has come while it drags the
@@ -1139,7 +1140,7 @@ impl Root {
             shares_log: false,
             home_scroll: Default::default(),
             settings_scroll: Default::default(),
-            text_ruler: ducktape_host::ruler::Ruler::new(cx),
+            text_size_place: Default::default(),
             moving: None,
             dragged: None,
             swipe: None,
@@ -3504,10 +3505,10 @@ impl Root {
                     app_log: self.app_log,
                     shares_log: self.shares_log,
                     scroll: self.settings_scroll.clone(),
-                    ruler: self.text_ruler.clone(),
+                    text_size_place: self.text_size_place.clone(),
                     stops: self.settings_stops.clone(),
                 };
-                account::tab(&self.shared, shown, storage, memory, palette, window, cx)
+                account::tab(&self.shared, shown, storage, memory, palette, cx)
                     .child(TextInput::element(&self.view_memory_keys))
             }
         }
@@ -3743,6 +3744,7 @@ mod tests {
     mod rising_title;
     mod screens;
     mod tab_history;
+    mod text_size;
     mod told;
     mod typing;
     mod whole_screen;

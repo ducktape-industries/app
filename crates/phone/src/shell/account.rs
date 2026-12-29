@@ -7,6 +7,7 @@ use super::drawn::{AccountDrawn, Heading};
 use super::field::{Field, Under};
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::row::{self, Line, Row};
+use super::steady::Steady;
 use super::{Root, about, app_icon, home, join, network, networks, notifications};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::app_log::Launches;
@@ -14,7 +15,6 @@ use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{Haptics, Pressed as _};
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::pages::Named;
 use ducktape_host::runtime::{intern, pages};
@@ -27,8 +27,8 @@ use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
+    AccessibleAction, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use view_wire::menus::Menu;
@@ -43,15 +43,17 @@ pub(super) struct Shown {
     pub(super) app_log: Option<&'static Launches>,
     pub(super) shares_log: bool,
     pub(super) scroll: ScrollHandle,
-    pub(super) ruler: Ruler,
+    pub(super) text_size_place: Steady,
     pub(super) stops: Stops,
 }
 
-/// The one Tab stop of each choice on the tab, whichever of its answers is picked.
+/// The one Tab stop of each choice on the tab, whichever of its answers is picked, and Text size's
+/// number, which takes the keys from its Reset.
 #[derive(Clone)]
 pub(super) struct Stops {
     appearance: FocusHandle,
     app_icon: FocusHandle,
+    text_size: FocusHandle,
     preset: FocusHandle,
     accent: FocusHandle,
     highlight: FocusHandle,
@@ -66,6 +68,7 @@ impl Stops {
         Self {
             appearance: stop(),
             app_icon: stop(),
+            text_size: stop(),
             preset: stop(),
             accent: stop(),
             highlight: stop(),
@@ -348,7 +351,6 @@ pub fn tab(
     storage: Option<&Result<KeyStorage, Phrase>>,
     mut memory: ViewMemory<'_>,
     palette: Palette,
-    window: &Window,
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
@@ -359,7 +361,7 @@ pub fn tab(
         app_log,
         shares_log,
         scroll,
-        ruler,
+        text_size_place,
         stops,
     } = shown;
     let lists_devices = devices_shown || !drawn.allowed.is_empty();
@@ -531,7 +533,13 @@ pub fn tab(
         .child(Part::Appearance.heading(palette, t))
         .child(appearance(shared, &stops, palette, cx))
         .children(app_icon::picker(&stops.app_icon, palette, cx))
-        .child(text_size(shared, &ruler, palette, window, cx))
+        .child(text_size(
+            shared,
+            &stops.text_size,
+            &text_size_place,
+            palette,
+            cx,
+        ))
         .child(look_rows(shared, &stops, palette, cx))
         .children(haptics_rows(shared, palette, cx))
         .child(debug);
@@ -559,6 +567,7 @@ pub fn tab(
         .flex()
         .flex_col()
         .child(header)
+        .child(text_size_place.drawn_right_before_the_page(&scroll, palette.letters()))
         .child(
             look::scrolls("account", say!(t, account), palette)
                 .track_scroll(&scroll)
@@ -664,29 +673,131 @@ fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context
         )
 }
 
+type Step = fn(TextSize) -> TextSize;
+
+fn stepper(
+    shared: &Shared,
+    drawn: TextSize,
+    stop: &FocusHandle,
+    palette: Palette,
+    t: Tongue,
+) -> Div {
+    let [size, line] = palette.letters().of(look::BODY);
+    let tall = px(look::SMALL_BUTTON).max(line + px(look::gap::LG));
+    let pressed_in = px(look::HIT).max(tall);
+    let steps = |step: Step| {
+        let prefs = shared.prefs.clone();
+        move |cx: &mut gpui_kit::App| {
+            let from = prefs.read(cx).get().drawn_text_size();
+            let to = step(from);
+            if to != from {
+                prefs.update(cx, |prefs, cx| prefs.set_text_size(Some(to), cx));
+            }
+        }
+    };
+    let cell = || {
+        div()
+            .h(tall)
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(palette.border_strong())
+    };
+    let button = |id: &'static str, name: Words, icon: &'static str, step: Step| {
+        let is_at_its_end = step(drawn) == drawn;
+        let mark = gpui_kit::svg()
+            .path(icon)
+            .size(px(look::ICON_ROW).max(size))
+            .text_color(palette.foreground())
+            .when(is_at_its_end, |mark| mark.opacity(look::PREPARING));
+        let steps = steps(step);
+        let button = div()
+            .id(id)
+            .control(Role::Button, name)
+            .debug_selector(move || id.to_owned())
+            .flex_1()
+            .flex()
+            .items_center()
+            .child(cell().child(mark))
+            .when(!is_at_its_end, |button| {
+                button
+                    .active(|style| style.opacity(look::PRESSED))
+                    .on_press(move |_, _, cx| steps(cx))
+            });
+        let disabled = Patch {
+            disabled: is_at_its_end,
+            ..Patch::default()
+        };
+        disabled.on(a11y::keyboard(button, palette.foreground()))
+    };
+    let (more, fewer) = (steps(TextSize::larger), steps(TextSize::smaller));
+    let (up, down) = (steps(TextSize::larger), steps(TextSize::smaller));
+    let [smallest, .., largest] = DYNAMIC_TYPE_BODY;
+    let number = div()
+        .id("account/text-size")
+        .control(Role::Slider, say!(t, text_size))
+        .debug_selector(|| "account/text-size".to_owned())
+        .aria_numeric_value(drawn.points() as f64)
+        .aria_min_numeric_value(smallest as f64)
+        .aria_max_numeric_value(largest as f64)
+        .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| more(cx))
+        .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| fewer(cx))
+        .on_key_down(move |event, _, cx| {
+            match event.keystroke.key.as_str() {
+                _ if event.keystroke.modifiers.modified() => return,
+                "right" | "up" => up(cx),
+                "left" | "down" => down(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        })
+        .track_focus(stop)
+        .flex_1()
+        .flex()
+        .items_center()
+        .child(
+            cell()
+                .border_x_0()
+                .font_family(ducktape_host::fonts::FAMILY_MONO)
+                .text_size(size)
+                .line_height(line)
+                .text_color(palette.foreground())
+                .child(Words::as_is(drawn.points().to_string())),
+        );
+    div()
+        .h(pressed_in)
+        .my((tall - pressed_in) / 2.)
+        .flex()
+        .child(button(
+            "account/text-size/smaller",
+            say!(t, smaller_text),
+            "icons/minus.svg",
+            TextSize::smaller,
+        ))
+        .child(a11y::keyboard(number, palette.foreground()))
+        .child(button(
+            "account/text-size/larger",
+            say!(t, larger_text),
+            "icons/plus.svg",
+            TextSize::larger,
+        ))
+}
+
 fn text_size(
     shared: &Shared,
-    ruler: &Ruler,
+    stop: &FocusHandle,
+    place: &Steady,
     palette: Palette,
-    window: &Window,
     cx: &Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
-    let sizes = &DYNAMIC_TYPE_BODY;
     let prefs = shared.prefs.read(cx).get();
-    let now = prefs.drawn_text_size().points();
+    let drawn = prefs.drawn_text_size();
     let chosen = prefs.text_size.is_some();
-    let system_size = !chosen && !prefs.drawn_text_size().is_default();
-    let marks = Marks {
-        values: sizes,
-        at: prefs.drawn_text_size().nearest_step(),
-    };
-    let prefs = shared.prefs.clone();
-    let picks = std::rc::Rc::new(move |at: usize, cx: &mut gpui_kit::App| {
-        let size = TextSize::at(sizes[at]);
-        prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
-    });
-    let name = say!(t, text_size);
+    let system_size = !chosen && !drawn.is_default();
+    let points = drawn.points() as f32;
     let [_, line] = palette.letters().of(look::SECONDARY);
     let reset = div()
         .id("account/text-size/reset")
@@ -703,7 +814,7 @@ fn text_size(
         );
     let reset =
         a11y::keyboard(reset, palette.foreground()).on_press(cx.listener(|root, _, window, cx| {
-            root.text_ruler.focus(window, cx);
+            root.settings_stops.text_size.focus(window, cx);
             root.shared
                 .prefs
                 .update(cx, |prefs, cx| prefs.set_text_size(None, cx));
@@ -720,17 +831,13 @@ fn text_size(
         .child(
             palette
                 .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .says("account/text-size/title", name.clone()),
+                .says("account/text-size/title", say!(t, text_size)),
         )
-        .child(
-            ruler
-                .drawn("account/text-size", name, marks, picks, window, cx)
-                .debug_selector(|| "account/text-size".to_owned()),
-        )
+        .child(place.keeps(stepper(shared, drawn, stop, palette, t)))
         .child(
             div()
-                .text_size(px(now as f32))
-                .line_height(px(now as f32 * 1.4))
+                .text_size(px(points))
+                .line_height(px(points * 1.4))
                 .text_color(palette.foreground())
                 .says("account/text-size/sample", say!(t, rooms_and_pages_read_at)),
         )

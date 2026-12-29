@@ -491,6 +491,10 @@
     "{label}, {unread, number} unread",
     "{label}, 읽지 않음 {unread}개"
   ],
+  "larger_text": [
+    "Larger text",
+    "글자 크게"
+  ],
   "last_heard_at": [
     "Last heard {at}",
     "{at}에 마지막으로 들었습니다"
@@ -930,6 +934,10 @@
   "show_recovery_words": [
     "Show recovery words",
     "복구 단어 보기"
+  ],
+  "smaller_text": [
+    "Smaller text",
+    "글자 작게"
   ],
   "soft": [
     "Soft",

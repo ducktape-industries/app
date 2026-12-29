@@ -24,8 +24,6 @@
 //!   Reduce Motion's cross-fade, a motion under way.
 //! - [`intro`] (feature `intro`, on by default; a browser's shell leaves it off): the first
 //!   opening, laid by both shells over their first screen.
-//! - [`ruler`]: a ruler slid under a line to pick one of a few numbers, which the phone's
-//!   text size setting draws.
 //! - [`platform`]: the platform a shell runs on, which each wraps before it opens a window, so a look
 //!   chosen spreads over what the windows last showed.
 //! - [`ax`] (feature `door`, which the desktop and the phone turn on): the windows' trees, which
@@ -89,8 +87,6 @@ pub mod perf;
 pub mod platform;
 #[cfg(feature = "ui")]
 pub mod render;
-#[cfg(feature = "ui")]
-pub mod ruler;
 pub mod runner;
 pub mod runtime;
 pub mod secrets;

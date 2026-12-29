@@ -125,10 +125,6 @@ impl TextSize {
         self.0
     }
 
-    pub fn nearest_step(self) -> usize {
-        nearest_step(self.0 as f32)
-    }
-
     pub fn larger(self) -> Self {
         let mut steps = DYNAMIC_TYPE_BODY.into_iter();
         steps.find(|step| *step > self.0).map_or(self, Self)
@@ -582,10 +578,6 @@ mod tests {
         assert_eq!((between.points(), between.scale()), (18, 18. / 17.));
         assert_eq!(between.larger().points(), 19);
         assert_eq!(between.smaller().points(), 17);
-        assert_eq!(DYNAMIC_TYPE_BODY[between.nearest_step()], 19);
-        for (place, body) in DYNAMIC_TYPE_BODY.into_iter().enumerate() {
-            assert_eq!(TextSize::of_points(Some(body)).nearest_step(), place);
-        }
     }
 
     #[test]
