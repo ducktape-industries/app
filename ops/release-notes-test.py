@@ -54,7 +54,7 @@ class Origin:
         return offered.as_uri()
 
     def checkout(self, depth=1):
-        work = self.root / f"work-{depth}"
+        work = Path(tempfile.mkdtemp(dir=self.root))
         git(self.root, "init", "-q", str(work))
         git(work, "config", "maintenance.auto", "false")
         git(work, "remote", "add", "origin", self.repo.as_uri())
@@ -63,9 +63,10 @@ class Origin:
         git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
         return work
 
-    def notes(self, offered):
+    def notes(self, offered, **env):
         out = self.root / "out"
-        ran = subprocess.run([sys.executable, str(SCRIPT), offered, str(out)], cwd=self.checkout(), capture_output=True, text=True)
+        ran = subprocess.run([sys.executable, str(SCRIPT), offered, str(out)], cwd=self.checkout(), capture_output=True, text=True,
+                             env={**os.environ, **env})
         return ran, (json.loads((out / "notes.json").read_text()) if ran.returncode == 0 else None)
 
 
@@ -89,6 +90,8 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(notes, {
             "previous": {"sequence": sequence, "commit": commit},
+            "headline": None,
+            "when": {},
             "changes": [
                 {"change": "5", "commit": made[5], "sequence": self.origin.time, "notes": ["Pictures cost less memory."]},
                 {"change": "4", "commit": made[4], "sequence": self.origin.time - 100, "notes": ["phone: the OS edit menu over a selection"]},
@@ -140,6 +143,51 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual((notes["previous"]["commit"], notes["changes"]), (commit, []))
 
+    def test_what_the_dispatch_says_of_the_release_goes_with_its_notes(self):
+        offered, _ = self.origin.release()
+        self.origin.change(1603, "host: earlier mail", "Release note: A new device opens your earlier mail and chats.")
+        self.origin.change(1604, "ci: a rule", "Release note: none")
+        headline, when = "A new device opens your earlier mail by itself.", {"1603": "Email now, Chat from 30 December"}
+        for payload, words in (({"headline": headline, "when": when}, (headline, when)), ({"headline": headline}, (headline, {})), ({"when": when}, (None, when))):
+            ran, notes = self.origin.notes(self.origin.offer(offered), DISPATCH_PAYLOAD=json.dumps({"since": offered, **payload}))
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertEqual((notes["headline"], notes["when"]), words)
+
+    def test_words_of_a_dispatch_that_waited_while_another_release_went_out_stand_only_where_they_still_hold(self):
+        read, _ = self.origin.release()
+        self.origin.change(1603, "host: earlier mail", "Release note: A new device opens your earlier mail and chats.")
+        told, _ = self.origin.release()
+        self.origin.change(1605, "host: rooms", "Release note: Rooms open at once.")
+        words = {"since": read, "headline": "A new device opens your earlier mail by itself.", "when": {"1603": "Email now", "1605": "On Linux from 30 December"}}
+        ran, notes = self.origin.notes(self.origin.offer(told), DISPATCH_PAYLOAD=json.dumps(words))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual((notes["headline"], notes["when"], said(notes)), (None, {"1605": "On Linux from 30 December"}, [("1605", ["Rooms open at once."])]))
+
+    def test_a_dispatch_whose_words_do_not_read_gathers_nothing(self):
+        offered, _ = self.origin.release()
+        self.origin.change(1603, "host: earlier mail", "Release note: A new device opens your earlier mail and chats.")
+        self.origin.change(1604, "ci: a rule", "Release note: none")
+        keys = 'holds "since", "headline" and "when", and nothing else'
+        for payload, refused in (
+            ("Earlier mail opens by itself.", "is not JSON"),
+            ('["Earlier mail opens by itself."]', keys),
+            ({"headlines": "Earlier mail opens by itself."}, keys),
+            ('{"headline": "Earlier mail opens by itself."}', "since is the sequence of the stable release its words follow"),
+            ({"since": str(offered)}, "since is the sequence of the stable release its words follow"),
+            ({"since": offered + 1}, f"no tag release/stable/{offered + 1}"),
+            ({"headline": "One.\nTwo."}, "headline is one line of text"),
+            ({"headline": ""}, "headline is one line of text"),
+            ({"when": "soon"}, "gives a change's number one line of text"),
+            ({"when": {"1603": None}}, "gives a change's number one line of text"),
+            ({"when": {"1604": "soon"}}, f"says when of 1604, and the changes with a note since release/stable/{offered} are 1603"),
+        ):
+            with self.subTest(payload):
+                words = payload if isinstance(payload, str) else json.dumps({"since": offered, **payload})
+                ran, _ = self.origin.notes(self.origin.offer(offered), DISPATCH_PAYLOAD=words)
+                self.assertNotEqual(ran.returncode, 0)
+                self.assertIn(refused, ran.stderr)
+                self.assertFalse((Path(self.temp.name) / "out" / "notes.json").exists())
+
     def test_an_offered_release_with_no_tag_is_refused(self):
         self.origin.change(1, "host: one", "Release note: One.")
         ran, _ = self.origin.notes(self.origin.offer(1791000000))
@@ -157,7 +205,7 @@ class ReleaseNotes(unittest.TestCase):
         self.addCleanup(server.shutdown)
         ran, notes = self.origin.notes(f"http://127.0.0.1:{server.server_port}/app/stable.json")
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(notes, {"previous": None, "changes": []})
+        self.assertEqual(notes, {"previous": None, "headline": None, "when": {}, "changes": []})
 
 
 if __name__ == "__main__":

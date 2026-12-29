@@ -1,5 +1,5 @@
 # The desktop's stable release: a Dispatch of "stable" at main's commit builds it once (Linux as compute runs wanting after-landing, a label no slot of the merge line's machines carries, so no change in line waits behind a release (README.md); macOS as one on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable. It uploads nothing to TestFlight: the phone's release is a dispatch of its own, release-phone.toml.
-# notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (publisher.env's DOWNLOADS), so mirror waits on it, and the signer's announce posts those since the release mirror found offered before this one, under the release publish signed, in the room its env ROOM names.
+# notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (publisher.env's DOWNLOADS), so mirror waits on it. It also reads the dispatch's payload for the sentence over them (AGENTS.md) and refuses one that doesn't read, so publish waits on it too: a tag can't be taken back, and the same commit built again is another record, which the signer refuses under that tag. The signer's announce posts those since the release mirror found offered before this one, under the release publish signed, in the room its env ROOM names.
 # A stable dispatch reuses a live or passed run at identical inputs. Otherwise it waits for a started stable run to end, passed or not, and of those that wait the newest goes (`supersede`, forge-ci's README § Runs); ops/signer/README.md has the signer's half.
 # No job asks a node which contract it runs: a release serves every network, and the node's `/v1` wire only grows (ARCHITECTURE.md, Host and node). The jobs still run on duckpond's forge and fetch `duck://` sources from it.
 name = "release-stable"
@@ -44,7 +44,7 @@ steps = ["developer-id"]
 id = "publish"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["linux", "macos-sign"]
+needs = ["linux", "macos-sign", "notes"]
 steps = ["release-manifest"]
 
 [jobs.env]

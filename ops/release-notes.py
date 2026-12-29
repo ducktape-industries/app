@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # A stable release's notes, `ops/release-notes.py <offered> <out>`: what changed since the stable release installed apps are offered now (the channel file at the url <offered>, its release the `release/stable/<sequence>` tag origin lists), each first-parent commit from HEAD back to it (fetched as deep as reaching it takes) giving its `Release note:` lines, its title when it has none. A line that starts with `none` is no note, whatever it says after that (`none (tests)`), save a sentence of `none of`.
-# It writes notes.json (that offered release and each change since, with its commit, the sequence a release of it has and its notes, newest first); the signer's announce tool (ops/signer/announce.sh) posts the notes under the release the linux job's plan.json names, from the release the mirror offered before it on, which can be newer than the one offered as this ran. release-notes-test.py tests it.
+# Whoever dispatches the release has read what is in it, and may say in the dispatch's payload (DISPATCH_PAYLOAD, forge-ci's), as JSON, what no change can say of the whole: `headline`, the one sentence that matters most, and `when`, by change number, for a note that does not hold yet for everybody who has the release. Either may be left out. With them stands `since`, the sequence of the release those words follow, because another may go out before this one's run starts: the headline was then written over notes already told and is left out, and so is the `when` of a change told since. A payload that does not read so, or a `when` of a change that had no note as it was written, is refused, and publish waits on this, so that no release is tagged whose announcement can't be made.
+# It writes notes.json (that offered release, those words, and each change since, with its commit, the sequence a release of it has and its notes, newest first); the signer's announce tool (ops/signer/announce.sh) posts the notes under the release the linux job's plan.json names, from the release the mirror offered before it on, which can be newer than the one offered as this ran. release-notes-test.py tests it.
 import json
+import os
 import re
 import subprocess
 import sys
@@ -46,15 +48,15 @@ def released(sequence):
     for row in git("ls-remote", "origin", f"{TAGS}*").splitlines():
         oid, name = row.split("\t")
         if name == peeled:
-            return oid
-    sys.exit(f"release-notes: the mirror offers stable {sequence}, and origin has no tag release/stable/{sequence}")
+            return {"sequence": sequence, "commit": oid}
+    sys.exit(f"release-notes: origin has no tag release/stable/{sequence}")
 
 
-def reach(head, commit):
+def reach(head, release):
     depth = DEEPEN
-    while not known("merge-base", "--is-ancestor", commit, head):
+    while not known("merge-base", "--is-ancestor", release["commit"], head):
         if git("rev-parse", "--is-shallow-repository") != "true":
-            sys.exit(f"release-notes: {commit}, the stable release offered now, is not on HEAD's history")
+            sys.exit(f"release-notes: {release['commit']}, stable release {release['sequence']}, is not on HEAD's history")
         git("fetch", "--quiet", f"--depth={depth}", "origin", head)
         depth *= 2
 
@@ -68,21 +70,68 @@ def notes_of(message):
     return change, [note for note in said if not NO_NOTE.match(note)]
 
 
+def is_line(words):
+    return isinstance(words, str) and words.strip() != "" and len(words.splitlines()) == 1
+
+
+def changes_since(head, release):
+    reach(head, release)
+    changes = []
+    for commit in git("rev-list", "--first-parent", f"{release['commit']}..{head}").splitlines():
+        landed, message = git("show", "-s", "--format=%ct%n%B", commit).split("\n", 1)
+        change, notes = notes_of(message)
+        changes.append({"change": change or commit[:8], "commit": commit, "sequence": int(landed), "notes": notes})
+    return changes
+
+
+def noted(changes):
+    return [change["change"] for change in changes if change["notes"]]
+
+
+def dispatched(payload):
+    if not payload.strip():
+        return None
+    try:
+        words = json.loads(payload)
+    except ValueError as failed:
+        sys.exit(f"release-notes: the dispatch's payload is not JSON ({failed})")
+    if not isinstance(words, dict) or set(words) - {"since", "headline", "when"}:
+        sys.exit('release-notes: the dispatch\'s payload holds "since", "headline" and "when", and nothing else')
+    since, headline, when = words.get("since"), words.get("headline"), words.get("when", {})
+    if type(since) is not int:
+        sys.exit("release-notes: the payload's since is the sequence of the stable release its words follow")
+    if headline is not None and not is_line(headline):
+        sys.exit("release-notes: the payload's headline is one line of text")
+    if not isinstance(when, dict) or not all(is_line(said) for said in when.values()):
+        sys.exit("release-notes: the payload's when gives a change's number one line of text")
+    return since, headline, when
+
+
+def still_said(words, head, before, changes):
+    if words is None:
+        return None, {}
+    since, headline, when = words
+    read = noted(changes_since(head, released(since)))
+    strangers = sorted(set(when) - set(read))
+    if strangers:
+        sys.exit(f"release-notes: the payload says when of {', '.join(strangers)}, and the changes with a note since release/stable/{since} are {', '.join(read) or 'none'}")
+    if before is None or since != before["sequence"]:
+        print(f"release-notes: the payload's words follow release/stable/{since}, which is not the release offered now, so no headline is said")
+        headline = None
+    return headline, {change: said for change, said in when.items() if change in noted(changes)}
+
+
 def main():
     url, out = sys.argv[1], Path(sys.argv[2])
-    head = git("rev-parse", "HEAD")
-    sequence = offered(url)
-    before = None if sequence is None else {"sequence": sequence, "commit": released(sequence)}
-    changes = []
-    if before is not None and before["commit"] != head:
-        reach(head, before["commit"])
-        for commit in git("rev-list", "--first-parent", f"{before['commit']}..HEAD").splitlines():
-            landed, message = git("show", "-s", "--format=%ct%n%B", commit).split("\n", 1)
-            change, notes = notes_of(message)
-            changes.append({"change": change or commit[:8], "commit": commit, "sequence": int(landed), "notes": notes})
+    words = dispatched(os.environ.get("DISPATCH_PAYLOAD", ""))
+    head, sequence = git("rev-parse", "HEAD"), offered(url)
+    before = None if sequence is None else released(sequence)
+    changes = [] if before is None else changes_since(head, before)
+    headline, when = still_said(words, head, before, changes)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "notes.json").write_text(json.dumps({"previous": before, "changes": changes}, indent=2) + "\n")
-    print(f"release-notes: {sum(len(change['notes']) for change in changes)} notes of {len(changes)} changes since {before}")
+    (out / "notes.json").write_text(json.dumps({"previous": before, "headline": headline, "when": when, "changes": changes}, indent=2) + "\n")
+    since = "no stable release" if before is None else f"release/stable/{sequence}"
+    print(f"release-notes: {sum(len(change['notes']) for change in changes)} notes of {len(changes)} changes since {since}")
 
 
 if __name__ == "__main__":

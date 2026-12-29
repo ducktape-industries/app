@@ -380,6 +380,11 @@ class ReleaseWorkflows(unittest.TestCase):
         for workflow, job in mirrors.items():
             self.assertIn("macos", job["needs"], f"{workflow}: the build's own outputs go with the next release")
 
+    def test_a_stable_release_is_neither_tagged_nor_offered_before_its_notes_are_read(self):
+        jobs = {job["steps"][0]: job for job in self.workflows["release-stable.toml"]["jobs"]}
+        self.assertIn("notes", jobs["release-manifest"]["needs"], "a dispatch's payload may be refused, and a tag can't be taken back")
+        self.assertIn("notes", jobs["r2-mirror"]["needs"], "the notes follow the release the mirror offers until this one is there")
+
     def test_only_the_phones_own_dispatch_uploads_to_testflight(self):
         uploads = [(file, parsed["on"].get("dispatch")) for file, parsed in self.workflows.items()
                    for job in parsed["jobs"] if job["steps"] == ["testflight"]]
@@ -1060,6 +1065,16 @@ NOTES = {
 }
 
 
+def drawn(text):
+    sentence, card = text.split("\n\n```json-render\n")
+    screen, after = card.split("\n```")
+    assert after == "", "the card is the last thing in the post"
+    elements = json.loads(screen)["elements"]
+    release = elements["release"]
+    tables = [elements[key]["props"] for key in release["children"]]
+    return sentence, release["props"]["title"], {table["columns"][0]: table["rows"] for table in tables}
+
+
 class Announce(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -1084,16 +1099,43 @@ class Announce(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
         self.assertEqual((root["id"], root["room"]), ("release-stable-1792500000", "release"))
-        self.assertEqual(root["text"].splitlines(), [
-            "**Desktop stable 0.1.0+c0ffeec: what's new**",
-            "• A long press on a message opens its menu.",
-            "• Pictures cost less memory.",
-        ])
+        self.assertEqual(root["text"], "A new version of the desktop app is out, with 2 changes.\n\n```json-render\n"
+                         '{"root": "release", "elements": {'
+                         '"release": {"type": "Card", "props": {"title": "Desktop stable 0.1.0+c0ffeec"}, "children": ["new"]}, '
+                         '"new": {"type": "Table", "props": {"columns": ["What\'s new"], '
+                         '"rows": [["A long press on a message opens its menu."], ["Pictures cost less memory."]]}, "children": []}}}\n```',
+                         "nothing between here and the room checks a card, so a new shape is first sent by harness's post, which refuses one that does not draw")
         self.assertEqual((details["id"], details["under"]), ("release-stable-1792500000-details", "release-stable-1792500000"))
         self.assertIn("• Changes: 940, 938", details["text"])
         self.assertIn("• Left out, release note none: 939, 937", details["text"])
         self.assertIn(f"`{'be' * 20}`", details["text"])
         self.assertEqual(self.rig.entries(), [], "it reads no key and touches no mirror")
+
+    def told(self, notes, offered=NOTES["previous"]["sequence"]):
+        self.noted(notes)
+        self.offered(offered)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        return json.loads((self.rig.out / "publish.json").read_text())["posts"][0]["text"]
+
+    def test_the_dispatchs_headline_stands_over_the_card_and_a_note_with_a_when_apart_from_the_others(self):
+        headline = "A long press now opens a message's menu."
+        text = self.told({**NOTES, "headline": headline, "when": {"938": "On Linux from 30 December"}})
+        self.assertEqual(drawn(text), (headline, "Desktop stable 0.1.0+c0ffeec", {
+            "What's new": [["A long press on a message opens its menu."]],
+            "Not everywhere yet": [["Pictures cost less memory.", "On Linux from 30 December"]],
+        }))
+
+    def test_a_headline_over_notes_another_release_told_since_is_not_said(self):
+        landed = {**NOTES, "changes": [NOTES["changes"][0], {**NOTES["changes"][1], "notes": ["Rooms open at once."]}, *NOTES["changes"][2:]]}
+        text = self.told({**landed, "headline": "Pictures cost far less memory.", "when": {"938": "On Linux from 30 December"}}, offered=1792480000)
+        self.assertEqual(drawn(text), ("A new version of the desktop app is out, with 2 changes.", "Desktop stable 0.1.0+c0ffeec",
+                                       {"What's new": [["A long press on a message opens its menu."], ["Rooms open at once."]]}))
+
+    def test_a_single_note_is_said_in_the_dispatchs_words_with_no_card(self):
+        one = {**NOTES, "changes": NOTES["changes"][:2]}
+        text = self.told({**one, "headline": "A long press now opens a message's menu.", "when": {"940": "On Linux from 30 December"}})
+        self.assertEqual(text, "**Desktop stable 0.1.0+c0ffeec:** A long press now opens a message's menu.\n\nWhen: On Linux from 30 December")
 
     def test_what_a_release_sent_out_while_this_one_was_built_said_is_not_said_again(self):
         self.noted(NOTES)
@@ -1101,7 +1143,7 @@ class Announce(unittest.TestCase):
         ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
         self.assertEqual(ran.returncode, 0, said(ran))
         root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
-        self.assertEqual(root["text"].splitlines()[1:], ["• A long press on a message opens its menu."])
+        self.assertEqual(root["text"], "**Desktop stable 0.1.0+c0ffeec:** A long press on a message opens its menu.", "one note is a sentence, with no card")
         self.assertIn(f"• Since: release/stable/1792480000, `{'ea' * 20}`", details["text"])
         self.assertIn("• Changes: 940\n", details["text"])
         self.assertIn("• Left out, release note none: 939\n", details["text"])
@@ -1115,7 +1157,8 @@ class Announce(unittest.TestCase):
             ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
             self.assertEqual(ran.returncode, 0, said(ran))
             root, _ = json.loads((self.rig.out / "publish.json").read_text())["posts"]
-            self.assertEqual(root["text"].splitlines()[1:], ["• A long press on a message opens its menu.", "• Pictures cost less memory.", "• Told by the release of 937."][:told])
+            _, _, tables = drawn(root["text"])
+            self.assertEqual(tables["What's new"], [["A long press on a message opens its menu."], ["Pictures cost less memory."], ["Told by the release of 937."]][:told])
 
     def test_the_mirror_run_again_over_this_release_leaves_the_notes_as_gathered(self):
         self.noted(NOTES)
@@ -1123,7 +1166,8 @@ class Announce(unittest.TestCase):
         ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
         self.assertEqual(ran.returncode, 0, said(ran))
         root, _ = json.loads((self.rig.out / "publish.json").read_text())["posts"]
-        self.assertEqual(root["text"].splitlines()[1:], ["• A long press on a message opens its menu.", "• Pictures cost less memory."])
+        _, _, tables = drawn(root["text"])
+        self.assertEqual(tables["What's new"], [["A long press on a message opens its menu."], ["Pictures cost less memory."]])
 
     def test_a_release_let_go_after_a_newer_one_is_offered_asks_for_nothing(self):
         self.noted(NOTES)

@@ -18,11 +18,17 @@ that job kept, and builds nothing. `outside-testers.sh`, for the job of that nam
 the external testers. A `phone` dispatch starts that workflow, a `stable` one `release-stable.toml`, and each push to `main`
 `release-development.toml`, each a run of its own, so no release waits for another's to end and a failed one holds back
 itself alone; the phone's and the stable desktop's share the Mac release slot, and all three this signer. The signer takes one job at a time and
-holds `outside-testers` until Apple has processed the build, so a desktop signature that falls due meanwhile waits for Apple. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the job `notes`,
-`ops/release-notes.py`, which gathers the notes since the stable release the mirror offers as the run starts, so
-`mirror` waits on it): it asks the signer to post those of them that came after the release `mirror` found offered before this one, which is a newer one
+holds `outside-testers` until Apple has processed the build, so a desktop signature that falls due meanwhile waits for Apple. `announce.sh` serves `release-stable.toml`'s `announce` job, after `mirror` and the job `notes`
+(`ops/release-notes.py`). `notes` gathers what changed since the stable release the mirror offers as the run starts, so
+`mirror` waits on it. It also refuses a dispatch's payload that doesn't read, so `publish` waits on it too, whose tag can't be
+taken back. `announce.sh` asks the signer to post those of the notes that came after the release `mirror` found offered before this one, which is a newer one
 where a release held back went out while this one was built, under the release `publish` signed, in the room the job's env `ROOM`
-names, which the signer's config bounds (`publish.app.announce.rooms`).
+names, which the signer's config bounds (`publish.app.announce.rooms`). The post is one sentence over a card that lists the notes,
+a `json-render` block (programs `crates/sdk/json-render`). What the dispatch's payload says of the release (AGENTS.md, What changes
+the app) comes with the notes, since `ops/release-notes.py` is what reads it: the sentence, and when a note holds.
+Neither the signer nor conversations reads a card before it is posted, so one that did not draw would stand there as code. `announce.py`
+therefore puts only words into one fixed shape, which `signer-tools-test.py` holds to the letter; send a new shape through
+harness's `post` first, which refuses what would not draw.
 
 | Tool | Reads | Writes in `out` |
 |---|---|---|
@@ -32,7 +38,7 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>`, `ducktape-found-<platform>`, `git-remote-duck-<platform>` and `ducktape-sealed-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, and that build's `source.json`; `inputs/source/` (`core/`, `programs/` and `app/`, each a copy of that repository git reads from static files); `SIGNER_ENV_SOURCE`, the repository core's code is in | nothing; it refuses a `SIGNER_ENV_CHANNEL` other than `stable`, and uploads to R2 under `ducktape/` the programs pack and `ducktape-sealed` by `programs_time`, `anchors_time` and, when `release.json` names codes or a page, `codes_time` and `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. `release.signed.json` and `release.json` go last. |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job | once it has uploaded to TestFlight, `publish.json`, asking for the tag `testflight/<build>`, and `uploaded.json`, the bundle id and build number it uploaded |
 | `outside-testers.sh` | `inputs/testflight/uploaded.json` | `outside.json`: the build, and whether it was submitted to beta review, waits for the review of another build, or already stands past submission |
-| `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `inputs/mirror/offered.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` or the mirror offers a newer release, which told them |
+| `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `inputs/mirror/offered.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) under one sentence, a card with each note, or the note itself where there is only one, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` or the mirror offers a newer release, which told them |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
   provisioning profile (`ops/app-store-connect.swift profile`, with the notary key) for the bundle's own

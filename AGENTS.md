@@ -80,6 +80,17 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
 - The desktop's stable release is one forge op at a commit of `main`,
   `{"dispatch": {"repo": "app", "at": {"oid": "<commit>"}, "event_type": "stable", "payload": ""}}`,
   sent whenever something that landed since the newest tag `release/stable/<sequence>` is needed there.
+  Whoever sends it reads each change's `Release note:` line against what people have by then, and says in
+  the payload what the lines can't, as `{"utf8": "<JSON>"}` of `{"since": 1798545553, "headline":
+  "<one sentence>", "when": {"1603": "Email now, Chat from 30 December"}}`. The headline stands over the card
+  that announces the release, and without one that sentence counts the changes. `when` is by change number,
+  for a note that doesn't hold yet for everybody who has the release: the card then sets it apart from the
+  others, with those words beside it. Either may be left out. `since` is the release those words follow, so
+  that they are not said over other notes when another release goes out first. At the commit to release,
+  `. ./publisher.env && python3 ops/release-notes.py "$DOWNLOADS/app/stable.json" <folder>` names it and
+  writes the notes with their change numbers, and the same with `DISPATCH_PAYLOAD='<JSON>'` before `python3`
+  says whether the payload reads. Try it there, since one that doesn't read ends the run before anything is
+  published, and the next run builds everything again.
   The iPhone's is the same op with `"event_type": "phone"`, at most once a day and never when nothing
   that landed changes the app on a phone (`phone/README.md`, How a build reaches TestFlight).
 
@@ -114,7 +125,8 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
   change's title followed by `(change N)`, and its body says what changed,
   why, and the gates run. The body also holds a line of its own that starts
   `Release note:` and says in one sentence what changed for the people using
-  the app, or `Release note: none` for a change they would not notice (tests,
+  the app, in plain words with no markdown, since a table's cell shows it as it is written, or
+  `Release note: none` for a change they would not notice (tests,
   CI, a refactor). A line that starts with `none` is no note, whatever reason it
   goes on to give, save a sentence of `none of`. A change that takes in others
   holds each one's line too, and one merged after the network half of an app
