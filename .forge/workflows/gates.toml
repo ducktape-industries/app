@@ -17,7 +17,8 @@ name = "gates"
 # allows no UDP and no unix socket) is #[ignore]d with that reason, and integration.toml runs those on dispatch.
 # `--workspace` covers the forks under vendor/ as well: the root Cargo.toml's members line names those left out and
 # why, and lint.toml runs gpui's own tests. Every job that builds runs cargo as the rust toolchain's `target-used
-# cargo` and ends with `target-used sweep`, so its cache line keeps only the units its build used.
+# cargo` and ends with `target-used sweep`, so its cache line keeps only the units its build used. What a change adds
+# to this job everyone waits for: its body says what a round took before and after (AGENTS.md § Delivery).
 [[jobs]]
 id = "unit"
 runs-on = ["merge"]

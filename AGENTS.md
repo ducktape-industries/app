@@ -118,6 +118,9 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
   fails (core `ops/README.md`). No workflow clones tools.
   A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.
+  Everyone's change waits for every round of the merge line, so one that adds a step, a build or a crate's whole
+  test suite to `gates.toml` says in its body how many minutes a round took before and after, both read from
+  rounds that ended, and is refused without them.
 - Nobody pushes to forge's `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from
   that branch into `main`, and merge the change. The merge's result is ONE
@@ -179,6 +182,9 @@ A crate's tests run at once in one process, beside the test programs of up to se
 machine other builds keep busy. A test that leans on what they share fails by chance, and takes whatever
 change is staged out of `main`'s line.
 
+- A wait has no limit, so a test that waits for what never comes holds `main`'s line until somebody looks. A
+  change that adds a test which waits names in its body what in the test itself ends each wait, and is refused
+  without it.
 - A crate's tests end with its longest one, and every change in `main`'s line waits for that end.
   Each window a test leaves open is walked with Tab as the test ends (`crates/host/src/ax/held.rs`),
   one after another, which takes seconds for a screen of many fields. So what holds of every screen
