@@ -507,6 +507,22 @@ struct Vouching {
     _signs: Task<()>,
 }
 
+/// A key that reads. The account is the one it held as it began to: a refusal comes when it comes and doesn't say when
+/// its read was asked, so it counts as one from then, whatever account the app has learned of since.
+struct Reader {
+    account: Option<u64>,
+    is_refused: bool,
+}
+
+impl Reader {
+    fn of(account: Option<u64>) -> Self {
+        Self {
+            account,
+            is_refused: false,
+        }
+    }
+}
+
 pub struct Session {
     state: SessionState,
     known: Entity<Known>,
@@ -540,8 +556,8 @@ pub struct Session {
     heard: Vec<Task<()>>,
     /// Goes with the session: a client of the network may outlive it, on any thread.
     _refusals: Task<()>,
-    /// Each key that read since the views last started over and, of one the node refused, the account it held then.
-    readers: BTreeMap<Vec<u8>, Option<Option<u64>>>,
+    /// Each key that read since the views last started over.
+    readers: BTreeMap<Vec<u8>, Reader>,
     client: Option<backend::RpcClient>,
     armed: Option<abi::Roles>,
     watch: fn(&backend::RpcClient, &str) -> crate::runtime::Writes,
@@ -739,8 +755,7 @@ impl Session {
             self.client = Some(client.clone());
             self.armed = None;
             self.heard.clear();
-            let reads = seat.query_signer().public_key();
-            self.readers.entry(reads).or_default();
+            self.reads_now(seat, cx);
             let roles = self
                 .chain
                 .read(cx)
@@ -826,6 +841,20 @@ impl Session {
         }
     }
 
+    /// The key that reads and the account it holds, taken down as it begins to read.
+    fn reads_now(
+        &mut self,
+        seat: &backend::NetworkSeat,
+        cx: &gpui_kit::App,
+    ) -> (Vec<u8>, Option<u64>) {
+        let key = seat.query_signer().public_key();
+        let account = self.account.read(cx).get().number();
+        self.readers
+            .entry(key.clone())
+            .or_insert(Reader::of(account));
+        (key, account)
+    }
+
     /// Has everything asked again, as at a first connect, once the node refused who read before: another key, or this
     /// one while it held another account or none. `refused`: whom a node refused just now, which the account hears where
     /// it is who reads still.
@@ -837,25 +866,23 @@ impl Session {
         let Some((client, seat)) = self.network.reached_client() else {
             return;
         };
-        let key = seat.query_signer().public_key();
-        let account = self.account.read(cx).get().number();
-        self.readers.entry(key.clone()).or_default();
+        let (key, account) = self.reads_now(&seat, cx);
         let refused = refused.filter(|refused| refused.chain == seat.chain());
         if refused.as_ref().is_some_and(|refused| refused.key == key) {
             (self.account).update(cx, |account, cx| account.refused_as_it_reads(cx));
         }
-        if let Some(held) = refused.and_then(|refused| self.readers.get_mut(&refused.key)) {
-            held.get_or_insert(account);
+        if let Some(reader) = refused.and_then(|refused| self.readers.get_mut(&refused.key)) {
+            reader.is_refused = true;
         }
         let another_was_refused = self
             .readers
             .iter()
-            .any(|(reader, held)| held.is_some_and(|held| (reader, held) != (&key, account)));
+            .any(|(reader, began)| began.is_refused && (reader, began.account) != (&key, account));
         if !another_was_refused {
             return;
         }
-        self.readers = BTreeMap::from([(key, None)]);
-        self.network.views_start_over();
+        self.readers = BTreeMap::from([(key, Reader::of(account))]);
+        self.network.another_reads();
         self.hand_runtime(&client, &seat, cx);
     }
 

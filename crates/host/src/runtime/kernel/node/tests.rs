@@ -2166,6 +2166,68 @@ fn a_programs_writes_are_heard_and_end_when_the_node_refuses() {
     assert_eq!(handle().block_on(refused.next()), None);
 }
 
+/// A node that holds the first follow it is asked until it hears a word, then refuses it, and tells every later one of a
+/// block at once: its client, that the first came in, and the word.
+fn node_that_refuses_the_first_follow_on_a_word() -> (
+    RpcClient,
+    tokio::sync::oneshot::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
+    let (came, first_came) = tokio::sync::oneshot::channel();
+    let (refuse, word) = tokio::sync::oneshot::channel();
+    handle().spawn(async move {
+        use futures::{SinkExt as _, StreamExt as _};
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let first = std::sync::Arc::new(Mutex::new(Some((came, word))));
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let first = first.clone();
+            tokio::spawn(async move {
+                let line = request_line(&stream).await;
+                if line.contains(noded::route::STATUS) {
+                    return answer(&mut stream, "200 OK", &abi::encode(&status_at(TIP))).await;
+                }
+                if !line.contains(noded::route::WATCH) {
+                    return answer(&mut stream, "404 Not Found", b"").await;
+                }
+                let is_first = lock(&first).take();
+                if let Some((came, word)) = is_first {
+                    came.send(()).unwrap();
+                    word.await.unwrap();
+                    let (status, why) = refused_as_a_node_does();
+                    return answer(&mut stream, status, &why).await;
+                }
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let block = abi::encode(&pushed_block(7, &[b"row"], Vec::new()));
+                let told = tokio_tungstenite::tungstenite::Message::Binary(block);
+                socket.send(told).await.unwrap();
+                while let Some(Ok(_)) = socket.next().await {}
+            });
+        }
+    });
+    (client, first_came, refuse)
+}
+
+#[test]
+fn what_is_followed_once_another_reads_outlives_the_refusal_of_who_read_before() {
+    let (client, first_came, refuse) = node_that_refuses_the_first_follow_on_a_word();
+    let network = super::super::super::roster::Network::new();
+    {
+        let mut connection = lock(&network.connection);
+        connection.client = Some(client.clone());
+        connection.seat = Some(crate::backend::test_seat("test-network"));
+    }
+    let mut before = writes(&client, "programs");
+    handle().block_on(first_came).unwrap();
+    network.another_reads();
+    let mut now = writes(&client, "programs");
+    refuse.send(()).unwrap();
+    assert_eq!(handle().block_on(before.next()), None);
+    assert_eq!(handle().block_on(now.next()), Some(()));
+}
+
 #[derive(Debug, PartialEq)]
 enum Seen {
     Opened,
@@ -2778,6 +2840,34 @@ fn a_replacement_carries_its_predecessors_questions_and_the_node_is_asked_nothin
         frame.body.payload, b"y",
         "the socket stayed open and x was neither dropped nor asked again"
     );
+}
+
+#[test]
+fn a_view_that_goes_on_once_another_reads_is_answered_on_the_follow_its_reconnect_opens() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    watched(&mut view, 1, b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, _) = asked_of(&fake);
+    assert_eq!(one_drain(&view), [watch_item(1, Some(&first(b"x", id)))]);
+    joins_no_follow_from_before(fake.node.client.endpoint());
+    let before = view.connection.clone();
+    view.reconnect(&crate::runtime::Connection {
+        rev: before.rev + 1,
+        ..before
+    });
+    let again = loop {
+        if let Seen::Ask(again, _) = seen(&fake) {
+            break again;
+        }
+    };
+    assert_eq!(one_drain(&view), [watch_item(1, Some(&first(b"x", again)))]);
+    let moved = noded::Outcome::Answered(b"x1".to_vec());
+    fake.push
+        .send(pushed_block(9, &[], vec![(again, moved)]))
+        .unwrap();
+    assert_eq!(one_drain(&view), [watch_item(1, Some(b"x1"))]);
 }
 
 #[test]

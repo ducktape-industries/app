@@ -2204,6 +2204,22 @@ async fn a_refusal_that_comes_once_another_key_reads_has_it_ask_again(cx: &mut T
 }
 
 #[gpui_kit::test]
+async fn a_refusal_that_comes_once_the_keys_account_is_known_has_it_ask_again(
+    cx: &mut TestAppContext,
+) {
+    let (session, seat, client) = handed(cx);
+    let on = (&session, &seat);
+    reads_by(1, None, on, cx).await;
+    let opened = seat.query_signer().public_key();
+    reads_by(1, Some(7), on, cx).await;
+    assert_eq!(times_handed_again(), 0, "nothing was refused");
+    refused_to(&opened, &client, cx);
+    assert_eq!(times_handed_again(), 1, "what was refused stays refused");
+    refused_to(&opened, &client, cx);
+    assert_eq!(times_handed_again(), 1, "the same account asked again");
+}
+
+#[gpui_kit::test]
 fn an_app_that_reads_by_a_link_asks_whether_it_still_may_as_a_read_is_refused(
     cx: &mut TestAppContext,
 ) {

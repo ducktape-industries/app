@@ -512,6 +512,15 @@ impl Network {
         rail_moved();
     }
 
+    /// Somebody else than before reads this network, whom its node may answer where it refused the one before: the views
+    /// start over, and what is followed from the connect that comes with this on joins no follow asked before.
+    pub fn another_reads(&self) {
+        if let Some((client, _)) = self.reached_client() {
+            super::kernel::joins_no_follow_from_before(client.endpoint());
+        }
+        self.views_start_over();
+    }
+
     /// The person asked for the programs again: why they were not read is over until this read ends.
     pub fn ask_again(self: &Arc<Self>) {
         self.roster.asked_again();

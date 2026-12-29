@@ -3,8 +3,8 @@
 //! block carries it ([`outbox`]), once its own program has said what it takes away ([`asking`]): refused where the
 //! node cannot be reached for that program's word the first time, since nobody could be told what they sign. A
 //! subscription is one long task writing items.
-use super::super::picker;
 use super::super::unseal::{ToSeal, Unsealing};
+use super::super::{lock, picker};
 use super::*;
 use crate::backend::blobs::Fetch;
 use crate::backend::views::{Components, Outline};
@@ -793,9 +793,32 @@ type Changes = (
 
 type Heads = (std::sync::Arc<Feed<Answer>>, std::sync::Arc<Slot<Answer>>);
 
+/// A program at a node, and what is heard of it.
+type Of = (String, String, Hears);
+
+/// The follows of programs that go on, for whoever follows the same to join. One in `changes` asks what `standings` holds
+/// for the same, so it is opened, and both are let go of, under the lock of `changes`.
+#[derive(Default)]
+struct Followed {
+    changes: Mutex<Feeds<Of, standing::Delivery>>,
+    standings: Mutex<HashMap<Of, std::sync::Weak<standing::Standings>>>,
+}
+
+fn followed() -> &'static Followed {
+    static FOLLOWED: OnceLock<Followed> = OnceLock::new();
+    FOLLOWED.get_or_init(Followed::default)
+}
+
+/// Whoever follows a program of the node at `endpoint` from now on asks the node themselves. A node refuses a follow for
+/// who asked it, whenever it comes to it, and that ends it for all who joined. A view that goes on is to be connected
+/// again after this ([`reconnected`]): what it asks later would not be on the follow it has.
+pub(in crate::runtime) fn joins_no_follow_from_before(endpoint: &str) {
+    let mut changes = lock(&followed().changes);
+    lock(&followed().standings).retain(|(at, ..), _| at != endpoint);
+    changes.retain(|(at, ..), _| at != endpoint);
+}
+
 fn changes_feed(client: &RpcClient, program: &str, hears: Hears) -> Changes {
-    type Kept = Feeds<(String, String, Hears), standing::Delivery>;
-    static FEEDS: OnceLock<Mutex<Kept>> = OnceLock::new();
     let key = (client.endpoint().to_owned(), program.to_owned(), hears);
     let open = |followers| {
         let standings = standings_of(client, program, hears);
@@ -804,12 +827,7 @@ fn changes_feed(client: &RpcClient, program: &str, hears: Hears) -> Changes {
             client, program, hears, followers, standings,
         ))
     };
-    joined(
-        FEEDS.get_or_init(Mutex::default),
-        key,
-        standing::delivered,
-        open,
-    )
+    joined(&followed().changes, key, standing::delivered, open)
 }
 
 fn standings_of(
@@ -817,12 +835,7 @@ fn standings_of(
     program: &str,
     hears: Hears,
 ) -> std::sync::Arc<standing::Standings> {
-    type Kept = HashMap<(String, String, Hears), std::sync::Weak<standing::Standings>>;
-    static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
-    let mut kept = KEPT
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = lock(&followed().standings);
     let key = (client.endpoint().to_owned(), program.to_owned(), hears);
     if let Some(standings) = kept.get(&key).and_then(std::sync::Weak::upgrade) {
         return standings;

@@ -386,12 +386,19 @@ programs and then moves the pin here.
   client of a network tells whose key its node refused (`NetworkSeat::client`,
   `crates/host/src/backend/session.rs`), whatever was asked over it, and the
   session alone has everything asked again. It keeps who has read since the
-  last time and whom of them the node refused, and once another key or account
-  reads it hands its runtime the node again, as at a first connect
-  (`hears_as_its_reader`, `crates/host/src/session/node.rs`). A key that comes
-  onto an account by words, a code or a passkey lands on the desk with the
-  account's name (`Account::joined`, `Account::passkey_done`), so nothing
-  refused to it as a stranger stands there meanwhile.
+  last time, the account each key held as it began to, and whom of them the
+  node refused, and once another key or account reads it hands its runtime the
+  node again, as at a first connect (`hears_as_its_reader`,
+  `crates/host/src/session/node.rs`). A refusal does not say when its read was
+  asked, so it counts as one from when its key began to read: one that comes
+  after the app learned the key's account has everything asked again as well.
+  What is followed from then on joins no follow asked before
+  (`Network::another_reads`, `crates/host/src/runtime/roster.rs`), since a node
+  refuses a follow for who asked it, whenever it comes to it, and that ends it
+  for all who joined. A key that comes onto an account by words, a code or a
+  passkey lands on the desk with the account's name (`Account::joined`,
+  `Account::passkey_done`), so nothing refused to it as a stranger stands there
+  meanwhile.
 - **Host and node.** `crates/noded-client` speaks the node's `/v1` wire.
   Every message is core's `node-wire` crate, which the node links too, and none
   is written here. However many programs are followed, a node costs this
