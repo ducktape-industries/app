@@ -231,7 +231,7 @@ fn the_networks_programs_are_asked_only_for_the_text_spotlight_shows(cx: &mut Te
     assert_eq!(typed(" plans ", cx), "plans");
     assert_eq!(typed(" ", cx), "", "cleared");
     assert_eq!(typed("plans", cx), "plans", "looked for anew");
-    windows.update(cx, |windows, cx| windows.ask_spotlight(None, cx));
+    windows.update(cx, |windows, cx| windows.asks(None, cx));
     assert_eq!(looked_for(cx), "", "Ask looks for nothing");
     shown(cx);
     assert_eq!(typed("plans", cx), "plans");

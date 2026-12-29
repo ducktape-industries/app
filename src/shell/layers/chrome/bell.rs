@@ -45,7 +45,7 @@ impl Chrome {
             seat.update(cx, |seat, cx| seat.set_keys_free(false, cx));
         }
         if let Some(seat) = &shows {
-            let home = Some(self.menu.clone());
+            let home = Some(self.menu.clone().into());
             seat.update(cx, |seat, cx| seat.set_keys_free_in(home, true, cx));
         }
         self.bell_seat = shows;

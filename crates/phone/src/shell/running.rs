@@ -2,6 +2,7 @@
 //! area, and the shell draws nothing over it. The shell's `←` and `···`
 //! stand in the title row the view marks (view-wire, level 94), and a view
 //! that marks none is drawn under a row of the shell's with its name.
+//! Over it, and over every other screen, stands the one view the network keeps there ([`over_all`]).
 //!
 //! The view is laid out at the screen's width whatever its manifest's
 //! `min_width` (the narrowest pointer window): never widened, scrolled or
@@ -10,11 +11,12 @@
 use super::Root;
 use super::look::{self, Palette, Spoken as _};
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::render::{Risen, RowEnd, RowEnds};
+use ducktape_host::render::{KeysHome, Risen, RowEnd, RowEnds, ViewTree, at_home};
 use ducktape_host::runtime::{Network, Seat, Standin};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, KeyContext, ParentElement as _, Styled as _, WeakEntity, Window, div, px,
+    IntoElement, KeyContext, ParentElement as _, Stateful, Styled as _, WeakEntity, Window, div,
+    px,
 };
 use std::rc::Rc;
 
@@ -28,18 +30,7 @@ pub fn body(seat: Option<&Entity<Seat>>, cx: &App) -> AnyElement {
     match (seat.standin(), seat.tree()) {
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
-            let mut context = KeyContext::default();
-            context.set("ducktape_view", format!("view{}", seat.instance()));
-            let drawn = div()
-                .id(seat.ax_mark())
-                .key_context(context)
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    gpui_kit::AnyView::from(tree)
-                        .cached(gpui_kit::StyleRefinement::default().size_full()),
-                );
+            let drawn = viewed(seat, tree).w_full().flex_1().min_h_0();
             div()
                 .size_full()
                 .flex()
@@ -50,6 +41,26 @@ pub fn body(seat: Option<&Entity<Seat>>, cx: &App) -> AnyElement {
         }
         (None, None) => Standin::before_it_draws(Some(seat), cx),
     }
+}
+
+fn viewed(seat: &Seat, tree: Entity<ViewTree>) -> Stateful<Div> {
+    let mut context = KeyContext::default();
+    context.set("ducktape_view", format!("view{}", seat.instance()));
+    let whole = gpui_kit::StyleRefinement::default().size_full();
+    div()
+        .id(seat.ax_mark())
+        .key_context(context)
+        .child(gpui_kit::AnyView::from(tree).cached(whole))
+}
+
+/// The view that stays over every screen, for the whole of the screen's safe area: nothing stands
+/// in for one on its way or one that stopped, and a press beside what it draws is of what lies
+/// beneath. `home` is where its keys are.
+pub fn over_all(seat: &Entity<Seat>, home: &KeysHome, cx: &App) -> Option<AnyElement> {
+    let seat = seat.read(cx);
+    let tree = seat.tree().filter(|_| seat.standin().is_none())?;
+    let drawn = viewed(seat, tree).size_full().into_any_element();
+    Some(at_home(home, drawn))
 }
 
 /// Whether [`body`] shows the view of `seat`, and nothing in its place.

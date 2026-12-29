@@ -149,6 +149,7 @@ impl View {
         }
         self.sync_visibility();
         self.sync_placement();
+        self.sync_over_all();
         self.sync_before();
         self.sync_debug();
         self.sync_felt();

@@ -570,13 +570,34 @@ impl Network {
     /// `sidebar` role names, where the network lists it, else the one the app carries. None until
     /// that view was read.
     pub fn notices(&self, roster: &Roster) -> Option<&'static str> {
-        let named = match self.sidebar_names(roster, |listing| listing.notices.clone()) {
-            SidebarSays::Unread => return None,
-            SidebarSays::Nothing => None,
-            SidebarSays::At(path) => Some(roster.named(path.strip_prefix('@').unwrap_or(&path))),
+        match self.sidebar_seats(roster, |listing| listing.notices.clone()) {
+            SidebarSeats::Unread => None,
+            SidebarSeats::Nobody => Some(self.carried_notices()),
+            SidebarSeats::View(program) => Some(program),
+        }
+    }
+
+    /// The program whose view stays over every screen here: the one the view in `roster`'s
+    /// `sidebar` role names, where the network lists it.
+    pub fn over_all(&self, roster: &Roster) -> SidebarSeats {
+        self.sidebar_seats(roster, |listing| listing.over_all.clone())
+    }
+
+    fn sidebar_seats(
+        &self,
+        roster: &Roster,
+        line: impl Fn(&Listing) -> Option<String>,
+    ) -> SidebarSeats {
+        let path = match self.sidebar_names(roster, line) {
+            SidebarSays::Unread => return SidebarSeats::Unread,
+            SidebarSays::Nothing => return SidebarSeats::Nobody,
+            SidebarSays::At(path) => path,
         };
-        let listed = named.filter(|program| roster.lists(program));
-        Some(listed.map_or_else(|| self.carried_notices(), |program| intern(&program)))
+        let program = roster.named(path.strip_prefix('@').unwrap_or(&path));
+        match roster.lists(&program) {
+            true => SidebarSeats::View(intern(&program)),
+            false => SidebarSeats::Nobody,
+        }
     }
 
     /// A test hands the carried view over itself (`carry_notices_for_test`): code handed over there
@@ -1572,6 +1593,17 @@ pub enum SidebarSays {
     At(String),
 }
 
+/// Whose view the one in a network's `sidebar` role names for a seat of the shell's, such as what
+/// stays over every screen ([`Network::over_all`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarSeats {
+    /// The view that says so is still on its way.
+    Unread,
+    /// It names none, or one the network does not list.
+    Nobody,
+    View(&'static str),
+}
+
 /// Whether a program ships a view, as its code last said on this network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ships {
@@ -2560,6 +2592,39 @@ mod rail_tests {
         assert_eq!(network.notices(&put_up), Some("notices"), "by another name");
         network.faces.wear_for_test(SIDEBAR, Some(says(None)));
         assert_eq!(network.notices(&with), Some(CARRIED), "an older sidebar");
+    }
+
+    #[test]
+    fn what_stays_over_every_screen_is_the_view_the_sidebar_names_or_nothing() {
+        const SIDEBAR: &str = "rail-tests-over-all-sidebar";
+        const PLAYER: &str = "rail-tests/player";
+        let network = Network::new();
+        let (with, without) = (
+            Roster::listing(&[SIDEBAR, PLAYER]),
+            Roster::listing(&[SIDEBAR]),
+        );
+        assert_eq!(network.over_all(&with), SidebarSeats::Nobody, "no sidebar");
+        for roster in [&with, &without] {
+            roster.bind(Some(abi::Roles::from_iter([(slot::ROLE, SIDEBAR)])));
+        }
+        assert_eq!(network.over_all(&with), SidebarSeats::Unread);
+        let says = |over_all: Option<&str>| Listing {
+            over_all: over_all.map(str::to_owned),
+            ..Default::default()
+        };
+        (network.faces).wear_for_test(SIDEBAR, Some(says(Some("@rail-tests/player"))));
+        assert_eq!(network.over_all(&with), SidebarSeats::View(PLAYER));
+        assert_eq!(
+            network.over_all(&without),
+            SidebarSeats::Nobody,
+            "it lists no such"
+        );
+        network.faces.wear_for_test(SIDEBAR, Some(says(None)));
+        assert_eq!(
+            network.over_all(&with),
+            SidebarSeats::Nobody,
+            "a sidebar from before the line"
+        );
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! The root view of one OS window: thin, uncached, laying the window's
 //! layers out as siblings. On the desk: the chrome (`Chrome`, console
 //! only; the bar across the top, or the sidebar down the left),
-//! the panes (`PaneLayer`), the dialog open over them (`OverlayLayer`), what a
+//! the panes (`PaneLayer`), the view that stays over every screen (`OverAllLayer`, console
+//! only), the dialog open over them (`OverlayLayer`), what a
 //! person carries over all of it (`CarriedLayer`, console only) and
 //! the node's breath (`StatusDot`). Before the desk the console draws its
 //! launcher screen (`LauncherLayer`) and the figure over the well that
@@ -27,8 +28,8 @@ use super::super::spoken::Voice;
 use super::super::title_bar::TitleBar;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
-    BAR, CarriedLayer, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverlayLayer,
-    PaneLayer, StatusDot, TITLE, sidebar_width_of,
+    BAR, CarriedLayer, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverAllLayer,
+    OverlayLayer, PaneLayer, StatusDot, TITLE, sidebar_width_of,
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
@@ -58,6 +59,8 @@ pub(in crate::shell) struct WindowRoot {
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
     /// them, the lines between their places.
     pub(in crate::shell) panes: Entity<PaneLayer>,
+    /// The view that stays over every screen (the console only).
+    pub(super) over_all: Option<Entity<OverAllLayer>>,
     carried: Option<Entity<CarriedLayer>>,
     pub(in crate::shell) overlay_layer: Option<Entity<OverlayLayer>>,
     /// The launcher screens (the console only).
@@ -152,6 +155,7 @@ impl WindowRoot {
             let keys = (focus.clone(), menu.clone());
             cx.new(|cx| PaneLayer::new(app, key, kind, own.clone(), keys, this, window, cx))
         };
+        let over_all = console.then(|| cx.new(|cx| OverAllLayer::new(&app, &own, window, cx)));
         let carried = console.then(|| {
             let (over, this) = (panes.read(cx).for_what_is_carried(), cx.weak_entity());
             cx.new(|cx| CarriedLayer::new(&app, key, &own, over, this, window, cx))
@@ -193,6 +197,7 @@ impl WindowRoot {
             overlays,
             chrome,
             panes,
+            over_all,
             carried,
             overlay_layer,
             launcher,
@@ -564,11 +569,17 @@ impl Render for WindowRoot {
                 };
                 let carried = (self.carried.clone())
                     .map(|carried| deferred(carried).with_priority(HOST_BAND + 4));
+                let over_all = self.over_all.clone().filter(|_| drawn.key_step.is_none());
+                let over_all = over_all.map(|over_all| {
+                    let screens = layer().top(px(BAR));
+                    deferred(AnyView::from(over_all).cached(screens)).with_priority(HOST_BAND - 1)
+                });
                 console
                     .child(pointer)
                     .children(chrome)
                     // the panes: a layer of their own, measuring the desk they sit on
                     .child(seat.child(under(desk)))
+                    .children(over_all)
                     .children(overlays)
                     .children(
                         (self.dot.clone())

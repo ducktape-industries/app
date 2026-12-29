@@ -242,6 +242,13 @@ pub(super) fn answer(
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
+        (Capability::Host, "over_all") => match methods::WatchOverAll::decode_request(payload) {
+            Ok(()) => {
+                let over_all = methods::WatchOverAll::encode_reply(&view.over_all);
+                view.subscribe(Topic::OverAll, id, Some(over_all));
+            }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         // a host with no window to float a pane into (a phone's) knows
         // none of the three
         (Capability::Host, "float" | "unfloat" | "placement") if !view.floats => return false,

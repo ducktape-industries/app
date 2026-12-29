@@ -497,7 +497,7 @@ impl WindowRoot {
                 root.on_action(cx.listener(|this, _: &AskSpotlight, _, cx| {
                     let (windows, key) = (this.app.windows.clone(), this.key);
                     cx.defer(move |cx| {
-                        windows.update(cx, |windows, cx| windows.ask_spotlight(Some(key), cx))
+                        windows.update(cx, |windows, cx| windows.asks(Some(key), cx))
                     });
                 }))
             })

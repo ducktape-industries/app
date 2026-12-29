@@ -580,6 +580,20 @@ pub(in crate::shell) fn fitted_seat_element(entity: &Entity<Seat>, cx: &App) -> 
     }
 }
 
+/// As [`seat_element`], for the view that stays over every screen: nothing stands in for one on its
+/// way or one that stopped, and a press beside what it draws goes to what lies beneath.
+pub(in crate::shell) fn seat_over_all(entity: &Entity<Seat>, cx: &App) -> Option<AnyElement> {
+    let seat = entity.read(cx);
+    counts_a_draw(seat);
+    let tree = seat.tree().filter(|_| seat.standin().is_none())?;
+    let program = seat.program();
+    let view = viewed(seat)
+        .debug_selector(move || format!("seat/{program}"))
+        .size_full()
+        .child(AnyView::from(tree).cached(StyleRefinement::default().size_full()));
+    Some(view.into_any_element())
+}
+
 pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElement {
     let seat = entity.read(cx);
     counts_a_draw(seat);

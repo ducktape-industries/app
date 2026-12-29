@@ -77,8 +77,9 @@ pub use roster::{
     valid_route,
 };
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SidebarSays, SpotlightOffer,
-    chain_named, chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
+    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SidebarSays, SidebarSeats,
+    SpotlightOffer, chain_named, chain_of, changes_channel, name_as_read, named, open_network,
+    slug, visit,
 };
 #[cfg(feature = "ui")]
 pub(crate) use seat::Stop;
@@ -550,6 +551,7 @@ pub struct Listing {
     pub notices: Option<String>,
     pub menus: Vec<menus::Row>,
     pub help: Vec<menus::Help>,
+    pub over_all: Option<String>,
     pub description: Phrase,
     /// What a network knows the pack these names are in by.
     pub pack: Option<String>,
@@ -621,6 +623,7 @@ fn said_by(text: &str) -> Listing {
             notices: manifest::notices(text),
             menus: manifest::menus(text).into_iter().map(row).collect(),
             help: manifest::help(text).into_iter().map(section).collect(),
+            over_all: manifest::over_all(text),
             shortcuts: manifest::shortcuts(text),
             shared_lanes: manifest::shared_lanes(text),
             wire: manifest.wire_id,

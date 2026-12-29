@@ -3,10 +3,11 @@
 //! stop to `on_stopped` once; undrawn on its way to another place, hidden out of sight, closed with its node and let go
 //! once nothing asked of its view is under way.
 use super::{Seat, Settled, Until};
+use crate::render::KeysHome;
 use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
 use futures::future::LocalBoxFuture;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Subscription};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -60,7 +61,7 @@ pub(super) struct Parent {
     pub(super) props: Option<Props>,
     pub(super) key: Option<Vec<u8>>,
     pub(super) keys_free: bool,
-    pub(super) keys_home: Option<FocusHandle>,
+    pub(super) keys_home: Option<KeysHome>,
     pub(super) text_size: Option<TextSize>,
     pub(super) web_covered: bool,
     pub(super) wait: Option<crate::motion::Wait>,
@@ -402,12 +403,7 @@ impl Frames {
         }
     }
 
-    pub(super) fn set_keys_free_in(
-        &self,
-        home: &Option<FocusHandle>,
-        keys_free: bool,
-        cx: &mut App,
-    ) {
+    pub(super) fn set_keys_free_in(&self, home: &Option<KeysHome>, keys_free: bool, cx: &mut App) {
         for frame in self.seated.values() {
             let home = home.clone();
             (frame.seat).update(cx, |seat, cx| seat.set_keys_free_in(home, keys_free, cx));

@@ -1,15 +1,17 @@
 //! What stands over the phone's page and holds the keys while it does: the scan, the consent sheet, an
 //! alert, a sheet. The one on top takes them as it comes, Tab goes round inside it and Escape is Back;
 //! gone, it gives them back to what had them on the page, while that is still the page.
+//! And whether they are in the view that stays over every screen, which takes them by a press in it.
 
 use super::sheet::Sheet;
 use super::{Page, Root};
 use ducktape_host::a11y;
+use ducktape_host::render::KeysHome;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyBinding, MouseButton, ParentElement as _, SharedString, Stateful, WeakFocusHandle, Window,
-    actions,
+    KeyBinding, MouseButton, ParentElement as _, SharedString, Stateful, Subscription,
+    WeakFocusHandle, Window, actions,
 };
 
 actions!(phone, [GoBack]);
@@ -106,7 +108,50 @@ impl Covers {
     }
 }
 
+/// Where the keys are in the view that stays over every screen.
+pub(super) struct OverAll {
+    home: KeysHome,
+    has_the_keys: bool,
+}
+
+impl OverAll {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Root>) -> (Self, [Subscription; 2]) {
+        let way = cx.focus_handle();
+        let told = [
+            cx.on_focus_in(&way, window, |root, _, cx| root.keys_over_all(true, cx)),
+            cx.on_focus_out(&way, window, |root, _, _, cx| root.keys_over_all(false, cx)),
+        ];
+        let has_the_keys = false;
+        let home = way.into();
+        (Self { home, has_the_keys }, told)
+    }
+
+    pub(super) fn home(&self) -> &KeysHome {
+        &self.home
+    }
+
+    pub(super) fn has_the_keys(&self) -> bool {
+        self.has_the_keys
+    }
+}
+
 impl Root {
+    fn keys_over_all(&mut self, are_there: bool, cx: &mut Context<Self>) {
+        self.over_all.has_the_keys = are_there;
+        if !are_there {
+            self.over_all.home.left();
+        }
+        cx.notify();
+    }
+
+    /// Whether a control of the page has the keys.
+    pub(super) fn types_on_the_page(&self, window: &Window, cx: &App) -> bool {
+        let ground = &self.covers.ground;
+        window
+            .focused(cx)
+            .is_some_and(|focused| focused != *ground && ground.contains(&focused, window))
+    }
+
     fn cover(&self, cx: &App) -> Option<Cover> {
         if self.scan.is_some() {
             return Some(Cover::Scan);

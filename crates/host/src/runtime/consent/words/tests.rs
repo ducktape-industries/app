@@ -34,17 +34,17 @@ fn described(title: &str) -> Read {
 /// `account` stops for good, as identity says it.
 fn stops(account: u64) -> Takes {
     let account = || Value::Account(account);
-    Takes::Away(Description::warning(&[
+    Takes::Away(Description::warning([
         (
             "en",
-            &[
+            vec![
                 say![account(), " stops for good"],
                 say!["Nothing brings it back."],
             ],
         ),
         (
             "ko",
-            &[
+            vec![
                 say![account(), " 계정이 영구히 멈춥니다"],
                 say!["되돌릴 수 없습니다."],
             ],
@@ -54,8 +54,8 @@ fn stops(account: u64) -> Takes {
 
 /// The note is gone, in English alone.
 fn gone() -> Takes {
-    let lines = [say!["The note is deleted"], say!["It cannot be undone."]];
-    Takes::Away(Description::warning(&[("en", &lines)]))
+    let lines = vec![say!["The note is deleted"], say!["It cannot be undone."]];
+    Takes::Away(Description::warning([("en", lines)]))
 }
 
 fn names() -> Names {
@@ -156,7 +156,7 @@ fn a_program_that_says_it_in_english_alone_is_still_read() {
 #[test]
 fn every_account_a_revoke_names_stays_on_its_card() {
     let accounts: Vec<Value> = (100..400).map(Value::Account).collect();
-    let takes = Takes::Away(Description::warning(&[("en", &[accounts])]));
+    let takes = Takes::Away(Description::warning([("en", vec![accounts])]));
     let words = signing("identity", None, "identity", &[1]).words(None, &read(takes), &names());
     let head = words.said(Tongue::ENGLISH).clone().head;
     assert!(head.starts_with("#100") && head.ends_with("#399"), "{head}");
@@ -164,8 +164,8 @@ fn every_account_a_revoke_names_stays_on_its_card() {
 
 #[test]
 fn a_warning_nothing_can_be_read_of_says_so_and_shows_the_op() {
-    let blank = [say!["\u{202e}\n"], say!["It cannot be undone."]];
-    let blank = Takes::Away(Description::warning(&[("en", &blank)]));
+    let blank = vec![say!["\u{202e}\n"], say!["It cannot be undone."]];
+    let blank = Takes::Away(Description::warning([("en", blank)]));
     for takes in [Takes::Unread, blank] {
         let words = signing("chat", None, "notes", &[1]).words(None, &read(takes), &names());
         let words = words.said(Tongue::ENGLISH).clone();

@@ -165,6 +165,7 @@ pub(crate) struct WindowEntities {
     pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SeatSlot>,
     pub(crate) bell: Entity<SeatSlot>,
+    pub(crate) over_all: Entity<SeatSlot>,
     pub(crate) window_width: Entity<Slice<f32>>,
     pub(crate) text_size_hovered: Entity<Slice<bool>>,
     pub(crate) layout: Entity<Derived<DrawnLayout>>,

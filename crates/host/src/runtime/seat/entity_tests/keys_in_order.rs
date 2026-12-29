@@ -177,7 +177,7 @@ fn a_view_that_moves_the_keys_from_its_home_alone_is_judged_by_where_they_are(
         let home = root.read_with(&native, |beside, _| beside.homes[0].clone());
         let as_last_drawn = !is_at_home;
         sidebar.update(&mut native, |seat, cx| {
-            seat.set_keys_free_in(Some(home), as_last_drawn, cx)
+            seat.set_keys_free_in(Some(home.into()), as_last_drawn, cx)
         });
         native
             .cx

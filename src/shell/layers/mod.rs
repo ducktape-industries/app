@@ -13,6 +13,7 @@ mod help_pane;
 mod hung;
 mod launcher;
 mod memory_pane;
+mod over_all;
 mod overlays;
 mod panes;
 mod root;
@@ -38,6 +39,7 @@ pub(super) use halo_log_pane::HaloLogPane;
 pub(super) use help_pane::HelpPane;
 pub(super) use launcher::{LAUNCHER_SIZE, LauncherLayer};
 pub(super) use memory_pane::MemoryPane;
+pub(super) use over_all::OverAllLayer;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use overlays::Kept;
 pub(super) use overlays::{OverlayLayer, dialog_size};

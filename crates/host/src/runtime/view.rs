@@ -236,6 +236,10 @@ pub(super) struct View {
     /// and the change not told yet.
     pub placement: wire::methods::Placement,
     pub placement_change: Option<wire::methods::Placement>,
+    /// Where the view of its program that stays over every screen is (`host.over_all`), and the change
+    /// not told yet.
+    pub over_all: wire::methods::OverAll,
+    pub over_all_change: Option<wire::methods::OverAll>,
     pub before: bool,
     pub before_change: Option<bool>,
     pub handed: Option<crate::runtime::Destination>,

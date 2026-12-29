@@ -705,6 +705,8 @@ impl View {
             in_front: _,
             placement: _,
             placement_change: _,
+            over_all: _,
+            over_all_change: _,
             before: _,
             before_change: _,
             handed: _,
@@ -1225,6 +1227,8 @@ impl View {
             in_front: kernel::in_front(),
             placement: Default::default(),
             placement_change: None,
+            over_all: Default::default(),
+            over_all_change: None,
             before: false,
             before_change: None,
             handed: None,
@@ -1321,6 +1325,16 @@ impl View {
         self.placement_change = Some(placement);
     }
 
+    /// Where the shell seated the view of this program that stays over every screen, and how often the
+    /// person called for it: told to the `host.over_all` subscriptions on the next redraw.
+    pub fn set_over_all(&mut self, over_all: wire::methods::OverAll) {
+        if self.over_all == over_all {
+            return;
+        }
+        self.over_all = over_all;
+        self.over_all_change = Some(over_all);
+    }
+
     pub fn set_before(&mut self, before: bool) {
         if self.before == before {
             return;
@@ -1394,6 +1408,13 @@ impl View {
             return;
         };
         self.publish(super::Topic::Placement, wire::encode(&placement));
+    }
+
+    pub fn sync_over_all(&mut self) {
+        let Some(over_all) = self.over_all_change.take() else {
+            return;
+        };
+        self.publish(super::Topic::OverAll, wire::encode(&over_all));
     }
 
     pub fn sync_before(&mut self) {

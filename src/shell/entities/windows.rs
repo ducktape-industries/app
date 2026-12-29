@@ -13,7 +13,7 @@ use super::{
     WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
-use crate::runtime::{ItemAsked, WindowKey};
+use crate::runtime::{ItemAsked, Seat, WindowKey};
 use crate::shell::address::{Address, asks_for_a_network};
 use crate::shell::ink::Ink;
 use crate::shell::layers::{self, WindowRoot};
@@ -262,6 +262,8 @@ pub(crate) struct Seating {
     pub(crate) desk: Entity<Desk>,
     pub(crate) sidebar: Entity<SeatSlot>,
     pub(crate) bell: Entity<SeatSlot>,
+    pub(crate) over_all: Entity<SeatSlot>,
+    pub(crate) layout: Entity<super::Derived<DrawnLayout>>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) covered: bool,
 }
@@ -275,6 +277,8 @@ impl Seating {
             desk: own.desk.clone(),
             sidebar: own.sidebar.clone(),
             bell: own.bell.clone(),
+            over_all: own.over_all.clone(),
+            layout: own.layout.clone(),
             overlays: own.overlays.clone(),
             covered: false,
         }
@@ -286,9 +290,10 @@ impl Seating {
         on_desk | self.hosted(cx).any(|hosted| hosted == instance)
     }
 
-    /// The views seated in its chrome.
+    /// The views seated in its chrome, and the one over every screen.
     fn hosted(&self, cx: &App) -> impl Iterator<Item = u64> + use<> {
-        let hosted = [&self.sidebar, &self.bell].map(|slot| slot.read(cx).hosted());
+        let slots = [&self.sidebar, &self.bell, &self.over_all];
+        let hosted = slots.map(|slot| slot.read(cx).hosted());
         hosted.into_iter().flatten().map(|hosted| hosted.instance)
     }
 
@@ -1321,8 +1326,13 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         net.account.update(cx, |account, cx| account.attend(cx));
-        let (desk, sidebar, bell) = match back {
-            Some(seating) => (seating.desk, seating.sidebar, seating.bell),
+        let (desk, sidebar, bell, over_all) = match back {
+            Some(seating) => (
+                seating.desk,
+                seating.sidebar,
+                seating.bell,
+                seating.over_all,
+            ),
             None => {
                 let network = net.network.clone();
                 let desk = cx.new(|cx| {
@@ -1330,8 +1340,9 @@ impl Windows {
                     desk.follow(&net.rail, cx);
                     desk
                 });
-                let [sidebar, bell] = [(); 2].map(|()| cx.new(|_| SeatSlot::default()));
-                (desk, sidebar, bell)
+                let slots = [(); 3].map(|()| cx.new(|_| SeatSlot::default()));
+                let [sidebar, bell, over_all] = slots;
+                (desk, sidebar, bell, over_all)
             }
         };
         let session = net.session.clone();
@@ -1461,6 +1472,7 @@ impl Windows {
             },
             sidebar,
             bell,
+            over_all,
             window_width,
             text_size_hovered: cx.new(|_| Slice::new(false)),
             layout,
@@ -2304,15 +2316,45 @@ impl Windows {
             .update(cx, |spotlight, cx| spotlight.set_query(text, cx));
     }
 
-    /// ⌘E: Spotlight in Ask, opening it when it is shut.
-    pub(crate) fn ask_spotlight(&mut self, over: Option<WindowKey>, cx: &mut Context<Self>) {
+    /// ⌘E: a call for the view over every screen, where the network has one that hears it, else
+    /// Spotlight in Ask. Spotlight open already goes to Ask, with what was typed in it.
+    pub(crate) fn asks(&mut self, over: Option<WindowKey>, cx: &mut Context<Self>) {
         let spotlight = self.spotlight.clone();
-        match self.shown_spotlight_for(over, cx) {
-            Some(_) => spotlight.update(cx, |spotlight, cx| {
+        if self.shown_spotlight_for(over, cx).is_some() {
+            return spotlight.update(cx, |spotlight, cx| {
                 spotlight.set_mode(SpotlightMode::Ask, cx)
-            }),
+            });
+        }
+        match self.hears_calls_over(over, cx) {
+            Some((key, slot)) => {
+                if over != Some(key) {
+                    self.raise(key, cx);
+                }
+                slot.update(cx, |slot, cx| slot.called(cx));
+            }
             None => self.show_spotlight_in(over, SpotlightMode::Ask, cx),
         }
+    }
+
+    /// The console that has a view over every screen which hears the person call: the one asked from,
+    /// else the one of the same network.
+    fn hears_calls_over(
+        &self,
+        over: Option<WindowKey>,
+        cx: &App,
+    ) -> Option<(WindowKey, Entity<SeatSlot>)> {
+        let asked_from = over.and_then(|key| self.by_window.get(&key));
+        let net = asked_from.map_or_else(|| self.home(), |own| &own.net);
+        let key = self.console_showing(net)?;
+        let own = self.by_window.get(&key)?;
+        let seat = self.seat_over_all(own, cx)?;
+        let is_shown = own.root.read(cx).get().on_desk & own.overlays.read(cx).get().is_none();
+        (is_shown && seat.read(cx).hears_calls()).then(|| (key, own.over_all.clone()))
+    }
+
+    fn seat_over_all(&self, own: &WindowEntities, cx: &App) -> Option<Entity<Seat>> {
+        let hosted = own.over_all.read(cx).hosted()?;
+        own.net.seats.read(cx).seat(hosted.instance)
     }
 
     fn show_spotlight_in(
@@ -3980,7 +4022,9 @@ impl Windows {
             own.is_some_and(|own| own.net == *on)
         };
         let row = row.filter(|key| route.is_some() && its_window_is_here(key));
-        match (raised, row) {
+        let asks_for_no_place = matches!(opens, Opens::Desk(_) | Opens::Tagged(..));
+        let shown = raised || (asks_for_no_place && self.opens_over_all(on, program, &route, cx));
+        match (shown, row) {
             (true, _) => None,
             (false, Some(key)) => self.open_row_pane(key, program, item, route, origin, cx),
             (false, None) => {
@@ -3997,6 +4041,42 @@ impl Windows {
             }
             _ => None,
         }
+    }
+
+    /// `route` opened in the view of `program` that stays over every screen of `on`'s console, brought
+    /// forward: false where another view, or none, or one that stopped, stays there.
+    fn opens_over_all(
+        &mut self,
+        on: &Net,
+        program: &'static str,
+        route: &Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let stays_over_all = on.rail.read(cx).over_all(None) == Some(program);
+        let has_screens = !self.headless();
+        let Some(route) = route.clone().filter(|_| stays_over_all & has_screens) else {
+            return false;
+        };
+        self.bring_console_of(on, cx);
+        let shown = self.console_showing(on);
+        let Some((key, own)) = shown.and_then(|key| Some((key, self.by_window.get(&key)?))) else {
+            return false;
+        };
+        let stopped = self.seat_over_all(own, cx).is_some_and(|seat| {
+            let standin = seat.read(cx).standin();
+            standin.is_some_and(|standin| !standin.loading)
+        });
+        if stopped {
+            return false;
+        }
+        let slot = own.over_all.clone();
+        slot.update(cx, |slot, cx| slot.seat(Some(program), cx));
+        let Some(hosted) = slot.read(cx).hosted() else {
+            return false;
+        };
+        self.send_pane_to(on, (program, hosted.instance), route, cx);
+        self.raise(key, cx);
+        true
     }
 
     fn slot_window(&self, instance: u64, cx: &App) -> Option<WindowKey> {

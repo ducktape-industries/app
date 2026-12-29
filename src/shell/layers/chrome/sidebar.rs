@@ -198,7 +198,7 @@ impl Chrome {
     pub(super) fn slot_keys_follow(&self, cx: &mut Context<Self>) {
         let is_uncovered = self.overlays.read(cx).get().is_none();
         let keys_free = self.slot_has_the_keys && is_uncovered;
-        let home = is_uncovered.then(|| self.slot_keys.clone());
+        let home = is_uncovered.then(|| self.slot_keys.clone().into());
         if let Some((_, seat)) = &self.slot_seat {
             (seat.entity()).update(cx, |seat, cx| seat.set_keys_free_in(home, keys_free, cx));
         }

@@ -2858,6 +2858,15 @@ fn every_subscriber_of_the_hosts_state_hears_each_move() {
         view.sync_placement();
         wire::encode(&placement(floating))
     });
+    let calls = |called: bool| methods::OverAll::Here {
+        calls: u32::from(called),
+    };
+    let at = wire::encode(&methods::OverAll::Nowhere);
+    two_subscribers_hear_each_move(view(), "host.over_all", at, |view, called| {
+        view.set_over_all(calls(called));
+        view.sync_over_all();
+        wire::encode(&calls(called))
+    });
     let at = wire::encode(&false);
     two_subscribers_hear_each_move(view(), "host.before", at, |view, before| {
         view.set_before(before);

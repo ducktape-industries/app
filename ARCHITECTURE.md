@@ -175,6 +175,31 @@ programs and then moves the pin here.
   lines still stands in Settings by its name and its places, and on the
   network's page by the validators' places, or by its name where nothing else
   opens it; this computer's rows are then the places of the halo role's view.
+- **The view over every screen.** One view of a network may stay in front of every
+  screen of it: the one the view in the `sidebar` role names in its manifest
+  (`over_all`), where the network lists it. The app seats it once in each console
+  and once on the phone, over the whole of what the screens have, and knows no more
+  of it: what it draws, where it stands and when it shows is the view's. Both shells
+  read whose view that is off one rule (`Rail::over_all`). The desktop draws it over
+  the panes and under the app's own menus and dialogs
+  (`src/shell/layers/over_all.rs`), and nowhere without screens shared by many: the
+  Headless layout, the launcher and a window of one program. The phone draws it under
+  its sheets and leaves it out while the person types on the screen beneath, where
+  the keyboard leaves room for one of the two. A press beside what the view draws is
+  of the screen beneath. It may move the keys only while they are in it, or where the
+  person's last press was in it (`KeysHome`): what is dragged takes no keys itself.
+  As it lets go of them they go back to what had them on the desktop, and on the
+  phone to the screen beneath and no field of it, which would bring the keyboard up.
+  A link to a place of its program opens in it, and the screen stays; a pane that
+  shows that place already comes forward in its stead, and the program with no place
+  named, or asked for in a pane or a window, opens as any other. A view that stopped
+  is not drawn, and its links open in a pane.
+  The key for asking an agent calls that view while it follows `host.over_all`, which
+  is how the app knows that the view answers one, and opens Spotlight's Ask otherwise
+  (`Windows::asks`). It does either only while a network the app holds takes questions
+  (`Nets::asked`).
+  On a web page and on the iPhone, a page of the web that a view shows lies over all
+  the app draws, and so over this.
 - **Coloured code.** The app carries the grammars that colour code on every network
   and on none (`crates/host/src/code.rs`). The program in the network's `languages`
   role adds languages of the network's own, and more names for those the app
@@ -269,7 +294,8 @@ programs and then moves the pin here.
   waits for a busy view too, since by its route alone it leads the program's first
   pane away from what that shows. Each new press first opens the link that still
   waits (`Windows::open_the_link_that_waits`), so none goes unopened and what is
-  pressed last is in front.
+  pressed last is in front. A link that opens in the view over every screen stays
+  there, whatever pane is named after it.
 - **What stood there stays.** On the desk nothing slides in, so what a press takes
   the place of, a pane or the bare desk, is kept over the new pane until that one
   stands whole, and goes at once (`src/shell/layers/panes/kept.rs`). Whether it does

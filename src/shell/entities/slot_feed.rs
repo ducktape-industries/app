@@ -1,13 +1,15 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
 //! rail, which of its programs have no door of their own, and its notification centre's unread
 //! items, published to `runtime::slot` as their slices move (never a block); and what the slots of
-//! each window's chrome seat: a console's sidebar the `sidebar` role, and its bell the view that
-//! lists the person's notices (`Rail::notices`), ahead of the first press there. Another window's
-//! bell seats that view as it is first opened. A network covered in its console keeps its slots'
-//! views, which hear of no window of its own.
+//! each window seat: a console's sidebar the `sidebar` role, its bell the view that lists the
+//! person's notices (`Rail::notices`), ahead of the first press there, and over every screen of it
+//! the view the network keeps there (`Rail::over_all`), but in the control center, which has no
+//! screens. Another window's bell seats its view as it is first opened. A network covered in its
+//! console keeps its slots' views, which hear of no window of its own.
 use super::{Derived, Nets, Overlay, Overlays, Popover, Reads, Windows};
 use crate::runtime::{ProgramList, WindowKey, slot};
 use crate::shell::WindowKind;
+use crate::shell::layouts::DrawnLayout;
 use crate::ui::layout::Layout;
 use ducktape_host::locale::{Languages, Tongue};
 use ducktape_host::session::slot_feed::{publish_rail, publish_unread, sidebar_of};
@@ -50,12 +52,15 @@ impl SlotFeed {
         let (desks, nets) = {
             let windows = windows.read(cx);
             let desks: Vec<_> = (windows.by_window().iter())
-                .map(|(key, own)| (*key, own.desk.clone(), own.overlays.clone()))
+                .map(|(key, own)| {
+                    let layout = own.layout.clone();
+                    (*key, own.desk.clone(), own.overlays.clone(), layout)
+                })
                 .collect();
             (desks, self.nets.read(cx).held())
         };
         let (mut heard, mut slices) = (Vec::new(), Vec::new());
-        for (key, desk, overlays) in desks {
+        for (key, desk, overlays, layout) in desks {
             let listed = desk.clone();
             let listing = cx
                 .new(|cx| Derived::new(move |reads| window_of(key, reads.read(&listed).get()), cx));
@@ -63,6 +68,7 @@ impl SlotFeed {
             let rung =
                 cx.new(|cx| Derived::new(move |reads| bell_is_open(reads.read(&overlays)), cx));
             heard.push(cx.observe(&rung, |this, _, cx| this.publish(cx)));
+            heard.push(cx.observe(&layout, |this, _, cx| this.publish(cx)));
             slices.extend([listing.into_any(), rung.into_any()]);
         }
         for net in nets {
@@ -106,7 +112,11 @@ impl SlotFeed {
                 let is_listed = rail.list() != ProgramList::Coming;
                 let is_wanted = is_open | has.is_some() | (console & is_listed);
                 let notices = rail.notices(has).filter(|_| is_wanted);
+                let has = own.over_all.read(cx).hosted().map(|hosted| hosted.program);
+                let has_screens = console & (*own.layout.read(cx).get() != DrawnLayout::Headless);
+                let over_all = rail.over_all(has).filter(|_| has_screens);
                 own.bell.update(cx, |slot, cx| slot.seat(notices, cx));
+                own.over_all.update(cx, |slot, cx| slot.seat(over_all, cx));
                 if !own.covered {
                     shown.push(window_of(own.key, own.desk.read(cx).get()));
                 }

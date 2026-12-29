@@ -41,10 +41,11 @@ use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
 use super::*;
 use crate::motion::Wait;
+use crate::render::KeysHome;
 use crate::shortcuts::Chosen;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Subscription};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription};
 use std::collections::BTreeSet;
 
 /// The app is in the background (SPEC §4.3): no seat turns until it is in front again, and no view is called but as `MayEnd` asked.
@@ -273,7 +274,7 @@ pub struct Seat {
     /// What the keys have to be in for a view here to move them, where that is what frees them (the
     /// sidebar's). Its layer hears that they came or went only as the window is drawn, so a command,
     /// which may run before that, asks this itself.
-    keys_home: Option<FocusHandle>,
+    keys_home: Option<KeysHome>,
     row_ends: Option<crate::render::RowEnds>,
     bar: Option<crate::render::Bar>,
     /// `MIN_WINDOW_WIDTH` of the seated view.
@@ -338,6 +339,15 @@ pub struct Placed {
     pub before: bool,
     /// The shell's list of what is held for the person (`notify.held`), its view laid out so.
     pub notices: Option<wire::methods::FrameLayout>,
+    /// Whether this is the view that stays over every screen, or another of its program is
+    /// (`host.over_all`).
+    pub over_all: wire::methods::OverAll,
+}
+
+impl Placed {
+    fn stays_over_all(&self) -> bool {
+        matches!(self.over_all, wire::methods::OverAll::Here { .. })
+    }
 }
 
 /// All that a shell draws of a seat, to compare by ([`Seat::shown`]).
@@ -1259,6 +1269,7 @@ impl Seat {
                 tree.update(cx, |tree, cx| {
                     tree.set_text_size(placed.text_size, cx);
                     tree.set_over_window(placed.over_window, cx);
+                    tree.set_over_all(placed.stays_over_all(), cx);
                     tree.set_screen_past(placed.screen_past, cx);
                     tree.set_home_bar(placed.home_bar, cx);
                 });
@@ -1319,7 +1330,7 @@ impl Seat {
     /// were as the window was last drawn if `keys_free`.
     pub fn set_keys_free_in(
         &mut self,
-        home: Option<FocusHandle>,
+        home: Option<KeysHome>,
         keys_free: bool,
         cx: &mut Context<Self>,
     ) {
@@ -1398,6 +1409,14 @@ impl Seat {
     #[cfg(any(test, feature = "test-support"))]
     pub fn body(&self) -> Option<(f32, f32)> {
         self.body
+    }
+
+    /// Whether its view hears the person call for it (`host.over_all`).
+    pub fn hears_calls(&self) -> bool {
+        match &lock(&self.mounted).slot {
+            Slot::Ready(view) => (view.subscribers.first(crate::runtime::Topic::OverAll)).is_some(),
+            _ => false,
+        }
     }
 
     pub fn ask_item(&mut self, route: String, cx: &mut Context<Self>) -> crate::runtime::ItemAsked {
@@ -2113,6 +2132,7 @@ impl Seat {
             floating: self.placed.float_min.is_some(),
             on_top: self.placed.on_top,
         });
+        view.set_over_all(self.placed.over_all);
         view.set_before(self.placed.before);
         view.sync_theme(
             gpui_kit::component::Theme::global(cx).is_dark(),
@@ -2707,6 +2727,7 @@ impl Seat {
             tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(placed.over_window, cx);
+            tree.set_over_all(placed.stays_over_all(), cx);
             tree.set_flows(flows);
             tree.set_screen_past(placed.screen_past, cx);
             tree.set_home_bar(placed.home_bar, cx);
@@ -2871,7 +2892,7 @@ impl Seat {
     /// drawn only after them.
     fn may_move_the_keys(&self, window: &gpui_kit::Window, cx: &App) -> bool {
         match &self.keys_home {
-            Some(home) => home.contains_focused(window, cx),
+            Some(home) => home.may_move_the_keys(window, cx),
             None => self.keys_free,
         }
     }

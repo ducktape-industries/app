@@ -8,6 +8,7 @@
 //! seated to the desks holding it, a link or a float to `Windows`. What a
 //! covered network's view asks to have opened is not opened: nothing of its
 //! comes over the network in front. What the view under a window's bell opens closes the bell.
+//! It tells each view of the program that stays over every screen whether it is the one that does.
 use super::slot_feed::bell_is_open;
 use super::windows::Seating;
 use super::{Desk, Hosted, Nets, Seats, Windows};
@@ -19,7 +20,7 @@ use ducktape_host::session::slot_feed::{Named, opening};
 use ducktape_host::session::{Place, SeatsEvent};
 use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
 use std::collections::{BTreeMap, HashMap};
-use view_wire::methods::FrameLayout;
+use view_wire::methods::{FrameLayout, OverAll};
 
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
@@ -67,6 +68,7 @@ impl DeskSeats {
             self.follow(&seating.desk, &mut followed, cx);
             self.follow(&seating.sidebar, &mut followed, cx);
             self.follow(&seating.bell, &mut followed, cx);
+            self.follow(&seating.over_all, &mut followed, cx);
             self.follow(&seating.overlays, &mut followed, cx);
         }
         self.followed = followed;
@@ -111,7 +113,7 @@ impl DeskSeats {
                 Layout,
                 Placed,
                 Entity<Seats>,
-                [Option<Hosted>; 2],
+                [Option<Hosted>; 3],
                 String,
             );
             let layouts: Vec<Held> = (windows.seatings().into_iter())
@@ -127,10 +129,11 @@ impl DeskSeats {
                         home_bar: Default::default(),
                         before: false,
                         notices: None,
+                        over_all: OverAll::Nowhere,
                     };
                     let layout = seating.desk.read(cx).get().clone();
-                    let hosted =
-                        [&seating.sidebar, &seating.bell].map(|slot| slot.read(cx).hosted());
+                    let slots = [&seating.sidebar, &seating.bell, &seating.over_all];
+                    let hosted = slots.map(|slot| slot.read(cx).hosted());
                     let chain = seating.net.session.read(cx).get().chain.clone();
                     let seats = seating.net.seats.clone();
                     (seating, layout, placed, seats, hosted, chain)
@@ -146,7 +149,12 @@ impl DeskSeats {
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
             .collect();
-        for (seating, layout, placed, seats, [sidebar, bell], chain) in &layouts {
+        let stay_over_all: Vec<(EntityId, &'static str)> = (layouts.iter())
+            .filter_map(|(_, _, _, seats, [_, _, over_all], _)| {
+                Some((seats.entity_id(), over_all.as_ref()?.program))
+            })
+            .collect();
+        for (seating, layout, placed, seats, [sidebar, bell, over_all], chain) in &layouts {
             let (key, on_desk) = (seating.key, seating.kind == WindowKind::Console);
             let Some((_, places)) = wanted.iter_mut().find(|(held, _)| held == seats) else {
                 continue;
@@ -168,6 +176,10 @@ impl DeskSeats {
                     hidden: placed.hidden || covered,
                     text_size: pane.text_size,
                     before: seating.desk.read(cx).before(pane.instance),
+                    over_all: match stay_over_all.contains(&(seats.entity_id(), program)) {
+                        true => OverAll::Elsewhere,
+                        false => OverAll::Nowhere,
+                    },
                     ..*placed
                 };
                 places.insert(pane.instance, (program, window, placed));
@@ -193,6 +205,17 @@ impl DeskSeats {
                     ..*placed
                 };
                 places.insert(bell.instance, (bell.program, window, placed));
+            }
+            if let Some(over_all) = over_all {
+                let window = window.map(|window| (window, over_all.body, in_front));
+                let calls = seating.over_all.read(cx).calls();
+                let placed = Placed {
+                    over_window: true,
+                    over_all: OverAll::Here { calls },
+                    ..*placed
+                };
+                places.insert(over_all.instance, (over_all.program, window, placed));
+                under_an_overlay.push((seats.clone(), over_all.instance, is_under));
             }
         }
         for (program, instance) in self.slotted.keys() {

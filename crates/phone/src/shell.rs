@@ -100,7 +100,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use view_wire::methods::{FrameLayout, Haptic, LinkPlace, Navigation, SlotItem};
+use view_wire::methods::{FrameLayout, Haptic, LinkPlace, Navigation, OverAll, SlotItem};
 
 /// The door's name for the phone's one window: its ids read
 /// `phone:home/<program>`.
@@ -634,7 +634,7 @@ fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
     let open = stack.open().iter().filter(|opened| opened.seated);
     let kept: Vec<u64> = (open.map(|opened| opened.instance))
         .chain(
-            [stack.main(), stack.notices()]
+            [stack.main(), stack.notices(), stack.over_all()]
                 .into_iter()
                 .flatten()
                 .map(|(_, instance)| instance),
@@ -837,6 +837,8 @@ struct Frame {
     home_bar: gpui_kit::Pixels,
     width: f32,
     page: Option<Page>,
+    /// Whether the view that stays over every screen is drawn over this one.
+    over_all: bool,
 }
 
 /// What opens once a switch to its network lands.
@@ -881,9 +883,9 @@ pub struct Root {
     storage: Option<(String, Result<KeyStorage, Phrase>)>,
     /// The title each seat's view gave its window, by its instance.
     panes: slot::Panes,
-    /// What `Seats` was last told: each open program's place, the seat
-    /// whose view may move the keys, and the seats whose web pages show.
-    placed: (BTreeMap<u64, Place>, Option<u64>, Vec<u64>),
+    /// What `Seats` was last told: each open program's place, the seats
+    /// whose view may move the keys, and the seats nothing covers.
+    placed: (BTreeMap<u64, Place>, Vec<u64>, Vec<u64>),
     links_waiting_for_the_views: Vec<(String, Opens)>,
     /// What opens on another listed network, its chain and the node the
     /// switch reaches, until that switch lands or ends another way.
@@ -932,6 +934,7 @@ pub struct Root {
     paging: Option<Paging>,
     network_keys: networks::Keys,
     covers: covers::Covers,
+    over_all: covers::OverAll,
     /// The one Tab stop of the tab bar, of a program's notices sheet and of each choice in Settings.
     dock_stop: gpui_kit::FocusHandle,
     notices_stop: gpui_kit::FocusHandle,
@@ -1094,6 +1097,8 @@ impl Root {
             let heard = cx.subscribe_in(&intro, window, Self::intro_steps);
             (intro, heard)
         });
+        let (over_all, keys_come_and_go) = covers::OverAll::new(window, cx);
+        subscriptions.extend(keys_come_and_go);
         let drawn = drawn::Drawn::new(&shared, cx);
         subscriptions.push(drawn.as_networks_change(Self::keep_listed_pages, cx));
         let mut root = Self {
@@ -1147,6 +1152,7 @@ impl Root {
             paging: None,
             network_keys: networks::Keys::new(cx),
             covers: covers::Covers::new(cx),
+            over_all,
             dock_stop: cx.focus_handle().tab_stop(true),
             notices_stop: cx.focus_handle().tab_stop(true),
             settings_stops: account::Stops::new(cx),
@@ -1171,6 +1177,7 @@ impl Root {
         root.read_storage(cx);
         root.main_moved(cx);
         root.notices_moved(cx);
+        root.over_all_moved(cx);
         root
     }
 
@@ -1259,6 +1266,7 @@ impl Root {
     }
 
     /// `program` in its one seat at `route`: with none at the place it is woken at, or as it stands.
+    /// A program whose view stays over every screen shows a place of its there.
     fn open_in_its_seat(
         &mut self,
         program: &'static str,
@@ -1266,6 +1274,10 @@ impl Root {
         arrival: Arrival,
         cx: &mut Context<Self>,
     ) -> u64 {
+        if let Some(instance) = self.opens_over_all(program, route.as_deref(), cx) {
+            self.set_sheet(None, cx);
+            return instance;
+        }
         let route = route.or_else(|| self.stack.read(cx).waking(program));
         self.open_by(Stack::push_as, program, route, arrival, cx)
     }
@@ -1827,13 +1839,15 @@ impl Root {
         }
         let seat = (self.seat_on_screen(cx)).filter(|_| self.pages_over(cx).is_empty());
         let tree = seat.and_then(|seat| seat.read(cx).tree());
+        let over_all = self.seat_over_all(cx).and_then(|seat| seat.read(cx).tree());
         let lifted = self.swipe.is_none();
         swipe::Shown {
             open: self.swipe_opens(cx),
             tabs: lifted && self.can_page(cx),
             drawer: lifted && self.drawer.is_some(),
-            claimed: (tree.as_ref())
-                .map_or_else(Vec::new, |tree| tree.read(cx).sideways(window, cx)),
+            claimed: (tree.iter().chain(&over_all))
+                .flat_map(|tree| tree.read(cx).sideways(window, cx))
+                .collect(),
             pinched: (tree.filter(|_| !self.covered(cx)))
                 .map_or_else(Vec::new, |tree| tree.read(cx).pinched(window, cx)),
         }
@@ -1977,6 +1991,59 @@ impl Root {
                 cx.notify();
             }
         });
+    }
+
+    /// The view the network keeps over every screen is seated for as long as it says so.
+    fn over_all_moved(&mut self, cx: &mut Context<Self>) {
+        let seated = self.stack.read(cx).over_all().map(|(program, _)| program);
+        let program = self.shared.rail.read(cx).over_all(seated);
+        self.stack.update(cx, |stack, cx| {
+            if stack.seat_over_all(program) {
+                cx.notify();
+            }
+        });
+    }
+
+    fn seat_over_all(&self, cx: &App) -> Option<Entity<runtime::Seat>> {
+        let (_, instance) = self.stack.read(cx).over_all()?;
+        self.shared.seats.read(cx).seat(instance)
+    }
+
+    /// The view that stays over every screen, drawn: not while the person types on the screen
+    /// beneath, since the keyboard leaves room for one of the two.
+    fn drawn_over_all(
+        &self,
+        keyboard_is_up: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let makes_room = keyboard_is_up && self.types_on_the_page(window, cx);
+        let seat = self.seat_over_all(cx).filter(|_| !makes_room)?;
+        running::over_all(&seat, self.over_all.home(), cx)
+    }
+
+    /// `route` shown in the view of `program` that stays over every screen, which is left as it is:
+    /// the seat. None where that is another view, or none, or one that stopped, and where a screen
+    /// of `program` shows `route` already.
+    fn opens_over_all(&self, program: &'static str, route: Option<&str>, cx: &App) -> Option<u64> {
+        let route = route?;
+        let stack = self.stack.read(cx);
+        let (_, instance) = stack.over_all().filter(|(stays, _)| *stays == program)?;
+        let has_a_screen = !self.panes.showing(program, route, stack).is_empty();
+        let stopped = self.seat_over_all(cx).is_some_and(|seat| {
+            let standin = seat.read(cx).standin();
+            standin.is_some_and(|standin| !standin.loading)
+        });
+        if has_a_screen | stopped {
+            return None;
+        }
+        runtime::route_to(
+            &self.shared.net.network,
+            program,
+            instance,
+            route.to_owned(),
+        );
+        Some(instance)
     }
 
     fn chain(&self, cx: &App) -> String {
@@ -2419,6 +2486,7 @@ impl Root {
     fn rail_moved(&mut self, cx: &mut Context<Self>) {
         self.main_moved(cx);
         self.notices_moved(cx);
+        self.over_all_moved(cx);
         self.run.follow(self.shared.rail.read(cx).rows());
         let sheet_over_unlisted = match self.sheet {
             Some(Sheet::Program(program)) => {
@@ -2706,15 +2774,15 @@ impl Root {
         }
     }
 
-    fn place(
-        &mut self,
-        handle: gpui_kit::AnyWindowHandle,
-        active: bool,
-        body: (f32, f32),
-        past: gpui_kit::Edges<gpui_kit::Pixels>,
-        home_bar: gpui_kit::Pixels,
-        cx: &mut Context<Self>,
-    ) {
+    fn place(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        let Frame {
+            handle,
+            active,
+            body,
+            past,
+            home_bar,
+            ..
+        } = frame;
         // while the stack moves, the program it left (or the one under the
         // finger) is drawn too, so it stays in front until the move ends
         let left = match (self.moving, self.dragged) {
@@ -2746,6 +2814,7 @@ impl Root {
                 false => (body, past),
             }
         };
+        let over_all = stack.over_all();
         let mut wanted: BTreeMap<u64, Place> = stack
             .open()
             .iter()
@@ -2762,6 +2831,10 @@ impl Root {
                     screen_past,
                     home_bar,
                     before: stack.before(opened.instance).unwrap_or(told_before),
+                    over_all: match over_all.is_some_and(|(it, _)| it == opened.program) {
+                        true => OverAll::Elsewhere,
+                        false => OverAll::Nowhere,
+                    },
                     ..Placed::default()
                 };
                 // a phone floats no pane (`OsFacts::floats`)
@@ -2802,8 +2875,25 @@ impl Root {
             };
             wanted.insert(instance, (program, place, placed));
         }
+        if let Some((program, instance)) = over_all {
+            let place = Some((handle, Some(body), active && frame.over_all));
+            let placed = Placed {
+                hidden: !frame.over_all,
+                screen_past: past,
+                home_bar,
+                over_all: OverAll::Here { calls: 0 },
+                ..Placed::default()
+            };
+            wanted.insert(instance, (program, place, placed));
+        }
         let covered = self.stands_over();
-        let keys = top.or(main).or(notices).filter(|_| !covered);
+        let over_all = over_all.map(|(_, instance)| instance);
+        let typed_over_all = over_all.filter(|_| self.over_all.has_the_keys());
+        let keys: Vec<u64> = [top.or(main).or(notices), typed_over_all]
+            .into_iter()
+            .flatten()
+            .filter(|_| !covered)
+            .collect();
         // a page is the phone's own view over the whole app: it shows only for a program drawn
         // with nothing of the shell's over it
         let sliding = [
@@ -2811,12 +2901,14 @@ impl Root {
             (stack.notices(), notices_slide),
         ]
         .map(|(seat, slides)| seat.filter(|_| slides).map(|(_, instance)| instance));
-        let pages: Vec<u64> = [top, main.or(sliding[0]), notices.or(sliding[1]), left]
-            .into_iter()
+        let over_all_drawn = over_all.filter(|_| frame.over_all);
+        let on_screen = [top, main.or(sliding[0]), notices.or(sliding[1]), left];
+        let pages: Vec<u64> = (on_screen.into_iter())
+            .chain([over_all_drawn])
             .flatten()
             .filter(|_| !covered)
             .collect();
-        if (&wanted, keys, &pages) == (&self.placed.0, self.placed.1, &self.placed.2) {
+        if (&wanted, &keys, &pages) == (&self.placed.0, &self.placed.1, &self.placed.2) {
             return;
         }
         let gone: Vec<u64> = self
@@ -2826,10 +2918,11 @@ impl Root {
             .filter(|instance| !wanted.contains_key(instance))
             .copied()
             .collect();
-        self.placed = (wanted.clone(), keys, pages.clone());
+        self.placed = (wanted.clone(), keys.clone(), pages.clone());
         self.panes.retain(|instance| wanted.contains_key(&instance));
         let seats = self.shared.seats.clone();
         let controls = self.controls.clone();
+        let home_over_all = self.over_all.home().clone();
         let stack = self.stack.read(cx);
         let [main_seat, notices_seat] =
             [stack.main(), stack.notices()].map(|seat| seat.map(|(_, instance)| instance));
@@ -2837,14 +2930,17 @@ impl Root {
             seats.update(cx, |seats, cx| seats.place(wanted.clone(), cx));
             for instance in wanted.keys() {
                 if let Some(seat) = seats.read(cx).seat(*instance) {
-                    let free = keys == Some(*instance);
+                    let free = keys.contains(instance);
                     let covered = !pages.contains(instance);
+                    let home = (over_all.filter(|_| !covered) == Some(*instance))
+                        .then(|| home_over_all.clone());
                     seat.update(cx, |seat, cx| {
-                        seat.set_keys_free(free, cx);
+                        seat.set_keys_free_in(home, free, cx);
                         seat.set_web_covered(covered, cx);
                         match Some(*instance) {
                             it if it == main_seat => seat.set_bar(networks::bar(), cx),
                             it if it == notices_seat => {}
+                            it if it == over_all => {}
                             _ => seat.set_row_ends(&controls, cx),
                         }
                     });
@@ -2879,8 +2975,7 @@ impl Root {
             self.drawer = None;
         }
         self.width = frame.width;
-        let (past, home_bar) = (frame.past, frame.home_bar);
-        self.place(frame.handle, frame.active, frame.body, past, home_bar, cx);
+        self.place(frame, cx);
         let on_settings = frame.page == Some(Page::Root(Tab::Account));
         let slides = self.moving.is_some() || self.paging.is_some();
         self.devices_shown &= on_settings || slides;
@@ -3541,7 +3636,8 @@ impl Render for Root {
         }
         let insets = ducktape_host::contract::os().insets(window);
         let safe = insets.effective();
-        let home_bar = match insets.ime.bottom > insets.safe_area.bottom {
+        let keyboard_is_up = insets.ime.bottom > insets.safe_area.bottom;
+        let home_bar = match keyboard_is_up {
             true => px(0.),
             false => safe.bottom,
         };
@@ -3565,6 +3661,7 @@ impl Render for Root {
         let now = motion::now(cx);
         let joining = self.drawn.joining(cx);
         let page = self.page(cx);
+        let over_all = self.drawn_over_all(keyboard_is_up, window, cx);
         let width = f32::from(viewport.width);
         self.frame = Some(Frame {
             handle: window.window_handle(),
@@ -3577,6 +3674,7 @@ impl Render for Root {
             home_bar,
             width,
             page: (!joining).then_some(page),
+            over_all: over_all.is_some() && !joining,
         });
         let root = div()
             .size_full()
@@ -3666,6 +3764,15 @@ impl Render for Root {
                     .child(shift(over, placed.top).opacity(placed.opacity))
             }
         };
+        root = root.children(over_all.map(|over_all| {
+            div()
+                .absolute()
+                .top(edges.top)
+                .left(edges.left)
+                .right(edges.right)
+                .bottom(edges.bottom)
+                .child(over_all)
+        }));
         if let Some(open) = networks_open {
             root = root.child(self.networks(open, width, edges, palette, window, cx));
         }
@@ -3738,6 +3845,7 @@ mod tests {
     mod notices_tab;
     mod notifications;
     mod one_move;
+    mod over_all;
     mod own_pages;
     mod pages;
     mod pressed;

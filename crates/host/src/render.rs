@@ -66,7 +66,7 @@ mod inputs;
 mod inspect;
 mod interactivity;
 mod keys;
-pub use keys::{on_the_way, passed_by_tab};
+pub use keys::{KeysHome, at_home, on_the_way, passed_by_tab};
 mod layout;
 pub(crate) use layout::bar;
 mod measure;
@@ -511,6 +511,8 @@ pub struct ViewTree {
     overlay_base: Option<anchored::Base>,
     popup_shown: Option<anchored::Shown>,
     over_window: bool,
+    /// Whether the view stays over every screen: beside what it draws, the pointer is of what lies beneath.
+    over_all: bool,
     /// Whether the view stands in a frame as tall as what it holds, in the flow of another's content.
     flows: bool,
     tip: Option<tips::Tip>,
@@ -679,6 +681,7 @@ impl ViewTree {
             overlay_base: None,
             popup_shown: None,
             over_window: false,
+            over_all: false,
             flows: false,
             tip: None,
             places: Default::default(),
@@ -706,6 +709,13 @@ impl ViewTree {
     pub fn set_over_window(&mut self, over_window: bool, cx: &mut Context<Self>) {
         if self.over_window != over_window {
             self.over_window = over_window;
+            cx.notify();
+        }
+    }
+
+    pub fn set_over_all(&mut self, over_all: bool, cx: &mut Context<Self>) {
+        if self.over_all != over_all {
+            self.over_all = over_all;
             cx.notify();
         }
     }
@@ -1079,6 +1089,11 @@ impl Render for ViewTree {
                 .min_w_0()
                 .min_h_0()
         };
+        let body = deferred::Layer(node, self.supplies.perf_key).into_any_element();
+        let body = match self.over_all {
+            true => body,
+            false => pointer::pane(cx.entity_id(), body),
+        };
         let pane = whole()
             .on_scroll(cx.listener(|tree, _, _, _| tree.acts(false)))
             .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acts(false)))
@@ -1086,10 +1101,7 @@ impl Render for ViewTree {
             .capture_key_down(cx.listener(|tree, _, _, _| tree.acts(true)))
             .child(self.motions.pane_mark())
             .children(mask)
-            .child(pointer::pane(
-                cx.entity_id(),
-                deferred::Layer(node, self.supplies.perf_key).into_any_element(),
-            ))
+            .child(body)
             // what nothing holds that stands, over the body or in the view's layer
             .children(ghosts)
             .children(left_sheet)

@@ -569,11 +569,11 @@ pub(super) mod tests {
 
     /// Answers the empty description: an op that takes nothing away.
     fn warning() -> methods::Description {
-        let lines = [
+        let lines = vec![
             ::describe::say!["The note is deleted"],
             ::describe::say!["It cannot be undone."],
         ];
-        methods::Description::warning(&[("en", &lines)])
+        methods::Description::warning([("en", lines)])
     }
 
     /// A warning module that says the note is deleted, whatever op it is asked of.

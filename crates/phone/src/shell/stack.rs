@@ -108,6 +108,20 @@ struct Main {
     showing: Option<String>,
 }
 
+/// `program` in `slot`, in a new seat where another view had it: whether it moved.
+fn seat(
+    slot: &mut Option<(&'static str, u64)>,
+    program: Option<&'static str>,
+    next: &mut u64,
+) -> bool {
+    if slot.map(|(seated, _)| seated) == program {
+        return false;
+    }
+    *slot = program.map(|program| (program, *next));
+    *next += 1;
+    true
+}
+
 /// The stack.
 #[derive(Debug)]
 pub struct Stack {
@@ -123,6 +137,8 @@ pub struct Stack {
     main_left: Option<KeptOpen>,
     /// The view the Notifications tab shows, and its seat.
     notices: Option<(&'static str, u64)>,
+    /// The view that stays over every screen, and its seat.
+    over_all: Option<(&'static str, u64)>,
 }
 
 impl Default for Stack {
@@ -138,6 +154,7 @@ impl Default for Stack {
             main: None,
             main_left: None,
             notices: None,
+            over_all: None,
         }
     }
 }
@@ -226,12 +243,16 @@ impl Stack {
 
     /// Whether the seat moved.
     pub(crate) fn seat_notices(&mut self, program: Option<&'static str>) -> bool {
-        if self.notices.map(|(seated, _)| seated) == program {
-            return false;
-        }
-        self.notices = program.map(|program| (program, self.next));
-        self.next += 1;
-        true
+        seat(&mut self.notices, program, &mut self.next)
+    }
+
+    pub(crate) fn over_all(&self) -> Option<(&'static str, u64)> {
+        self.over_all
+    }
+
+    /// Whether the seat moved.
+    pub(crate) fn seat_over_all(&mut self, program: Option<&'static str>) -> bool {
+        seat(&mut self.over_all, program, &mut self.next)
     }
 
     pub(crate) fn main_wakes(&mut self) -> Option<(&'static str, u64, String)> {
@@ -554,6 +575,7 @@ impl Stack {
         self.main = None;
         self.main_left = None;
         self.notices = None;
+        self.over_all = None;
         self.tab = Tab::Home;
         self.roots_ahead.clear();
     }

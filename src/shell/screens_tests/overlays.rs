@@ -1008,17 +1008,17 @@ fn stops() -> InEach<consent::Card> {
         own: Some(7),
     };
     let scout = || Value::Account(12);
-    let takes = consent::Takes::Away(describe::Description::warning(&[
+    let takes = consent::Takes::Away(describe::Description::warning([
         (
             "en",
-            &[
+            vec![
                 say![scout(), " stops for good"],
                 say!["Nothing brings it back."],
             ],
         ),
         (
             "ko",
-            &[
+            vec![
                 say![scout(), " 계정이 영구히 멈춥니다"],
                 say!["되돌릴 수 없습니다."],
             ],

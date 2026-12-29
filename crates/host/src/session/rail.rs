@@ -7,7 +7,7 @@
 use super::{Session, SessionEvent};
 use crate::runtime::menus::Placed;
 use crate::runtime::{
-    Link, Names, Network, ProgramList, RailRow, Roster, SidebarSays, SpotlightOffer,
+    Link, Names, Network, ProgramList, RailRow, Roster, SidebarSays, SidebarSeats, SpotlightOffer,
 };
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words};
@@ -58,6 +58,7 @@ pub struct Rail {
     start: SidebarSays,
     notices: Option<&'static str>,
     placed: Placed,
+    over_all: SidebarSeats,
     shortcuts: Vec<Hears>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
@@ -132,6 +133,7 @@ impl Rail {
             spotlights: network.spotlights(&roster),
             start: network.start(&roster),
             notices: network.notices(&roster),
+            over_all: network.over_all(&roster),
             shortcuts: network.shortcuts(&roster),
             badges: BTreeMap::new(),
             list: roster.list(),
@@ -267,6 +269,17 @@ impl Rail {
         }
     }
 
+    /// The program whose view the shell seats over every screen ([`Network::over_all`]), where the one
+    /// of `seated` stands now: it stays until the network says otherwise.
+    pub fn over_all(&self, seated: Option<&'static str>) -> Option<&'static str> {
+        match self.over_all {
+            _ if self.list == ProgramList::Coming => seated,
+            SidebarSeats::Unread => seated,
+            SidebarSeats::Nobody => None,
+            SidebarSeats::View(program) => Some(program),
+        }
+    }
+
     pub fn shortcuts(&self) -> &[Hears] {
         &self.shortcuts
     }
@@ -325,6 +338,7 @@ impl Rail {
         let spotlights = self.network.spotlights(&self.roster);
         let start = self.network.start(&self.roster);
         let notices = self.network.notices(&self.roster);
+        let over_all = self.network.over_all(&self.roster);
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
         let names = self.roster.names();
@@ -337,13 +351,14 @@ impl Rail {
                 &*self.names,
                 &self.placed,
             )
-            && (notices, list, recalls) == (self.notices, self.list, self.recalls);
+            && (notices, over_all) == (self.notices, self.over_all)
+            && (list, recalls) == (self.list, self.recalls);
         if unmoved {
             return false;
         }
         (self.rows, self.spotlights) = (rows, spotlights);
         (self.start, self.shortcuts) = (start, shortcuts);
-        (self.notices, self.placed) = (notices, placed);
+        (self.notices, self.placed, self.over_all) = (notices, placed, over_all);
         (self.list, self.recalls) = (list, recalls);
         self.names = Arc::new(names);
         cx.notify();
