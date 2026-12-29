@@ -191,6 +191,10 @@ change is staged out of `main`'s line.
 - An answer off a socket wakes a gpui test from such a thread too, so a session in a test asks no node:
   nothing answers whatever `still` (`crates/host/src/session/mod.rs`) reaches, its client included. A
   test whose node answers hands its session that node (`Session::status_through`, `client_through`).
+- Tests that draw real pictures share the process's one graphics device and go one after another: a
+  `WgpuHeadlessRenderer` keeps the device to its thread until it is dropped. A test that keeps textures of
+  the device longer than its renderer holds a `gpui_wgpu::HeadlessTurn` of its own, as `rendering_app` does
+  (`crates/host/src/render/tests/picture_pixels.rs`).
 - The headless browser's runner ends a run by time alone, and counts the module's loading, which a
   full machine makes slow. `ops/web/test.sh` sets that limit where only a page that never loads
   reaches it.

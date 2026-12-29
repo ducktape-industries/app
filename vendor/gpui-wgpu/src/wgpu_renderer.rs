@@ -2493,6 +2493,8 @@ pub struct WgpuHeadlessRenderer {
     /// `None` when the device supports neither timestamp nor pipeline statistics queries.
     #[cfg(feature = "bench-support")]
     gpu_frame_profiler: Option<GpuFrameProfiler>,
+    // ducktape: the last field, so that all above is dropped before another thread's turn
+    _turn: crate::HeadlessTurn,
 }
 
 /// Measures frames submitted by `render_scene` with GPU queries: a start and end
@@ -2713,7 +2715,8 @@ impl QueryPool {
 ))]
 impl WgpuHeadlessRenderer {
     pub fn new() -> anyhow::Result<Self> {
-        let (context, target_format) = WgpuContext::new_headless()?;
+        let turn = crate::HeadlessTurn::take();
+        let (context, target_format) = turn.context()?;
         // The device may be shared with earlier renderers; observe only errors raised from
         // here on, including any while this renderer builds its pipelines.
         let observed_error_generation = context.errors().current_generation();
@@ -2738,6 +2741,7 @@ impl WgpuHeadlessRenderer {
             observed_error_generation,
             #[cfg(feature = "bench-support")]
             gpu_frame_profiler,
+            _turn: turn,
         })
     }
 
@@ -2933,16 +2937,20 @@ impl WgpuHeadlessRenderer {
                     log::error!("Headless readback receiver was dropped before mapping completed");
                 }
             });
-        self.core
-            .resources
-            .device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(std::time::Duration::from_secs(30)),
-            })
+        // ducktape: until it is drawn, however busy the machine. One wait on GL ends after about
+        // two seconds, whatever it is given.
+        let drawn = wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        };
+        let mut waited = self.core.resources.device.poll(drawn.clone());
+        while matches!(waited, Err(wgpu::PollError::Timeout)) {
+            waited = self.core.resources.device.poll(drawn.clone());
+        }
+        waited
             .map_err(|error| anyhow::anyhow!("Failed to wait for headless rendering: {error}"))?;
         receiver
-            .recv_timeout(std::time::Duration::from_secs(30))
+            .recv()
             .map_err(|error| anyhow::anyhow!("Failed to receive headless mapping result: {error}"))?
             .map_err(|error| anyhow::anyhow!("Failed to map headless readback buffer: {error}"))?;
         self.check_gpu_errors()?;

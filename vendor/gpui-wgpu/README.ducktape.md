@@ -84,3 +84,13 @@ Published sources and the Apache-2.0 license retained.
   the page does with them is in `vendor/gpui-web/README.ducktape.md` (The page draws on after its graphics are lost).
   Files: `src/wgpu_context.rs`, `src/wgpu_renderer.rs`, `src/wgpu_atlas.rs`.
   Tests: none, the renderer is made on a graphics device.
+- **One thread at a time draws with the headless device.** Every headless renderer of a process shares one device.
+  wgpu locks a GL device for each thing it does there and panics in a thread that has waited six seconds for that
+  lock, so on a busy machine a test that drew could fail because another one was drawing. A renderer now holds
+  the device for as long as it lives (`HeadlessTurn`), and a thread may have several. A device for each thread is
+  no way out: with one each, the test program ended with signal 11 in 21 of 72 rounds on a busy machine. A picture
+  is read back however long it takes to draw: the published wait gives up after 30 seconds, and on GL after about
+  two.
+  Files: `src/headless_turn.rs`, `src/wgpu_context.rs`, `src/gpui_renderer_wgpu.rs`, `src/wgpu_renderer.rs`.
+  Tests: `crates/host/src/render/tests/picture_pixels.rs`:
+  `a_renderer_has_the_device_to_itself_until_the_last_of_its_thread_goes`.

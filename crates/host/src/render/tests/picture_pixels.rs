@@ -1,9 +1,9 @@
 //! Pictures as a real renderer draws them: wgpu's headless renderer (Mesa's software one on a box with
 //! no GPU) draws what the window painted, and the test reads its pixels back. A process has one such
-//! device and wgpu panics in a thread that waits seconds for it, so one app at a time holds `DEVICE`.
+//! device, which each renderer has to itself (`gpui_wgpu::HeadlessTurn`).
 use super::*;
 use gpui_kit::{AssetSource, HeadlessAppContext, PlatformHeadlessRenderer};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use gpui_wgpu::HeadlessTurn;
 
 const SQUARE: &[u8] =
     br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M0 0h24v24H0z"/></svg>"#;
@@ -11,11 +11,10 @@ const WHITE: [u8; 4] = [255, 255, 255, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
-static DEVICE: Mutex<()> = Mutex::new(());
-
+/// Its pictures' textures may outlive its windows' renderers, so it holds a turn of its own.
 pub(in crate::render) struct RenderingApp {
     cx: HeadlessAppContext,
-    _device: MutexGuard<'static, ()>,
+    _turn: HeadlessTurn,
 }
 
 impl std::ops::Deref for RenderingApp {
@@ -33,7 +32,7 @@ impl std::ops::DerefMut for RenderingApp {
 }
 
 pub(in crate::render) fn rendering_app(assets: Arc<dyn AssetSource>) -> RenderingApp {
-    let device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
+    let turn = HeadlessTurn::take();
     let text = Arc::new(crate::fonts::font_fallback::text_system());
     let mut cx = HeadlessAppContext::with_platform(text, assets, || {
         let renderer: Box<dyn PlatformHeadlessRenderer> =
@@ -41,10 +40,7 @@ pub(in crate::render) fn rendering_app(assets: Arc<dyn AssetSource>) -> Renderin
         Ok(Some(renderer))
     });
     cx.update(gpui_kit::init);
-    RenderingApp {
-        cx,
-        _device: device,
-    }
+    RenderingApp { cx, _turn: turn }
 }
 
 fn glyph(style: gpui_kit::Div) -> wire::Node {
@@ -875,6 +871,20 @@ fn portrait_in_a_square(object_fit: wire::ImageObjectFit) -> [[u8; 4]; 3] {
         children: vec![picture],
     });
     painted_at(div(), face, [(2, 20), (20, 20), (20, 47)])
+}
+
+#[test]
+fn a_renderer_has_the_device_to_itself_until_the_last_of_its_thread_goes() {
+    let another_thread_may_draw = || {
+        let asked = std::thread::spawn(|| HeadlessTurn::try_take().is_some());
+        asked.join().unwrap()
+    };
+    let first = gpui_wgpu::WgpuHeadlessRenderer::new().unwrap();
+    let second = gpui_wgpu::WgpuHeadlessRenderer::new().unwrap();
+    assert!(!another_thread_may_draw(), "beside two renderers");
+    drop(first);
+    assert!(!another_thread_may_draw(), "beside the one that is left");
+    drop(second);
 }
 
 #[test]
