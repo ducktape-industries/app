@@ -220,6 +220,10 @@ pub async fn vouched_for(
 pub fn unreached(reaching: &Reaching) -> Phrase {
     match reaching {
         Reaching::Seeking | Reaching::Linked => Phrase::default(),
+        Reaching::Offline => {
+            let device = crate::contract::os().facts().device_noun;
+            phrase!(this_device_is_offline_now, device)
+        }
         Reaching::Unstarted(why) => phrase!(this_device_could_not_start, why),
         Reaching::Unmet(steps) if steps.is_empty() => phrase!(this_network_names_no_server),
         Reaching::Unmet(steps) => {

@@ -6,7 +6,7 @@ mod native;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use native::{Answer, Lost, Net, SOCKET_TAKES_HEADERS, takes_over};
 #[cfg(not(target_family = "wasm"))]
-pub use native::{Settled, Socket};
+pub use native::{Settled, Socket, is_offline};
 
 #[cfg(target_family = "wasm")]
 mod web;

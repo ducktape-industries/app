@@ -8,7 +8,7 @@ use super::row::{Line, Row};
 use ducktape_host::backend::HeardDoor;
 use ducktape_host::contract::{Door, LOCAL_NETWORK_ON_A_MAC};
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::Direct;
+use ducktape_host::session::{Direct, Silence};
 use gpui_kit::{Div, Stateful};
 use noded_client::wire::OnRouter;
 
@@ -26,7 +26,7 @@ pub(super) fn rows(
         _ => heard.map(|heard| heard.at),
     };
     let ink = match direct {
-        Direct::Opening | Direct::Open => palette.muted(),
+        Direct::Opening | Direct::Open | Direct::Offline => palette.muted(),
         Direct::Absent | Direct::Barred | Direct::Unlisted | Direct::Failed(_) => palette.danger(),
     };
     let (title, said) = this_end(direct, door.as_ref(), t);
@@ -60,6 +60,10 @@ fn this_end(direct: &Direct, door: Option<&Door>, t: Tongue) -> (Words, Option<W
         Direct::Barred => barred(door, t),
         Direct::Absent => say!(t, its_computer_is_asleep_off),
         Direct::Unlisted => say!(t, server_that_tells_where_node),
+        Direct::Offline => {
+            let said = Silence::Offline.caption("", t);
+            return (say!(t, no_link_to_node), said);
+        }
         Direct::Failed(why) => why.said(t),
     };
     let title = say!(t, no_link_to_node);
@@ -177,6 +181,13 @@ mod tests {
                 .to_string()
                 .starts_with("그 컴퓨터가 잠들었거나")
         );
+    }
+
+    #[test]
+    fn a_link_looked_for_with_no_way_out_is_the_phones_to_mend() {
+        let (_, said) = this_end(&Direct::Offline, None, Tongue::ENGLISH);
+        let said = said.unwrap().to_string();
+        assert!(said.ends_with(" is offline"), "{said}");
     }
 
     #[test]

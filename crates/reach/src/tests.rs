@@ -36,6 +36,26 @@ fn a_halo_key_cut_off_as_it_was_written_is_made_again() {
     }
 }
 
+#[test]
+fn a_look_up_nothing_answered_while_the_device_had_no_way_out_says_so_and_no_more() {
+    let of = |steps: &[Unmet]| -> Vec<(String, Unmet)> {
+        let at = |step: &Unmet| ("meet.example:9100".to_owned(), *step);
+        steps.iter().map(at).collect()
+    };
+    let unanswered = of(&[Unmet::Unreached, Unmet::Unreached]);
+    let some_answered = of(&[Unmet::Unreached, Unmet::Unlinked]);
+    assert_eq!(came_to(unanswered.clone(), true), Reaching::Offline);
+    assert_eq!(
+        came_to(unanswered.clone(), false),
+        Reaching::Unmet(unanswered)
+    );
+    assert_eq!(
+        came_to(some_answered.clone(), true),
+        Reaching::Unmet(some_answered)
+    );
+    assert_eq!(came_to(Vec::new(), true), Reaching::Unmet(Vec::new()));
+}
+
 #[tokio::test]
 async fn a_connection_crosses_to_the_opened_stream_both_ways() {
     let (local, mut asker) = tokio::io::duplex(64);

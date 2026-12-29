@@ -355,6 +355,7 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     assert!(at_home.contains("Ducktape node"), "{at_home}");
     assert!(failed(&[outside, Unmet::Declined]).contains("turned this device down"));
     assert_eq!(of(&[Unmet::Unreached, Unmet::Unreached]), Direct::Unlisted);
+    assert_eq!(Direct::of(&Reaching::Offline), Direct::Offline);
     let one_answered = failed(&[Unmet::Unreached, Unmet::Declined]);
     assert!(one_answered.contains("turned this device down"));
 }
@@ -2670,6 +2671,59 @@ fn why_a_node_is_silent_is_read_off_the_way_to_it_and_stands_while_it_is_tried_a
     cx.run_until_parked();
     assert_eq!(state(&session, cx).link, Link::Connected);
     assert_eq!(told(cx), None);
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_look_up_made_while_offline_explains_nothing_once_the_device_is_back(cx: &mut TestAppContext) {
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    type Failure = fn() -> noded_client::Error;
+    let failure: Rc<Cell<Option<Failure>>> = Rc::default();
+    let fails = failure.clone();
+    let answer = move |_| {
+        fails
+            .get()
+            .map_or_else(|| Ok(testnet(7)), |error| Err(error()))
+    };
+    let (session, _, heads) = following(answer, cx);
+    let looked_for = Rc::new(Cell::new(0));
+    let looks = looked_for.clone();
+    session.update(cx, |session, _| {
+        session.links_looked_for_through(move || looks.set(looks.get() + 1));
+    });
+    heads.send(7);
+    let missed = |error: Failure, cx: &mut TestAppContext| {
+        failure.set(Some(error));
+        heads.fail(error());
+        cx.run_until_parked();
+        state(&session, cx).link
+    };
+    let moves = |now: Reaching, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| session.direct_moved(&now, cx));
+        state(&session, cx).link
+    };
+    let retried = |cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| session.poll_now(cx));
+        let at_once = state(&session, cx).link;
+        cx.run_until_parked();
+        [at_once, state(&session, cx).link]
+    };
+    let no_route = || noded_client::Error::Offline(own("no route"));
+    let silent = || noded_client::Error::Unreachable(own("no way opened"));
+    let offline = || Link::Away(Silence::Offline);
+    let unexplained = || Link::Away(Silence::Unexplained);
+    assert_eq!(missed(no_route, cx), offline());
+    assert_eq!(moves(Reaching::Offline, cx), offline());
+    assert_eq!(retried(cx), [offline(), offline()]);
+    assert_eq!(looked_for.get(), 0, "looked for with no way out");
+    assert_eq!(missed(silent, cx), unexplained());
+    assert_eq!(looked_for.get(), 1, "the way is not looked for anew");
+    assert_eq!(retried(cx), [unexplained(), unexplained()]);
+    assert_eq!(looked_for.get(), 1, "the look-up under way is dropped");
+    assert_eq!(moves(Reaching::Seeking, cx), unexplained());
+    let unlisted = moves(stopped_at(Unmet::Unreached), cx);
+    assert_eq!(unlisted, Link::Away(Silence::Unlisted));
 }
 
 #[cfg(feature = "reach")]

@@ -1362,7 +1362,9 @@ are looked up, so it is asleep, off or offline, and when it last answered; that
 it was found and a network on the way lets nothing through; that nothing says
 where it is; or that this device is offline. The session reads them off how the
 way to the node goes (`Session::explained`, over `reach::Direct`) and the last
-answer off the network's record. They stand beside the network's name and the
+answer off the network's record. A look-up nothing answered while the device was
+offline says that and no more of the node (`Reaching::Offline`), and once an ask
+finds the device back online, the way is looked for anew. They stand beside the network's name and the
 bar's dot, over the sidebar's search and in the phone's header, and a view asks
 for them as `host.network_away`, none while the node answers: an empty pane says
 them in place of its program, and a room beside the messages that wait

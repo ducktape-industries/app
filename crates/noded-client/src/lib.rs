@@ -38,7 +38,7 @@ pub mod words;
 
 pub use listing::Listing;
 #[cfg(not(target_family = "wasm"))]
-pub use net::{Settled, Socket};
+pub use net::{Settled, Socket, is_offline};
 pub use session::LaneSaid;
 
 use abi::{BlobId, Refusal};

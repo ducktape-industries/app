@@ -754,7 +754,7 @@ fn too_late() -> io::Error {
 
 /// Whether this device has no way out to the internet. A lookup or a computer that fails says nothing of that, since
 /// either does while the device is online.
-fn is_offline() -> bool {
+pub fn is_offline() -> bool {
     let out: [(IpAddr, IpAddr); 2] = [
         (
             Ipv4Addr::UNSPECIFIED.into(),

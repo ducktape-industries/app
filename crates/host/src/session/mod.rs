@@ -517,6 +517,7 @@ pub mod tests {
             access: std::rc::Rc::new(access),
             door: std::rc::Rc::new(|_: &str| futures::future::pending().boxed_local()),
             client: std::rc::Rc::new(client),
+            links_may_have_ended: std::rc::Rc::new(|| ()),
         }
     }
 

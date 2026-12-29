@@ -77,6 +77,8 @@ pub enum Direct {
     Absent,
     /// Nothing that would introduce the node answered.
     Unlisted,
+    /// This device was offline as it was looked for, so nothing was found out of the node.
+    Offline,
     /// What else keeps it shut.
     Failed(Phrase),
 }
@@ -87,6 +89,7 @@ impl Direct {
         let steps: &[(String, Unmet)] = match reaching {
             Reaching::Seeking => return Self::Opening,
             Reaching::Linked => return Self::Open,
+            Reaching::Offline => return Self::Offline,
             Reaching::Unstarted(_) => &[],
             Reaching::Unmet(steps) => steps.as_slice(),
         };
@@ -324,8 +327,9 @@ pub type DoorAnswer =
 pub type ClientSource = Rc<dyn Fn(&backend::NetworkSeat, &str) -> backend::RpcClient>;
 
 /// How a session reaches a node: the status asks, the heads, the access info, the door and the
-/// client of the node this device follows at each origin, and the status of whatever node answers
-/// at an address itself.
+/// client of the node this device follows at each origin, the status of whatever node answers
+/// at an address itself, and the word that this device's own links may have ended, which has the
+/// way to each node looked for anew.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
@@ -334,6 +338,7 @@ pub struct Reach {
     pub access: Rc<dyn Fn(&str) -> AccessSource>,
     pub door: Rc<dyn Fn(&str) -> DoorAnswer>,
     pub client: ClientSource,
+    pub links_may_have_ended: Rc<dyn Fn()>,
 }
 
 /// What every Net hands its Session from `Common`: the nodes this device knows and how it reaches
@@ -356,6 +361,10 @@ impl Reach {
             access: Rc::new(Session::access_source),
             door: Rc::new(Session::door_answer),
             client: Rc::new(client),
+            links_may_have_ended: Rc::new(|| {
+                #[cfg(feature = "reach")]
+                backend::reach::links_may_have_ended();
+            }),
         }
     }
 
@@ -581,6 +590,11 @@ impl Session {
     #[cfg(any(test, feature = "test-support"))]
     pub fn door_through(&mut self, door: impl Fn() -> DoorAnswer + 'static) {
         self.reach.door = Rc::new(move |_: &str| door());
+    }
+
+    #[cfg(all(test, feature = "reach"))]
+    pub(super) fn links_looked_for_through(&mut self, links_may_have_ended: impl Fn() + 'static) {
+        self.reach.links_may_have_ended = Rc::new(links_may_have_ended);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1892,8 +1906,13 @@ impl Session {
         let in_hand = self.state.connected;
         if in_hand {
             let link = self.own_node(cx).map_or(link, Link::Down);
+            let was_offline = self.state.link == Link::Away(Silence::Offline);
+            let is_back_online = was_offline && link == Link::Away(Silence::Unexplained);
             let link = self.explained(link, cx);
             self.edit(|state| state.link = link, cx);
+            if is_back_online {
+                (self.reach.links_may_have_ended)();
+            }
             self.look_at_its_node(cx);
         }
     }
@@ -1916,7 +1935,7 @@ impl Session {
             Some(Direct::Barred) => Silence::Barred,
             Some(Direct::Unlisted) => Silence::Unlisted,
             Some(Direct::Opening) => known.cloned().unwrap_or_default(),
-            Some(Direct::Open | Direct::Failed(_)) | None => Silence::Unexplained,
+            Some(Direct::Open | Direct::Offline | Direct::Failed(_)) | None => Silence::Unexplained,
         })
     }
 
@@ -2011,9 +2030,12 @@ impl Session {
         }
     }
 
+    /// That this device is offline stands until an ask says otherwise.
     fn reach_again(&mut self, cx: &mut Context<Self>) {
-        let link = self.explained(Link::Away(Silence::Unexplained), cx);
-        self.edit(|state| state.link = link, cx);
+        if self.state.link != Link::Away(Silence::Offline) {
+            let link = self.explained(Link::Away(Silence::Unexplained), cx);
+            self.edit(|state| state.link = link, cx);
+        }
         self.start_follow(true, cx);
     }
 
@@ -2097,8 +2119,7 @@ impl Session {
             }
             Foreground if resumes => {
                 self.connects_anew();
-                #[cfg(feature = "reach")]
-                backend::reach::links_may_have_ended();
+                (self.reach.links_may_have_ended)();
                 self.start_follow(true, cx);
                 if let (Some(roles), Some(client)) = (self.armed.clone(), self.client.clone()) {
                     client.heard_roles(&roles);
@@ -2118,8 +2139,7 @@ impl Session {
             client.way_lost();
         }
         self.network.live_way_lost();
-        #[cfg(feature = "reach")]
-        backend::reach::links_may_have_ended();
+        (self.reach.links_may_have_ended)();
     }
 
     /// Lets go of the connections kept to ask the node over (`Client::connects_anew`).

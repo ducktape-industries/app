@@ -49,6 +49,9 @@ pub enum Reaching {
     Seeking,
     Linked,
     Unmet(Vec<(String, Unmet)>),
+    /// Nothing answered while this device had no way out, which says nothing of what was asked. It stands until the
+    /// node is heard of or the way is looked for anew ([`Reach::links_may_have_ended`]).
+    Offline,
     Unstarted(Phrase),
 }
 
@@ -574,6 +577,7 @@ async fn met(
     loop {
         let mut changes = halo.link_changes(node);
         changes.borrow_and_update();
+        let began_offline = noded_client::is_offline();
         let Err(unmet) = halo.sought(node).await else {
             return true;
         };
@@ -582,8 +586,17 @@ async fn met(
             return false;
         }
         let named = unmet.iter().map(|(key, step)| (at(key), *step));
-        report.send_replace(Reaching::Unmet(named.collect()));
+        let was_offline = began_offline || noded_client::is_offline();
+        report.send_replace(came_to(named.collect(), was_offline));
         let _ = changes.changed().await;
+    }
+}
+
+fn came_to(steps: Vec<(String, Unmet)>, was_offline: bool) -> Reaching {
+    let is_unanswered = steps.iter().all(|(_, step)| *step == Unmet::Unreached);
+    match was_offline && !steps.is_empty() && is_unanswered {
+        true => Reaching::Offline,
+        false => Reaching::Unmet(steps),
     }
 }
 
