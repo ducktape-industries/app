@@ -33,7 +33,7 @@ pub enum Fetch {
     Corrupt,
     Collision(BlobId),
     Refused(String),
-    /// The key that signs the question did not sign it.
+    /// The key that signs the question did not sign it, or isn't open and the node refused what stood in for it.
     Unsigned(Phrase),
     Unreadable(String),
 }
@@ -473,6 +473,7 @@ pub(crate) fn fetch_error(error: noded_client::Error) -> Fetch {
     match error {
         noded_client::Error::Refused(refusal) => Fetch::Refused(refusal.sentence),
         noded_client::Error::Decode(refusal) => Fetch::Unreadable(refusal.sentence),
+        noded_client::Error::StandIn(why) => Fetch::Unsigned(why.0),
         noded_client::Error::Unreachable(why)
         | noded_client::Error::Offline(why)
         | noded_client::Error::Transport(why) => Fetch::Unreachable(why),

@@ -382,7 +382,14 @@ programs and then moves the pin here.
   there were none. What a network takes from a key on no account is asked with
   whether it is on one (`Account::resolve`), so that step comes up knowing it.
   The app reaches a node before its key opens, and before it has an account, so
-  there what it asks is refused at first. No read asks again for itself: every
+  there what it asks is refused at first. Said to a reader that only stands in
+  for a key yet to open, that is no word of this device, and a view hears of it
+  as of any other thing that waits for that key (`NetworkSeat::stood_in`,
+  `Error::StandIn`): what it last heard stands, and so does a message it holds
+  for the network. A read that cannot say who asks, since the way to the node
+  ended while it proved the block it signs over, is not asked at all
+  (`Client::pass`, `crates/noded-client/src/lib.rs`), or the node would refuse
+  this device as a stranger. No read asks again for itself: every
   client of a network tells whose key its node refused (`NetworkSeat::client`,
   `crates/host/src/backend/session.rs`), whatever was asked over it, and the
   session alone has everything asked again. It keeps who has read since the

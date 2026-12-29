@@ -37,14 +37,6 @@ enum Watched {
 }
 
 impl Watched {
-    fn of(outcome: Outcome) -> Self {
-        match outcome {
-            Outcome::Answered(bytes) => Watched::Answered(bytes),
-            Outcome::Moved => Watched::Moved,
-            Outcome::Refused(refusal) => Watched::Refused(said(refusal)),
-        }
-    }
-
     fn item(self) -> (Answer, bool) {
         match self {
             Watched::Answered(bytes) => (Ok(wire::encode(&methods::Pushed(Some(bytes)))), false),
@@ -53,10 +45,6 @@ impl Watched {
             Watched::Ended(refusal) => (Err(refusal), true),
         }
     }
-}
-
-fn said(refusal: abi::Refusal) -> wire::Error {
-    wire::Error::new(refusal.reason, refusal.sentence)
 }
 
 pub(super) fn delivered(pending: Option<Delivery>, item: Delivery) -> Delivery {
@@ -457,10 +445,11 @@ impl Pushing<'_> {
                     }
                     return;
                 }
-                self.refused(id, &refusal);
-                self.deliver(None, [(id, Watched::Ended(said(refusal)))]);
+                self.deliver(None, [(id, Watched::Ended(self.refused(id, refusal)))]);
             }
-            Pushed::Answer { id, outcome, .. } => self.deliver(None, [(id, Watched::of(outcome))]),
+            Pushed::Answer { id, outcome, .. } => {
+                self.deliver(None, [(id, self.watched_of(id, outcome))])
+            }
             Pushed::Seed { .. } | Pushed::Seeded { .. } => {}
             Pushed::Block {
                 height,
@@ -473,28 +462,35 @@ impl Pushing<'_> {
                 writes,
                 answers,
             } => {
-                for (id, outcome) in &answers {
-                    if let Outcome::Refused(refusal) = outcome {
-                        self.refused(*id, refusal);
-                    }
-                }
                 let change = (!writes.is_empty()).then(|| {
                     let keys = writes.into_iter().map(|(key, _)| key).collect();
                     Ok(wire::encode(&Some(methods::Change { height, keys })))
                 });
                 let answers = answers
                     .into_iter()
-                    .map(|(id, outcome)| (id, Watched::of(outcome)));
+                    .map(|(id, outcome)| (id, self.watched_of(id, outcome)))
+                    .collect::<Vec<_>>();
                 self.deliver(change, answers);
             }
         }
     }
 
-    fn refused(&self, id: u32, refusal: &abi::Refusal) {
-        let table = lock(&self.standings.table);
-        if let Some(standing) = table.held.get(&id) {
-            self.client.refused(&standing.key, refusal);
+    fn watched_of(&self, id: u32, outcome: Outcome) -> Watched {
+        match outcome {
+            Outcome::Answered(bytes) => Watched::Answered(bytes),
+            Outcome::Moved => Watched::Moved,
+            Outcome::Refused(refusal) => Watched::Refused(self.refused(id, refusal)),
         }
+    }
+
+    fn refused(&self, id: u32, refusal: abi::Refusal) -> wire::Error {
+        let table = lock(&self.standings.table);
+        let key = table.held.get(&id).map(|standing| standing.key.clone());
+        drop(table);
+        refused(match key {
+            Some(key) => self.client.refused(&key, refusal),
+            None => noded_client::Error::Refused(refusal),
+        })
     }
 
     fn may_ask_again(&self, id: u32) -> bool {

@@ -2167,7 +2167,7 @@ async fn reads_by(
 
 fn refused_to(key: &[u8], client: &crate::backend::RpcClient, cx: &mut TestAppContext) {
     let sentence = "this network answers its own accounts alone";
-    client.refused(key, &abi::Refusal::new(abi::reason::UNAUTHORIZED, sentence));
+    client.refused(key, abi::Refusal::new(abi::reason::UNAUTHORIZED, sentence));
     cx.run_until_parked();
 }
 

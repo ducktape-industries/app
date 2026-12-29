@@ -64,7 +64,7 @@ impl From<Error> for Unanswered {
     fn from(error: Error) -> Self {
         match error {
             Error::Refused(refusal) => Unanswered::Refused(refusal),
-            error @ Error::Decode(_) => Unanswered::Unasked(error.said()),
+            error @ (Error::Decode(_) | Error::StandIn(_)) => Unanswered::Unasked(error.said()),
             error => Unanswered::Unreached(error.said()),
         }
     }

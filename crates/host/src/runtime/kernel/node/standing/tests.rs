@@ -75,7 +75,7 @@ fn an_ended_standing_is_told_once_asked_no_more_and_gone_with_its_last_holder() 
 }
 
 #[tokio::test]
-async fn a_standing_refused_to_its_reader_tells_whose_key_that_was() {
+async fn a_standing_refused_to_its_reader_tells_whose_key_that_was_and_is_heard_as_its_word() {
     let network = crate::runtime::roster::Network::new();
     let seat = crate::backend::test_seat("standing-network");
     let node = Node {
@@ -83,42 +83,55 @@ async fn a_standing_refused_to_its_reader_tells_whose_key_that_was() {
         ..node(&network)
     };
     let refusals = seat.seats().refusals();
-    let standings = Arc::new(Standings::default());
-    let followers = Arc::new(Mutex::new(Fanout {
-        slots: Vec::new(),
-        newest: None,
-        ended: false,
-    }));
-    let pushing = Pushing {
-        client: &node.client,
-        program: "chat",
-        hears: Hears::NoKey,
-        followers: &followers,
-        standings: &standings,
-    };
-    let held = [b"asked", b"moved", b"heavy"].map(|body| standings.hold(body, &node));
-    let refused = |reason: &str| Outcome::Refused(abi::Refusal::new(reason, "no"));
-    let asked = Pushed::Answer {
-        id: held[0].id,
-        height: 1,
-        outcome: refused(abi::reason::UNAUTHORIZED),
-    };
-    let moved = Pushed::Flushed {
-        height: 2,
-        writes: Vec::new(),
-        answers: vec![
-            (held[1].id, refused(abi::reason::UNAUTHORIZED)),
-            (held[2].id, refused(abi::reason::UNSUPPORTED)),
-        ],
-    };
-    let reader = crate::backend::RefusedReader {
-        chain: seat.chain().to_owned(),
-        key: node.signer().public_key(),
-    };
-    for pushed in [asked, moved] {
-        let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
-        pushing.heard(pushed, &mut sent, &mut parked).await;
-        assert_eq!(refusals.try_recv(), Ok(reader.clone()));
-        assert!(refusals.try_recv().is_err());
+    for (its_key_opens, heard) in [
+        (false, abi::reason::UNAUTHORIZED),
+        (true, refusal::SESSION_LOCKED),
+    ] {
+        let person = crate::backend::Asks::Person;
+        let client = crate::backend::rpc_client("");
+        let _opens = its_key_opens.then(|| seat.open_key(client, "", false, person));
+        let standings = Arc::new(Standings::default());
+        let followers = Arc::new(Mutex::new(Fanout {
+            slots: Vec::new(),
+            newest: None,
+            ended: false,
+        }));
+        let pushing = Pushing {
+            client: &node.client,
+            program: "chat",
+            hears: Hears::NoKey,
+            followers: &followers,
+            standings: &standings,
+        };
+        let held = [b"asked", b"moved", b"heavy"].map(|body| standings.hold(body, &node));
+        let refused = |reason: &str| Outcome::Refused(abi::Refusal::new(reason, "no"));
+        let asked = Pushed::Answer {
+            id: held[0].id,
+            height: 1,
+            outcome: refused(abi::reason::UNAUTHORIZED),
+        };
+        let moved = Pushed::Flushed {
+            height: 2,
+            writes: Vec::new(),
+            answers: vec![
+                (held[1].id, refused(abi::reason::UNAUTHORIZED)),
+                (held[2].id, refused(abi::reason::UNSUPPORTED)),
+            ],
+        };
+        let reader = crate::backend::RefusedReader {
+            chain: seat.chain().to_owned(),
+            key: node.signer().public_key(),
+        };
+        for pushed in [asked, moved] {
+            let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
+            pushing.heard(pushed, &mut sent, &mut parked).await;
+            assert_eq!(refusals.try_recv(), Ok(reader.clone()));
+            assert!(refusals.try_recv().is_err());
+        }
+        let codes = held.each_ref().map(|held| match standings.last(held.id) {
+            Some((_, Watched::Refused(refused) | Watched::Ended(refused))) => refused.code,
+            _ => panic!("no refusal"),
+        });
+        assert_eq!(codes, [heard, heard, abi::reason::UNSUPPORTED]);
     }
 }

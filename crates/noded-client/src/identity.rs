@@ -192,6 +192,7 @@ async fn numbered(
 fn unauthorized(asked: &Asked) -> bool {
     match asked {
         Asked::Node(Error::Refused(refusal)) => refusal.reason == abi::reason::UNAUTHORIZED,
+        Asked::Node(Error::StandIn(_)) => true,
         _ => false,
     }
 }

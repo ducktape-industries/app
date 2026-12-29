@@ -352,7 +352,9 @@ fn failed(asked: Asked) -> Read {
         Asked::Unsigned(_) => true,
         Asked::Node(error) => matches!(
             error,
-            noded_client::Error::Refused(_) | noded_client::Error::Decode(_)
+            noded_client::Error::Refused(_)
+                | noded_client::Error::StandIn(_)
+                | noded_client::Error::Decode(_)
         ),
     };
     match refused {

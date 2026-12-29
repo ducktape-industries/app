@@ -253,6 +253,7 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
             why,
         ),
         Error::Another(said) => unanswered(refusal::RPC_CLIENT, said, why),
+        Error::StandIn(why) => session::unsigned(why),
     }
 }
 

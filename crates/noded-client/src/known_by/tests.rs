@@ -5,8 +5,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
-use crate::FixedSigner;
 use crate::wire::{self, Ask, Frame, Layer, Query, Status};
+use crate::{FixedSigner, Signer};
 
 type Set = &'static [u64];
 
@@ -42,6 +42,8 @@ struct Chain {
     proofs: usize,
     refuses: Vec<Tip>,
     signed_over: Vec<Tip>,
+    hangs_up_on_proofs: bool,
+    asked: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -94,6 +96,14 @@ impl Node {
         }
         let mut body = vec![0; length];
         let _ = stream.read_exact(&mut body).await;
+        let hangs_up = {
+            let mut chain = self.chain.lock().unwrap();
+            chain.asked.push(path.clone());
+            path == route::PROVE && chain.hangs_up_on_proofs
+        };
+        if hangs_up {
+            return;
+        }
         let (status, answer) = match self.answered(&path, &body) {
             Ok(answer) => ("200 OK", answer),
             Err(refusal) => ("400 Bad Request", abi::encode(&refusal)),
@@ -249,5 +259,23 @@ async fn a_block_the_node_turned_down_is_not_signed_over_again() {
     node.grows(13, later.clone());
     asks(&client).await.unwrap();
     assert_eq!(node.signed_over(), [tip(&first), tip(&later)]);
+    let_go(&node.base);
+}
+
+/// A read that cannot say who asks is not asked: a node that answers its own alone would refuse this device as a
+/// stranger, and that refusal is no word about it.
+#[tokio::test]
+async fn a_read_is_not_asked_by_nobody_where_its_block_was_not_proven() {
+    let node = Node::at(9, header(2, KNOWN)).await;
+    let (client, _) = node.known_by(seated(0, KNOWN));
+    let reader = |_: &str| -> Arc<dyn Signer> { Arc::new(FixedSigner) };
+    let client = client.reading_as(Arc::new(reader));
+    node.chain.lock().unwrap().hangs_up_on_proofs = true;
+    let cut = client.whereabouts().await.err().unwrap();
+    assert!(cut.unanswered(), "{cut}");
+    assert_eq!(
+        node.chain.lock().unwrap().asked,
+        [route::STATUS, route::PROVE]
+    );
     let_go(&node.base);
 }

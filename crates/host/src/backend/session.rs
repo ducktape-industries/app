@@ -308,16 +308,17 @@ impl NetworkSeat {
     }
 
     /// A client for a node of this network, whose read passes this seat's key signs, and whose refused readers
-    /// `KeySeats::refusals` tells of.
+    /// `KeySeats::refusals` tells of, each with what it was to this device ([`NetworkSeat::stood_in`]).
     pub fn client(&self, base: impl Into<String>) -> RpcClient {
         let seat = self.clone();
         let reader = move |_: &str| seat.query_signer();
-        let (seats, chain) = (self.seats.clone(), self.chain.clone());
+        let seat = self.clone();
         let refused = move |key: &[u8]| {
-            seats.refused(&RefusedReader {
-                chain: chain.clone(),
+            seat.seats.refused(&RefusedReader {
+                chain: seat.chain.clone(),
                 key: key.to_vec(),
-            })
+            });
+            seat.stood_in(key)
         };
         super::rpc_client(base)
             .reading_as(Arc::new(reader))
@@ -602,6 +603,18 @@ impl NetworkSeat {
         Ok(key.public_key())
     }
 
+    /// Why what a node says of the reader `key` is no word of this device: the reader stood in for this seat's own key,
+    /// as it does until that one opens. Where the seat was never asked for a key, the reader is all this device is there.
+    fn stood_in(&self, key: &[u8]) -> Option<SignError> {
+        let seats = self.seats.seats();
+        let is_this_devices = match &seats.get(&self.chain)?.phase {
+            Phase::Closed => true,
+            Phase::Open(open) => open.public_key() == key,
+            Phase::Opening { .. } | Phase::Password | Phase::Locked | Phase::Failed(_) => false,
+        };
+        (!is_this_devices).then(locked_seat)
+    }
+
     /// What a query of this network is signed by: its seated key, else the device's reader.
     pub fn query_signer(&self) -> Arc<dyn noded_client::Signer> {
         self.open()
@@ -716,14 +729,38 @@ mod tests {
         let refusals = seats.refusals();
         let client = seat(&seats, "a").client("http://127.0.0.1:1");
         let said = |reason: &str| abi::Refusal::new(reason, "no");
-        client.refused(&[1], &said(abi::reason::PROTOCOL));
-        client.refused(&[2], &said(abi::reason::UNAUTHORIZED));
+        client.refused(&[1], said(abi::reason::PROTOCOL));
+        client.refused(&[2], said(abi::reason::UNAUTHORIZED));
         let told = RefusedReader {
             chain: "a-chain".into(),
             key: vec![2],
         };
         assert_eq!(refusals.try_recv(), Ok(told));
         assert!(refusals.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_stands_in_for_a_key_yet_to_open_is_refused_as_that_key_being_locked() {
+        let seats = KeySeats::default();
+        let a = seat(&seats, "a");
+        let heard = |key: &[u8]| {
+            let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "none of theirs");
+            let refused = a.client("http://127.0.0.1:1").refused(key, refusal);
+            super::super::refused(refused).code
+        };
+        let stand_in = a.query_signer().public_key();
+        let said_of_it = abi::reason::UNAUTHORIZED;
+        assert_eq!(heard(&stand_in), said_of_it, "it has no other key here");
+        let _open = a.open_key(super::super::rpc_client(""), "", false, Asks::Person);
+        assert_eq!(heard(&stand_in), refusal::SESSION_LOCKED, "opening");
+        a.settle(opening(&a), Ok(None));
+        assert_eq!(heard(&stand_in), refusal::SESSION_LOCKED, "at the password");
+        let own: Arc<dyn noded_client::Signer> = Arc::new(ed25519::PrivateKey::from_seed(3));
+        a.seat_key(own.clone()).await;
+        assert_eq!(heard(&stand_in), refusal::SESSION_LOCKED, "a late refusal");
+        assert_eq!(heard(&own.public_key()), said_of_it, "its own key");
+        seats.lock_signer();
+        assert_eq!(heard(&stand_in), refusal::SESSION_LOCKED, "locked");
     }
 
     #[tokio::test]

@@ -93,7 +93,7 @@ pub fn a_node_may_hold_it_after(sent: &Result<Receipt>) -> bool {
         | Err(
             Error::Transport(_) | Error::Decode(_) | Error::Failed { .. } | Error::NotANode { .. },
         ) => true,
-        Err(Error::Another(_)) => false,
+        Err(Error::Another(_) | Error::StandIn(_)) => false,
     }
 }
 
