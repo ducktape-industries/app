@@ -91,6 +91,28 @@ async fn an_address_the_node_no_longer_answers_at_is_none_however_the_node_is_re
     }
 }
 
+#[tokio::test]
+async fn a_node_of_this_computer_is_at_the_port_its_home_says() {
+    const MOVED: [u8; 32] = [0x5b; 32];
+    let base = node_of([0x66; 32], named()).client.endpoint().to_owned();
+    let stands = node_of(MOVED, named());
+    let address = stands.client.endpoint().to_owned();
+    let at = noded_client::endpoint::host_of(&address).to_owned();
+    ways::hold(&base, std::sync::Arc::new(At(at)), MOVED);
+    ways::answers_at(MOVED, address.clone());
+    let reached = node::Node {
+        client: RpcClient::new(base.clone()),
+        ..stands
+    };
+    let door = methods::HaloDoor {
+        address: Some(address),
+        halo: Some(HALO.to_vec()),
+        ends_with_app: Some(false),
+    };
+    assert_eq!(asked(reached).await, Some(door));
+    ways::let_go(&base);
+}
+
 #[test]
 fn the_halo_on_this_computer_is_the_one_its_views_are_handed_and_none_waits_for_it() {
     let here = methods::HaloDoor {

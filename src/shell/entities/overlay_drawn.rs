@@ -389,7 +389,7 @@ pub(crate) fn spot_networks<'a>(
         let net = at.map(|at| held.remove(at));
         networks.push(SpotNetwork {
             label: network.label(),
-            host: network.node_in_use().host().to_owned(),
+            host: network.node_in_use().host(),
             node: network.node().to_owned(),
             reached: net.map(|(chain, net)| reached(windows, chain, &net, headless, reads)),
         });
@@ -402,7 +402,7 @@ pub(crate) fn spot_networks<'a>(
         };
         networks.push(SpotNetwork {
             label,
-            host: crate::backend::named(&state.network, &state.connected_rpc).to_owned(),
+            host: crate::backend::named(&state.network, &state.connected_rpc),
             node: state.connected_rpc.clone(),
             reached: Some(reached(windows, chain, &net, headless, reads)),
         });

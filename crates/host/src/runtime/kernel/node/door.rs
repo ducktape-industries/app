@@ -4,6 +4,7 @@
 use super::*;
 use crate::backend::address_client;
 use noded_client::Listing;
+use noded_client::endpoint::address_now;
 
 pub(in crate::runtime::kernel) fn door(node: Node, _: Vec<u8>) -> Answered {
     Box::pin(async move {
@@ -20,10 +21,11 @@ async fn at_the_node(client: &RpcClient) -> Result<Option<methods::HaloDoor>, wi
         Err(error) => return Err(refused(error)),
     };
     let node = client.status().await.map_err(refused)?.identity;
-    let there = address_client(client.endpoint()).status().await;
+    let address = address_now(client.endpoint());
+    let there = address_client(address.clone()).status().await;
     let stands = there.is_ok_and(|there| there.identity == node);
     Ok(Some(methods::HaloDoor {
-        address: stands.then(|| client.endpoint().to_owned()),
+        address: stands.then_some(address),
         halo,
         ends_with_app: Some(false),
     }))

@@ -57,6 +57,23 @@ pub fn host_of(url: &str) -> &str {
     url.split_once("://").map_or(url, |(_, host)| host)
 }
 
+/// Where the node known by `url` answers now. One of this computer started again on another port, as where something
+/// else holds its usual one, is still known by the address this device first reached it at.
+pub fn address_now(url: &str) -> String {
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(address) = crate::ways::address_of(url) {
+        return address;
+    }
+    url.to_owned()
+}
+
+/// The port the node known by `origin` answers at now, where that is this computer.
+pub fn port_now(origin: &str) -> Option<u16> {
+    port_on_this_computer(origin)?;
+    let address = url::Url::parse(&address_now(origin)).ok()?;
+    address.port_or_known_default()
+}
+
 pub fn is_on_this_computer(origin: &str) -> bool {
     port_on_this_computer(origin).is_some()
 }

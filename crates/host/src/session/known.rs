@@ -126,7 +126,7 @@ impl KnownState {
     /// How a screen names the node at `url`: its address, or its network where it has none.
     pub fn named(&self, url: &str) -> Phrase {
         if backend::has_address(url) {
-            return Phrase::as_is(url.to_owned());
+            return Phrase::as_is(noded_client::endpoint::address_now(url));
         }
         (self.node(url))
             .map(|node| node.network)

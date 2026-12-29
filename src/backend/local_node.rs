@@ -3,10 +3,11 @@
 //! does not run. A node's release, start, keeper, stop and list are core's own, `node_home`, which does them for whoever
 //! asks: this file asks it, and says in a person's words what it answered.
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use abi::carrier::valset::Grant;
-use commonware_cryptography::ed25519;
+use commonware_cryptography::{Signer as _, ed25519};
 use ducktape_host::contract::{
     Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started,
 };
@@ -20,6 +21,7 @@ use node_home::removal;
 use node_home::{End, Keeping, NodeEnded, Phase, Workspace};
 use noded_client::endpoint::local_url;
 use noded_client::hex::hex_encode;
+use noded_client::ways;
 use noded_client::words::{failed_at, failed_for, own};
 
 use super::{RpcClient, no_home};
@@ -210,7 +212,7 @@ async fn started_by(
             return Err(failed_for(node.dir().display(), &NO_FOLDER));
         }
         start(node, &shared)
-            .map(started)
+            .map(|running| started(node, running))
             .map_err(|why| phrase!(node_did_not_start_why, why = own(why)))
     })
     .await
@@ -267,9 +269,9 @@ fn in_percent(fetching: Fetched) -> impl FnMut(u64, Option<u64>) + Send {
     }
 }
 
-fn started(running: Running) -> Started {
+fn started(node: &Workspace, running: Running) -> Started {
     Started {
-        address: local_url(running.address),
+        address: told(node, running.address),
         setup_code: running.setup_code,
         workspace: running.workspace,
         pid: running.pid,
@@ -303,7 +305,10 @@ fn apart_among(
     let is_the_apps = |workspace: &Path| made.contains(&real(workspace));
     let read = here.into_iter().filter_map(|node| match node {
         Ok(node) if is_the_apps(&node.workspace) => None,
-        Ok(node) => apart(node).map(Ok),
+        Ok(node) => {
+            tell_of(&node);
+            apart(node).map(Ok)
+        }
         Err(Unread { workspace, why }) => {
             let is_said = workspace == ducktape_home || workspace.exists();
             let is_said = is_said && !is_the_apps(&workspace);
@@ -311,6 +316,34 @@ fn apart_among(
         }
     });
     read.collect()
+}
+
+/// Tells the clients of `node` where it answers, while it runs.
+fn tell_of(node: &Node) {
+    if let (nodes::Stands::Runs(_), Some(at)) = (&node.stands, node.address) {
+        let workspace = Workspace::at(&node.workspace);
+        let keys = node.keys.as_ref().unwrap_or(&node.workspace);
+        told(&workspace.node_keys_in(keys), at);
+    }
+}
+
+/// Tells the clients of the node in the workspace that it answers at `at`, whatever address they know it by: the URL
+/// they reach it at there.
+fn told(node: &Workspace, at: SocketAddr) -> String {
+    let address = local_url(at);
+    match node.identity() {
+        Ok(key) => ways::answers_at(key_of(&key), address.clone()),
+        Err(error) => {
+            let workspace = node.dir().display();
+            tracing::debug!(target: "ducktape::app", %workspace, %error, "a node's key not read");
+        }
+    }
+    address
+}
+
+fn key_of(key: &ed25519::PrivateKey) -> [u8; 32] {
+    let public = key.public_key();
+    (public.as_ref().try_into()).expect("an ed25519 key is 32 bytes")
 }
 
 fn real(path: &Path) -> PathBuf {
@@ -512,7 +545,7 @@ fn kept(held: Held) -> Kept {
     let node = Workspace::at(&workspace);
     Kept {
         stopped: node.stays_stopped(),
-        answers: answers(&node),
+        answers: answers(&node).map(|at| told(&node, at)),
         key_untold: workspace.join(KEY_UNTOLD).exists(),
         network,
         workspace,
@@ -520,13 +553,12 @@ fn kept(held: Held) -> Kept {
 }
 
 /// Where the node in the workspace answers, while it serves.
-fn answers(node: &Workspace) -> Option<String> {
+fn answers(node: &Workspace) -> Option<SocketAddr> {
     let Ok(Keeping::Kept(Some(record))) = node.keeping() else {
         return None;
     };
     let serves = record.phase == Phase::Serving && !record.is_over();
-    let at = serves.then(|| node.http().ok()).flatten()?;
-    Some(local_url(at))
+    serves.then(|| node.http().ok()).flatten()
 }
 
 fn home() -> Result<PathBuf, Phrase> {
@@ -591,6 +623,7 @@ fn fresh_in(ducktape_home: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read as _, Write as _};
     use std::sync::Arc;
 
     use super::*;
@@ -675,12 +708,16 @@ mod tests {
         let Keeping::Free(record) = Workspace::at(workspace).keeping().unwrap() else {
             panic!("nothing keeps it");
         };
+        listed(workspace, AT.parse().unwrap(), nodes::Stands::Down(record))
+    }
+
+    fn listed(workspace: &Path, at: SocketAddr, stands: nodes::Stands) -> Node {
         Node {
             workspace: workspace.to_path_buf(),
             keys: None,
             network: Some(home_net()),
-            address: Some(AT.parse().unwrap()),
-            stands: nodes::Stands::Down(record),
+            address: Some(at),
+            stands,
             stays_stopped: false,
             service: None,
             program: None,
@@ -861,11 +898,120 @@ mod tests {
         let hold = node.hold(node_home::Holder::Run).unwrap();
         assert_eq!(answers(&node), None);
         hold.serving().unwrap();
-        assert_eq!(answers(&node), Some(format!("http://{AT}")));
+        assert_eq!(answers(&node), Some(AT.parse().unwrap()));
         hold.ended(End::Asked).unwrap();
         assert_eq!(answers(&node), None);
         drop(hold);
         assert_eq!(answers(&node), None);
+    }
+
+    struct Unopened;
+
+    impl ways::Opener for Unopened {
+        fn open(&self) -> ways::Opened {
+            Box::pin(async { Err(std::io::Error::other("no stream opens")) })
+        }
+    }
+
+    /// The address of what answers every request with `status` and `body`.
+    fn answering(status: &'static str, body: Vec<u8>) -> SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let length = body.len();
+            let head = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n"
+            );
+            let answer = [head.as_bytes(), &body].concat();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = stream.write_all(&answer);
+            }
+        });
+        at
+    }
+
+    fn status_of(node: [u8; 32]) -> Vec<u8> {
+        let (network, time) = home_net();
+        abi::encode(&noded_client::wire::Status {
+            network,
+            time,
+            block_time_ms: 1000,
+            epoch_length: 10,
+            height: 3,
+            tip: [1; 32],
+            root: abi::Root([2; 32]),
+            epoch: 0,
+            identity: node.to_vec(),
+            contract: noded_client::wire::NODE_CONTRACT,
+            genesis: [3; 32],
+            roles: ducktape_host::backend::test_roles(),
+        })
+    }
+
+    fn runs_as_the_apps(node: &Workspace, at: SocketAddr) {
+        node.write_http(at).unwrap();
+        let hold = node.hold(node_home::Holder::Run).unwrap();
+        hold.serving().unwrap();
+        let read = kept(Held {
+            workspace: node.dir().to_path_buf(),
+            network: Ok(Some(home_net())),
+        });
+        assert_eq!(read.answers, Some(local_url(at)));
+    }
+
+    fn started_by_the_app(node: &Workspace, at: SocketAddr) {
+        let running = Running {
+            address: at,
+            setup_code: None,
+            workspace: node.dir().to_path_buf(),
+            pid: 1,
+            started: true,
+        };
+        assert_eq!(started(node, running).address, local_url(at));
+    }
+
+    fn runs_without_the_app(node: &Workspace, at: SocketAddr) {
+        let read = listed(node.dir(), at, nodes::Stands::Runs(Some(1)));
+        let told = apart_among(&node.dir().join("home"), vec![Ok(read)]);
+        assert!(matches!(&told[..], [Ok(apart)] if apart.stands == Stands::Runs));
+    }
+
+    fn runs_on_a_key_kept_elsewhere(node: &Workspace, at: SocketAddr) {
+        let keys = node.dir().join("keys");
+        std::fs::create_dir(&keys).unwrap();
+        std::fs::rename(node.identity_path(), keys.join("identity.key")).unwrap();
+        let read = Node {
+            keys: Some(keys),
+            ..listed(node.dir(), at, nodes::Stands::Runs(Some(1)))
+        };
+        apart_among(&node.dir().join("home"), vec![Ok(read)]);
+    }
+
+    type ReadAt = fn(&Workspace, SocketAddr);
+
+    #[tokio::test]
+    async fn a_client_left_open_follows_its_node_to_another_port_while_a_program_has_its_own() {
+        let reads: [(u8, ReadAt); 4] = [
+            (0x71, runs_as_the_apps),
+            (0x72, started_by_the_app),
+            (0x73, runs_without_the_app),
+            (0x74, runs_on_a_key_kept_elsewhere),
+        ];
+        for (seed, read) in reads {
+            let folder = tempfile::tempdir().unwrap();
+            let node = a_node_in(folder.path());
+            std::fs::write(node.identity_path(), hex_encode(&[seed; 32])).unwrap();
+            let key = key_of(&node.identity().unwrap());
+            let usual = local_url(answering("404 Not Found", b"another program".to_vec()));
+            ways::hold(&usual, Arc::new(Unopened), key);
+            let client = RpcClient::new(usual.clone());
+            assert!(client.status().await.is_err(), "{seed:x}");
+            read(&node, answering("200 OK", status_of(key)));
+            assert_eq!(client.status().await.unwrap().identity, key, "{seed:x}");
+            ways::let_go(&usual);
+        }
     }
 
     #[test]

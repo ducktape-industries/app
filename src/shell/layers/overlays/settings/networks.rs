@@ -18,7 +18,7 @@ use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use ducktape_host::teardown::{Chain, Ending};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use noded_client::endpoint::has_address;
+use noded_client::endpoint::{address_now, has_address};
 use std::rc::Rc;
 
 const INTRO: Phrase = crate::sentences::networks_this_computer_has_joined;
@@ -387,7 +387,7 @@ fn listed(
     t: Tongue,
 ) -> Div {
     let label = network.label();
-    let host = network.node_in_use().host().to_owned();
+    let host = network.node_in_use().host();
     let through = match runs_here {
         true => say!(t, node_on_this_computer_host, host),
         false => Words::as_is(host),
@@ -486,9 +486,9 @@ fn node_row(
     });
     let in_use = in_use.then(|| say!(t, in_use));
     let id = format!("settings/node/{}", node.url);
-    let host = Words::as_is(node.host().to_owned());
+    let host = Words::as_is(node.host());
     let named = match has_address(&node.url) {
-        true => ink::copyable(id, host, node.url.clone(), ink)
+        true => ink::copyable(id, host, address_now(&node.url), ink)
             .beside(in_use)
             .into_any_element(),
         false => {

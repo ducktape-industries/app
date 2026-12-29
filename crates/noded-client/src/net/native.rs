@@ -3,7 +3,7 @@
 //! its address or the way the shell opens for its base in this process (`crate::ways`, hyper's client).
 //! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
-use crate::endpoint::has_address;
+use crate::endpoint::{address_now, has_address, host_of};
 use crate::ways::{Carried, Held, Opener, Route};
 use crate::wire::READ_HEADER;
 use crate::words::{Told, own, told};
@@ -195,7 +195,10 @@ impl Net {
         let asked = |url: &str| request(&self.address(), url).header(ACCEPT_ENCODING, CODING);
         let sent = match &way {
             Some(way) => way.send(asked(&plain_scheme(url))).await,
-            None => asked(url).send().await.map_err(Error::from),
+            None => asked(&self.addressed(url))
+                .send()
+                .await
+                .map_err(Error::from),
         };
         match sent {
             Ok(answer) => Ok(Answer(answer)),
@@ -228,7 +231,7 @@ impl Net {
                 tokio_tungstenite::client_async_with_config(request, stream, config).await
             }
             None => {
-                let request = opening(url, pass)?;
+                let request = opening(&self.addressed(url), pass)?;
                 let stream = reached(request.uri()).await?;
                 if let Some(bytes) = unsent {
                     rt::net::unsent_at_most(&stream, bytes);
@@ -309,6 +312,16 @@ impl Net {
         base.and_then(crate::ways::of)
     }
 
+    /// `url` where its node answers now ([`address_now`]).
+    fn addressed(&self, url: &str) -> String {
+        let base = self.routed.base.as_deref();
+        let moved = base.and_then(|base| {
+            let (path, address) = (path_under(base, url)?, address_now(base));
+            (address != base).then(|| at_a_node_here(&address, path, url))
+        });
+        moved.unwrap_or_else(|| url.to_owned())
+    }
+
     pub(crate) fn lost(&self, url: &str) {
         if let Some(held) = self.held(url) {
             held.unsettle();
@@ -368,14 +381,19 @@ fn opening(url: &str, pass: Option<&str>) -> Result<Request> {
 }
 
 fn under(base: &str, url: &str) -> bool {
-    let unschemed = |text: &str| {
-        text.split_once("://")
-            .map_or(text, |(_, rest)| rest)
-            .to_owned()
-    };
-    let (base, url) = (unschemed(base), unschemed(url));
-    url.strip_prefix(base.as_str())
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    path_under(base, url).is_some()
+}
+
+fn path_under<'a>(base: &str, url: &'a str) -> Option<&'a str> {
+    let path = host_of(url).strip_prefix(host_of(base))?;
+    (path.is_empty() || path.starts_with('/')).then_some(path)
+}
+
+/// `path` at `address`, where a node speaks no TLS, by the protocol `url` is asked by.
+fn at_a_node_here(address: &str, path: &str, url: &str) -> String {
+    let is_a_socket = url.starts_with("ws");
+    let scheme = if is_a_socket { "ws" } else { "http" };
+    format!("{scheme}://{}{path}", host_of(address))
 }
 
 fn plain_scheme(url: &str) -> String {
@@ -405,7 +423,9 @@ async fn at_the_address(address: &reqwest::Client, status: &str, node: &[u8]) ->
 
 async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route> {
     let status = format!("{base}{}", crate::wire::route::STATUS);
-    let by_address = Box::pin(at_the_address(address, &status, &way.held.node));
+    let there = address_now(base);
+    let status_there = format!("{there}{}", crate::wire::route::STATUS);
+    let by_address = Box::pin(at_the_address(address, &status_there, &way.held.node));
     let by_way = Box::pin(async { way.send(address.get(plain_scheme(&status))).await.is_ok() });
     let (at_the_address, way_answered) = match futures::future::select(by_address, by_way).await {
         futures::future::Either::Left((AtTheAddress::TheNode, _)) => (AtTheAddress::TheNode, false),
@@ -418,7 +438,10 @@ async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route
         (AtTheAddress::TheNode, false) => Route::Address,
         (AtTheAddress::Nothing, false) => Route::Undecided,
         (AtTheAddress::AnythingElse, false) => {
-            return Err(Error::Unreachable(phrase!(what_answers_at_base_is, base)));
+            return Err(Error::Unreachable(phrase!(
+                what_answers_at_base_is,
+                base = there
+            )));
         }
     };
     way.held.took(route);

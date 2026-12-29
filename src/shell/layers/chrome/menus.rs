@@ -15,7 +15,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{KnownNetwork, Link, NetworkAction, Standing, Surface, switcher_tail};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use noded_client::endpoint::has_address;
+use noded_client::endpoint::{address_now, has_address};
 
 impl Chrome {
     pub(super) fn node_menu(
@@ -47,7 +47,7 @@ impl Chrome {
             let row = CopyRow {
                 id: "copy-node".into(),
                 label: say!(t, copy_node_address),
-                text: states.connected_rpc.clone(),
+                text: address_now(&states.connected_rpc),
                 ink: *ink,
             };
             row.into_any_element()
@@ -320,7 +320,7 @@ impl Chrome {
                     run,
                 )
                 .aria_toggled(current.into())
-                .aria_description(node.host().to_owned())
+                .aria_description(node.host())
                 .flex()
                 .items_baseline()
                 .gap(px(12.))
@@ -352,7 +352,7 @@ impl Chrome {
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .child(node.host().to_owned()),
+                        .child(node.host()),
                 )
                 .child(
                     mono(400, 12.)

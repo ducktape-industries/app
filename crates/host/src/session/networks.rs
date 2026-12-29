@@ -187,7 +187,7 @@ impl KnownNetwork {
     /// node's host until one of its nodes said a name.
     pub fn label(&self) -> String {
         match (self.shares_its_name, self.chain()) {
-            _ if self.name.is_empty() => self.node_in_use().host().to_owned(),
+            _ if self.name.is_empty() => self.node_in_use().host(),
             (false, _) => self.name.clone(),
             (true, Some(chain)) => chain,
             (true, None) => format!("{} · {}", self.name, self.node_in_use().host()),

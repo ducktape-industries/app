@@ -6,7 +6,8 @@ use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Carried, Opened, Opener, Route, hold, let_go, of, release};
+use super::{Carried, Opened, Opener, Route, answers_at, hold, let_go, of, release};
+use crate::endpoint::{address_now, port_now};
 use crate::wire::Status;
 use crate::words::Told;
 use crate::{Client, Error};
@@ -212,14 +213,14 @@ async fn a_client_of_an_address_hears_whatever_answers_there_beside_a_way() {
     assert_eq!(status.identity, [8; 32]);
 }
 
-async fn node_with_heads(ends: bool) -> (String, tokio::task::JoinHandle<()>) {
+async fn node_with_heads(node: [u8; 32], ends: bool) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
         for (status, body) in [
-            ("200 OK", status_of(NODE)),
+            ("200 OK", status_of(node)),
             ("404 Not Found", Vec::new()),
-            ("200 OK", status_of(NODE)),
+            ("200 OK", status_of(node)),
         ] {
             let (stream, _) = listener.accept().await.unwrap();
             answered(stream, status, &body).await;
@@ -236,7 +237,7 @@ async fn node_with_heads(ends: bool) -> (String, tokio::task::JoinHandle<()>) {
 #[tokio::test]
 async fn a_socket_that_ends_or_is_let_go_leaves_the_route_to_be_settled_again() {
     for ends in [true, false] {
-        let (base, served) = node_with_heads(ends).await;
+        let (base, served) = node_with_heads(NODE, ends).await;
         let opener: Arc<dyn Opener> = Arc::new(Unopened);
         hold(&base, opener.clone(), NODE);
         let held = of(&base).unwrap();
@@ -252,6 +253,62 @@ async fn a_socket_that_ends_or_is_let_go_leaves_the_route_to_be_settled_again() 
         release(&base, &opener);
         served.await.unwrap();
     }
+}
+
+#[test]
+fn a_node_of_this_computer_alone_is_elsewhere_than_the_address_it_is_known_by() {
+    const HOME: [u8; 32] = [0x2a; 32];
+    let (here, elsewhere) = ("https://localhost:9471", "http://192.0.2.7:9471");
+    let opener: Arc<dyn Opener> = Arc::new(Unopened);
+    let known = [here, elsewhere];
+    for base in known {
+        hold(base, opener.clone(), HOME);
+    }
+    assert_eq!(known.map(address_now), known);
+    assert_eq!(known.map(port_now), [Some(9471), None]);
+    answers_at(HOME, "http://127.0.0.1:9472".to_owned());
+    assert_eq!(known.map(address_now), ["http://127.0.0.1:9472", elsewhere]);
+    assert_eq!(known.map(port_now), [Some(9472), None]);
+    for base in known {
+        release(base, &opener);
+    }
+    assert_eq!(
+        known.map(address_now),
+        known,
+        "no way says which node it is"
+    );
+}
+
+#[tokio::test]
+async fn a_node_is_asked_at_each_port_its_home_says_while_another_program_has_its_own() {
+    const HOME: [u8; 32] = [0x2b; 32];
+    let base = address_answering("404 Not Found", b"<html>".to_vec()).await;
+    let opener: Arc<dyn Opener> = Arc::new(Unopened);
+    hold(&base, opener.clone(), HOME);
+    let client = Client::new(base.clone());
+    let missed = client.status().await.unwrap_err();
+    assert!(matches!(missed, Error::Unreachable(_)), "{missed:?}");
+    answers_at(HOME, address_answering("200 OK", status_of(HOME)).await);
+    assert_eq!(client.status().await.unwrap().identity, HOME);
+    assert_eq!(of(&base).unwrap().route(), Route::Address);
+    answers_at(HOME, address_answering("200 OK", b"next".to_vec()).await);
+    let asked = client.http().get(&format!("{base}/v1/tip")).await.unwrap();
+    assert_eq!(asked.bytes().await.unwrap().as_ref(), b"next");
+    release(&base, &opener);
+}
+
+#[tokio::test]
+async fn a_socket_opens_at_the_port_its_nodes_home_says() {
+    const HOME: [u8; 32] = [0x2c; 32];
+    let base = address_answering("404 Not Found", b"<html>".to_vec()).await;
+    let opener: Arc<dyn Opener> = Arc::new(Unopened);
+    hold(&base, opener.clone(), HOME);
+    let (address, served) = node_with_heads(HOME, true).await;
+    answers_at(HOME, address);
+    let mut heads = Client::new(base.clone()).heads_kept().await.unwrap();
+    assert!(matches!(heads.next().await, Some(Err(_)) | None));
+    release(&base, &opener);
+    served.await.unwrap();
 }
 
 struct ServingLive(std::sync::atomic::AtomicBool);

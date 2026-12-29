@@ -106,7 +106,7 @@ fn props_of(
         &session.chain,
         held.signer(),
         account.map(|holds| holds.as_ref().map(|(number, _)| *number)),
-        &session.connected_rpc,
+        &noded_client::endpoint::address_now(&session.connected_rpc),
     )
     .with_names(rail.read(cx).names().clone())
     .with_halo(halo.read(cx).get().door())

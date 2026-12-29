@@ -1,13 +1,14 @@
-//! The way to a node other than its address: a stream the shell opens to the node for its base in this
-//! process, and which of the two the base takes now, settled by racing one status read, which the address
-//! wins only as the node the way leads to. Each socket races anew as it opens and as it ends, the session
-//! before it asks what the node serves.
+//! What a base leads to beside the address it names: a stream the shell opens to its node in this process,
+//! and where that node answers now, for one of this computer, as its home says. Which of the two it takes is
+//! settled by racing one status read, anew with each socket: the address wins only as the way's own node.
 use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::endpoint::is_on_this_computer;
 
 pub trait Carried: AsyncRead + AsyncWrite + Send + Unpin {}
 
@@ -91,6 +92,31 @@ pub(crate) fn of(base: &str) -> Option<Held> {
         .lock()
         .expect("the ways lock is never poisoned")
         .get(base.trim_end_matches('/'))
+        .cloned()
+}
+
+type Homes = Mutex<HashMap<[u8; 32], String>>;
+
+fn homes() -> &'static Homes {
+    static HOMES: OnceLock<Homes> = OnceLock::new();
+    HOMES.get_or_init(Mutex::default)
+}
+
+/// `node`, one of this computer, answers at `address`, as its home says of its run.
+pub fn answers_at(node: [u8; 32], address: String) {
+    homes()
+        .lock()
+        .expect("the homes lock is never poisoned")
+        .insert(node, address);
+}
+
+/// Where the node of this computer known by `base` said it answers.
+pub(crate) fn address_of(base: &str) -> Option<String> {
+    let way = of(base).filter(|_| is_on_this_computer(base))?;
+    homes()
+        .lock()
+        .expect("the homes lock is never poisoned")
+        .get(&way.node)
         .cloned()
 }
 

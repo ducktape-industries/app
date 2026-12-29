@@ -679,7 +679,7 @@ impl LocalNodes {
     }
 
     fn own_reached_at(&self, origin: &str) -> Option<String> {
-        let port = noded_client::endpoint::port_on_this_computer(origin)?;
+        let port = noded_client::endpoint::port_now(origin)?;
         let mut up = self.runs.values().filter_map(running_at);
         up.find(|address| noded_client::endpoint::port_on_this_computer(address) == Some(port))
     }
@@ -737,7 +737,7 @@ impl LocalNodes {
     /// How the node this computer runs for `network` at `origin` is down, and its workspace. One the app does not run
     /// is it only by the port it answers at too: another copy of that workspace holds the same network and key.
     fn down_at(&self, origin: &str, network: &(String, u64)) -> Option<(&PathBuf, Down)> {
-        let port = noded_client::endpoint::port_on_this_computer(origin)?;
+        let port = noded_client::endpoint::port_now(origin)?;
         let own = (self.networks.iter()).filter(|(_, held)| *held == network);
         let own = own.map(|(workspace, _)| workspace);
         let apart = (self.apart.iter()).filter(|(_, (held, at))| (held == network) & (*at == port));

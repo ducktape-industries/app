@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use noded_client::ways;
 use noded_client::wire::OnRouter;
 
 use super::super::tests::{Heads, heads, session, source};
@@ -948,6 +949,30 @@ fn a_node_the_app_does_not_run_is_the_networks_only_at_the_address_it_answers_at
         press(&session, cx);
         assert!(played.asked().is_empty(), "{origin}");
     }
+}
+
+struct Unopened;
+
+impl ways::Opener for Unopened {
+    fn open(&self) -> ways::Opened {
+        Box::pin(async { Err(std::io::Error::other("no stream opens")) })
+    }
+}
+
+#[gpui_kit::test]
+fn a_node_down_after_a_run_on_another_port_is_the_networks_by_the_port_that_run_had(
+    cx: &mut TestAppContext,
+) {
+    const NODE: [u8; 32] = [0x28; 32];
+    let known_by = "http://127.0.0.1:8547";
+    ways::hold(known_by, std::sync::Arc::new(Unopened), NODE);
+    let (_, nodes) = launched_beside(refused_apart(), cx);
+    let down =
+        |cx: &mut TestAppContext| nodes.read_with(cx, |nodes, _| nodes.down(known_by, &home()));
+    assert_eq!(down(cx), None);
+    ways::answers_at(NODE, ADDRESS.to_owned());
+    assert_eq!(down(cx), Some(down_apart(None)));
+    ways::let_go(known_by);
 }
 
 #[gpui_kit::test]

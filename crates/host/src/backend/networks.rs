@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ducktape_locale::Phrase;
 pub use noded_client::endpoint::has_address;
-use noded_client::endpoint::host_of;
+use noded_client::endpoint::{address_now, host_of};
 use noded_client::keyring::bind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,11 +19,11 @@ mod former;
 
 const KEPT: &str = "networks";
 
-/// The node of `network` at `url` in one word: its URL, or the network's name where it has no address.
-pub fn named<'a>(network: &'a str, url: &'a str) -> &'a str {
+/// The node of `network` at `url` in one word: where it answers now, or the network's name where it has no address.
+pub fn named(network: &str, url: &str) -> String {
     match has_address(url) {
-        true => url,
-        false => network,
+        true => address_now(url),
+        false => network.to_owned(),
     }
 }
 
@@ -31,7 +31,7 @@ pub fn named<'a>(network: &'a str, url: &'a str) -> &'a str {
 /// one.
 pub fn placed(network: &str, url: &str) -> String {
     match has_address(url) {
-        true => format!("{network} · {}", host_of(url)),
+        true => format!("{network} · {}", host_of(&address_now(url))),
         false => network.to_owned(),
     }
 }
@@ -130,12 +130,12 @@ impl NetworkPlace {
 impl RecentEndpoint {
     /// The node's host and port, the URL without its scheme; its network's name where it has no
     /// address.
-    pub fn host(&self) -> &str {
-        host_of(self.named())
+    pub fn host(&self) -> String {
+        host_of(&self.named()).to_owned()
     }
 
     /// The node in one word ([`named`]).
-    pub fn named(&self) -> &str {
+    pub fn named(&self) -> String {
         named(&self.network, &self.url)
     }
 

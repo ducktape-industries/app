@@ -1278,6 +1278,13 @@ app's that the OS's service manager brought back shows as running
 (`Event::Answers`). A node its person started without the app is only read
 (`LocalNode::apart`); it is this network's by its name, its founding
 and the port it answers at, since another copy of its folder holds the same key.
+The URL a node is known by is the one this device first reached it at, and for a
+node of this computer it is a name: a run that finds another program on the
+node's port answers at a free one, and the next asks for its own again. So each
+read of a home whose node runs tells that node's clients where it answers, by
+its key (`ways::answers_at`), and they ask there, as whatever shows, copies or
+hands on its address does (`endpoint::address_now`). That is held while the app
+runs and written nowhere: the home says it again.
 The same press takes it over (`LocalNode::take_over`), and a link to its folder
 under `nodes` is what says from then on that the app runs it.
 

@@ -76,7 +76,7 @@ fn a_node_with_no_address_is_shown_by_its_networks_name() {
         network: "home".into(),
         ..Default::default()
     };
-    assert_eq!((node.host(), node.named()), ("home", "home"));
+    assert_eq!([node.host(), node.named()], ["home", "home"]);
     assert_eq!(node.label(), "home");
     let known = crate::session::KnownState::reached(vec![node.clone()]);
     assert_eq!(known.named(&node.url), Phrase::as_is("home"));

@@ -19,6 +19,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
+use noded_client::endpoint::{address_now, host_of};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -1522,10 +1523,8 @@ impl Session {
         if !backend::has_address(origin) {
             return self.known.read(cx).get().named(origin);
         }
-        let host = origin
-            .strip_prefix("https://")
-            .or_else(|| origin.strip_prefix("http://"))
-            .unwrap_or(origin);
+        let address = address_now(origin);
+        let host = host_of(&address);
         Phrase::as_is(
             (self.known.read(cx).get().node(origin))
                 .filter(|entry| !entry.network.is_empty())
@@ -1651,7 +1650,7 @@ impl Session {
         let url = &self.state.connected_rpc;
         let is_told = self.state.direct != Some(Direct::Opening);
         let is_an_address = !url.is_empty() && backend::has_address(url);
-        let by_address = (is_told && is_an_address).then(|| url.clone());
+        let by_address = (is_told && is_an_address).then(|| address_now(url));
         self.access_reached().or(by_address)
     }
 

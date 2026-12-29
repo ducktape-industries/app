@@ -305,7 +305,7 @@ impl Chrome {
         let waits = unread.map(|count| say!(t, count_unread, count));
         let name = [Some(Words::as_is(label.clone())), stands, waits];
         let name = Words::joined(name.into_iter().flatten(), ", ");
-        let host = network.node_in_use().host().to_owned();
+        let host = network.node_in_use().host();
         let (fill, glyph) = inks(tile, ink);
         let group = tile_group(at);
         let switch = (network.offers(Surface::Switcher, false).into_iter().next())

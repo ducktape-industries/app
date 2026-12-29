@@ -177,7 +177,7 @@ impl LauncherLayer {
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .child(entry.host().to_owned()),
+                        .child(entry.host()),
                 );
             let forget = ink::reaching(div())
                 .px(px(2. * REACH))
