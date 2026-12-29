@@ -2,10 +2,11 @@
 //! stands under it with who reads. The header opens the networks from its mark to the row's own
 //! controls, which are pressed up there as they were below.
 use super::networks::bar;
+use super::told::{said, told};
 use super::*;
 use ducktape_host::contract::testing::touch_first_for_test;
 use ducktape_host::render::{draw_frame, test_style, view_id};
-use ducktape_host::session::SessionState;
+use ducktape_host::session::{Link, SessionState, Silence};
 use gpui_kit::size;
 use view_wire as wire;
 
@@ -334,5 +335,40 @@ fn a_networks_name_stands_beside_its_mark_where_nobody_reads(cx: &mut TestAppCon
     run_out(shown.cx);
     let alone = over_the_middle(&mut shown);
     assert!(alone.abs() < px(1.), "{alone:?}");
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn the_header_over_a_view_says_why_the_network_does_not_answer(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-silent-header", false, cx);
+    shown.on_a_network_called("lab");
+    let mut under = |link: Link| {
+        shown.shared.session.update(shown.cx, |session, cx| {
+            let on_it = SessionState {
+                connected: true,
+                link,
+                ..session.get().clone()
+            };
+            session.seed(on_it, cx);
+        });
+        run_out(shown.cx);
+        let nodes = told(shown.cx);
+        let header = nodes.iter().map(said).find(|it| it.contains(", lab"));
+        header.expect("nothing opens the networks")
+    };
+    let reads = "Button Switch network, lab, ada";
+    assert_eq!(under(Link::Connected), reads);
+    assert_eq!(under(Link::Away(Silence::Unexplained)), reads);
+    for silence in [
+        Silence::Absent { answered: None },
+        Silence::Barred,
+        Silence::Unlisted,
+        Silence::Offline,
+    ] {
+        let why = silence.caption("lab", Tongue::ENGLISH).expect("a reason");
+        let said = format!("Button Switch network, lab, {why}");
+        assert_eq!(under(Link::Away(silence)), said);
+    }
+    assert_eq!(under(Link::Connected), reads, "it answers again");
     touch_first_for_test(false);
 }

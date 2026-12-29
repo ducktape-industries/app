@@ -430,7 +430,8 @@ name of the network and that title are then in one bar, each drawn by its own si
 (`networks::header`, the host's `render/stays.rs`). `Root::tell_the_bars` is the one place that sets the clock's colour:
 the modal's while one is up, else the theme's.
 
-The header says which network this is and who reads it, and opens the networks, however far the view is scrolled. At
+The header says which network this is and who reads it, and opens the networks, however far the view is scrolled. While
+the network does not answer and the phone knows why, that stands in the reader's place (`networks::under_the_name`). At
 its top the network's name stands over the reader's. Once a title is up there, the two stand small under it on one
 line with the same down mark; where they do not fit, the network's name is cut first, since its mark stands beside it.
 The header takes every press from the network's mark to where the row's own controls start, the title's too

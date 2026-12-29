@@ -3602,13 +3602,10 @@ impl Root {
             Tab::Main => {
                 let main = self.stack.read(cx).main();
                 let seat = main.and_then(|(_, instance)| self.shared.seats.read(cx).seat(instance));
-                let me = match shown.heading.me.clone() {
-                    Some((_, name)) => Words::as_is(name),
-                    None => Words::as_is(""),
-                };
+                let under = networks::under_the_name(&shown.heading, Tongue::of(cx));
                 let risen = seat.as_ref().and_then(|seat| running::risen(seat, cx));
                 running::goes_by(seat.as_ref(), cx.entity_id(), cx);
-                let header = networks::header(&shown, me, false, risen, palette, window, cx);
+                let header = networks::header(&shown, under, false, risen, palette, window, cx);
                 let body = running::body(seat.as_ref(), cx);
                 let body = div().flex_1().min_h_0().child(body);
                 let tab = div().flex_1().min_h_0().flex().flex_col();

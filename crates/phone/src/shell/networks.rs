@@ -58,6 +58,15 @@ pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
     }
 }
 
+/// What stands under the network's name over a view: who reads, or why the network does not answer once this phone knows
+/// it, since a view that was read stays on screen and says nothing of it.
+pub(super) fn under_the_name(heading: &Heading, t: Tongue) -> Words {
+    let silence = heading.link.silence().filter(|_| heading.connected);
+    let why = silence.and_then(|silence| silence.caption(&heading.network, t));
+    let me = heading.me.as_ref().map(|(_, name)| name.clone());
+    why.unwrap_or_else(|| Words::as_is(me.unwrap_or_default()))
+}
+
 const AFTER_THE_MARK: f32 = look::gap::SM + look::gap::SM + look::SMALL_BUTTON;
 
 fn under_the_title() -> f32 {
