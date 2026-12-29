@@ -1192,7 +1192,7 @@ mod tests {
     use super::{Attached, Choice, Input, InputKind, NodeAt, Progress, Stage, Waiting};
     use crate::shell::entities::{Entities, Screen};
     use crate::shell::layers::tests::{Seed, WINDOW, drawn, named, open_console, press};
-    use ducktape_host::session::{FoundingState, Heard, Part, Step};
+    use ducktape_host::session::{Founded, FoundingState, Heard, Part, Step};
     use gpui_kit::{TestAppContext, VisualTestContext, point, px};
 
     type Drawn = Vec<(String, String, [f32; 4])>;
@@ -1226,6 +1226,7 @@ mod tests {
             parts: vec![Part {
                 title: part.into(),
                 progress,
+                kind: String::new(),
             }],
         }
     }
@@ -1622,6 +1623,51 @@ mod tests {
         assert!(named(&shown, "Another computer"), "{shown:?}");
         press("Leave", &mut native);
         assert!(named(&drawn(&mut native), "Connect to a network"));
+    }
+
+    #[gpui_kit::test]
+    fn what_is_made_is_named_and_the_figure_becomes_it(cx: &mut TestAppContext) {
+        use crate::shell::figure::Figure;
+        let mut seed = founding();
+        seed.prefs.motion = false;
+        let (app, _, root, mut native) = open_console(seed, cx);
+        let mut stands = |stage: Stage| {
+            show(stage, &app, &mut native);
+            let shown = drawn(&mut native);
+            let figure = native.update(|_, cx| {
+                let spin = root.read(cx).launcher().read(cx).spin.clone();
+                spin.read(cx).drawn()
+            });
+            (shown, figure)
+        };
+        let made = |network: Progress| {
+            let mut making = stage("Making it", "", "pond", network);
+            making.parts[0].kind = "network".into();
+            let opening = stage("Opening it", "", "#founders", Progress::Waiting);
+            vec![making, opening]
+        };
+        let mut attached = pond();
+        for (seen, network, figure) in [
+            (1, Progress::Running, Figure::Computer),
+            (2, Progress::Done, Figure::Pond),
+        ] {
+            attached.accept(at_steps(seen, made(network), Waiting::Working));
+            let (shown, drawn) = stands(Stage::Attached(Box::new(attached.clone())));
+            assert!(named(&shown, "Another computer"), "{shown:?}");
+            assert!(!named(&shown, "#founders"), "{shown:?}");
+            assert_eq!(drawn, Some(figure));
+        }
+        let (shown, drawn) = stands(Stage::Opening(Founded {
+            network: "pond".into(),
+            endpoint: attached.endpoint.clone(),
+            steps: made(Progress::Done),
+            stopped: None,
+            missing: false,
+        }));
+        assert!(named(&shown, "pond"), "{shown:?}");
+        assert_eq!(drawn, Some(Figure::Duck), "it opens with the app's duck");
+        let (_, drawn) = stands(Stage::Closed);
+        assert_eq!(drawn, Some(Figure::Roll));
     }
 
     #[gpui_kit::test]

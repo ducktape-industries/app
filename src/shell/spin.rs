@@ -1,18 +1,16 @@
-//! A figure (`figure.rs`: a small 3D shape in characters), held: it tumbles
-//! on its own; a drag turns it by hand and a release lets it fly on, slowing,
-//! until it eases back into its own tumble. Each frame of it is drawn live,
-//! painted as one layer of glyphs, and draws nothing of the screen it stands
-//! in (`Window::moves`). With motion off (the Settings switch), or the system
-//! asking for less motion (`App::reduce_motion`, which the kit reads from the
-//! OS), it only turns by hand; under a dialog it stands where it was.
+//! A figure in characters (`figure.rs`), held: it moves on its own and becomes each figure its owner gives it in turn, a drag turns
+//! it by hand and a release flings it on, and a frame of it draws nothing of the screen it stands in (`Window::moves`). With motion
+//! off, by the switch or the system, it stands as the last of them and only turns by hand; under a dialog it stands where it was.
 
 use rt::time::Instant;
 use std::time::Duration;
 
+use ducktape_host::motion::Curve;
+use ducktape_host::render::tape_colour;
 use gpui_kit::*;
 
 use super::WindowKey;
-use super::figure::{self, Figure, Rotation};
+use super::figure::{self, Cell, Figure, Stance};
 
 /// A drag's turn, radians a pixel.
 const DRAG: f32 = 0.012;
@@ -26,17 +24,26 @@ const FLING_MAX: f32 = 8.;
 /// The most one tick moves it: a wake later than this (a window hidden,
 /// never drawn) picks up where it was instead of jumping on.
 const LONGEST_TICK: Duration = Duration::from_millis(100);
+const BECOMES: Duration = Duration::from_millis(750);
+const ON_ITS_WAY: Curve = Curve::Bezier([0.55, 0., 0.2, 1.]);
+const STANDS: Duration = Duration::from_millis(1050);
+
+/// It went on to another of its figures ([`Spin::at`]).
+pub(super) struct WentOn;
+
+impl EventEmitter<WentOn> for Spin {}
 
 pub(super) struct Spin {
-    figure: Figure,
+    figures: Vec<Figure>,
+    at: usize,
+    now: Stance,
+    came_from: Option<Stance>,
     /// The app's motion switch.
     switch: bool,
     moving: bool,
     covered: bool,
     window: Option<WindowKey>,
     ink: Hsla,
-    /// How it is held now.
-    turn: Rotation,
     /// The spin a release gave it, radians a second about x and y.
     fling: [f32; 2],
     /// Where the pointer held it last, and when.
@@ -45,8 +52,6 @@ pub(super) struct Spin {
     touched: Option<Instant>,
     /// Frames drawn since it began.
     ticks: u64,
-    /// How long it has moved on its own: the moon's clock.
-    clock: Duration,
     /// When its last tick ran, while it keeps moving.
     last_tick: Option<Instant>,
     /// The ramp, shaped on the first render.
@@ -74,18 +79,19 @@ fn moving(switch: bool, cx: &App) -> bool {
 impl Spin {
     pub(super) fn new(figure: Figure, switch: bool, ink: Hsla, cx: &App) -> Self {
         Self {
-            figure,
+            figures: vec![figure],
+            at: 0,
+            now: Stance::of(figure),
+            came_from: None,
             switch,
             moving: moving(switch, cx),
             covered: false,
             window: None,
             ink,
-            turn: figure::start(),
             fling: [0., 0.],
             drag: None,
             touched: None,
             ticks: 0,
-            clock: Duration::ZERO,
             last_tick: None,
             glyphs: None,
             last_drawn: None,
@@ -106,35 +112,59 @@ impl Spin {
     /// compared: an equal write draws nothing.
     pub(super) fn set(
         &mut self,
-        figure: Figure,
+        figures: Vec<Figure>,
         switch: bool,
         covered: bool,
         ink: Hsla,
         cx: &mut Context<Self>,
     ) {
-        let was = (
-            self.figure,
-            self.switch,
-            self.moving,
-            self.covered,
-            self.ink,
-        );
-        let now = (figure, switch, moving(switch, cx), covered, ink);
-        if was != now {
-            (
-                self.figure,
-                self.switch,
-                self.moving,
-                self.covered,
-                self.ink,
-            ) = now;
-            cx.notify();
+        let was = (self.switch, self.moving, self.covered, self.ink);
+        let now = (switch, moving(switch, cx), covered, ink);
+        if (was, &self.figures) == (now, &figures) {
+            return;
+        }
+        (self.switch, self.moving, self.covered, self.ink) = now;
+        let stood = self.at;
+        let same = self.figures.iter().zip(&figures);
+        let same = same.take_while(|(was, now)| was == now).count();
+        self.figures = figures;
+        self.stand_as(self.at.min(same.saturating_sub(1)));
+        self.said(stood, cx);
+        cx.notify();
+    }
+
+    pub(super) fn figures(&self) -> &[Figure] {
+        &self.figures
+    }
+
+    pub(super) fn at(&self) -> usize {
+        self.at
+    }
+
+    fn stand_as(&mut self, at: usize) {
+        self.at = match self.moving {
+            true => at,
+            false => self.figures.len() - 1,
+        };
+        let figure = self.figures[self.at];
+        if self.now.figure != figure {
+            self.become_next(figure);
+        }
+        if !self.moving {
+            self.came_from = None;
         }
     }
 
-    /// The figure its owner last set.
-    pub(super) fn figure(&self) -> Figure {
-        self.figure
+    fn become_next(&mut self, figure: Figure) {
+        self.came_from = Some(std::mem::replace(&mut self.now, Stance::of(figure)));
+        self.fling = [0., 0.];
+        self.touched = None;
+    }
+
+    fn said(&self, stood: usize, cx: &mut Context<Self>) {
+        if self.at != stood {
+            cx.emit(WentOn);
+        }
     }
 
     /// The figure its last render drew.
@@ -144,11 +174,9 @@ impl Spin {
     }
 
     /// Where its own motion is, in seconds.
+    #[cfg(test)]
     fn t(&self) -> f32 {
-        match self.moving {
-            true => self.clock.as_secs_f32(),
-            false => 0.,
-        }
+        self.now.clock.as_secs_f32()
     }
 
     /// Something still moves it: its own tumble, or a fling coasting.
@@ -162,21 +190,30 @@ impl Spin {
     fn tick(&mut self, step: Duration) {
         let dt = step.as_secs_f32();
         self.ticks += 1;
-        self.clock += step;
-        if self.drag.is_some() {
-            return;
-        }
         let own = match self.moving {
             true => self.touched.map_or(1., |touched| {
                 smoothstep(RESUME, touched.elapsed().as_secs_f32())
             }),
             false => 0.,
         };
-        let [x, y, z] = figure::TUMBLE.map(|rate| rate * own * dt);
-        let step = figure::rotation(x + self.fling[0] * dt, y + self.fling[1] * dt, z);
-        self.turn = self.turn.then(step);
+        if self.moving {
+            self.now.clock += step;
+        }
+        self.now.turns_on(dt, self.fling, own);
+        if let Some(was) = &mut self.came_from {
+            was.clock += step;
+            was.turns_on(dt, [0., 0.], 1.);
+        }
         let keep = (-dt / COAST).exp();
         self.fling = self.fling.map(|v| v * keep);
+        if self.now.clock >= BECOMES {
+            self.came_from = None;
+        }
+        let next = self.figures.get(self.at + 1).copied();
+        if let Some(next) = next.filter(|_| self.now.clock >= STANDS) {
+            self.at += 1;
+            self.become_next(next);
+        }
     }
 
     fn wake(&mut self, now: Instant) {
@@ -198,7 +235,8 @@ impl Spin {
         };
         let (dx, dy) = (f32::from(at.x - from.x), f32::from(at.y - from.y));
         let (about_x, about_y) = (dy * DRAG, -dx * DRAG);
-        self.turn = self.turn.then(figure::rotation(about_x, about_y, 0.));
+        let by_hand = figure::rotation(about_x, about_y, 0.);
+        self.now.turn = self.now.turn.then(by_hand);
         // how fast it was turning, for the fling a release gives
         let dt = now.duration_since(then).as_secs_f32().max(0.004);
         let fresh = [about_x / dt, about_y / dt];
@@ -218,14 +256,25 @@ impl Spin {
         }
     }
 
-    fn goes_on(&mut self, window: &Window, cx: &App) -> bool {
+    fn goes_on(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         self.moving = moving(self.switch, cx);
+        let stood = self.at;
+        self.stand_as(stood);
         let goes_on = window.is_window_active() && self.alive();
         match goes_on {
             true => self.wake(cx.background_executor().now()),
             false => self.last_tick = None,
         }
+        self.said(stood, cx);
         goes_on
+    }
+
+    fn cells(&self) -> Vec<Cell> {
+        let Some(was) = &self.came_from else {
+            return self.now.cells();
+        };
+        let on = self.now.clock.div_duration_f32(BECOMES);
+        self.now.cells_out_of(was, ON_ITS_WAY.at(on, BECOMES))
     }
 
     pub(super) fn shown(spin: &Entity<Self>) -> impl IntoElement + use<> {
@@ -303,20 +352,20 @@ fn fitted_into(room: Size<Pixels>) -> Fitted {
     }
 }
 
-fn stamps(cells: &[u8], fitted: Fitted) -> Vec<(Point<Pixels>, usize)> {
+fn stamps(cells: &[Cell], fitted: Fitted) -> Vec<(Point<Pixels>, Cell)> {
     cells
         .iter()
         .enumerate()
-        .filter(|(_, step)| **step > 0)
-        .map(|(cell, &step)| {
-            let (col, row) = (cell % figure::COLS, cell / figure::COLS);
+        .filter(|(_, cell)| cell.step > 0)
+        .map(|(nth, &cell)| {
+            let (col, row) = (nth % figure::COLS, nth / figure::COLS);
             (
                 fitted.offset
                     + point(
                         px(col as f32 * figure::ADVANCE * fitted.scale),
                         px(row as f32 * figure::SIZE * fitted.scale),
                     ),
-                step as usize,
+                cell,
             )
         })
         .collect()
@@ -337,13 +386,13 @@ impl Render for Spin {
             }
             self.last_drawn = Some(timed.started());
         }
-        let cells = self.figure.frame(self.turn, self.t());
+        let cells = self.cells();
         #[cfg(test)]
         {
-            self.drawn = Some(self.figure);
+            self.drawn = Some(self.now.figure);
         }
         drop(timed);
-        let ink = self.ink;
+        let (ink, tape) = (self.ink, tape_colour());
         let spin = cx.entity();
         let holding = self.drag.is_some();
         div()
@@ -362,8 +411,9 @@ impl Render for Spin {
                         let size = px(f32::from(glyphs.size) * fitted.scale);
                         let baseline = px(f32::from(glyphs.baseline) * fitted.scale);
                         window.paint_layer(|window| {
-                            for (at, step) in stamps(&cells, fitted) {
-                                let (face, glyph) = glyphs.ids[step];
+                            for (at, cell) in stamps(&cells, fitted) {
+                                let (face, glyph) = glyphs.ids[cell.step as usize];
+                                let ink = if cell.tape { tape } else { ink };
                                 let origin = bounds.origin + at + point(px(0.), baseline);
                                 // a glyph the atlas can't take is left out, not fatal
                                 let _ = window.paint_glyph(origin, face, glyph, size, ink);
@@ -436,9 +486,10 @@ fn listen(spin: Entity<Spin>, bounds: Bounds<Pixels>, window: &mut Window) {
 #[cfg(test)]
 mod tests {
     use super::{
-        DRAWN_HEIGHT, DRAWN_WIDTH, Figure, Fitted, LONGEST_TICK, Spin, figure, fitted_into, stamps,
+        Cell, DRAWN_HEIGHT, DRAWN_WIDTH, Figure, Fitted, LONGEST_TICK, STANDS, Spin, figure,
+        fitted_into, stamps,
     };
-    use gpui_kit::{Hsla, point, px, size};
+    use gpui_kit::{AppContext as _, Hsla, point, px, size};
     use std::time::Duration;
 
     const FRAME: Duration = Duration::from_nanos(33_333_334);
@@ -511,12 +562,12 @@ mod tests {
     fn a_drag_turns_it_and_a_release_flings_it(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             let mut spin = Spin::new(Figure::Roll, false, Hsla::default(), cx);
-            let (before, now) = (spin.turn, rt::time::Instant::now());
+            let (before, now) = (spin.now.turn, rt::time::Instant::now());
             let ms = |n| now + std::time::Duration::from_millis(n);
             spin.press(at(0.), ms(0));
             spin.pull(at(40.), ms(40));
-            assert_ne!(spin.turn, before, "the drag turned it");
-            let held = spin.turn;
+            assert_ne!(spin.now.turn, before, "the drag turned it");
+            let held = spin.now.turn;
             spin.release(ms(50));
             assert!(
                 spin.fling[1] < -1.,
@@ -525,12 +576,80 @@ mod tests {
             );
             assert!(spin.alive());
             spin.tick(FRAME);
-            assert_ne!(spin.turn, held, "it flies on after the release");
+            assert_ne!(spin.now.turn, held, "it flies on after the release");
             for _ in 0..300 {
                 spin.tick(FRAME);
             }
             assert!(!spin.alive(), "with motion off, a fling comes to rest");
         });
+    }
+
+    fn given(figures: &[Figure], spin: &mut Spin, cx: &mut gpui_kit::Context<Spin>) {
+        let switch = spin.switch;
+        spin.set(figures.to_vec(), switch, false, Hsla::default(), cx);
+    }
+
+    #[gpui_kit::test]
+    fn it_becomes_each_of_its_figures_in_turn(cx: &mut gpui_kit::TestAppContext) {
+        use Figure::{Computer, Duck, Pond, Ring, Roll, Room};
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let spin = cx.new(|cx| Spin::new(Roll, true, Hsla::default(), cx));
+        let stands = |spin: &mut Spin| {
+            let mut seen = vec![spin.now.figure];
+            for _ in 0..(STANDS.div_duration_f32(FRAME).ceil() as usize) {
+                spin.tick(FRAME);
+                let came = spin.came_from.is_some() & spin.now.clock.is_zero();
+                if came {
+                    seen.push(spin.now.figure);
+                }
+            }
+            (seen, spin.at(), spin.came_from.is_some())
+        };
+        spin.update(cx, |spin, cx| {
+            given(&[Roll, Computer, Pond, Room, Room], spin, cx);
+            assert_eq!(stands(spin), (vec![Roll, Computer], 1, true));
+            assert_eq!(stands(spin), (vec![Computer, Pond], 2, true));
+            given(&[Roll, Computer, Pond, Room, Room, Duck], spin, cx);
+            assert_eq!(spin.at(), 2, "what came later moved it");
+            assert_eq!(stands(spin), (vec![Pond, Room], 3, true));
+            assert_eq!(stands(spin), (vec![Room, Room], 4, true));
+            assert_eq!(stands(spin), (vec![Room, Duck], 5, true));
+            assert_eq!(stands(spin), (vec![Duck], 5, false));
+            given(&[Roll, Computer], spin, cx);
+            assert_eq!((spin.at(), spin.now.figure), (1, Computer));
+            given(&[Ring], spin, cx);
+            assert_eq!((spin.at(), spin.now.figure), (0, Ring));
+            assert!(spin.came_from.is_some(), "the last one was gone at once");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_still_figure_is_the_last_at_once(cx: &mut gpui_kit::TestAppContext) {
+        let founding = [Figure::Roll, Figure::Computer, Figure::Pond];
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let still = cx.new(|cx| Spin::new(Figure::Roll, false, Hsla::default(), cx));
+        still.update(cx, |spin, cx| {
+            given(&founding, spin, cx);
+            assert_eq!((spin.at(), spin.now.figure), (2, Figure::Pond));
+            assert!(spin.came_from.is_none() && !spin.alive());
+        });
+        let window = cx.open_window(size(px(400.), px(400.)), |_, cx| {
+            Spin::new(Figure::Roll, true, Hsla::default(), cx)
+        });
+        let spin = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, _| window.activate_window());
+        native.update(|_, cx| spin.update(cx, |spin, cx| given(&founding, spin, cx)));
+        native.run_until_parked();
+        native.update(ducktape_host::render::draw_frame);
+        frame(&mut native, 3);
+        assert_eq!(native.update(|_, cx| spin.read(cx).at()), 0);
+        native.update(|_, cx| cx.set_reduce_motion(true));
+        frame(&mut native, 2);
+        native.update(ducktape_host::render::draw_frame);
+        let stands = native.update(|_, cx| (spin.read(cx).at(), spin.read(cx).drawn()));
+        assert_eq!(stands, (2, Some(Figure::Pond)));
     }
 
     /// Held still before the release, it stays where it was put.
@@ -670,10 +789,12 @@ mod tests {
 
     #[test]
     fn stamps_put_each_inked_cell_at_its_column_and_row() {
-        let mut cells = vec![0u8; figure::COLS * figure::ROWS];
-        cells[0] = 1;
-        cells[figure::COLS + 2] = 11;
-        cells[figure::COLS * figure::ROWS - 1] = 5;
+        let mut cells = vec![Cell::default(); figure::COLS * figure::ROWS];
+        let [first, taped, last] =
+            [(1, false), (10, true), (5, false)].map(|(step, tape)| Cell { step, tape });
+        cells[0] = first;
+        cells[figure::COLS + 2] = taped;
+        cells[figure::COLS * figure::ROWS - 1] = last;
         let as_drawn = Fitted {
             offset: point(px(0.), px(0.)),
             scale: 1.,
@@ -681,14 +802,14 @@ mod tests {
         assert_eq!(
             stamps(&cells, as_drawn),
             [
-                (point(px(0.), px(0.)), 1),
-                (point(px(2. * figure::ADVANCE), px(figure::SIZE)), 11),
+                (point(px(0.), px(0.)), first),
+                (point(px(2. * figure::ADVANCE), px(figure::SIZE)), taped),
                 (
                     point(
                         px((figure::COLS - 1) as f32 * figure::ADVANCE),
                         px((figure::ROWS - 1) as f32 * figure::SIZE)
                     ),
-                    5
+                    last
                 ),
             ]
         );
@@ -729,7 +850,11 @@ mod tests {
     fn every_stamp_lands_inside_a_room_narrower_than_the_drawing() {
         let room = size(px(260.), px(520.));
         let fitted = fitted_into(room);
-        let cells = vec![1u8; figure::COLS * figure::ROWS];
+        let inked = Cell {
+            step: 1,
+            tape: false,
+        };
+        let cells = vec![inked; figure::COLS * figure::ROWS];
         for (at, _) in stamps(&cells, fitted) {
             let right = f32::from(at.x) + figure::ADVANCE * fitted.scale;
             let bottom = f32::from(at.y) + figure::SIZE * fitted.scale;

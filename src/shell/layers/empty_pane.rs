@@ -223,7 +223,7 @@ impl EmptyPane {
         {
             spin.update(cx, |spin, cx| {
                 spin.set(
-                    Figure::Roll,
+                    vec![Figure::Roll],
                     motion,
                     open.is_some_and(Overlay::covers),
                     Ink::of(ducktape_host::theme::chosen(cx), dark).figure,

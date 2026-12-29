@@ -222,10 +222,13 @@ the desk. `a_switch_between_panes_or_windows_renders_no_view_tree`
 
 ## Animation frames
 
-`figure.frame` times `Figure::frame` in `Spin::render`, and
+`figure.frame` times a frame's cells in `Spin::render`, and
 `figure.interval` the time between two renders (`src/shell/spin.rs`).
 The figure says when it looks different with `Window::moves`, as all that
-moves does, and is drawn alone.
+moves does, and is drawn alone. While one figure becomes another (a founding's,
+as each thing is made) a frame turns the points of both, for three quarters
+of a second. The launcher draws once as the figure goes on to the next of them, to light
+its name, and for the third of a second a new name takes to come.
 
 ## Entity methods
 

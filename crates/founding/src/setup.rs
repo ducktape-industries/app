@@ -1,9 +1,8 @@
-//! The setup channel a node answers under its setup code while it founds a network: the founding's
-//! state, watched, and what the founder says to the state it was shown. Each ask is one this node's
-//! run takes once, and an answer opens over its own ask alone (`node_seal::channel`). It names the
-//! languages of whoever reads the answer, and asks a node from before that again without them.
+//! The setup channel a node answers under its setup code while it founds a network: the founding's state, watched, and
+//! what the founder says to it. Each ask names its reader, by their languages and their app's level, and goes again
+//! without to a node from before that. A node takes an ask once and answers it alone (`node_seal::channel`).
 
-use abi::open::Open;
+use abi::open::{Later, Open};
 use ducktape_locale::Phrase;
 use node_seal::SetupCode;
 use node_seal::channel::Asking;
@@ -79,17 +78,10 @@ async fn set_up(
     languages: &[String],
     ask: impl Fn(Option<Open<Reader>>) -> SetupAsk,
 ) -> Result<Heard, Phrase> {
-    let reader = (!languages.is_empty()).then(|| {
-        Open::of(&Reader {
-            languages: languages.to_vec(),
-        })
-    });
-    let named = reader.is_some();
-    let first = answered(client, asking, &ask(reader)).await?;
-    let from_before_readers = named && matches!(first, Asked::Unknown);
-    let last = match from_before_readers {
-        true => answered(client, asking, &ask(None)).await?,
-        false => first,
+    let named = answered(client, asking, &ask(Some(reader(languages)))).await?;
+    let last = match named {
+        Asked::Unknown => answered(client, asking, &ask(None)).await?,
+        named => named,
     };
     match last {
         Asked::Opened(opened) => heard(&opened),
@@ -97,6 +89,13 @@ async fn set_up(
         Asked::AnotherRun(_) => Err(STARTED_AGAIN),
         Asked::Unknown => Err(OLDER_NODE),
     }
+}
+
+fn reader(languages: &[String]) -> Open<Reader> {
+    Open::of(&Reader {
+        languages: languages.to_vec(),
+        level: Later(LEVEL),
+    })
 }
 
 async fn answered(client: &Client, asking: &Asking, ask: &SetupAsk) -> Result<Asked, Phrase> {
@@ -156,7 +155,8 @@ fn not_taken(why: &str) -> Phrase {
 fn heard(opened: &[u8]) -> Result<Heard, Phrase> {
     let answer: SetupAnswer = abi::decode(opened).map_err(|_| ANOTHER_VERSION)?;
     match answer {
-        SetupAnswer::State(setup) => Ok(Heard::State(setup)),
+        SetupAnswer::Shown(setup) => Ok(Heard::State(setup)),
+        SetupAnswer::State(earlier) => Ok(Heard::State(earlier.with_parts())),
         SetupAnswer::Refused(why) => Err(not_taken(&why)),
         _ => Err(phrase!(node_answered_something_other_than)),
     }
@@ -217,8 +217,10 @@ mod tests {
 
     #[test]
     fn the_node_answers_its_foundings_state_or_its_refusal() {
-        let state = abi::encode(&SetupAnswer::State(setup(2)));
-        assert_eq!(heard(&state), Ok(Heard::State(setup(2))));
+        let earlier = SetupAnswer::State(setup(2).with_parts());
+        for state in [SetupAnswer::Shown(setup(2)), earlier] {
+            assert_eq!(heard(&abi::encode(&state)), Ok(Heard::State(setup(2))));
+        }
         let refused = abi::encode(&SetupAnswer::Refused("not now".to_owned()));
         assert_eq!(heard(&refused), Err(not_taken("not now")));
         let joined = SetupAnswer::Joined { node: vec![1] };
@@ -267,7 +269,7 @@ mod tests {
             let (stream, said) = sent(&listener).await;
             let (said, owed) = answering.take(&said).unwrap();
             let gone_on = owed
-                .close(&abi::encode(&SetupAnswer::State(setup(3))))
+                .close(&abi::encode(&SetupAnswer::Shown(setup(3))))
                 .unwrap();
             answers(stream, "200 OK", &gone_on).await;
             let (stream, watched) = sent(&listener).await;
@@ -285,9 +287,10 @@ mod tests {
         let said: SetupAsk = abi::decode(&said).unwrap();
         assert_eq!(
             said,
-            SetupAsk::Say {
+            SetupAsk::SayFor {
                 at,
-                said: Said::Restart
+                said: Said::Restart,
+                reader: reader(&[]),
             }
         );
         assert!(
@@ -385,7 +388,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_ask_names_its_readers_languages() {
-        let state = async |_: SetupAsk| Some(SetupAnswer::State(setup(3)));
+        let state = async |_: SetupAsk| Some(SetupAnswer::Shown(setup(3)));
         let (asks, heard) = a_korean_founder_watches_then_names(state, 2).await;
         assert_eq!(
             heard,
@@ -393,6 +396,7 @@ mod tests {
         );
         for ask in &asks {
             assert_eq!(ask.languages(), ["ko-KR", "en-US"], "{ask:?}");
+            assert_eq!(ask.level(), LEVEL, "{ask:?}");
         }
         assert!(matches!(asks[0], SetupAsk::WatchFor { level: LEVEL, .. }));
         assert!(matches!(&asks[1], SetupAsk::SayFor { said, .. } if *said == named()));
@@ -402,7 +406,7 @@ mod tests {
     async fn a_node_from_before_readers_is_asked_again_as_it_knows() {
         let older = async |ask: SetupAsk| {
             let known = matches!(ask, SetupAsk::Watch { .. } | SetupAsk::Say { .. });
-            known.then(|| SetupAnswer::State(setup(3)))
+            known.then(|| SetupAnswer::State(setup(3).with_parts()))
         };
         let (asks, heard) = a_korean_founder_watches_then_names(older, 4).await;
         assert_eq!(

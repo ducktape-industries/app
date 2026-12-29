@@ -186,13 +186,37 @@ pub(super) fn in_the_last_stage(state: &FoundingState) -> bool {
     working & made & attached.stopped.is_none() & state.error.is_empty()
 }
 
-#[derive(Debug, PartialEq)]
-pub(super) enum Made<'a> {
-    Computer(Words),
-    Part(&'a str),
+/// What a thing a founding makes is: this computer, or a part by the word its pack says for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Computer,
+    Network,
+    Person,
+    Agent,
+    Room,
+    Message,
 }
 
-pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made<'_>> {
+#[derive(Debug, PartialEq)]
+pub(super) struct Made {
+    pub(super) kind: Option<Kind>,
+    pub(super) name: Words,
+}
+
+impl Kind {
+    fn said(word: &str) -> Option<Self> {
+        match word {
+            "network" => Some(Self::Network),
+            "person" => Some(Self::Person),
+            "agent" => Some(Self::Agent),
+            "room" => Some(Self::Room),
+            "message" => Some(Self::Message),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made> {
     let here = state.node.here().is_some();
     let (reached, steps) = match &state.stage {
         Stage::Closed | Stage::Names | Stage::Installing(_) => (false, None),
@@ -202,22 +226,30 @@ pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made<'_>> {
         }
         Stage::Opening(opening) => (true, Some(&opening.steps)),
     };
-    let computer = match here {
-        true => say!(t, this_computer),
-        false => say!(t, another_computer),
+    let computer = Made {
+        kind: Some(Kind::Computer),
+        name: match here {
+            true => say!(t, this_computer),
+            false => say!(t, another_computer),
+        },
     };
     let parts = steps.into_iter().flatten().flat_map(|step| &step.parts);
-    let done = parts.filter(|part| part.progress == Progress::Done);
+    let done = parts
+        .filter(|part| part.progress == Progress::Done)
+        .map(|part| Made {
+            kind: Kind::said(&part.kind),
+            name: Words::as_is(part.title.clone()),
+        });
     reached
-        .then_some(Made::Computer(computer))
+        .then_some(computer)
         .into_iter()
-        .chain(done.map(|part| Made::Part(&part.title)))
+        .chain(done)
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Made, Phase, Said, Wait, made, shown, unmade, wait};
+    use super::{Kind, Phase, Said, Wait, made, shown, unmade, wait};
     use super::{asks_names, in_the_last_stage};
     use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
     use ducktape_host::session::{
@@ -242,6 +274,7 @@ mod tests {
         let parts = parts.iter().map(|(title, progress)| Part {
             title: (*title).into(),
             progress: *progress,
+            kind: String::new(),
         });
         Step {
             about: format!("What {title} makes"),
@@ -438,16 +471,22 @@ mod tests {
         assert_eq!(unmade(&asked, T), None);
     }
 
+    fn stands(state: &FoundingState) -> Vec<(Option<Kind>, String)> {
+        let made = made(state, T).into_iter();
+        made.map(|made| (made.kind, made.name.as_str().to_owned()))
+            .collect()
+    }
+
     #[test]
-    fn a_card_stands_for_each_thing_that_is_there_and_for_nothing_else() {
+    fn what_is_there_is_told_and_nothing_else() {
         use Progress::{Done, Failed, Running, Waiting as Not};
-        assert!(made(&on(Stage::Names), T).is_empty());
+        assert!(stands(&on(Stage::Names)).is_empty());
         let mut waiting = on(Stage::Attached(Box::default()));
-        assert!(made(&waiting, T).is_empty(), "nobody answered there yet");
+        assert!(stands(&waiting).is_empty(), "nobody answered there yet");
         waiting.node = Found::Here("/nodes/a".into());
         assert_eq!(
-            made(&waiting, T),
-            [Made::Computer(Words::as_is("This computer"))]
+            stands(&waiting),
+            [(Some(Kind::Computer), "This computer".to_owned())]
         );
         let steps = vec![
             stage("Making it", &[("pond", Done), ("ada", Done)], Done),
@@ -458,15 +497,42 @@ mod tests {
             ),
         ];
         let away = on(attached(steps, Waiting::Working));
+        let told = [
+            (Some(Kind::Computer), "Another computer"),
+            (None, "pond"),
+            (None, "ada"),
+            (None, "chief"),
+        ];
         assert_eq!(
-            made(&away, T),
-            [
-                Made::Computer(Words::as_is("Another computer")),
-                Made::Part("pond"),
-                Made::Part("ada"),
-                Made::Part("chief")
-            ]
+            stands(&away),
+            told.map(|(kind, name)| (kind, name.to_owned()))
         );
+    }
+
+    #[test]
+    fn a_part_is_what_its_pack_says_it_is_wherever_it_stands() {
+        let said = [
+            ("room", Some(Kind::Room)),
+            ("message", Some(Kind::Message)),
+            ("person", Some(Kind::Person)),
+            ("agent", Some(Kind::Agent)),
+            ("network", Some(Kind::Network)),
+            ("a word of a later pack", None),
+            ("", None),
+        ];
+        let part = |(kind, _): &(&str, _)| Part {
+            title: "#anything".into(),
+            progress: Progress::Done,
+            kind: (*kind).into(),
+        };
+        let step = Step {
+            parts: said.iter().map(part).collect(),
+            ..step("Making it", "", Progress::Done)
+        };
+        let made = stands(&on(attached(vec![step], Waiting::Working)));
+        let kinds: Vec<_> = made.into_iter().map(|(kind, _)| kind).collect();
+        assert_eq!(kinds[0], Some(Kind::Computer));
+        assert_eq!(kinds[1..], said.map(|(_, kind)| kind));
     }
 
     #[test]

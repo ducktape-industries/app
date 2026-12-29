@@ -27,7 +27,7 @@ use super::super::entities::{
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
-use super::super::spin::Spin;
+use super::super::spin::{Spin, WentOn};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
@@ -374,7 +374,7 @@ pub(in crate::shell) struct LauncherLayer {
     choices: founding::Choices,
     arranging: bool,
     forgets: Option<NetworkShown>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl LauncherLayer {
@@ -554,6 +554,7 @@ impl LauncherLayer {
                 this.places_moved(*event, window, cx)
             }),
             cx.observe(&fields.places, |_, _, cx| cx.notify()),
+            cx.subscribe(&spin, |_, _, _: &WentOn, cx| cx.notify()),
         ];
         if shown == Screen::Connect {
             founding.update(cx, |founding, cx| founding.recall(cx));
@@ -633,10 +634,20 @@ impl LauncherLayer {
             prefs.motion,
             Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()).figure,
         );
-        let figure = figure(*self.screen.read(cx).get());
+        let figures = self.figures(cx);
         let covered = (self.overlays.read(cx).get()).is_some_and(Overlay::covers);
         self.spin
-            .update(cx, |spin, cx| spin.set(figure, motion, covered, ink, cx));
+            .update(cx, |spin, cx| spin.set(figures, motion, covered, ink, cx));
+    }
+
+    fn figures(&self, cx: &App) -> Vec<Figure> {
+        let screen = *self.screen.read(cx).get();
+        if screen != Screen::Founding {
+            return vec![figure(screen)];
+        }
+        let founding = self.founding.read(cx).get();
+        let opens = matches!(founding.stage, Stage::Opening(_));
+        made::figures(&walk::made(founding, Tongue::of(cx)), opens)
     }
 
     fn screen_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -780,6 +791,7 @@ impl LauncherLayer {
             Screen::Founding => (Some(walk::shown(founding)), walk::made(founding, t)),
             _ => (None, Vec::new()),
         };
+        let founds = walked.is_some();
         let walked = walked.map(|walked| rail(&walked, now, &ink, t));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
@@ -816,8 +828,9 @@ impl LauncherLayer {
                     .items_center()
                     .justify_center()
                     .bg(ink.surface)
+                    .when(founds, |well| well.pb(px(made::ROOM_FOR_NAMES)))
                     .child(Spin::shown(&self.spin))
-                    .children(made::taped(&made, &ink, Tongue::of(cx))),
+                    .children(made::names(&made, self.spin.read(cx).at(), &ink, t)),
             )
             .children(walked)
             .child(match caption.as_str().is_empty() {
@@ -911,7 +924,7 @@ impl Render for LauncherLayer {
             Screen::Layout => self.layout_step(window, cx),
             Screen::Desk => return div(),
         };
-        if self.spin.read(cx).figure() != figure(shown) {
+        if self.spin.read(cx).figures() != self.figures(cx) {
             let this = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.draw_figure(cx));

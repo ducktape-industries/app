@@ -1,100 +1,128 @@
-//! What a founding has made so far, each thing a card taped over the figure once it is there.
+//! What a founding has made so far, in the well beside it: the figure becomes each thing in turn, over their names.
 
+use super::super::super::figure::Figure;
 use super::super::super::ink::*;
-use super::walk::Made;
+use super::walk::{Kind, Made};
 use crate::a11y::Control as _;
-use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::render::tape_colour;
+use ducktape_host::locale::Tongue;
 use gpui_kit::*;
+use std::time::Duration;
 
-const STRIP: (f32, f32) = (34., 13.);
-const HANGS: [(f32, f32); 5] = [(0., -10.), (6., 0.), (30., 9.), (10., -5.), (22., 7.)];
+pub(super) const ROOM_FOR_NAMES: f32 = 100.;
 
-pub(super) fn taped(made: &[Made], ink: &Ink, t: Tongue) -> Option<AnyElement> {
+const A_NAME_COMES: Duration = Duration::from_millis(300);
+
+pub(super) fn figures(made: &[Made], opens: bool) -> Vec<Figure> {
+    let mut agents = 0;
+    let mut stands = Figure::Roll;
+    let becomes = made.iter().map(|made| {
+        stands = match made.kind {
+            Some(Kind::Computer) => Figure::Computer,
+            Some(Kind::Network) => Figure::Pond,
+            Some(Kind::Person) => Figure::Duck,
+            Some(Kind::Agent) => {
+                agents += 1;
+                Figure::followed(agents)
+            }
+            Some(Kind::Room) => Figure::Room,
+            Some(Kind::Message) => Figure::Message,
+            None => stands,
+        };
+        stands
+    });
+    let begins = std::iter::once(Figure::Roll);
+    begins
+        .chain(becomes)
+        .chain(opens.then_some(Figure::Duck))
+        .collect()
+}
+
+pub(super) fn names(made: &[Made], at: usize, ink: &Ink, t: Tongue) -> Option<AnyElement> {
     if made.is_empty() {
         return None;
     }
-    let cards = made.iter().enumerate().map(|(nth, made)| {
-        let (drop, lean) = HANGS[nth % HANGS.len()];
-        let id = SharedString::from(format!("made/{nth}"));
-        let told = match made {
-            Made::Computer(title) => div()
-                .px(px(9.))
-                .pt(px(12.))
-                .pb(px(8.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(5.))
-                .child(icon("icons/laptop.svg", ink.ink).size(px(30.)))
-                .child(
-                    sans(400, 11.)
-                        .text_color(ink.muted)
-                        .child(words(id, title.clone())),
-                ),
-            Made::Part(title) => div().px(px(13.)).py(px(9.)).child(
-                sans(600, 14.)
-                    .truncate()
-                    .child(words(id, Words::as_is((*title).to_owned()))),
-            ),
-        };
-        let card = div()
-            .bg(ink.card)
-            .border_1()
-            .border_color(ink.line)
-            .child(told);
-        div()
-            .relative()
-            .mt(px(drop))
+    let comes = || Animation::new(A_NAME_COMES).with_easing(ease_out_quint());
+    let name = |(nth, one): &(usize, &Made)| {
+        let opens_with_the_duck = at > made.len();
+        let lit = opens_with_the_duck || at == nth + 1;
+        sans(600, 14.)
             .max_w_full()
-            .child(card)
-            .child(tape(lean))
+            .truncate()
+            .line_height(relative(1.4))
+            .text_color(if lit { ink.ink } else { ink.muted })
+            .child(words(("made", *nth), one.name.clone()))
+            .with_animation(("made/comes", *nth), comes(), |name, now| name.opacity(now))
+    };
+    let numbered: Vec<(usize, &Made)> = made.iter().enumerate().collect();
+    let lines = numbered.chunk_by(|(_, a), (_, b)| a.kind == b.kind);
+    let lines = lines.map(|line| {
+        div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(10.))
+            .children(line.iter().map(name))
     });
-    let cards = div()
+    let names = div()
         .id("made")
         .control(Role::Group, say!(t, made_so_far))
         .absolute()
         .inset_0()
         .overflow_hidden()
-        .px(px(14.))
-        .pt(px(24.))
+        .px(px(18.))
+        .pb(px(16.))
         .flex()
-        .flex_wrap()
-        .items_start()
-        .content_start()
-        .gap_x(px(10.))
-        .gap_y(px(14.))
-        .children(cards);
-    Some(deferred(cards).into_any_element())
+        .flex_col()
+        .justify_end()
+        .children(lines);
+    Some(deferred(names).into_any_element())
 }
 
-fn tape(lean: f32) -> impl IntoElement {
-    let (width, height) = STRIP;
-    let (sin, cos) = lean.to_radians().sin_cos();
-    let corners = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, y): (f32, f32)| {
-        let (x, y) = (x * width / 2., y * height / 2.);
-        (x * cos - y * sin, x * sin + y * cos)
-    });
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let at = |(x, y): (f32, f32)| bounds.center() + point(px(x), px(y));
-            let [first, rest @ ..] = corners;
-            let mut strip = PathBuilder::fill();
-            strip.move_to(at(first));
-            for corner in rest {
-                strip.line_to(at(corner));
-            }
-            strip.close();
-            if let Ok(strip) = strip.build() {
-                window.paint_path(strip, tape_colour());
-            }
-        },
-    )
-    .absolute()
-    .top(px(-height / 2.))
-    .left(relative(0.5))
-    .ml(px(-width / 2.))
-    .w(px(width))
-    .h(px(height))
+#[cfg(test)]
+mod tests {
+    use super::{Figure, Kind, Made, figures};
+    use ducktape_host::locale::Words;
+
+    fn made(kinds: &[Option<Kind>]) -> Vec<Made> {
+        let made = |kind: &Option<Kind>| Made {
+            kind: *kind,
+            name: Words::as_is("a name"),
+        };
+        kinds.iter().map(made).collect()
+    }
+
+    #[test]
+    fn everything_made_has_its_figure_and_the_duck_ends_it() {
+        use Kind::{Agent, Computer, Message, Network, Person, Room};
+        let team = [
+            Computer, Network, Person, Agent, Agent, Agent, Agent, Room, Message,
+        ];
+        let team = team.map(Some);
+        let drawn = [
+            Figure::Roll,
+            Figure::Computer,
+            Figure::Pond,
+            Figure::Duck,
+            Figure::DuckAndOne,
+            Figure::DuckAndTwo,
+            Figure::DuckAndThree,
+            Figure::DuckAndThree,
+            Figure::Room,
+            Figure::Message,
+            Figure::Duck,
+        ];
+        assert_eq!(figures(&made(&team), true), drawn);
+        assert_eq!(figures(&made(&team[..2]), false), drawn[..3]);
+        assert_eq!(figures(&[], false), [Figure::Roll]);
+        let unknown = [Some(Computer), None, Some(Room), None];
+        let stands = [
+            Figure::Roll,
+            Figure::Computer,
+            Figure::Computer,
+            Figure::Room,
+            Figure::Room,
+        ];
+        assert_eq!(figures(&made(&unknown), false), stands);
+    }
 }

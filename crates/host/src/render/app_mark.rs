@@ -25,6 +25,8 @@ const IN_THE_MIDDLE: f32 = 84.;
 pub(super) const ABOVE_THE_MIDDLE: f32 = 34.;
 const OVER_THE_WORDS: f32 = 28.;
 
+const LINES_A_CURVE: usize = 12;
+
 const BREATH: Duration = Duration::from_millis(2400);
 const BREATH_DEEP: f32 = 0.045;
 
@@ -156,6 +158,54 @@ pub fn tape_colour() -> Hsla {
     strip.expect("assets/icon.svg has a strip of tape").ink
 }
 
+pub fn outlines_of_duck_and_tape() -> [Vec<Vec<[f32; 2]>>; 2] {
+    let shapes = SHAPES.last_chunk::<2>();
+    let shapes = shapes.expect("assets/icon.svg has a duck and a strip of tape");
+    shapes.each_ref().map(|shape| lines_around(&shape.outline))
+}
+
+fn lines_around(outline: &Path) -> Vec<Vec<[f32; 2]>> {
+    let curved = |along: &dyn Fn(f32) -> Point| {
+        let steps = 1..=LINES_A_CURVE;
+        let along = steps.map(|step| along(step as f32 / LINES_A_CURVE as f32));
+        along.collect::<Vec<_>>()
+    };
+    let mut contours: Vec<Vec<Point>> = Vec::new();
+    for segment in outline.segments() {
+        let from = contours.last().and_then(|line| line.last());
+        let from = from.copied().unwrap_or_default();
+        let drawn = match segment {
+            PathSegment::MoveTo(to) => {
+                contours.push(Vec::new());
+                vec![to]
+            }
+            PathSegment::LineTo(to) => vec![to],
+            PathSegment::QuadTo(by, to) => {
+                curved(&|t| between(between(from, by, t), between(by, to, t), t))
+            }
+            PathSegment::CubicTo(by, then_by, to) => curved(&|t| {
+                let middle = between(by, then_by, t);
+                let first = between(between(from, by, t), middle, t);
+                let last = between(middle, between(then_by, to, t), t);
+                between(first, last, t)
+            }),
+            PathSegment::Close => Vec::new(),
+        };
+        if let Some(line) = contours.last_mut() {
+            line.extend(drawn);
+        }
+    }
+    let lines = contours.into_iter();
+    lines
+        .map(|line| line.into_iter().map(|at| [at.x, at.y]).collect())
+        .collect()
+}
+
+fn between(from: Point, to: Point, share: f32) -> Point {
+    let way = to - from;
+    Point::from_xy(from.x + way.x * share, from.y + way.y * share)
+}
+
 pub(super) fn paint_mark(tile: Bounds<Pixels>, drawn_out: f32, window: &mut Window) {
     let unit = tile.size.width / TILE;
     let at = |to: Point| tile.origin + point(unit * (to.x - TILE_FROM), unit * (to.y - TILE_FROM));
@@ -262,6 +312,25 @@ mod tests {
         ] {
             assert!((stands - wanted).abs() < 0.01, "{stands}, not {wanted}");
         }
+
+        let [lines, taped] = outlines_of_duck_and_tape();
+        assert_eq!(
+            lines.len(),
+            3,
+            "the duck's own outline, its eye and its wing"
+        );
+        let bounds = duck.outline.bounds();
+        for [x, y] in lines.into_iter().flatten() {
+            assert!(x > bounds.left() - 0.01 && x < bounds.right() + 0.01, "{x}");
+            assert!(y > bounds.top() - 0.01 && y < bounds.bottom() + 0.01, "{y}");
+        }
+        let corners: Vec<[f32; 2]> = strip
+            .outline
+            .points()
+            .iter()
+            .map(|at| [at.x, at.y])
+            .collect();
+        assert_eq!(taped, [corners]);
 
         let whole = strip.outline.points();
         let [start, end, far_end, far_start] = *whole else {

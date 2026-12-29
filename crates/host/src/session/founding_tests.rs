@@ -121,6 +121,7 @@ fn the_node_owns_the_entire_progress_answer(cx: &mut TestAppContext) {
             parts: vec![noded_client::wire::setup::Part {
                 title: "Waiting for program code".to_owned(),
                 progress: Progress::Running,
+                kind: "network".to_owned(),
             }],
         }],
         waiting: Waiting::Working,
