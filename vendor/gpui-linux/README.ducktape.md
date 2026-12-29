@@ -110,10 +110,11 @@ Published sources and the Apache-2.0 license retained.
   `src/linux/x11/client.rs`.
   Tests: `an_accessibility_preference_that_changed_is_told_with_nothing_borrowed`, for what the app is told; what
   a portal says needs a desktop.
-- **No program can cut it off the desktop's bus.** zbus before 6.9 stops reading a connection for good at a
-  header field it doesn't know (RUSTSEC-2026-0724). The published crate reads the bus by zbus 5; here ashpd is
-  0.14 and notify-rust 4.19, both on zbus 6.9, so the portals, the power events and the power profile stay heard.
-  `accesskit_unix` is still on zbus 5, and the app's `deny.toml` says why and what clears it.
+- **No program can cut it off the desktop's bus.** zbus before 6.9, and before 5.19.1 on its 5 line, stops
+  reading a connection for good at a header field it doesn't know (RUSTSEC-2026-0724). The published crate reads
+  the bus by zbus 5; here ashpd is 0.14 and notify-rust 4.19, both on zbus 6, so the portals, the power events
+  and the power profile stay heard. `accesskit_unix` is on zbus 5, at a release that holds the fix. The app's
+  `Cargo.lock` holds these versions.
   Files: `Cargo.toml`, `src/linux/platform.rs`, `src/linux/power.rs`.
-  Tests: `monitors_profiles_and_service_restarts`, for the calls that changed. An older zbus is refused by the
-  app's cargo-deny.
+  Tests: `monitors_profiles_and_service_restarts`, for the calls that changed. No check of the app's own
+  refuses an older zbus: the look at known holes that tools runs each morning names one.

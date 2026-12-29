@@ -16,7 +16,6 @@ ignore = [
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 leaks secrets through timing. p256 and k256 verify signatures here, over public values, and our MLS suite is X25519 alone. Cleared when core, openmls and hpke-rs move p256, k256 and p384 to their 0.14 line, and ducktape-host's passkey tests move p256." },
     { id = "RUSTSEC-2026-0410", reason = "zstd-sys corrupts memory when an allocation fails on wasm32, and the web page unpacks what a node sends. The locked 2.0.17, core's exact pin, already holds the fix the advisory names 2.1.2 for (`src/wasm_shim.rs` answers NULL there and frees NULL as nothing); 2.0.16 does not. Cleared by zstd-sys 2.1.2, once core moves off the 1.5.7 C library." },
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 multiplies wrongly in its AVX-512 backend, which it builds on nightly alone. Cleared when ed25519-dalek moves to 3 and x25519-dalek and spake2 to a release on curve25519-dalek 5." },
-    { id = "RUSTSEC-2026-0724", reason = "zbus before 6.9 stops reading the bus for good at a header field it doesn't know, which another program of the same person can send. Every connection the app opens itself is on 6.9, and so is the key store's; `bans` below holds the old one to the crates it names. Through accesskit_unix and atspi a screen reader hears nothing more until the app starts again. Cleared by an atspi release on zbus 6 (https://github.com/odilia-app/atspi/pull/391) and an accesskit_unix on it (https://github.com/AccessKit/accesskit/issues/881)." },
 ]
 
 [licenses]
@@ -52,10 +51,6 @@ ignore-sources = [
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
-# the hole carried above, for these alone: an ignored advisory is ignored for every crate that has it
-deny = [
-    { crate = "zbus:<6.9", wrappers = ["accesskit_unix", "atspi-common", "atspi-proxies"], reason = "RUSTSEC-2026-0724: take zbus 6.9 or later" },
-]
 
 [[bans.features]]
 crate = "zbus"

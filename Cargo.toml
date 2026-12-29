@@ -249,9 +249,9 @@ gpui_platform_macos = { version = "=0.3.0", features = ["font-kit", "runtime_sha
 
 # Everywhere else the notifier is the freedesktop notifications service, one
 # `Notify` call on the session bus. No older zbus: a message can cut it off
-# the bus for good (`deny.toml`).
+# the bus for good.
 [target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
-zbus = "6.9"
+zbus = "6.10"
 
 # Keep on Top on X11 (`shell/windows.rs`): one EWMH request on gpui's own
 # XCB connection. Already in the graph under gpui_platform_linux, with this feature.
