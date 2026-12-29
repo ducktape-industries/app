@@ -31,7 +31,7 @@ use super::super::spin::{Spin, WentOn};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{InputKind, LocalNodes, Stage, Step, Waiting};
+use ducktape_host::session::{InputKind, LocalNodes, OPENED_BY, Stage, Step, Waiting};
 use ducktape_host::word_places::WordPlaces;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -437,7 +437,7 @@ impl LauncherLayer {
         };
         let fields = Fields {
             endpoint: NativeInput::new(
-                Words::as_is("127.0.0.1:8844"),
+                OPENED_BY.example.said(t),
                 false,
                 |this: &mut Self, text: String, cx| {
                     this.endpoint = text.clone();

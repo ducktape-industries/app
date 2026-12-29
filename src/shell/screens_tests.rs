@@ -703,6 +703,21 @@ fn the_address_field_shows_where_the_session_moved_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_address_fields_example_is_a_networks_link(cx: &mut TestAppContext) {
+    let (view, mut native) = open(Seed::boot(), cx);
+    let example = native.update(|_, cx| {
+        let field = &view.read(cx).launcher().read(cx).fields.endpoint;
+        field
+            .state
+            .read(cx)
+            .presentation()
+            .placeholder()
+            .to_string()
+    });
+    assert_eq!(example, "duck://home-net-5f3a9c21");
+}
+
+#[gpui_kit::test]
 fn the_reaching_line_names_the_address_the_connect_was_started_with(cx: &mut TestAppContext) {
     let (view, mut native) = open(Seed::boot(), cx);
     let session = entities(&view, &mut native).session.clone();
