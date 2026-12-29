@@ -3,13 +3,16 @@ name = "lint"
 # What it says on a change's head stands for its squash (`stands`), since of 100 squashes linted again in
 # twelve hours none was red: the merge line waits for the head's run, which then goes before those of changes
 # nobody merges yet. A push to main runs it for what only a merge breaks, one run at a time (`supersede`) with
-# a change's checks and not behind them (`awaited`). That run also keeps what the next heads start from.
+# a change's checks and not behind them (`awaited`). That run also keeps what the next heads start from. Nobody
+# starts it on a bare commit (`trigger`): it asks what a change did since it left main, and a commit alone
+# names no main.
 [on]
 change = ["opened", "updated"]
 push = ["main"]
 stands = true
 supersede = "waiting"
 awaited = true
+trigger = false
 
 # The checks a change most often fails: no test file names the live node, the dependency-direction gate the
 # TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), that the app names a
@@ -39,6 +42,11 @@ if [ "$found" -gt 1 ]; then echo 'git grep failed, so the tests were not read fo
 if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node: tests found a local network and never run on duckpond'; exit 1; fi
 """,
     """
+touched=0
+git diff --quiet origin/main...HEAD -- vendor/gpui vendor/gpui-macros .forge/workflows/lint.toml || touched=$?
+if [ "$touched" -gt 1 ]; then echo 'git could not tell whether the change touches gpui'; exit 1; fi
+""",
+    """
 said=$(mktemp)
 (
     set -ex
@@ -64,10 +72,10 @@ cat "$said"
 [ $red = 0 ]
 """,
     """
-git config --global --add safe.directory '*'
-if git diff --quiet origin/main...HEAD -- vendor/gpui vendor/gpui-macros .forge/workflows/lint.toml; then
+if [ "$touched" = 0 ]; then
     echo 'gpui is not touched'
 else
+    git config --global --add safe.directory '*'
     target-used cargo test --manifest-path vendor/gpui/Cargo.toml --locked --tests --features test-support --no-fail-fast
 fi
 """,

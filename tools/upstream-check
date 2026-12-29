@@ -3,8 +3,8 @@
 
     tools/upstream-check            every copy: what its README leaves out, and how each change it
                                     states lies on the newest upstream (the stable dispatch)
-    tools/upstream-check --stated   the copies this commit changes from origin's main: what their
-                                    READMEs leave out (the lint job)
+    tools/upstream-check --stated   the copies this commit changes since it left origin's main: what
+                                    their READMEs leave out (the lint job)
 """
 
 import hashlib
@@ -268,10 +268,9 @@ def check(path, work):
     return [f'{base} → {line}' for line in lies_on] or [f'{base}: 그대로'], problems
 
 
-def main_tip(repo):
-    shallow = git(repo, 'rev-parse', '--is-shallow-repository').strip() == b'true'
-    git(repo, 'fetch', '-q', '--no-tags', *(['--depth=1'] if shallow else []), 'origin', 'refs/heads/main')
-    return git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
+def left_main(repo):
+    """Where HEAD left origin's main, by what the checkout holds: a shallow fetch would cut that off."""
+    return git(repo, 'merge-base', 'refs/remotes/origin/main', 'HEAD').decode().strip()
 
 
 def check_stated(path, work, main):
@@ -317,9 +316,9 @@ if __name__ == '__main__':
     look = check
     if only_stated:
         try:
-            main = main_tip(ROOT)
+            main = left_main(ROOT)
         except subprocess.CalledProcessError as error:
-            sys.exit('origin의 main을 읽지 못함: ' + message(error))
+            sys.exit('origin의 main에서 갈라진 커밋을 찾지 못함: ' + message(error))
         look = lambda path, work: check_stated(path, work, main)
     with tempfile.TemporaryDirectory() as temp:
         sys.exit(not report(ROOT / 'vendor', Path(temp), look))

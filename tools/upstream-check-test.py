@@ -176,15 +176,22 @@ class Monitor(unittest.TestCase):
         with patch.dict(state, upstream=source):
             self.assertIn('제거 후보', monitor['check'](folder, self.work)[0][0])
 
-    def test_an_offline_main_is_read_from_origin(self):
+    def test_a_change_is_read_from_where_it_left_main_and_keeps_its_history(self):
         git = monitor['git']
         self.fork('', {'src/lib.rs': 'same'})
-        main = self.commit('main')
         with tempfile.TemporaryDirectory() as temp:
             for flags in ([], ['--depth=1']):
+                left = self.commit(f'main{len(flags)}')
                 clone = Path(temp) / f'clone{len(flags)}'
                 git(self.work, 'clone', '-q', *flags, 'file://' + str(self.work), str(clone))
-                self.assertEqual(monitor['main_tip'](clone), main)
+                who = ['-c', 'user.name=test', '-c', 'user.email=test@example.org']
+                git(clone, *who, 'commit', '-q', '--allow-empty', '-m', 'a change')
+                (self.work / 'vendor/lib/src/lib.rs').write_text(f'moved on{len(flags)}')
+                self.commit('main moves on')
+                (self.work / 'vendor/lib/src/lib.rs').write_text(f'and on{len(flags)}')
+                git(clone, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main')
+                for _ in range(2):
+                    self.assertEqual(monitor['left_main'](clone), left)
 
     def test_git_default_head_and_subtree(self):
         git = monitor['git']
