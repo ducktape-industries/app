@@ -908,13 +908,13 @@ impl HostLive {
     }
 }
 
-#[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+#[cfg_attr(not(feature = "call"), allow(dead_code))]
 pub(crate) struct HostTracks {
     told: mpsc::UnboundedReceiver<LiveAnnounce>,
     task: rt::task::Task,
 }
 
-#[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+#[cfg_attr(not(feature = "call"), allow(dead_code))]
 impl HostTracks {
     pub(crate) async fn recv(&mut self) -> Option<LiveAnnounce> {
         self.told.recv().await

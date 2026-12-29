@@ -9,6 +9,8 @@ pub(super) enum Opens {
     /// a camera, a screen or a microphone
     Device,
     Remote,
+    /// a live room, for every voice in it
+    Room,
     Video,
     Sound,
     /// a web page, or the artifact it shows
@@ -17,11 +19,11 @@ pub(super) enum Opens {
 
 impl Opens {
     fn is_heard_or_sent(&self) -> bool {
-        matches!(self, Self::Device | Self::Remote | Self::Sound)
+        matches!(self, Self::Device | Self::Remote | Self::Room | Self::Sound)
     }
 
     fn is_of_a_call(&self) -> bool {
-        matches!(self, Self::Device | Self::Remote)
+        matches!(self, Self::Device | Self::Remote | Self::Room)
     }
 }
 
@@ -52,6 +54,7 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
             Some(Opens::Device)
         }
         wire::Node::Remote { .. } => Some(Opens::Remote),
+        wire::Node::Voices { .. } => Some(Opens::Room),
         wire::Node::Video { .. } => Some(Opens::Video),
         wire::Node::Sound { .. } => Some(Opens::Sound),
         wire::Node::Web { .. } => Some(Opens::Page(None)),
@@ -65,7 +68,7 @@ fn sends_or_plays_a_track(node: &wire::Node) -> bool {
         wire::Node::Camera { publish, .. }
         | wire::Node::Screen { publish, .. }
         | wire::Node::Microphone { publish, .. } => publish.is_some(),
-        wire::Node::Remote { .. } => true,
+        wire::Node::Remote { .. } | wire::Node::Voices { .. } => true,
         _ => false,
     }
 }
@@ -161,6 +164,7 @@ impl ViewTree {
                     self.calls.carries_what_is_sent(from, to);
                 }
                 Opens::Remote => self.calls.carries_who_is_heard(from, to),
+                Opens::Room => self.calls.carries_a_room(from, to),
                 Opens::Video | Opens::Sound | Opens::Page(_) => {}
             }
         }
@@ -199,6 +203,8 @@ impl ViewTree {
             }
         }
         self.placed.heard_or_sent = pieces;
+        #[cfg(feature = "call")]
+        self.hear_the_rooms(cx);
         self.touch_voices(cx);
         opened
     }
@@ -218,6 +224,11 @@ impl ViewTree {
             wire::Node::Microphone { .. } => self.run_microphone(path, node, cx),
             #[cfg(feature = "call")]
             wire::Node::Remote { .. } => self.run_remote(path, node, cx),
+            #[cfg(feature = "call")]
+            wire::Node::Voices { .. } => {
+                self.run_voices(path, node, cx);
+                false
+            }
             wire::Node::Sound { .. } => {
                 self.run_sound(path, node, cx);
                 false

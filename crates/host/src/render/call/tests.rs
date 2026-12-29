@@ -4,6 +4,7 @@ use ducktape_av::choice::Pick;
 use gpui_kit::px;
 
 use super::*;
+use crate::backend::live::{Ask, Track};
 use crate::runtime::devices::{self, Device};
 
 const SPEAKER: &str = "no-such-speaker";
@@ -114,6 +115,135 @@ fn whoever_joins_a_call_nobody_is_looking_at_is_heard(cx: &mut gpui_kit::TestApp
     assert_eq!(heard(cx), ["voice/1", "voice/2"]);
     arrives(&tree, vec![voice("voice/2".into(), None)], cx);
     assert_eq!(heard(cx), ["voice/2"]);
+}
+
+fn everyone(but: &str) -> wire::Node {
+    wire::Node::Voices {
+        id: wire::ElementIdWire::Name("everyone".into()),
+        room: "lobby".into(),
+        hears: vec!["mic/".into(), "voice/".into()],
+        except: vec![but.into()],
+    }
+}
+
+fn playing(tree: &Entity<ViewTree>, cx: &gpui_kit::TestAppContext) -> Vec<(String, u64)> {
+    tree.read_with(cx, |tree, _| {
+        let voices = tree.calls.remotes.values().chain(&tree.calls.unplaced);
+        let mut playing: Vec<_> = voices
+            .filter(|held| matches!(held.plays, Plays::Audio(..)))
+            .map(|held| (held.track.name.clone(), held.piece))
+            .collect();
+        playing.sort();
+        playing
+    })
+}
+
+fn names(tree: &Entity<ViewTree>, cx: &gpui_kit::TestAppContext) -> Vec<String> {
+    let playing = playing(tree, cx).into_iter();
+    playing.map(|(name, _)| name).collect()
+}
+
+fn announced(name: &str, up: bool, tree: &Entity<ViewTree>, cx: &mut gpui_kit::TestAppContext) {
+    let announce = view_wire::methods::LiveAnnounce {
+        name: name.into(),
+        by: 7,
+        mode: view_wire::methods::LiveMode::Datagram,
+        up,
+    };
+    tree.update(cx, |tree, cx| {
+        let room = tree.calls.rooms.values().next().expect("a room");
+        tree.room_told(room.piece, announce, cx)
+    });
+}
+
+#[gpui_kit::test]
+fn whoever_comes_in_is_heard_with_no_turn_of_the_view(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let (live, mut node) = HostLive::answered();
+    let tree = cx.new(|_| ViewTree::new(holder(Vec::new())).with_live(live));
+    let track = |name: &str| Track {
+        namespace: "net#1/huddle/lobby".into(),
+        name: name.into(),
+    };
+    let voice = |name: &str| Ask::Subscribe {
+        track: track(name),
+        from: Start::Next,
+    };
+    arrives(&tree, vec![everyone("mic/1")], cx);
+    let namespace = "net#1/huddle/lobby".into();
+    let asked = cx.foreground_executor().block_test(node.asked());
+    assert_eq!(asked, Ask::Watch { namespace });
+    assert!(names(&tree, cx).is_empty(), "alone in the room");
+    for name in ["mic/2", "voice/3"] {
+        node.announces(track(name), true);
+        let asked = cx.foreground_executor().block_test(node.asked());
+        assert_eq!(asked, voice(name));
+    }
+    assert_eq!(names(&tree, cx), ["mic/2", "voice/3"]);
+    node.announces(track("mic/2"), false);
+    let gone = voice("mic/2");
+    cx.foreground_executor().block_test(node.let_go(&gone));
+    assert_eq!(names(&tree, cx), ["voice/3"]);
+}
+
+#[gpui_kit::test]
+fn a_room_plays_its_voices_alone_and_none_that_is_left_out(cx: &mut gpui_kit::TestAppContext) {
+    let tree = seen_by_no_window(cx);
+    arrives(&tree, vec![everyone("mic/1")], cx);
+    for name in ["mic/1", "cam/2", "words/2", "mic/2"] {
+        announced(name, true, &tree, cx);
+    }
+    assert_eq!(names(&tree, cx), ["mic/2"]);
+    arrives(&tree, vec![everyone("mic/2")], cx);
+    assert_eq!(names(&tree, cx), ["mic/1"], "left out from now on");
+    arrives(&tree, Vec::new(), cx);
+    let open = tree.read_with(cx, |tree, _| tree.calls.opened());
+    assert_eq!(open, 0, "nothing goes on once the room is gone");
+}
+
+#[gpui_kit::test]
+fn a_voice_placed_by_the_view_is_the_one_already_heard(cx: &mut gpui_kit::TestAppContext) {
+    let tree = seen_by_no_window(cx);
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let kept = told.clone();
+    cx.update(|cx| {
+        cx.subscribe(&tree, move |_, event: &wire::Event, _| {
+            if let wire::Event::Media { handler, state } = event {
+                kept.borrow_mut().push((*handler, state.track.clone()));
+            }
+        })
+        .detach()
+    });
+    arrives(&tree, vec![everyone("mic/1")], cx);
+    announced("mic/2", true, &tree, cx);
+    let heard = playing(&tree, cx);
+    let up = TrackHeard::Up { subscribers: 0 };
+    tree.update(cx, |tree, cx| {
+        tree.call_told(heard[0].1, News::Track(up.clone()), cx)
+    });
+    assert!(told.borrow().is_empty(), "the view has no piece of theirs");
+
+    let both = || vec![everyone("mic/1"), voice("mic/2".into(), None)];
+    arrives(&tree, both(), cx);
+    assert_eq!(playing(&tree, cx), heard, "one voice, never cut");
+    assert_eq!(told.borrow().last(), Some(&(1, up)), "told how it plays");
+    announced("mic/2", true, &tree, cx);
+    assert_eq!(playing(&tree, cx), heard, "and never twice");
+
+    announced("mic/2", false, &tree, cx);
+    arrives(&tree, vec![everyone("mic/1")], cx);
+    assert!(names(&tree, cx).is_empty(), "gone from the room");
+}
+
+#[gpui_kit::test]
+fn a_room_put_elsewhere_in_the_view_goes_on_being_heard(cx: &mut gpui_kit::TestAppContext) {
+    let tree = seen_by_no_window(cx);
+    arrives(&tree, vec![within("strip", vec![everyone("mic/1")])], cx);
+    announced("mic/2", true, &tree, cx);
+    let heard = playing(&tree, cx);
+    arrives(&tree, vec![within("stage", vec![everyone("mic/1")])], cx);
+    assert_eq!(playing(&tree, cx), heard);
 }
 
 #[gpui_kit::test]

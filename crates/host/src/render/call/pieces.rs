@@ -20,6 +20,9 @@ use crate::runtime::{
     HostLive, HostPublication, HostSubscription, Subscribed, TrackHeard, wire_line,
 };
 
+#[path = "voices.rs"]
+mod voices;
+
 pub(super) const VOICE_BITRATE: u32 = 32_000;
 const LESS_PICTURE: Phrase = crate::sentences::sending_less_picture;
 const NO_NETWORK: Phrase = crate::sentences::this_window_is_on_no;
@@ -150,6 +153,8 @@ type Running = oneshot::Sender<()>;
 pub(in crate::render) struct Calls {
     publishers: HashMap<AuthoredPath, Publisher>,
     remotes: HashMap<AuthoredPath, Remote>,
+    rooms: HashMap<AuthoredPath, voices::Room>,
+    unplaced: Vec<Remote>,
     named: Named,
     tell: Option<mpsc::UnboundedSender<(u64, News)>>,
     pieces: u64,
@@ -216,6 +221,7 @@ impl Calls {
             .retain(|path, _| placed.has(path, &Opens::Device));
         self.remotes
             .retain(|path, _| placed.has(path, &Opens::Remote));
+        self.rooms.retain(|path, _| placed.has(path, &Opens::Room));
         self.forget_the_devices_of_a_call_over();
     }
 
@@ -240,15 +246,23 @@ impl Calls {
         }
     }
 
+    pub(in crate::render) fn carries_a_room(&mut self, from: &AuthoredPath, to: &AuthoredPath) {
+        if let Some(room) = self.rooms.remove(from) {
+            self.rooms.insert(to.clone(), room);
+        }
+    }
+
     pub(in crate::render) fn release(&mut self) {
         self.publishers.clear();
         self.remotes.clear();
+        self.rooms.clear();
+        self.unplaced.clear();
         self.forget_the_devices_of_a_call_over();
     }
 
     #[cfg(test)]
     pub(in crate::render) fn opened(&self) -> usize {
-        self.publishers.len() + self.remotes.len()
+        self.publishers.len() + self.remotes.len() + self.rooms.len() + self.unplaced.len()
     }
 
     pub(in crate::render) fn adorn(
@@ -265,7 +279,7 @@ impl Calls {
     fn forget_the_devices_of_a_call_over(&mut self) {
         let speaks = self.publishers.values().any(|held| held.voice.is_some());
         let hears = (self.remotes.values()).any(|held| matches!(held.plays, Plays::Audio(..)));
-        let call_over = !speaks && !hears;
+        let call_over = !speaks && !hears && self.rooms.is_empty();
         if call_over {
             self.named = Named::default();
         }
@@ -521,7 +535,11 @@ impl ViewTree {
             held.track != *track || !serves
         });
         if opens {
-            let remote = self.opened_remote(track, media, cx);
+            let heard = match media {
+                wire::RemoteMedia::Audio { .. } => self.calls.hands_over(track),
+                wire::RemoteMedia::Video { .. } => None,
+            };
+            let remote = heard.unwrap_or_else(|| self.opened_remote(track, media, cx));
             self.calls.remotes.insert(path.clone(), remote);
         }
         let remote = self.calls.remotes.get_mut(path).expect("made above");
@@ -637,7 +655,8 @@ impl ViewTree {
             }
             return;
         }
-        let mut remotes = self.calls.remotes.values_mut();
+        let placed = self.calls.remotes.values_mut();
+        let mut remotes = placed.chain(&mut self.calls.unplaced);
         let Some(remote) = remotes.find(|held| held.piece == piece) else {
             return;
         };

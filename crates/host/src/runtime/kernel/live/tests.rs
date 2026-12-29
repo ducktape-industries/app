@@ -58,6 +58,70 @@ impl HostLive {
         let (_, reached) = watch::channel(Reached::default());
         Self::on(Arc::new(Silent), "net#1", "huddle", reached)
     }
+
+    pub(crate) fn answered() -> (Self, Node) {
+        let (opened, opens) = mpsc::unbounded_channel();
+        let (tell, reached) = watch::channel(Reached::default());
+        let node = Node {
+            opens,
+            held: Vec::new(),
+            _reached: tell,
+        };
+        let session = Arc::new(Answered(opened));
+        (Self::on(session, "net#1", "huddle", reached), node)
+    }
+}
+
+#[cfg(feature = "call")]
+struct Answered(mpsc::UnboundedSender<(Ask, Ends)>);
+
+#[cfg(feature = "call")]
+impl Session for Answered {
+    fn open(&self, ask: Ask) -> futures::future::BoxFuture<'static, Result<Request, wire::Error>> {
+        let (request, ends) = crate::backend::live::request(|| {});
+        let _ = self.0.send((ask, ends));
+        Box::pin(async move { Ok(request) })
+    }
+}
+
+/// The node's end of [`HostLive::answered`]: what is asked of it, and each request it holds.
+#[cfg(feature = "call")]
+pub(crate) struct Node {
+    opens: mpsc::UnboundedReceiver<(Ask, Ends)>,
+    held: Vec<(Ask, Ends)>,
+    _reached: watch::Sender<Reached>,
+}
+
+#[cfg(feature = "call")]
+impl Node {
+    pub(crate) async fn asked(&mut self) -> Ask {
+        let (ask, ends) = self.opens.recv().await.expect("the network is held");
+        self.held.push((ask.clone(), ends));
+        ask
+    }
+
+    pub(crate) fn announces(&self, track: Track, up: bool) {
+        let watch = Ask::Watch {
+            namespace: track.namespace.clone(),
+        };
+        let mut held = self.held.iter();
+        let (_, ends) = held
+            .find(|(asked, _)| *asked == watch)
+            .expect("the room is followed");
+        let announce = Heard::Announce {
+            track,
+            by: 7,
+            mode: Mode::Datagram,
+            up,
+        };
+        ends.heard.send(announce).expect("the room is followed");
+    }
+
+    pub(crate) async fn let_go(&self, of: &Ask) {
+        let mut held = self.held.iter();
+        let (_, ends) = held.find(|(asked, _)| asked == of).expect("it was asked");
+        ends.heard.closed().await;
+    }
 }
 
 fn live_guest() -> (View, std_mpsc::Receiver<(Ask, Ends)>) {

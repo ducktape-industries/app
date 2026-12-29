@@ -869,7 +869,7 @@ impl ViewTree {
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),
             Node::Video { .. } => self.video(node, cx),
-            Node::Sound { .. } => gpui_kit::Empty.into_any_element(),
+            Node::Sound { .. } | Node::Voices { .. } => gpui_kit::Empty.into_any_element(),
             Node::Embed { .. } => self.embedded(node, cx),
             Node::SpotlightRow { .. } => self.spotlight_row(node, window, cx),
         };

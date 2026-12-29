@@ -112,7 +112,7 @@ fn draws(node: NodeKind) -> bool {
         NodeKind::Camera | NodeKind::Microphone | NodeKind::Screen | NodeKind::Sound => {
             cfg!(feature = "av")
         }
-        NodeKind::Remote => cfg!(feature = "call"),
+        NodeKind::Remote | NodeKind::Voices => cfg!(feature = "call"),
         NodeKind::Video => plays_videos(),
         NodeKind::Unknown => false,
         NodeKind::Text

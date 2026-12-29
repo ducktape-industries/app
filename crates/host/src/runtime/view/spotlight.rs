@@ -199,6 +199,7 @@ fn may_not_stand(node: &wire::Node) -> Option<&'static str> {
         Node::Camera { .. }
         | Node::Microphone { .. }
         | Node::Remote { .. }
+        | Node::Voices { .. }
         | Node::Screen { .. }
         | Node::Video { .. }
         | Node::Sound { .. } => Some("a film or a sound"),

@@ -778,6 +778,11 @@ a part only the newer tree has, and a device, a track, a sound or a page in the
 pane or a frame in it, or a voice call in that frame, from the tree that places
 it until the one that ends it. What is heard or sent opens as that tree arrives
 (`ViewTree::run_placed`), not as it is drawn.
+A phone's view has no turn at all while the app is in the background, so nobody who comes
+into a call then is in its tree. A room placed whole (`Node::Voices`) needs none: the app
+follows the room itself and plays whoever comes up (`crates/host/src/render/call/voices.rs`).
+It holds the speaker open with nobody up too, since iOS stops an app in the background
+that neither plays nor records.
 
 What a person asked of a view is done whatever becomes of its screen. A post is
 many turns of its view (a file put, a name, a seal, the write, the record of how it

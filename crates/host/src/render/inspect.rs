@@ -112,6 +112,7 @@ fn kind(node: &wire::Node) -> &'static str {
         Node::Screen { .. } => "screen",
         Node::Video { .. } => "video",
         Node::Sound { .. } => "sound",
+        Node::Voices { .. } => "voices",
         Node::Embed { .. } => "embed",
         Node::SpotlightRow { .. } => "spotlight_row",
         Node::Anchored { .. } => "anchored",

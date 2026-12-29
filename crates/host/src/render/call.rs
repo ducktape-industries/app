@@ -1,6 +1,6 @@
-//! Calls: a camera, screen or microphone piece that publishes into a live track, and a remote piece
-//! that plays one. `call/pieces.rs` keeps them and tells the view, `call/native.rs` and
-//! `call/web.rs` encode and decode; a build without calls says so in the piece's place.
+//! Calls: a camera, screen or microphone piece that publishes into a live track, a remote piece that
+//! plays one, and a room heard whole. `call/pieces.rs` and `call/voices.rs` keep them and tell the
+//! view, `call/native.rs` and `call/web.rs` encode and decode; a build without calls says so.
 use super::*;
 #[cfg(not(feature = "call"))]
 use crate::locale::Tongue;
@@ -28,6 +28,8 @@ impl Calls {
     pub(super) fn carries_what_is_sent(&mut self, _: &AuthoredPath, _: &AuthoredPath) {}
 
     pub(super) fn carries_who_is_heard(&mut self, _: &AuthoredPath, _: &AuthoredPath) {}
+
+    pub(super) fn carries_a_room(&mut self, _: &AuthoredPath, _: &AuthoredPath) {}
 
     pub(super) fn release(&mut self) {}
 
