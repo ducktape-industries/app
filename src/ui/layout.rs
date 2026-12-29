@@ -362,6 +362,10 @@ impl Layout {
         pane.is_some_and(|pane| !(self.unread && pane.needs_programs()))
     }
 
+    pub(crate) fn needs_programs(&self) -> bool {
+        self.panes.iter().any(Pane::needs_programs)
+    }
+
     pub(crate) fn index_of(&self, instance: u64) -> Option<usize> {
         self.panes.iter().position(|pane| pane.instance == instance)
     }

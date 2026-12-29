@@ -1360,6 +1360,7 @@ impl Windows {
             cx.new(|cx| super::Panes::new(sources, cx))
         };
         let root = super::RootSources {
+            kind,
             screen: net.screen.clone(),
             desk: desk.clone(),
             rail: net.rail.clone(),
@@ -4217,17 +4218,26 @@ impl Windows {
             console.last_shown = None;
             cx.notify();
         }
-        let left = self
-            .by_window
-            .values()
-            .filter(|own| own.net.session.entity_id() == id);
-        for own in left {
-            own.desk.update(cx, |desk, cx| desk.clear(cx));
-            own.overlays.update(cx, |overlays, cx| {
-                if let Some(open) = *overlays.get() {
-                    overlays.close(open, cx);
-                }
-            });
+        let left: Vec<WindowKey> = (self.by_window.iter())
+            .filter(|(_, own)| own.net.session.entity_id() == id)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in left {
+            self.left_in(key, cx);
+        }
+    }
+
+    fn left_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
+        let own = &self.by_window[&key];
+        own.overlays.update(cx, |overlays, cx| {
+            if let Some(open) = *overlays.get() {
+                overlays.close(open, cx);
+            }
+        });
+        match own.kind {
+            WindowKind::Console => own.desk.update(cx, |desk, cx| desk.clear(cx)),
+            WindowKind::View(_) if own.desk.read(cx).get().needs_programs() => self.remove(key, cx),
+            WindowKind::View(_) | WindowKind::Dialog(_) => {}
         }
     }
 

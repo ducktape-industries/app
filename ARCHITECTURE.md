@@ -640,9 +640,12 @@ to another network in the same window, `Windows` keeps the desk and the sidebar
 of the one it left beneath the one shown (`Covered`): its views stay seated,
 hidden, and go on hearing, and coming back shows the same ones. They end when
 that window closes, when the network is left or forgotten, or when the layout
-gives every view a window of its own. A phone holds one network, so changing it
-there leaves the one before: its views close, its node is let go and its programs
-stop (`Net::leave`).
+gives every view a window of its own. A window of its own goes with the network it
+was opened out of (`Windows::left_in`). One that shows the app's own (Settings,
+Help) needs no network and no key (`Layout::needs_programs`): it stays when the
+network is left, and shows before this device's key has opened. A phone holds one
+network, so changing it there leaves the one before: its views close, its node is
+let go and its programs stop (`Net::leave`).
 
 What is open on a console fills the desk, or shares it. The desk is a tree
 (`src/ui/layout/split.rs`): each branch divides its room side by side or one

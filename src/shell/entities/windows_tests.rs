@@ -3014,6 +3014,85 @@ fn settings_follows_the_console_to_the_network_it_moves_to(cx: &mut TestAppConte
     assert!(shown == after, "Settings follows the console");
 }
 
+fn beside_settings(
+    program: &'static str,
+    cx: &mut TestAppContext,
+) -> (Entities, WindowKey, WindowKey, WindowKey) {
+    let (app, console) = console(cx);
+    listed(&app, &[program], cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| desk.another(program, cx));
+    let at = desk.read_with(cx, |desk, _| {
+        (desk.get().panes.iter())
+            .position(|pane| pane.program() == Some(program))
+            .expect("its pane")
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, at, None, None, cx)
+    });
+    cx.run_until_parked();
+    let popped = popped(&app, console, cx);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(super::SettingsPage::About), cx)
+    });
+    cx.run_until_parked();
+    let settings = (app.windows)
+        .read_with(cx, |windows, _| settings_window(windows))
+        .expect("a Settings window");
+    (app, console, popped, settings)
+}
+
+#[gpui_kit::test]
+fn a_network_left_takes_its_views_windows_along_and_leaves_settings(cx: &mut TestAppContext) {
+    let (app, console, popped, settings) = beside_settings("left-with-its-network", cx);
+    let connected = SessionState {
+        connected: true,
+        ..SessionState::default()
+    };
+    app.session.update(cx, |session, cx| {
+        session.seed(connected, cx);
+        session.disconnect(cx)
+    });
+    cx.run_until_parked();
+    let open = |key| (app.windows).read_with(cx, |windows, _| windows.handles().contains_key(&key));
+    assert!(open(console) && open(settings));
+    assert!(!open(popped), "the view's window stayed with nothing in it");
+    let shown = desk_of(&app, settings, cx).read_with(cx, |desk, _| {
+        let panes = desk.get().panes.iter();
+        panes.map(|pane| pane.content).collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [Content::Settings], "Settings' window was emptied");
+    assert_eq!(
+        settings_shown(&app, cx),
+        Some(Overlay::Settings(super::SettingsPage::About))
+    );
+}
+
+#[gpui_kit::test]
+fn settings_shows_while_this_devices_key_opens(cx: &mut TestAppContext) {
+    let (app, console, popped, settings) = beside_settings("waits-on-its-key", cx);
+    app.account.update(cx, |account, cx| {
+        let opening = super::AccountState {
+            presumed_signed_in: true,
+            key: crate::backend::KeySeat::Opening,
+            ..account.get().clone()
+        };
+        account.seed(opening, None, None, cx)
+    });
+    cx.run_until_parked();
+    let waits = |key| {
+        app.windows.read_with(cx, |windows, cx| {
+            let own = windows.own(key).expect("an open window");
+            own.root.read(cx).get().waits_on_key
+        })
+    };
+    assert!(
+        waits(console) && waits(popped),
+        "what is the network's waits"
+    );
+    assert!(!waits(settings), "Settings asks for a key it doesn't need");
+}
+
 #[gpui_kit::test]
 fn account_settings_open_as_a_pane_on_the_console_desk(cx: &mut TestAppContext) {
     const PROGRAM: &str = "account-settings-view";

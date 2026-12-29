@@ -4,6 +4,7 @@
 use super::nets::AskedNets;
 use super::{Account, Desk, Known, Overlay, Overlays, Prefs, Rail, Screen, Session, Slice};
 use crate::runtime::ProgramList;
+use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
 use ducktape_host::render::{MarkStands, Worn};
 use ducktape_host::session::{Derived, Reads};
@@ -28,6 +29,7 @@ pub(crate) struct RootDrawn {
 /// The entities a window's root is derived from.
 #[derive(Clone)]
 pub(crate) struct RootSources {
+    pub(crate) kind: WindowKind,
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) desk: Entity<Desk>,
     pub(crate) rail: Entity<Rail>,
@@ -44,7 +46,8 @@ impl RootSources {
     fn drawn(&self, reads: &Reads) -> RootDrawn {
         let prefs = reads.read(&self.prefs).get();
         let open = reads.read(&self.overlays).get();
-        let waits_on_key = reads.read(&self.account).get().desk_waits_on_key();
+        let waits_on_key =
+            reads.read(&self.account).get().desk_waits_on_key() && !self.shows_the_apps_own(reads);
         RootDrawn {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
             overlaid: open.is_some(),
@@ -58,6 +61,11 @@ impl RootSources {
             waits_on_key,
             asks: !reads.read(&self.asked_nets).get().is_empty(),
         }
+    }
+
+    fn shows_the_apps_own(&self, reads: &Reads) -> bool {
+        let is_of_its_own = matches!(self.kind, WindowKind::View(_));
+        is_of_its_own && !reads.read(&self.desk).get().needs_programs()
     }
 
     fn mark(&self, waits_on_key: bool, reads: &Reads) -> MarkStands {
