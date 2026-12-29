@@ -381,10 +381,17 @@ impl Frames {
         }
     }
 
-    pub(super) fn set_props(&self, props: &Props, cx: &mut App) {
-        for frame in self.seated.values().chain(&self.leaving) {
-            let props = props.clone();
-            frame.seat.update(cx, |seat, cx| seat.set_props(props, cx));
+    pub(super) fn set_props(&self, props: &Props, parent: &Parent, cx: &mut App) {
+        for frame in &self.leaving {
+            (frame.seat).update(cx, |seat, cx| seat.set_props(props.clone(), cx));
+        }
+        for frame in self.seated.values() {
+            let starts_again =
+                (frame.seat).update(cx, |seat, cx| seat.set_props(props.clone(), cx));
+            let place = opening(&frame.link, frame.body, parent, cx).and_then(|(_, route)| route);
+            if let Some(route) = place.filter(|_| starts_again) {
+                crate::runtime::route_to(&parent.network, frame.program, frame.instance, route);
+            }
         }
     }
 

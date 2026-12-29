@@ -2531,6 +2531,26 @@ fn a_lock_puts_every_network_away_and_one_unlock_opens_them(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_networks_views_wait_until_its_key_opens_or_its_desk_is_read_without_one(
+    cx: &mut TestAppContext,
+) {
+    crate::backend::save_layout(crate::backend::Layout::Sidebar);
+    let (app, console, _) = launched(cx);
+    let a = net_of(&app, console, cx);
+    reaches(&a, A, "nets-a", cx);
+    assert!(!a.network.reader_is_to_come(), "its key is open");
+    (a.account).update(cx, |account, cx| account.lock(cx));
+    cx.run_until_parked();
+    assert!(a.network.reader_is_to_come(), "views start behind the lock");
+    (a.account).update(cx, |account, cx| account.browse_without_key(cx));
+    cx.run_until_parked();
+    assert!(!a.network.reader_is_to_come(), "it is read without a key");
+    (a.account).update(cx, |account, cx| account.sign_in(cx));
+    cx.run_until_parked();
+    assert!(!a.network.reader_is_to_come(), "its key is open again");
+}
+
+#[gpui_kit::test]
 fn a_key_that_asks_for_itself_asks_once_a_window_shows_its_network(cx: &mut TestAppContext) {
     use ducktape_host::contract::testing::{each_key_asks_for_test, keys_asked_for_test};
     each_key_asks_for_test(true);

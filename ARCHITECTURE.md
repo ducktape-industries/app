@@ -918,9 +918,11 @@ so a network no window shows has its key open too. The person answers once for
 all of the device's keys, and `KeySeats` (`crates/host/src/backend/session.rs`)
 holds that answer: the network a window shows asks for it, and every other one
 opens its key as the answer comes (`Account::ride_the_answer`). A refusal or
-Lock takes the answer away, and the next one given opens them all again. A
-network no window shows never asks: a key that would ask for itself waits until
-a window shows its network.
+Lock takes the answer away, and the next one given opens them all again. What a
+view read with a key goes with that key: its instance ends (`Mounted::rekey`), and
+the next starts at the place it showed, a view framed in it at its link's, so
+Unlock finds each pane where Lock left it. A network no window shows never asks: a
+key that would ask for itself waits until a window shows its network.
 
 The app outlives its windows on every desktop, whatever the layout: with the
 last one closed it still holds its connections, notices and the nodes it runs,
@@ -1433,8 +1435,10 @@ account a node last named for this device's key is kept with the network
 (`NetworkRecord::account`, and its `Holder`, the key it was named for and its
 name), and both the key to open and the account it holds stand on it until a node
 names one again. A key a node says holds no account leaves its panes' states
-under itself (`store::left_beside`). No view starts while that key is still opening
-(`On::session_past_the_keys_opening`), since until then it could be anyone's.
+under itself (`store::left_beside`). No view starts before it is known who
+reads there (`Account::reader_to_come`, `On::session_of_its_reader`): a key still
+opening could be anyone's, and with no key open nobody reads until the desk is
+shown without one. So no view behind the key step is refused what Unlock opens.
 
 What a pane left as it closed is there for the next pane at its place, and how
 long depends on the view (`Close::of_a_pane` in

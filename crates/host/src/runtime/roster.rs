@@ -163,10 +163,9 @@ impl On {
         std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(network))
     }
 
-    pub(super) async fn session_past_the_keys_opening(&self) -> Option<Props> {
-        let mut key = self.get()?.key.subscribe();
-        let opening = wire::encode(&wire::methods::KeyState::Opening);
-        let _ = key.wait_for(|key| key.as_ref() != Some(&opening)).await;
+    pub(super) async fn session_of_its_reader(&self) -> Option<Props> {
+        let mut to_come = self.get()?.reader_to_come.subscribe();
+        let _ = to_come.wait_for(|to_come| !to_come).await;
         self.get()?.props.borrow().clone()
     }
 
@@ -245,6 +244,7 @@ pub struct Network {
     opened: Mutex<std::collections::BTreeSet<String>>,
     pub(super) props: tokio::sync::watch::Sender<Option<Props>>,
     pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
+    pub(super) reader_to_come: tokio::sync::watch::Sender<bool>,
     pub(super) reached: tokio::sync::watch::Sender<Reached>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
@@ -312,6 +312,7 @@ impl Network {
             opened: Mutex::default(),
             props: tokio::sync::watch::channel(None).0,
             key: tokio::sync::watch::channel(None).0,
+            reader_to_come: Default::default(),
             reached: Default::default(),
             said: Mutex::new(None),
             notifiers: Default::default(),
@@ -749,6 +750,11 @@ impl Network {
         let seat = Mounted::seat();
         lock(&seat).slot = Slot::Listed;
         lock(&self.seats).insert((program, 0), seat);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reader_is_to_come(&self) -> bool {
+        *self.reader_to_come.borrow()
     }
 
     #[cfg(any(test, feature = "test-support"))]

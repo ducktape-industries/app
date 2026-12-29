@@ -297,6 +297,13 @@ impl Mounted {
         self.wake.send_replace(());
     }
 
+    pub(super) fn showed(&self) -> Option<String> {
+        match &self.slot {
+            Slot::Ready(view) => view.showing.clone().filter(|route| !route.is_empty()),
+            _ => None,
+        }
+    }
+
     pub(super) fn rekey(&mut self, props: &Props) -> bool {
         if !rekeyed(self.props.as_ref(), Some(props)) {
             return false;
@@ -1704,7 +1711,7 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
     let start = async {
         let on = asked_of.current();
         let fresh = View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
-        let session = on.on.session_past_the_keys_opening().await;
+        let session = on.on.session_of_its_reader().await;
         left = super::left::found(&on, program, instance, &session).await;
         let state = left.as_ref().map(|left| left.state.clone());
         fresh.started_from(state, &shown, &mut timing).await

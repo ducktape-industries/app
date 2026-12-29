@@ -1041,6 +1041,12 @@ impl Account {
         }
     }
 
+    pub(super) fn reader_to_come(&self, cx: &gpui_kit::App) -> bool {
+        let is_opening = self.key() == Some(backend::KeySeat::Opening);
+        let no_desk_yet = *self.screen.read(cx).get() != Screen::Desk;
+        self.signer().is_empty() & (is_opening | no_desk_yet)
+    }
+
     fn home_signs(&self, visit: &Visit) -> bool {
         visit.home_seat.key_seat() == backend::KeySeat::Open(visit.signer.clone())
     }

@@ -12,7 +12,9 @@
 //! program's notifier on its network (`runtime::notifier`) is handed the
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
-use super::{Account, Halo, Notifications, Prefs, Rail, Session, SessionEvent, Slice, Trails};
+use super::{
+    Account, Halo, Notifications, Prefs, Rail, Screen, Session, SessionEvent, Slice, Trails,
+};
 use crate::runtime::notify::Entry;
 use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Settled, Turn};
 use futures::StreamExt as _;
@@ -136,7 +138,7 @@ impl EventEmitter<SeatsEvent> for Seats {}
 impl Seats {
     pub fn new(
         session: &Entity<Session>,
-        account: &Entity<Account>,
+        (account, screen): (&Entity<Account>, &Entity<Slice<Screen>>),
         halo: &Entity<Halo>,
         (rail, notifications, trails): (&Entity<Rail>, &Entity<Notifications>, &Entity<Trails>),
         prefs: &Entity<Slice<Prefs>>,
@@ -161,6 +163,7 @@ impl Seats {
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
+                cx.observe(screen, |this, _, cx| this.props_moved(cx)),
                 cx.observe(rail, |this, _, cx| this.props_moved(cx)),
                 cx.observe(halo, |this, _, cx| this.props_moved(cx)),
                 cx.observe_global::<MayEnd>(|this, cx| this.may_end(cx.global::<MayEnd>().0, cx)),
@@ -177,6 +180,8 @@ impl Seats {
         };
         this.key = this.encode_key(cx);
         this.network.set_key(this.key.clone());
+        let reader_to_come = this.account.read(cx).reader_to_come(cx);
+        this.network.set_reader_to_come(reader_to_come);
         this.network.set_props(this.props.clone());
         this
     }
@@ -227,6 +232,8 @@ impl Seats {
 
     fn props_moved(&mut self, cx: &mut Context<Self>) {
         self.key_moved(cx);
+        let reader_to_come = self.account.read(cx).reader_to_come(cx);
+        self.network.set_reader_to_come(reader_to_come);
         let props = props_of(&self.session, &self.account, &self.rail, &self.halo, cx);
         if props == self.props {
             return;

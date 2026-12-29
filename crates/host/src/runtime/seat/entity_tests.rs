@@ -4065,6 +4065,49 @@ fn a_key_change_ends_a_hidden_seats_instance_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_view_starts_again_where_it_was_once_somebody_reads_there(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "rekey-place";
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    let on = network.connection.lock().unwrap().clone();
+    let mut goes_to = |showed: &str, asked: Option<&str>| {
+        network.set_reader_to_come(false);
+        nudge(&seat, session("aa"), &mut native);
+        draw_now(&mut native);
+        let _closed = holding_a_socket(&seat, &native);
+        match &mut mounted_of(&seat, &native).lock().unwrap().slot {
+            Slot::Ready(view) => {
+                view.connection = on.clone();
+                view.showing = Some(showed.to_owned());
+            }
+            _ => panic!("not seated"),
+        }
+        if let Some(asked) = asked {
+            crate::runtime::route_to(&network, PROGRAM, instance, asked.to_owned());
+        }
+        network.set_reader_to_come(true);
+        nudge(&seat, session(""), &mut native);
+        assert!(
+            matches!(
+                mounted_of(&seat, &native).lock().unwrap().slot,
+                Slot::Compiled(_)
+            ),
+            "a view started with nobody to read it"
+        );
+        crate::runtime::take_route(&network, PROGRAM, instance)
+    };
+    assert_eq!(goes_to("general", None).as_deref(), Some("general"));
+    assert_eq!(
+        goes_to("general", Some("fix")).as_deref(),
+        Some("fix"),
+        "a link pressed since went unread"
+    );
+    assert_eq!(goes_to("", None), None, "a view at its own first page");
+}
+
+#[gpui_kit::test]
 fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "rekey-unlock";
@@ -4884,9 +4927,7 @@ fn a_seat_whose_start_ends_after_its_pane_left_keeps_the_state_it_was_to_start_f
 }
 
 #[gpui_kit::test]
-fn a_view_starts_on_what_its_account_left_once_the_devices_key_is_open(cx: &mut TestAppContext) {
-    use crate::backend::KeySeat;
-    use crate::runtime::key_props;
+fn a_view_starts_on_what_its_account_left_once_its_reader_is_known(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "started-while-opening";
     network.connection.lock().unwrap().chain = "started-while-opening-net".into();
@@ -4897,19 +4938,13 @@ fn a_view_starts_on_what_its_account_left_once_the_devices_key_is_open(cx: &mut 
     let session = crate::runtime::props(true, &on.chain, "aa", Some(Some(7)), "");
     let path = crate::runtime::left::located(&on, PROGRAM, "", &Some(session.clone()));
     crate::runtime::left::a_pane_left(path.expect("kept on disk"), b"\x80the place");
-    network.set_key(key_props(
-        Some(&KeySeat::Opening),
-        ducktape_locale::Tongue::ENGLISH,
-    ));
+    network.set_reader_to_come(true);
     pump.hold();
     park_a_start(&network, &mounted, PROGRAM, &runner, hash);
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
     native.run_until_parked();
     let while_opening = asked_until_at_rest(&pump, &native);
-    network.set_key(key_props(
-        Some(&KeySeat::Open("aa".into())),
-        ducktape_locale::Tongue::ENGLISH,
-    ));
+    network.set_reader_to_come(false);
     network.set_props(session);
     native.run_until_parked();
     let once_open = asked_until_at_rest(&pump, &native);

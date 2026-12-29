@@ -371,6 +371,14 @@ pub fn route_to(network: &Network, program: &'static str, instance: u64, route: 
     });
 }
 
+fn starts_again_at(network: &Network, program: &'static str, instance: u64, showed: String) {
+    hold_for_seat(network, program, instance, |waiting| {
+        waiting
+            .destination
+            .get_or_insert(Destination::Route(showed));
+    });
+}
+
 pub fn return_to(
     network: &Network,
     program: &'static str,

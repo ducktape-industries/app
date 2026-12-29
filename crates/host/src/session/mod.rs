@@ -262,7 +262,17 @@ impl Net {
             let network = network.clone();
             let feeds = (&rail, &notifications, &trails);
             let prefs = &common.prefs;
-            cx.new(|cx| Seats::new(&session, &account, &halo, feeds, prefs, network, cx))
+            cx.new(|cx| {
+                Seats::new(
+                    &session,
+                    (&account, &screen),
+                    &halo,
+                    feeds,
+                    prefs,
+                    network,
+                    cx,
+                )
+            })
         };
         Self {
             network,

@@ -107,6 +107,11 @@ impl Network {
         });
     }
 
+    pub(crate) fn set_reader_to_come(&self, to_come: bool) {
+        self.reader_to_come
+            .send_if_modified(|held| std::mem::replace(held, to_come) != to_come);
+    }
+
     /// What its notifiers ask the app to move, each with its program, for
     /// the window thread (its `Seats` routes it as a pane's). Installing it
     /// replaces the one before.

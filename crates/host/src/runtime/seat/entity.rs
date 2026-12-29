@@ -1422,19 +1422,28 @@ impl Seat {
 
     /// Session and Account land here as props: a turn only when they
     /// moved. Called from `Seats`' observers and `Seats::place`.
-    pub fn set_props(&mut self, props: Props, cx: &mut Context<Self>) {
+    pub fn set_props(&mut self, props: Props, cx: &mut Context<Self>) -> bool {
         if self.props.as_ref() == Some(&props) {
-            return;
+            return false;
         }
-        if lock(&self.mounted).rekey(&props) {
+        let showed = lock(&self.mounted)
+            .showed()
+            .filter(|_| self.pane == Pane::Open);
+        let starts_again = lock(&self.mounted).rekey(&props);
+        if starts_again {
+            if let Some(showed) = showed {
+                let (program, instance) = (self.program(), self.instance);
+                crate::runtime::starts_again_at(&self.network, program, instance, showed);
+            }
             self.in_flight = None;
             self._landing = None;
             self.keys_wait = Default::default();
             self.owed = true;
         }
-        self.frames.set_props(&props, cx);
+        self.frames.set_props(&props, &self.frame_parent(), cx);
         self.props = Some(props);
         self.wake(cx);
+        starts_again
     }
 
     /// The person asked to go back (the phone's gesture or its bar) while

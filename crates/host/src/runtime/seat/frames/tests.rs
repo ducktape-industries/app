@@ -635,6 +635,27 @@ fn a_frame_sent_to_another_place_draws_nothing_of_the_last_until_its_view_has_go
     );
 }
 
+#[gpui_kit::test]
+fn a_frame_whose_key_went_starts_again_where_its_link_leads(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    const CHILD: &str = "frames-rekeyed";
+    let still = wire::Node::empty();
+    let signed_by = |signer| crate::runtime::props(true, "frames-net", signer, None, "");
+    let parent = ("frames-rekeyed-parent", Some(signed_by("aa")));
+    let (parent, frame) = framed_as(cx, parent, CHILD, still);
+    let network = parent.read_with(cx, |seat, _| seat.frame_parent().network);
+    let instance = frame.read_with(cx, |seat, _| seat.instance());
+    let sent_to = || crate::runtime::take_route(&network, CHILD, instance);
+    reconcile(&parent, &[("a", "test:frames-rekeyed/room/one")], cx);
+    assert_eq!(sent_to().as_deref(), Some("room/one"));
+    let again = parent.update(cx, |seat, cx| {
+        seat.set_props(signed_by(""), cx);
+        sent_to()
+    });
+    assert_eq!(again.as_deref(), Some("room/one"), "it starts nowhere");
+}
+
 struct Sign(crate::motion::Wait);
 
 impl Render for Sign {
@@ -949,6 +970,15 @@ fn framed(
     child: &'static str,
     root: wire::Node,
 ) -> (Entity<Seat>, Entity<Seat>) {
+    framed_as(cx, (parent, None), child, root)
+}
+
+fn framed_as(
+    cx: &mut TestAppContext,
+    (parent, session): (&'static str, Option<Props>),
+    child: &'static str,
+    root: wire::Node,
+) -> (Entity<Seat>, Entity<Seat>) {
     let network = crate::runtime::Network::new();
     crate::runtime::seat_drawing_for_test(&network, child, 320, root);
     crate::runtime::declare_for_test(&network, child, &[wire::methods::Capability::Live]);
@@ -956,6 +986,9 @@ fn framed(
     let parent = cx.new(|cx| Seat::on(network.clone(), parent, instance(), cx));
     parent.update(cx, |seat, cx| {
         seat.set_opener(opener());
+        if let Some(session) = session {
+            seat.set_props(session, cx);
+        }
         seat.place(window.into(), Some((400., 300.)), true, cx);
     });
     reconcile(&parent, &[("a", &format!("test:{child}"))], cx);
