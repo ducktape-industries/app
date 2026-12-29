@@ -262,6 +262,43 @@ fn a_microphone_is_let_in_and_muted_with_nobody_looking(cx: &mut gpui_kit::TestA
     assert_eq!(sends(cx), [true], "muted, it is muted at once");
 }
 
+#[test]
+fn what_a_piece_sends_ends_as_the_piece_goes() {
+    let mut publication =
+        HostLive::silent().publish(&track("voice/3"), Mode::Datagram, VOICE_PRIORITY);
+    let (_tell, mut asked) = mpsc::unbounded::<()>();
+    let (piece, mut ended) = running();
+    {
+        let mut waits = std::pin::pin!(woke(&mut ended, &mut publication, &mut asked));
+        assert!(waits.as_mut().now_or_never().is_none());
+        drop(piece);
+        assert!(matches!(waits.now_or_never(), Some(Woke::Ended)));
+    }
+    let next = woke(&mut ended, &mut publication, &mut asked).now_or_never();
+    assert!(
+        matches!(next, Some(Woke::Ended)),
+        "gone before it was waited for"
+    );
+}
+
+#[gpui_kit::test]
+fn whoever_leaves_a_call_gives_the_track_of_their_voice_back(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let asker = devices::Asker::new("net#1", "left-call", 1);
+    devices::grants().allow(asker.view(), &[Device::Microphone].into());
+    let (live, mut node) = HostLive::answered();
+    let tree = cx.new(|_| {
+        let tree = ViewTree::new(holder(Vec::new())).with_live(live);
+        tree.with_devices(asker, false)
+    });
+    arrives(&tree, vec![speaking_as("mic/3", false)], cx);
+    let sent = cx.foreground_executor().block_test(node.asked());
+    assert!(matches!(&sent, Ask::Publish { track, .. } if track.name == "mic/3"));
+    arrives(&tree, Vec::new(), cx);
+    cx.foreground_executor().block_test(node.let_go(&sent));
+}
+
 #[gpui_kit::test]
 fn a_muted_microphone_no_longer_says_its_device_is_open(cx: &mut gpui_kit::TestAppContext) {
     let tree = seen_by_no_window(cx);
@@ -280,7 +317,7 @@ fn a_muted_microphone_no_longer_says_its_device_is_open(cx: &mut gpui_kit::TestA
     for asks in [Mic::Status(Status::Live, its_name), Mic::Muted(true)] {
         tell.unbounded_send(asks).unwrap();
     }
-    let (_running, ended) = oneshot::channel();
+    let (_running, ended) = running();
     let ran_out = microphone.sent(asked, ended).now_or_never();
     assert!(ran_out.is_none());
     assert_eq!(feed.status(), (Status::Starting, Phrase::default()));

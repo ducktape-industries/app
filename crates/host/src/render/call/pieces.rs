@@ -147,7 +147,24 @@ impl Standing {
 }
 
 /// Ends what it runs when dropped.
-type Running = oneshot::Sender<()>;
+struct Running {
+    _held: oneshot::Sender<()>,
+}
+
+/// Where what a [`Running`] runs hears its end. `select!` passes over a oneshot whose sender was dropped, as over one
+/// that answered already, so the receiver itself never stands in one.
+pub(super) struct Ended(oneshot::Receiver<()>);
+
+fn running() -> (Running, Ended) {
+    let (held, ended) = oneshot::channel();
+    (Running { _held: held }, Ended(ended))
+}
+
+impl Ended {
+    async fn comes(&mut self) {
+        let _ = (&mut self.0).await;
+    }
+}
 
 #[derive(Default)]
 pub(in crate::render) struct Calls {
@@ -333,7 +350,7 @@ impl Calls {
         }
         self.unpublish(path);
         let teller = self.teller(cx);
-        let (running, ended) = oneshot::channel();
+        let (running, ended) = running();
         let pictures = system::Pictures {
             feed: camera.read(cx).feed().clone(),
             publication: live.publish(track, Mode::Stream, VIDEO_PRIORITY),
@@ -370,7 +387,7 @@ impl Calls {
             piece,
             ..self.teller(cx)
         };
-        let (running, ended) = oneshot::channel();
+        let (running, ended) = running();
         let heard = screen.read(cx).feed().sound.hear();
         let publication = live.publish(audio, Mode::Datagram, VOICE_PRIORITY);
         let says = teller.clone();
@@ -422,7 +439,7 @@ impl Calls {
         };
         let io = voice::hold(pick);
         let teller = self.teller(cx);
-        let (running, ended) = oneshot::channel();
+        let (running, ended) = running();
         let (ask, asked) = mpsc::unbounded();
         let microphone = Microphone {
             io: io.clone(),
@@ -691,15 +708,16 @@ pub(super) enum Woke<T> {
 }
 
 pub(super) async fn woke<T>(
-    ended: &mut oneshot::Receiver<()>,
+    ended: &mut Ended,
     publication: &mut HostPublication,
     asked: &mut (impl Stream<Item = T> + Unpin),
 ) -> Woke<T> {
+    let ended = ended.comes().fuse();
     let heard = publication.next_heard().fuse();
     let mut asked = asked.next().fuse();
-    futures::pin_mut!(heard);
+    futures::pin_mut!(ended, heard);
     futures::select_biased! {
-        _ = &mut *ended => Woke::Ended,
+        () = ended => Woke::Ended,
         heard = heard => heard.map_or(Woke::Ended, Woke::Heard),
         asked = asked => asked.map_or(Woke::Ended, Woke::Asked),
     }
@@ -731,11 +749,7 @@ impl Microphone {
         })
     }
 
-    async fn sent(
-        mut self,
-        mut asked: mpsc::UnboundedReceiver<Mic>,
-        mut ended: oneshot::Receiver<()>,
-    ) {
+    async fn sent(mut self, mut asked: mpsc::UnboundedReceiver<Mic>, mut ended: Ended) {
         let mut out = voice_out(&self.publication, &self.teller, VOICE);
         self.feed.set_muted(self.muted);
         let mut capture = (!self.muted).then(|| self.captures());
@@ -773,7 +787,7 @@ async fn sound_sent(
     mut heard: mpsc::Receiver<Vec<f32>>,
     mut publication: HostPublication,
     teller: Teller,
-    mut ended: oneshot::Receiver<()>,
+    mut ended: Ended,
 ) {
     let mut out = voice_out(&publication, &teller, SOUND);
     let mut up = false;

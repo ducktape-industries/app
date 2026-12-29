@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder, VideoPacket};
 use ducktape_av::{CameraFeed, Status};
 use ducktape_locale::Phrase;
-use futures::channel::oneshot;
 
 use super::pieces::{
-    News, PICTURE, Teller, VOICE_BITRATE, Woke, a_newer_app_sent_it, no_picture_shown, unsent, woke,
+    Ended, News, PICTURE, Teller, VOICE_BITRATE, Woke, a_newer_app_sent_it, no_picture_shown,
+    unsent, woke,
 };
 use crate::backend::live::media::{
     AudioNumbering, Chunker, Frame, Ladder, Pace, PictureKind, Reassembler, Received, Rung, Sent,
@@ -90,7 +90,7 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    pub(super) async fn sent(self, track: String, mut ended: oneshot::Receiver<()>) {
+    pub(super) async fn sent(self, track: String, mut ended: Ended) {
         let Self {
             feed,
             mut publication,

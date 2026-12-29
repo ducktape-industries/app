@@ -6,12 +6,13 @@ use std::sync::Arc;
 use ducktape_av::web::call::{Decoded, VideoReceiver, VideoSender, VoiceSender};
 use ducktape_av::{CameraFeed, SOUND_FRAME, Status};
 use ducktape_locale::Phrase;
-use futures::channel::{mpsc, oneshot};
+use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _};
 use rt::time::Instant;
 
 use super::pieces::{
-    News, PICTURE, Teller, VOICE_BITRATE, Woke, a_newer_app_sent_it, no_picture_shown, unsent, woke,
+    Ended, News, PICTURE, Teller, VOICE_BITRATE, Woke, a_newer_app_sent_it, no_picture_shown,
+    unsent, woke,
 };
 use crate::backend::live::media::{
     AudioNumbering, Chunker, Frame, Ladder, PictureKind, Reassembler, Rung, Viewers,
@@ -67,7 +68,7 @@ enum Made {
 }
 
 impl Pictures {
-    pub(super) async fn sent(self, _: String, mut ended: oneshot::Receiver<()>) {
+    pub(super) async fn sent(self, _: String, mut ended: Ended) {
         let Self {
             feed,
             mut publication,
