@@ -455,16 +455,8 @@ pub fn tab(
             ),
             storage.sealed,
         ),
-        Some(Err(unread)) => (
-            say!(
-                t,
-                os_its_level_unread,
-                os = crate::os::KEY_STORE,
-                why = unread.said(t)
-            ),
-            false,
-        ),
-        None => (Words::as_is(crate::os::KEY_STORE), false),
+        Some(Err(unread)) => (say!(t, its_level_unread, why = unread.said(t)), false),
+        None => (say!(t, loading), false),
     };
     let storage = say!(t, key_storage);
     let storage = Row::new("account/key-storage", "icons/lock.svg", storage, palette)
@@ -639,6 +631,7 @@ fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context
         (Appearance::Light, crate::sentences::light, None),
         (Appearance::Dark, crate::sentences::dark, None),
     ];
+    let device = contract::os().facts().device_noun.said(t);
     let set: Set<Appearance> = |root, mode, cx| {
         root.shared
             .prefs
@@ -666,7 +659,7 @@ fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context
                 .mt(px(look::gap::SM))
                 .says(
                     "appearance/about",
-                    say!(t, light_and_dark_come_from, os = crate::os::SYSTEM),
+                    say!(t, light_and_dark_come_from, device),
                 ),
         )
 }

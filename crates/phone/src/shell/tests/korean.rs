@@ -3,7 +3,7 @@
 use super::*;
 use ducktape_host::locale::{choose, left_in_english};
 
-const AS_IS: [&str; 21] = [
+const AS_IS: [&str; 22] = [
     "Ducktape",
     "lab",
     "Lab",
@@ -25,6 +25,7 @@ const AS_IS: [&str; 21] = [
     "Phone",
     "root",
     "test",
+    "Test",
 ];
 
 fn phone_in_korean(

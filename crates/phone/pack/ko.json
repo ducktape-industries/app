@@ -443,6 +443,10 @@
     "Its computer has an internet address of its own. A firewall there has to let UDP {port} in.",
     "그 컴퓨터는 자기 인터넷 주소가 있습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."
   ],
+  "its_level_unread": [
+    "Its level is unread: {why}",
+    "보관 수준을 읽지 못했습니다: {why}"
+  ],
   "join_network": [
     "Join a network",
     "네트워크 참여"
@@ -496,8 +500,8 @@
     "밝게"
   ],
   "light_and_dark_come_from": [
-    "Light and dark come from {os}'s setting. Every program follows it too.",
-    "밝게와 어둡게는 {os} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다."
+    "Light and dark come from this {device}'s setting. Every program follows it too.",
+    "밝게와 어둡게는 이 {device} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다."
   ],
   "light_tap_as_you_send": [
     "A light tap as you send, react or finish something.",
@@ -758,10 +762,6 @@
   "original": [
     "Original",
     "기본"
-  ],
-  "os_its_level_unread": [
-    "{os} · its level unread: {why}",
-    "{os} · 보관 수준을 읽지 못했습니다: {why}"
   ],
   "paper": [
     "Paper",

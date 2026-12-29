@@ -73,3 +73,27 @@ fn an_accounts_rows_stand_for_nobody_else_and_only_a_key_is_shown_the_way_to_one
         assert!(!stands(row, cx), "it opens nothing of theirs");
     }
 }
+
+#[gpui_kit::test]
+fn the_tab_names_the_device_as_its_own_system_does(cx: &mut TestAppContext) {
+    cx.update(ducktape_host::ax::natives::serve);
+    let (_, _, cx) = phone(cx);
+    click("tab/account", cx);
+    cx.update(ducktape_host::render::draw_frame);
+    let named: Vec<String> = cx.update(|_, cx| {
+        (ducktape_host::ax::natives::drawn(cx).into_iter())
+            .filter_map(|drawn| Some(drawn.borrow().native.label.as_ref()?.to_string()))
+            .collect()
+    });
+    let facts = ducktape_host::contract::os().facts();
+    let follows = format!(
+        "Light and dark come from this {}'s setting. Every program follows it too.",
+        facts.device_noun.english()
+    );
+    for said in [facts.device_label, follows.as_str()] {
+        assert!(
+            named.iter().any(|name| name.ends_with(said)),
+            "{said}: {named:?}"
+        );
+    }
+}

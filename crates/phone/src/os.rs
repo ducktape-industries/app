@@ -1393,29 +1393,27 @@ thread_local! {
     });
 }
 
-/// The system, as a sentence names it ("Light and dark come from iOS's
-/// setting."): Expo `platform.system`.
-pub const SYSTEM: &str = "iOS";
+#[cfg(target_os = "ios")]
+pub(crate) fn phone() -> String {
+    let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    match version.patchVersion {
+        0 => format!(
+            "iPhone · iOS {}.{}",
+            version.majorVersion, version.minorVersion
+        ),
+        patch => format!(
+            "iPhone · iOS {}.{}.{patch}",
+            version.majorVersion, version.minorVersion
+        ),
+    }
+}
 
-/// The key store, named where it does not say how it keeps the key: Expo
-/// `platform.keyStore`.
-pub const KEY_STORE: &str = "iOS Keychain";
-
-/// This phone, as the Account tab names it (Expo `platform.phone`): the Expo
-/// build read no model name, so "iPhone" and the system's version (UIKit's
-/// `systemVersion`: major.minor, and the patch when there is one).
-pub fn phone() -> String {
-    #[cfg(target_os = "ios")]
-    let version = {
-        let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
-        match version.patchVersion {
-            0 => format!("{}.{}", version.majorVersion, version.minorVersion),
-            patch => format!("{}.{}.{patch}", version.majorVersion, version.minorVersion),
-        }
-    };
-    #[cfg(not(target_os = "ios"))]
-    let version = "";
-    format!("iPhone · iOS {version}")
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn phone() -> String {
+    ducktape_host::contract::os()
+        .facts()
+        .device_label
+        .to_owned()
 }
 
 #[cfg(test)]
