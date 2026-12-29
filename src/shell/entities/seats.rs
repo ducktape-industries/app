@@ -312,6 +312,7 @@ impl DeskSeats {
                     tell_opened(&windows, *instance, before, cx);
                 }
             }
+            SeatsEvent::GoesOn(_) => {}
             SeatsEvent::Came(instance) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     desk.update(cx, |desk, cx| desk.came(*instance, cx));

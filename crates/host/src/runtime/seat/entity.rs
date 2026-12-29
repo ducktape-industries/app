@@ -41,7 +41,7 @@ use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
 use super::*;
 use crate::motion::Wait;
-use crate::render::KeysHome;
+use crate::render::{KeysHome, OnNow};
 use crate::shortcuts::Chosen;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
@@ -237,6 +237,8 @@ pub struct Seat {
     _tree_drops: Option<Subscription>,
     _tree_framed: Option<Subscription>,
     _tree_revealed: Option<Subscription>,
+    _tree_devices: Option<Subscription>,
+    goes_on: Option<OnNow>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
     /// It was opened at a place, or whoever draws it sent it to another, and its view has not drawn that yet.
@@ -424,6 +426,8 @@ impl Seat {
             _tree_drops: None,
             _tree_framed: None,
             _tree_revealed: None,
+            _tree_devices: None,
+            goes_on: None,
             holding: false,
             on_its_way: None,
             said_on_its_way: Vec::new(),
@@ -893,6 +897,41 @@ impl Seat {
         self.tree.as_ref().is_some_and(in_its_tree) || self.frames.are_in_a_call(cx)
     }
 
+    pub fn goes_on(&self) -> Option<OnNow> {
+        self.goes_on
+    }
+
+    fn finds_what_goes_on(&self, cx: &App) -> Option<OnNow> {
+        let has_stopped = (self.standin.as_ref()).is_some_and(|standin| !standin.loading);
+        if has_stopped {
+            return None;
+        }
+        let tree = self.tree.as_ref().map(|tree| tree.read(cx));
+        let is_in_a_live_room = tree.is_some_and(crate::render::ViewTree::is_in_a_live_room);
+        let mut on = tree.map(|tree| tree.on_now()).unwrap_or_default();
+        let is_in_a_voice_call = match &mut lock(&self.mounted).slot {
+            Slot::Ready(view) => {
+                on.microphone |= view.hears_the_person();
+                view.in_a_voice_call()
+            }
+            _ => false,
+        };
+        let goes_on = is_in_a_live_room || is_in_a_voice_call || on != OnNow::default();
+        let in_itself = goes_on.then_some(on);
+        let in_its_frames = self.frames.go_on(cx);
+        in_itself
+            .into_iter()
+            .chain(in_its_frames)
+            .reduce(OnNow::and)
+    }
+
+    fn tells_what_goes_on(&mut self, cx: &mut Context<Self>) {
+        let goes_on = self.finds_what_goes_on(cx);
+        if std::mem::replace(&mut self.goes_on, goes_on) != goes_on {
+            cx.emit(crate::runtime::Turn(vec![Intent::GoesOn]));
+        }
+    }
+
     pub fn is_itself_in_a_live_room(&self, cx: &App) -> bool {
         let tree = self.tree.as_ref();
         tree.is_some_and(|tree| tree.read(cx).is_in_a_live_room())
@@ -976,6 +1015,7 @@ impl Seat {
                 }
                 Intent::Stopped(fault) => self.frame_stopped((path, instance), fault, cx),
                 Intent::Reveal(reveal) => self.frame_reveal(path, reveal, cx),
+                Intent::GoesOn => self.tells_what_goes_on(cx),
                 other if super::frames::passes_up_from_a_frame(&other) => passed.push(other),
                 _ => {}
             }
@@ -1989,6 +2029,7 @@ impl Seat {
         if self.pane == Pane::Open || self.is_unfinished(cx) {
             self.take_a_turn(cx);
         }
+        self.tells_what_goes_on(cx);
         self.ends_once_finished(cx);
     }
 
@@ -2256,6 +2297,7 @@ impl Seat {
             let _ = this.update(cx, |this, cx| {
                 this.landed(&alive, landed, cx);
                 this.tell_landed();
+                this.tells_what_goes_on(cx);
                 this.ends_once_finished(cx);
             });
         }));
@@ -2811,6 +2853,11 @@ impl Seat {
                 }
             },
         ));
+        self._tree_devices = Some(
+            cx.subscribe(&tree, |this, _, _: &crate::render::av::DeviceMoved, cx| {
+                this.tells_what_goes_on(cx)
+            }),
+        );
         let shown = self.frames.shown();
         tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
         // the tree replaced closes its devices before the new one's open

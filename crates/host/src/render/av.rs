@@ -264,6 +264,29 @@ fn device(found: ducktape_av::Device, t: Tongue) -> (String, String, bool) {
     )
 }
 
+/// What of the person's is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OnNow {
+    pub camera: bool,
+    pub microphone: bool,
+    pub screen: bool,
+}
+
+impl OnNow {
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            camera: self.camera | other.camera,
+            microphone: self.microphone | other.microphone,
+            screen: self.screen | other.screen,
+        }
+    }
+}
+
+/// A device a view opened has started, stopped or failed.
+pub struct DeviceMoved;
+
+impl EventEmitter<DeviceMoved> for ViewTree {}
+
 #[derive(Default)]
 pub(super) struct Media {
     #[cfg(feature = "av")]
@@ -416,6 +439,14 @@ impl Piece {
             Leave::Given => is_free,
             Leave::Asking | Leave::Refused => permitted,
         }
+    }
+
+    fn is_on(&self) -> bool {
+        let is_a_microphone = self.opened.kind() == ducktape_av::Kind::Microphone;
+        let is_muted = is_a_microphone && self.publishing && self.needs.is_none();
+        let is_live = self.told.status == wire::MediaStatus::Live;
+        let is_open = self.opened.holds_a_device() && self.leave == Leave::Given;
+        is_open && is_live && !is_muted
     }
 
     /// Whether what the view commands of the microphone goes nowhere.
@@ -631,6 +662,24 @@ impl ViewTree {
             let _ = (&mut self, asker, pressed);
         }
         self
+    }
+
+    #[cfg(feature = "av")]
+    pub(crate) fn on_now(&self) -> OnNow {
+        let mut on = OnNow::default();
+        for piece in self.media.pieces.values().filter(|piece| piece.is_on()) {
+            match piece.opened.kind() {
+                ducktape_av::Kind::Camera => on.camera = true,
+                ducktape_av::Kind::Microphone => on.microphone = true,
+                ducktape_av::Kind::Screen => on.screen = true,
+            }
+        }
+        on
+    }
+
+    #[cfg(not(feature = "av"))]
+    pub(crate) fn on_now(&self) -> OnNow {
+        OnNow::default()
     }
 
     /// The view stopped while its tree stays (a stand-in over it): every
@@ -1012,6 +1061,9 @@ impl ViewTree {
         let before = std::mem::replace(&mut piece.told, state.clone());
         if before.speaking != state.speaking {
             self.touch_voices(cx);
+        }
+        if before.status != state.status {
+            cx.emit(DeviceMoved);
         }
         if let Some(handler) = on_state {
             self.calls.adorn(path, &mut state, Tongue::of(cx));
@@ -1531,6 +1583,64 @@ mod tests {
         native.run_until_parked();
         native.update(|window, cx| window.draw(cx).clear(cx));
         native.run_until_parked();
+    }
+
+    #[cfg(feature = "av")]
+    fn is_on_while_live(is_muted: bool, cx: &mut gpui_kit::TestAppContext) {
+        use ducktape_av::Status;
+        let mut microphone = microphone_on("mic", Some("no-such"), None, false, 0, Vec::new());
+        if let wire::Node::Microphone { publish, muted, .. } = &mut microphone {
+            *muted = is_muted;
+            *publish = Some(methods::LiveTrack {
+                room: "lobby".into(),
+                name: "mic/18".into(),
+            });
+        }
+        let camera = camera_on("camera", Some("no-such"), None);
+        let (tree, mut native, _) = drawn(vec![camera, microphone], cx);
+        let moved = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counts = moved.clone();
+        native.update(|_, cx| {
+            let hears = cx.subscribe(&tree, move |_, _: &DeviceMoved, _| {
+                counts.set(counts.get() + 1)
+            });
+            hears.detach();
+        });
+        let (cameras, meters) = media(&tree, &native);
+        let mut on_when_told = |status: Status| {
+            let state = ducktape_av::State {
+                status,
+                ..Default::default()
+            };
+            native.update(|_, cx| {
+                cameras[0].update(cx, |_, cx| cx.emit(state.clone()));
+                meters[0].update(cx, |_, cx| cx.emit(state));
+            });
+            tree.read_with(&native, |tree, _| tree.on_now())
+        };
+        let live = OnNow {
+            camera: true,
+            microphone: !is_muted,
+            screen: false,
+        };
+        assert_eq!(on_when_told(Status::Live), live);
+        let before = moved.get();
+        assert_eq!(on_when_told(Status::Live), live);
+        assert_eq!(moved.get(), before, "it was live already");
+        assert_eq!(on_when_told(Status::Denied), OnNow::default());
+        assert_eq!(moved.get(), before + 2);
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_device_is_on_only_while_it_is_live(cx: &mut gpui_kit::TestAppContext) {
+        is_on_while_live(false, cx);
+    }
+
+    #[cfg(all(feature = "av", feature = "call"))]
+    #[gpui_kit::test]
+    fn a_muted_microphone_that_publishes_is_not_on(cx: &mut gpui_kit::TestAppContext) {
+        is_on_while_live(true, cx);
     }
 
     #[cfg(feature = "av")]

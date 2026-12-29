@@ -40,6 +40,7 @@ mod debug;
 mod direct;
 mod drawn;
 mod field;
+mod going_on;
 mod group;
 mod home;
 mod join;
@@ -59,6 +60,7 @@ mod slot;
 mod spent;
 pub mod stack;
 mod steady;
+mod strip;
 pub mod swipe;
 
 use ducktape_host::a11y::{self, Control as _};
@@ -613,15 +615,22 @@ fn moves_the_stack<R>(
     cx: &mut App,
     moves: impl FnOnce(&mut Stack) -> R,
 ) -> R {
-    let opened = stack.read(cx).open().iter().map(|opened| opened.instance);
-    let live: Vec<u64> = opened
-        .filter(|instance| {
-            let seat = seats.read(cx).seat(*instance);
-            seat.is_some_and(|seat| seat.read(cx).is_itself_in_a_live_room(cx))
-        })
-        .collect();
+    let (mut live, mut goes_on) = (Vec::new(), Vec::new());
+    for instance in stack.read(cx).open().iter().map(|opened| opened.instance) {
+        let Some(seat) = seats.read(cx).seat(instance) else {
+            continue;
+        };
+        let seat = seat.read(cx);
+        if seat.is_itself_in_a_live_room(cx) {
+            live.push(instance);
+        }
+        if seat.goes_on().is_some() {
+            goes_on.push(instance);
+        }
+    }
     stack.update(cx, |stack, cx| {
         stack.told_who_is_in_a_live_room(live);
+        stack.told_what_goes_on(goes_on);
         cx.notify();
         moves(stack)
     })
@@ -950,6 +959,7 @@ pub struct Root {
     drawn_consent: Option<Shown<(u64, InEach<consent::Card>)>>,
     drawn_alert: Option<Shown<(Phrase, Phrase)>>,
     drawn_notice: Option<Shown<Phrase>>,
+    drawn_going_on: Option<Shown<Vec<going_on::GoingOn>>>,
     drawn_passing: Option<Shown<Phrase>>,
     sheet_height: Rc<Cell<Option<gpui_kit::Pixels>>>,
     /// A finger dragging the sheet down, until let go.
@@ -1163,6 +1173,7 @@ impl Root {
             drawn_consent: None,
             drawn_alert: None,
             drawn_notice: None,
+            drawn_going_on: None,
             drawn_passing: None,
             sheet_height: Rc::default(),
             sheet_drag: None,
@@ -1924,6 +1935,11 @@ impl Root {
     }
 
     fn go_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.go_to_as_it_was_left(tab, cx);
+        self.to_the_top(tab, cx);
+    }
+
+    fn go_to_as_it_was_left(&mut self, tab: Tab, cx: &mut Context<Self>) {
         let now = Self::now(cx);
         let from = self.page(cx);
         self.paging = None;
@@ -1931,7 +1947,6 @@ impl Root {
         self.set_sheet(None, cx);
         self.keep_pages(0, cx);
         self.moves_the_stack(cx, |stack| stack.pick(tab, now));
-        self.to_the_top(tab, cx);
         self.moved(from, true, cx);
     }
 
@@ -2421,11 +2436,7 @@ impl Root {
     /// root shows.
     fn seat_on_screen(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
         let stack = self.stack.read(cx);
-        let of_the_tab = match stack.tab() {
-            Tab::Main => stack.main(),
-            Tab::Notifications => stack.notices(),
-            Tab::Home | Tab::Account => None,
-        };
+        let of_the_tab = stack.at_the_root_of(stack.tab());
         let of_the_tab = of_the_tab.map(|(_, instance)| instance);
         let instance = stack.top_instance().or(of_the_tab)?;
         self.shared.seats.read(cx).seat(instance)
@@ -2765,6 +2776,7 @@ impl Root {
                 create::hand(&self.chain(cx), *ask, instance);
             }
             SeatsEvent::Turned(instance) => self.turned(*instance, cx),
+            SeatsEvent::GoesOn(_) => cx.notify(),
             SeatsEvent::Came(_) | SeatsEvent::Stopped(_) => {}
             SeatsEvent::Navigate(instance, step) => self.navigated(*instance, step, cx),
             SeatsEvent::Left(instance, stood) => {
@@ -3643,38 +3655,45 @@ impl Render for Root {
         };
         let palette = look::palette(cx);
         let viewport = window.viewport_size();
-        let notice = self.notice_strip(&safe, palette, window, cx);
-        let (notice_height, notice_settled) =
-            (notice.as_ref()).map_or((px(0.), px(0.)), |notice| (notice.height, notice.settled));
-        let edges = gpui_kit::Edges {
-            top: safe.top + notice_height,
-            ..safe
-        };
-        let passing = self.passing_notice(&edges, palette, window, cx);
-        // the safe body every seat is laid out in: the screen less its
-        // insets (the keyboard's among them) and the notice's strip, at its
-        // own width whatever a view's minimum
-        let body = (
-            f32::from(viewport.width - safe.left - safe.right).max(0.),
-            f32::from(viewport.height - safe.top - notice_settled - safe.bottom).max(0.),
-        );
-        let now = motion::now(cx);
         let joining = self.drawn.joining(cx);
         let page = self.page(cx);
         let over_all = self.drawn_over_all(keyboard_is_up, window, cx);
+        let in_sight = going_on::InSight {
+            page: (!joining).then_some(page),
+            over_all: over_all.is_some() && !joining,
+        };
+        let going_on = self.going_on_strip(in_sight, &safe, palette, window, cx);
+        let under_what_goes_on = gpui_kit::Edges {
+            top: safe.top + going_on.as_ref().map_or(px(0.), |strip| strip.height),
+            ..safe
+        };
+        let notice = self.notice_strip(&under_what_goes_on, palette, window, cx);
+        let (mut strips, mut strips_settled) = (Vec::new(), px(0.));
+        let mut edges = safe;
+        for strip in going_on.into_iter().chain(notice) {
+            edges.top += strip.height;
+            strips_settled += strip.settled;
+            strips.push(strip.drawn);
+        }
+        let passing = self.passing_notice(&edges, palette, window, cx);
+        let body = (
+            f32::from(viewport.width - safe.left - safe.right).max(0.),
+            f32::from(viewport.height - safe.top - strips_settled - safe.bottom).max(0.),
+        );
+        let now = motion::now(cx);
         let width = f32::from(viewport.width);
         self.frame = Some(Frame {
             handle: window.window_handle(),
             active: window.is_window_active(),
             body,
             past: gpui_kit::Edges {
-                top: safe.top + notice_settled,
+                top: safe.top + strips_settled,
                 ..safe
             },
             home_bar,
             width,
-            page: (!joining).then_some(page),
-            over_all: over_all.is_some() && !joining,
+            page: in_sight.page,
+            over_all: in_sight.over_all,
         });
         let root = div()
             .size_full()
@@ -3717,7 +3736,7 @@ impl Render for Root {
                 .child(join)
                 .children(intro)
                 .children(sheet)
-                .children(notice.map(|notice| notice.drawn))
+                .children(strips)
                 .children(passing);
         }
         let layer = self.layer((page, Layer::OnScreen), edges, window, palette, cx);
@@ -3813,8 +3832,7 @@ impl Render for Root {
             let at = sheet_at(shown.at(), &self.consent_height, false, &edges, window);
             root = root.child(self.consent_sheet(shown.what, at, palette, cx));
         }
-        root.children(notice.map(|notice| notice.drawn))
-            .children(passing)
+        root.children(strips).children(passing)
     }
 }
 
@@ -3829,6 +3847,7 @@ mod tests {
     mod back_swipe;
     mod face;
     mod followed;
+    mod going_on;
     #[path = "https.rs"]
     mod https;
     mod intro;

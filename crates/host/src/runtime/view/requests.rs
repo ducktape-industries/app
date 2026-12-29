@@ -234,6 +234,16 @@ impl View {
         false
     }
 
+    #[cfg(feature = "call")]
+    pub fn hears_the_person(&mut self) -> bool {
+        self.voice_calls.hear_the_person()
+    }
+
+    #[cfg(not(feature = "call"))]
+    pub fn hears_the_person(&self) -> bool {
+        false
+    }
+
     /// Whether this view's activation is fresh: a press or key within
     /// [`super::ACTIVATION_EXPIRY`], not taken yet.
     pub fn pressed(&self) -> bool {

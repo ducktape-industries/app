@@ -52,6 +52,7 @@ pub use detent::detent;
 mod drawn;
 mod dust;
 mod embedded;
+pub use av::OnNow;
 pub use embedded::FramePlaced;
 mod extent;
 mod folding;

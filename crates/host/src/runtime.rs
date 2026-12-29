@@ -258,6 +258,8 @@ pub enum Intent {
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
     Reveal(Reveal),
+    /// What goes on in it, seen or not, is no longer what it was ([`Seat::goes_on`]).
+    GoesOn,
 }
 
 /// What a flowing frame asks of the scroller its embedder holds it in.

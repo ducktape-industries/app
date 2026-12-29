@@ -1052,6 +1052,41 @@ fn a_frame_in_a_voice_call_goes_on_out_of_sight_and_its_embedder_takes_its_trees
     assert!(turns_taken_out_of_sight(cx, &frame) > 0);
 }
 
+#[cfg(all(feature = "call", not(feature = "browser")))]
+#[gpui_kit::test]
+fn what_goes_on_in_a_frame_goes_on_in_its_embedder_which_tells_each_change_once(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let nothing_placed = wire::Node::empty();
+    let (parent, frame) = framed(cx, "frames-on-parent", "frames-on", nothing_placed);
+    let told = Rc::new(std::cell::Cell::new(0));
+    let counts = told.clone();
+    cx.update(|cx| {
+        let hears = cx.subscribe(&parent, move |_, turn: &Turn, _| {
+            let tells = |intent: &&Intent| matches!(intent, Intent::GoesOn);
+            counts.set(counts.get() + turn.0.iter().filter(tells).count());
+        });
+        hears.detach();
+    });
+    let goes_on = |cx: &TestAppContext| parent.read_with(cx, |seat, _| seat.goes_on());
+    assert_eq!(goes_on(cx), None);
+    let (_told, hears) = frame.read_with(cx, |seat, _| {
+        seat.with_view_for_test(crate::runtime::kernel::voice::call_that_hears_for_test)
+    });
+    for (tells, microphone) in [(1, true), (2, false), (3, true)] {
+        hears.is(microphone);
+        cx.run_until_parked();
+        let on = OnNow {
+            microphone,
+            ..Default::default()
+        };
+        assert_eq!(goes_on(cx), Some(on));
+        assert_eq!(told.get(), tells);
+    }
+}
+
 #[gpui_kit::test]
 fn a_frame_with_a_voice_open_goes_as_its_embedder_drops_it_out_of_sight(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();

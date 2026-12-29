@@ -3,8 +3,8 @@
 //! sentence in one language, and an error's own words are never the whole of what a reader gets. Nor do words hold
 //! `··`: the app's face has no room beside that dot, so several are drawn as one bar. Every sentence stands in a pack,
 //! in each language the app brings, and is said by code that ships. A network words only those that stand under
-//! `a_network_may_word` in `pack/en.json`: none that allows, deletes, leaves, stops, installs or signs, or says who or
-//! what asks for it.
+//! `a_network_may_word` in `pack/en.json`: none that allows, deletes, leaves, stops, installs or signs, says who or
+//! what asks for it, or says whether the person's camera, microphone or screen is on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

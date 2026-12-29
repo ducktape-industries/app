@@ -3,7 +3,7 @@
 //! stop to `on_stopped` once; undrawn on its way to another place, hidden out of sight, closed with its node and let go
 //! once nothing asked of its view is under way.
 use super::{Seat, Settled, Until};
-use crate::render::KeysHome;
+use crate::render::{KeysHome, OnNow};
 use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
 use futures::future::LocalBoxFuture;
@@ -437,6 +437,11 @@ impl Frames {
         (self.seated.values()).any(|frame| frame.seat.read(cx).seats_the_view(instance, cx))
     }
 
+    pub(super) fn go_on(&self, cx: &App) -> Option<OnNow> {
+        let go_on = (self.seated.values()).filter_map(|frame| frame.seat.read(cx).goes_on());
+        go_on.reduce(OnNow::and)
+    }
+
     pub(super) fn are_in_a_call(&self, cx: &App) -> bool {
         (self.seated.values()).any(|frame| frame.seat.read(cx).is_in_a_call(cx))
     }
@@ -655,7 +660,8 @@ pub(super) fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Create(..)
         | Intent::MeasureText(..)
         | Intent::Stopped(_)
-        | Intent::Reveal(_) => false,
+        | Intent::Reveal(_)
+        | Intent::GoesOn => false,
     }
 }
 

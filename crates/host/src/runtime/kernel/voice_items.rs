@@ -5,12 +5,40 @@ use ducktape_av::{Status, speaker_problem, voice};
 use ducktape_locale::Tongue;
 use ducktape_voice_call::Heard;
 use futures::channel::oneshot;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::node::spawn_reply;
 use super::*;
 use crate::runtime::wire_line;
 
 const READS_RECONNECTING: u32 = 41;
+
+/// Whether a view's call has the person's microphone on, which its seat is woken to hear as it changes.
+#[derive(Clone)]
+pub(in crate::runtime) struct HearsThePerson {
+    now: Arc<AtomicBool>,
+    replies: Arc<Replies>,
+}
+
+impl HearsThePerson {
+    pub(super) fn of(view: &View) -> Self {
+        Self {
+            now: Arc::default(),
+            replies: view.replies.clone(),
+        }
+    }
+
+    pub(in crate::runtime) fn is(&self, now: bool) {
+        if self.now.swap(now, Ordering::AcqRel) != now {
+            self.replies.wakes_the_seat();
+        }
+    }
+
+    pub(super) fn now(&self) -> bool {
+        self.now.load(Ordering::Acquire)
+    }
+}
 
 pub(super) struct CallPath {
     reads: bool,

@@ -4,10 +4,12 @@ use super::*;
 use ducktape_host::contract::testing::insets_for_test;
 use ducktape_host::render::{test_style, view_id};
 use ducktape_host::runtime::{
-    listen_for_routes_for_test, routes_for_test, seat_drawing_for_test, seat_started_for_test, slot,
+    declare_for_test, listen_for_routes_for_test, routes_for_test, seat_drawing_for_test,
+    seat_started_for_test, slot,
 };
 use gpui_kit::{Edges, TouchEvent, TouchPhase, WindowInsets, size};
 use view_wire as wire;
+use view_wire::methods::Capability;
 
 const CIRCLE: &str = "phone-over-all/circle";
 const PAGE: &str = "phone-over-all/page";
@@ -87,6 +89,7 @@ fn on_a_network_with(
     let lines = [("name", "Sidebar"), ("over_all", "@phone-over-all/circle")];
     seat_started_for_test(network, SIDEBAR, &lines);
     seat_drawing_for_test(network, CIRCLE, 320, drawn);
+    declare_for_test(network, CIRCLE, &[Capability::Live]);
     let on_the_page = one_button("write", div().left(px(16.)).top(px(16.)));
     seat_drawing_for_test(network, PAGE, 320, on_the_page);
     let roles = abi::Roles::from_iter([(slot::ROLE, SIDEBAR)]);
@@ -116,6 +119,18 @@ fn press(name: &str, cx: &mut VisualTestContext) {
         button.bounds().center()
     });
     cx.simulate_click(at, gpui_kit::Modifiers::none());
+    settles(cx);
+}
+
+fn keyboard(up: f32, root: &Entity<Root>, cx: &mut VisualTestContext) {
+    insets_for_test(WindowInsets {
+        ime: Edges {
+            bottom: px(up),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    root.update(cx, |_, cx| cx.notify());
     settles(cx);
 }
 
@@ -210,24 +225,32 @@ fn it_makes_room_while_the_person_types_on_the_screen_beneath(cx: &mut TestAppCo
     let (root, _, _, cx) = on_a_network(cx);
     root.update(cx, |root, cx| root.open(PAGE, cx));
     settles(cx);
-    let keyboard = |up: f32, cx: &mut VisualTestContext| {
-        insets_for_test(WindowInsets {
-            ime: Edges {
-                bottom: px(up),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        root.update(cx, |_, cx| cx.notify());
-        settles(cx);
-    };
     press("write", cx);
-    keyboard(300., cx);
+    keyboard(300., &root, cx);
     assert!(!is_drawn("circle", cx), "over what is typed");
-    keyboard(0., cx);
+    keyboard(0., &root, cx);
     assert!(is_drawn("circle", cx), "gone with the keyboard");
     press("circle", cx);
-    keyboard(300., cx);
+    keyboard(300., &root, cx);
     assert!(is_drawn("circle", cx), "gone from under its own keyboard");
-    keyboard(0., cx);
+    keyboard(0., &root, cx);
+}
+
+#[gpui_kit::test]
+fn a_call_in_it_is_said_while_it_makes_room_and_a_press_brings_it_back(cx: &mut TestAppContext) {
+    let (root, _, _, cx) = on_a_network_with(ducktape_host::render::in_a_live_room(), cx);
+    root.update(cx, |root, cx| root.open(PAGE, cx));
+    settles(cx);
+    assert!(is_drawn("call", cx));
+    assert_eq!(cx.debug_bounds("going-on"), None, "beside the call itself");
+    press("write", cx);
+    keyboard(300., &root, cx);
+    assert!(!is_drawn("call", cx));
+    let strip = cx.debug_bounds("going-on");
+    let strip = strip.expect("nothing says its call goes on");
+    cx.simulate_click(strip.center(), gpui_kit::Modifiers::none());
+    settles(cx);
+    assert!(is_drawn("call", cx), "the keyboard still hides it");
+    assert_eq!(cx.debug_bounds("going-on"), None);
+    keyboard(0., &root, cx);
 }

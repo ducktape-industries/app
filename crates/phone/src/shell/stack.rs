@@ -131,6 +131,7 @@ pub struct Stack {
     history: History,
     open: Vec<Opened>,
     in_a_live_room: Vec<u64>,
+    goes_on: Vec<u64>,
     next: u64,
     showing: BTreeMap<&'static str, String>,
     main: Option<Main>,
@@ -149,6 +150,7 @@ impl Default for Stack {
             history: History::stacked(),
             open: Vec::new(),
             in_a_live_room: Vec::new(),
+            goes_on: Vec::new(),
             next: 1,
             showing: BTreeMap::new(),
             main: None,
@@ -244,6 +246,14 @@ impl Stack {
     /// Whether the seat moved.
     pub(crate) fn seat_notices(&mut self, program: Option<&'static str>) -> bool {
         seat(&mut self.notices, program, &mut self.next)
+    }
+
+    pub(crate) fn at_the_root_of(&self, tab: Tab) -> Option<(&'static str, u64)> {
+        match tab {
+            Tab::Main => self.main(),
+            Tab::Notifications => self.notices(),
+            Tab::Home | Tab::Account => None,
+        }
     }
 
     pub(crate) fn over_all(&self) -> Option<(&'static str, u64)> {
@@ -374,6 +384,10 @@ impl Stack {
         self.in_a_live_room = seats;
     }
 
+    pub(crate) fn told_what_goes_on(&mut self, seats: Vec<u64>) {
+        self.goes_on = seats;
+    }
+
     /// `program` on top, in its seat (a new one the first time, the one it
     /// was left in after): a program already on top is not pushed twice.
     /// Its seat instance.
@@ -407,6 +421,18 @@ impl Stack {
         instance
     }
 
+    pub(crate) fn push_seat(&mut self, instance: u64, arrival: Arrival) {
+        let its_seat = |opened: &Opened| opened.instance == instance;
+        if self.open.iter().any(its_seat) {
+            self.roots_ahead.clear();
+            self.settle();
+        }
+        if let Some(at) = self.open.iter().position(its_seat) {
+            self.bring_forward(at);
+            self.history.arrive(instance, arrival);
+        }
+    }
+
     fn live_seat(&self, program: &str) -> Option<usize> {
         (self.open.iter()).position(|opened| {
             opened.program == program && self.in_a_live_room.contains(&opened.instance)
@@ -435,14 +461,14 @@ impl Stack {
     }
 
     fn settle(&mut self) {
-        let live = self.in_a_live_room.iter().copied();
-        let pushed_or_live: Vec<u64> = self.history.seats().chain(live).collect();
-        let mut kept: Vec<&'static str> = pushed_or_live
+        let goes_on = self.goes_on.iter().copied();
+        let pushed_or_goes_on: Vec<u64> = self.history.seats().chain(goes_on).collect();
+        let mut kept: Vec<&'static str> = pushed_or_goes_on
             .iter()
             .filter_map(|instance| self.program_of(*instance))
             .collect();
         self.open.retain(|opened| {
-            if pushed_or_live.contains(&opened.instance) {
+            if pushed_or_goes_on.contains(&opened.instance) {
                 return true;
             }
             let first = !kept.contains(&opened.program);
@@ -553,12 +579,12 @@ impl Stack {
     }
 
     /// The OS is short of memory: every seat not on the stack is let go
-    /// (SPEC §7.5) but one in a live room; a program listed unseated holds
+    /// (SPEC §7.5) but one in which something goes on; a program listed unseated holds
     /// none and stays listed.
     pub fn trim(&mut self) {
-        let (history, live) = (&self.history, &self.in_a_live_room);
+        let (history, goes_on) = (&self.history, &self.goes_on);
         self.open.retain(|opened| {
-            let is_held = history.holds(opened.instance) || live.contains(&opened.instance);
+            let is_held = history.holds(opened.instance) || goes_on.contains(&opened.instance);
             !opened.seated || is_held
         });
         self.forget_the_seats_let_go();
@@ -778,7 +804,24 @@ mod tests {
     }
 
     #[test]
-    fn a_seat_in_a_live_room_is_let_go_by_no_move_and_no_want_of_memory() {
+    fn a_seat_goes_on_top_as_it_was_left_and_a_seat_gone_brings_nothing() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let call = stack.push("speech");
+        stack.told_what_goes_on(vec![call]);
+        let another = stack.push_new("speech", Arrival::Link);
+        stack.pick(Tab::Account, now);
+        stack.push_seat(call, Arrival::Front);
+        assert_eq!(stack.top_seat(), Some(("speech", call)), "not {another}");
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!((stack.top(), stack.tab()), (None, Tab::Account));
+        stack.close(call);
+        stack.push_seat(call, Arrival::Front);
+        assert_eq!(stack.top(), None);
+    }
+
+    #[test]
+    fn a_seat_in_which_something_goes_on_is_let_go_by_no_move_and_no_want_of_memory() {
         type Moves = fn(&mut Stack, Instant);
         let moves: [(&str, Moves); 4] = [
             ("another program", |stack, _| _ = stack.push("forge")),
@@ -796,7 +839,7 @@ mod tests {
             stack.push("huddle");
             stack.push("chat");
             let call = stack.push_new("huddle", Arrival::Link);
-            stack.told_who_is_in_a_live_room(vec![call]);
+            stack.told_what_goes_on(vec![call]);
             assert_eq!(stack.back(now), Popped::Screen);
             assert_eq!(stack.top(), Some("chat"));
             goes(&mut stack, now);

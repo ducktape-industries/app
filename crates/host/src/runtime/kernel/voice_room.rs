@@ -267,6 +267,7 @@ fn joined(claimed: Claimed) -> Hears {
         asks: None,
         lent: Some(lent),
         room: Some(Hearing { ends, watch }),
+        hears_the_person: None,
     }
 }
 

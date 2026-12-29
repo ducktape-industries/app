@@ -4,6 +4,7 @@
 
 use super::Root;
 use super::look::{self, Palette};
+use super::strip::{self, Stands, Strip};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::copies;
 use ducktape_host::haptics::Pressed as _;
@@ -11,19 +12,10 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::session::Toast;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Context, Div, Edges, Entity, FontWeight,
-    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px, size, svg,
+    AnyElement, App, Context, Div, Edges, Entity, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Pixels, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, px, svg,
 };
-
-/// The strip in one frame, and the room the page gives it.
-pub(super) struct Strip {
-    pub(super) drawn: AnyElement,
-    /// Its height in this frame: it slides out from under the status bar, and back.
-    pub(super) height: Pixels,
-    /// Its height when it has come, or none when it is going.
-    pub(super) settled: Pixels,
-}
 
 /// `text` on the clipboard for a press on one of the shell's rows, and the notice that it is, or of why
 /// it is not, which the next copy takes down.
@@ -85,7 +77,6 @@ fn cross(palette: Palette, t: Tongue, cx: &mut Context<Root>) -> Stateful<Div> {
 }
 
 impl Root {
-    /// The failure up, or on its way in or out, in the window whose safe area is `safe`.
     pub(super) fn notice_strip(
         &mut self,
         safe: &Edges<Pixels>,
@@ -100,50 +91,20 @@ impl Root {
         let t = Tongue::of(cx);
         let said = shown.what.said(t);
         let width = window.viewport_size().width;
-        let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-        let tall = words(&said, safe, width, palette)
-            .into_any_element()
-            .layout_as_root(room, window, cx)
-            .height;
-        let (height, opacity) = match shown.slides {
-            true => (tall * shown.progress, 1.),
-            false => (tall, shown.progress),
+        let stands = Stands {
+            top: safe.top,
+            width,
+            tall: strip::tall(words(&said, safe, width, palette), width, window, cx),
+            ground: palette.foreground(),
         };
-        let whole = div()
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .w(width)
-            .h(tall)
-            .child(words(&said, safe, width, palette))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .right(safe.right)
-                    .child(cross(palette, t, cx)),
-            );
-        let drawn = div()
-            .id("notice")
-            .debug_selector(|| "notice".to_owned())
-            .absolute()
-            .top(safe.top)
-            .left_0()
-            .w(width)
-            .h(height)
-            .overflow_hidden()
-            .opacity(opacity)
-            .bg(palette.foreground())
-            .child(whole);
-        let (drawn, settled) = match shown.leaving {
-            true => (a11y::leaving(drawn), px(0.)),
-            false => (drawn, tall),
-        };
-        Some(Strip {
-            drawn: drawn.into_any_element(),
-            height,
-            settled,
-        })
+        let whole = div().child(words(&said, safe, width, palette)).child(
+            div()
+                .absolute()
+                .top_0()
+                .right(safe.right)
+                .child(cross(palette, t, cx)),
+        );
+        Some(Strip::of("notice", stands, shown.at(), whole))
     }
 
     pub(super) fn passing_notice(

@@ -11,7 +11,7 @@ use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 
 use super::node::{spawn_host_subscription, spawn_reply};
-use super::voice_items::{CallPath, Worded, microphone_item, speaker_item};
+use super::voice_items::{CallPath, HearsThePerson, Worded, microphone_item, speaker_item};
 use super::*;
 use crate::runtime::devices::{Asker, Device, not_allowed, taken_back};
 
@@ -46,6 +46,8 @@ struct Sound {
     allowed: bool,
     muted: bool,
     capture: Option<voice::Capture>,
+    is_live: bool,
+    hears: HearsThePerson,
     _voice: Option<voice::Voice>,
     t: Tongue,
 }
@@ -64,7 +66,18 @@ impl Sound {
                 }
             })
         });
+        self.is_live = false;
+        self.tells();
         self.sends(call);
+    }
+
+    fn microphone_is(&mut self, status: &Status) {
+        self.is_live = *status == Status::Live;
+        self.tells();
+    }
+
+    fn tells(&self) {
+        self.hears.is(self.capture.is_some() && self.is_live);
     }
 
     fn sends(&self, call: &Call) {
@@ -88,18 +101,27 @@ impl Sound {
     }
 }
 
+struct Held {
+    asks: mpsc::UnboundedSender<Command>,
+    hears_the_person: HearsThePerson,
+}
+
 #[derive(Default)]
-pub(in crate::runtime) struct Calls(HashMap<u64, mpsc::UnboundedSender<Command>>);
+pub(in crate::runtime) struct Calls(HashMap<u64, Held>);
 
 impl Calls {
     pub(in crate::runtime) fn on(&mut self) -> bool {
-        self.0.retain(|_, asks| !asks.is_closed());
+        self.0.retain(|_, held| !held.asks.is_closed());
         !self.0.is_empty()
     }
 
+    pub(in crate::runtime) fn hear_the_person(&mut self) -> bool {
+        self.on() && self.0.values().any(|held| held.hears_the_person.now())
+    }
+
     fn live(&mut self, call: u64) -> Option<&mpsc::UnboundedSender<Command>> {
-        self.0.retain(|_, asks| !asks.is_closed());
-        self.0.get(&call)
+        self.0.retain(|_, held| !held.asks.is_closed());
+        self.0.get(&call).map(|held| &held.asks)
     }
 }
 
@@ -113,7 +135,12 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         return view.refuse(id, refusal::MALFORMED_REQUEST, open);
     }
     let (asks, asked) = mpsc::unbounded();
-    view.voice_calls.0.insert(ask.call, asks);
+    let hears = HearsThePerson::of(view);
+    let held = Held {
+        asks,
+        hears_the_person: hears.clone(),
+    };
+    view.voice_calls.0.insert(ask.call, held);
     let mut path = CallPath::of(&view.listing.wire);
     let mut worded = Worded::of(&view.listing.wire);
     let pick = Named::default().opened(&ask.input, &ask.output);
@@ -128,6 +155,8 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
             allowed: false,
             muted: false,
             capture: None,
+            is_live: false,
+            hears,
             _voice: None,
             t,
         };
@@ -218,6 +247,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                 }
                 Event::Played(stream) => sound.plays(&stream),
                 Event::Microphone(status) => {
+                    sound.microphone_is(&status);
                     sound.sends(&call);
                     microphone_item(status, t)
                 }

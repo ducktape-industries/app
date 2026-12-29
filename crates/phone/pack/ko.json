@@ -135,6 +135,14 @@
     "Camera and microphone",
     "카메라와 마이크"
   ],
+  "camera_and_microphone_on": [
+    "Camera and microphone on",
+    "카메라, 마이크 켜짐"
+  ],
+  "camera_and_screen_sharing_on": [
+    "Camera and screen sharing on",
+    "카메라, 화면 공유 켜짐"
+  ],
   "camera_cant_be_used_right": [
     "The camera can't be used right now",
     "지금 카메라를 쓸 수 없습니다"
@@ -146,6 +154,14 @@
   "camera_is_paused": [
     "The camera is paused",
     "카메라가 잠시 멈췄습니다"
+  ],
+  "camera_microphone_and_screen_sharing_on": [
+    "Camera, microphone and screen sharing on",
+    "카메라, 마이크, 화면 공유 켜짐"
+  ],
+  "camera_on": [
+    "Camera on",
+    "카메라 켜짐"
   ],
   "cancel": [
     "Cancel",
@@ -551,6 +567,18 @@
     "Memory",
     "메모리"
   ],
+  "microphone_and_camera_off": [
+    "Microphone and camera off",
+    "마이크, 카메라 꺼짐"
+  ],
+  "microphone_and_screen_sharing_on": [
+    "Microphone and screen sharing on",
+    "마이크, 화면 공유 켜짐"
+  ],
+  "microphone_on": [
+    "Microphone on",
+    "마이크 켜짐"
+  ],
   "more": [
     "More",
     "더 보기"
@@ -887,6 +915,10 @@
     "resident",
     "상주"
   ],
+  "return_": [
+    "Return",
+    "돌아가기"
+  ],
   "rooms_and_pages_read_at": [
     "Rooms and pages read at this size.",
     "대화와 페이지의 글이 이 크기로 보입니다."
@@ -898,6 +930,10 @@
   "scan_invite_qr": [
     "Scan an invite QR",
     "초대 QR 찍기"
+  ],
+  "screen_sharing_on": [
+    "Screen sharing on",
+    "화면 공유 켜짐"
   ],
   "screens_from_network_you_have": [
     "Screens from {network} you have allowed. Remove one and it stops at once, and asks again the next time it needs them.",

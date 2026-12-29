@@ -93,6 +93,8 @@ pub enum SeatsEvent {
     /// From the slot's view `instance`: a pane of this program to open for the numbered ask to make one thing.
     Create(u64, u64, &'static str),
     Turned(u64),
+    /// What goes on in the pane `instance`, seen or not, is no longer what it was ([`Seat::goes_on`]).
+    GoesOn(u64),
 }
 
 fn props_of(
@@ -439,6 +441,7 @@ impl Seats {
                     None => crate::runtime::create::end(ask),
                 }
             }
+            Intent::GoesOn => cx.emit(SeatsEvent::GoesOn(instance)),
             Intent::FrameAsk(..)
             | Intent::FrameAnswer(..)
             | Intent::LaidOut(_)

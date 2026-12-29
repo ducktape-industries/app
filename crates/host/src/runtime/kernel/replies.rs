@@ -77,6 +77,11 @@ impl Replies {
         )
     }
 
+    #[cfg(feature = "call")]
+    pub(super) fn wakes_the_seat(&self) {
+        self.changed.send_replace(());
+    }
+
     pub(in crate::runtime) fn changes(&self) -> tokio::sync::watch::Receiver<()> {
         self.changed.subscribe()
     }

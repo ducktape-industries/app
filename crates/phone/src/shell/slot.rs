@@ -58,6 +58,10 @@ impl Panes {
         }
     }
 
+    pub fn title(&self, instance: u64) -> Option<&str> {
+        self.0.get(&instance)?.named.title.as_deref()
+    }
+
     pub fn route(&self, instance: u64) -> Option<&str> {
         self.0.get(&instance).map(|pane| pane.route.as_str())
     }

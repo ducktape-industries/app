@@ -12,7 +12,7 @@ use ducktape_voice_call::{Call, Heard, Played, Refused};
 use tokio::sync::mpsc;
 
 use super::node::{spawn_host_subscription, spawn_reply};
-use super::voice_items::{CallPath, Worded, microphone_item, speaker_item};
+use super::voice_items::{CallPath, HearsThePerson, Worded, microphone_item, speaker_item};
 use super::*;
 use crate::runtime::devices::{Asker, Device, not_allowed, taken_back};
 
@@ -33,6 +33,7 @@ struct Held {
     mic: sync_mpsc::Sender<Mic>,
     offer: String,
     pending: Option<delivery::Pending>,
+    hears_the_person: Option<HearsThePerson>,
 }
 
 struct Ending(sync_mpsc::Sender<Mic>);
@@ -52,6 +53,15 @@ impl Calls {
         !self.0.is_empty()
     }
 
+    pub(in crate::runtime) fn hear_the_person(&mut self) -> bool {
+        let hears = |held: &Held| {
+            held.hears_the_person
+                .as_ref()
+                .is_some_and(HearsThePerson::now)
+        };
+        self.on() && self.0.values().any(hears)
+    }
+
     fn live(&mut self, call: u64) -> Option<&mut Held> {
         self.0.retain(|_, held| !held.call.ended());
         self.0.get_mut(&call)
@@ -68,6 +78,7 @@ pub(super) struct Hears {
     pub(super) asks: Option<Asker>,
     pub(super) lent: Option<super::voice_room::Lent>,
     pub(super) room: Option<super::voice_room::Hearing>,
+    pub(super) hears_the_person: Option<HearsThePerson>,
 }
 
 pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
@@ -78,11 +89,21 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     let pick = Named::default().opened(&ask.input, &ask.output);
     let t = view.tongue();
     let asker = Asker::new(&view.connection.chain, view.program, view.instance);
+    let hears_the_person = HearsThePerson::of(view);
     let hears = |mic: &sync_mpsc::Sender<Mic>| {
         let io = voice::hold(pick);
         let (speaks_into, captures) = (io.clone(), mic.clone());
+        let hears = hears_the_person.clone();
         let speaks: Speaks = Box::new(move |call, changes, trouble| {
-            microphone(&speaks_into, &captures, &call, &changes, &trouble, t)
+            microphone(
+                &speaks_into,
+                &captures,
+                &call,
+                &changes,
+                &trouble,
+                &hears,
+                t,
+            )
         });
         Ok(Hears {
             io,
@@ -90,6 +111,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
             asks: Some(asker),
             lent: None,
             room: None,
+            hears_the_person: Some(hears_the_person),
         })
     };
     begin(view, id, ask.call, ask.channel, hears);
@@ -113,6 +135,7 @@ pub(super) fn begin(
         asks,
         mut lent,
         room,
+        hears_the_person,
     } = match hears(&mic) {
         Ok(hears) => hears,
         Err(why) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),
@@ -155,6 +178,7 @@ pub(super) fn begin(
             mic: mic.clone(),
             offer: offer.clone(),
             pending: None,
+            hears_the_person,
         },
     );
     let mut path = CallPath::of(&view.listing.wire);
@@ -360,18 +384,21 @@ fn microphone(
     call: &Call,
     changes: &sync_mpsc::Receiver<Mic>,
     trouble: &mpsc::UnboundedSender<methods::VoiceItem>,
+    hears: &HearsThePerson,
     t: Tongue,
 ) {
     let mut encoder = AudioEncoder::new(VOICE_BITRATE).ok();
     let (mut connected, mut allowed, mut muted) = (false, false, false);
+    let mut is_live = false;
     let mut capture: Option<voice::Capture> = None;
     while let Ok(change) = changes.recv() {
         match change {
-            Mic::Ended => return,
+            Mic::Ended => break,
             Mic::Connected => connected = true,
             Mic::Allowed(now) => allowed = now,
             Mic::Muted(now) => muted = now,
             Mic::Microphone(status) => {
+                is_live = status == Status::Live;
                 if let Some(item) = microphone_item(status, t) {
                     let _ = trouble.send(item);
                 }
@@ -384,17 +411,20 @@ fn microphone(
                     .and_then(|encoder| encoder.encode(&frame).ok());
                 let over = packet.is_some_and(|packet| !call.speak(packet));
                 if over {
-                    return;
+                    break;
                 }
             }
         }
         let wanted = connected && allowed && !muted;
         match (wanted, capture.is_some()) {
             (true, false) => capture = Some(captured(io, captures.clone())),
-            (false, true) => capture = None,
+            (false, true) => (capture, is_live) = (None, false),
             _ => {}
         }
+        hears.is(capture.is_some() && is_live);
     }
+    drop(capture);
+    hears.is(false);
 }
 
 fn captured(io: &voice::Held, mic: sync_mpsc::Sender<Mic>) -> voice::Capture {
@@ -409,16 +439,26 @@ fn captured(io: &voice::Held, mic: sync_mpsc::Sender<Mic>) -> voice::Capture {
 #[cfg(test)]
 #[must_use]
 pub(in crate::runtime) fn call_for_test(view: &mut View) -> mpsc::UnboundedReceiver<Heard> {
+    call_that_hears_for_test(view).0
+}
+
+#[cfg(test)]
+#[must_use]
+pub(in crate::runtime) fn call_that_hears_for_test(
+    view: &mut View,
+) -> (mpsc::UnboundedReceiver<Heard>, HearsThePerson) {
     let (offer, call, told) =
         ducktape_voice_call::start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let hears = HearsThePerson::of(view);
     let held = Held {
         call,
         mic: sync_mpsc::channel().0,
         offer,
         pending: None,
+        hears_the_person: Some(hears.clone()),
     };
     view.voice_calls.0.insert(1, held);
-    told
+    (told, hears)
 }
 
 #[cfg(test)]
@@ -446,6 +486,7 @@ mod tests {
             mic,
             offer: String::new(),
             pending: None,
+            hears_the_person: None,
         };
         view.voice_calls.0.insert(1, held);
         let muting = methods::VoiceMute {
@@ -473,6 +514,7 @@ mod tests {
             mic,
             offer,
             pending: None,
+            hears_the_person: None,
         };
         view.voice_calls.0.insert(1, held);
         let node = ed25519_dalek::SigningKey::from_bytes(&[7; 32])

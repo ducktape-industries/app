@@ -1061,7 +1061,8 @@ app's own sentences only for one that stands under `a_network_may_word` in its
 crate's `pack/en.json`. The rest stand under `no_network_may_word`, and the build
 refuses a sentence under neither. None that
 allows, deletes, leaves, stops, installs or signs, or says who or what asks for
-it, is open: with it one network could word the button that acts on another. Nor does
+it, is open: with it one network could word the button that acts on another. Neither is
+one that says whether the person's camera, microphone or screen is on. Nor does
 anything that stands in such a sentence keep a network's words, a program's name in
 the question whether to remove it among them: a `Phrase` is said there without them,
 and `Words`, said already, remember how they read without them.

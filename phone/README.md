@@ -395,11 +395,26 @@ that it pans. So the box of every page takes both ways (`ViewTree::mark_page`), 
 one next goes there too. A web page is held to it in the host instead (`render/web.rs`): a seat's page starts
 the browser engine in the test program, which it can take down with it.
 
+## What goes on when the person leaves its screen
+
+A call goes on when its screen is left, and so does whatever else has the person's camera, microphone or screen. No
+screen of the phone may hide that. The shell asks every seat it does not show what goes on in it (`Seat::goes_on`: a
+live room, a voice call, a device that is on, in the view or in a view it frames), and a strip under the status bar has
+a row for each: what the view calls its window, what of the person's is on now, and the way back, which the whole row is
+(`crates/phone/src/shell/going_on.rs`). It names no program and a view does nothing for it. What is shown is what the
+frame draws (`InSight`): the view that stays over every screen has a row while the person types beneath it, when it is
+not drawn, and the way back there is to put the keyboard away. A form of the account's stands in place of every page, so
+the strip over it tells of each seat and leads to none: the way out is the form's own. A tab's view is gone back to as
+it was left, not from its top as the bar opens it. The page begins under the strip, as under what failed, which stands
+below it (`strip.rs`). A device is on while it says it is live (`Piece::is_on`), so one refused, muted or taken by
+another app is not said to be on, and the seat tells the shell when any of it changes (`Intent::GoesOn`). While
+something goes on in a seat, neither the stack nor a want of memory lets that seat go (`Stack::told_what_goes_on`).
+
 ## A view's own whole screen
 
 A view that draws a photo whole itself marks the modal (`Interactivity.full_bleed`, view-wire's
 README). The shell tells a program's seat how far the screen goes on past it (`Placed::screen_past`: the
-clock's strip, a notice's under it, the title row, the home bar, the keyboard), the host draws that modal
+status bar, the strips under it, the title row, the home bar, the keyboard), the host draws that modal
 over all of it and pads it by the same. The main view is told nothing of it, and what it opens over
 itself, a modal or a sheet, stays between the header and the tabs. The view itself stands there too, or
 goes on up under the header when its title row rises into it (`TitleRow.rises`, view-wire's README): the
