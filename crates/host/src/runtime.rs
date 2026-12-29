@@ -55,6 +55,7 @@ mod view;
 #[cfg(feature = "call")]
 pub(crate) use kernel::live::Subscribed;
 pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
+#[cfg(feature = "ui")]
 pub(crate) use kernel::openable;
 pub use kernel::{
     Sent, artifact, civil, day, local_offset, minute, send_landed, set_debug, set_in_front,
