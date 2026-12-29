@@ -23,12 +23,14 @@ use noded_client::endpoint::local_url;
 use noded_client::hex::hex_encode;
 use noded_client::ways;
 use noded_client::words::{failed_at, failed_for, own};
+use view_wire::methods::refusal;
 
 use super::{RpcClient, no_home};
 
 const KEY_UNTOLD: &str = "key-untold";
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const NO_FOLDER: Phrase = crate::sentences::there_is_no_such_folder;
+const RUNS_NONE: Phrase = crate::sentences::only_machine_running_this_node;
 const VOTES_NOT: Phrase = crate::sentences::this_computers_node_is_no;
 const HAS_A_NODE_RELEASE: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
@@ -504,40 +506,62 @@ fn identity(node: &Workspace) -> Result<ed25519::PrivateKey, Phrase> {
     key.map_err(|error| failed_at(node.dir().display(), error))
 }
 
-/// An invite to `network`, which `client` reads, signed by the validator node this computer runs of it; `None` where it
-/// runs none.
+/// Why this computer signs no invite, and the code a view hears it by: `invite_unsupported` where it runs no validator
+/// of the network, which another try leaves so, and another code for what may pass.
+pub(super) struct Unsigned {
+    pub(super) code: &'static str,
+    pub(super) said: Phrase,
+}
+
+fn unsigned(code: &'static str) -> impl Fn(Phrase) -> Unsigned {
+    move |said| Unsigned { code, said }
+}
+
+/// An invite to `network`, which `client` reads, signed by the validator node this computer runs of it.
 pub(super) async fn invite(
     client: &RpcClient,
     network: &(String, u64),
     hours: u64,
-) -> Result<Option<String>, Phrase> {
-    let here = match workspace_of(held().await?, network) {
+) -> Result<String, Unsigned> {
+    let held = held().await.map_err(unsigned(refusal::HOST_FAULT))?;
+    signed(held, client, network, hours).await
+}
+
+async fn signed(
+    held: Vec<Held>,
+    client: &RpcClient,
+    network: &(String, u64),
+    hours: u64,
+) -> Result<String, Unsigned> {
+    let makes_none = unsigned(refusal::INVITE_UNSUPPORTED);
+    let failed = unsigned(refusal::HOST_FAULT);
+    let here = match workspace_of(held, network) {
         Found::Here(workspace) => workspace,
-        Found::Nowhere => return Ok(None),
+        Found::Nowhere => return Err(makes_none(RUNS_NONE)),
         Found::Unsaid(unsaid) => {
             let each = unsaid
                 .iter()
                 .map(|(workspace, why)| phrase!(node_in_at_may_be, at = workspace.display(), why));
-            return Err(Phrase::joined(each, "\n"));
+            return Err(failed(Phrase::joined(each, "\n")));
         }
     };
-    let key = in_the_workspace(here, identity).await?;
+    let key = in_the_workspace(here, identity).await.map_err(&failed)?;
     let (network, _) = network;
-    let votes = noded_client::identity::validates(client, network, &key).await?;
+    let votes = noded_client::identity::validates(client, network, &key).await;
+    let votes = votes.map_err(unsigned(refusal::NODE_FAILED))?;
     if !votes {
-        return Err(VOTES_NOT);
+        return Err(makes_none(VOTES_NOT));
     }
     let since = rt::time::SystemTime::now().duration_since(rt::time::UNIX_EPOCH);
-    let since = since.map_err(|error| phrase!(this_computers_clock_does_not, why = own(error)))?;
+    let since =
+        since.map_err(|error| failed(phrase!(this_computers_clock_does_not, why = own(error))))?;
     let now = since.as_millis() as u64;
     let grant = Grant {
         network: network.clone().into_bytes(),
         nonce: rand::random(),
         expires: now.saturating_add(hours.saturating_mul(HOUR_MS)),
     };
-    Ok(Some(hex_encode(&abi::encode(&node_home::invite(
-        &key, grant,
-    )))))
+    Ok(hex_encode(&abi::encode(&node_home::invite(&key, grant))))
 }
 
 fn kept(held: Held) -> Kept {
@@ -1080,6 +1104,40 @@ mod tests {
         assert_eq!(
             workspace_of(vec![silent()], &network),
             Found::Unsaid(unsaid)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invite_is_unsupported_where_no_validator_runs_and_not_where_it_failed_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let node = a_node_in(folder.path());
+        let runs_it = || Held {
+            workspace: folder.path().to_path_buf(),
+            network: Ok(Some(home_net())),
+        };
+        let unread = Phrase::as_is("its descriptor does not read");
+        let client = RpcClient::new("http://127.0.0.1:1");
+        let code = async |held: Vec<Held>| {
+            let answer = signed(held, &client, &home_net(), 24).await;
+            answer.err().map(|unsigned| unsigned.code)
+        };
+        let elsewhere = holding("/nodes/a", Ok(Some(("other", 7))));
+        assert_eq!(
+            code(vec![elsewhere]).await,
+            Some(refusal::INVITE_UNSUPPORTED)
+        );
+        let silent = holding("/nodes/a", Err(unread));
+        assert_eq!(code(vec![silent]).await, Some(refusal::HOST_FAULT));
+        assert_eq!(
+            code(vec![runs_it()]).await,
+            Some(refusal::HOST_FAULT),
+            "it holds no key"
+        );
+        std::fs::write(node.identity_path(), hex_encode(&[0x75; 32])).unwrap();
+        assert_eq!(
+            code(vec![runs_it()]).await,
+            Some(refusal::NODE_FAILED),
+            "it is not reached"
         );
     }
 }
