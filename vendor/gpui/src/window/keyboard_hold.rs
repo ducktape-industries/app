@@ -50,7 +50,8 @@ pub(crate) struct Keyboard {
     /// Something took the key given last.
     taken: bool,
     moves: Vec<oneshot::Sender<()>>,
-    /// The holds a finger's press took, each until it is dropped: a press after it ends only what it keeps.
+    /// The tap a finger makes now, until all have heard it land and lift, and the holds a finger's press
+    /// took, each until it is dropped: a press after it ends only what it keeps.
     pressed: Vec<u64>,
 }
 
@@ -123,6 +124,15 @@ impl Written {
 impl Keyboard {
     pub(crate) fn waits(&self) -> bool {
         !self.giving && !(self.holds.is_empty() && self.waiting.is_empty())
+    }
+
+    /// A finger lands and lifts, which is told one after the other. The landing moves the focus and the lift
+    /// takes the hold, and a frame drawn between the two asks what the platform types in. [`Window::ends`]
+    /// ends it.
+    pub(super) fn tap(&mut self) -> u64 {
+        self.last_hold += 1;
+        self.pressed.push(self.last_hold);
+        self.last_hold
     }
 
     fn hold(&mut self, is_a_finger: bool) -> u64 {
@@ -289,7 +299,7 @@ impl Window {
         }
     }
 
-    fn ends(&mut self, hold: u64) {
+    pub(super) fn ends(&mut self, hold: u64) {
         self.keyboard.holds.retain(|held| *held != hold);
         self.keyboard.pressed.retain(|held| *held != hold);
         if self.keyboard.pressed.is_empty() && self.focus_left_the_field() {

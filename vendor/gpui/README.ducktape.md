@@ -1079,9 +1079,12 @@ Published sources and the Apache-2.0 license retained.
   finger's press lives (`Window::still_types`): it keeps the field's input handler and is told nothing. Once the last
   one is dropped, the next frame says who has the focus. Where the field has it again, or another field has it,
   nothing was ever told. Another press meanwhile ends what the hold keeps, not this. A pointer's press and a key are
-  as published.
+  as published. The hold is taken as the finger lifts, and the focus moved as it landed. Both are told in one go,
+  and a frame may be drawn between them, for a view that moved since it was drawn
+  (`Window::draw_moved_at_pointer`). So the tap counts from the landing until all have heard the lift.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/input.rs`.
-  Tests: `a_field_a_finger_presses_beside_is_typed_in_until_the_press_is_answered`;
+  Tests: `a_field_a_finger_presses_beside_is_typed_in_until_the_press_is_answered`,
+  `a_frame_drawn_between_a_taps_landing_and_its_lift_ends_no_typing`;
   `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
   `a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up`,
   `a_fingers_press_that_says_nothing_of_the_keys_ends_the_typing_once_it_is_answered`.

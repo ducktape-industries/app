@@ -323,9 +323,12 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, FocusHandle, InteractiveElement as _, IntoElement,
-        MouseMoveEvent, ParentElement as _, PlatformInput, Render, Styled as _, TestAppContext,
-        TextInputAction, TextInputStateChange, TouchEvent, canvas, div,
+        KeyboardHold, MouseButton, MouseMoveEvent, ParentElement as _, PlatformInput, Render,
+        StatefulInteractiveElement as _, Styled as _, TestAppContext, TextInputAction,
+        TextInputStateChange, TouchEvent, TouchPhase, canvas, div, point, px,
     };
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     #[gpui::test]
     fn text_input_configuration_and_focus_state_are_forwarded_on_change(cx: &mut TestAppContext) {
@@ -567,6 +570,118 @@ mod tests {
         let told = told_of_a_press(false, true, cx);
         let lost = vec![FocusGained, FocusLost];
         assert_eq!(told, [lost.clone(), [lost, vec![FocusGained]].concat()]);
+    }
+
+    struct Counted {
+        renders: usize,
+    }
+
+    impl Render for Counted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            div().h(px(20.))
+        }
+    }
+
+    /// A field, a control that a press gives the focus, and a view under both. While the control is pressed
+    /// something goes by the places of all views, as a selection of text does.
+    struct FieldAndControl {
+        field: Entity<ConfigurationTestView>,
+        control: FocusHandle,
+        is_pressed: Rc<Cell<bool>>,
+        awaits: Option<Rc<RefCell<Option<KeyboardHold>>>>,
+        room: Pixels,
+        under: Entity<Counted>,
+    }
+
+    impl Render for FieldAndControl {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (is_pressed, awaits) = (self.is_pressed.clone(), self.awaits.clone());
+            let control = div()
+                .id("control")
+                .h(px(20.))
+                .track_focus(&self.control)
+                .on_mouse_down(MouseButton::Left, move |_, _, _| is_pressed.set(true))
+                .on_click(move |_, window, cx| {
+                    if let Some(awaits) = &awaits {
+                        awaits.replace(Some(window.hold_keyboard(cx)));
+                    }
+                });
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().h(px(20.)).child(self.field.clone()))
+                .child(control)
+                .child(div().h(self.room))
+                .child(self.under.clone().retained())
+        }
+    }
+
+    fn told_of_a_tap_with_a_frame_in_it(
+        is_awaited: bool,
+        cx: &mut TestAppContext,
+    ) -> [Vec<TextInputStateChange>; 2] {
+        let field = cx.new(|cx| ConfigurationTestView {
+            focus_handle: cx.focus_handle(),
+            configuration: TextInputConfiguration::default(),
+            accepts_text_input: true,
+        });
+        let under = cx.new(|_| Counted { renders: 0 });
+        let is_pressed = Rc::<Cell<bool>>::default();
+        let hold = Rc::<RefCell<Option<KeyboardHold>>>::default();
+        let window = cx.add_window(|_, cx| FieldAndControl {
+            field: field.clone(),
+            control: cx.focus_handle(),
+            is_pressed: is_pressed.clone(),
+            awaits: is_awaited.then(|| hold.clone()),
+            room: px(0.),
+            under: under.clone(),
+        });
+        window
+            .update(cx, |view, window, cx| {
+                window.draw_in_place_while(move |_| is_pressed.get());
+                window.focus(&view.field.read(cx).focus_handle.clone(), cx);
+            })
+            .unwrap();
+        let renders = |cx: &TestAppContext| under.read_with(cx, |under, _| under.renders);
+        let drawn = renders(cx);
+        window
+            .update(cx, |view, _, cx| {
+                view.room = px(20.);
+                cx.notify();
+            })
+            .unwrap();
+        assert_eq!(renders(cx), drawn, "it moved as it was drawn");
+        let window = AnyWindowHandle::from(window);
+        let test_window = cx.test_window(window);
+        cx.update_window(window, |_, window, cx| {
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                let position = point(px(10.), px(30.));
+                let touch = TouchEvent {
+                    phase,
+                    position,
+                    ..TouchEvent::default()
+                };
+                window.dispatch_event(PlatformInput::Touch(touch), cx);
+            }
+        })
+        .unwrap();
+        assert_eq!(renders(cx), drawn + 1, "drawn as the finger lifted");
+        let by_the_tap = test_window.text_input_state_changes();
+        hold.take();
+        cx.run_until_parked();
+        [by_the_tap, test_window.text_input_state_changes()]
+    }
+
+    #[gpui::test]
+    fn a_frame_drawn_between_a_taps_landing_and_its_lift_ends_no_typing(cx: &mut TestAppContext) {
+        use TextInputStateChange::{FocusGained, FocusLost};
+        let ended = vec![FocusGained, FocusLost];
+        let told = told_of_a_tap_with_a_frame_in_it(true, cx);
+        assert_eq!(told, [vec![FocusGained], ended.clone()]);
+        let told = told_of_a_tap_with_a_frame_in_it(false, cx);
+        assert_eq!(told, [ended.clone(), ended]);
     }
 
     struct ConfigurationTestView {
