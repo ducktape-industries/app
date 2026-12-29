@@ -22,8 +22,8 @@ trigger = false
 # (tools/check-vendored-lock.py), that each fork under vendor/ the change touches states what it changes
 # (tools/upstream-check --stated, README Keeping a fork) after its own test, the release jobs and the signer's
 # tools over stubs (ops/signer/signer-tools-test.py), a stable release's notes (ops/release-notes-test.py) and
-# the format. They take a minute or two between them and one processor, so they run beside clippy, the longest:
-# what they said stands below it in the log, and one run names a red of each. Last come gpui's own tests where
+# the format. Each runs beside clippy and beside the others, so they take as long as the longest of them: what
+# each said stands below clippy in the log, whose last lines name every red. Last come gpui's own tests where
 # the change touches gpui or its macros: gpui is a workspace of its own (vendor/gpui/Cargo.toml), so `cargo
 # test --workspace` in gates.toml doesn't reach them. They are one job, since each job waits for a place. forge
 # runs them on each change opened or given a new head, a required status, so its author sees a red, and in
@@ -47,29 +47,30 @@ git diff --quiet origin/main...HEAD -- vendor/gpui vendor/gpui-macros .forge/wor
 if [ "$touched" -gt 1 ]; then echo 'git could not tell whether the change touches gpui'; exit 1; fi
 """,
     """
-said=$(mktemp)
-(
-    set -ex
-    tools/dep-gate-test.sh
-    tools/dep-gate.sh
-    tools/programs-gate-test.sh
-    python3 tools/programs-gate.py
-    tools/clock-gate-test.sh
-    tools/clock-gate.sh
-    python3 tools/check-licenses.py
-    python3 tools/check-vendored-lock.py
-    python3 tools/upstream-check-test.py
-    tools/upstream-check --stated
-    python3 ops/signer/signer-tools-test.py
-    python3 ops/release-notes-test.py
-    cargo fmt --all --check
-) > "$said" 2>&1 &
-scripts=$!
-red=0
-target-used cargo clippy --locked --workspace --all-targets -- -D warnings || red=1
-wait $scripts || red=1
-cat "$said"
-[ $red = 0 ]
+said=$(mktemp -d)
+nth=0
+while read -r script; do
+    nth=$((nth + 1))
+    { echo "+ $script"; $script || echo "$script" >> "$said/red"; } > "$said/$(printf %02d $nth)" 2>&1 &
+done <<'SCRIPTS'
+tools/dep-gate-test.sh
+tools/dep-gate.sh
+tools/programs-gate-test.sh
+python3 tools/programs-gate.py
+tools/clock-gate-test.sh
+tools/clock-gate.sh
+python3 tools/check-licenses.py
+python3 tools/check-vendored-lock.py
+python3 tools/upstream-check-test.py
+tools/upstream-check --stated
+python3 ops/signer/signer-tools-test.py
+python3 ops/release-notes-test.py
+cargo fmt --all --check
+SCRIPTS
+target-used cargo clippy --locked --workspace --all-targets -- -D warnings || echo clippy >> "$said/red"
+wait
+cat "$said"/[0-9]*
+if [ -e "$said/red" ]; then echo 'red:'; cat "$said/red"; exit 1; fi
 """,
     """
 if [ "$touched" = 0 ]; then
