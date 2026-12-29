@@ -1688,7 +1688,8 @@ mod tests {
         let mut seed = founding();
         seed.prefs.motion = false;
         let (app, _, root, mut native) = open_console(seed, cx);
-        let mut stands = |stage: Stage| {
+        let mut stands = |screen: Screen, stage: Stage| {
+            (app.net.screen).update(&mut native, |shown, cx| shown.set(screen, cx));
             show(stage, &app, &mut native);
             let shown = drawn(&mut native);
             let figure = native.update(|_, cx| {
@@ -1709,21 +1710,25 @@ mod tests {
             (2, Progress::Done, Figure::Pond),
         ] {
             attached.accept(at_steps(seen, made(network), Waiting::Working));
-            let (shown, drawn) = stands(Stage::Attached(Box::new(attached.clone())));
+            let stage = Stage::Attached(Box::new(attached.clone()));
+            let (shown, drawn) = stands(Screen::Founding, stage);
             assert!(named(&shown, "Another computer"), "{shown:?}");
             assert!(!named(&shown, "#founders"), "{shown:?}");
             assert_eq!(drawn, Some(figure));
         }
-        let (shown, drawn) = stands(Stage::Opening(Founded {
+        let opening = Stage::Opening(Founded {
             network: "pond".into(),
             endpoint: attached.endpoint.clone(),
             steps: made(Progress::Done),
             stopped: None,
             missing: false,
-        }));
+        });
+        let (shown, drawn) = stands(Screen::Founding, opening);
         assert!(named(&shown, "pond"), "{shown:?}");
         assert_eq!(drawn, Some(Figure::Duck), "it opens with the app's duck");
-        let (_, drawn) = stands(Stage::Closed);
+        let (_, drawn) = stands(Screen::Layout, Stage::Closed);
+        assert_eq!(drawn, Some(Figure::Duck), "asked how it is laid out");
+        let (_, drawn) = stands(Screen::Founding, Stage::Closed);
         assert_eq!(drawn, Some(Figure::Roll));
     }
 

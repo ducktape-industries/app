@@ -2144,6 +2144,46 @@ fn picking_another_network_ends_the_visit_under_way(cx: &mut TestAppContext) {
     assert!(!held, "the visit's Net is still held as shown");
 }
 
+#[gpui_kit::test]
+fn a_founding_its_window_and_its_figure_go_over_to_the_network_it_made_at_once(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::{Founded, FoundingState, Identified, Stage};
+    let (app, console, a) = on_a("nets-founds", cx);
+    let opening = Stage::Opening(Founded {
+        network: "nets-b".into(),
+        endpoint: B.into(),
+        steps: Vec::new(),
+        stopped: None,
+        missing: false,
+    });
+    let opening = FoundingState {
+        stage: opening,
+        ..FoundingState::default()
+    };
+    (a.founding).update(cx, |founding, cx| founding.seed(opening, cx));
+    (a.screen).update(cx, |screen, cx| _ = screen.set(Screen::Founding, cx));
+    cx.run_until_parked();
+    let figure = |cx: &TestAppContext| {
+        (app.windows).read_with(cx, |windows, cx| {
+            let root = windows.root(console, cx);
+            root.read(cx).launcher().read(cx).spin.entity_id()
+        })
+    };
+    let stood = figure(cx);
+    let answered = Identified {
+        origin: B.into(),
+        source: source(|_| Ok(node("nets-b", 1))).0,
+        status: node("nets-b", 1),
+    };
+    (a.founding).update(cx, |_, cx| cx.emit(answered));
+    let b = net_of(&app, console, cx);
+    assert!(b != a, "its window stayed on the network it left");
+    let shown = b.screen.read_with(cx, |screen, _| *screen.get());
+    assert_eq!(shown, Screen::Founding);
+    assert_eq!(figure(cx), stood, "its figure began again");
+}
+
 fn drawn(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
     let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
     let mut native = VisualTestContext::from_window(handle, cx);

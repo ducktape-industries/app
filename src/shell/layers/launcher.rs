@@ -381,6 +381,7 @@ impl LauncherLayer {
     pub(in crate::shell) fn new(
         entities: &Entities,
         key: WindowKey,
+        figure_so_far: Option<Entity<Spin>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -396,14 +397,14 @@ impl LauncherLayer {
         let own = entities.windows.read(cx).own(key).expect("its window");
         let overlays = own.overlays.clone();
         let covered = overlays.read(cx).get().is_some_and(Overlay::covers);
-        let spin = {
+        let spin = figure_so_far.unwrap_or_else(|| {
             let prefs = prefs.read(cx).get();
             let (motion, ink) = (
                 prefs.motion,
                 Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()).figure,
             );
             cx.new(|cx| Spin::new(figure(shown), motion, ink, cx).in_window(key, covered))
-        };
+        });
         let typed = |this: &mut Self, _: String, cx: &mut Context<Self>| {
             this.account
                 .entity()
@@ -559,7 +560,7 @@ impl LauncherLayer {
         if shown == Screen::Connect {
             founding.update(cx, |founding, cx| founding.recall(cx));
         }
-        Self {
+        let mut this = Self {
             net: entities.net.clone(),
             screen: Observed::new(&screen, cx),
             session: Observed::new(&session, cx),
@@ -584,7 +585,14 @@ impl LauncherLayer {
             arranging: false,
             forgets: None,
             _subscriptions: subscriptions,
-        }
+        };
+        this.draw_figure(cx);
+        this
+    }
+
+    pub(in crate::shell) fn figure_in_sight(&self, cx: &App) -> Option<Entity<Spin>> {
+        let in_sight = *self.screen.read(cx).get() != Screen::Desk;
+        in_sight.then(|| self.spin.clone())
     }
 
     fn leaves(&self, by: WayBack) -> impl Fn(&mut App) + 'static {
@@ -641,13 +649,15 @@ impl LauncherLayer {
     }
 
     fn figures(&self, cx: &App) -> Vec<Figure> {
-        let screen = *self.screen.read(cx).get();
-        if screen != Screen::Founding {
-            return vec![figure(screen)];
+        match *self.screen.read(cx).get() {
+            Screen::Founding => {
+                let founding = self.founding.read(cx).get();
+                let opens = matches!(founding.stage, Stage::Opening(_));
+                made::figures(&walk::made(founding, Tongue::of(cx)), opens)
+            }
+            Screen::Layout => self.spin.read(cx).figures().to_vec(),
+            screen => vec![figure(screen)],
         }
-        let founding = self.founding.read(cx).get();
-        let opens = matches!(founding.stage, Stage::Opening(_));
-        made::figures(&walk::made(founding, Tongue::of(cx)), opens)
     }
 
     fn screen_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {

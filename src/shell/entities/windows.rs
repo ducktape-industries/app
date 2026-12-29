@@ -524,6 +524,7 @@ impl Windows {
                         cx,
                     );
                     founding.update(cx, |source, cx| source.open_on(&net.founding, cx));
+                    this.landed(cx);
                 },
             ),
             cx.subscribe(&net.session, move |this, _, there: &Elsewhere, cx| {
@@ -1663,7 +1664,7 @@ impl Windows {
                 if let Some(Err(error)) = stood {
                     tracing::warn!(target: "ducktape::app", reason = "stands_on_failed", %error, "what was behind a window shows until it is first drawn");
                 }
-                let view = cx.new(|cx| WindowRoot::new(entities, key, kind, window, cx));
+                let view = cx.new(|cx| WindowRoot::new(entities, key, kind, None, window, cx));
                 windows.update(cx, |this, cx| {
                     let watched = [
                         this.watch_activation(key, window, cx),

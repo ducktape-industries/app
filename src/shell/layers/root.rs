@@ -24,6 +24,7 @@ use super::super::entities::{
     Derived, Desk, Entities, KeyStep, Observed, Overlay, Overlays, Raised, RootDrawn, Slice, Stands,
 };
 use super::super::layouts::DrawnLayout;
+use super::super::spin::Spin;
 use super::super::spoken::Voice;
 use super::super::title_bar::TitleBar;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
@@ -94,6 +95,7 @@ impl WindowRoot {
         app: Entities,
         key: WindowKey,
         kind: WindowKind,
+        figure_so_far: Option<Entity<Spin>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -137,7 +139,8 @@ impl WindowRoot {
                 .windows
                 .update(cx, |windows, _| windows.is_the_first(key));
         let opening = first.then(|| OpeningMark::new(own.landing.clone()));
-        let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
+        let launcher =
+            console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, figure_so_far, window, cx)));
         let title = theme::traffic_lights(window).map_or(px(0.), |_| px(BAR));
         let intro = launcher
             .as_ref()
@@ -292,7 +295,9 @@ impl WindowRoot {
         else {
             return;
         };
-        *self = Self::new(self.app.on(&net), self.key, self.kind, window, cx);
+        let launcher = self.launcher.as_ref();
+        let figure = launcher.and_then(|launcher| launcher.read(cx).figure_in_sight(cx));
+        *self = Self::new(self.app.on(&net), self.key, self.kind, figure, window, cx);
         cx.notify();
     }
 
