@@ -156,6 +156,7 @@ const MET_BY: u64 = 1;
 const CARRIES: halo::Carries = halo::Carries {
     at_once: 8,
     bytes_each: 8 << 20,
+    bytes_a_day: u64::MAX,
 };
 
 pub(crate) fn meeting(context: &runtime::Context, internet: &Internet) -> halo::Coordinator {

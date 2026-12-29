@@ -614,6 +614,7 @@ pub(super) mod tests {
     fn signing(target: &str, body: Vec<u8>) -> Signing {
         Signing {
             program: "asks".into(),
+            formerly: Vec::new(),
             roles: None,
             target: target.into(),
             body,

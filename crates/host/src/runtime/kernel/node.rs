@@ -35,7 +35,7 @@ pub use standing::{StandingAnswer, standing_answer};
 mod asking;
 mod bulk;
 use asking::{Admitted, Asker, Asking};
-pub(super) use asking::{allow, spawn_submit, spawn_submit_on};
+pub(super) use asking::{allow, keep_device, spawn_submit, spawn_submit_on};
 pub(super) use bulk::spawn_bulk;
 
 pub type Answered = rt::Fut<'static, Answer>;

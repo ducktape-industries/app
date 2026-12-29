@@ -19,12 +19,14 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
     }
     let roster = view.connection.on.roster();
     let (names, roles) = (roster.names(), roster.roles());
+    let formerly = roster.renamed_from(view.program);
     let steps: Vec<Step> = steps
         .into_iter()
         .map(|mut step| {
             step.target = names.asked_by(view.program, &step.target).to_owned();
             let signing = consent::Signing {
                 program: view.program.to_owned(),
+                formerly: formerly.clone(),
                 roles: roles.clone(),
                 target: step.target.clone(),
                 body: step.body.clone(),

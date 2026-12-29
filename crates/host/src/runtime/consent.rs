@@ -42,7 +42,7 @@ mod words;
 pub use card::{Hand, card, counts};
 pub use words::{
     Card, Fact, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
-    filled_field, names_of, outside_grant,
+    filled_field, identity_of, names_of, outside_grant,
 };
 
 /// The request's end of its ask: what its task waits on for the person's

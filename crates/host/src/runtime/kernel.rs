@@ -293,6 +293,7 @@ pub(super) fn answer(
         (Capability::Key, "mls") => return false,
         (Capability::Key, "mls_turn") => return false,
         (Capability::Key, "sign") => key_sign(view, id, payload),
+        (Capability::Key, "keep") => node::keep_device(view, id, payload, seated_account(props)),
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,

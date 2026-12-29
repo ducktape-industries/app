@@ -7,6 +7,9 @@ use super::super::labels::labels;
 use super::*;
 use crate::runtime::view::Press;
 
+const KEEPS_NOTHING: &str =
+    "`key.keep` signs only what keeps the person's own devices together for this program";
+
 /// Who asks, and the queue the request came in on ([`consent::queue_in`]).
 pub(super) struct Asker {
     waiting: &'static consent::Queue,
@@ -123,9 +126,11 @@ pub(super) fn signing(
     call: &methods::Call,
     own: Option<u64>,
 ) -> (consent::Signing, Option<consent::RoleAsk>) {
+    let roster = view.connection.on.roster();
     let signing = consent::Signing {
         program: view.program.to_owned(),
-        roles: view.connection.on.roster().roles(),
+        formerly: roster.renamed_from(view.program),
+        roles: roster.roles(),
         target: call.target.clone(),
         body: call.body.clone(),
         own,
@@ -161,6 +166,29 @@ pub(in crate::runtime::kernel) fn spawn_submit(
     let stage = "host_call.op.submit";
     let follows = Some(Follow::Write(told));
     spawn_method(view, id, &payload, write, stage, Some(asking), follows);
+}
+
+/// `key.keep`: [`spawn_submit`] of what keeps the person's own devices together for the view's program, which its
+/// notifier asks with nobody looking, and of nothing else.
+pub(in crate::runtime::kernel) fn keep_device(
+    view: &mut View,
+    id: u64,
+    payload: &[u8],
+    own: Option<u64>,
+) {
+    let body = match methods::KeepDevice::decode_request(payload) {
+        Ok(body) => body,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let roles = view.connection.on.roster().roles();
+    let call = methods::Call {
+        target: consent::identity_of(roles.as_ref()).to_owned(),
+        body,
+    };
+    if !signing(view, &call, own).0.keeps_devices_together() {
+        return view.refuse(id, abi::reason::UNAUTHORIZED, KEEPS_NOTHING);
+    }
+    spawn_submit(view, id, call, own);
 }
 
 /// [`spawn_submit`] of an op the person pressed for in the app itself and `view` answers for: judged on

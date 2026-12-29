@@ -56,6 +56,8 @@ pub struct Signing {
     /// The requesting view's program id, the roster's name for it: a view's manifest name is the
     /// view's own word, and a hostile one would pick a name that reads as someone else's.
     pub program: String,
+    /// What that program was called before: its devices' groups stay under the name they began by.
+    pub formerly: Vec<String>,
     /// `None` until the node's programs role answered them.
     pub roles: Option<abi::Roles>,
     pub target: String,
@@ -161,7 +163,7 @@ fn named(name: Option<&String>) -> Option<String> {
 }
 
 /// The program that fills a network's identity role.
-fn identity_of(roles: Option<&abi::Roles>) -> &str {
+pub fn identity_of(roles: Option<&abi::Roles>) -> &str {
     roles
         .and_then(|roles| roles.bound(abi::role::IDENTITY).ok())
         .map_or(identity::PROGRAM, String::as_str)
@@ -291,8 +293,17 @@ impl Signing {
     /// Identity's ops on the view's own device entry, device group, shared secret and recovery seals, which it sends
     /// with no press: no role card, and none for an identity that ships no warning module.
     pub fn keeps_its_own_device(&self) -> bool {
+        let retires = match self.identity_op() {
+            Some(identity::Op::RetireDeviceEntry { program }) => Some(program),
+            _ => None,
+        };
+        self.is_own(retires) || self.keeps_devices_together()
+    }
+
+    /// Those of them that take no device out, which are signed for a program open nowhere too (`key.keep`).
+    pub fn keeps_devices_together(&self) -> bool {
         use identity::Op;
-        let entry = match self.identity_op() {
+        self.is_own(match self.identity_op() {
             Some(
                 Op::PublishDeviceEntry { program, .. }
                 | Op::FoundDeviceGroup { program, .. }
@@ -300,12 +311,14 @@ impl Signing {
                 | Op::PublishDeviceKeyPackages { program, .. }
                 | Op::SetAccountMlsKey { program, .. }
                 | Op::ShareSecret { program, .. }
-                | Op::SealToRecoveryKey { program, .. }
-                | Op::RetireDeviceEntry { program },
+                | Op::SealToRecoveryKey { program, .. },
             ) => Some(program),
             _ => None,
-        };
-        entry.as_deref() == Some(self.program.as_str())
+        })
+    }
+
+    fn is_own(&self, program: Option<String>) -> bool {
+        program.is_some_and(|name| name == self.program || self.formerly.contains(&name))
     }
 }
 

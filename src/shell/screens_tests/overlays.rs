@@ -1002,6 +1002,7 @@ fn stops() -> InEach<consent::Card> {
     use describe::{Value, say};
     let signing = consent::Signing {
         program: "chat".into(),
+        formerly: Vec::new(),
         roles: None,
         target: "identity".into(),
         body: vec![1],

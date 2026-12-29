@@ -2011,6 +2011,67 @@ fn an_identity_that_marks_nothing_never_loses_the_question() {
     assert!(consent::front().is_none());
 }
 
+/// `key.keep` is how a program's notifier keeps this device among its account's others: signed with no press and no
+/// card, for the program the notifier is of, under the name it has or had. Whatever else it hands over is not signed.
+#[test]
+fn a_notifier_has_only_what_keeps_its_programs_devices_together_signed() {
+    use super::super::consent;
+    use super::describe::tests::{HI, list_marking};
+    let _serial = roles_serial();
+    let notifier = || {
+        let network = crate::runtime::Network::new();
+        let roles = acl_roles(&network);
+        list_marking(&network, "acl-identity", 0xa8, false, Some(HI), None);
+        network
+            .roster
+            .renamed(vec![("sealed-before".into(), "sealed-now".into())]);
+        let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+        handle().block_on(seat.seat_key(device_key()));
+        let (mut view, heads, node) = seated_view(&network, &seat);
+        view.program = "sealed-now";
+        view.instance = crate::runtime::notifier::INSTANCE;
+        view.notifier = true;
+        (view, heads, (node, roles))
+    };
+    let shares = |program: &str| identity::Op::ShareSecret {
+        program: program.into(),
+        name: [9; 32],
+        generation: 1,
+        epoch: 2,
+        sealed: vec![10],
+    };
+    let keep = |view: &mut View, id, op: Vec<u8>| {
+        let request = wire::Request {
+            id,
+            kind: methods::KeepDevice::KIND.into(),
+            payload: methods::KeepDevice::encode_request(&op),
+        };
+        view.answer(request, &None);
+    };
+    let others = [
+        abi::encode(&identity::Op::Revoke { account: 12 }),
+        abi::encode(&identity::Op::RetireDeviceEntry {
+            program: "sealed-now".into(),
+        }),
+        abi::encode(&shares("chat")),
+        vec![0xff; 3],
+    ];
+    let (mut view, heads, _network) = notifier();
+    for (id, op) in (1..).zip(others) {
+        keep(&mut view, id, op);
+        let refused = refusal_code(&mut view);
+        assert_eq!(refused.as_deref(), Some(abi::reason::UNAUTHORIZED), "{id}");
+    }
+    assert!(heads.try_recv().is_err(), "nothing was signed");
+    // a network's writes all go by the heads its first one asked for, so each is the first on a network of its own
+    for name in ["sealed-now", "sealed-before"] {
+        let (mut view, heads, _network) = notifier();
+        keep(&mut view, 11, abi::encode(&shares(name)));
+        heads.recv().unwrap();
+        assert!(consent::front().is_none(), "{name}");
+    }
+}
+
 /// The kernel takes an op to a name a program had before to the program that has it now, so the card is that program's,
 /// and what is signed names it.
 #[test]

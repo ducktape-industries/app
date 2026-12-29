@@ -4,6 +4,7 @@ use describe::{Description, Value, field, say};
 fn signing(program: &str, roles: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
     Signing {
         program: program.into(),
+        formerly: Vec::new(),
         roles: roles.cloned(),
         target: target.into(),
         body: body.to_vec(),
@@ -299,6 +300,15 @@ fn a_views_device_entry_to_identity_asks_no_card() {
         let role = |program: &str| signing(program, Some(&roles), identity::PROGRAM, &body).role();
         assert_eq!(role("chat"), None);
         assert!(role("other").is_some());
+        let renamed = Signing {
+            formerly: vec!["chat".into()],
+            ..signing("owner/chat", Some(&roles), identity::PROGRAM, &body)
+        };
+        assert_eq!(
+            renamed.role(),
+            None,
+            "its devices' group keeps the name it began by"
+        );
     }
 }
 
