@@ -326,8 +326,11 @@ programs and then moves the pin here.
   seen the next is seen from its first drawing. The name in its tab goes on with the
   same wait, and so does a screen pressed before the last one was seen
   (`Kept::draws`). A view says which parts of its tree are such
-  signs (`aria-busy`), and no view knows what stood before it. What is read later,
-  in a screen that stands, is a wait of its own.
+  signs (`aria-busy`), and no view knows what stood before it. What a view covers
+  its signs with while they are unseen says the same of itself, so it goes on with
+  the same wait. In the very frame that ends the wait the one is gone and the other
+  is seen: a way that only waits (`moving::only_waits`) has no frame of its own after
+  its delay. What is read later, in a screen that stands, is a wait of its own.
 - **One press, one movement.** What brings a screen moves it, and nothing else
   does. A view's own page change slides where the view was on the screen already.
   Where the shell brings the whole view in, the page it comes to stands in its

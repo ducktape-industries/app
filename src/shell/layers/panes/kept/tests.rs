@@ -116,6 +116,63 @@ fn a_screen_that_takes_long_is_said_to_load(cx: &mut TestAppContext) {
     assert!(!keeps_something(&view, &mut native));
 }
 
+fn reads_and_says(words: &str) -> view_wire::Node {
+    let mut unseen = gpui_kit::div().opacity(0.);
+    let enter = view_wire::Enter {
+        pose: view_wire::Pose {
+            style: Some(crate::render::test_style(unseen.style().clone())),
+            ..Default::default()
+        },
+        timing: view_wire::Timing {
+            duration_ms: 1,
+            delay_ms: LOADING_DELAY.as_millis() as u32,
+            curve: Default::default(),
+        },
+        joining: false,
+    };
+    let interactivity = view_wire::Interactivity {
+        aria: view_wire::Aria {
+            busy: true,
+            ..Default::default()
+        },
+        motion: Some(Box::new(view_wire::Motion {
+            enter: Some(enter),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    view_wire::Node::Container(view_wire::ContainerNode {
+        id: Some(view_wire::ElementIdWire::Name("reads".into())),
+        style: crate::render::test_style(gpui_kit::StyleRefinement::default()),
+        interactivity: Some(Box::new(interactivity)),
+        children: vec![line(words)],
+    })
+}
+
+#[gpui_kit::test]
+fn a_screen_says_that_it_reads_in_the_frame_in_which_what_stood_goes(cx: &mut TestAppContext) {
+    const FIRST: &str = "kept-over-a-sign-view";
+    const NEXT: &str = "kept-that-reads-view";
+    let (app, _, view, mut native) = console(cx);
+    seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    opens(FIRST, &view, &mut native);
+    opens(NEXT, &view, &mut native);
+    seat_drawing_for_test(&app.net.network, NEXT, 400, reads_and_says("reads"));
+    let interval = native
+        .update(|window, cx| window.refresh_interval(cx))
+        .expect("the test display says how often it draws");
+    let frames = 2 * LOADING_DELAY.as_nanos() / interval.as_nanos();
+    for _ in 0..frames {
+        let says = match keeps_something(&view, &mut native) {
+            true => "first",
+            false => "reads",
+        };
+        assert_eq!(seen(&["first", "reads"], &mut native), Some(says));
+        ducktape_host::frames::deliver(&mut native, interval);
+    }
+    assert_eq!(seen(&["first", "reads"], &mut native), Some("reads"));
+}
+
 #[gpui_kit::test]
 fn a_tab_and_its_screen_turn_in_one_step(cx: &mut TestAppContext) {
     const FIRST: &str = "strip-one";

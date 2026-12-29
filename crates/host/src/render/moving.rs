@@ -104,6 +104,8 @@ const STILL: wire::Timing = wire::Timing {
     },
 };
 
+const OVER_BEFORE_ANOTHER_FRAME_MS: u32 = 1;
+
 const UNTURNED: [f32; 2] = [1., 0.];
 const SETTLED_DECAY: f32 = 7.;
 const BISECTIONS: u32 = 24;
@@ -1462,8 +1464,8 @@ impl<P> Track<P> {
 
 impl Track<Play> {
     fn begins_in(wait: Option<&crate::motion::Wait>, play: Option<Play>) -> Self {
-        let is_held_back = play.as_ref().is_some_and(|play| play.timing.delay_ms > 0);
-        match wait.filter(|_| is_held_back) {
+        let is_a_wait = (play.as_ref()).is_some_and(|play| only_waits(&play.timing));
+        match wait.filter(|_| is_a_wait) {
             Some(wait) => Self {
                 play,
                 clock: wait.0.clone(),
@@ -2215,6 +2217,10 @@ fn slides<E: IntoElement + Styled + 'static>(
         .into_any_element()
 }
 
+fn only_waits(timing: &wire::Timing) -> bool {
+    timing.delay_ms > 0 && timing.duration_ms <= OVER_BEFORE_ANOTHER_FRAME_MS
+}
+
 pub(super) fn legs(timing: &wire::Timing, waits: bool) -> Vec<Animation> {
     let animation = Animation::new(Duration::from_millis(u64::from(timing.duration_ms)));
     let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
@@ -2232,7 +2238,10 @@ pub(super) fn legs(timing: &wire::Timing, waits: bool) -> Vec<Animation> {
                 true => stands.essential(),
                 false => stands,
             };
-            vec![stands, animation]
+            match only_waits(timing) {
+                true => vec![stands],
+                false => vec![stands, animation],
+            }
         }
     }
 }

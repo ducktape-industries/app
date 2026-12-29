@@ -1043,16 +1043,19 @@ fn under_reduce_motion_what_left_stands_out_its_delay_and_an_entrance_waits_for_
     assert!(!painted(&mut native, red()), "and then it is gone");
 }
 
-fn reading(is_busy: bool) -> wire::Node {
-    let enter = wire::Enter {
-        pose: posed(div().opacity(0.).style().clone()),
+fn for_a_while(opacity: f32) -> wire::Enter {
+    wire::Enter {
+        pose: posed(div().opacity(opacity).style().clone()),
         timing: wire::Timing {
-            duration_ms: 0,
+            duration_ms: 1,
             delay_ms: 200,
             curve: Default::default(),
         },
         joining: false,
-    };
+    }
+}
+
+fn reading(is_busy: bool) -> wire::Node {
     let bobs = wire::Repeat {
         pose: wire::Pose {
             translate: Some([0., 4.]),
@@ -1084,13 +1087,35 @@ fn reading(is_busy: bool) -> wire::Node {
                 ..Default::default()
             },
             motion: Some(Box::new(wire::Motion {
-                enter: Some(enter),
+                enter: Some(for_a_while(0.)),
                 ..Default::default()
             })),
             ..Default::default()
         }));
     }
     container("root", vec![sign])
+}
+
+fn covered(mut held: wire::Node, cover: &str, is_busy: bool) -> wire::Node {
+    let mut ground = div().absolute().inset_0().bg(blue()).opacity(0.);
+    let mut over_it = container_with_style(cover, ground.style().clone(), []);
+    if let wire::Node::Container(over_it) = &mut over_it {
+        over_it.interactivity = Some(Box::new(wire::Interactivity {
+            aria: wire::Aria {
+                busy: is_busy,
+                ..Default::default()
+            },
+            motion: Some(Box::new(wire::Motion {
+                enter: Some(for_a_while(1.)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }));
+    }
+    if let wire::Node::Container(held) = &mut held {
+        held.children.push(over_it);
+    }
+    held
 }
 
 fn first_drawn(held: wire::Node, cx: &mut gpui_kit::TestAppContext) -> gpui_kit::VisualTestContext {
@@ -1173,6 +1198,82 @@ fn what_a_screen_on_its_way_reads_next_is_seen_from_its_first_drawing(
         !painted(&mut native, red()),
         "once the screen stood whole, what it reads is a wait of its own"
     );
+}
+
+#[gpui_kit::test]
+fn as_the_wait_of_a_screen_ends_its_signs_are_seen_and_what_covers_them_is_gone(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        let mut tree = ViewTree::new(reading(true));
+        tree.set_wait(Some(Default::default()));
+        tree
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let clock = native.executor();
+    let goes_by = |millis| clock.advance_clock(std::time::Duration::from_millis(millis));
+    let comes = |cover: &str| {
+        let held = covered(reading(true), cover, true);
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(held, &[], cx)))
+            .unwrap();
+    };
+    assert!(!painted(&mut native, red()));
+    goes_by(100);
+    comes("room");
+    assert!(painted(&mut native, blue()), "its signs are unseen yet");
+    goes_by(99);
+    assert!(painted(&mut native, blue()));
+    assert!(!painted(&mut native, red()));
+    goes_by(1);
+    assert!(
+        painted(&mut native, red()),
+        "in the very frame in which what stood before it goes"
+    );
+    assert!(
+        !painted(&mut native, blue()),
+        "however late in the wait it came"
+    );
+    comes("thread");
+    assert!(
+        !painted(&mut native, blue()),
+        "nothing is unseen any more that it would cover"
+    );
+}
+
+#[gpui_kit::test]
+fn two_parts_that_take_turns_and_say_nothing_of_a_read_do_so_while_a_screen_is_on_its_way(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, cx| {
+        let mut tree = ViewTree::new(container("root", []));
+        let pressed = crate::motion::now(cx);
+        tree.set_wait(Some(crate::motion::Wait::begun(pressed)));
+        tree
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert!(!painted(&mut native, red()));
+    let clock = native.executor();
+    let goes_by = |millis| clock.advance_clock(std::time::Duration::from_millis(millis));
+    let holds = |held: wire::Node| {
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(held, &[], cx)))
+            .unwrap();
+    };
+    for late in [100, 300] {
+        goes_by(late);
+        holds(covered(reading(false), "arrow", false));
+        for waited in [0, 199] {
+            goes_by(waited);
+            assert!(painted(&mut native, blue()), "{late} ms late, {waited} on");
+            assert!(!painted(&mut native, red()), "{late} ms late, {waited} on");
+        }
+        goes_by(1);
+        assert!(painted(&mut native, red()), "{late} ms late");
+        assert!(!painted(&mut native, blue()), "{late} ms late");
+        holds(container("root", []));
+        assert!(!painted(&mut native, red()));
+    }
 }
 
 #[gpui_kit::test]
