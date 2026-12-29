@@ -1021,7 +1021,7 @@
   ],
   "every_other_validator_has_left": [
     "Every other validator has left, so the network would end with this node.",
-    "다른 검증자가 모두 빠져서, 이 노드가 없어지면 네트워크도 끝납니다."
+    "다른 검증인이 모두 빠져서, 이 노드가 없어지면 네트워크도 끝납니다."
   ],
   "every_shortcut_is_reset": [
     "Every shortcut is reset",
@@ -3485,7 +3485,7 @@
   ],
   "this_computers_node_is_no": [
     "This computer's node is no validator of the network, and only a validator's node signs its invites.",
-    "이 컴퓨터의 노드는 이 네트워크의 검증자가 아닙니다. 초대장에는 검증자의 노드만 서명할 수 있습니다."
+    "이 컴퓨터의 노드는 이 네트워크의 검증인이 아닙니다. 검증인만 초대장에 서명할 수 있습니다."
   ],
   "this_computers_nodes_cant_be": [
     "This computer's nodes can't be read: {why}",
@@ -4001,7 +4001,7 @@
   ],
   "why_if_this_node_still": [
     "{why} If this node still validates beside others, deleting it can stop the network for everyone, for good.",
-    "{why} 이 노드가 다른 검증자와 함께 네트워크를 돌리고 있다면, 지운 뒤에는 네트워크가 모두에게 영영 멈출 수 있습니다."
+    "{why} 이 노드가 다른 검증인과 함께 네트워크를 돌리고 있다면, 지운 뒤에는 네트워크가 모두에게 영영 멈출 수 있습니다."
   ],
   "window": [
     "Window",
