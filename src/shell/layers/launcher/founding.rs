@@ -593,7 +593,7 @@ impl LauncherLayer {
         let (body, actions) = match (&input.kind, attached.choosing.first()) {
             (InputKind::Choose { choices, many }, Some(choosing)) => {
                 let options = match many {
-                    true => self.many(choices, &choosing.chosen, &ink),
+                    true => self.many(&input.title, choices, &choosing.chosen, &ink),
                     false => self.one_of(choosing, window, cx, &ink),
                 };
                 let press = match self.founding.read(cx).get().busy {
@@ -818,12 +818,14 @@ impl LauncherLayer {
         self.on_founding(move |founding, cx| founding.toggle(id.clone(), cx))
     }
 
-    fn many(&self, choices: &[Choice], chosen: &[String], ink: &Ink) -> AnyElement {
+    fn many(&self, asked: &str, choices: &[Choice], chosen: &[String], ink: &Ink) -> AnyElement {
         let rows = choices.iter().map(|offered| {
             let picked = chosen.contains(&offered.id);
             option(offered, picked, self.choose(&offered.id), ink)
         });
         div()
+            .id("founding-options")
+            .control(Role::Group, Words::as_is(asked.to_owned()))
             .flex()
             .flex_wrap()
             .gap(px(8.))
@@ -1167,24 +1169,27 @@ fn option(
         true => (ink.ink, "icons/square-check.svg"),
         false => (ink.line, "icons/square.svg"),
     };
-    div()
-        .id(SharedString::from(format!(
-            "founding-option/{}",
-            offered.id
-        )))
+    let id = SharedString::from(format!("founding-option/{}", offered.id));
+    let tick = sans(500, 14.).child(on_the_line(icon(mark, ink.ink)));
+    let ticked = id.clone();
+    let option = div()
+        .id(id)
+        .control(Role::CheckBox, Words::as_is(offered.title.clone()))
+        .aria_description(offered.caption.clone())
+        .aria_toggled(picked.into())
         .w(px(200.))
         .px(px(12.))
         .py(px(8.))
         .flex()
-        .items_baseline()
+        .items_start()
         .gap(px(10.))
         .border_1()
         .border_color(border)
         .cursor_pointer()
         .on_click(move |_, _, cx| pick(cx))
-        .child(sans(500, 14.).child(on_the_line(icon(mark, ink.ink))))
-        .child(sans(500, 14.).min_w_0().child(offered.title.clone()))
-        .into_any_element()
+        .child(tick.debug_selector(move || format!("{ticked}/tick")))
+        .child(sans(500, 14.).min_w_0().child(offered.title.clone()));
+    crate::a11y::keyboard(option, ink.ring(false)).into_any_element()
 }
 
 #[cfg(test)]
@@ -1524,6 +1529,58 @@ mod tests {
             attached.choosing[0].chosen.clone()
         });
         assert_eq!(chosen, ["Way 2"], "an arrow moves a choice made for them");
+    }
+
+    #[gpui_kit::test]
+    fn what_apps_may_do_is_answered_by_the_keys_alone(cx: &mut TestAppContext) {
+        use crate::shell::layers::tests::{edges, native as control};
+        const LONG: &str = "Workspace: keep files in a folder of its own, run any command as you";
+        let (app, _, _, mut native) = open_console(founding(), cx);
+        let choice = |id: &str, title: &str| Choice {
+            id: id.into(),
+            title: title.into(),
+            caption: String::new(),
+            chosen: false,
+        };
+        let kind = InputKind::Choose {
+            choices: vec![choice("all", "All of these"), choice("workspace", LONG)],
+            many: true,
+        };
+        let mut attached = pond();
+        attached.accept(heard(1, input("Which apps do you allow?", "", kind)));
+        let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
+        let boxes = shown.iter().filter(|(role, ..)| role == "CheckBox");
+        let boxes: Vec<&str> = boxes.map(|(_, name, _)| name.as_str()).collect();
+        assert_eq!(boxes, ["All of these", LONG], "{shown:?}");
+        let [_, one_line, ..] = edges(&mut native, "founding-option/all/tick");
+        let [_, over_lines, ..] = edges(&mut native, "founding-option/workspace/tick");
+        assert_eq!(one_line, over_lines, "a tick left its first line");
+
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        let on_it = |native: &mut VisualTestContext| {
+            native.update(|window, cx| {
+                let option = control(None, "founding-option/workspace", window, cx);
+                option.borrow().holds_keys(window, cx)
+            })
+        };
+        let reached = (0..60).any(|_| {
+            native.simulate_keystrokes("tab");
+            on_it(&mut native)
+        });
+        assert!(reached, "Tab never reached the choice");
+        for (key, left) in [("space", vec!["workspace"]), ("enter", vec![])] {
+            let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+            native.simulate_keystrokes(key);
+            native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+            let chosen = app.net.founding.read_with(&native, |founding, _| {
+                let Stage::Attached(attached) = &founding.get().stage else {
+                    panic!("not asked");
+                };
+                attached.choosing[0].chosen.clone()
+            });
+            assert_eq!(chosen, left, "after {key}");
+        }
     }
 
     #[gpui_kit::test]

@@ -354,7 +354,7 @@ pub(super) fn radio_button(
         .aria_description(says)
         .aria_toggled(picked.into())
         .flex()
-        .items_baseline()
+        .items_start()
         .gap(px(10.))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
