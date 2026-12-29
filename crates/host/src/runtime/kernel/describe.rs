@@ -127,8 +127,8 @@ async fn said(node: &Node, program: &str, op: Vec<u8>) -> Result<Description, wi
     let runner = &**crate::contract::runner();
     let module = match module(runner, node, code, Component::Describe).await {
         Ok(module) => module,
-        Err(Missed::Unfetched(unreached @ Fetch::Unreachable(_))) => {
-            return Err(failed_just_now(unreached));
+        Err(Missed::Unfetched(Fetch::Unreachable(why))) => {
+            return Err(crate::backend::unreached(why.english()));
         }
         Err(Missed::Unfetched(_)) => None,
         Err(Missed::Runner(why)) => return Err(failed_just_now(why)),
@@ -189,8 +189,8 @@ pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire:
                 false => Takes::Nothing,
             });
         }
-        Err(Missed::Unfetched(unreached @ Fetch::Unreachable(_))) => {
-            return Err(failed_just_now(unreached));
+        Err(Missed::Unfetched(Fetch::Unreachable(why))) => {
+            return Err(crate::backend::unreached(why.english()));
         }
         Err(_) => return Ok(Takes::Unread),
     };

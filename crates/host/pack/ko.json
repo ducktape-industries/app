@@ -839,10 +839,6 @@
     "Node address",
     "노드 주소"
   ],
-  "node_could_not_be_reached": [
-    "The node could not be reached. This page opens by itself when the node answers.",
-    "노드에 연결하지 못했습니다. 노드가 답하면 이 페이지는 저절로 열립니다."
-  ],
   "node_does_not_have_this": [
     "The node does not have this screen yet",
     "노드가 이 화면을 아직 갖고 있지 않습니다"
@@ -1503,6 +1499,14 @@
     "This link was made by a newer version of this app. Update this app, then open it again.",
     "이 링크는 이 앱의 더 새로운 버전에서 만들었습니다. 앱을 업데이트한 뒤 다시 열어 주세요."
   ],
+  "this_network_cant_be_reached": [
+    "This network can't be reached right now.",
+    "지금 이 네트워크에 연결할 수 없습니다."
+  ],
+  "this_network_didnt_answer_properly": [
+    "This network didn't answer properly.",
+    "이 네트워크가 제대로 답하지 않았습니다."
+  ],
   "this_network_does_not_list": [
     "This network does not list this screen",
     "이 네트워크의 목록에 없는 화면입니다"
@@ -1519,6 +1523,10 @@
     "This network no longer runs {name}.",
     "이 네트워크는 이제 {name, particle, 을/를} 돌리지 않습니다."
   ],
+  "this_networks_answer_did_not": [
+    "This network's answer did not come back.",
+    "이 네트워크에서 답이 오지 않았습니다."
+  ],
   "this_networks_key_asks_you": [
     "This network's key asks you before it opens. Open the network to answer.",
     "이 네트워크의 키는 열기 전에 확인을 받습니다. 네트워크를 열어 확인하세요."
@@ -1534,6 +1542,10 @@
   "this_page_could_not_be": [
     "This page could not be opened.",
     "이 페이지를 열 수 없습니다."
+  ],
+  "this_page_opens_by_itself": [
+    "This network can't be reached right now. This page opens by itself once it can.",
+    "지금 이 네트워크에 연결할 수 없습니다. 연결되면 이 페이지는 저절로 열립니다."
   ],
   "this_screen_could_not_be": [
     "This screen could not be loaded",

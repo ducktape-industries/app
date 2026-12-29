@@ -1119,7 +1119,8 @@ A layer that draws takes `Tongue::of(cx)`, and a derived slice
 app speaks with no window at hand (a notification's button, the updater's
 banner, the phone's launcher, the web page's `lang`) the shell keeps the choice
 `OsServices::speaks` hands it, and `OsServices::tongue` answers it for what the
-host says off its window, such as why a file page did not open. A push that comes
+host says off its window, such as why a file page did not open or that what a view read
+went unanswered. A push that comes
 with the app closed is worded by `crates/wake` in the choice the push registrar
 kept for it (`wake::speaks`), and what was said sealed is opened there with what the
 views lent (`contract::Lending`). The app's own notices are opened with the same, by whoever

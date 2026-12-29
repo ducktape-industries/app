@@ -1423,7 +1423,7 @@ async fn an_upload_cut_with_nothing_held_answers_the_cut() {
     assert!(
         refusal
             .message
-            .starts_with("The node's answer did not come back"),
+            .starts_with("This network's answer did not come back"),
         "{}",
         refusal.message
     );
@@ -2769,7 +2769,7 @@ fn a_question_asked_while_no_node_is_reached_hears_so_and_its_answer_once_one_is
     on(&mut view, &fake);
     let unreached = |id| {
         let code = methods::refusal::RPC_CLIENT;
-        refusal_item(id, code, "The node could not be reached.", false)
+        refusal_item(id, code, "This network can't be reached right now.", false)
     };
     watched(&mut view, 1, b"x");
     assert_eq!(one_drain(&view), [unreached(1)]);

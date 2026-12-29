@@ -265,7 +265,7 @@ fn said(status: u16, words: Phrase) -> Read {
     }
 }
 
-const UNREACHED: Phrase = crate::sentences::node_could_not_be_reached;
+const UNREACHED: Phrase = crate::sentences::this_page_opens_by_itself;
 
 fn unreached(why: String) -> Read {
     tracing::warn!(target: "ducktape::app", reason = "page_unreached", error = %why, "a page's file was not read");

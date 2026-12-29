@@ -228,40 +228,43 @@ pub fn test_roles() -> abi::Roles {
 }
 
 /// A refusal the NODE or the PROGRAM authored, carried through with its
-/// own token; a transport failure gets the app's: `rpc_client` when nothing
-/// reached the node, `node_failed` when the request may have and the answer
-/// is what went missing — a write's caller must not treat the two alike.
+/// own token; whatever else came, or did not, gets the app's: `rpc_client`
+/// when nothing reached the node, `node_failed` when the request may have
+/// and the answer is what went missing — a write's caller must not treat
+/// the two alike. Views show the message as it is, so it is a sentence of
+/// the app's in the reader's language, and what stood in the way is the
+/// log's. Why the network is away is `session::Silence`'s to say.
 pub fn refused(error: noded_client::Error) -> view_wire::Error {
+    use crate::sentences::{this_network_didnt_answer_properly, this_networks_answer_did_not};
     use noded_client::Error;
+    let why = error.to_string();
     match error {
         Error::Refused(refusal) => view_wire::Error::new(refusal.reason, refusal.sentence),
-        Error::Decode(refusal) => {
-            view_wire::Error::new(view_wire::code::UNEXPECTED_REPLY, refusal.sentence)
-        }
-        Error::Failed { status, sentence } => {
-            view_wire::Error::new(refusal::NODE_FAILED, format!("{status}: {sentence}"))
-        }
-        Error::NotANode { status } => view_wire::Error::new(
+        Error::Unreachable(_) | Error::Offline(_) => unreached(why),
+        Error::Transport(_) => unanswered(refusal::NODE_FAILED, this_networks_answer_did_not, why),
+        Error::Failed { .. } | Error::NotANode { .. } => unanswered(
             refusal::NODE_FAILED,
-            format!("{status}: {}", noded_client::NOT_A_NODE),
+            this_network_didnt_answer_properly,
+            why,
         ),
-        Error::Unreachable(why) | Error::Offline(why) => unreached(&why),
-        Error::Transport(why) => unanswered(
-            refusal::NODE_FAILED,
-            "The node's answer did not come back.",
-            &why,
+        Error::Decode(_) => unanswered(
+            view_wire::code::UNEXPECTED_REPLY,
+            this_network_didnt_answer_properly,
+            why,
         ),
-        Error::Another(why) => view_wire::Error::new(refusal::RPC_CLIENT, why.english()),
+        Error::Another(said) => unanswered(refusal::RPC_CLIENT, said, why),
     }
 }
 
-pub(crate) fn unreached(why: &Phrase) -> view_wire::Error {
-    unanswered(refusal::RPC_CLIENT, "The node could not be reached.", why)
+pub(crate) fn unreached(why: impl std::fmt::Display) -> view_wire::Error {
+    let said = crate::sentences::this_network_cant_be_reached;
+    unanswered(refusal::RPC_CLIENT, said, why)
 }
 
-fn unanswered(code: &str, said: &str, why: &Phrase) -> view_wire::Error {
-    tracing::debug!(target: "ducktape::app", why = %why.english(), "{said}");
-    view_wire::Error::new(code, said)
+fn unanswered(code: &str, said: Phrase, why: impl std::fmt::Display) -> view_wire::Error {
+    tracing::debug!(target: "ducktape::app", %why, "{}", said.english());
+    let said = said.said(crate::contract::os().tongue());
+    view_wire::Error::new(code, said.to_string())
 }
 
 /// A sentence for a connection attempt that never reached a node at
@@ -311,22 +314,40 @@ pub fn unreadable_for_test(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::refused;
+    use super::{refusal, refused};
     use noded_client::Error;
+    use view_wire::code;
 
     #[test]
-    fn a_view_hears_that_no_node_answered_and_never_the_transports_own_words() {
-        const ADDRESS: &str = "http://127.0.0.1:18141/v1/status";
-        let its_own =
-            || noded_client::words::own(format!("error sending request for url ({ADDRESS})"));
-        let failed = [
-            Error::Unreachable(its_own()),
-            Error::Offline(its_own()),
-            Error::Transport(its_own()),
-        ];
-        for error in failed {
-            let said = refused(error).message;
-            assert!(!said.contains(ADDRESS), "{said}");
+    fn a_view_hears_in_the_apps_own_words_that_its_network_did_not_answer() {
+        let its_own = || noded_client::words::own("<html> at http://127.0.0.1:18141/v1/status");
+        let failed = |status: u16, sentence: &str| Error::Failed {
+            status,
+            sentence: sentence.into(),
+        };
+        let unread = abi::Refusal::new(abi::reason::ANCHOR, "Unexpected length of input");
+        let nothing = "This network can't be reached right now.";
+        let lost = "This network's answer did not come back.";
+        let amiss = "This network didn't answer properly.";
+        for (error, code, says) in [
+            (Error::Unreachable(its_own()), refusal::RPC_CLIENT, nothing),
+            (Error::Offline(its_own()), refusal::RPC_CLIENT, nothing),
+            (Error::Transport(its_own()), refusal::NODE_FAILED, lost),
+            (Error::NotANode { status: 502 }, refusal::NODE_FAILED, amiss),
+            (failed(502, ""), refusal::NODE_FAILED, amiss),
+            (failed(403, "forbidden"), refusal::NODE_FAILED, amiss),
+            (Error::Decode(unread), code::UNEXPECTED_REPLY, amiss),
+        ] {
+            let said = refused(error);
+            assert_eq!((said.code.as_str(), said.message.as_str()), (code, says));
         }
+    }
+
+    #[test]
+    fn what_is_not_the_network_known_here_is_said_as_it_came() {
+        let words = noded_client::words::no_node();
+        let said = refused(Error::Another(words.clone()));
+        assert_eq!(said.code, refusal::RPC_CLIENT);
+        assert_eq!(said.message, words.english().to_string());
     }
 }

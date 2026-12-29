@@ -1471,6 +1471,15 @@ async fn picture_shrunk(node: Node, ask: methods::ShrinkPicture) -> Answer {
 }
 
 #[cfg(feature = "ui")]
+fn unread(error: &Fetch) -> wire::Error {
+    let said = match error {
+        Fetch::Unreachable(why) => backend::unreached(why.english()).message,
+        other => other.to_string(),
+    };
+    wire::Error::new(refusal::NODE_FAILED, said)
+}
+
+#[cfg(feature = "ui")]
 async fn whole_of(node: &Node, blobs: Vec<[u8; 32]>) -> Result<Vec<u8>, wire::Error> {
     let ids: Vec<_> = blobs.into_iter().map(abi::BlobId::Sha256).collect();
     let mut loaded = std::collections::BTreeMap::new();
@@ -1482,9 +1491,7 @@ async fn whole_of(node: &Node, blobs: Vec<[u8; 32]>) -> Result<Vec<u8>, wire::Er
     for id in &ids {
         match loaded.get(id) {
             Some(Ok(body)) => bytes.extend_from_slice(body),
-            Some(Err(error)) => {
-                return Err(wire::Error::new(refusal::NODE_FAILED, error.to_string()));
-            }
+            Some(Err(error)) => return Err(unread(error)),
             None => return Err(host_fault("a picture's blob was not answered")),
         }
     }
@@ -1572,9 +1579,7 @@ async fn previewed(
                     let id = abi::BlobId::Sha256(digest);
                     match loaded.get(&id) {
                         Some(Ok(body)) => Ok(body.clone()),
-                        Some(Err(error)) => {
-                            Err(wire::Error::new(refusal::NODE_FAILED, error.to_string()))
-                        }
+                        Some(Err(error)) => Err(unread(error)),
                         None => Err(host_fault("a preview blob was not answered")),
                     }
                 })
@@ -2100,7 +2105,7 @@ fn held_or_refused<T>(read: Result<T, Fetch>) -> Result<Option<T>, wire::Error> 
     match read {
         Ok(read) => Ok(Some(read)),
         Err(Fetch::NotHeld) => Ok(None),
-        Err(Fetch::Unreachable(why)) => Err(backend::unreached(&why)),
+        Err(Fetch::Unreachable(why)) => Err(backend::unreached(why.english())),
         Err(error) => Err(host_fault(error)),
     }
 }
