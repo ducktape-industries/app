@@ -33,6 +33,7 @@ pub(in crate::session) struct Played {
     starts: Mutex<BTreeMap<PathBuf, Answer<Started>>>,
     stops: Mutex<BTreeMap<PathBuf, Answer<()>>>,
     watches: Mutex<Vec<Answer<NodeEnd>>>,
+    serving: Mutex<Vec<(String, oneshot::Sender<Option<String>>)>>,
     doors: Mutex<Vec<(String, oneshot::Sender<Option<Door>>)>>,
     renewals: Mutex<Vec<(Answer<Release>, Fetched)>>,
     looks: Mutex<Vec<oneshot::Sender<Looked>>>,
@@ -73,6 +74,16 @@ impl Played {
     fn started(&self, workspace: &str) {
         let answer = self.starts.lock().unwrap().remove(Path::new(workspace));
         let _ = answer.unwrap().send(Ok(started(workspace)));
+    }
+
+    /// Each node that was asked begins to serve, and answers where it was asked.
+    fn served(&self) {
+        let asks = std::mem::take(&mut *self.serving.lock().unwrap());
+        let mut heard = 0;
+        for (address, answer) in asks {
+            heard += usize::from(answer.send(Some(address)).is_ok());
+        }
+        assert!(heard > 0, "no node was asked");
     }
 
     fn stopped(&self, workspace: &str) {
@@ -188,6 +199,12 @@ impl LocalNode for Played {
         waiting(asked)
     }
 
+    fn serves(&self, _: PathBuf, address: String) -> rt::Fut<'static, Option<String>> {
+        let (answer, asked) = oneshot::channel();
+        self.serving.lock().unwrap().push((address, answer));
+        Box::pin(async move { asked.await.ok().flatten() })
+    }
+
     fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         self.ask(format!("stop {}", workspace.display()));
         let (answer, asked) = oneshot::channel();
@@ -236,6 +253,14 @@ fn kept(workspace: &str, stopped: bool) -> Kept {
     }
 }
 
+/// The node that was just asked to start in `workspace` starts, and serves.
+fn comes_up(played: &Played, workspace: &str, cx: &mut TestAppContext) {
+    played.started(workspace);
+    cx.run_until_parked();
+    played.served();
+    cx.run_until_parked();
+}
+
 fn launched(cx: &mut TestAppContext) -> (&'static Played, Entity<LocalNodes>) {
     let played: &'static Played = Box::leak(Box::default());
     let local: &'static dyn LocalNode = played;
@@ -264,8 +289,7 @@ fn at_launch_each_kept_node_starts_and_is_watched_while_the_download_server_answ
     played.found(Ok(vec![kept("/a", false), kept("/b", true)]));
     cx.run_until_parked();
     assert_eq!(played.asked(), ["start /a", "give"]);
-    played.started("/a");
-    cx.run_until_parked();
+    comes_up(played, "/a", cx);
     assert_eq!(played.asked(), ["watch /a"]);
     assert!(running(&nodes, "/a", cx));
     assert_eq!(run_of(&nodes, "/b", cx), Some(NodeRun::Stopped));
@@ -288,8 +312,7 @@ fn a_workspace_that_does_not_read_is_shown_as_why_and_each_is_given_a_ducktape_o
     };
     played.found(Ok(vec![unread]));
     cx.run_until_parked();
-    played.started("/a");
-    cx.run_until_parked();
+    comes_up(played, "/a", cx);
     assert_eq!(played.asked(), ["start /a", "give", "watch /a"]);
     let unnamed = BTreeMap::from([(PathBuf::from("/a"), why)]);
     assert_eq!(shown(cx).unnamed, unnamed);
@@ -299,6 +322,7 @@ fn a_workspace_that_does_not_read_is_shown_as_why_and_each_is_given_a_ducktape_o
     assert!(played.asked().is_empty(), "one giving at a time");
     let named = Kept {
         network: Ok(Some(home())),
+        answers: Some(started("/a").address),
         ..kept("/a", false)
     };
     played.found(Ok(vec![named]));
@@ -434,8 +458,7 @@ fn a_running_node_says_what_became_of_its_routers_port_once_the_router_answered(
     let (played, nodes) = launched(cx);
     played.found(Ok(vec![kept("/a", false)]));
     cx.run_until_parked();
-    played.started("/a");
-    cx.run_until_parked();
+    comes_up(played, "/a", cx);
     let said = |router| {
         let door = Door {
             port: 50060,
@@ -560,8 +583,7 @@ fn a_node_that_refuses_its_network_is_said_and_one_press_renews_it_and_opens_the
     cx: &mut TestAppContext,
 ) {
     let (played, _nodes) = launched_with(holds_home(false), cx);
-    played.started("/a");
-    cx.run_until_parked();
+    comes_up(played, "/a", cx);
     let (session, heads) = unanswered_on(ADDRESS, home(), cx);
     assert_eq!(link(&session, cx), Link::Away(Silence::Unexplained));
     played.ended(refuses_its_network());
@@ -585,10 +607,96 @@ fn a_node_that_refuses_its_network_is_said_and_one_press_renews_it_and_opens_the
     assert!(!starting.given_up());
     played.started("/a");
     cx.run_until_parked();
-    assert_eq!(link(&session, cx), starting, "it has not answered yet");
+    let has_yet_to_answer = Link::Down(Down::ComingUp(Some(Ok(()))));
+    assert_eq!(link(&session, cx), has_yet_to_answer);
+    assert!(!has_yet_to_answer.given_up());
     heads.send(9);
     cx.run_until_parked();
     assert_eq!(link(&session, cx), Link::Connected);
+}
+
+#[gpui_kit::test]
+fn a_node_that_never_answers_is_said_starting_and_one_press_ends_it_for_the_newest(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_with(holds_home(false), cx);
+    played.started("/a");
+    cx.run_until_parked();
+    let (session, _heads) = unanswered_on(ADDRESS, home(), cx);
+    let hangs = Link::Down(Down::ComingUp(None));
+    assert_eq!(link(&session, cx), hangs);
+    assert!(!running(&nodes, "/a", cx), "nothing of it ever answered");
+    assert_eq!(played.doors.lock().unwrap().len(), 0, "its door was asked");
+    assert_eq!(hangs.lost(), None, "a node that starts is not lost");
+    played.asked();
+
+    press(&session, cx);
+    assert_eq!(played.asked(), ["renew /a"]);
+    played.renewed(Ok(Release::Held));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["stop /a"], "a start may leave it there");
+    let starting = Link::Down(Down::Starting(Some(Ok(()))));
+    assert_eq!(link(&session, cx), starting);
+    played.ended(NodeEnd::Asked);
+    played.stopped("/a");
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["start /a"]);
+    assert_eq!(link(&session, cx), starting);
+    comes_up(played, "/a", cx);
+    assert!(running(&nodes, "/a", cx));
+    assert_eq!(played.door_said(None), format!("{ADDRESS} false"));
+
+    played.ended(refuses_its_network());
+    cx.run_until_parked();
+    let served_since = Link::Down(failed(None));
+    assert_eq!(link(&session, cx), served_since, "not as it was started");
+}
+
+#[gpui_kit::test]
+fn a_node_that_answers_while_its_newest_ducktape_is_fetched_is_left_to_run(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_with(holds_home(false), cx);
+    played.started("/a");
+    cx.run_until_parked();
+    let (session, _heads) = unanswered_on(ADDRESS, home(), cx);
+    played.asked();
+    press(&session, cx);
+    assert_eq!(played.asked(), ["renew /a"]);
+    played.served();
+    cx.run_until_parked();
+    assert!(running(&nodes, "/a", cx));
+    let given_up = played.renewals.lock().unwrap()[0].0.is_canceled();
+    assert!(given_up, "the download goes on");
+    assert!(played.asked().is_empty(), "it was ended or started");
+}
+
+#[gpui_kit::test]
+fn a_node_its_keeper_runs_again_is_running_only_once_that_one_answers(cx: &mut TestAppContext) {
+    let serves = || Kept {
+        answers: Some(ADDRESS.to_owned()),
+        ..holds_home(false)
+    };
+    let (played, nodes) = launched_with(holds_home(false), cx);
+    comes_up(played, "/a", cx);
+    let reads = |kept: Kept, cx: &mut TestAppContext| {
+        nodes.update(cx, |nodes, cx| nodes.look(cx));
+        cx.run_until_parked();
+        played.found(Ok(vec![kept]));
+        cx.run_until_parked();
+        running(&nodes, "/a", cx)
+    };
+    assert!(reads(serves(), cx));
+    assert!(
+        played.serving.lock().unwrap().is_empty(),
+        "asked for nothing"
+    );
+    assert!(!reads(holds_home(false), cx), "it starts again");
+    assert!(!reads(holds_home(false), cx));
+    assert_eq!(played.serving.lock().unwrap().len(), 1, "asked twice");
+    played.served();
+    cx.run_until_parked();
+    assert!(running(&nodes, "/a", cx));
 }
 
 #[gpui_kit::test]
@@ -618,6 +726,8 @@ fn a_node_something_else_brought_back_is_shown_running_and_watched_and_never_sta
     };
     let (played, nodes) = launched_with(brought_back(), cx);
     assert_eq!(played.asked(), ["watch /a", "give"]);
+    played.served();
+    cx.run_until_parked();
     assert!(running(&nodes, "/a", cx));
     played.ended(NodeEnd::Asked);
     cx.run_until_parked();
@@ -628,6 +738,8 @@ fn a_node_something_else_brought_back_is_shown_running_and_watched_and_never_sta
     heads.send(9);
     cx.run_until_parked();
     played.found(Ok(vec![brought_back()]));
+    cx.run_until_parked();
+    played.served();
     cx.run_until_parked();
     assert!(running(&nodes, "/a", cx));
     assert_eq!(played.asked(), ["watch /a"]);
@@ -677,13 +789,13 @@ fn a_node_whose_newest_ducktape_is_not_fetched_starts_on_its_own_and_says_why_if
     played.renewed(Err(Phrase::as_is(UNFETCHED)));
     cx.run_until_parked();
     assert_eq!(played.asked(), ["start /a"]);
+    let unfetched = || Some(Err(Phrase::as_is(UNFETCHED)));
     played.started("/a");
     cx.run_until_parked();
-    assert_eq!(down(cx), None);
+    assert_eq!(down(cx), Some(Down::ComingUp(unfetched())));
     played.ended(refuses_its_network());
     cx.run_until_parked();
-    let unfetched = Err(Phrase::as_is(UNFETCHED));
-    assert_eq!(down(cx), Some(failed(Some(unfetched))));
+    assert_eq!(down(cx), Some(failed(unfetched())));
 }
 
 #[gpui_kit::test]
@@ -822,8 +934,7 @@ fn the_node_a_network_was_just_founded_on_is_here_before_its_network_is_read(
     played.found(Ok(vec![kept("/a", false)]));
     played.looked(Vec::new());
     cx.run_until_parked();
-    played.started("/a");
-    cx.run_until_parked();
+    comes_up(played, "/a", cx);
     let reached_at = |origin: &str, cx: &mut TestAppContext| {
         nodes.read_with(cx, |nodes, _| nodes.here(origin, &home()))
     };
@@ -839,6 +950,9 @@ fn the_node_here_answers_at_its_address_while_it_runs_whoever_started_it(cx: &mu
     let (played, nodes) = launched_with(holds_home(false), cx);
     assert_eq!(here(&nodes, cx), NodeHere::Down);
     played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(here(&nodes, cx), NodeHere::Down, "it has not answered yet");
+    played.served();
     cx.run_until_parked();
     assert_eq!(here(&nodes, cx), answers);
 
@@ -899,8 +1013,7 @@ fn a_node_the_app_does_not_run_is_said_down_and_one_press_makes_it_the_apps_and_
         ..kept(OWN, false)
     };
     played.found(Ok(vec![taken]));
-    played.started(OWN);
-    cx.run_until_parked();
+    comes_up(played, OWN, cx);
     heads.send(9);
     cx.run_until_parked();
     assert_eq!(link(&session, cx), Link::Connected);

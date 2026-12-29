@@ -39,7 +39,7 @@ impl LauncherLayer {
         let its_own_words = match down {
             Down::Failed(failure) => told(Some(&failure.said), failure.more(t), ink, t),
             Down::Apart(outside) => told(outside.said.as_ref(), outside.more(t), ink, t),
-            Down::Starting(_) | Down::Renewing(_) | Down::Stopped => Vec::new(),
+            Down::Starting(_) | Down::ComingUp(_) | Down::Renewing(_) | Down::Stopped => Vec::new(),
         };
         let its_steps = (!steps.is_empty()).then(|| {
             let label = say!(t, getting_node_back);
@@ -52,15 +52,22 @@ impl LauncherLayer {
             .children(its_own_words)
             .children(its_steps)
             .children(step_rows(&steps, ink, t));
-        let press = down.press().map(|label| {
-            let run = self.on_session(Session::poll_now);
-            ink::button("bring-back", label.said(t), Kind::Primary, run, false, ink)
+        let bring_back = down.press().map(|label| {
+            let (label, run) = (label.said(t), self.on_session(Session::poll_now));
+            match down.waits_for_a_press() {
+                true => ink::button("bring-back", label, Kind::Primary, run, false, ink),
+                false => link_running("bring-back", label, run, true, ink),
+            }
         });
+        let (press, link) = match down.waits_for_a_press() {
+            true => (bring_back, None),
+            false => (None, bring_back),
+        };
         LauncherScreen {
             id: "sign-in",
             caption: self.node_caption(cx),
             now: None,
-            footer: self.back_to_networks(None, next(down, t), press, t),
+            footer: self.back_to_networks(link, next(down, t), press, t),
             label: say!(t, node),
             headline,
             lead: Some(not_about_the_key(down, how, t)),
@@ -155,7 +162,9 @@ fn not_about_the_key(down: &Down, how: Words, t: Tongue) -> Words {
             Words::joined([not_the_key, how], " ")
         }
         Down::Failed(_) | Down::Apart(_) | Down::Stopped => how,
-        Down::Starting(_) | Down::Renewing(_) => say!(t, your_key_and_everything_on),
+        Down::Starting(_) | Down::ComingUp(_) | Down::Renewing(_) => {
+            say!(t, your_key_and_everything_on)
+        }
     }
 }
 
@@ -164,7 +173,9 @@ fn next(down: &Down, t: Tongue) -> Option<Words> {
         Down::Failed(Failure { renewed: None, .. })
         | Down::Apart(Outside { untaken: None, .. }) => Some(say!(t, gets_newest_node_and_starts)),
         Down::Failed(_) | Down::Apart(_) | Down::Stopped => None,
-        Down::Starting(_) | Down::Renewing(_) => Some(say!(t, this_screen_moves_on_by)),
+        Down::Starting(_) | Down::ComingUp(_) | Down::Renewing(_) => {
+            Some(say!(t, this_screen_moves_on_by))
+        }
     }
 }
 
@@ -193,8 +204,8 @@ fn steps_back(network: &str, down: &Down, t: Tongue) -> Vec<Step> {
             let get = get(Progress::Running, percent);
             vec![get, start(Progress::Waiting), open()]
         }
-        Down::Starting(None) => vec![start(Progress::Running), open()],
-        Down::Starting(Some(renewed)) => {
+        Down::Starting(None) | Down::ComingUp(None) => vec![start(Progress::Running), open()],
+        Down::Starting(Some(renewed)) | Down::ComingUp(Some(renewed)) => {
             let get = match renewed {
                 Ok(()) => get(Progress::Done, Words::as_is("")),
                 Err(why) => get(Progress::Failed, why.said(t)),
@@ -224,6 +235,9 @@ mod tests {
         let unfetched = Err(Phrase::as_is("no route to the server"));
         assert_eq!(started(Some(unfetched)), [Failed, Running, Waiting]);
         assert_eq!(started(None), [Running, Waiting]);
+        let has_yet_to_answer = |renewed| marks(&Down::ComingUp(renewed));
+        assert_eq!(has_yet_to_answer(Some(Ok(()))), [Done, Running, Waiting]);
+        assert_eq!(has_yet_to_answer(None), [Running, Waiting]);
         assert!(marks(&Down::Stopped).is_empty());
     }
 }

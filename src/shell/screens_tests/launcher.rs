@@ -288,10 +288,33 @@ fn a_key_that_waits_for_a_node_that_failed_here_is_not_blamed_and_one_press_rene
     press("Update and start", &mut native);
     native.run_until_parked();
     let run = nodes.read_with(&native, |nodes, _| nodes.runs().get(&workspace).cloned());
-    assert_eq!(run, Some(NodeRun::Renewing(0)));
+    let renewing = NodeRun::Renewing {
+        percent: 0,
+        address: None,
+    };
+    assert_eq!(run, Some(renewing));
     let shown = drawn(&mut native);
     assert!(named(&shown, "Updating home-net's node"));
     assert!(!named(&shown, "Update and start"));
+}
+
+#[gpui_kit::test]
+fn a_key_that_waits_for_a_node_that_comes_up_moves_on_by_itself_and_may_mend_one_that_hangs(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::layers::tests::{drawn, named, open_console};
+    use ducktape_host::session::{Down, Link};
+    let comes_up = Link::Down(Down::ComingUp(None));
+    let (_app, _, _view, mut native) = open_console(on_home_net(comes_up), cx);
+    let shown = drawn(&mut native);
+    for said in [
+        "Starting home-net's node",
+        "This screen moves on by itself.",
+        "Update and start",
+    ] {
+        assert!(named(&shown, said), "{said}: {shown:?}");
+    }
+    assert!(!named(&shown, "Try again"), "{shown:?}");
 }
 
 #[gpui_kit::test]

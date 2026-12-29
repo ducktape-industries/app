@@ -1202,6 +1202,49 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_node_that_has_yet_to_answer_is_starting_in_settings_and_offers_what_mends_it(
+    cx: &mut TestAppContext,
+) {
+    use super::layers::tests::{drawn, named, press};
+    use ducktape_host::session::NodeRun;
+    const URL: &str = "http://127.0.0.1:53244";
+    let (view, mut native) = testpond_page(URL, cx);
+    let nodes = entities(&view, &mut native).common.local_nodes.clone();
+    let seeds = |run: NodeRun, native: &mut VisualTestContext| {
+        nodes.update(native, |nodes, cx| {
+            nodes.seed("/nodes/9".into(), ("testpond-9".into(), 9), run, cx)
+        });
+        drawn(native)
+    };
+    let (address, refused) = (URL.to_owned(), None);
+    let running = seeds(NodeRun::Running { address, refused }, &mut native);
+    for said in ["Running", "Stop", "Restart"] {
+        assert!(named(&running, said), "{said}: {running:?}");
+    }
+    assert!(!named(&running, "Update and start"), "{running:?}");
+
+    let (address, refused) = (URL.to_owned(), None);
+    let comes_up = seeds(NodeRun::ComingUp { address, refused }, &mut native);
+    let unheard = "It has started and has not answered yet.";
+    for said in ["Starting", unheard, "Stop", "Update and start"] {
+        assert!(named(&comes_up, said), "{said}: {comes_up:?}");
+    }
+    for untrue in ["Running", "Restart"] {
+        assert!(!named(&comes_up, untrue), "{untrue}: {comes_up:?}");
+    }
+    press("Update and start", &mut native);
+    let run = nodes.read_with(&native, |nodes, _| {
+        nodes.runs().get(std::path::Path::new("/nodes/9")).cloned()
+    });
+    let its_address = Some(URL.to_owned());
+    let renewing = NodeRun::Renewing {
+        percent: 0,
+        address: its_address,
+    };
+    assert_eq!(run, Some(renewing));
+}
+
+#[gpui_kit::test]
 fn a_node_macos_keeps_from_the_devices_at_home_shows_where_to_allow_it_until_it_is(
     cx: &mut TestAppContext,
 ) {

@@ -1419,17 +1419,30 @@ owner, `LocalNodes` (`crates/host/src/session/local_nodes.rs`): the session asks
 it (`LocalNodes::down`) for the network at its loopback origin, and
 `Link::Down` is its answer, which a head heard from the node overrules. So the
 key step, the bar, the sidebar, an empty pane and Settings say one thing, in the
-words `crates/host/src/session/down.rs` holds. What brings such a node back is
+words `crates/host/src/session/down.rs` holds. A node runs, in all of these, from
+when it answered and not from when its process is there (`NodeRun::ComingUp`,
+then `NodeRun::Running`). The app asks each node it started once, at the address
+the start answered, and core's node takes that as it begins to serve: its keeper
+holds the socket from before it. No clock is in it, and a node that never serves
+leaves the ask waiting. `LocalNode::serves` reads whose answer it was off the
+node's signed word (`/v1/access`), since another program may have the port, and
+off the node's own record where nobody signed. What brings such a node back is
 one press everywhere (`Session::poll_now`): a stopped node starts as it is; one
-that failed is first given the channel's node, where that is a later release
-than the one it holds, and then starts. Core's `node_home` does each of these,
+that failed, or has yet to answer, is first given the channel's node, where that
+is a later release than the one it holds, and then starts. One that has not
+answered by then is stopped before it starts, whatever its record says, since a
+node that served and then hung still says there that it serves. One that answered
+meanwhile is left to run. While a node comes up that press stands beside what
+goes on by itself (`Down::waits_for_a_press`), since the app cannot tell one that
+hangs from one that takes long. Core's `node_home` does each of these,
 for the app (`src/backend/local_node.rs`) as for the `ducktape` command. The app
 replaces a node on that press and at no other time. This computer's nodes are
 read as the app opens and as the network's answers stop or come, so one of the
-app's that the OS's service manager brought back shows as running
-(`Event::Answers`). A node its person started without the app is only read
-(`LocalNode::apart`); it is this network's by its name, its founding
-and the port it answers at, since another copy of its folder holds the same key.
+app's that the OS's service manager brought back shows as running, and one whose
+keeper runs it again comes up anew (`Event::Answers`). A node its person started
+without the app is only read (`LocalNode::apart`); it is this network's by its
+name, its founding and the port it answers at, since another copy of its folder
+holds the same key.
 The URL a node is known by is the one this device first reached it at, and for a
 node of this computer it is a name: a run that finds another program on the
 node's port answers at a free one, and the next asks for its own again. So each

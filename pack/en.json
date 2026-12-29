@@ -714,6 +714,7 @@
     "it_ended_without_being_asked": "It ended without being asked to and without an error. Start runs it again.",
     "it_ended_without_saying_why": "It ended without saying why, as it does when the computer is turned off.",
     "it_has_not_come_from": "It has not come from {network} yet, so the default is used for now. Once it has, it changes to this one.",
+    "it_has_started_and_has": "It has started and has not answered yet.",
     "it_runs_from_now_on": "It runs from now on.",
     "it_runs_with_this_computers": "It runs with this computer's {network} node, which isn't running.",
     "it_signs_what_you_write": "It signs what you write, and the system keeps it: no password, nothing to write down.",

@@ -582,6 +582,10 @@ pub trait LocalNode: Send + Sync {
     /// As `start`, where `workspace` was just given another `ducktape`: a node that runs there without serving is ended
     /// and started on that one, and a service that keeps it runs that one from then on.
     fn start_anew(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>>;
+    /// Where the node in `workspace` serves, once whatever is at `address` answered. A node that was started is asked
+    /// before it serves and answers as it begins to, and one that never does leaves this waiting. `None` where nothing is
+    /// there to answer, or something else did and the node does not say that it serves.
+    fn serves(&self, workspace: PathBuf, address: String) -> rt::Fut<'static, Option<String>>;
     /// How the node in `workspace` ended, once it has.
     fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>>;
     /// Stops the node in `workspace`, by its service where one keeps it, so that it stays stopped until somebody starts
@@ -688,7 +692,7 @@ pub struct Kept {
     pub network: Result<Option<(String, u64)>, Phrase>,
     /// Somebody stopped its node; it stays stopped until somebody starts it.
     pub stopped: bool,
-    /// The URL its node answers at, while it runs, whoever started it.
+    /// The URL its node answers at, while it says that it serves, whoever started it.
     pub answers: Option<String>,
     /// Its node founded the network, and the person has yet to be told to copy its key, which
     /// helps once another computer holds the network too.

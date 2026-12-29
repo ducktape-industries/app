@@ -19,6 +19,7 @@ use node_home::nodes::{self, Node, Unread};
 use node_home::release::{Channel, Placed, Refused};
 use node_home::removal;
 use node_home::{End, Keeping, NodeEnded, Phase, Workspace};
+use node_seal::reach::Pass;
 use noded_client::endpoint::local_url;
 use noded_client::hex::hex_encode;
 use noded_client::ways;
@@ -142,6 +143,15 @@ impl LocalNode for Released {
 
     fn start_anew(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>> {
         Box::pin(started_by(workspace, lifetime::start_anew))
+    }
+
+    fn serves(&self, workspace: PathBuf, address: String) -> rt::Fut<'static, Option<String>> {
+        Box::pin(async move {
+            let asked = ducktape_host::backend::address_client(address.clone());
+            let said = asked.access(None).await.ok();
+            let serves = in_the_workspace(workspace, move |node| Ok(serving(node, address, said)));
+            serves.await.ok().flatten()
+        })
     }
 
     fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>> {
@@ -585,6 +595,19 @@ fn answers(node: &Workspace) -> Option<SocketAddr> {
     serves.then(|| node.http().ok()).flatten()
 }
 
+/// Where the node in the workspace serves, now that `said` was answered at `address`: there, where the node signed it,
+/// else where its record says. Another program may have that port, and nodes signed nothing before core's change 1059.
+fn serving(node: &Workspace, address: String, said: Option<String>) -> Option<String> {
+    let signed = said.and_then(|said| Pass::read(&said).ok());
+    let signer = signed.map(|pass| pass.signed.access.node);
+    let its_key = node.identity().ok().map(|key| key_of(&key));
+    let is_the_nodes = signer.is_some() && signer == its_key;
+    match is_the_nodes {
+        true => Some(address),
+        false => answers(node).map(|at| told(node, at)),
+    }
+}
+
 fn home() -> Result<PathBuf, Phrase> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     home.map(PathBuf::from)
@@ -958,6 +981,71 @@ mod tests {
             }
         });
         at
+    }
+
+    fn word_of(key: &ed25519::PrivateKey) -> String {
+        let access = node_seal::reach::Access {
+            node: key_of(key),
+            chain: "home-net".to_owned(),
+            coordinators: Vec::new(),
+            sequence: 0,
+        };
+        let signed = access.sign(key);
+        Pass {
+            signed,
+            invite: None,
+        }
+        .write()
+    }
+
+    #[tokio::test]
+    async fn a_node_asked_before_it_serves_is_heard_as_it_answers_and_nothing_else_is_taken_for_it()
+    {
+        let folder = tempfile::tempdir().unwrap();
+        let node = a_node_in(folder.path());
+        std::fs::write(node.identity_path(), hex_encode(&[0x76; 32])).unwrap();
+        let hold = node.hold(node_home::Holder::Run).unwrap();
+        let asked = |at: SocketAddr| Released.serves(folder.path().to_path_buf(), local_url(at));
+
+        let bound = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = bound.local_addr().unwrap();
+        let mut waits = asked(at);
+        let (mut stream, asked_already) = tokio::select! {
+            answer = &mut waits => panic!("nobody answered, and it heard {answer:?}"),
+            taken = async {
+                use tokio::io::AsyncReadExt as _;
+                let (mut stream, _) = bound.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let read = stream.read(&mut request).await.unwrap();
+                (stream, String::from_utf8_lossy(&request[..read]).into_owned())
+            } => taken,
+        };
+        assert!(
+            asked_already.starts_with("GET /v1/access "),
+            "{asked_already}"
+        );
+        let word = word_of(&node.identity().unwrap());
+        let length = word.len();
+        let answer = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n{word}");
+        tokio::io::AsyncWriteExt::write_all(&mut stream, answer.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(waits.await, Some(local_url(at)));
+
+        use commonware_cryptography::Signer as _;
+        let another = word_of(&ed25519::PrivateKey::from_seed(7));
+        let another = answering("200 OK", another.into_bytes());
+        assert_eq!(asked(another).await, None);
+        let says_nothing = answering("404 Not Found", b"no such path".to_vec());
+        assert_eq!(asked(says_nothing).await, None);
+        hold.serving().unwrap();
+        let recorded = Some(local_url(AT.parse().unwrap()));
+        assert_eq!(
+            asked(says_nothing).await,
+            recorded,
+            "it says so in its record"
+        );
+        assert_eq!(asked(another).await, recorded);
     }
 
     fn status_of(node: [u8; 32]) -> Vec<u8> {

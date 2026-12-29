@@ -73,6 +73,7 @@ mod tests {
         assert!(breathes(Link::Away(Silence::Unexplained)));
         assert!(breathes(Link::Away(Silence::Offline)));
         assert!(breathes(Link::Down(Down::Starting(None))));
+        assert!(breathes(Link::Down(Down::ComingUp(None))));
         for still in [
             Link::Connected,
             Link::Down(Down::Stopped),

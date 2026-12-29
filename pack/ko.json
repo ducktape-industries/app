@@ -1383,6 +1383,10 @@
     "It has not come from {network} yet, so the default is used for now. Once it has, it changes to this one.",
     "{network}에서 아직 받지 못해 지금은 기본을 씁니다. 받으면 이것으로 바뀝니다."
   ],
+  "it_has_started_and_has": [
+    "It has started and has not answered yet.",
+    "켜졌고 아직 답하지 않았습니다."
+  ],
   "it_runs_from_now_on": [
     "It runs from now on.",
     "이제부터 이 버전으로 실행됩니다."

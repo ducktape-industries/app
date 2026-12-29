@@ -563,6 +563,10 @@
     "Its network is being removed from this computer.",
     "이 컴퓨터에서 네트워크를 제거하는 중입니다."
   ],
+  "its_node_has_started_and": [
+    "Its node has started. It opens by itself once the node answers.",
+    "노드가 켜졌습니다. 노드가 답하면 저절로 열립니다."
+  ],
   "its_node_is_newest_and": [
     "Its node is the newest and stopped on an error as it started.",
     "최신 노드인데도 시작하다가 오류로 멈췄습니다."

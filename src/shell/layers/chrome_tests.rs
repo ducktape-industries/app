@@ -205,6 +205,11 @@ fn a_node_of_this_computer_that_is_down_is_said_with_the_press_that_brings_it_ba
     press("Start", &mut native);
     let asked_again = app.net.network.checked();
     assert_eq!(asked_again, asked, "a node that is down was asked");
+    linked(&app, Link::Down(Down::ComingUp(None)), &mut native);
+    let shown = drawn(&mut native);
+    for said in ["Node: starting", "Update and start"] {
+        assert!(named(&shown, said), "{said}: {shown:?}");
+    }
     linked(&app, Link::Down(Down::Renewing(42)), &mut native);
     let shown = drawn(&mut native);
     assert!(named(&shown, "Node: updating"), "{shown:?}");

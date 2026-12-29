@@ -91,8 +91,9 @@ pub(super) fn section(
     let waits = matches!(
         run,
         NodeRun::Starting
+            | NodeRun::ComingUp { .. }
             | NodeRun::Stopping { .. }
-            | NodeRun::Renewing(_)
+            | NodeRun::Renewing { .. }
             | NodeRun::TakingOver { .. }
     );
     let said = div()
@@ -132,6 +133,9 @@ pub(super) fn section(
         .children(actions(workspace, run, down, ink, t));
     let mut rows = vec![eyebrow(say!(t, this_computers_node), ink), line];
     if let NodeRun::Running {
+        refused: Some(why), ..
+    }
+    | NodeRun::ComingUp {
         refused: Some(why), ..
     } = run
     {
@@ -275,7 +279,12 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
     let plain = |said: Words, color: Hsla| (said, None, color);
     match run {
         NodeRun::Starting => plain(say!(t, starting), ink.muted),
-        NodeRun::Renewing(percent) | NodeRun::TakingOver { percent, .. } => (
+        NodeRun::ComingUp { .. } => (
+            say!(t, starting),
+            Some(say!(t, it_has_started_and_has)),
+            ink.muted,
+        ),
+        NodeRun::Renewing { percent, .. } | NodeRun::TakingOver { percent, .. } => (
             say!(t, updating),
             Some(say!(t, getting_newest_node_percent, percent)),
             ink.muted,
@@ -315,16 +324,20 @@ fn actions(
     ink: &Ink,
     t: Tongue,
 ) -> Vec<AnyElement> {
+    let stop: Offered = (crate::sentences::stop, LocalNodes::stop);
     let offered: Vec<Offered> = match run {
         NodeRun::Running { .. } => vec![
-            (crate::sentences::stop, LocalNodes::stop as Act),
+            stop,
             (crate::sentences::restart, LocalNodes::restart as Act),
         ],
+        NodeRun::ComingUp { .. } => std::iter::once(stop)
+            .chain(down.and_then(bring_back))
+            .collect(),
         NodeRun::Starting
         | NodeRun::Stopping { .. }
         | NodeRun::Stopped
         | NodeRun::Failed { .. }
-        | NodeRun::Renewing(_)
+        | NodeRun::Renewing { .. }
         | NodeRun::Apart(_)
         | NodeRun::TakingOver { .. } => down.and_then(bring_back).into_iter().collect(),
     };

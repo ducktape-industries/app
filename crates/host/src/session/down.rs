@@ -9,6 +9,8 @@ use ducktape_locale::{Phrase, Tongue, Words};
 pub enum Down {
     /// It is being started, after this exchange of its `ducktape` where there was one.
     Starting(Option<Renewal>),
+    /// It was started, after this exchange where there was one, and has yet to answer, which one that hangs never does.
+    ComingUp(Option<Renewal>),
     /// Its `ducktape` is being exchanged for the newest, this much of it fetched in percent; it starts after.
     Renewing(u8),
     /// The person stopped it.
@@ -40,13 +42,17 @@ pub struct Outside {
 pub type Renewal = Result<(), Phrase>;
 
 impl Down {
+    /// Whether nothing but a press brings it back. One that comes up offers its press too, and mostly needs none.
     pub fn waits_for_a_press(&self) -> bool {
-        self.press().is_some()
+        match self {
+            Self::Starting(_) | Self::ComingUp(_) | Self::Renewing(_) => false,
+            Self::Stopped | Self::Failed(_) | Self::Apart(_) => true,
+        }
     }
 
     pub fn state(&self, t: Tongue) -> Words {
         match self {
-            Self::Starting(_) => say!(t, starting),
+            Self::Starting(_) | Self::ComingUp(_) => say!(t, starting),
             Self::Renewing(_) => say!(t, updating),
             Self::Stopped | Self::Failed(_) | Self::Apart(_) => say!(t, not_running),
         }
@@ -56,11 +62,13 @@ impl Down {
         match self {
             Self::Starting(_) | Self::Renewing(_) => None,
             Self::Stopped => Some(crate::sentences::start),
-            Self::Failed(Failure { renewed: None, .. })
+            Self::ComingUp(None)
+            | Self::Failed(Failure { renewed: None, .. })
             | Self::Apart(Outside { untaken: None, .. }) => {
                 Some(crate::sentences::update_and_start)
             }
-            Self::Failed(Failure {
+            Self::ComingUp(Some(_))
+            | Self::Failed(Failure {
                 renewed: Some(_), ..
             })
             | Self::Apart(Outside {
@@ -75,6 +83,10 @@ impl Down {
             Self::Starting(_) => (
                 say!(t, starting_network_s_node, network),
                 say!(t, it_opens_by_itself_once_it),
+            ),
+            Self::ComingUp(_) => (
+                say!(t, starting_network_s_node, network),
+                say!(t, its_node_has_started_and),
             ),
             Self::Renewing(percent) => (
                 say!(t, updating_network_s_node, network),
@@ -149,30 +161,41 @@ mod tests {
     }
 
     #[test]
-    fn each_way_down_is_said_and_offers_a_press_only_where_nothing_else_brings_it_back() {
+    fn each_way_down_is_said_and_offers_a_press_wherever_one_may_bring_it_back() {
         let unfetched = Phrase::as_is("no route to the server");
+        let (by_itself, by_a_press) = (false, true);
         let ways = [
-            (Down::Starting(None), None),
-            (Down::Renewing(42), None),
-            (Down::Stopped, Some("Start")),
-            (failed(None), Some("Update and start")),
-            (failed(Some(Ok(()))), Some("Try again")),
-            (failed(Some(Err(unfetched.clone()))), Some("Try again")),
-            (apart(None), Some("Update and start")),
-            (apart(Some(unfetched)), Some("Try again")),
+            (Down::Starting(None), None, by_itself),
+            (Down::Renewing(42), None, by_itself),
+            (Down::ComingUp(None), Some("Update and start"), by_itself),
+            (Down::Stopped, Some("Start"), by_a_press),
+            (failed(None), Some("Update and start"), by_a_press),
+            (failed(Some(Ok(()))), Some("Try again"), by_a_press),
+            (
+                failed(Some(Err(unfetched.clone()))),
+                Some("Try again"),
+                by_a_press,
+            ),
+            (apart(None), Some("Update and start"), by_a_press),
+            (apart(Some(unfetched)), Some("Try again"), by_a_press),
         ];
+        let again = Down::ComingUp(Some(Ok(()))).press();
+        assert_eq!(
+            again.map(|label| label.english()).as_deref(),
+            Some("Try again")
+        );
         let mut said = Vec::new();
-        for (down, press) in ways {
+        for (down, press, waits) in ways {
             let label = down.press().map(|label| label.english());
             assert_eq!(label.as_deref(), press, "{down:?}");
-            assert_eq!(down.waits_for_a_press(), press.is_some());
+            assert_eq!(down.waits_for_a_press(), waits, "{down:?}");
             let (how, next) = down.says("home-net", Tongue::ENGLISH);
             assert!(how.contains("home-net's node"), "{how}");
             said.push(format!("{how}. {next}"));
         }
         said.sort();
         said.dedup();
-        assert_eq!(said.len(), 8, "two ways down read alike: {said:?}");
+        assert_eq!(said.len(), 9, "two ways down read alike: {said:?}");
     }
 
     #[test]

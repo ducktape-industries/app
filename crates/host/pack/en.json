@@ -284,6 +284,7 @@
     "it_was_started_outside_ducktape": "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
     "its_log_log": "Its log: {log}",
     "its_network_is_being_removed": "Its network is being removed from this computer.",
+    "its_node_has_started_and": "Its node has started. It opens by itself once the node answers.",
     "its_node_is_newest_and": "Its node is the newest and stopped on an error as it started.",
     "its_node_refused_connection": "Its node refused the connection.",
     "its_node_stays_stopped_until": "Its node stays stopped until you start it.",

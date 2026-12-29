@@ -1,7 +1,9 @@
 //! This computer's nodes as the app shows them: each workspace's node started apart from the app,
 //! watched to its end, and started again or left stopped by why it ended; whose founder has yet to be told to copy
-//! its key; and that copy saved, which settles the key (`KeySettled`) as its node's removal does. The binary a node
-//! runs is its workspace's own: the app exchanges it only for a node that failed, once its person asks for that node back.
+//! its key; and that copy saved, which settles the key (`KeySettled`) as its node's removal does.
+//! A node that was started comes up until it answers (`Command::Ask`) and runs from then on: that its process is there
+//! says nothing. The binary it runs is its workspace's own: the app exchanges it only for a node that failed or has yet
+//! to answer, once its person asks for that node back.
 //! Another keeper, as the service manager is, may bring one of them back too: it is read again as the network answers.
 //! A node its person started without the app is only read, and shown while it is down: that same press takes it over.
 use ducktape_locale::Phrase;
@@ -35,19 +37,28 @@ pub enum Why {
 pub enum NodeRun {
     /// Being started.
     Starting,
-    /// Running at `address`; `refused` says why the last stop was refused.
+    /// Started, its process there, and asked at `address`, where it has yet to answer; `refused` as in `Running`.
+    ComingUp {
+        address: String,
+        refused: Option<Phrase>,
+    },
+    /// Running: it answered at `address`; `refused` says why the last stop was refused.
     Running {
         address: String,
         refused: Option<Phrase>,
     },
-    /// Asked to stop, for `why`; `address` where it was heard running, none where it was not.
+    /// Asked to stop, for `why`; `address` where its process was heard there, none where it was not.
     Stopping { address: Option<String>, why: Why },
     /// Stopped by the person; it stays stopped until they start it.
     Stopped,
     /// Ended on an error, said here, with the log the node wrote.
     Failed { said: Phrase, log: Option<PathBuf> },
-    /// Its `ducktape` being exchanged for the newest, this much of it fetched in percent; it starts after.
-    Renewing(u8),
+    /// Its `ducktape` being exchanged for the newest, this much of it fetched in percent; it starts after. `address`
+    /// where one is there that has yet to answer, none where none was heard.
+    Renewing {
+        percent: u8,
+        address: Option<String>,
+    },
     /// Its person runs it without the app, and it is down.
     Apart(Outside),
     /// As `Apart`, asked back: the newest `ducktape` being fetched for it, this much of it in percent; it is the app's
@@ -111,14 +122,16 @@ pub enum NodeHere {
 pub enum Event {
     /// The workspace was found at launch, stopped by the person or not.
     Found { stopped: bool },
-    /// The node there was read answering at this address, whoever started it.
-    Answers(String),
+    /// The node there was read, whoever started it: the address it says it serves at, none where it says no such thing.
+    Answers(Option<String>),
     /// A node the app does not run was read there, down with what it ended on, or no more.
     ReadApart(Option<Outside>),
     /// A founding asks for its node to run there.
     Run,
     /// `start` answered.
     Started(Result<Started, Phrase>),
+    /// `serves` answered: where the node serves, none where it was not the node that answered.
+    Served(Option<String>),
     /// `watch` answered: the node ended.
     Ended(Result<NodeEnd, Phrase>),
     /// `stop` answered: the node has ended, or why it was not stopped.
@@ -127,7 +140,7 @@ pub enum Event {
     Stop,
     /// The person starts it again.
     Restart,
-    /// The person asks for one that is down back: one they stopped starts, one that failed on the newest `ducktape`.
+    /// The person asks for one that is down or comes up back: one they stopped starts, others on the newest `ducktape`.
     BringBack,
     /// This much of the newest `ducktape` is fetched, in percent.
     Fetched(u8),
@@ -148,12 +161,16 @@ pub enum Command {
     Start,
     /// Run `start_anew`: the workspace was just given another `ducktape`.
     StartAnew,
+    /// Run `serves` at this address, which the node answers as it begins to serve.
+    Ask(String),
     /// Run `watch` until the node ends.
     Watch,
     /// Run `stop`.
     Stop,
     /// Exchange the workspace's `ducktape` for the newest.
     Renew,
+    /// Give that exchange up: the node answered.
+    RenewNoMore,
     /// Exchange it, and make the workspace one whose node the app runs.
     TakeOver,
     /// Tell whoever asked it to run how its start went.
@@ -175,6 +192,7 @@ pub fn step(run: Option<&NodeRun>, event: Event) -> Next {
     match event {
         Event::Found { stopped } => found(run, stopped),
         Event::Answers(address) => read_answering(run, address),
+        Event::Served(address) => served(run, address),
         Event::ReadApart(down) => read_apart(run, down),
         Event::Run => asked_to_run(run),
         Event::Started(started) => started_with(run, started),
@@ -203,6 +221,21 @@ fn starting_anew() -> Next {
     (Some(NodeRun::Starting), vec![Command::StartAnew])
 }
 
+/// One whose process is there, and what hears that it serves.
+fn coming_up(address: String, refused: Option<Phrase>) -> (Option<NodeRun>, Command) {
+    let ask = Command::Ask(address.clone());
+    (Some(NodeRun::ComingUp { address, refused }), ask)
+}
+
+/// The newest `ducktape` is asked for, for a node that is down, or that has yet to answer at `address`.
+fn renewing(address: Option<String>) -> Next {
+    let percent = 0;
+    (
+        Some(NodeRun::Renewing { percent, address }),
+        vec![Command::Renew],
+    )
+}
+
 fn stopping(address: Option<String>, why: Why) -> Next {
     (
         Some(NodeRun::Stopping { address, why }),
@@ -219,21 +252,57 @@ fn found(run: Option<&NodeRun>, stopped: bool) -> Next {
 }
 
 /// One that is down as far as the app knows came back by what else keeps it. It is watched and never started, so that a
-/// read from before its person stopped it ends as that stop did.
-fn read_answering(run: Option<&NodeRun>, address: String) -> Next {
+/// read from before its person stopped it ends as that stop did. One that ran and says so no more was run again by its
+/// keeper, or moved to the core its network voted for: it is to answer anew.
+fn read_answering(run: Option<&NodeRun>, answers: Option<String>) -> Next {
+    match (run, answers) {
+        (Some(NodeRun::Stopped | NodeRun::Failed { .. }), Some(address)) => {
+            let (run, ask) = coming_up(address, None);
+            (run, vec![Command::Watch, ask])
+        }
+        (Some(NodeRun::ComingUp { refused, .. }), Some(address)) => {
+            let (run, ask) = coming_up(address, refused.clone());
+            (run, vec![ask])
+        }
+        (Some(NodeRun::Running { address, refused }), None) => {
+            let (run, ask) = coming_up(address.clone(), refused.clone());
+            (run, vec![ask])
+        }
+        (Some(NodeRun::Running { .. }), Some(_))
+        | (Some(NodeRun::Stopped | NodeRun::Failed { .. } | NodeRun::ComingUp { .. }), None)
+        | (
+            None
+            | Some(
+                NodeRun::Starting
+                | NodeRun::Stopping { .. }
+                | NodeRun::Renewing { .. }
+                | NodeRun::Apart(_)
+                | NodeRun::TakingOver { .. },
+            ),
+            _,
+        ) => unmoved(run),
+    }
+}
+
+/// The one way into `Running`. An ask that something else answered leaves the node coming up until it is read again. A
+/// node that answers while the newest `ducktape` is fetched for it needs none, and is left to run.
+fn served(run: Option<&NodeRun>, address: Option<String>) -> Next {
+    let Some(address) = address else {
+        return unmoved(run);
+    };
     match run {
-        Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => {
+        Some(NodeRun::ComingUp { refused, .. }) => {
+            let refused = refused.clone();
+            (Some(NodeRun::Running { address, refused }), Vec::new())
+        }
+        Some(NodeRun::Renewing {
+            address: Some(_), ..
+        }) => {
             let refused = None;
             let running = NodeRun::Running { address, refused };
-            (Some(running), vec![Command::Watch])
+            (Some(running), vec![Command::RenewNoMore])
         }
-        None
-        | Some(NodeRun::Starting)
-        | Some(NodeRun::Running { .. })
-        | Some(NodeRun::Stopping { .. })
-        | Some(NodeRun::Renewing(_))
-        | Some(NodeRun::Apart(_))
-        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
+        _ => unmoved(run),
     }
 }
 
@@ -255,7 +324,7 @@ fn read_apart(run: Option<&NodeRun>, down: Option<Outside>) -> Next {
 fn asked_to_run(run: Option<&NodeRun>) -> Next {
     match run {
         None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(),
-        Some(NodeRun::Running { .. }) => (Some(NodeRun::Starting), vec![Command::Start]),
+        Some(NodeRun::ComingUp { .. } | NodeRun::Running { .. }) => starting(),
         Some(NodeRun::Stopping {
             why: Why::Remove, ..
         }) => (run.cloned(), vec![Command::Tell(Err(REMOVING))]),
@@ -271,7 +340,7 @@ fn asked_to_run(run: Option<&NodeRun>) -> Next {
             why: Why::Restart, ..
         })
         | Some(NodeRun::Starting)
-        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Renewing { .. })
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
         Some(NodeRun::Apart(_)) => (run.cloned(), vec![Command::Tell(Err(NOT_ITS_OWN))]),
     }
@@ -288,15 +357,8 @@ fn started_with(run: Option<&NodeRun>, started: Result<Started, Phrase>) -> Next
     }
     match started {
         Ok(started) => {
-            let address = started.address.clone();
-            let running = NodeRun::Running {
-                address,
-                refused: None,
-            };
-            (
-                Some(running),
-                vec![Command::Watch, Command::Tell(Ok(started))],
-            )
+            let (run, ask) = coming_up(started.address.clone(), None);
+            (run, vec![Command::Watch, ask, Command::Tell(Ok(started))])
         }
         Err(said) => {
             let failed = NodeRun::Failed {
@@ -310,13 +372,13 @@ fn started_with(run: Option<&NodeRun>, started: Result<Started, Phrase>) -> Next
 
 fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, Phrase>) -> Next {
     match run {
-        Some(NodeRun::Running { .. }) => ended_unasked(end),
+        Some(NodeRun::ComingUp { .. } | NodeRun::Running { .. }) => ended_unasked(end),
         None
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
         | Some(NodeRun::Failed { .. })
-        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Renewing { .. })
         | Some(NodeRun::Apart(_))
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
@@ -352,33 +414,35 @@ fn stop_answered(run: Option<&NodeRun>, answer: Result<(), Phrase>) -> Next {
     let Err(said) = answer else {
         return ended_as_asked(*why);
     };
-    let back = match address {
-        Some(address) => NodeRun::Running {
-            address: address.clone(),
-            refused: Some(said.clone()),
-        },
-        None => NodeRun::Failed {
-            said: said.clone(),
-            log: None,
-        },
+    let (back, ask) = match address {
+        Some(address) => {
+            let (back, ask) = coming_up(address.clone(), Some(said.clone()));
+            (back, Some(ask))
+        }
+        None => {
+            let (said, log) = (said.clone(), None);
+            (Some(NodeRun::Failed { said, log }), None)
+        }
     };
-    let commands = match why {
-        Why::Remove => vec![Command::Removed(Err(said))],
-        Why::Restart => vec![Command::Tell(Err(said))],
-        Why::User => Vec::new(),
+    let told = match why {
+        Why::Remove => Some(Command::Removed(Err(said))),
+        Why::Restart => Some(Command::Tell(Err(said))),
+        Why::User => None,
     };
-    (Some(back), commands)
+    (back, ask.into_iter().chain(told).collect())
 }
 
 fn asked_to_stop(run: Option<&NodeRun>) -> Next {
     match run {
-        Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::User),
+        Some(NodeRun::ComingUp { address, .. } | NodeRun::Running { address, .. }) => {
+            stopping(Some(address.clone()), Why::User)
+        }
         Some(NodeRun::Failed { .. }) => stopping(None, Why::User),
         None
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
-        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Renewing { .. })
         | Some(NodeRun::Apart(_))
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
@@ -386,7 +450,9 @@ fn asked_to_stop(run: Option<&NodeRun>) -> Next {
 
 fn asked_to_restart(run: Option<&NodeRun>) -> Next {
     match run {
-        Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Restart),
+        Some(NodeRun::ComingUp { address, .. } | NodeRun::Running { address, .. }) => {
+            stopping(Some(address.clone()), Why::Restart)
+        }
         Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(),
         Some(NodeRun::Starting) => {
             let (address, why) = (None, Why::Restart);
@@ -394,7 +460,7 @@ fn asked_to_restart(run: Option<&NodeRun>) -> Next {
         }
         None
         | Some(NodeRun::Stopping { .. })
-        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Renewing { .. })
         | Some(NodeRun::Apart(_))
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
@@ -403,7 +469,8 @@ fn asked_to_restart(run: Option<&NodeRun>) -> Next {
 fn asked_back(run: Option<&NodeRun>) -> Next {
     match run {
         Some(NodeRun::Stopped) => starting(),
-        Some(NodeRun::Failed { .. }) => (Some(NodeRun::Renewing(0)), vec![Command::Renew]),
+        Some(NodeRun::ComingUp { address, .. }) => renewing(Some(address.clone())),
+        Some(NodeRun::Failed { .. }) => renewing(None),
         Some(NodeRun::Apart(outside)) => {
             let (percent, outside) = (0, outside.clone());
             let taking = NodeRun::TakingOver { percent, outside };
@@ -413,14 +480,17 @@ fn asked_back(run: Option<&NodeRun>) -> Next {
         | Some(NodeRun::Starting)
         | Some(NodeRun::Running { .. })
         | Some(NodeRun::Stopping { .. })
-        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Renewing { .. })
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
 }
 
 fn fetched(run: Option<&NodeRun>, percent: u8) -> Next {
     match run {
-        Some(NodeRun::Renewing(_)) => (Some(NodeRun::Renewing(percent)), Vec::new()),
+        Some(NodeRun::Renewing { address, .. }) => {
+            let address = address.clone();
+            (Some(NodeRun::Renewing { percent, address }), Vec::new())
+        }
         Some(NodeRun::TakingOver { outside, .. }) => {
             let outside = outside.clone();
             (Some(NodeRun::TakingOver { percent, outside }), Vec::new())
@@ -429,13 +499,22 @@ fn fetched(run: Option<&NodeRun>, percent: u8) -> Next {
     }
 }
 
+/// A node that has yet to answer is ended first, as for a restart: one that hangs may have served before, and a start
+/// would leave it there for what its record says.
 fn renewed(run: Option<&NodeRun>, renewed: Result<Release, Phrase>) -> Next {
     match (run, renewed) {
-        (Some(NodeRun::Renewing(_) | NodeRun::TakingOver { .. }), Ok(Release::Placed)) => {
+        (
+            Some(NodeRun::Renewing {
+                address: Some(address),
+                ..
+            }),
+            _,
+        ) => stopping(Some(address.clone()), Why::Restart),
+        (Some(NodeRun::Renewing { .. } | NodeRun::TakingOver { .. }), Ok(Release::Placed)) => {
             starting_anew()
         }
-        (Some(NodeRun::Renewing(_) | NodeRun::TakingOver { .. }), Ok(Release::Held))
-        | (Some(NodeRun::Renewing(_)), Err(_)) => starting(),
+        (Some(NodeRun::Renewing { .. } | NodeRun::TakingOver { .. }), Ok(Release::Held))
+        | (Some(NodeRun::Renewing { .. }), Err(_)) => starting(),
         (Some(NodeRun::TakingOver { outside, .. }), Err(why)) => {
             let outside = Outside {
                 untaken: Some(why),
@@ -452,10 +531,11 @@ fn given(run: Option<&NodeRun>) -> Next {
         Some(NodeRun::Failed { .. }) => starting_anew(),
         None
         | Some(NodeRun::Starting)
+        | Some(NodeRun::ComingUp { .. })
         | Some(NodeRun::Running { .. })
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
-        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Renewing { .. })
         | Some(NodeRun::Apart(_))
         | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
@@ -466,10 +546,12 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
         None
         | Some(NodeRun::Stopped)
         | Some(NodeRun::Failed { .. })
-        | Some(NodeRun::Renewing(_))
         | Some(NodeRun::Apart(_))
         | Some(NodeRun::TakingOver { .. }) => stopping(None, Why::Remove),
-        Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Remove),
+        Some(NodeRun::Renewing { address, .. }) => stopping(address.clone(), Why::Remove),
+        Some(NodeRun::ComingUp { address, .. } | NodeRun::Running { address, .. }) => {
+            stopping(Some(address.clone()), Why::Remove)
+        }
         Some(NodeRun::Stopping { address, .. }) => {
             let removing = NodeRun::Stopping {
                 address: address.clone(),
@@ -540,6 +622,7 @@ pub struct LocalNodes {
     telling: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<Started, Phrase>>>>,
     removing: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<(), Phrase>>>>,
     watching: BTreeMap<PathBuf, Task<()>>,
+    asking: BTreeMap<PathBuf, Task<()>>,
     calls: BTreeMap<PathBuf, Task<()>>,
     doors: BTreeMap<PathBuf, Door>,
     asking_doors: BTreeMap<PathBuf, Task<()>>,
@@ -581,6 +664,7 @@ impl LocalNodes {
             telling: BTreeMap::new(),
             removing: BTreeMap::new(),
             watching: BTreeMap::new(),
+            asking: BTreeMap::new(),
             calls: BTreeMap::new(),
             doors: BTreeMap::new(),
             asking_doors: BTreeMap::new(),
@@ -720,7 +804,8 @@ impl LocalNodes {
             | NodeRun::Stopping {
                 why: Why::Restart, ..
             } => Down::Starting(self.renewed.get(workspace).cloned()),
-            NodeRun::Renewing(percent) | NodeRun::TakingOver { percent, .. } => {
+            NodeRun::ComingUp { .. } => Down::ComingUp(self.renewed.get(workspace).cloned()),
+            NodeRun::Renewing { percent, .. } | NodeRun::TakingOver { percent, .. } => {
                 Down::Renewing(*percent)
             }
             NodeRun::Stopped => Down::Stopped,
@@ -920,8 +1005,9 @@ impl LocalNodes {
 
     fn hear_answers(&mut self, kept: Vec<Kept>, cx: &mut Context<Self>) {
         for one in kept {
-            if let Some(address) = one.answers {
-                self.heard(one.workspace, Event::Answers(address), cx);
+            let is_followed = self.runs.contains_key(&one.workspace);
+            if is_followed {
+                self.heard(one.workspace, Event::Answers(one.answers), cx);
             }
         }
     }
@@ -1058,19 +1144,17 @@ impl LocalNodes {
 
     fn heard(&mut self, workspace: PathBuf, event: Event, cx: &mut Context<Self>) {
         let was = self.runs.get(&workspace).and_then(running_at);
-        let renewal = match &event {
-            Event::Renewed(renewed) => Some(renewed.clone().map(drop)),
-            _ => None,
-        };
+        if let Event::Renewed(renewed) = &event {
+            let renewal = renewed.clone().map(drop);
+            self.renewed.insert(workspace.clone(), renewal);
+        }
         let (next, commands) = step(self.runs.get(&workspace), event);
-        let is_starting = [Command::Start, Command::StartAnew]
-            .iter()
-            .any(|start| commands.contains(start));
-        if is_starting {
-            match renewal {
-                Some(renewed) => self.renewed.insert(workspace.clone(), renewed),
-                None => self.renewed.remove(&workspace),
-            };
+        let its_start_is_over = matches!(
+            next,
+            Some(NodeRun::Running { .. } | NodeRun::Stopped | NodeRun::Apart(_))
+        );
+        if its_start_is_over {
+            self.renewed.remove(&workspace);
         }
         match next {
             Some(run) => {
@@ -1083,6 +1167,7 @@ impl LocalNodes {
                 self.unnamed.remove(&workspace);
                 self.keys_untold.remove(&workspace);
                 self.watching.remove(&workspace);
+                self.asking.remove(&workspace);
                 self.calls.remove(&workspace);
                 self.renewed.remove(&workspace);
                 self.telling.remove(&workspace);
@@ -1103,8 +1188,10 @@ impl LocalNodes {
             Command::Start => self.start(workspace, |local, at| local.start(at), cx),
             Command::StartAnew => self.start(workspace, |local, at| local.start_anew(at), cx),
             Command::Watch => self.watch(workspace, cx),
+            Command::Ask(address) => self.ask(workspace, address, cx),
             Command::Stop => self.stop_now(workspace, cx),
             Command::Renew => self.renew(workspace, |local, at, told| local.renew(at, told), cx),
+            Command::RenewNoMore => drop(self.calls.remove(workspace)),
             Command::TakeOver => {
                 self.renew(workspace, |local, at, told| local.take_over(at, told), cx)
             }
@@ -1135,6 +1222,19 @@ impl LocalNodes {
             this.heard(named, Event::Ended(end), cx)
         });
         self.watching.insert(workspace.to_path_buf(), task);
+    }
+
+    /// Asks the node once. An ask that is out for the workspace is given up, so what is heard is of the node there now.
+    fn ask(&mut self, workspace: &Path, address: String, cx: &mut Context<Self>) {
+        let Some(local) = self.local else {
+            return;
+        };
+        let named = workspace.to_path_buf();
+        let asking = local.serves(named.clone(), address);
+        let task = spawn_on_runtime(cx, asking, move |this, address, cx| {
+            this.heard(named, Event::Served(address), cx)
+        });
+        self.asking.insert(workspace.to_path_buf(), task);
     }
 
     fn stop_now(&mut self, workspace: &Path, cx: &mut Context<Self>) {
@@ -1295,6 +1395,22 @@ mod tests {
         }
     }
 
+    fn coming_up(refused: Option<Phrase>) -> NodeRun {
+        NodeRun::ComingUp {
+            address: started().address,
+            refused,
+        }
+    }
+
+    fn ask() -> Command {
+        Command::Ask(started().address)
+    }
+
+    fn fetching(address: Option<String>) -> NodeRun {
+        let percent = 42;
+        NodeRun::Renewing { percent, address }
+    }
+
     fn stopping(why: Why) -> NodeRun {
         NodeRun::Stopping {
             address: Some(started().address),
@@ -1324,8 +1440,9 @@ mod tests {
     #[test]
     fn a_started_node_is_watched_and_whoever_asked_hears_it() {
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Started(Ok(started())));
-        assert_eq!(run, Some(running()));
-        assert_eq!(commands, vec![Command::Watch, Command::Tell(Ok(started()))]);
+        assert_eq!(run, Some(coming_up(None)));
+        let told = Command::Tell(Ok(started()));
+        assert_eq!(commands, vec![Command::Watch, ask(), told]);
         let refused = Err(Phrase::as_is("no ducktape start"));
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Started(refused.clone()));
         let said = Phrase::as_is("no ducktape start");
@@ -1334,19 +1451,61 @@ mod tests {
     }
 
     #[test]
+    fn a_node_runs_only_once_it_answered_and_is_asked_anew_as_it_says_so_no_more() {
+        let answered = || Event::Served(Some(started().address));
+        let heard = step(Some(&coming_up(None)), answered());
+        assert_eq!(heard, (Some(running()), vec![]));
+        let by_another = step(Some(&coming_up(None)), Event::Served(None));
+        assert_eq!(by_another, (Some(coming_up(None)), vec![]));
+
+        let says_so_no_more = step(Some(&running()), Event::Answers(None));
+        assert_eq!(says_so_no_more, (Some(coming_up(None)), vec![ask()]));
+        let moved = "http://127.0.0.1:8546".to_owned();
+        let elsewhere = NodeRun::ComingUp {
+            address: moved.clone(),
+            refused: None,
+        };
+        let read = step(Some(&coming_up(None)), Event::Answers(Some(moved.clone())));
+        assert_eq!(read, (Some(elsewhere), vec![Command::Ask(moved)]));
+
+        let failed = NodeRun::Failed {
+            said: Phrase::as_is("its port is held"),
+            log: None,
+        };
+        let not_asked = [
+            None,
+            Some(NodeRun::Starting),
+            Some(running()),
+            Some(stopping(Why::User)),
+            Some(NodeRun::Stopped),
+            Some(failed),
+            Some(fetching(None)),
+        ];
+        for run in not_asked {
+            assert_eq!(
+                step(run.as_ref(), answered()),
+                (run, vec![]),
+                "a late answer"
+            );
+        }
+    }
+
+    #[test]
     fn an_end_nobody_asked_for_starts_a_crash_again_and_shows_a_failure() {
-        let crashed = step(Some(&running()), Event::Ended(Ok(NodeEnd::Crashed)));
-        assert_eq!(crashed, (Some(NodeRun::Starting), vec![Command::Start]));
-        let outdated = Event::Ended(Ok(NodeEnd::Outdated { version: 3 }));
-        let adopted = step(Some(&running()), outdated);
-        assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
-        let (run, commands) = step(Some(&running()), Event::Ended(Ok(failed())));
-        let said = Phrase::as_is("its log does not read");
-        let log = Some(PathBuf::from("/w/service.log"));
-        assert_eq!(run, Some(NodeRun::Failed { said, log }));
-        assert_eq!(commands, vec![]);
-        let stopped_outside = step(Some(&running()), Event::Ended(Ok(NodeEnd::Asked)));
-        assert_eq!(stopped_outside, (Some(NodeRun::Stopped), vec![]));
+        for up in [coming_up(None), running()] {
+            let crashed = step(Some(&up), Event::Ended(Ok(NodeEnd::Crashed)));
+            assert_eq!(crashed, (Some(NodeRun::Starting), vec![Command::Start]));
+            let outdated = Event::Ended(Ok(NodeEnd::Outdated { version: 3 }));
+            let adopted = step(Some(&up), outdated);
+            assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
+            let (run, commands) = step(Some(&up), Event::Ended(Ok(failed())));
+            let said = Phrase::as_is("its log does not read");
+            let log = Some(PathBuf::from("/w/service.log"));
+            assert_eq!(run, Some(NodeRun::Failed { said, log }));
+            assert_eq!(commands, vec![]);
+            let stopped_outside = step(Some(&up), Event::Ended(Ok(NodeEnd::Asked)));
+            assert_eq!(stopped_outside, (Some(NodeRun::Stopped), vec![]));
+        }
     }
 
     #[test]
@@ -1355,17 +1514,19 @@ mod tests {
             said: Phrase::as_is("its port is held"),
             log: None,
         };
-        let answers = || Event::Answers(started().address);
+        let answers = || Event::Answers(Some(started().address));
         for down in [NodeRun::Stopped, failed] {
             let read = step(Some(&down), answers());
-            assert_eq!(read, (Some(running()), vec![Command::Watch]));
+            assert_eq!(read, (Some(coming_up(None)), vec![Command::Watch, ask()]));
+            let still_down = step(Some(&down), Event::Answers(None));
+            assert_eq!(still_down, (Some(down), vec![]));
         }
         let on_their_way = [
             None,
             Some(NodeRun::Starting),
             Some(running()),
             Some(stopping(Why::User)),
-            Some(NodeRun::Renewing(42)),
+            Some(fetching(None)),
         ];
         for run in on_their_way {
             assert_eq!(step(run.as_ref(), answers()), (run, vec![]));
@@ -1380,7 +1541,13 @@ mod tests {
         };
         let started = step(Some(&without), Event::Given);
         assert_eq!(started, (Some(NodeRun::Starting), vec![Command::StartAnew]));
-        for run in [running(), stopping(Why::User), NodeRun::Stopped] {
+        let unmoved = [
+            coming_up(None),
+            running(),
+            stopping(Why::User),
+            NodeRun::Stopped,
+        ];
+        for run in unmoved {
             assert_eq!(step(Some(&run), Event::Given), (Some(run), vec![]));
         }
     }
@@ -1402,11 +1569,13 @@ mod tests {
     }
 
     #[test]
-    fn the_person_stops_and_restarts_a_node_that_runs_is_stopped_or_failed() {
-        let stop = step(Some(&running()), Event::Stop);
-        assert_eq!(stop, (Some(stopping(Why::User)), vec![Command::Stop]));
-        let restart = step(Some(&running()), Event::Restart);
-        assert_eq!(restart, (Some(stopping(Why::Restart)), vec![Command::Stop]));
+    fn the_person_stops_and_restarts_a_node_that_runs_comes_up_is_stopped_or_failed() {
+        for up in [coming_up(None), running()] {
+            let stop = step(Some(&up), Event::Stop);
+            assert_eq!(stop, (Some(stopping(Why::User)), vec![Command::Stop]));
+            let restart = step(Some(&up), Event::Restart);
+            assert_eq!(restart, (Some(stopping(Why::Restart)), vec![Command::Stop]));
+        }
         let again = step(Some(&NodeRun::Stopped), Event::Restart);
         assert_eq!(again, (Some(NodeRun::Starting), vec![Command::Start]));
         let failed_run = NodeRun::Failed {
@@ -1418,22 +1587,22 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_stop_leaves_the_node_as_heard_and_answers_whoever_waits_on_it() {
+    fn a_refused_stop_asks_the_node_whether_it_serves_and_answers_whoever_waits_on_it() {
         let said = Phrase::as_is("another process keeps this workspace");
         let refused = || Event::StopAnswered(Err(said.clone()));
         let (run, commands) = step(Some(&stopping(Why::User)), refused());
-        let address = started().address;
-        let refused_why = Some(said.clone());
+        assert_eq!(run, Some(coming_up(Some(said.clone()))));
+        assert_eq!(commands, vec![ask()]);
         let running = NodeRun::Running {
-            address,
-            refused: refused_why,
+            address: started().address,
+            refused: Some(said.clone()),
         };
-        assert_eq!(run, Some(running));
-        assert_eq!(commands, vec![]);
+        let answered = Event::Served(Some(started().address));
+        assert_eq!(step(run.as_ref(), answered), (Some(running), vec![]));
         let (_, commands) = step(Some(&stopping(Why::Remove)), refused());
-        assert_eq!(commands, vec![Command::Removed(Err(said.clone()))]);
+        assert_eq!(commands, vec![ask(), Command::Removed(Err(said.clone()))]);
         let (_, commands) = step(Some(&stopping(Why::Restart)), refused());
-        assert_eq!(commands, vec![Command::Tell(Err(said.clone()))]);
+        assert_eq!(commands, vec![ask(), Command::Tell(Err(said.clone()))]);
         let (run, commands) = step(Some(&unheard(Why::Remove)), refused());
         let failed_run = NodeRun::Failed {
             said: said.clone(),
@@ -1447,8 +1616,10 @@ mod tests {
     fn a_founding_runs_its_node_and_adopts_one_already_running() {
         let fresh = step(None, Event::Run);
         assert_eq!(fresh, (Some(NodeRun::Starting), vec![Command::Start]));
-        let adopted = step(Some(&running()), Event::Run);
-        assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
+        for up in [coming_up(None), running()] {
+            let adopted = step(Some(&up), Event::Run);
+            assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
+        }
         let stopped_by_person = step(Some(&stopping(Why::User)), Event::Run);
         assert_eq!(stopped_by_person, (Some(stopping(Why::Restart)), vec![]));
         let (run, commands) = step(Some(&stopping(Why::Remove)), Event::Run);
@@ -1477,10 +1648,10 @@ mod tests {
             said: Phrase::as_is("refused"),
             log: None,
         };
-        let asked = step(Some(&failed_run), Event::BringBack);
-        assert_eq!(asked, (Some(NodeRun::Renewing(0)), vec![Command::Renew]));
-        let fetched = step(asked.0.as_ref(), Event::Fetched(42));
-        assert_eq!(fetched, (Some(NodeRun::Renewing(42)), vec![]));
+        let (run, commands) = step(Some(&failed_run), Event::BringBack);
+        assert_eq!(commands, vec![Command::Renew]);
+        let fetched = step(run.as_ref(), Event::Fetched(42));
+        assert_eq!(fetched, (Some(fetching(None)), vec![]));
         let unfetched = Err(Phrase::as_is("no route to the server"));
         let renewals = [
             (Ok(Release::Placed), Command::StartAnew),
@@ -1494,14 +1665,33 @@ mod tests {
     }
 
     #[test]
+    fn a_node_asked_back_before_it_answers_is_ended_once_renewed_unless_it_answers_meanwhile() {
+        let silent = || Some(started().address);
+        let (run, commands) = step(Some(&coming_up(None)), Event::BringBack);
+        assert_eq!(commands, vec![Command::Renew]);
+        let fetched = step(run.as_ref(), Event::Fetched(42));
+        assert_eq!(fetched, (Some(fetching(silent())), vec![]));
+        let unfetched = Err(Phrase::as_is("no route to the server"));
+        for renewed in [Ok(Release::Placed), Ok(Release::Held), unfetched] {
+            let ends = step(fetched.0.as_ref(), Event::Renewed(renewed));
+            assert_eq!(ends, (Some(stopping(Why::Restart)), vec![Command::Stop]));
+        }
+        let by_another = step(fetched.0.as_ref(), Event::Served(None));
+        assert_eq!(by_another, (Some(fetching(silent())), vec![]));
+        let answered = step(fetched.0.as_ref(), Event::Served(silent()));
+        assert_eq!(answered, (Some(running()), vec![Command::RenewNoMore]));
+    }
+
+    #[test]
     fn a_stopped_node_asked_back_starts_as_it_is_and_one_on_its_way_is_left_to_it() {
-        let started = step(Some(&NodeRun::Stopped), Event::BringBack);
-        assert_eq!(started, (Some(NodeRun::Starting), vec![Command::Start]));
+        let asked = step(Some(&NodeRun::Stopped), Event::BringBack);
+        assert_eq!(asked, (Some(NodeRun::Starting), vec![Command::Start]));
         let on_their_way = [
             NodeRun::Starting,
             running(),
             stopping(Why::User),
-            NodeRun::Renewing(42),
+            fetching(None),
+            fetching(Some(started().address)),
         ];
         for run in on_their_way {
             assert_eq!(step(Some(&run), Event::BringBack), (Some(run), vec![]));
@@ -1513,16 +1703,16 @@ mod tests {
 
     #[test]
     fn a_removal_always_asks_the_workspaces_hold_through_stop() {
-        let running_one = step(Some(&running()), Event::Remove);
-        assert_eq!(
-            running_one,
-            (Some(stopping(Why::Remove)), vec![Command::Stop])
-        );
+        let silent = fetching(Some(started().address));
+        for up in [coming_up(None), running(), silent] {
+            let removal = step(Some(&up), Event::Remove);
+            assert_eq!(removal, (Some(stopping(Why::Remove)), vec![Command::Stop]));
+        }
         let failed_run = NodeRun::Failed {
             said: Phrase::as_is("refused"),
             log: None,
         };
-        let renewing = NodeRun::Renewing(42);
+        let renewing = fetching(None);
         let at_rest = [
             None,
             Some(&NodeRun::Stopped),
