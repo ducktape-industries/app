@@ -59,6 +59,7 @@ pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
 pub(crate) use kernel::openable;
 pub use kernel::{
     Sent, artifact, civil, day, local_offset, minute, send_landed, set_debug, set_in_front,
+    time_of_day,
 };
 pub use kernel::{StandingAnswer, Writes, standing_answer, writes};
 // the web view cleans a page's title as a window's (render/web.rs), the
@@ -77,9 +78,9 @@ pub use roster::{
     valid_route,
 };
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SidebarSays, SidebarSeats,
-    SpotlightOffer, chain_named, chain_of, changes_channel, name_as_read, named, open_network,
-    slug, visit,
+    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SaysAway, SidebarSays,
+    SidebarSeats, SpotlightOffer, chain_named, chain_of, changes_channel, forget_writes,
+    name_as_read, named, open_network, slug, visit,
 };
 #[cfg(feature = "ui")]
 pub(crate) use seat::Stop;

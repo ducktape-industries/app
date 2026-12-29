@@ -88,6 +88,10 @@ impl View {
         // is. A seat no pane holds is never started, however often it loads
         if instance != 0 {
             super::super::seat::hold_code(mounted);
+            if let (Some(components), Some((code, false))) = (&asked_of.components, code) {
+                let ahead = kernel::describe::read_ahead(components.clone(), code);
+                drop(rt::task::spawn(ahead));
+            }
         }
         let startable = instance != 0 && lock(mounted).slot.startable(code, &asked_of.components);
         if startable {

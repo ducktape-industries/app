@@ -178,7 +178,8 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
     if session.connected {
         match &session.link {
             Link::Connected => on,
-            Link::Reconnecting | Link::Offline => say!(t, network_reconnecting, network),
+            Link::Away(silence) => (silence.caption(network, t))
+                .unwrap_or_else(|| say!(t, network_reconnecting, network)),
             Link::Disconnected(_) | Link::Down(_) => say!(t, network_disconnected, network),
         }
     } else if session.connecting {
@@ -974,6 +975,7 @@ pub(super) fn waits_for_its_first_tile(rail: &[RailRow]) -> bool {
 mod tests {
     use super::*;
     use ducktape_host::runtime::{Note, shown_for_test};
+    use ducktape_host::session::Silence;
     use view_wire::manifest::Tint;
 
     #[test]
@@ -1062,11 +1064,15 @@ mod tests {
 
     #[test]
     fn a_network_that_is_away_is_said_once_on_home() {
-        for link in [Link::Reconnecting, Link::Offline] {
+        let blocked = "The link is blocked";
+        for (silence, said) in [
+            (Silence::Unexplained, "lab · reconnecting"),
+            (Silence::Barred, blocked),
+        ] {
             let heading = Heading {
                 network: "lab".into(),
                 connected: true,
-                link,
+                link: Link::Away(silence),
                 ..Default::default()
             };
             let over = |body_says_away| {
@@ -1078,7 +1084,7 @@ mod tests {
                 )
             };
             assert_eq!(over(true), "eddy");
-            assert_eq!(over(false), "lab · reconnecting");
+            assert_eq!(over(false), said);
             assert!(heading.reached_for(), "its mark does not breathe");
         }
         let refused = Heading {

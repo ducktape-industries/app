@@ -124,8 +124,8 @@ pub enum Error {
     /// the transport failed after the request may have gone out: whether
     /// the node acted on it is not known
     Transport(Phrase),
-    /// no connection was made because this device found no way out: no
-    /// network, no route, or no name lookup
+    /// no connection was made because this device has no way out to the
+    /// internet
     Offline(Phrase),
     /// the body did not decode as the type asked for
     Decode(Refusal),

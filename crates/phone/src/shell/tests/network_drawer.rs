@@ -200,7 +200,7 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
 
 #[gpui_kit::test]
 fn a_node_that_refused_in_use_is_asked_again_from_home(cx: &mut TestAppContext) {
-    use ducktape_host::session::Link;
+    use ducktape_host::session::{Link, Silence};
     let (root, _, cx) = phone(cx);
     let shared = seeded(&root, cx);
     shared.rail.update(cx, |rail, cx| {
@@ -230,7 +230,7 @@ fn a_node_that_refused_in_use_is_asked_again_from_home(cx: &mut TestAppContext) 
     let link = shared
         .session
         .read_with(cx, |session, _| session.get().link.clone());
-    assert_eq!(link, Link::Reconnecting);
+    assert_eq!(link, Link::Away(Silence::Unexplained));
     cx.update(ducktape_host::render::draw_frame);
     assert!(
         cx.debug_bounds("home/again").is_none(),

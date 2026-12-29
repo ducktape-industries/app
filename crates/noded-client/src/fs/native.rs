@@ -272,6 +272,12 @@ impl Disk for Native {
             Ok(Box::new(held) as Box<dyn Send>)
         })
     }
+
+    fn hold_if_free(&self, path: &Path) -> Answer<Option<Box<dyn Send>>> {
+        let path = path.to_owned();
+        let held = rt::task::blocking(move || super::held_if_free(&path));
+        Box::pin(async move { held.await.unwrap_or_else(|_| Err(unanswered())) })
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

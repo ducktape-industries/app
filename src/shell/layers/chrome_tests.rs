@@ -12,7 +12,7 @@ use crate::shell::layers::tests::{
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::{console, draw, ids, window_count};
 use ducktape_host::locale::Phrase;
-use ducktape_host::session::{Down, Link, SessionState};
+use ducktape_host::session::{Down, Link, SessionState, Silence};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 
 /// A block landing moves nothing the window draws: the root, the chrome and every pane's view
@@ -86,9 +86,13 @@ fn linked(app: &Entities, link: Link, native: &mut VisualTestContext) {
 }
 
 fn times_away_is_said(native: &mut VisualTestContext) -> usize {
+    times_said("Can't connect to", native)
+}
+
+fn times_said(words: &str, native: &mut VisualTestContext) -> usize {
     let shown = drawn(native);
-    let away = |name: &str| name.contains("Can't connect to");
-    shown.iter().filter(|(_, name, _)| away(name)).count()
+    let said = shown.iter().filter(|(_, name, _)| name.contains(words));
+    said.count()
 }
 
 fn row_over_the_page(native: &mut VisualTestContext) -> bool {
@@ -138,7 +142,6 @@ fn a_desk_whose_programs_were_not_read_says_why_once_and_its_panes_come_back(
 fn a_press_on_try_again_leaves_the_mark_alone_until_it_failed_again(cx: &mut TestAppContext) {
     let (app, _, _, mut native) = console(cx);
     listed(&app, Roster::unlisted("no route"), &mut native);
-    assert!(!moves(&app, &mut native), "still: it is not being tried");
     app.net.network.deployments_checked();
     (app.rail).update(&mut native, |rail, cx| _ = rail.refresh(cx));
     assert!(
@@ -159,7 +162,6 @@ fn a_press_on_try_again_leaves_the_mark_alone_until_it_failed_again(cx: &mut Tes
     assert_eq!(native.debug_bounds("app-mark"), mark, "the mark moved");
     assert!(!drawn_pane(0, &mut native), "a frame with nothing in it");
     listed(&app, Roster::unlisted("no route"), &mut native);
-    assert!(!moves(&app, &mut native));
     assert_eq!(times_away_is_said(&mut native), 1, "it failed in silence");
 }
 
@@ -168,12 +170,22 @@ fn the_dot_says_what_stands_on_the_desk(cx: &mut TestAppContext) {
     let (app, _, _, mut native) = console(cx);
     listed(&app, Roster::unlisted("no route"), &mut native);
     let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
-    for link in [Link::Connected, Link::Reconnecting, Link::Offline, refused] {
-        linked(&app, link.clone(), &mut native);
+    linked(&app, refused, &mut native);
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Node: disconnected"), "{shown:?}");
+    assert!(!moves(&app, &mut native), "nothing reaches for it");
+    for (silence, said) in [
+        (Silence::Unexplained, "Node: reconnecting"),
+        (Silence::Barred, "Node: the link is blocked"),
+    ] {
+        linked(&app, Link::Away(silence), &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, "Node: disconnected"), "{link:?}: {shown:?}");
-        assert!(!moves(&app, &mut native), "{link:?}: the dot breathes");
+        assert!(named(&shown, said), "{said}: {shown:?}");
+        assert!(moves(&app, &mut native), "{said}: the dot is still");
     }
+    linked(&app, Link::Connected, &mut native);
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Node: reconnecting"), "{shown:?}");
     press("Try again", &mut native);
     let shown = drawn(&mut native);
     assert!(named(&shown, "Node: reconnecting"), "{shown:?}");
@@ -246,12 +258,15 @@ fn a_refusal_is_said_on_the_desk_or_in_the_chrome_and_never_on_both(cx: &mut Tes
     native.update(|_, cx| cx.set_reduce_motion(true));
     let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
     listed(&app, Roster::unlisted("no route"), &mut native);
-    for lost in [Link::Offline, refused] {
+    for (lost, why) in [
+        (Link::Away(Silence::Offline), "This computer is offline"),
+        (refused, "Can't connect to"),
+    ] {
         linked(&app, lost, &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, "Try again"), "{shown:?}");
         assert!(!row_over_the_page(&mut native));
-        assert_eq!(times_away_is_said(&mut native), 1);
+        assert_eq!(times_said(why, &mut native), 1, "{shown:?}");
     }
     listed(&app, Roster::listing(&["chrome-lost"]), &mut native);
     for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
@@ -290,10 +305,13 @@ fn what_the_app_leaves_by_itself_moves_no_window_and_is_said_beside_the_dot(
 ) {
     let (app, _, _, mut native) = console(cx);
     listed(&app, Roster::listing(&["chrome-offline"]), &mut native);
-    for away in [Link::Reconnecting, Link::Offline] {
-        linked(&app, away.clone(), &mut native);
+    for (away, said) in [
+        (Silence::Unexplained, "Node: reconnecting"),
+        (Silence::Offline, "Node: this computer is offline"),
+    ] {
+        linked(&app, Link::Away(away.clone()), &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, "Node: reconnecting"), "{away:?}: {shown:?}");
+        assert!(named(&shown, said), "{away:?}: {shown:?}");
         assert!(!row_over_the_page(&mut native), "{away:?}: {shown:?}");
         assert!(drawn_pane(0, &mut native), "{away:?}");
         assert!(moves(&app, &mut native), "{away:?}: the dot is still");
@@ -315,7 +333,7 @@ fn a_node_away_is_said_in_words_and_only_where_the_desk_does_not_say_it(cx: &mut
         listed(&app, Roster::listing(&["chrome-away"]), &mut native);
         linked(&app, Link::Connected, &mut native);
         assert!(!in_words(&mut native), "{layout:?}");
-        for away in [Link::Offline, Link::Reconnecting] {
+        for away in [Silence::Barred, Silence::Unexplained].map(Link::Away) {
             linked(&app, away.clone(), &mut native);
             assert!(
                 in_words(&mut native),
@@ -492,7 +510,7 @@ fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) 
 
     open(Popover::Node, &mut native);
     assert_eq!(drawn_over(3, &mut native), 0, "a node that answers");
-    linked(&app, Link::Reconnecting, &mut native);
+    linked(&app, Link::Away(Silence::Unexplained), &mut native);
     frame(&mut native);
     assert_eq!(drawn_over(3, &mut native), 3, "seconds, each second");
     native.deactivate_window();

@@ -47,6 +47,8 @@ pub struct NetworkRecord {
     #[serde(with = "digest")]
     pub genesis: Option<[u8; 32]>,
     pub block_time_ms: Option<u64>,
+    /// The wall second a node of it last answered this device; none while one answers.
+    pub answered: Option<i64>,
     #[serde(with = "digest")]
     pub picture: Option<[u8; 32]>,
     /// This device's key holds an account there.
@@ -401,6 +403,16 @@ pub(crate) fn note_block_time(genesis: &[u8; 32], ms: u64) {
         let known = (records.iter_mut()).find(|record| record.genesis == Some(genesis));
         if let Some(record) = known {
             record.block_time_ms = Some(ms);
+        }
+    });
+}
+
+pub(crate) fn note_answered(genesis: &[u8; 32], at: Option<i64>) {
+    let genesis = *genesis;
+    edit_networks(move |records| {
+        let known = (records.iter_mut()).find(|record| record.genesis == Some(genesis));
+        if let Some(record) = known {
+            record.answered = at;
         }
     });
 }

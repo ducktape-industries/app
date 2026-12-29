@@ -52,6 +52,12 @@ impl KnownState {
         }
     }
 
+    fn chains(&self) -> BTreeSet<String> {
+        (self.networks.iter())
+            .filter_map(|record| record.chain())
+            .collect()
+    }
+
     fn unread_as_the_app_starts(&self) -> Vec<(Wearer, Option<[u8; 32]>)> {
         (self.networks.iter())
             .filter_map(|record| Some((record, record.genesis?)))
@@ -146,6 +152,10 @@ impl KnownState {
 
     fn record_at(&self, url: &str) -> Option<&backend::NetworkRecord> {
         (self.networks.iter()).find(|record| record.nodes.iter().any(|node| node.url == url))
+    }
+
+    pub(super) fn answered(&self, genesis: &[u8; 32]) -> Option<i64> {
+        self.of_genesis(genesis)?.answered
     }
 
     pub(super) fn block_time_at(&self, url: &str) -> Option<u64> {
@@ -336,6 +346,20 @@ impl Known {
         }
     }
 
+    pub(super) fn note_answered(
+        &mut self,
+        genesis: &[u8; 32],
+        at: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        let known = self.state.of_genesis(genesis);
+        let is_news = known.is_some_and(|record| record.answered != at);
+        if is_news {
+            backend::note_answered(genesis, at);
+            self.reread(cx);
+        }
+    }
+
     pub fn note_account(
         &mut self,
         url: &str,
@@ -364,15 +388,18 @@ impl Known {
     }
 
     pub fn forget(&mut self, url: &str, cx: &mut Context<Self>) {
-        backend::forget_endpoint(url);
-        self.reread(cx);
+        self.forget_all(&[url.to_owned()], cx);
     }
 
     pub fn forget_all(&mut self, urls: &[String], cx: &mut Context<Self>) {
+        let known = self.state.chains();
         for url in urls {
             backend::forget_endpoint(url);
         }
         self.reread(cx);
+        for left in known.difference(&self.state.chains()) {
+            drop(crate::runtime::forget_writes(left));
+        }
     }
 
     /// `node` answered at `url`: what is held to reach another node there is let go.

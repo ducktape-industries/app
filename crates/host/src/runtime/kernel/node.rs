@@ -26,7 +26,7 @@ pub(super) use tells::told;
 mod outbox;
 pub(super) use outbox::leave as leave_farewell;
 pub(in crate::runtime) use outbox::{
-    Farewell, WriteQueue, farewells, farewells_under_way, say_kept,
+    Farewell, WriteQueue, clear_kept, farewells, farewells_under_way, say_kept,
 };
 mod standing;
 use standing::Hears;

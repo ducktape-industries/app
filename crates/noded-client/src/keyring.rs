@@ -255,6 +255,10 @@ mod tests {
         fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
             Native.hold(path)
         }
+
+        fn hold_if_free(&self, path: &Path) -> Answer<Option<Box<dyn Send>>> {
+            Native.hold_if_free(path)
+        }
     }
 
     #[test]

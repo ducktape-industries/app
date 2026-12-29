@@ -43,6 +43,10 @@ pub(super) fn path(chain: &str) -> PathBuf {
     crate::runtime::store::of_network(chain, "op.farewells.borsh")
 }
 
+pub(in super::super) fn clear_kept(chain: &str) -> crate::disk::Landing {
+    crate::disk::change_private(&path(chain), |_| Ok(None))
+}
+
 async fn hold(path: &Path, number: u64) -> Hold {
     if !cfg!(feature = "browser") {
         return None;

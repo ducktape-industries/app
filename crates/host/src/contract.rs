@@ -1553,9 +1553,13 @@ pub mod testing {
 
         fn hold(&self, path: &Path) -> fs::Answer<Box<dyn Send>> {
             match fs::held_if_free(path) {
-                Some(held) => Box::pin(std::future::ready(Ok(held))),
-                None => Native.hold(path),
+                Ok(Some(held)) => Box::pin(std::future::ready(Ok(held))),
+                Ok(None) | Err(_) => Native.hold(path),
             }
+        }
+
+        fn hold_if_free(&self, path: &Path) -> fs::Answer<Option<Box<dyn Send>>> {
+            Box::pin(std::future::ready(fs::held_if_free(path)))
         }
     }
 

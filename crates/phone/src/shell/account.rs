@@ -1235,11 +1235,11 @@ fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> V
         let key = network::key(known);
         let label = known.label();
         let id = intern(&format!("account/network/{at}"));
-        let trouble =
-            network::trouble(known, &drawn.networks, t).or_else(|| notifications::brief(known, cx));
+        let unheard = || Some((notifications::brief(known, cx)?, palette.danger()));
+        let trouble = network::trouble(known, &drawn.networks, palette, t).or_else(unheard);
         let node = known.node_in_use();
         let said = match trouble {
-            Some(trouble) => Some(Line::new(trouble, palette.danger()).at(format!("{id}/trouble"))),
+            Some((trouble, ink)) => Some(Line::new(trouble, ink).at(format!("{id}/trouble"))),
             None => has_address(&node.url).then(|| {
                 let host = Words::as_is(node.host().to_owned());
                 Line::new(host, palette.muted()).at(format!("{id}/host"))

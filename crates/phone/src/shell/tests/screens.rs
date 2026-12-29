@@ -2,7 +2,7 @@
 //! network's page, a program's title row and the steps of joining.
 use super::*;
 use ducktape_host::backend::{RecentEndpoint, Retype};
-use ducktape_host::session::{AccountStep, KnownState, Link, SessionState, networks_of};
+use ducktape_host::session::{AccountStep, KnownState, Link, SessionState, Silence, networks_of};
 
 /// Told where the phone stands, once everything there is drawn and at rest.
 pub(super) type Visit<'a> = &'a mut dyn FnMut(&str, &mut VisualTestContext);
@@ -61,7 +61,8 @@ pub(super) fn a_networks_page_and_its_sheets(
     let [here, there] = [&keys[0], &keys[1]].map(network::key);
     shared.known.update(cx, |it, cx| it.seed(known, cx));
     click("tab/account", cx);
-    for link in [Link::Connected, Link::Reconnecting, Link::Offline] {
+    let silences = [Silence::Unexplained, Silence::Barred].map(Link::Away);
+    for link in [Link::Connected].into_iter().chain(silences) {
         connected.link = link;
         let state = connected.clone();
         (shared.session).update(cx, |session, cx| session.seed(state, cx));

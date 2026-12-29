@@ -2,7 +2,7 @@
 
 use futures::channel::oneshot;
 use futures::future::{Either, select};
-use js_sys::{Function, Promise, Reflect};
+use js_sys::{Function, Object, Promise, Reflect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::{JsFuture, future_to_promise};
@@ -17,30 +17,45 @@ pub struct Turn {
 
 /// `name`, once no other turn holds it.
 pub async fn taken(name: &str) -> Result<Turn, JsValue> {
+    granted(name, false).await?.ok_or_else(ungranted)
+}
+
+/// `name`, or none where another turn holds it now.
+pub async fn taken_if_free(name: &str) -> Result<Option<Turn>, JsValue> {
+    granted(name, true).await
+}
+
+async fn granted(name: &str, if_free: bool) -> Result<Option<Turn>, JsValue> {
     let (held, dropped) = oneshot::channel::<()>();
-    let (tell, granted) = oneshot::channel();
-    let grant = Closure::once_into_js(move |_: JsValue| -> Promise {
-        let _ = tell.send(());
+    let (tell, told) = oneshot::channel();
+    let grant = Closure::once_into_js(move |lock: JsValue| -> Promise {
+        let is_ours = !lock.is_null();
+        let _ = tell.send(is_ours);
         future_to_promise(async move {
-            let _ = dropped.await;
+            if is_ours {
+                let _ = dropped.await;
+            }
             Ok(JsValue::UNDEFINED)
         })
     });
-    let ended = std::pin::pin!(JsFuture::from(asked(name, &grant)?));
-    match select(granted, ended).await {
-        Either::Left((Ok(()), _)) => Ok(Turn { _held: held }),
+    let ended = std::pin::pin!(JsFuture::from(asked(name, if_free, &grant)?));
+    match select(told, ended).await {
+        Either::Left((Ok(is_ours), _)) => Ok(is_ours.then_some(Turn { _held: held })),
         Either::Right((Err(error), _)) => Err(error),
-        _ => Err(crate::idb::named(
-            "the browser ended a lock it did not grant",
-            UNGRANTED,
-        )),
+        _ => Err(ungranted()),
     }
 }
 
-fn asked(name: &str, grant: &JsValue) -> Result<Promise, JsValue> {
+fn ungranted() -> JsValue {
+    crate::idb::named("the browser ended a lock it did not grant", UNGRANTED)
+}
+
+fn asked(name: &str, if_free: bool, grant: &JsValue) -> Result<Promise, JsValue> {
     let navigator = crate::of_this_scope("navigator")?;
     let locks = Reflect::get(&navigator, &"locks".into())?;
     let request: Function = Reflect::get(&locks, &"request".into())?.dyn_into()?;
-    let asked = request.call2(&locks, &JsValue::from_str(name), grant)?;
+    let options = Object::new();
+    Reflect::set(&options, &"ifAvailable".into(), &if_free.into())?;
+    let asked = request.call3(&locks, &JsValue::from_str(name), &options, grant)?;
     Ok(asked.unchecked_into())
 }

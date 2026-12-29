@@ -109,6 +109,7 @@ async fn every_step(outbox: &mut Outbox) {
         while let Some(step) = outbox.set_off() {
             steps.push(step);
         }
+        outbox.keep_those_at_rest();
         match steps.next().await {
             Some(stepped) => outbox.stepped(stepped).await,
             None => return,
@@ -704,7 +705,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
     let mut asked = asked_of(&home);
     let mut outbox = Outbox::default();
     home.take(&gone, &seat, false);
-    outbox.take(asked.recv().await.unwrap());
+    outbox.take(asked.recv().await.unwrap()).await;
     let visited = visited_node();
     let there = Network::new();
     there.host_as_guest(guest_of(&seat));
@@ -713,7 +714,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
         ..visited.node.clone()
     };
     let mut answered = tokio::spawn(hold(node, "chat", call(&[1])));
-    outbox.take(asked.recv().await.unwrap());
+    outbox.take(asked.recv().await.unwrap()).await;
     hears(&mut outbox, 7).await;
     let frame = before.sent()[0].clone();
     before.carry(&frame, applied(abi::encode(&9u64)));
@@ -722,7 +723,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
     assert!(futures::poll!(&mut answered).is_pending());
     drop(there);
     home.take(&moved_to, &seat, false);
-    outbox.take(asked.recv().await.unwrap());
+    outbox.take(asked.recv().await.unwrap()).await;
     *after.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(vec![5])));
     hears(&mut outbox, 10).await;
     assert_eq!(
@@ -785,20 +786,20 @@ async fn a_write_with_no_key_open_is_refused_locked() {
 }
 
 #[tokio::test]
-async fn a_key_locked_before_its_write_is_signed_ends_it_locked() {
+async fn a_write_whose_key_is_locked_before_it_is_signed_goes_out_once_that_key_is_open_again() {
     let network = network("relocked");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
-    let (write, answered) = write(&network, "chat", &[1]);
+    let (write, mut answered) = write(&network, "chat", &[1]);
     outbox.hold(write);
     network.seats().lock_signer();
     pass(&mut outbox, &client, 7).await;
-    assert_eq!(
-        answered.await.unwrap().unwrap_err().code,
-        refusal::SESSION_LOCKED
-    );
+    assert!(answered.try_recv().is_err(), "it waits");
     assert!(chain.sent().is_empty());
+    seated(&network).await;
+    pass(&mut outbox, &client, 8).await;
+    assert_eq!(bodies(&chain), [vec![1]]);
 }
 
 fn hearing(outbox: &mut Outbox, asker: Asker, key: Option<Vec<u8>>) -> (methods::Held, Vec<u64>) {
@@ -836,7 +837,7 @@ async fn a_view_hears_its_programs_held_writes_and_the_ends_its_asker_was_gone_f
         ended: Vec::new(),
     };
     assert_eq!(first, nothing, "another key's view hears none of them");
-    outbox.take(Ask::Heard(numbers));
+    outbox.take(Ask::Heard(numbers)).await;
     assert!(outbox.ended.is_empty(), "heard once, kept no more");
 }
 
@@ -953,8 +954,8 @@ async fn an_applied_write_ends_the_custody_of_the_uploads_it_names_and_no_view_h
     let key = seated(&network).await;
     let (client, chain) = blobs_node(Answering::Pools);
     let mut outbox = Outbox::default();
-    outbox.take(Ask::Uploaded(vec![[7; 32], [8; 32]]));
-    outbox.take(Ask::Uploaded(vec![[9; 32]]));
+    outbox.take(Ask::Uploaded(vec![[7; 32], [8; 32]])).await;
+    outbox.take(Ask::Uploaded(vec![[9; 32]])).await;
     let named = abi::encode(&("photos", [[9u8; 32], [7; 32]]));
     let (write, _answered) = write(&network, "chat", &named);
     outbox.hold(write);
@@ -1000,7 +1001,7 @@ async fn a_refused_write_leaves_the_uploads_it_names_in_custody() {
     seated(&network).await;
     let (client, chain) = blobs_node(Answering::Pools);
     let mut outbox = Outbox::default();
-    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    outbox.take(Ask::Uploaded(vec![[7; 32]])).await;
     let (write, _answered) = write(&network, "chat", &[7; 32]);
     outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
@@ -1035,7 +1036,7 @@ async fn an_upload_whose_custody_did_not_end_is_ended_again_by_the_next_write_th
     seated(&network).await;
     let (client, chain) = blobs_node(Answering::Pools);
     let mut outbox = Outbox::default();
-    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    outbox.take(Ask::Uploaded(vec![[7; 32]])).await;
     names_and_applies(&network, (&client, &chain), &mut outbox, 7).await;
     let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "no account holds this key");
     chain.carry(&chain.sent()[1], abi::Outcome::Rejected(refusal));
@@ -1063,9 +1064,9 @@ async fn a_blob_uploaded_again_while_its_custody_ends_stays_for_its_own_write() 
     seated(&network).await;
     let (client, chain) = blobs_node(Answering::Pools);
     let mut outbox = Outbox::default();
-    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    outbox.take(Ask::Uploaded(vec![[7; 32]])).await;
     names_and_applies(&network, (&client, &chain), &mut outbox, 7).await;
-    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    outbox.take(Ask::Uploaded(vec![[7; 32]])).await;
     chain.carry(&chain.sent()[1], applied(abi::encode(&1u64)));
     pass(&mut outbox, &client, 9).await;
     assert_eq!(outbox.uploads.get(&[7; 32]), Some(&2));
@@ -1077,7 +1078,7 @@ async fn a_guests_write_ends_no_custody_at_home() {
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
-    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    outbox.take(Ask::Uploaded(vec![[7; 32]])).await;
     let (mut write, _answered) = guest_write(&network, &client);
     write.call.body = vec![7; 32];
     client.heard_roles(&abi::Roles::from_iter([
@@ -1095,4 +1096,323 @@ async fn a_guests_write_ends_no_custody_at_home() {
         outbox.uploads.contains_key(&[7; 32]),
         "the program that took it runs on the other network"
     );
+}
+
+/// The outbox of a run of the app that reaches the network, with what earlier ones left it.
+async fn a_run_on(seat: &backend::NetworkSeat) -> Outbox {
+    let mut outbox = Outbox::default();
+    outbox.keep_at(Place::of(seat)).await;
+    outbox
+}
+
+async fn once_it_has_the_turn(mut outbox: Outbox) -> Outbox {
+    if matches!(outbox.keeps, Keeps::Next(..)) {
+        let turn = outbox.keeps.turn().await;
+        outbox.has_the_turn(turn).await;
+    }
+    outbox
+}
+
+fn is_cut_off(mut outbox: Outbox) {
+    outbox.keep_those_at_rest();
+}
+
+fn is_held(outbox: &mut Outbox, key: &[u8]) -> Vec<methods::Call> {
+    match hearing(outbox, here("chat"), Some(key.to_vec())).0 {
+        methods::Held::Now { holding, ended } if ended.is_empty() => holding,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn writes_asked_while_the_network_is_away_go_out_once_each_from_the_next_run_of_the_app() {
+    let network = network("next-run");
+    let key = seated(&network).await;
+    let mut first = a_run_on(&network).await;
+    for body in [[1], [2]] {
+        first.hold(write(&network, "chat", &body).0);
+    }
+    is_cut_off(first);
+    let (client, chain) = chain(Answering::Pools);
+    let mut next = a_run_on(&network).await;
+    assert_eq!(is_held(&mut next, &key), [call(&[1]), call(&[2])]);
+    pass(&mut next, &client, 7).await;
+    assert_eq!(bodies(&chain), [[1], [2]]);
+    for frame in chain.sent() {
+        chain.carry(&frame, applied(Vec::new()));
+    }
+    pass(&mut next, &client, 8).await;
+    assert_eq!(next.ended.len(), 2, "kept for the view that asked them");
+    is_cut_off(next);
+    let last = a_run_on(&network).await;
+    assert!(last.writes.is_empty(), "none is left to go again");
+}
+
+#[tokio::test]
+async fn a_write_a_node_may_hold_is_looked_up_by_the_next_run_and_not_signed_again() {
+    let network = network("sent-before");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Loses);
+    let mut first = a_run_on(&network).await;
+    first.hold(write(&network, "chat", &[1]).0);
+    pass(&mut first, &client, 7).await;
+    is_cut_off(first);
+    let sent = chain.sent();
+    chain.carry(&sent[0], applied(vec![5]));
+    let mut next = a_run_on(&network).await;
+    pass(&mut next, &client, 8).await;
+    assert_eq!(chain.sent().len(), 1);
+    let applied = methods::Submitted::Applied {
+        frame: sent[0].body.id(),
+        until: 7 + 256,
+        output: vec![5],
+    };
+    assert_eq!(next.ended[0].end.answer.as_ref().ok(), Some(&applied));
+}
+
+#[tokio::test]
+async fn a_frame_is_told_as_one_a_node_may_hold_before_any_node_is_sent_it() {
+    let network = network("told-first");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut going = (write(&network, "chat", &[1]).0.at_rest).expect("no step is under way");
+    let told = std::cell::Cell::new(0);
+    let signed = |landing: Landing| {
+        assert!(chain.sent().is_empty());
+        let is_sent = landing.unknown_if_a_node_may_hold_it().is_some();
+        assert!(is_sent, "a run cut off now is to look it up");
+        told.set(told.get() + 1);
+        std::future::ready(true)
+    };
+    assert!(going.step(&client, tip(7), signed).await.is_none());
+    assert_eq!((told.get(), chain.sent().len()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_write_left_by_another_key_waits_until_that_key_is_open() {
+    let asked_in = network("another-key");
+    seated(&asked_in).await;
+    let mut first = a_run_on(&asked_in).await;
+    first.hold(write(&asked_in, "chat", &[1]).0);
+    is_cut_off(first);
+    let (client, chain) = chain(Answering::Pools);
+    let opened_in = network("another-key");
+    let another = commonware_cryptography::ed25519::PrivateKey::from_seed(42);
+    opened_in.seat_key(std::sync::Arc::new(another)).await;
+    let mut next = a_run_on(&opened_in).await;
+    pass(&mut next, &client, 7).await;
+    assert!(chain.sent().is_empty());
+    let its_own = seated(&opened_in).await;
+    pass(&mut next, &client, 8).await;
+    assert_eq!(bodies(&chain), [[1]]);
+    assert_eq!(chain.sent()[0].body.signer, its_own);
+}
+
+#[tokio::test]
+async fn a_network_this_device_leaves_is_sent_nothing_more_also_once_it_is_joined_again() {
+    let network = network("left");
+    seated(&network).await;
+    for is_open in [true, false] {
+        let mut first = a_run_on(&network).await;
+        first.hold(write(&network, "chat", &[1]).0);
+        first.keep_those_at_rest();
+        if is_open {
+            first.take(Ask::Forget).await;
+        }
+        is_cut_off(first);
+        if !is_open {
+            clear_kept(network.chain()).await;
+        }
+        let joined_again = a_run_on(&network).await;
+        assert!(joined_again.writes.is_empty(), "open {is_open}");
+    }
+}
+
+#[tokio::test]
+async fn a_network_this_device_leaves_keeps_nothing_where_only_a_guests_view_of_it_is_open() {
+    let seat = network("left-as-a-guest");
+    seated(&seat).await;
+    let mut first = a_run_on(&seat).await;
+    first.hold(write(&seat, "chat", &[1]).0);
+    is_cut_off(first);
+    let guests = Network::new();
+    guests.bind_for_test(seat.chain());
+    crate::runtime::forget_writes(seat.chain()).await.unwrap();
+    assert!(a_run_on(&seat).await.writes.is_empty());
+}
+
+#[tokio::test]
+async fn a_farewell_said_as_the_device_leaves_a_network_still_goes_out() {
+    let network = network("left-saying-so");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut outbox = a_run_on(&network).await;
+    outbox.hold(Write {
+        shelved: Shelved::ByItsFarewell,
+        ..write(&network, "chat", &[1]).0
+    });
+    outbox.hold(write(&network, "chat", &[2]).0);
+    outbox.take(Ask::Forget).await;
+    pass(&mut outbox, &client, 7).await;
+    assert_eq!(bodies(&chain), [[1]]);
+}
+
+#[tokio::test]
+async fn a_write_taken_over_stays_on_the_device_while_its_step_is_under_way() {
+    let network = network("taken-over");
+    let key = seated(&network).await;
+    let mut first = a_run_on(&network).await;
+    for body in [[1], [2]] {
+        first.hold(write(&network, "chat", &body).0);
+    }
+    is_cut_off(first);
+    let (client, _chain) = chain(Answering::Pools);
+    let mut next = a_run_on(&network).await;
+    (next.client, next.tip) = (Some(client), Some(tip(7)));
+    let under_way = next.set_off().expect("the first goes at once");
+    next.hold(write(&network, "chat", &[3]).0);
+    next.keep_those_at_rest();
+    drop(under_way);
+    is_cut_off(next);
+    let mut last = a_run_on(&network).await;
+    assert_eq!(
+        is_held(&mut last, &key),
+        [call(&[1]), call(&[2]), call(&[3])]
+    );
+}
+
+#[tokio::test]
+async fn writes_the_device_cannot_read_now_are_left_to_the_next_time_the_network_is_reached() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let network = network("unreadable-now");
+    let key = seated(&network).await;
+    let mut first = a_run_on(&network).await;
+    first.hold(write(&network, "chat", &[1]).0);
+    is_cut_off(first);
+    let path = shelf::kept_at(network.chain());
+    settled(&path).await;
+    if !backend::unreadable_for_test(&path) {
+        return;
+    }
+    let mut next = a_run_on(&network).await;
+    assert!(matches!(next.keeps, Keeps::Nowhere));
+    next.hold(write(&network, "chat", &[2]).0);
+    next.keep_those_at_rest();
+    let of_the_user = std::fs::Permissions::from_mode(0o600);
+    std::fs::set_permissions(&path, of_the_user).unwrap();
+    next.keep_at(Place::of(&network)).await;
+    assert_eq!(is_held(&mut next, &key), [call(&[2]), call(&[1])]);
+}
+
+#[tokio::test]
+async fn a_frame_the_device_does_not_keep_is_not_sent_while_it_holds_that_write_unsigned() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let network = network("refused-to-keep");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut outbox = a_run_on(&network).await;
+    outbox.hold(write(&network, "chat", &[1]).0);
+    outbox.keep_those_at_rest();
+    let path = shelf::kept_at(network.chain());
+    settled(&path).await;
+    let folder = path.parent().unwrap();
+    let mode = |mode| std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode));
+    mode(0o500).unwrap();
+    if std::fs::write(folder.join("refused"), []).is_ok() {
+        eprintln!("skipping: this user writes a folder whatever its mode (root?)");
+        return;
+    }
+    outbox.hold(write(&network, "chat", &[2]).0);
+    pass(&mut outbox, &client, 7).await;
+    assert_eq!(bodies(&chain), [[2]], "the device has nothing of this one");
+    chain.carry(&chain.sent()[0], applied(Vec::new()));
+    mode(0o700).unwrap();
+    pass(&mut outbox, &client, 8).await;
+    assert_eq!(bodies(&chain), [[2], [1]]);
+}
+
+async fn settled(path: &std::path::Path) {
+    crate::disk::latest(path).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_second_instance_holds_no_write_of_the_first_until_that_is_gone() {
+    let network = network("two-instances");
+    seated(&network).await;
+    let mut first = a_run_on(&network).await;
+    first.hold(write(&network, "chat", &[1]).0);
+    first.keep_those_at_rest();
+    let mut second = a_run_on(&network).await;
+    assert!(second.writes.is_empty(), "the first sends it");
+    second.hold(write(&network, "chat", &[2]).0);
+    drop(first);
+    let second = once_it_has_the_turn(second).await;
+    assert_eq!(second.writes.len(), 2);
+    is_cut_off(second);
+    let (client, chain) = chain(Answering::Pools);
+    let mut last = a_run_on(&network).await;
+    pass(&mut last, &client, 7).await;
+    assert_eq!(bodies(&chain), [[2], [1]]);
+}
+
+#[tokio::test]
+async fn an_upload_a_kept_write_names_leaves_custody_once_it_applies_whichever_run_sees_that() {
+    let network = network("kept-upload");
+    seated(&network).await;
+    let (client, chain) = blobs_node(Answering::Pools);
+    let mut first = a_run_on(&network).await;
+    first.take(Ask::Uploaded(vec![[7; 32]])).await;
+    first.hold(write(&network, "chat", &[7; 32]).0);
+    is_cut_off(first);
+    let mut next = a_run_on(&network).await;
+    pass(&mut next, &client, 7).await;
+    chain.carry(&chain.sent()[0], applied(Vec::new()));
+    pass(&mut next, &client, 8).await;
+    is_cut_off(next);
+    let ending = chain.sent().remove(1);
+    assert_eq!(taken(&ending), [abi::BlobId::Sha256([7; 32])]);
+    chain.carry(&ending, applied(abi::encode(&1u64)));
+    let mut last = a_run_on(&network).await;
+    pass(&mut last, &client, 9).await;
+    assert_eq!(chain.sent().len(), 2, "ended once");
+    assert!(last.writes.is_empty());
+    assert!(last.uploads.is_empty());
+}
+
+#[tokio::test]
+async fn a_farewell_is_left_to_its_own_place_on_the_device() {
+    let network = network("farewell-shelved");
+    seated(&network).await;
+    let (client, _chain) = chain(Answering::Pools);
+    let mut first = a_run_on(&network).await;
+    first.hold(Write {
+        shelved: Shelved::ByItsFarewell,
+        ..write(&network, "chat", &[1]).0
+    });
+    pass(&mut first, &client, 7).await;
+    is_cut_off(first);
+    assert!(a_run_on(&network).await.writes.is_empty());
+}
+
+#[tokio::test]
+async fn a_network_the_app_lets_go_leaves_its_writes_to_whoever_reaches_it_next() {
+    let seat = network("let-go");
+    let key = seated(&seat).await;
+    let away = RpcClient::new("http://127.0.0.1:1".to_owned());
+    let network = Network::new();
+    network.bind_for_test(seat.chain());
+    network.take(&away, &seat, false);
+    let node = Node {
+        client: away,
+        network: seat.network().into(),
+        seat: Some(seat.clone()),
+        on: crate::runtime::roster::On::of(&network),
+        unsealing: Default::default(),
+    };
+    let mut asked = Box::pin(hold(node, "chat", call(&[1])));
+    assert!(futures::poll!(&mut asked).is_pending());
+    drop(network);
+    assert_eq!(asked.await.unwrap_err().code, refusal::HOST_FAULT);
+    let mut next = once_it_has_the_turn(a_run_on(&seat).await).await;
+    assert_eq!(is_held(&mut next, &key), [call(&[1])]);
 }

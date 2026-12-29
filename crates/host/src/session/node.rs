@@ -3,13 +3,13 @@
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
 use super::{
-    Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Slice, Wearer,
-    on_runtime, spawn_on_runtime,
+    Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Silence, Slice,
+    Wearer, on_runtime, spawn_on_runtime,
 };
 #[cfg(feature = "reach")]
 use crate::backend::reach::Reaching;
 use crate::backend::{self, NetworkPlace};
-use crate::runtime::{Roster, notify};
+use crate::runtime::{Roster, SaysAway, notify};
 use ducktape_locale::{Phrase, Tongue, Words};
 #[cfg(feature = "reach")]
 use ducktape_reach::Unmet;
@@ -23,6 +23,7 @@ use noded_client::endpoint::{address_now, host_of};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use view_wire::methods::NetworkWords;
 
 /// The session's compared value.
@@ -72,8 +73,10 @@ pub enum Direct {
     Open,
     /// The node was asked to meet this device, and a network between them let nothing through.
     Barred,
-    /// This device got out, and the node is nowhere to be found: it is off, or offline.
+    /// This device got out, and the node is nowhere to be found: it is asleep, off or offline.
     Absent,
+    /// Nothing that would introduce the node answered.
+    Unlisted,
     /// What else keeps it shut.
     Failed(Phrase),
 }
@@ -95,9 +98,12 @@ impl Direct {
             return Self::Failed(backend::reach::unreached(reaching));
         }
         let met = inside || came_to(Unmet::Undialed { inside: false });
+        let is_unanswered =
+            !steps.is_empty() && steps.iter().all(|(_, step)| *step == Unmet::Unreached);
         match (met, came_to(Unmet::Unlinked)) {
             (true, _) => Self::Barred,
             (false, true) => Self::Absent,
+            (false, false) if is_unanswered => Self::Unlisted,
             (false, false) => Self::Failed(backend::reach::unreached(reaching)),
         }
     }
@@ -109,10 +115,8 @@ pub enum Link {
     /// It answers, or no node is in hand.
     #[default]
     Connected,
-    /// It went away as a restart, a refused connection or another page in its place does: reached for again.
-    Reconnecting,
-    /// This device is offline: reached for again.
-    Offline,
+    /// It does not answer, and the app reaches for it again by itself: what is known of why.
+    Away(Silence),
     /// It refuses this app, or nothing reaches for it until Retry: why.
     Disconnected(Phrase),
     /// This computer runs it, and it is down: how.
@@ -130,17 +134,17 @@ const NOT_RUNNING: Phrase = crate::sentences::it_isnt_running;
 impl Link {
     pub fn after(error: &noded_client::Error) -> Self {
         match error {
-            noded_client::Error::Offline(_) => Self::Offline,
+            noded_client::Error::Offline(_) => Self::Away(Silence::Offline),
             error if error.refused_by_the_node() => Self::Disconnected(error.said()),
-            _ => Self::Reconnecting,
+            _ => Self::Away(Silence::Unexplained),
         }
     }
 
     /// Why the connection is lost; a node that went away as a restart does is not.
     pub fn lost(&self) -> Option<Phrase> {
         match self {
-            Self::Connected | Self::Reconnecting => None,
-            Self::Offline => Some(OFFLINE),
+            Self::Away(Silence::Offline) => Some(OFFLINE),
+            Self::Connected | Self::Away(_) => None,
             Self::Disconnected(why) => Some(why.clone()),
             Self::Down(down) => down.waits_for_a_press().then_some(NOT_RUNNING),
         }
@@ -151,7 +155,7 @@ impl Link {
         match self {
             Self::Disconnected(_) => true,
             Self::Down(down) => down.waits_for_a_press(),
-            Self::Connected | Self::Reconnecting | Self::Offline => false,
+            Self::Connected | Self::Away(_) => false,
         }
     }
 
@@ -164,15 +168,23 @@ impl Link {
 
     /// That `network` cannot be reached, then what comes next.
     pub fn away(&self, network: &str, t: Tongue) -> (Words, Words) {
-        if let Self::Down(down) = self {
-            return down.says(network, t);
+        match self {
+            Self::Down(down) => down.says(network, t),
+            Self::Away(silence) => silence.says(network, t),
+            Self::Connected => Silence::Unexplained.says(network, t),
+            Self::Disconnected(_) => (
+                say!(t, cant_connect_to_network_right, network),
+                say!(t, its_node_refused_connection),
+            ),
         }
-        let why = say!(t, cant_connect_to_network_right, network);
-        let next = match self.given_up() {
-            true => say!(t, its_node_refused_connection),
-            false => say!(t, it_opens_by_itself_once_it),
-        };
-        (why, next)
+    }
+
+    /// What is known of why it does not answer, while it is reached for again.
+    pub fn silence(&self) -> Option<&Silence> {
+        match self {
+            Self::Away(silence) => Some(silence),
+            Self::Connected | Self::Disconnected(_) | Self::Down(_) => None,
+        }
     }
 
     /// What becomes of what a person writes while the node refuses the app.
@@ -214,6 +226,15 @@ impl SessionState {
     pub fn answers_at(&self, origin: &str) -> bool {
         let answering = matches!(self.link, Link::Connected);
         origin == self.connected_rpc && !self.connecting && answering
+    }
+
+    /// How its views hear that the node in hand is away; none while it answers.
+    fn says_it_is_away(&self) -> Option<SaysAway> {
+        if self.link == Link::Connected {
+            return None;
+        }
+        let (link, network) = (self.link.clone(), self.network.clone());
+        Some(Arc::new(move |t| link.away(&network, t)))
     }
 }
 
@@ -747,7 +768,12 @@ impl Session {
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut SessionState), cx: &mut Context<Self>) -> bool {
-        super::slice::edit_compared(&mut self.state, edit, cx)
+        let link = self.state.link.clone();
+        let is_edited = super::slice::edit_compared(&mut self.state, edit, cx);
+        if self.state.link != link {
+            self.network.says_it_is_away(self.state.says_it_is_away());
+        }
+        is_edited
     }
 
     /// The node's `/v1/status`, as the poll asks for it.
@@ -1601,7 +1627,9 @@ impl Session {
         let height = i64::try_from(status.height).unwrap_or(-1);
         let now = notify::wall();
         self.known.update(cx, |known, cx| {
-            known.note_block_time(&status.genesis, status.block_time_ms, cx)
+            known.note_block_time(&status.genesis, status.block_time_ms, cx);
+            let answers_now = None;
+            known.note_answered(&status.genesis, answers_now, cx);
         });
         let status = status.clone();
         let next = Chain {
@@ -1704,6 +1732,12 @@ impl Session {
     pub(super) fn direct_moved(&mut self, now: &Reaching, cx: &mut Context<Self>) {
         let direct = Some(Direct::of(now));
         let moved = self.edit(|state| state.direct = direct, cx);
+        let is_explained_by_it =
+            matches!(&self.state.link, Link::Away(known) if *known != Silence::Offline);
+        if is_explained_by_it {
+            let link = self.explained(Link::Away(Silence::Unexplained), cx);
+            self.edit(|state| state.link = link, cx);
+        }
         if moved {
             self.hear_door(cx);
         }
@@ -1858,9 +1892,38 @@ impl Session {
         let in_hand = self.state.connected;
         if in_hand {
             let link = self.own_node(cx).map_or(link, Link::Down);
+            let link = self.explained(link, cx);
             self.edit(|state| state.link = link, cx);
             self.look_at_its_node(cx);
         }
+    }
+
+    /// `link` with why the node is silent, as this device's own way to it tells that: what it came to last stands while
+    /// it is tried again.
+    fn explained(&self, link: Link, cx: &gpui_kit::App) -> Link {
+        if link != Link::Away(Silence::Unexplained) {
+            return link;
+        }
+        let known = self
+            .state
+            .link
+            .silence()
+            .filter(|known| **known != Silence::Offline);
+        Link::Away(match &self.state.direct {
+            Some(Direct::Absent) => Silence::Absent {
+                answered: self.last_answered(cx),
+            },
+            Some(Direct::Barred) => Silence::Barred,
+            Some(Direct::Unlisted) => Silence::Unlisted,
+            Some(Direct::Opening) => known.cloned().unwrap_or_default(),
+            Some(Direct::Open | Direct::Failed(_)) | None => Silence::Unexplained,
+        })
+    }
+
+    /// The wall second the node in hand last answered this device: in this run of the app, else as the one before left it.
+    fn last_answered(&self, cx: &gpui_kit::App) -> Option<i64> {
+        let heard = Some(self.chain.read(cx).heard).filter(|heard| *heard > 0);
+        heard.or_else(|| self.known.read(cx).get().answered(&self.state.genesis?))
     }
 
     /// The node was heard, which overrules what was known of it: whether it had been lost.
@@ -1877,12 +1940,24 @@ impl Session {
         was_lost
     }
 
-    fn falls_silent(&mut self, cx: &Context<Self>) {
+    fn falls_silent(&mut self, cx: &mut Context<Self>) {
         let last_heard = self.chain.read(cx).heard;
         let was_heard = self.state.connected && last_heard > 0;
         if was_heard {
             self.silent_since.get_or_insert(last_heard);
+            self.keeps_when_it_answered(cx);
         }
+    }
+
+    /// Kept on the device for a run of the app that may not hear the node: as the node falls silent, and as the app goes.
+    pub fn keeps_when_it_answered(&self, cx: &mut Context<Self>) {
+        let heard = self.chain.read(cx).heard;
+        let Some(genesis) = self.state.genesis.filter(|_| heard > 0) else {
+            return;
+        };
+        (self.known).update(cx, |known, cx| {
+            known.note_answered(&genesis, Some(heard), cx)
+        });
     }
 
     fn starts_views_over_after_a_long_silence(&mut self) -> bool {
@@ -1937,7 +2012,8 @@ impl Session {
     }
 
     fn reach_again(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.link = Link::Reconnecting, cx);
+        let link = self.explained(Link::Away(Silence::Unexplained), cx);
+        self.edit(|state| state.link = link, cx);
         self.start_follow(true, cx);
     }
 
@@ -2069,6 +2145,7 @@ impl Session {
     /// kept.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.keeps_when_it_answered(cx);
         self.connect = None;
         self.follow = None;
         self.access = None;

@@ -39,7 +39,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
 use ducktape_host::runtime::Seat;
-use ducktape_host::session::{Link, Standing};
+use ducktape_host::session::{Link, Silence, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -648,15 +648,28 @@ fn item(
     ))
 }
 
-/// That the node in use is reached for again, quietly: one that restarts is back with its next block.
-fn away_in_words(reached_for: bool, ink: &Ink, t: ducktape_host::locale::Tongue) -> Option<Div> {
-    reached_for.then(|| {
-        sans(400, 13.)
-            .flex_shrink_0()
-            .whitespace_nowrap()
-            .text_color(ink.muted)
-            .child(words("rail-away", say!(t, reconnecting)))
-    })
+/// Why the node in use is away while it is reached for again, quietly: one that restarts is back with its next block.
+fn away_in_words(said: Option<Words>, ink: &Ink, t: Tongue) -> Div {
+    let said = said.unwrap_or_else(|| say!(t, reconnecting));
+    sans(400, 13.)
+        .text_color(ink.muted)
+        .child(words("rail-away", said))
+}
+
+/// [`away_in_words`] beside the dot, since when too where there is room for it.
+fn away_beside(bar: &Bar, narrow: bool, ink: &Ink, t: Tongue) -> Option<Div> {
+    let silence = silence_of(bar)?;
+    let said = match narrow {
+        true => silence.caption(&bar.network, t),
+        false => silence.caption_in_full(&bar.network, t),
+    };
+    let beside = away_in_words(said, ink, t);
+    Some(beside.flex_shrink_0().whitespace_nowrap())
+}
+
+fn silence_of(bar: &Bar) -> Option<&Silence> {
+    let reached_for = bar.away == Some(Away::ReachedFor);
+    bar.link.silence().filter(|_| reached_for)
 }
 
 fn accessible_program_name_with_status_and_unread(
@@ -820,10 +833,14 @@ impl Chrome {
             (false, Link::Connected) => {
                 say!(Tongue::of(cx), node_in_sync)
             }
-            (false, Link::Reconnecting) => {
-                say!(Tongue::of(cx), node_reconnecting)
+            (false, Link::Away(silence)) => {
+                let t = Tongue::of(cx);
+                (silence.caption(&bar.network, t)).map_or_else(
+                    || say!(t, node_reconnecting),
+                    |state| say!(t, node_is, state),
+                )
             }
-            (false, Link::Offline | Link::Disconnected(_)) => {
+            (false, Link::Disconnected(_)) => {
                 say!(Tongue::of(cx), node_disconnected)
             }
             (false, Link::Down(down)) => {
@@ -831,6 +848,7 @@ impl Chrome {
                 say!(t, node_is, state = down.state(t))
             }
         };
+        let why = silence_of(bar).and_then(|silence| silence.why(&bar.network, Tongue::of(cx)));
         let open = bar.open == Some(Overlay::Menu(Popover::Node));
         let well = {
             let dot = self.dot.clone();
@@ -861,6 +879,9 @@ impl Chrome {
         )
         .aria_expanded(open)
         .px(px(12.))
+        .when_some(why, |button, why| {
+            (button.aria_description(why.clone())).tooltip(ink::tip(why))
+        })
         .child(well)
         .children(beside);
         (button, open.then(|| self.node_menu(ink, window, cx)))
@@ -1087,11 +1108,7 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let away = away_in_words(
-            bar.away == Some(Away::ReachedFor),
-            ink,
-            ducktape_host::locale::Tongue::of(cx),
-        );
+        let away = away_beside(&bar, true, ink, Tongue::of(cx));
         div()
             .id("window-tools")
             .control(Role::Group, Words::as_is("Ducktape"))
@@ -1204,7 +1221,7 @@ impl Chrome {
             .collect();
         let titlebar = theme::traffic_lights(window);
         let moved = cx.entity().downgrade();
-        let away = away_in_words(bar.away == Some(Away::ReachedFor), ink, t);
+        let away = away_beside(bar, narrow, ink, t);
         let refused = (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(bar, ink, t));
         let search = match (narrow, width < px(crate::ui::layout::MIN_WIDTH)) {
             (false, _) => Shows::Words,

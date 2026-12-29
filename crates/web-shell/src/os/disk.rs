@@ -78,6 +78,15 @@ impl Disk for Passing {
             .clone();
         Box::pin(async move { Ok(Box::new(turn.lock_owned().await) as Box<dyn Send>) })
     }
+
+    fn hold_if_free(&self, path: &Path) -> Answer<Option<Box<dyn Send>>> {
+        let turn = locked(&self.turns)
+            .entry(path.to_owned())
+            .or_default()
+            .clone();
+        let held = (turn.try_lock_owned().ok()).map(|held| Box::new(held) as Box<dyn Send>);
+        Box::pin(std::future::ready(Ok(held)))
+    }
 }
 
 #[derive(Default)]
@@ -239,18 +248,33 @@ impl Disk for WebDisk {
     }
 
     fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
-        let name = format!("disk:{}", path.display());
+        let name = turn_at(path);
         Box::pin(async move {
             let turn = ducktape_web_store::turns::taken(&name).await;
-            let turn = turn.map_err(|error| {
-                Error::other(Told(phrase!(
-                    browser_gave_no_lock,
-                    why = super::said(&error)
-                )))
-            })?;
+            let turn = turn.map_err(|error| ungranted(&error))?;
             Ok(Box::new(turn) as Box<dyn Send>)
         })
     }
+
+    fn hold_if_free(&self, path: &Path) -> Answer<Option<Box<dyn Send>>> {
+        let name = turn_at(path);
+        Box::pin(async move {
+            let turn = ducktape_web_store::turns::taken_if_free(&name).await;
+            let turn = turn.map_err(|error| ungranted(&error))?;
+            Ok(turn.map(|turn| Box::new(turn) as Box<dyn Send>))
+        })
+    }
+}
+
+fn turn_at(path: &Path) -> String {
+    format!("disk:{}", path.display())
+}
+
+fn ungranted(error: &JsValue) -> Error {
+    Error::other(Told(phrase!(
+        browser_gave_no_lock,
+        why = super::said(error)
+    )))
 }
 
 fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {

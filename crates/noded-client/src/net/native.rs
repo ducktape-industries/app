@@ -3,7 +3,7 @@
 //! its address or the way the shell opens for its base in this process (`crate::ways`, hyper's client).
 //! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
-use crate::endpoint::{address_now, has_address, host_of};
+use crate::endpoint::{address_now, has_address, host_of, is_on_this_computer};
 use crate::ways::{Carried, Held, Opener, Route};
 use crate::wire::READ_HEADER;
 use crate::words::{Told, own, told};
@@ -19,6 +19,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use live_wire::{IDLE, KEEP_ALIVE};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -203,6 +204,11 @@ impl Net {
         match sent {
             Ok(answer) => Ok(Answer(answer)),
             Err(error) => {
+                let is_elsewhere = !is_on_this_computer(url);
+                let error = match error {
+                    Error::Unreachable(why) if is_elsewhere && is_offline() => Error::Offline(why),
+                    error => error,
+                };
                 let unconnected = matches!(error, Error::Offline(_) | Error::Unreachable(_));
                 let route_unsettled = unconnected || way.is_some();
                 if route_unsettled {
@@ -573,12 +579,11 @@ fn plain(headers: &reqwest::header::HeaderMap) -> bool {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        match (error.is_connect(), no_way_out(&error), error.is_timeout()) {
-            (true, true, _) => Error::Offline(own(error)),
-            (true, false, true) => Error::Unreachable(late()),
-            (true, false, false) => Error::Unreachable(own(error)),
-            (false, _, true) => Error::Transport(late()),
-            (false, _, false) => Error::Transport(own(with_causes(&error))),
+        match (error.is_connect(), error.is_timeout()) {
+            (true, true) => Error::Unreachable(late()),
+            (true, false) => Error::Unreachable(own(error)),
+            (false, true) => Error::Transport(late()),
+            (false, false) => Error::Transport(own(with_causes(&error))),
         }
     }
 }
@@ -591,24 +596,33 @@ fn too_late() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, Told(late()))
 }
 
-fn no_way_out(error: &reqwest::Error) -> bool {
-    use std::io::ErrorKind::{HostUnreachable, NetworkDown, NetworkUnreachable};
-    let mut cause = std::error::Error::source(error);
-    while let Some(inner) = cause {
-        let unrouted = inner.downcast_ref::<std::io::Error>().is_some_and(|io| {
-            matches!(
-                io.kind(),
-                NetworkUnreachable | NetworkDown | HostUnreachable
-            )
-        });
-        let unresolved = inner.to_string() == "dns error";
-        let found = unrouted || unresolved;
-        if found {
-            return true;
-        }
-        cause = inner.source();
-    }
-    false
+/// Whether this device has no way out to the internet. A lookup or a computer that fails says nothing of that, since
+/// either does while the device is online.
+fn is_offline() -> bool {
+    let out: [(IpAddr, IpAddr); 2] = [
+        (
+            Ipv4Addr::UNSPECIFIED.into(),
+            Ipv4Addr::new(1, 1, 1, 1).into(),
+        ),
+        (
+            Ipv6Addr::UNSPECIFIED.into(),
+            Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111).into(),
+        ),
+    ];
+    !out.into_iter().any(|(from, to)| is_routed(from, to))
+}
+
+/// Whether the system finds a way to `to` from an address others could answer. It looks as a datagram socket is
+/// connected, and nothing is sent.
+fn is_routed(from: IpAddr, to: IpAddr) -> bool {
+    let connected = std::net::UdpSocket::bind((from, 0)).and_then(|socket| {
+        socket.connect((to, 443))?;
+        socket.local_addr()
+    });
+    connected.is_ok_and(|at| match at.ip() {
+        IpAddr::V4(ip) => !(ip.is_unspecified() | ip.is_loopback() | ip.is_link_local()),
+        IpAddr::V6(ip) => !(ip.is_unspecified() | ip.is_loopback() | ip.is_unicast_link_local()),
+    })
 }
 
 fn with_causes(error: &(dyn std::error::Error + 'static)) -> String {

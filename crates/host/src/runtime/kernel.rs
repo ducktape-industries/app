@@ -33,6 +33,7 @@ fn seated_account(props: &Option<Props>) -> Option<u64> {
     props.as_ref()?.session().account
 }
 
+mod away;
 pub(super) mod describe;
 pub(super) mod languages;
 pub(super) mod live;
@@ -50,9 +51,9 @@ mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
 mod worn;
-pub(super) use node::WriteQueue;
 pub use node::{Sent, artifact, send_landed};
 pub use node::{StandingAnswer, Writes, standing_answer, writes};
+pub(super) use node::{WriteQueue, clear_kept};
 pub mod acts;
 mod cards;
 pub mod create;
@@ -571,6 +572,7 @@ pub(super) fn answer(
             Ok(sound) => node::spawn_sound(view, id, sound),
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
+        (Capability::Host, "network_away") => return away::follow(view, id, payload),
         (Capability::Host, "network_mark") => return worn::mark(view, id, payload),
         (Capability::Host, "network_words") => return worn::words(view, id, payload),
         (Capability::Host, "words_wanted") => return worn::words_wanted(view, id, payload),
@@ -973,16 +975,7 @@ pub fn day(seconds: u64, t: Tongue) -> Words {
 
 pub fn minute(seconds: u64, t: Tongue) -> Words {
     let (_, month, day) = civil(seconds);
-    let (of_day, minute) = (seconds / 3_600 % 24, seconds / 60 % 60);
-    let hour = match of_day % 12 {
-        0 => 12,
-        hour => hour,
-    };
-    let half = match of_day < 12 {
-        true => crate::sentences::am,
-        false => crate::sentences::pm,
-    };
-    let minute = format!("{minute:02}");
+    let (hour, minute, half) = clock(seconds);
     say!(
         t,
         day_month_at_time,
@@ -992,6 +985,25 @@ pub fn minute(seconds: u64, t: Tongue) -> Words {
         minute,
         half
     )
+}
+
+/// Unix second `seconds` as its UTC time of day: `11:12 PM`.
+pub fn time_of_day(seconds: u64, t: Tongue) -> Words {
+    let (hour, minute, half) = clock(seconds);
+    say!(t, time_of_day, hour, minute, half)
+}
+
+fn clock(seconds: u64) -> (u64, String, Phrase) {
+    let (of_day, minute) = (seconds / 3_600 % 24, seconds / 60 % 60);
+    let hour = match of_day % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    let half = match of_day < 12 {
+        true => crate::sentences::am,
+        false => crate::sentences::pm,
+    };
+    (hour, format!("{minute:02}"), half)
 }
 
 fn named(month: i64) -> Phrase {

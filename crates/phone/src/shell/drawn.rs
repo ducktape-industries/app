@@ -28,7 +28,7 @@ pub(super) struct Heading {
 impl Heading {
     /// Its node went away, and the app reaches for it again by itself.
     pub(super) fn reached_for(&self) -> bool {
-        self.connected && matches!(self.link, Link::Reconnecting | Link::Offline)
+        self.connected && self.link.silence().is_some()
     }
 
     /// Its node refused the app, and only a person asks it again.

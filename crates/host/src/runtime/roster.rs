@@ -18,6 +18,9 @@ pub struct Props {
     halo: Option<wire::methods::HaloDoor>,
 }
 
+/// What the app says in a language of a network that is away: a title and a note.
+pub type SaysAway = Arc<dyn Fn(Tongue) -> (Words, Words) + Send + Sync>;
+
 /// Whose a view's things on this device are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reader<'a> {
@@ -246,6 +249,7 @@ pub struct Network {
     pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) reader_to_come: tokio::sync::watch::Sender<bool>,
     pub(super) reached: tokio::sync::watch::Sender<Reached>,
+    pub(crate) away: tokio::sync::watch::Sender<Option<SaysAway>>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
     pub(super) outbox: super::kernel::WriteQueue,
@@ -314,6 +318,7 @@ impl Network {
             key: tokio::sync::watch::channel(None).0,
             reader_to_come: Default::default(),
             reached: Default::default(),
+            away: Default::default(),
             said: Mutex::new(None),
             notifiers: Default::default(),
             outbox: Default::default(),
@@ -326,6 +331,11 @@ impl Network {
         every.push(Arc::downgrade(&network));
         drop(every);
         network
+    }
+
+    /// How its views hear that it is away; none while its node answers.
+    pub fn says_it_is_away(&self, says: Option<SaysAway>) {
+        self.away.send_replace(says);
     }
 
     /// The code this device hands over itself for `program`, whatever the roster lists.
@@ -371,7 +381,9 @@ impl Network {
             chain,
             verified,
         )));
-        self.outbox.reach(client);
+        if guest.is_none() {
+            self.outbox.reach(client, seat);
+        }
         self.reached
             .send_modify(|reached| reached.rev = connection.rev);
         connection.clone()
@@ -914,6 +926,16 @@ pub(super) fn networks() -> Vec<Arc<Network>> {
     let mut every = lock(every());
     every.retain(|held| held.strong_count() > 0);
     every.iter().filter_map(std::sync::Weak::upgrade).collect()
+}
+
+/// This device has left `chain`: what was still to go out there never does, also once it joins again. An open network
+/// that has the turn to keep its writes takes them away itself; where none has it, they are cleared here.
+pub fn forget_writes(chain: &str) -> rt::task::Task {
+    let open = networks().into_iter();
+    for network in open.filter(|network| network.chain() == Some(chain)) {
+        network.outbox.forget();
+    }
+    rt::task::spawn(super::kernel::clear_kept(chain))
 }
 
 /// A network the app has open and reaches: its node, its name, and its linked-network user.

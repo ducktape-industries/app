@@ -33,6 +33,7 @@ pub(crate) fn waited(key: &KeySeat, link: &Link, account_awaited: bool) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::session::Silence;
 
     fn unanswered() -> KeySeat {
         let why = Phrase::as_is("error sending request");
@@ -45,8 +46,8 @@ mod tests {
         let key = unanswered();
         let own_node = Some(Waited::OwnNode(Down::Stopped));
         assert_eq!(waited(&key, &stopped(), false), own_node);
-        let away = Some(Waited::Network(Link::Reconnecting));
-        assert_eq!(waited(&key, &Link::Reconnecting, false), away);
+        let away = Some(Waited::Network(Link::Away(Silence::Unexplained)));
+        assert_eq!(waited(&key, &Link::Away(Silence::Unexplained), false), away);
         assert_eq!(waited(&key, &Link::Connected, false), None);
     }
 
@@ -57,7 +58,7 @@ mod tests {
         let own_node = Some(Waited::OwnNode(Down::Stopped));
         assert_eq!(waited(&key, &down, true), own_node);
         assert_eq!(waited(&key, &down, false), None);
-        assert_eq!(waited(&key, &Link::Reconnecting, true), None);
+        assert_eq!(waited(&key, &Link::Away(Silence::Unexplained), true), None);
     }
 
     #[test]
@@ -66,7 +67,7 @@ mod tests {
         let key = KeySeat::Failed(Unopened::Device(why));
         for link in [
             Link::Connected,
-            Link::Reconnecting,
+            Link::Away(Silence::Unexplained),
             Link::Down(Down::Stopped),
         ] {
             assert_eq!(waited(&key, &link, false), None, "{link:?}");
@@ -79,7 +80,7 @@ mod tests {
         let key = KeySeat::Failed(Unopened::Node(Missed::Otherwise(why.clone())));
         let unsaid = Some(Waited::Unsaid(why));
         assert_eq!(waited(&key, &Link::Connected, false), unsaid);
-        let away = Some(Waited::Network(Link::Offline));
-        assert_eq!(waited(&key, &Link::Offline, false), away);
+        let away = Some(Waited::Network(Link::Away(Silence::Offline)));
+        assert_eq!(waited(&key, &Link::Away(Silence::Offline), false), away);
     }
 }

@@ -56,6 +56,8 @@ pub trait Disk: Send + Sync {
     fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool>;
     /// `path` held against every other instance until the answer is dropped.
     fn hold(&self, path: &Path) -> Answer<Box<dyn Send>>;
+    /// [`Disk::hold`], or none where another instance holds it now.
+    fn hold_if_free(&self, path: &Path) -> Answer<Option<Box<dyn Send>>>;
 }
 
 fn locked(path: &Path) -> std::io::Result<Held> {
@@ -64,11 +66,13 @@ fn locked(path: &Path) -> std::io::Result<Held> {
     Ok(Held(file))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn held_if_free(path: &Path) -> Option<Box<dyn Send>> {
-    let file = lock_file(path).ok()?;
-    file.try_lock().ok()?;
-    Some(Box::new(Held(file)))
+pub fn held_if_free(path: &Path) -> std::io::Result<Option<Box<dyn Send>>> {
+    let file = lock_file(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Box::new(Held(file)))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
 }
 
 fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {

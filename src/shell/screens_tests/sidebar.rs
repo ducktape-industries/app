@@ -8,7 +8,7 @@ use crate::shell::entities::tests::status;
 use crate::shell::layers::tests::{draw_as, pane, polled, show};
 use crate::shell::panes_tests::{pressed_aside, programs, settle};
 use crate::ui::layout::{Content, Side};
-use ducktape_host::session::Link;
+use ducktape_host::session::{Link, Silence};
 
 const RAIL: f32 = crate::shell::layers::NETWORK_RAIL;
 
@@ -344,7 +344,7 @@ fn the_mark_steps_out_of_its_tile_and_the_rows_are_sized_once(cx: &mut TestAppCo
     assert!(seen[0] == whole.height && seen[1] < whole.height);
     let mark = native.debug_bounds("refused/mark").unwrap().origin;
     assert_eq!(mark, gpui_kit::point(px(RAIL + 14.), px(36. + 14.)));
-    linked(&app, Link::Reconnecting, &mut native);
+    linked(&app, Link::Away(Silence::Unexplained), &mut native);
     assert_eq!(slot(&mut native), whole, "the rows waited for the mark");
 }
 
@@ -377,7 +377,7 @@ fn the_mark_in_its_tile_breathes_only_while_its_node_is_reached_for(cx: &mut Tes
             tiles.iter().any(|tile| tile.reached_for)
         })
     };
-    assert!(breathes(Link::Reconnecting) && breathes(Link::Offline));
+    assert!(breathes(Link::Away(Silence::Unexplained)) && breathes(Link::Away(Silence::Barred)));
     assert!(!breathes(refused()) && !breathes(Link::Connected));
 }
 

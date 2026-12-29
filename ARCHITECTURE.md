@@ -496,6 +496,21 @@ programs and then moves the pin here.
   which are asked about beside it. The writes no node has yet go one after
   another in the order they were held, and so do the questions about the others:
   each has its turn before any has a second, however many heads come meanwhile.
+- **Where a write waits.** What an outbox holds is on the device too
+  (`outbox/shelf.rs`) until it ends, so what was asked while the network was
+  away goes out once it is back, also from the app's next run after a quit or a
+  crash. One run of the app has the turn to keep a network's writes there, for
+  as long as it lives: another holds its own in memory until the turn is its. A
+  frame is on the device before any node is sent it, so the next run looks it up
+  and never signs a second in its place. Where the device refuses to keep it, it
+  is not sent while an earlier state of that write is there; one the device has
+  nothing of goes all the same, so a full one stops no other write. A write whose
+  key is not open waits for that key. A view hears what waits for it whichever
+  run it was asked in as `op.held` begins; one that was open as the turn came
+  hears of a write taken over from another run only as it ends. A network the
+  device leaves is sent nothing more, also once it is joined again
+  (`runtime::forget_writes`), but for the farewells its views say as it leaves:
+  they go out in that run or never.
 - **How a write ends.** A write ends applied, refused or in doubt, and
   `crates/noded-client/src/landing.rs` decides which. It is signed again only
   when the node's answer covers every block that could have carried the frame
@@ -1319,10 +1334,19 @@ program are off the desk (`Layout::on_the_desk`, `src/ui/layout.rs`, which
 alone answers what is drawn, covered and in front). The panes are back once a
 read lists the programs; the app's own (Settings, Help, a file) stay throughout.
 
-In use, a node that is away is quiet words beside the network's name or the
-bar's dot and no more: the app reaches for it again by itself, whether the node
-restarts or this device is offline, so a person has nothing to do
-(`Rail::link_shown` makes the two one). One rule tells that from a node only a
+In use, a node that is away is quiet words: the app reaches for it again by
+itself. They say as much as this device found out and no more, and what a person
+may try where that would help (`Silence`, `crates/host/src/session/silence.rs`,
+the one place that words it): that the node's computer is not found where nodes
+are looked up, so it is asleep, off or offline, and when it last answered; that
+it was found and a network on the way lets nothing through; that nothing says
+where it is; or that this device is offline. The session reads them off how the
+way to the node goes (`Session::explained`, over `reach::Direct`) and the last
+answer off the network's record. They stand beside the network's name and the
+bar's dot, over the sidebar's search and in the phone's header, and a view asks
+for them as `host.network_away`, none while the node answers: an empty pane says
+them in place of its program, and a room beside the messages that wait
+(`methods::Held`), so no program words a reason. One rule tells that from a node only a
 person's press brings back (`Link::given_up`), one that refused the app or one
 this computer runs that stopped or failed: the network's mark breathes while the
 app reaches for the node, and is still, over why and that press (`Link::away`,

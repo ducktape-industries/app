@@ -301,16 +301,18 @@ impl Rail {
         self.rows.is_empty() && self.list.says_away(link)
     }
 
-    /// `link` as a window says it. Where the mark stands: tried while it stands alone, lost while it is over why.
-    /// In use: whatever the app leaves by itself is one thing, the node reached for again.
+    /// `link` as a window says it: the node is away too while its programs are not read, and one of this computer that
+    /// comes back by itself is reached for again as any other is.
     pub fn link_shown(&self, link: &super::Link) -> super::Link {
-        use super::Link;
+        use super::{Link, Silence};
         let asked_again = self.list == ProgramList::AskedAgain;
         match (self.says_away(link), link) {
-            (true, _) if asked_again => Link::Reconnecting,
-            (true, Link::Connected | Link::Reconnecting) => Link::Offline,
-            (false, Link::Offline) => Link::Reconnecting,
-            (false, Link::Down(down)) if !down.waits_for_a_press() => Link::Reconnecting,
+            (_, Link::Away(_)) => link.clone(),
+            (true, _) if asked_again => Link::Away(Silence::Unexplained),
+            (true, Link::Connected) => Link::Away(Silence::Unexplained),
+            (false, Link::Down(down)) if !down.waits_for_a_press() => {
+                Link::Away(Silence::Unexplained)
+            }
             _ => link.clone(),
         }
     }
@@ -560,17 +562,21 @@ mod tests {
 
     #[test]
     fn a_list_that_was_not_read_says_what_brings_it_back_and_never_promises_a_refusal_away() {
-        use crate::session::Link;
+        use crate::session::{Link, Silence};
         let said = |list: ProgramList, link: &Link| {
             let (why, next) = list.why("testpond", link, Tongue::ENGLISH)?;
             Some(format!("{why}. {next}"))
         };
         let away = "Can't connect to testpond right now. It opens by itself once it connects.";
-        for link in [Link::Connected, Link::Reconnecting, Link::Offline] {
+        for link in [Link::Connected, Link::Away(Silence::Unexplained)] {
             assert_eq!(said(ProgramList::Unreached, &link).as_deref(), Some(away));
             let unread = said(ProgramList::Unread, &link).unwrap();
             assert!(unread.contains("read again by itself"), "{unread}");
         }
+        let blocked = Link::Away(Silence::Barred);
+        let (why, next) = blocked.away("testpond", Tongue::ENGLISH);
+        let read = said(ProgramList::Unreached, &blocked);
+        assert_eq!(read, Some(format!("{why}. {next}")), "its why is lost");
         let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
         for list in [
             ProgramList::Unreached,

@@ -230,9 +230,19 @@ async fn a_watch_whose_node_drops_the_connection_ends_as_lost() {
 }
 
 #[tokio::test]
-async fn a_name_that_does_not_resolve_is_this_device_offline() {
+async fn a_name_that_does_not_resolve_is_this_device_offline_only_where_it_has_no_way_out() {
     let missed = crate::Client::new("http://ducktape.invalid").status().await;
-    assert!(matches!(missed, Err(Error::Offline(_))), "{missed:?}");
+    let as_the_device_is = match is_offline() {
+        true => matches!(missed, Err(Error::Offline(_))),
+        false => matches!(missed, Err(Error::Unreachable(_))),
+    };
+    assert!(as_the_device_is, "{missed:?}");
+}
+
+#[test]
+fn an_address_only_this_device_answers_at_is_no_way_out() {
+    let here = IpAddr::from(Ipv4Addr::LOCALHOST);
+    assert!(!is_routed(here, here));
 }
 
 #[tokio::test]

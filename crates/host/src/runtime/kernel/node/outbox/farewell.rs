@@ -8,6 +8,7 @@ use futures::FutureExt as _;
 use kept::Kept;
 
 mod kept;
+pub(super) use kept::clear_kept;
 
 const UNASKABLE: &str = "the person confirms this op, and nobody is there to ask once the view has gone: send it with `op.submit`";
 
@@ -125,7 +126,7 @@ async fn said(
     call: methods::Call,
     kept: Option<Kept>,
 ) {
-    match hold_write(sender, node, program, call, false).await {
+    match hold_write(sender, node, program, call, Kind::Farewell).await {
         Ok(_) => {
             if let Some(kept) = kept {
                 kept.said();

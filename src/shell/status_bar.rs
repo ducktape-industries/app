@@ -14,8 +14,8 @@ fn said_by_the_dot(link: &Link, ink: &Ink) -> (Hsla, Option<Breath>) {
     let lost = (ink.danger, None);
     match link {
         Link::Connected => (ink.ok, None),
-        Link::Reconnecting => reached_for,
-        Link::Offline | Link::Disconnected(_) => lost,
+        Link::Away(_) => reached_for,
+        Link::Disconnected(_) => lost,
         Link::Down(down) => match down.waits_for_a_press() {
             true => lost,
             false => reached_for,
@@ -64,17 +64,17 @@ pub(super) fn pulse(
 mod tests {
     use super::{Ink, Link, said_by_the_dot};
     use ducktape_host::locale::Phrase;
-    use ducktape_host::session::Down;
+    use ducktape_host::session::{Down, Silence};
 
     #[test]
     fn a_dot_breathes_only_while_the_node_is_reached_for() {
         let ink = Ink::of(Default::default(), false);
         let breathes = |link| said_by_the_dot(&link, &ink).1.is_some();
-        assert!(breathes(Link::Reconnecting));
+        assert!(breathes(Link::Away(Silence::Unexplained)));
+        assert!(breathes(Link::Away(Silence::Offline)));
         assert!(breathes(Link::Down(Down::Starting(None))));
         for still in [
             Link::Connected,
-            Link::Offline,
             Link::Down(Down::Stopped),
             Link::Disconnected(Phrase::as_is("node answered 403: forbidden")),
         ] {

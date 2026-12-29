@@ -227,6 +227,14 @@
     "Can't connect to {network} right now",
     "지금 {network}에 연결할 수 없습니다"
   ],
+  "cant_find_out_where_network": [
+    "Can't find out where {network} is",
+    "{network}의 위치를 알 수 없습니다"
+  ],
+  "cant_look_network_up": [
+    "Can't look {network} up",
+    "{network}의 위치를 찾지 못했습니다"
+  ],
   "cant_reach_network_s_node": [
     "Can't reach {network}'s node right now. Try again in a moment.",
     "지금 {network}의 노드에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
@@ -467,6 +475,10 @@
     "it has no storage left for Ducktape.",
     "Ducktape가 쓸 저장 공간이 남아 있지 않습니다."
   ],
+  "it_is_asleep_off_or": [
+    "It is asleep, off or not on the internet.",
+    "잠들었거나, 꺼져 있거나, 인터넷에 연결돼 있지 않습니다."
+  ],
   "it_is_larger_than_picture": [
     "it is larger than the picture memory this device is set to keep",
     "이 기기에서 그림에 쓰도록 설정한 메모리보다 큽니다"
@@ -486,6 +498,14 @@
   "it_isnt_running": [
     "it isn't running",
     "꺼져 있습니다"
+  ],
+  "it_last_answered_at": [
+    "It last answered at {when}.",
+    "{when}까지는 연결돼 있었습니다."
+  ],
+  "it_last_answered_on": [
+    "It last answered on {when}.",
+    "{when}까지는 연결돼 있었습니다."
   ],
   "it_leaves_your_account_once": [
     "It leaves your account once {needed, number} of your devices agree: now, if another already has.",
@@ -510,6 +530,18 @@
   "it_was_started_outside_ducktape": [
     "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
     "Ducktape 밖에서 따로 켠 노드입니다. 여기서 켜면 그때부터는 Ducktape가 켜 둡니다."
+  ],
+  "its_computer_doesnt_answer": [
+    "Its computer doesn't answer",
+    "컴퓨터가 응답하지 않습니다"
+  ],
+  "its_computer_hasnt_answered_since": [
+    "Its computer hasn't answered since {when}",
+    "컴퓨터가 {when}부터 응답하지 않습니다"
+  ],
+  "its_computer_is_on_but": [
+    "Its computer is on, but the network here or the one it is on blocks the link. Try another Wi-Fi or mobile data.",
+    "그 컴퓨터는 켜져 있지만, 이곳이나 그쪽의 네트워크가 연결을 막고 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
   ],
   "its_log_log": [
     "Its log: {log}",
@@ -574,6 +606,10 @@
   "let_screen_use_your_named": [
     "Let {screen} use your {named}?",
     "{screen} 화면이 {named}를 쓰도록 허용할까요?"
+  ],
+  "link_is_blocked": [
+    "The link is blocked",
+    "연결이 막혀 있습니다"
   ],
   "link_no_longer_opens_network": [
     "This link no longer opens {network}",
@@ -691,6 +727,10 @@
     "{network}'s node on this computer isn't running",
     "이 컴퓨터의 {network} 노드가 꺼져 있습니다"
   ],
+  "networks_computer_doesnt_answer": [
+    "{network}'s computer doesn't answer",
+    "{network}의 컴퓨터가 응답하지 않습니다"
+  ],
   "new_device_is_on_your": [
     "The new device is on your account.",
     "새 기기가 내 계정에 들어왔습니다."
@@ -754,6 +794,10 @@
   "no_voice_played_why": [
     "no voice played: {why}",
     "음성을 재생하지 못했습니다: {why}"
+  ],
+  "no_way_through_to_network": [
+    "No way through to {network}",
+    "{network}까지 길이 열리지 않습니다"
   ],
   "node": [
     "the node",
@@ -822,6 +866,14 @@
   "on_it": [
     "on it",
     "네, 고치겠습니다"
+  ],
+  "once_it_is_back_network": [
+    "Once it is back, {network} opens by itself.",
+    "돌아오면 {network}에 저절로 연결됩니다."
+  ],
+  "once_it_is_back_online": [
+    "Once it is back online, {network} opens by itself.",
+    "다시 연결되면 {network}에도 저절로 연결됩니다."
   ],
   "one_and_other": [
     "{one} and {other}",
@@ -1038,6 +1090,10 @@
   "sep": [
     "Sep",
     "9월"
+  ],
+  "server_that_tells_where_it": [
+    "The server that tells where it is doesn't answer. This network may block it, or it is down. Try another Wi-Fi or mobile data.",
+    "위치를 알려 주는 서버가 응답하지 않습니다. 이곳의 네트워크가 막고 있거나 그 서버가 멈춘 것입니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
   ],
   "session_asks_to_work_this": [
     "{session} asks to work this app's windows",
@@ -1319,6 +1375,10 @@
     "this device is offline",
     "이 기기가 오프라인입니다"
   ],
+  "this_device_is_offline_now": [
+    "This {device} is offline",
+    "이 {device}의 인터넷 연결이 끊겨 있습니다"
+  ],
   "this_device_is_on_account": [
     "This device is on account {name} (#{number}) now.",
     "이 기기가 {name} 계정(#{number})에 들어왔습니다."
@@ -1446,6 +1506,10 @@
   "those_words_make_no_key": [
     "Those words make no key.",
     "이 단어로는 키를 만들 수 없습니다."
+  ],
+  "time_of_day": [
+    "{hour}:{minute} {half}",
+    "{half} {hour}:{minute}"
   ],
   "track_shared": [
     "Track (shared)",

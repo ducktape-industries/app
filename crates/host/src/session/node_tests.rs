@@ -13,7 +13,7 @@ use super::tests::{
 };
 use super::{
     Account, AccountState, AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent,
-    SessionState, Typed,
+    SessionState, Silence, Typed,
 };
 use crate::backend::NodeStatus;
 use ducktape_locale::{Phrase, Tongue};
@@ -78,7 +78,7 @@ fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &m
         assert!(!session.switch_typed(Typed::Address(ORIGIN.into()), cx));
         assert!(!session.get().connecting);
         let away = SessionState {
-            link: Link::Reconnecting,
+            link: Link::Away(Silence::Unexplained),
             ..on_node()
         };
         session.seed(away, cx);
@@ -354,7 +354,9 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     assert!(at_home.contains("Local Network"), "{at_home}");
     assert!(at_home.contains("Ducktape node"), "{at_home}");
     assert!(failed(&[outside, Unmet::Declined]).contains("turned this device down"));
-    assert!(failed(&[Unmet::Unreached]).contains("Could not reach meet.example:9100"));
+    assert_eq!(of(&[Unmet::Unreached, Unmet::Unreached]), Direct::Unlisted);
+    let one_answered = failed(&[Unmet::Unreached, Unmet::Declined]);
+    assert!(one_answered.contains("turned this device down"));
 }
 
 #[cfg(feature = "reach")]
@@ -708,7 +710,7 @@ fn a_lost_node_reads_answering_at_its_next_head_which_asks_its_status(cx: &mut T
     let lost = state(&session, cx);
     assert_eq!(
         lost.link,
-        Link::Reconnecting,
+        Link::Away(Silence::Unexplained),
         "a lost socket read other than reconnecting"
     );
     assert!(lost.connected, "a lost node is still the node in hand");
@@ -1242,7 +1244,7 @@ fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestApp
     cx.run_until_parked();
     let lost = state(&session, cx);
     assert!(
-        lost.connected && lost.link == Link::Reconnecting,
+        lost.connected && lost.link == Link::Away(Silence::Unexplained),
         "{lost:?}"
     );
     assert!(
@@ -2499,7 +2501,7 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
     session.update(cx, |session, cx| session.poll_now(cx));
     assert_eq!(
         state(&session, cx).link,
-        Link::Reconnecting,
+        Link::Away(Silence::Unexplained),
         "the press reaches for the node, and the link still says it does not"
     );
     cx.run_until_parked();
@@ -2558,7 +2560,11 @@ fn a_restart_a_refused_connection_and_another_page_in_its_place_read_reconnectin
         let said = error.to_string();
         heads.fail(error);
         cx.run_until_parked();
-        assert_eq!(state(&session, cx).link, Link::Reconnecting, "{said}");
+        assert_eq!(
+            state(&session, cx).link,
+            Link::Away(Silence::Unexplained),
+            "{said}"
+        );
         heads.send(8);
         cx.run_until_parked();
         assert_eq!(
@@ -2593,7 +2599,8 @@ fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mu
     )));
     cx.run_until_parked();
     let offline = state(&session, cx).link;
-    assert_eq!(offline, Link::Offline, "it is reached for again");
+    let without_a_network = Link::Away(Silence::Offline);
+    assert_eq!(offline, without_a_network, "it is reached for again");
     let why = phrase!(this_device_is_offline);
     assert_eq!(offline.lost(), Some(why));
     assert!(
@@ -2607,6 +2614,104 @@ fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mu
         Link::Disconnected(phrase!(this_device_is_offline)),
         "its end lost why"
     );
+}
+
+#[cfg(feature = "reach")]
+fn stopped_at(step: ducktape_reach::Unmet) -> crate::backend::reach::Reaching {
+    crate::backend::reach::Reaching::Unmet(vec![("meet.example:9100".to_owned(), step)])
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn why_a_node_is_silent_is_read_off_the_way_to_it_and_stands_while_it_is_tried_again(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
+    heads.send(7);
+    cx.run_until_parked();
+    let moves = |now: Reaching, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| session.direct_moved(&now, cx));
+        state(&session, cx).link
+    };
+    let missed = |error: noded_client::Error, cx: &mut TestAppContext| {
+        heads.fail(error);
+        cx.run_until_parked();
+        state(&session, cx).link
+    };
+    let silent = || noded_client::Error::Unreachable(own("no way opened"));
+    let shut = || stopped_at(Unmet::Undialed { inside: false });
+    let barred = Link::Away(Silence::Barred);
+    assert_eq!(moves(shut(), cx), Link::Connected, "it answers another way");
+    assert_eq!(missed(silent(), cx), barred);
+    assert_eq!(moves(Reaching::Seeking, cx), barred, "the words flicker");
+    assert_eq!(missed(silent(), cx), barred);
+    let unlisted = Link::Away(Silence::Unlisted);
+    assert_eq!(moves(stopped_at(Unmet::Unreached), cx), unlisted);
+    let offline = || noded_client::Error::Offline(own("no route"));
+    assert_eq!(missed(offline(), cx), Link::Away(Silence::Offline));
+    let absent = moves(stopped_at(Unmet::Unlinked), cx);
+    assert_eq!(absent, Link::Away(Silence::Offline), "it is this device");
+    let absent = missed(silent(), cx);
+    let since = |link: &Link| match link.silence() {
+        Some(Silence::Absent { answered }) => *answered,
+        other => panic!("{other:?}"),
+    };
+    assert!(since(&absent).is_some(), "it answered in this run");
+    let told = |cx: &mut TestAppContext| {
+        let network = session.read_with(cx, |session, _| session.network().clone());
+        let says = network.away.borrow().clone();
+        says.map(|says| says(Tongue::ENGLISH))
+    };
+    let said = absent.away(&state(&session, cx).network, Tongue::ENGLISH);
+    assert_eq!(told(cx), Some(said), "its views hear the same words");
+    heads.send(8);
+    cx.run_until_parked();
+    assert_eq!(state(&session, cx).link, Link::Connected);
+    assert_eq!(told(cx), None);
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn when_a_node_last_answered_is_known_to_the_next_run_and_unsaid_after_a_crash(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_reach::Unmet;
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:13";
+    saved(SAVED, true, [0; 32]);
+    let run = |answers: bool, cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(move |_| match answers {
+            true => Ok(status(7)),
+            false => Err(noded_client::Error::Unreachable(own("no way opened"))),
+        });
+        let (fed, heads) = heads();
+        session.update(cx, |session, cx| {
+            session.heads_through(fed);
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        cx.run_until_parked();
+        (session, heads)
+    };
+    let since = |session: &Entity<Session>, cx: &mut TestAppContext| {
+        let gone = stopped_at(Unmet::Unlinked);
+        session.update(cx, |session, cx| session.direct_moved(&gone, cx));
+        match state(session, cx).link {
+            Link::Away(Silence::Absent { answered }) => answered,
+            other => panic!("{other:?}"),
+        }
+    };
+    let (never, _heads) = run(false, cx);
+    assert_eq!(since(&never, cx), None, "it never answered this device");
+    let (left, _heads) = run(true, cx);
+    let (after_a_crash, _heads) = run(false, cx);
+    assert_eq!(since(&after_a_crash, cx), None, "an older time was said");
+    left.update(cx, |session, cx| session.keeps_when_it_answered(cx));
+    let heard = chain(&left, cx).read_with(cx, |chain, _| chain.heard);
+    let (next, _heads) = run(false, cx);
+    assert_eq!(since(&next, cx), Some(heard));
 }
 
 #[gpui_kit::test]

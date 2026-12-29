@@ -12,7 +12,7 @@ use super::super::consent::{Signing, Takes};
 use super::node::{Answered, Node};
 use super::*;
 use crate::backend::blobs::Fetch;
-use crate::backend::views::Component;
+use crate::backend::views::{Component, Components};
 use crate::contract::{Describer, Unanswered, ViewRunner};
 
 type Description = Option<methods::Description>;
@@ -199,6 +199,22 @@ pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire:
         Ok(Some(said)) if said == methods::Description::default() => Takes::Nothing,
         Ok(Some(said)) => Takes::Away(said),
     })
+}
+
+/// Keeps on this device what says of a program's ops what they take away, as a pane shows its view: [`takes`] judges one
+/// sent while no node is reached by it.
+pub(in crate::runtime) async fn read_ahead(components: Arc<Components>, code: abi::BlobId) {
+    let read = components
+        .one(code, false, Component::Warning, |_| {})
+        .await;
+    if let Err(error) = read {
+        tracing::info!(
+            target: "ducktape::app",
+            reason = "warning_unread",
+            error = %error,
+            "a program's own warnings were not read ahead"
+        );
+    }
 }
 
 async fn module(
@@ -633,6 +649,31 @@ pub(super) mod tests {
             let read = takes(&node(&network), &signing(program, vec![1])).await;
             assert_eq!(read, Ok(expected), "{program}");
         }
+    }
+
+    #[tokio::test]
+    async fn what_an_op_takes_away_is_said_while_no_node_is_reached_once_a_pane_showed_its_program()
+    {
+        let warns = wat::parse_str(warns()).unwrap();
+        let section = (::describe::WARNING_SECTION, &warns[..]);
+        let (served, code, cached) = serving_sections(&[section], Vec::new());
+        let network = Network::new();
+        let program = "takes-ahead";
+        (network.roster).list_for_test(crate::backend::views::Program {
+            name: program.into(),
+            code,
+            bare: false,
+        });
+        let components = |client: RpcClient| Arc::new(Components::new(client, "ahead#1", true));
+        let nowhere = || RpcClient::new("http://127.0.0.1:9");
+        network.connection.lock().unwrap().components = Some(components(nowhere()));
+        let asks = || async { takes(&node(&network), &signing(program, vec![1])).await };
+        assert!(asks().await.is_err(), "nothing says what it takes away");
+        read_ahead(components(served.node.client.clone()), code).await;
+        drop(served);
+        let said = asks().await;
+        let _ = std::fs::remove_file(&cached);
+        assert_eq!(said, Ok(Takes::Away(warning())));
     }
 
     #[tokio::test]

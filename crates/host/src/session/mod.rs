@@ -27,6 +27,7 @@ mod prefs;
 mod rail;
 mod screen;
 mod seats;
+mod silence;
 mod slice;
 pub mod slot_feed;
 mod teardown;
@@ -72,6 +73,7 @@ pub use prefs::{
 pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
+pub use silence::Silence;
 pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};
 pub use teardown::{GivenUp, Phase, Teardown, TeardownEvent, TeardownState};
 pub use toast::{SHOWN_FOR, Toast};

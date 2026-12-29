@@ -446,10 +446,10 @@ fn how_the_node_is(states: &NodeStates, t: Tongue) -> Words {
     match (&states.own_node, &states.link) {
         (Some(down), _) => down.state(t),
         (None, Link::Connected) => say!(t, in_sync),
-        (None, Link::Reconnecting) => say!(t, reconnecting),
-        (None, Link::Offline | Link::Disconnected(_) | Link::Down(_)) => {
-            say!(t, disconnected)
+        (None, Link::Away(silence)) => {
+            (silence.caption(&states.network, t)).unwrap_or_else(|| say!(t, reconnecting))
         }
+        (None, Link::Disconnected(_) | Link::Down(_)) => say!(t, disconnected),
     }
 }
 

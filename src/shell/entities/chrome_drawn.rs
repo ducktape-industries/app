@@ -12,7 +12,8 @@ use crate::runtime::{RailRow, Seat, Shown};
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
 use ducktape_host::session::{
-    Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Standing, networks_of,
+    Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Silence, Standing,
+    networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
@@ -141,12 +142,12 @@ pub(crate) struct NetworksDrawn {
 pub(crate) struct HeadDrawn {
     pub(crate) dark: bool,
     pub(crate) network: String,
-    /// The app reaches for its node again.
-    pub(crate) reached_for: bool,
+    /// The app reaches for its node again: what is known of why it does not answer.
+    pub(crate) silence: Option<Silence>,
 }
 
-/// What lays the parts out: the view in the sidebar's slot, with its seat once the network's programs
-/// could be read, and how the node in use is away, with the refusal the sidebar says over its rows.
+/// What lays the parts out: the view in the sidebar's slot, with its seat once the network's programs could be read, and
+/// how the node in use is away, with the refusal or the silence the sidebar says over its rows.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ChromeFrame {
     pub(crate) layout: DrawnLayout,
@@ -154,6 +155,7 @@ pub(crate) struct ChromeFrame {
     pub(crate) hosted: Option<(u64, Option<Entity<Seat>>)>,
     pub(crate) away: Option<Away>,
     pub(crate) refused: Option<Refused>,
+    pub(crate) silence: Option<(String, Silence)>,
 }
 
 /// The entities a window's chrome is derived from.
@@ -215,14 +217,21 @@ impl ChromeSources {
             return None;
         }
         match rail.link_shown(&session.link) {
-            Link::Reconnecting => Some(Away::ReachedFor),
+            Link::Away(_) => Some(Away::ReachedFor),
             Link::Disconnected(_) => Some(Away::Refused),
             Link::Down(down) => Some(match down.waits_for_a_press() {
                 true => Away::Refused,
                 false => Away::ReachedFor,
             }),
-            Link::Connected | Link::Offline => None,
+            Link::Connected => None,
         }
+    }
+
+    /// What is known of why the node in use does not answer, while the app reaches for it again.
+    fn silence(&self, reads: &Reads) -> Option<Silence> {
+        let link = (reads.read(&self.rail)).link_shown(&reads.read(&self.session).get().link);
+        let reached_for = self.away(reads) == Some(Away::ReachedFor);
+        link.silence().filter(|_| reached_for).cloned()
     }
 
     fn refused(&self, reads: &Reads) -> Option<Refused> {
@@ -346,7 +355,7 @@ impl ChromeSources {
         HeadDrawn {
             dark: reads.read(&self.prefs).get().dark(),
             network: reads.read(&self.session).get().network.clone(),
-            reached_for: self.away(reads) == Some(Away::ReachedFor),
+            silence: self.silence(reads),
         }
     }
 
@@ -362,6 +371,10 @@ impl ChromeSources {
             }),
             away: self.away(reads),
             refused: self.refused(reads),
+            silence: self.silence(reads).map(|silence| {
+                let network = reads.read(&self.session).get().network.clone();
+                (network, silence)
+            }),
         }
     }
 

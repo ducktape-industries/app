@@ -443,6 +443,10 @@
     "Its computer has an internet address of its own. A firewall there has to let UDP {port} in.",
     "그 컴퓨터는 자기 인터넷 주소가 있습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."
   ],
+  "its_computer_is_asleep_off": [
+    "Its computer is asleep, off or not on the internet.",
+    "그 컴퓨터가 잠들었거나, 꺼져 있거나, 인터넷에 연결돼 있지 않습니다."
+  ],
   "its_level_unread": [
     "Its level is unread: {why}",
     "보관 수준을 읽지 못했습니다: {why}"
@@ -650,10 +654,6 @@
   "node_had_way_in_open": [
     "The node had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data.",
     "노드 쪽 문은 열려 있었습니다. 이 휴대폰이 지금 쓰는 네트워크가 막는 것 같으니 다른 와이파이나 모바일 데이터로 바꿔 보세요."
-  ],
-  "node_is_off_or_its": [
-    "The node is off, or its computer is not on the internet.",
-    "노드가 꺼져 있거나, 그 컴퓨터가 인터넷에 연결돼 있지 않습니다."
   ],
   "node_is_open_to_outside": [
     "The node is open to the outside by itself",
@@ -914,6 +914,10 @@
   "send": [
     "Send",
     "보내기"
+  ],
+  "server_that_tells_where_node": [
+    "The server that tells where the node is doesn't answer. This phone's network may block it, or it is down.",
+    "노드의 위치를 알려 주는 서버가 응답하지 않습니다. 이 휴대폰의 네트워크가 막고 있거나 그 서버가 멈춘 것입니다."
   ],
   "setting_up": [
     "Setting up…",

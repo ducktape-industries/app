@@ -2,7 +2,7 @@
 //! refused, a node asked again, and a tab from its top.
 use super::*;
 use ducktape_host::backend::{KeySeat, Layout, RecentEndpoint};
-use ducktape_host::session::{Link, SessionState};
+use ducktape_host::session::{Link, SessionState, Silence};
 use gpui_kit::{ClipboardItem, ClipboardWriteError};
 
 const HERE: &str = "https://north.example";
@@ -58,7 +58,7 @@ fn refused(shared: &Shared, cx: &mut VisualTestContext) {
 fn asked_again(id: &'static str, shared: &Shared, cx: &mut VisualTestContext) {
     click(id, cx);
     let link = (shared.session).read_with(cx, |session, _| session.get().link.clone());
-    assert_eq!(link, Link::Reconnecting);
+    assert_eq!(link, Link::Away(Silence::Unexplained));
     assert!(cx.debug_bounds(id).is_none(), "{id} stayed once pressed");
 }
 

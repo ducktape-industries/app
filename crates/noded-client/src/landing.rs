@@ -5,6 +5,7 @@
 use crate::wire::{self, Covers, Frame, Located, Receipt, Tip, TxFind, TxFound, salt};
 use crate::{Client, Error, Result, SignError, Signer};
 use abi::Refusal;
+use borsh::{BorshDeserialize, BorshSerialize};
 
 /// Where a write stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,8 +109,9 @@ pub enum Landed {
     Unsigned(SignError),
 }
 
-/// One write to one network, held until it lands: its op, and the frame it was last signed as.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One write to one network, held until it lands: its op, and the frame it was last signed as. A writer that may end
+/// before it does keeps it [`at rest`](Landing::at_rest).
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Landing {
     network: Vec<u8>,
     target: String,
@@ -152,15 +154,27 @@ impl Landing {
         Some(Landed::Unknown { frame })
     }
 
+    /// As another writer takes it up: its frame is looked up on the first head that one hears.
+    pub fn at_rest(&self) -> Self {
+        Self {
+            sent: 0,
+            ..self.clone()
+        }
+    }
+
     fn let_go(&self, error: Error) -> Result<Landed> {
         self.unknown_if_a_node_may_hold_it().ok_or(error)
     }
 
-    pub async fn on_head(
+    /// Its step on `tip`. Each frame it signs is `signed`, as one a node may hold, before it is sent, so whoever keeps
+    /// it there signs no second one for a write its end left out. One that is not to be sent (`false`) is let go, and
+    /// the next head signs another.
+    pub async fn on_head<Kept: Future<Output = bool>>(
         &mut self,
         client: &Client,
         signer: &dyn Signer,
         tip: Tip,
+        signed: impl Fn(Landing) -> Kept,
     ) -> Option<Landed> {
         let mut next = on_head(self.holding(), tip.height);
         loop {
@@ -172,7 +186,7 @@ impl Landing {
                 }
                 Next::Sign => {
                     let payload = self.payload.clone();
-                    let signed = wire::sign(
+                    let frame = wire::sign(
                         signer,
                         &self.network,
                         tip,
@@ -181,11 +195,20 @@ impl Landing {
                         payload,
                     )
                     .await;
-                    match signed {
+                    match frame {
                         Ok(frame) => {
                             self.frame = Some(frame);
                             self.may_be_held = false;
-                            Next::Send
+                            let once_sent = Self {
+                                may_be_held: true,
+                                ..self.at_rest()
+                            };
+                            if signed(once_sent).await {
+                                Next::Send
+                            } else {
+                                self.frame = None;
+                                Next::Wait
+                            }
                         }
                         Err(refused) => return Some(Landed::Unsigned(refused)),
                     }
@@ -223,7 +246,9 @@ pub async fn land(client: &Client, signer: &dyn Signer, mut landing: Landing) ->
                         height: head.height,
                         id: head.id,
                     };
-                    if let Some(landed) = landing.on_head(client, signer, tip).await {
+                    let kept_nowhere = |_| std::future::ready(true);
+                    let landed = landing.on_head(client, signer, tip, kept_nowhere).await;
+                    if let Some(landed) = landed {
                         return Ok(landed);
                     }
                 }

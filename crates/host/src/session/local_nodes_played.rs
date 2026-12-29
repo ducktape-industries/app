@@ -12,8 +12,8 @@ use noded_client::wire::OnRouter;
 
 use super::super::tests::{Heads, heads, session, source};
 use super::super::{
-    Down, Failure, KnownState, Link, Outside, Prefs, Renewal, Session, SessionState, Slice,
-    StatusSource, known_networks, telling,
+    Down, Failure, KnownState, Link, Outside, Prefs, Renewal, Session, SessionState, Silence,
+    Slice, StatusSource, known_networks, telling,
 };
 use super::{LocalNodes, NodeHere, NodeRun, Removal};
 use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
@@ -563,7 +563,7 @@ fn a_node_that_refuses_its_network_is_said_and_one_press_renews_it_and_opens_the
     played.started("/a");
     cx.run_until_parked();
     let (session, heads) = unanswered_on(ADDRESS, home(), cx);
-    assert_eq!(link(&session, cx), Link::Reconnecting);
+    assert_eq!(link(&session, cx), Link::Away(Silence::Unexplained));
     played.ended(refuses_its_network());
     cx.run_until_parked();
     assert_eq!(link(&session, cx), Link::Down(failed(None)));
@@ -641,14 +641,22 @@ fn a_network_no_node_of_this_computer_holds_is_away_as_before_and_its_press_move
     let founded_again = ("home-net".to_owned(), 8);
     for (origin, network) in [(SOMEWHERE_ELSE, home()), (ADDRESS, founded_again)] {
         let (session, heads) = unanswered_on(origin, network, cx);
-        assert_eq!(link(&session, cx), Link::Reconnecting, "{origin}");
+        assert_eq!(
+            link(&session, cx),
+            Link::Away(Silence::Unexplained),
+            "{origin}"
+        );
         heads.cut();
         cx.run_until_parked();
         let away = link(&session, cx);
         assert!(matches!(away, Link::Disconnected(_)), "{away:?}");
         press(&session, cx);
         assert!(played.asked().is_empty(), "{origin}");
-        assert_eq!(link(&session, cx), Link::Reconnecting, "{origin}");
+        assert_eq!(
+            link(&session, cx),
+            Link::Away(Silence::Unexplained),
+            "{origin}"
+        );
     }
 }
 
@@ -910,7 +918,7 @@ fn a_node_the_app_does_not_run_is_followed_as_it_comes_up_and_goes_down_and_neve
 ) {
     let (played, nodes) = launched_beside(apart(Stands::Runs), cx);
     let (session, heads) = unanswered_on(ADDRESS, home(), cx);
-    assert_eq!(link(&session, cx), Link::Reconnecting);
+    assert_eq!(link(&session, cx), Link::Away(Silence::Unexplained));
     played.looked(refused_apart());
     cx.run_until_parked();
     assert_eq!(link(&session, cx), Link::Down(down_apart(None)));
@@ -945,7 +953,11 @@ fn a_node_the_app_does_not_run_is_the_networks_only_at_the_address_it_answers_at
     ];
     for (origin, network) in others {
         let (session, _heads) = unanswered_on(origin, network, cx);
-        assert_eq!(link(&session, cx), Link::Reconnecting, "{origin}");
+        assert_eq!(
+            link(&session, cx),
+            Link::Away(Silence::Unexplained),
+            "{origin}"
+        );
         press(&session, cx);
         assert!(played.asked().is_empty(), "{origin}");
     }

@@ -354,9 +354,10 @@ pub(in crate::shell) fn polled(
 }
 
 pub(in crate::shell) fn reconnecting(app: &Entities, native: &mut VisualTestContext) {
+    use ducktape_host::session::{Link, Silence};
     app.session.update(native, |session, cx| {
         let mut state = session.get().clone();
-        state.link = ducktape_host::session::Link::Reconnecting;
+        state.link = Link::Away(Silence::Unexplained);
         session.seed(state, cx);
     });
     native.run_until_parked();

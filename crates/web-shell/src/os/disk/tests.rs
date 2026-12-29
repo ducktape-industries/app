@@ -194,6 +194,18 @@ async fn a_path_one_tab_holds_waits_in_the_other_until_it_is_let_go() {
 }
 
 #[wasm_bindgen_test]
+async fn a_path_one_tab_holds_is_free_to_no_other_until_it_is_let_go() {
+    let path = Path::new("/web/config/writes.turn");
+    let (first, second) = (a_tab().await, a_tab().await);
+    let held = first.hold_if_free(path).await.expect("asked");
+    assert!(held.is_some());
+    let taken = second.hold_if_free(path).await.expect("asked");
+    assert!(taken.is_none());
+    drop(held);
+    second.hold(path).await.expect("held once the first let go");
+}
+
+#[wasm_bindgen_test]
 async fn the_files_of_a_page_that_only_reads_are_its_own_and_go_with_it() {
     let (page, path) = (Passing::default(), Path::new("/web/config/known.json"));
     for more in [b"one".to_vec(), b" two".to_vec()] {

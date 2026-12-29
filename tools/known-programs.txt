@@ -40,6 +40,7 @@ notifications crates/host/src/runtime/kernel/reads.rs How far the person read he
 # Ways to a network.
 crosspond crates/host/src/runtime/roster.rs Which linked network a link opens on, and that both sides confirm it.
 crosspond crates/host/src/runtime/kernel/node/outbox.rs A write of a guest goes out through their own network.
+crosspond crates/host/src/runtime/kernel/node/outbox/shelf.rs That write, kept on the device with the link it goes over.
 crosspond crates/host/src/teardown/chain.rs A network that ends with this computer closes its links and tells the others.
 identity crates/host/src/teardown/chain.rs The same: whether this key is its account's last.
 validators crates/host/src/teardown/chain.rs The same: whether the network ends with this computer.

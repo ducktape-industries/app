@@ -203,7 +203,10 @@ impl Snapshot {
         let trouble = match (session.connecting, session.connected, &session.link) {
             (true, _, _) => Some(say!(t, reaching_dots, reaching)),
             (false, false, _) => Some(say!(t, not_connected)),
-            (false, true, Link::Reconnecting | Link::Offline) => Some(say!(t, reconnecting_dots)),
+            (false, true, Link::Away(silence)) => {
+                let known = silence.caption(&session.network, t);
+                Some(known.unwrap_or_else(|| say!(t, reconnecting_dots)))
+            }
             (false, true, Link::Disconnected(_)) => Some(say!(t, disconnected)),
             (false, true, Link::Down(down)) => Some(down.state(t)),
             (false, true, Link::Connected) => None,

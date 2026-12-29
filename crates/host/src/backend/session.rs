@@ -339,6 +339,15 @@ impl NetworkSeat {
         self.open().is_some()
     }
 
+    /// The signer of the key `public` here, which signs while that key is the one open.
+    pub fn signer_of(&self, scheme: abi::Scheme, public: Vec<u8>) -> Seated {
+        Seated {
+            seat: self.clone(),
+            scheme,
+            public,
+        }
+    }
+
     pub fn device_keys(&self) -> Vec<String> {
         (self.seats.seats().get(&self.chain)).map_or_else(Vec::new, |seat| seat.device.clone())
     }
@@ -611,6 +620,17 @@ pub struct Seated {
     public: Vec<u8>,
 }
 
+impl Seated {
+    fn open(&self) -> Option<Arc<dyn noded_client::Signer>> {
+        (self.seat.open()).filter(|key| key.public_key() == self.public)
+    }
+
+    /// Whether its key is the one open now.
+    pub fn is_open(&self) -> bool {
+        self.open().is_some()
+    }
+}
+
 impl noded_client::Signer for Seated {
     fn scheme(&self) -> abi::Scheme {
         self.scheme
@@ -627,7 +647,7 @@ impl noded_client::Signer for Seated {
         namespace: &'a [u8],
         message: &'a [u8],
     ) -> rt::Fut<'a, Result<Vec<u8>, SignError>> {
-        let key = (self.seat.open()).filter(|key| key.public_key() == self.public);
+        let key = self.open();
         Box::pin(async move {
             match key {
                 Some(key) => key.sign(namespace, message).await,

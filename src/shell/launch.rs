@@ -299,7 +299,10 @@ fn booted(
         // the one hook every quit path reaches
         let nets = (kept_until_quit.as_ref()).map(|(_, entities)| entities.nets.read(cx).held());
         let left = (nets.into_iter().flatten())
-            .flat_map(|net| net.seats.update(cx, |seats, cx| seats.quit(cx)))
+            .flat_map(|net| {
+                (net.session).update(cx, |session, cx| session.keeps_when_it_answered(cx));
+                net.seats.update(cx, |seats, cx| seats.quit(cx))
+            })
             .collect();
         let registrar = push::Registered::take(cx);
         let kept = (registrar, kept_until_quit.take());

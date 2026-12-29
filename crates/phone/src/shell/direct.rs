@@ -27,7 +27,7 @@ pub(super) fn rows(
     };
     let ink = match direct {
         Direct::Opening | Direct::Open => palette.muted(),
-        Direct::Barred | Direct::Absent | Direct::Failed(_) => palette.danger(),
+        Direct::Absent | Direct::Barred | Direct::Unlisted | Direct::Failed(_) => palette.danger(),
     };
     let (title, said) = this_end(direct, door.as_ref(), t);
     let link = Row::new("network/link", "icons/smartphone.svg", title, palette)
@@ -58,7 +58,8 @@ fn this_end(direct: &Direct, door: Option<&Door>, t: Tongue) -> (Words, Option<W
             return (title, Some(said));
         }
         Direct::Barred => barred(door, t),
-        Direct::Absent => say!(t, node_is_off_or_its),
+        Direct::Absent => say!(t, its_computer_is_asleep_off),
+        Direct::Unlisted => say!(t, server_that_tells_where_node),
         Direct::Failed(why) => why.said(t),
     };
     let title = say!(t, no_link_to_node);
@@ -170,7 +171,12 @@ mod tests {
             );
         }
         let (_, absent) = this_end(&Direct::Absent, None, Tongue::brought("ko"));
-        assert!(absent.unwrap().to_string().starts_with("노드가 꺼져"));
+        assert!(
+            absent
+                .unwrap()
+                .to_string()
+                .starts_with("그 컴퓨터가 잠들었거나")
+        );
     }
 
     #[test]

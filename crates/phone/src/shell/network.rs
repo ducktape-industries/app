@@ -17,7 +17,7 @@ use ducktape_host::session::{
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, Stateful, Styled as _, Window, div, px,
 };
 use view_wire::menus::Menu;
@@ -32,13 +32,23 @@ pub(super) fn key(network: &KnownNetwork) -> &'static str {
     intern(&named.unwrap_or_else(|| network.node().to_owned()))
 }
 
-/// How the network in hand fails to answer, while it does.
-pub(super) fn trouble(network: &KnownNetwork, session: &SessionState, t: Tongue) -> Option<Words> {
+/// How the network in hand fails to answer, while it does: in red where only a person mends it.
+pub(super) fn trouble(
+    network: &KnownNetwork,
+    session: &SessionState,
+    palette: Palette,
+    t: Tongue,
+) -> Option<(Words, Hsla)> {
     let link = network.current().then_some(&session.link)?;
     match link {
-        Link::Reconnecting => Some(say!(t, not_answering_trying_again)),
-        Link::Connected | Link::Offline | Link::Disconnected(_) | Link::Down(_) => {
-            link.lost().map(|why| say!(t, disconnected_why, why))
+        Link::Away(silence) => {
+            let known = silence.caption_in_full(&session.network, t);
+            let said = known.unwrap_or_else(|| say!(t, not_answering_trying_again));
+            Some((said, palette.muted()))
+        }
+        Link::Connected | Link::Disconnected(_) | Link::Down(_) => {
+            let why = link.lost()?;
+            Some((say!(t, disconnected_why, why), palette.danger()))
         }
     }
 }
@@ -283,7 +293,7 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
         let said = say!(t, founded_day, day);
         (said, palette.muted())
     });
-    let trouble = trouble(network, session, t).map(|said| (said, palette.danger()));
+    let trouble = trouble(network, session, palette, t);
     let under = trouble.or(founded).map(|(said, ink)| {
         let under = palette
             .text(look::SECONDARY, FontWeight::NORMAL, ink)

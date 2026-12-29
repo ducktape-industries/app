@@ -98,7 +98,7 @@ pub use networks::{
 };
 pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]
-pub(crate) use networks::{note_block_time, note_face, note_picture, verified_in};
+pub(crate) use networks::{note_answered, note_block_time, note_face, note_picture, verified_in};
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};
 #[cfg(any(test, feature = "test-support"))]

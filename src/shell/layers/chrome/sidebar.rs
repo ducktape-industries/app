@@ -1,6 +1,6 @@
 //! The sidebar's column: down the left of the Sidebar layout's console, and the whole of the control center. The
-//! network's name, why its node refused the app (`refused.rs`), Search, the `sidebar` program's view in its slot, and a
-//! footer: each but the slot a cached part, so the program's view waking draws none of them.
+//! network's name, why its node is away or refused the app (`refused.rs`), Search, the `sidebar` program's view in its
+//! slot, and a footer: each but the slot a cached part, so the program's view waking draws none of them.
 
 use super::{
     Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, SIDEBAR_FOOTER_HEIGHT,
@@ -8,14 +8,24 @@ use super::{
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
-use crate::shell::ink::{Ink, sans, words};
+use crate::shell::ink::{self, Ink, sans, words};
 use crate::shell::{layout, theme};
-use ducktape_host::locale::Words;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
+use ducktape_host::session::Silence;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const TURNING: f32 = 12.;
+
+/// Why `network`'s node does not answer, over the rows and across them, once that is known.
+fn why_it_is_away(network: &str, silence: &Silence, ink: &Ink, t: Tongue) -> Option<Stateful<Div>> {
+    let said = silence.caption_in_full(network, t)?;
+    let why = silence.why(network, t)?;
+    let row = away_in_words(Some(said), ink, t).id("sidebar/away");
+    let row = row.px(px(14.)).py(px(8.)).flex_shrink_0();
+    Some(row.aria_description(why.clone()).tooltip(ink::tip(why)))
+}
 
 impl Chrome {
     pub(super) fn sidebar(
@@ -26,6 +36,8 @@ impl Chrome {
     ) -> AnyElement {
         let ink = &Ink::of(ducktape_host::theme::chosen(cx), frame.dark);
         let beside_a_desk = frame.layout == crate::shell::layouts::DrawnLayout::Sidebar;
+        let silent = (frame.silence.as_ref())
+            .and_then(|(network, silence)| why_it_is_away(network, silence, ink, Tongue::of(cx)));
         let room = self.refused_room(ink, window, cx);
         let (down, taken) = room
             .as_ref()
@@ -40,7 +52,7 @@ impl Chrome {
             .id("sidebar")
             .control(
                 Role::Navigation,
-                say!(ducktape_host::locale::Tongue::of(cx), networks_and_programs),
+                say!(Tongue::of(cx), networks_and_programs),
             )
             .size_full()
             .flex()
@@ -69,6 +81,7 @@ impl Chrome {
                             .min_w_0()
                             .flex()
                             .flex_col()
+                            .children(silent)
                             .child(
                                 div().flex_1().min_h_0().relative().overflow_hidden().child(
                                     div()
@@ -105,7 +118,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let lights = theme::traffic_lights(window);
         div()
             .relative()
@@ -121,11 +134,12 @@ impl Chrome {
                     .truncate()
                     .child(words("sidebar/network", Words::as_is(drawn.network))),
             )
-            .children(away_in_words(drawn.reached_for, &ink, t).map(|words| {
+            .children(drawn.silence.map(|silence| {
                 let circle = loading_circle(px(TURNING), ink.muted);
+                let unexplained = silence == Silence::Unexplained;
                 (div().flex().flex_shrink_0().items_center().gap(px(6.)))
                     .child(circle)
-                    .child(words)
+                    .children(unexplained.then(|| away_in_words(None, &ink, t)))
             }))
             .into_any_element()
     }
@@ -150,7 +164,7 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let foot = |(button, menu): (Stateful<Div>, Option<AnyElement>)| {
             Self::footed(button.h_full().px(px(8.)), menu)
         };

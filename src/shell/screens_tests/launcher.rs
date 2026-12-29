@@ -261,8 +261,9 @@ fn a_key_that_waits_for_a_node_that_failed_here_is_not_blamed_and_one_press_rene
 ) {
     use crate::shell::layers::tests::{drawn, named, open_console, press};
     use ducktape_host::locale::Phrase;
-    use ducktape_host::session::{Link, NodeRun};
-    let (app, _, _view, mut native) = open_console(on_home_net(Link::Reconnecting), cx);
+    use ducktape_host::session::{Link, NodeRun, Silence};
+    let (app, _, _view, mut native) =
+        open_console(on_home_net(Link::Away(Silence::Unexplained)), cx);
     let refuses = "the protocol trust record could not be read or installed";
     let failed = NodeRun::Failed {
         said: Phrase::as_is(refuses),
@@ -341,8 +342,8 @@ fn a_node_started_outside_ducktape_is_said_with_its_last_error_and_what_the_pres
 #[gpui_kit::test]
 fn a_key_that_waits_for_another_computers_node_says_the_network_is_away(cx: &mut TestAppContext) {
     use crate::shell::layers::tests::{drawn, named, open_console};
-    use ducktape_host::session::Link;
-    let (_, _, _view, mut native) = open_console(on_home_net(Link::Reconnecting), cx);
+    use ducktape_host::session::{Link, Silence};
+    let (_, _, _view, mut native) = open_console(on_home_net(Link::Away(Silence::Unexplained)), cx);
     let shown = drawn(&mut native);
     assert!(named(&shown, "Can't connect to home-net right now"));
     assert!(named(&shown, "Try again"));

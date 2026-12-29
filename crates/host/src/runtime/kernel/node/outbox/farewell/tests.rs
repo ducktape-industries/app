@@ -260,6 +260,17 @@ fn a_farewell_its_app_never_said_is_said_by_the_next_under_the_key_it_was_left_u
 }
 
 #[test]
+fn a_farewell_an_earlier_run_left_is_not_said_on_a_network_the_device_has_left_since() {
+    let stand = Stand::new();
+    let chain = format!("left#{:x}", rand::random::<u32>());
+    let path = kept::path(&chain);
+    left_by_an_earlier_run(&stand, &path, &op(&[1]));
+    let left = crate::runtime::forget_writes(&chain);
+    handle().block_on(left).unwrap();
+    assert!(left_there(&path).is_empty());
+}
+
+#[test]
 fn quitting_holds_no_seat_it_has_not_come_to() {
     let mut stand = Stand::new();
     stand.leaves(Some(op(&[1]))).unwrap();
