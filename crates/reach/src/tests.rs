@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use halo::Verdict;
-use halo::nat::{Internet, Kind, Router};
+use halo::nat::{Host, Internet, Kind, Router};
 use node_seal::reach::{Pass, Proof};
 use noded_client::ways::Opener as _;
 use quinn::udp::{RecvMeta, Transmit};
@@ -166,6 +166,20 @@ impl Home {
 }
 
 async fn member(context: &runtime::Context, internet: &Internet, pass: &Pass) -> Halo {
+    let member = quiet_member(context, internet, pass).await;
+    member.plane().lanes(vec![served()]);
+    member
+}
+
+fn served() -> Lane {
+    Lane {
+        id: 3,
+        ..lane_numbered_by_its_far_end(halo_lane::LANE)
+    }
+}
+
+/// A node that has yet to say which lanes it serves, so whoever opens a stream to it waits.
+async fn quiet_member(context: &runtime::Context, internet: &Internet, pass: &Pass) -> Halo {
     let node = PrivateKey::from_seed(NODE);
     let config = halo::Config {
         egress_bytes_per_sec: None,
@@ -178,10 +192,7 @@ async fn member(context: &runtime::Context, internet: &Internet, pass: &Pass) ->
             node: node.public_key(),
             invite: pass.invite_key().unwrap(),
         })),
-        lanes: Some(vec![Lane {
-            id: 3,
-            ..lane_numbered_by_its_far_end(halo_lane::LANE)
-        }]),
+        lanes: None,
     };
     let member = Halo::start(context, node, config).unwrap();
     let Ok(asked) = member.plane().streams(halo_lane::LANE, WAITING) else {
@@ -378,12 +389,26 @@ fn a_device_back_from_sleep_reaches_its_node_by_a_new_halo() {
 
 #[test]
 fn a_device_that_moved_to_another_network_is_linked_from_there_before_its_old_link_ends() {
+    is_linked_anew_before_its_old_link_ends(|host, _, internet| {
+        host.moves_behind(&Router::new(Kind::Cone, ELSEWHERE, internet))
+    });
+}
+
+#[test]
+fn a_device_whose_router_started_again_untold_is_linked_anew_before_its_old_link_ends() {
+    is_linked_anew_before_its_old_link_ends(|host, router, _| {
+        host.moves_untold(&router.started_again(ELSEWHERE))
+    });
+}
+
+fn is_linked_anew_before_its_old_link_ends(
+    moves: impl FnOnce(&Host, &Router, &Internet) -> io::Result<()>,
+) {
     runtime::Runner::default().start(|context| async move {
         let internet = Internet::default();
         let home = home(&context, &internet).await;
-        let host = Router::new(Kind::Cone, AWAY, &internet)
-            .behind(HALO)
-            .unwrap();
+        let router = Router::new(Kind::Cone, AWAY, &internet);
+        let host = router.behind(HALO).unwrap();
         let on = Sockets {
             udp: host.clone().into(),
             door: None,
@@ -397,14 +422,13 @@ fn a_device_that_moved_to_another_network_is_linked_from_there_before_its_old_li
             reported.wait_for(linked).await.unwrap();
             let mut way = streamed(&halo, &node).await;
             answered(&mut way).await;
-            let elsewhere = Router::new(Kind::Cone, ELSEWHERE, &internet);
-            host.moves_behind(&elsewhere).unwrap();
+            moves(&host, &router, &internet).unwrap();
             let went_along = asked(&mut way).await;
             let Err(ended) = went_along else {
                 return;
             };
-            let replaced = Some(&quinn::ConnectionError::LocallyClosed);
-            assert_eq!(lost(&ended), replaced, "no other link took its place");
+            let died = matches!(lost(&ended), None | Some(quinn::ConnectionError::TimedOut));
+            assert!(!died, "no other link took its place: {ended}");
             reported.wait_for(linked).await.unwrap();
             answered(&mut streamed(&halo, &node).await).await;
         };
@@ -464,6 +488,50 @@ fn a_link_that_outlived_the_background_keeps_its_streams() {
         answered(&mut way).await;
         answered(&mut away.opener.open().await.unwrap()).await;
         assert!(!away.reported.has_changed().unwrap(), "the link was let go");
+    });
+}
+
+#[test]
+fn a_link_that_stands_is_kept_until_its_node_answers_though_another_halo_links_first() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let mut home = home(&context, &internet).await;
+        home.member.hang_up().await;
+        let pass = Pass::read(&home.invite).unwrap();
+        home.member = quiet_member(&context.child("quiet"), &internet, &pass).await;
+        let node = invited(&home);
+        let device = PrivateKey::from_seed(DEVICE);
+        let start = |turn: u64| {
+            let context = context.child("device").with_attribute("turn", turn);
+            let udp = behind(Kind::Cone, AWAY, &internet);
+            started(&context, &device, &node, Sockets { udp, door: None })
+        };
+        let (halo, key) = start(0).unwrap();
+        asking(&halo, &key, &node, 0);
+        halo.linked(&key).await;
+        let (_learned, known) = watch::channel(invited(&home));
+        let report = watch::Sender::new(Reaching::Linked);
+        let again = Notify::new();
+        again.notify_one();
+        let (begins, mut begun) = mpsc::unbounded_channel();
+        let mut another = || -> io::Result<Started> {
+            let (next, key) = start(1)?;
+            begins.send(next.clone()).unwrap();
+            Ok((next, key))
+        };
+        let answered_after_all = async {
+            let next = begun.recv().await.unwrap();
+            next.linked(&key).await;
+            home.member.plane().lanes(vec![served()]);
+            assert!(carries(&halo, &key).await);
+        };
+        tokio::select! {
+            biased;
+            _ = followed(&again, &halo, &key, &known, &report, &mut another) => {
+                panic!("the link was let go");
+            }
+            () = answered_after_all => {}
+        }
     });
 }
 

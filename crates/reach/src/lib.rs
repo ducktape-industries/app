@@ -379,8 +379,9 @@ async fn kept(
 
 /// The halo that follows `halo` once the app is back from the background and `halo` no longer
 /// carries. Whether it does is asked of the link itself, since a process a call kept awake never
-/// lost it: another halo sets out at once and is let go when the node answers over the first. That
-/// the other does not link says nothing of the first.
+/// lost it: another halo sets out at once and is let go when the node answers over the first. The
+/// other takes its place once it is linked and the first fell silent. That it links says nothing of
+/// the first, whose answer may be the slower one, and neither does that it does not.
 async fn followed(
     again: &Notify,
     halo: &Halo,
@@ -397,9 +398,13 @@ async fn followed(
             return Ok(next);
         }
         asking(&next.0, &next.1, &known.borrow(), 0);
+        let silent = async {
+            next.0.linked(&next.1).await;
+            halo.strayed(node).await;
+        };
         let carries = tokio::select! {
             carries = carries(halo, node) => carries,
-            () = next.0.linked(&next.1) => false,
+            () = silent => false,
         };
         if !carries {
             return Ok(next);
