@@ -305,6 +305,31 @@ fn a_node_that_empties_shows_what_it_held_until_it_has_closed(cx: &mut gpui_kit:
     assert!(!painted(&mut pane.native, green()), "and lets it go closed");
 }
 
+#[gpui_kit::test]
+fn a_node_opens_from_nothing_though_one_it_holds_is_empty(cx: &mut gpui_kit::TestAppContext) {
+    let over_an_empty_one = |held: Option<f32>| {
+        let motion = wire::Motion {
+            height: Some(timing()),
+            ..Default::default()
+        };
+        let held = held.map(|held| {
+            let tall = still("held", div().w(px(80.)).h(px(held)).bg(green()));
+            [tall, moving("inner", div(), motion.clone(), Vec::new())]
+        });
+        let outer = held.into_iter().flatten().collect();
+        let outer = moving("outer", div(), motion.clone(), outer);
+        container("root", [outer, card()])
+    };
+    let mut pane = Pane::of(over_an_empty_one(None), cx);
+    pane.turns(over_an_empty_one(Some(120.)), cx);
+    assert_eq!(pane.card_at(), 0.);
+    frames(&mut pane.native, 12);
+    let on_its_way = pane.card_at();
+    assert!((20.0..100.).contains(&on_its_way), "{on_its_way}");
+    later(&mut pane.native);
+    assert_eq!(pane.card_at(), 120.);
+}
+
 fn within_another(held: Option<f32>) -> wire::Node {
     let motion = wire::Motion {
         height: Some(timing()),

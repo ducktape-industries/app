@@ -201,6 +201,7 @@ impl Fold {
             self.goes_on(&height, now);
         }
         let rests = height.map(|height| height.rests);
+        let rests = rests.or(self.empty.then_some(px(0.)));
         let moves = |asked: Pixels| rests != Some(asked);
         if self.asked.is_some_and(moves) {
             let under_way = &self.folds.under_way;
