@@ -199,6 +199,7 @@ mod tests {
         words_of.keep(&[network(3)]);
         assert_eq!(kept(), [hex_encode(&[3; 32])]);
         words_of.keep(&[]);
-        assert!(!path().exists());
+        let left = futures::executor::block_on(disk::latest(&path()));
+        assert_eq!(left.unwrap(), None);
     }
 }

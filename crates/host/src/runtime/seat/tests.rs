@@ -671,7 +671,7 @@ impl FakeNode {
         self.wait_until(|held| held.scheduled_asked >= asks);
     }
 
-    fn let_one_go(&self) {
+    pub(in crate::runtime) fn let_one_go(&self) {
         self.held.lock().unwrap().let_go += 1;
         self.changed.notify_all();
     }

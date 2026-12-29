@@ -8,9 +8,12 @@ use futures::FutureExt as _;
 use futures::channel::oneshot;
 use gpui_kit::TestAppContext;
 
-const WINDOW: (f32, f32) = (1728., 1117.);
-const PAGES_APART: f32 = WINDOW.0 + 24.;
-const SMALL: u32 = 600;
+/// A sixteenth of a device's, the window and the pictures a quarter as wide and high as on one: each is
+/// decoded several times over.
+const PICTURE_MEMORY: u64 = 4 << 20;
+const WINDOW: (f32, f32) = (432., 279.);
+const PAGES_APART: f32 = WINDOW.0 + 6.;
+const SMALL: u32 = 150;
 const SMALL_ONES: usize = 14;
 
 /// A picture a post carries, by the byte its blob's name repeats.
@@ -22,11 +25,11 @@ struct Posted {
 
 const FIRST: Posted = Posted {
     blob: 0xf1,
-    sides: (2764, 2568),
+    sides: (691, 642),
 };
 const SECOND: Posted = Posted {
     blob: 0xf2,
-    sides: (2764, 2784),
+    sides: (691, 696),
 };
 
 impl Posted {
@@ -81,7 +84,7 @@ impl Posted {
 }
 
 fn room() -> wire::Node {
-    let small = |at| Posted::small(at).node(div().size(px(240.)).flex_none());
+    let small = |at| Posted::small(at).node(div().size(px(60.)).flex_none());
     let style = div().absolute().inset_0().flex().flex_wrap();
     container_with_style(
         "room",
@@ -125,6 +128,7 @@ struct Post {
 impl Post {
     fn open(root: wire::Node, cx: &mut TestAppContext) -> Self {
         cx.update(gpui_kit::init);
+        crate::backend::hold_pictures_in(PICTURE_MEMORY);
         let mut held_back = Vec::new();
         let small = (0..SMALL_ONES).map(Posted::small);
         let posted: HashMap<u8, _> = (small.chain([FIRST, SECOND]))
@@ -200,14 +204,14 @@ impl Post {
         assert_eq!(self.bytes_held_of(front), front.whole_bytes());
         assert!(self.bytes_held_of(beside) > beside.whole_bytes() / 8);
         let held = self.native.update(|_, cx| crate::render::raster_bytes(cx));
-        assert!(held <= crate::backend::memory_bounds().picture_bytes);
+        assert!(held <= PICTURE_MEMORY);
     }
 }
 
 fn each_opens_in_front_of_the_other(first: Posted, second: Posted, cx: &mut TestAppContext) {
-    let every_small_one = SMALL_ONES * 512 * 512 * 4;
+    let every_small_one = SMALL_ONES * 128 * 128 * 4;
     let all = every_small_one + FIRST.whole_bytes() + SECOND.whole_bytes();
-    assert!(all as u64 > crate::backend::memory_bounds().picture_bytes);
+    assert!(all as u64 > PICTURE_MEMORY);
     let mut post = Post::open(gallery(FIRST), cx);
     post.lands(first);
     post.lands(second);
@@ -275,7 +279,7 @@ fn a_pane_out_of_sight_leaves_the_picture_memory_to_those_in_sight(cx: &mut Test
     const PROGRAM: &str = "pane-of-a-drawing";
     let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="red"/></svg>"#;
     let drawing = wire::ImageData::Encoded(drawing.to_vec());
-    let drawing = Posted::small(0).drawn_from(drawing, div().w(px(1700.)).h(px(1100.)));
+    let drawing = Posted::small(0).drawn_from(drawing, div().w(px(425.)).h(px(275.)));
     let of_its_own = |posted: Posted| {
         let whole = div().absolute().top_0().left_0().size_full();
         posted.drawn_from(wire::ImageData::Encoded(posted.png()), whole)
@@ -283,6 +287,7 @@ fn a_pane_out_of_sight_leaves_the_picture_memory_to_those_in_sight(cx: &mut Test
     let page = [FIRST, SECOND].map(of_its_own);
     let page = container_with_style("page", div().size_full().style().clone(), page);
     cx.update(gpui_kit::init);
+    crate::backend::hold_pictures_in(PICTURE_MEMORY);
     let network = Network::new();
     seat_drawn_once_for_test(&network, PROGRAM, 0, drawing);
     let window = cx.open_window(size(px(WINDOW.0), px(WINDOW.1)), |window, cx| {
@@ -324,15 +329,16 @@ fn a_pane_out_of_sight_leaves_the_picture_memory_to_those_in_sight(cx: &mut Test
 const EACH_FITS_ALONE: [Posted; 2] = [
     Posted {
         blob: 0xf3,
-        sides: (2764, 3200),
+        sides: (691, 800),
     },
     Posted {
         blob: 0xf4,
-        sides: (2764, 3100),
+        sides: (691, 775),
     },
 ];
-const ROW_HEIGHT: f32 = WINDOW.1 - 17.;
-const ROWS_APART: f32 = 100.;
+const ROW_HEIGHT: f32 = WINDOW.1 - 4.;
+const ROW_WIDTH: f32 = WINDOW.0 - 25.;
+const ROWS_APART: f32 = 25.;
 
 fn with_its_bytes(posted: Posted) -> wire::Node {
     let style = div().w_full().h(px(ROW_HEIGHT));
@@ -357,7 +363,7 @@ fn a_frame() -> wire::Node {
 
 fn two_rows(second: wire::Node) -> wire::Node {
     let row = |at: usize, held: wire::Node| {
-        let style = div().w(px(WINDOW.0 - 100.)).h(px(ROW_HEIGHT));
+        let style = div().w(px(ROW_WIDTH)).h(px(ROW_HEIGHT));
         let style = { style.mb(px(ROWS_APART)).flex_none() }.style().clone();
         container_with_style(&format!("row-{at}"), style, [held])
     };
@@ -371,6 +377,7 @@ fn drawings_of_the_row_a_scroll_brings_in_sight(is_framed: bool, cx: &mut TestAp
     const PROGRAM: &str = "frame-of-a-picture";
     let [first, second] = EACH_FITS_ALONE;
     cx.update(gpui_kit::init);
+    crate::backend::hold_pictures_in(PICTURE_MEMORY);
     let page = two_rows(match is_framed {
         true => a_frame(),
         false => with_its_bytes(second),
@@ -383,7 +390,7 @@ fn drawings_of_the_row_a_scroll_brings_in_sight(is_framed: bool, cx: &mut TestAp
         let network = Network::new();
         seat_drawn_once_for_test(&network, PROGRAM, 0, with_its_bytes(second));
         let frame = cx.new(|cx| Pane::on(network, PROGRAM, 2127, cx));
-        let body = Some((WINDOW.0 - 100., ROW_HEIGHT));
+        let body = Some((ROW_WIDTH, ROW_HEIGHT));
         frame.update(cx, |frame, cx| frame.place(window.into(), body, true, cx));
         let path = ["rows", "row-1", "frame"].map(named_id).to_vec();
         let framed = HashMap::from([(path, Framed::Seated(frame))]);
@@ -412,7 +419,7 @@ fn drawings_of_the_row_a_scroll_brings_in_sight(is_framed: bool, cx: &mut TestAp
     let drawn_by_the_scroll = native.update(|window, cx| {
         let before = drawings(cx);
         let wheel = gpui_kit::ScrollEvent {
-            position: point(px(WINDOW.0 - 50.), px(500.)),
+            position: point(px(WINDOW.0 - 12.), px(125.)),
             delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-ROW_HEIGHT - ROWS_APART))),
             ..Default::default()
         };

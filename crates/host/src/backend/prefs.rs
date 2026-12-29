@@ -292,9 +292,27 @@ pub fn load_memory_bounds() -> MemoryBounds {
     }
 }
 
+#[cfg(not(test))]
 pub fn memory_bounds() -> MemoryBounds {
     static BOUNDS: std::sync::OnceLock<MemoryBounds> = std::sync::OnceLock::new();
     *BOUNDS.get_or_init(load_memory_bounds)
+}
+
+/// A test's bounds are its own thread's, as its prefs are.
+#[cfg(test)]
+pub fn memory_bounds() -> MemoryBounds {
+    thread_local! {
+        static BOUNDS: MemoryBounds = load_memory_bounds();
+    }
+    BOUNDS.with(|bounds| *bounds)
+}
+
+/// The picture memory of a test whose pictures are small, set before it first looks at one.
+#[cfg(test)]
+pub fn hold_pictures_in(bytes: u64) {
+    let set = edit_prefs(move |prefs| prefs["memory"]["picture_bytes"] = serde_json::json!(bytes));
+    assert!(set.stands());
+    assert_eq!(memory_bounds().picture_bytes, bytes);
 }
 
 pub fn device_view_bytes() -> u64 {

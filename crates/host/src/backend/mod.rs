@@ -164,6 +164,8 @@ pub(crate) use networks::{load_opened, moves as network_moves, save_notices, sav
 pub(crate) use networks::{note_answered, note_block_time, note_face, note_picture, verified_in};
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};
+#[cfg(test)]
+pub use prefs::hold_pictures_in;
 #[cfg(any(test, feature = "test-support"))]
 pub use prefs::prefs_reads;
 pub use prefs::{

@@ -467,7 +467,8 @@ mod resource_limits {
 
     #[test]
     fn a_photo_larger_than_the_picture_memory_decodes_to_the_box_it_is_drawn_in() {
-        let (width, height) = (5712, 4284);
+        crate::backend::hold_pictures_in(4 << 20);
+        let (width, height) = (1428, 1071);
         assert!(!rgba_fits(width, height, picture_bytes()));
         let mut photo = Vec::new();
         image::RgbImage::from_pixel(width, height, image::Rgb([200, 60, 20]))
@@ -476,8 +477,8 @@ mod resource_limits {
                 image::ImageFormat::Jpeg,
             )
             .unwrap();
-        let drawn = decode_fitted(&photo, RasterFit::Inside(laid_out((2048, 2048)))).unwrap();
-        assert_eq!(drawn.size(), size(2048.into(), 1536.into()));
+        let drawn = decode_fitted(&photo, RasterFit::Inside(laid_out((512, 512)))).unwrap();
+        assert_eq!(drawn.size(), size(512.into(), 384.into()));
     }
 
     fn taken_upright(width: u32, height: u32) -> Vec<u8> {

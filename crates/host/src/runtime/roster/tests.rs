@@ -222,6 +222,7 @@ async fn a_listed_view_is_read_from_its_node_bare_or_out_of_its_program() {
         let (read, _) = node.network.view_code(code).await.unwrap().unwrap();
         assert_eq!(&*read, &view[..]);
     }
+    node.let_one_go();
     let unheld = node.network.view_code((blob_id(b"held nowhere"), true));
     assert!(unheld.await.is_err());
     let unconnected = Network::new()
