@@ -9,7 +9,7 @@ use super::{by_link, open_access};
 
 const SCHEME: &str = "duck://";
 /// What a page in a browser, or the system, hands a link to this app under.
-const HANDED_UNDER: [&str; 2] = [LINKS, "ducktape://"];
+const HANDED_UNDER: [&str; 3] = [LINKS, "ducktape://", SCHEME];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Brought {
@@ -28,17 +28,18 @@ impl Brought {
 }
 
 /// What `text` opens a network with, or why it does not. None where it is no such thing: an address, a link to a page
-/// of a network, or one to a program.
+/// of a network, or one to a program. Apple's systems write `duck:///#` for the `duck://#` access info begins with.
 pub fn brought(text: &str) -> Option<Result<Brought, Phrase>> {
     let brought = text.trim();
     let handed = (HANDED_UNDER.iter()).find_map(|under| brought.strip_prefix(under));
+    let handed = handed.map(|path| path.strip_prefix('/').unwrap_or(path));
     let handed = handed.map(|path| format!("{SCHEME}{path}"));
     let link = handed.as_deref().unwrap_or(brought);
     if names_a_network(link) {
         let link = NetworkLink::meant(link)?;
         return Some(link.map(Brought::Link).map_err(|refused| unread(&refused)));
     }
-    match Pass::read(brought) {
+    match Pass::read(link) {
         Ok(pass) => Some(Ok(Brought::Access(pass))),
         Err(Unread::Prefix) => None,
         Err(why) => Some(Err(phrase!(this_access_info_does_not, unread = why))),

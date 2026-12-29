@@ -53,11 +53,14 @@ fn a_nodes_access_is_replaced_only_by_its_own_higher_sequence() {
 }
 
 #[test]
-fn access_info_is_read_from_the_apps_link_and_the_older_ones_and_is_no_address() {
+fn access_info_is_read_from_the_apps_link_in_each_form_and_is_no_address() {
     let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
     let pass = pass(&node, 2, Some([5; 32]));
     let older = format!("{}#{}", publisher::LINKS, pass.write().to_ascii_uppercase());
-    for text in [pass.linked(), older, pass.write()] {
+    let link = pass.linked();
+    let handed = [publisher::LINKS, "duck:///", "ducktape://", "ducktape:///"]
+        .map(|under| link.replacen("duck://", under, 1));
+    for text in [link, older, pass.write()].into_iter().chain(handed) {
         let brought = brought(&format!(" {text}\n"));
         assert_eq!(brought, Some(Ok(Brought::Access(pass.clone()))));
         assert_eq!(noded_client::endpoint::endpoint_origin(&text), None);

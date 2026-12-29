@@ -89,6 +89,15 @@ fn an_opened_invite_reaches_its_network_with_no_press(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_invite_ios_hands_over_with_one_more_slash_reaches_its_network(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_a_network(cx);
+    let handed = invite().replacen("duck://", "duck:///", 1);
+    root.update(cx, |root, cx| root.take_link(handed.clone(), cx));
+    run_out(cx);
+    reaches(&root, &shared, &handed, cx);
+}
+
+#[gpui_kit::test]
 fn an_invite_pressed_in_a_view_reaches_its_network_too(cx: &mut TestAppContext) {
     let (root, shared, cx) = on_a_network(cx);
     let invite = invite();
