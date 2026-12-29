@@ -1,22 +1,26 @@
 //! A device that holds a network's link alone, the introducer that knows the network, and the network's computers.
 
 use std::collections::HashSet;
+use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::sync::Mutex;
 
-use finding::testkit::{self, FIRST, SECOND, founded_by, signed};
+use finding::testkit::{self, FIRST, SECOND, Set, founded_by, signed};
 use finding::{Answer, Ask, GoesBy};
 use futures::FutureExt as _;
 use halo::Verdict;
 use halo::nat::{Internet, Kind, Router};
 use noded_client::ways::Opener as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;
-use crate::tests::{AWAY, HALO, HOME, answered, answers, behind, introducer, linked, meeting};
+use crate::tests::{AWAY, HALO, HOME, answered, behind, introducer, linked, meeting};
 
 const PHONE: u64 = 21;
 const FIRST_COMPUTER: u64 = 2;
 const OTHER_COMPUTER: u64 = 3;
+/// Where a computer is that a link names beside the network's own.
+const BESIDE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 8);
 
 /// The keys an account of the network holds.
 #[derive(Clone, Default)]
@@ -52,16 +56,31 @@ struct Computer {
     _card: halo::Asking,
 }
 
-/// A computer of the network, whose card the introducer keeps while it is up.
-async fn computer(
+/// A computer of the network that `runs` it, which answers every question put to it.
+fn started(context: &runtime::Context, udp: halo::Udp, seed: u64, runs: Set, held: &Held) -> Halo {
+    gives(context, udp, seed, Some(card_of(seed, runs)), held)
+}
+
+fn card_of(seed: u64, runs: Set) -> finding::Found {
+    finding::Found {
+        card: signed(&founded_by(runs), 1, runs, seed),
+        since: testkit::seated(1, runs),
+        steps: Vec::new(),
+    }
+}
+
+/// A computer that gives `card` for its network's to whoever asks for that, and never says a word to them where it has
+/// none.
+fn gives(
     context: &runtime::Context,
-    internet: &Internet,
+    udp: halo::Udp,
     seed: u64,
+    card: Option<finding::Found>,
     held: &Held,
-) -> Computer {
+) -> Halo {
     let config = halo::Config {
         egress_bytes_per_sec: None,
-        udp: behind(Kind::Cone, HOME, internet),
+        udp,
         door: None,
         connections: Arc::default(),
         reach: halo::Https::shared(),
@@ -72,15 +91,56 @@ async fn computer(
             ..lane_numbered_by_its_far_end(halo_lane::LANE)
         }]),
     };
-    let identity = PrivateKey::from_seed(seed);
-    let introducers = seats(&[listed()]);
-    let meeting = introducers[0].key.clone();
-    assert_ne!(identity.public_key(), meeting, "it would link with itself");
-    let halo = Halo::start(&context.child("home"), identity, config).unwrap();
+    let context = context.child("home").with_attribute("computer", seed);
+    let halo = Halo::start(&context, PrivateKey::from_seed(seed), config).unwrap();
     let Ok(asked) = halo.plane().streams_taking_introduced(halo_lane::LANE) else {
         panic!("the lane is bound once");
     };
-    answers(asked);
+    tokio::spawn(answers(asked, card.map(|card| abi::encode(&card))));
+    halo
+}
+
+/// Answers each question of `asked`, and each request for the network's card with `card`.
+async fn answers(asked: halo::Streams<Arc<halo::Links>>, card: Option<Vec<u8>>) {
+    while let Some(asked) = asked.accept().await {
+        let card = card.clone();
+        tokio::spawn(async move {
+            let mut stream = Box::pin(asked.stream);
+            let mut begins = [0; 5];
+            while stream.read_exact(&mut begins).await.is_ok() {
+                if &begins == b"asked" {
+                    stream.write_all(b"answer").await.unwrap();
+                    continue;
+                }
+                let mut request = begins.to_vec();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                let Some(card) = &card else {
+                    return pending().await;
+                };
+                let length = card.len();
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n");
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(card).await.unwrap();
+            }
+        });
+    }
+}
+
+/// A computer of the network, whose card the introducer keeps while it is up.
+async fn computer(
+    context: &runtime::Context,
+    internet: &Internet,
+    seed: u64,
+    held: &Held,
+) -> Computer {
+    let introducers = seats(&[listed()]);
+    let meeting = introducers[0].key.clone();
+    let key = PrivateKey::from_seed(seed).public_key();
+    assert_ne!(key, meeting, "it would link with itself");
+    let udp = behind(Kind::Cone, HOME, internet);
+    let halo = started(context, udp, seed, FIRST, held);
     halo.coordinate(introducers);
     halo.linked(&meeting).await;
     let mut asking = halo.asking(&meeting).await.unwrap();
@@ -107,8 +167,27 @@ fn by_its_link() -> Network {
     Network {
         sought: Sought::Id(founded_by(FIRST).id().unwrap()),
         introducers: vec![listed()],
+        computers: Vec::new(),
         computer: None,
         let_in: false,
+    }
+}
+
+fn is_at(computer: u64, at: Ipv4Addr) -> ducklink::Computer {
+    ducklink::Computer {
+        key: testkit::computer(computer),
+        at: vec![format!("{at}:{HALO}")],
+    }
+}
+
+/// A network that lists nobody, as an invitation says where its computer is.
+fn gone_to() -> Network {
+    Network {
+        introducers: Vec::new(),
+        computers: vec![is_at(FIRST_COMPUTER, HOME)],
+        computer: None,
+        let_in: false,
+        ..let_in_by(FIRST_COMPUTER)
     }
 }
 
@@ -129,7 +208,7 @@ struct Phone {
     learned: watch::Sender<Network>,
     again: Arc<Notify>,
     reported: watch::Receiver<Reaching>,
-    known: watch::Receiver<Option<Known>>,
+    card: watch::Receiver<Option<ItsCard>>,
 }
 
 impl Phone {
@@ -139,7 +218,12 @@ impl Phone {
     }
 
     fn named(&self) -> Vec<u8> {
-        self.known.borrow().as_ref().unwrap().card.computer.clone()
+        let card = self.card.borrow();
+        card.as_ref().unwrap().known.card.computer.clone()
+    }
+
+    fn is_introduced(&self) -> bool {
+        self.card.borrow().as_ref().unwrap().is_introduced
     }
 }
 
@@ -158,14 +242,14 @@ fn away(internet: &Internet) -> impl Fn() -> io::Result<Sockets> + Clone + Send 
 fn phone(context: &runtime::Context, internet: &Internet, network: Network) -> Phone {
     let (opens, opened) = mpsc::unbounded_channel();
     let (learned, known) = watch::channel(network);
-    let (found, shown) = watch::channel(None);
+    let (card, shown) = watch::channel(None);
     let (report, reported) = watch::channel(Reaching::Seeking);
     let again: Arc<Notify> = Arc::default();
     let bound = Bound {
         known,
         opened,
         again: again.clone(),
-        found,
+        card,
     };
     let context = context.child("phone");
     let identity = PrivateKey::from_seed(PHONE);
@@ -179,7 +263,7 @@ fn phone(context: &runtime::Context, internet: &Internet, network: Network) -> P
         learned,
         again,
         reported,
-        known: shown,
+        card: shown,
     }
 }
 
@@ -197,6 +281,7 @@ fn a_network_hears_of_a_device_once_something_is_asked_and_links_with_it_once_an
         let heard_of = |home: &Halo| home.connected().iter().any(|linked| linked.key == device);
         assert!(!heard_of(&home.halo), "nothing was asked of it yet");
         assert_eq!(phone.named(), testkit::computer(FIRST_COMPUTER));
+        assert!(phone.is_introduced());
         answered(&mut phone.opener.open().await.unwrap()).await;
         assert_eq!(*phone.reported.borrow(), Reaching::Carried);
         let of_its_own = phone.opener.links(true).now_or_never();
@@ -244,6 +329,126 @@ fn a_device_turned_down_is_carried_as_a_new_one_is_once_it_knows_that_it_is_out(
 }
 
 #[test]
+fn a_device_comes_in_where_an_invitation_says_a_computer_is_with_nobody_to_introduce_it() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let mut phone = phone(&context, &internet, gone_to());
+        let not_there = |now: &Reaching| match now {
+            Reaching::Nowhere(nowhere) => *nowhere == Nowhere::NotThere,
+            now => *now == Reaching::Offline,
+        };
+        phone.reported.wait_for(not_there).await.unwrap();
+
+        let held = Held::default();
+        let udp = behind(Kind::Open, HOME, &internet);
+        let _home = started(&context, udp, FIRST_COMPUTER, FIRST, &held);
+        phone.again.notify_one();
+        phone.comes_to(Reaching::Carried).await;
+        assert_eq!(phone.named(), testkit::computer(FIRST_COMPUTER));
+        assert!(!phone.is_introduced());
+        answered(&mut phone.opener.open().await.unwrap()).await;
+
+        held.take(PHONE);
+        phone.learned.send_replace(Network {
+            let_in: true,
+            ..gone_to()
+        });
+        phone.opener.links(true).await;
+        answered(&mut phone.opener.open().await.unwrap()).await;
+    });
+}
+
+#[test]
+fn a_computer_of_another_network_than_the_invitation_names_opens_nothing() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let udp = behind(Kind::Open, HOME, &internet);
+        let _home = started(&context, udp, FIRST_COMPUTER, SECOND, &Held::default());
+        let mut phone = phone(&context, &internet, gone_to());
+        phone.comes_to(Reaching::Nowhere(Nowhere::Another)).await;
+        assert!(phone.card.borrow().is_none());
+        assert!(phone.opener.open().await.is_err());
+    });
+}
+
+#[test]
+fn a_device_let_in_passes_over_a_computer_that_hands_on_the_card_of_another() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let held = Held::default();
+        held.take(PHONE);
+        let handed_on = Some(card_of(FIRST_COMPUTER, FIRST));
+        let udp = behind(Kind::Open, BESIDE, &internet);
+        let _beside = gives(&context, udp, OTHER_COMPUTER, handed_on, &held);
+        let named = |computers| Network {
+            computers,
+            let_in: true,
+            ..gone_to()
+        };
+        let beside = is_at(OTHER_COMPUTER, BESIDE);
+        let mut phone = phone(&context, &internet, named(vec![beside.clone()]));
+        phone.comes_to(Reaching::Nowhere(Nowhere::Another)).await;
+        assert!(phone.card.borrow().is_none());
+        assert!(phone.opener.open().await.is_err());
+
+        let udp = behind(Kind::Open, HOME, &internet);
+        let _home = started(&context, udp, FIRST_COMPUTER, FIRST, &held);
+        let home = is_at(FIRST_COMPUTER, HOME);
+        phone.learned.send_replace(named(vec![beside, home]));
+        phone.reported.wait_for(linked).await.unwrap();
+        assert_eq!(phone.named(), testkit::computer(FIRST_COMPUTER));
+        answered(&mut phone.opener.open().await.unwrap()).await;
+    });
+}
+
+#[test]
+fn a_computer_that_never_says_whose_it_is_keeps_a_device_from_no_other() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let held = Held::default();
+        let udp = behind(Kind::Open, BESIDE, &internet);
+        let beside = gives(&context, udp, OTHER_COMPUTER, None, &held);
+        let device = PrivateKey::from_seed(PHONE);
+        let sockets = Sockets {
+            udp: behind(Kind::Open, AWAY, &internet),
+            door: None,
+        };
+        let lanes = vec![lane_numbered_by_its_far_end(halo_lane::LANE)];
+        let halo = halo_on(&context.child("phone"), &device, sockets, Some(lanes)).unwrap();
+        let halo = Arc::new(halo);
+        let network = Network {
+            computers: vec![is_at(OTHER_COMPUTER, BESIDE), is_at(FIRST_COMPUTER, HOME)],
+            ..gone_to()
+        };
+        let report = watch::Sender::new(Reaching::Seeking);
+        let way = Way {
+            halo: &halo,
+            network: &network,
+            introducers: Vec::new(),
+            to: &To::default(),
+            report: &report,
+        };
+        let home = PrivateKey::from_seed(FIRST_COMPUTER).public_key();
+        let mut goes = std::pin::pin!(way.goes_itself());
+        let away = tokio::select! {
+            biased;
+            _ = &mut goes => panic!("one is away and the other says nothing"),
+            sought = halo.sought_directly(&home) => sought,
+        };
+        assert!(away.is_err());
+        beside.linked(&device.public_key()).await;
+
+        let udp = behind(Kind::Open, HOME, &internet);
+        let computer = started(&context, udp, FIRST_COMPUTER, FIRST, &held);
+        computer.peer_at(&device.public_key(), vec![format!("{AWAY}:{HALO}")]);
+        let Ok((opened_at, Some(_))) = goes.await else {
+            panic!("the network's own computer is there now");
+        };
+        assert_eq!(opened_at, home);
+    });
+}
+
+#[test]
 fn a_link_nobody_registered_leads_nowhere_until_it_is_tried_again() {
     runtime::Runner::default().start(|context| async move {
         let internet = Internet::default();
@@ -280,6 +485,7 @@ fn an_introducer_that_had_its_say_is_asked_again_once_its_link_ended() {
         let identity = PrivateKey::from_seed(PHONE);
         let on = away(&internet)().unwrap();
         let halo = halo_on(&context.child("phone"), &identity, on, None).unwrap();
+        let halo = Arc::new(halo);
         halo.coordinate(introducers.clone());
         halo.linked(&introducer).await;
         let (_learned, mut known) = watch::channel(network.clone());
@@ -296,11 +502,12 @@ fn an_introducer_that_had_its_say_is_asked_again_once_its_link_ended() {
         way.waits(
             nowhere.clone(),
             std::slice::from_ref(&introducer),
+            &[],
             &mut known,
         )
         .await;
         let too_old = unreached(&[(introducer, Unfound::Unasked(Unasked::Older))]);
-        let mut waits = std::pin::pin!(way.waits(nowhere, &too_old, &mut known));
+        let mut waits = std::pin::pin!(way.waits(nowhere, &too_old, &[], &mut known));
         assert!(waits.as_mut().now_or_never().is_none());
         halo.coordinate(Vec::new());
         waits.await;
@@ -348,6 +555,6 @@ fn a_network_run_by_others_than_the_ones_a_device_knows_is_not_opened() {
         });
         let mut phone = phone(&context, &internet, network);
         phone.comes_to(Reaching::Nowhere(Nowhere::Another)).await;
-        assert!(phone.known.borrow().is_none());
+        assert!(phone.card.borrow().is_none());
     });
 }

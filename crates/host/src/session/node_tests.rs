@@ -328,7 +328,10 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     assert!(linked.contains("no answer came over the link"), "{linked}");
     assert!(!linked.contains("invite"), "{linked}");
     let unnamed = missed(true, &Reaching::Unmet(Vec::new()), cx);
-    assert!(unnamed.contains("names no server"), "{unnamed}");
+    assert!(
+        unnamed.contains("No server leads to this network"),
+        "{unnamed}"
+    );
     assert!(!unnamed.contains(promise), "{unnamed}");
     let at = "meet.example:9100".to_owned();
     let shut = |inside: bool| Reaching::Unmet(vec![(at.clone(), Unmet::Undialed { inside })]);

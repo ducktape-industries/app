@@ -1,5 +1,7 @@
+use ducklink::Computer;
 use finding::testkit::{self, FIRST, SECOND, founded_by};
 use node_seal::invite::Invite;
+use noded_client::wire::Whereabouts;
 
 use super::*;
 use crate::backend::known_by::note_card;
@@ -17,7 +19,7 @@ fn genesis() -> [u8; 32] {
 fn link(brings: Option<Lets>) -> NetworkLink {
     let card = card(false);
     let whole = card
-        .link(brings.clone().unwrap_or(Lets::OwnDevice))
+        .link(brings.clone().unwrap_or(Lets::OwnDevice), Vec::new())
         .unwrap();
     NetworkLink {
         brings: whole.brings.filter(|_| brings.is_some()),
@@ -43,9 +45,21 @@ fn card_of_a_listed_introducer() -> finding::Card {
     card
 }
 
-fn found_by(card: finding::Card) -> Known {
+/// `card` as an introducer gave it.
+fn found_by(card: finding::Card) -> ItsCard {
     let seated = card.seated.clone();
-    Known { card, seated }
+    ItsCard {
+        known: Known { card, seated },
+        is_introduced: true,
+    }
+}
+
+/// `card` as its own computer gave it.
+fn shown_by(card: finding::Card) -> ItsCard {
+    ItsCard {
+        is_introduced: false,
+        ..found_by(card)
+    }
 }
 
 fn name() -> String {
@@ -269,7 +283,7 @@ async fn computers_noted_before_are_the_networks_whatever_order_they_are_named_i
 }
 
 #[test]
-fn an_invite_names_the_computers_checked_last_and_no_introducer_every_app_asks_anyway() {
+fn an_invite_names_the_computers_checked_last_and_each_introducer_of_the_network() {
     reached(ADDRESS);
     let into = |lets| link_into(&networks(), ADDRESS, lets);
     assert_eq!(into(Lets::OwnDevice), None, "no card yet");
@@ -282,7 +296,8 @@ fn an_invite_names_the_computers_checked_last_and_no_introducer_every_app_asks_a
     assert_eq!(brings.lets, Lets::Invited(secret));
     assert_eq!(brings.genesis, genesis());
     assert_eq!(brings.set, testkit::seated(1, FIRST).set());
-    assert_eq!(brings.introducers, []);
+    assert_eq!(brings.introducers, [default_introducer()]);
+    assert_eq!(brings.computers, []);
 
     note_let_in(&chain(), KEY);
     assert!(short_link(&networks(), ADDRESS).is_some());
@@ -290,4 +305,134 @@ fn an_invite_names_the_computers_checked_last_and_no_introducer_every_app_asks_a
     assert!(!note_whether_found(&chain(), false), "that is no news");
     assert_eq!(into(Lets::OwnDevice), None, "the network took it back");
     assert_eq!(short_link(&networks(), ADDRESS), None);
+}
+
+const WIFI: &str = "192.168.1.5:9000";
+const TAILNET: &str = "100.64.0.9:9000";
+const ROUTER: &str = "203.0.113.7:9000";
+
+fn at(at: &[&str]) -> Computer {
+    Computer {
+        key: testkit::computer(1),
+        at: at.iter().copied().map(str::to_owned).collect(),
+    }
+}
+
+fn is_at(inside: &str) -> Whereabouts {
+    Whereabouts {
+        computer: testkit::computer(1),
+        inside: vec![inside.to_owned()],
+        outside: vec![ROUTER.to_owned()],
+    }
+}
+
+fn invite_to(inside: &str) -> NetworkLink {
+    let link = card(false).link(Lets::Invited([5; 32]), vec![at(&[inside])]);
+    link.unwrap()
+}
+
+#[test]
+fn a_network_that_lists_nobody_is_gone_to_where_its_computer_says_it_is() {
+    reached(ADDRESS);
+    on_an_account(ADDRESS);
+    note_card(&genesis(), &card(false));
+    let into = || link_into(&networks(), ADDRESS, Lets::OwnDevice);
+    assert_eq!(into(), None, "nothing leads there");
+    assert_eq!(lets_in_next(&networks(), &chain(), KEY), None);
+
+    assert!(note_whereabouts(&chain(), &is_at(WIFI)));
+    assert!(!note_whereabouts(&chain(), &is_at(WIFI)), "that is no news");
+    let brings = NetworkLink::read(&into().unwrap()).unwrap().brings.unwrap();
+    assert_eq!(brings.introducers, []);
+    assert_eq!(
+        brings.computers,
+        [at(&[WIFI])],
+        "it says nothing of where it is on the internet"
+    );
+    assert_eq!(lets_in_next(&networks(), &chain(), KEY), Some(name()));
+
+    note_let_in(&chain(), KEY);
+    assert!(note_whereabouts(&chain(), &is_at(TAILNET)));
+    let network = the_one().network;
+    assert_eq!(network.introducers, []);
+    assert_eq!(network.computers, [at(&[TAILNET, ROUTER])]);
+
+    note_card(&genesis(), &card_of_a_listed_introducer());
+    let network = the_one().network;
+    assert_eq!(network.introducers, [default_introducer()]);
+    assert_eq!(network.computers, [], "that one says where they are");
+}
+
+#[test]
+fn an_invite_that_says_where_a_computer_is_asks_nobody_and_a_later_one_says_it_moved() {
+    let url = open_link(&invite_to(WIFI)).unwrap();
+    let network = the_one().network;
+    assert_eq!(network.introducers, []);
+    assert_eq!(network.computers, [at(&[WIFI])]);
+
+    note_found(&name(), &shown_by(card(false)));
+    reached(&url);
+    on_an_account(&url);
+    assert!(!networks()[0].by_link.found, "no introducer led there");
+    assert_eq!(lets_in_next(&networks(), &chain(), KEY), Some(name()));
+    note_let_in(&chain(), KEY);
+    assert_eq!(open_link(&invite_to(TAILNET)), Ok(url));
+    let known = || the_one().network.computers;
+    assert_eq!(known(), [at(&[TAILNET])]);
+
+    let mut forged = invite_to("10.0.0.66:9000");
+    forged.brings.as_mut().unwrap().genesis[31] ^= 1;
+    open_link(&forged).unwrap();
+    assert_eq!(known(), [at(&[TAILNET])], "that is another network");
+}
+
+#[test]
+fn an_invite_opened_once_the_network_lists_an_introducer_lets_the_device_in_too() {
+    let url = open_link(&invite_to(WIFI)).unwrap();
+    note_found(&name(), &shown_by(card_of_a_listed_introducer()));
+    reached(&url);
+    on_an_account(&url);
+    assert!(!networks()[0].by_link.found);
+    assert_eq!(lets_in_next(&networks(), &chain(), KEY), Some(name()));
+
+    note_found(&name(), &found_by(card_of_a_listed_introducer()));
+    assert!(networks()[0].by_link.found, "an introducer led there");
+}
+
+/// Anybody who holds an invite of the network can write another that names a computer of theirs.
+#[test]
+fn what_a_link_says_of_computers_stands_in_no_link_and_takes_nothing_from_what_they_say() {
+    reached(ADDRESS);
+    on_an_account(ADDRESS);
+    note_card(&genesis(), &card(false));
+    note_let_in(&chain(), KEY);
+    note_whereabouts(&chain(), &is_at(WIFI));
+    let known = || the_one().network.computers;
+    let own = || {
+        let text = link_into(&networks(), ADDRESS, Lets::OwnDevice).unwrap();
+        NetworkLink::read(&text).unwrap().brings.unwrap().computers
+    };
+    let theirs = Computer {
+        key: testkit::computer(2),
+        at: vec!["203.0.113.66:9000".to_owned()],
+    };
+    let mut forged = invite_to(TAILNET);
+    forged.brings.as_mut().unwrap().computers = vec![at(&[TAILNET]), theirs.clone()];
+    open_link(&forged).unwrap();
+    assert_eq!(known(), [at(&[WIFI, ROUTER, TAILNET]), theirs.clone()]);
+    assert_eq!(own(), [at(&[WIFI])]);
+
+    let of_theirs = Whereabouts {
+        computer: theirs.key,
+        ..is_at(TAILNET)
+    };
+    let was = known();
+    assert!(!note_whereabouts(&chain(), &of_theirs));
+    assert_eq!(known(), was, "this device is on no such computer");
+
+    open_link(&invite_to(TAILNET)).unwrap();
+    assert_eq!(known(), [at(&[WIFI, ROUTER, TAILNET])]);
+    note_whereabouts(&chain(), &is_at(TAILNET));
+    assert_eq!(known(), [at(&[TAILNET, ROUTER])]);
+    assert_eq!(own(), [at(&[TAILNET])]);
 }

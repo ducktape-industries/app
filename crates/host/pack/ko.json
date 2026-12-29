@@ -807,6 +807,10 @@
     "no {sends} sent: {why}",
     "{sends} 보내지 못했습니다: {why}"
   ],
+  "no_server_leads_to_it": [
+    "{network}'s computer didn't answer. No server leads to this network, so it opens only by a direct connection, on the same Wi-Fi or private network as that computer and while it is on.",
+    "{network} 네트워크의 컴퓨터가 응답하지 않습니다. 이 네트워크에는 기기를 데려올 서버가 없어, 그 컴퓨터가 켜져 있고 같은 와이파이나 사설 네트워크에 있을 때 직접 연결해야 열립니다."
+  ],
   "no_thread_to_load_view": [
     "no thread to load the view on: {why}",
     "화면을 불러올 스레드를 얻지 못했습니다: {why}"
@@ -1508,8 +1512,8 @@
     "이 네트워크에 창립자 키의 계정이 없습니다. 처음부터 다시 하려면 이 기록을 지우세요."
   ],
   "this_network_names_no_server": [
-    "This network names no server that leads a device to its computers, so no invite brings one in yet. Someone who is in it has to have one named, and then make a new invite.",
-    "이 네트워크에는 기기를 데려올 서버가 아직 정해져 있지 않아 초대로 들어올 수 없습니다. 이미 들어와 있는 사람이 서버를 정하고 초대를 새로 만들어야 합니다."
+    "No server leads to this network, and this {device} doesn't know where its computer is. Ask someone on the network for a new invite, and open it on the same Wi-Fi or private network as that computer.",
+    "이 네트워크에는 기기를 데려올 서버가 없고, 이 {device}에서는 그 컴퓨터가 어디 있는지 모릅니다. 네트워크에 있는 사람에게 새 초대를 받아, 그 컴퓨터와 같은 와이파이나 사설 네트워크에서 여세요."
   ],
   "this_network_no_longer_runs": [
     "This network no longer runs {name}.",

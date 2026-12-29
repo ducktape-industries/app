@@ -433,6 +433,18 @@ impl Known {
         }
     }
 
+    #[cfg(feature = "reach")]
+    pub(super) fn note_whereabouts(
+        &mut self,
+        chain: &str,
+        said: &noded_client::wire::Whereabouts,
+        cx: &mut Context<Self>,
+    ) {
+        if backend::by_link::note_whereabouts(chain, said) {
+            self.reread(cx);
+        }
+    }
+
     pub fn note_without_account(&mut self, url: &str, cx: &mut Context<Self>) {
         backend::note_without_account(url);
         self.reread(cx);

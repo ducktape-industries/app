@@ -42,6 +42,8 @@
 	     (crates/phone/src/shell/scan.rs): the system's prompt shows these, and a capture without them ends the app -->
 	<key>NSCameraUsageDescription</key>
 	<string>Ducktape scans an invite's QR code with your camera, and shows your camera in the views you open that use it.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ducktape connects to networks hosted on other devices on your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ducktape listens to your microphone in the views you open that use it.</string>
 	<!-- Save Image in the share sheet a kept picture opens (App.swift `Files.keep`): without this it ends the app -->

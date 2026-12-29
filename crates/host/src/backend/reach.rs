@@ -156,10 +156,10 @@ fn led(reach: &Reach, name: &str, network: Network) -> Option<Led> {
         .find(name, network.clone())
         .inspect_err(|error| tracing::warn!(%error, "this device made no key to link by"))
         .ok()?;
-    let (name, mut known) = (name.to_owned(), finding.known.clone());
+    let (name, mut card) = (name.to_owned(), finding.card.clone());
     drop(rt::task::spawn(async move {
-        while known.changed().await.is_ok() {
-            let now = known.borrow_and_update().clone();
+        while card.changed().await.is_ok() {
+            let now = card.borrow_and_update().clone();
             if let Some(now) = now {
                 by_link::note_found(&name, &now);
             }
@@ -276,10 +276,10 @@ pub fn note_its_card(url: &str) {
     let found = {
         let tended = tended();
         let led = tended.led_from(url);
-        led.and_then(|(name, led)| Some((name.clone(), led.finding.known.borrow().clone()?)))
+        led.and_then(|(name, led)| Some((name.clone(), led.finding.card.borrow().clone()?)))
     };
-    if let Some((name, known)) = found {
-        by_link::note_found(&name, &known);
+    if let Some((name, card)) = found {
+        by_link::note_found(&name, &card);
     }
 }
 
@@ -396,7 +396,10 @@ pub fn unreached(reaching: &Reaching, network: &Phrase) -> Phrase {
         }
         Reaching::Nowhere(why) => nowhere(*why, network),
         Reaching::Unstarted(why) => phrase!(this_device_could_not_start, why),
-        Reaching::Unmet(steps) if steps.is_empty() => phrase!(this_network_names_no_server),
+        Reaching::Unmet(steps) if steps.is_empty() => {
+            let device = crate::contract::os().facts().device_noun;
+            phrase!(this_network_names_no_server, device)
+        }
         Reaching::Unmet(steps) => {
             let declined = steps.iter().find(|(_, unmet)| *unmet == Unmet::Declined);
             let telling = declined.map_or(steps.as_slice(), std::slice::from_ref);
@@ -428,6 +431,10 @@ pub fn why_unreached(url: &str) -> Phrase {
 fn nowhere(why: Nowhere, network: &Phrase) -> Phrase {
     let device = crate::contract::os().facts().device_noun;
     match why {
+        Nowhere::NotThere => {
+            let said = [phrase!(no_server_leads_to_it, network), shut(true)];
+            Phrase::joined(said, " ")
+        }
         Nowhere::Unasked => phrase!(couldnt_look_link_up, device),
         Nowhere::Uncarried => phrase!(server_this_link_is_looked, network),
         Nowhere::Unknown => phrase!(no_network_was_found_for),

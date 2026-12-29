@@ -34,7 +34,7 @@ use tokio::task::JoinSet;
 use computers::{Calling, Computers, Introduced};
 pub use computers::{Proving, Shown};
 pub use finding::{Known, Sought};
-pub use found::{Base, Finding, Leading, Network, Nowhere};
+pub use found::{Base, Finding, ItsCard, Leading, Network, Nowhere};
 
 const KEY: &str = "halo.key";
 const KEY_BYTES: usize = 32;
@@ -192,6 +192,7 @@ impl Reach {
             name: format!("looked up {turn}"),
         };
         let network = Network {
+            computers: Vec::new(),
             computer: None,
             let_in: false,
             ..network
@@ -199,20 +200,21 @@ impl Reach {
         let mut finding = self.finding(&looking.name, network, asks_by);
         let told = (finding.reaching).wait_for(|now| *now != Reaching::Seeking);
         told.await.ok()?;
-        finding.known.borrow().clone()
+        let card = finding.card.borrow();
+        card.as_ref().map(|card| card.known.clone())
     }
 
     fn finding(&self, name: &str, network: Network, links_by: PrivateKey) -> Finding {
         let (report, reported) = watch::channel(Reaching::Seeking);
         let (opens, opened) = mpsc::unbounded_channel();
         let (learned, known) = watch::channel(network);
-        let (found, shown) = watch::channel(None);
+        let (card, shown) = watch::channel(None);
         let again: Arc<Notify> = Arc::default();
         let kept = found::Bound {
             known,
             opened,
             again: again.clone(),
-            found,
+            card,
         };
         let held = Held {
             name: name.to_owned(),
@@ -230,7 +232,7 @@ impl Reach {
         };
         Finding {
             reaching: reported,
-            known: shown,
+            card: shown,
             leading: Leading::by(Arc::new(opener)),
         }
     }

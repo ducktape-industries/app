@@ -379,6 +379,10 @@ pub type FoundAnswer = LocalBoxFuture<'static, Option<bool>>;
 #[cfg(feature = "reach")]
 pub type FoundSource = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat) -> FoundAnswer>;
 
+/// Where the computer of a node says it is: none where it did not.
+#[cfg(feature = "reach")]
+pub type WhereaboutsAnswer = LocalBoxFuture<'static, Option<noded_client::wire::Whereabouts>>;
+
 /// What came of having an account hold the key this device links by.
 #[cfg(feature = "reach")]
 pub type LetInAnswer = LocalBoxFuture<'static, Result<(), Phrase>>;
@@ -395,8 +399,8 @@ pub type ClientSource = Rc<dyn Fn(&backend::NetworkSeat, &str) -> backend::RpcCl
 /// How a session reaches a node: the status asks, the heads, the access info, the card, the door and
 /// the client of the node this device follows at each origin, the status of whatever node answers at
 /// an address itself, the word that this device's own links may have ended, which has the way to each
-/// node looked for anew, whether an introducer finds the network by its link, and what has an account
-/// hold the key this device links by.
+/// node looked for anew, whether an introducer finds the network by its link, where the node's
+/// computer says it is, and what has an account hold the key this device links by.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
@@ -409,6 +413,8 @@ pub struct Reach {
     pub links_may_have_ended: Rc<dyn Fn()>,
     #[cfg(feature = "reach")]
     pub found: FoundSource,
+    #[cfg(feature = "reach")]
+    pub whereabouts: Rc<dyn Fn(&str) -> WhereaboutsAnswer>,
     #[cfg(feature = "reach")]
     pub lets_in: LetsIn,
 }
@@ -440,6 +446,8 @@ impl Reach {
             }),
             #[cfg(feature = "reach")]
             found: Rc::new(Session::found_answer),
+            #[cfg(feature = "reach")]
+            whereabouts: Rc::new(Session::whereabouts_answer),
             #[cfg(feature = "reach")]
             lets_in: Rc::new(Session::let_in_answer),
         }
@@ -544,6 +552,9 @@ pub struct Session {
     /// Whether an introducer finds the network in hand by its link, as it is asked.
     #[cfg(feature = "reach")]
     asks_found: Option<Task<()>>,
+    /// Where the node in hand is was asked over the link that stands.
+    #[cfg(feature = "reach")]
+    asks_where: Option<Task<()>>,
     /// The access info of the node in hand, as it last said it.
     #[cfg(feature = "reach")]
     pass: Option<Pass>,
@@ -637,6 +648,8 @@ impl Session {
             #[cfg(feature = "reach")]
             asks_found: None,
             #[cfg(feature = "reach")]
+            asks_where: None,
+            #[cfg(feature = "reach")]
             pass: None,
             #[cfg(feature = "reach")]
             direct: None,
@@ -710,6 +723,14 @@ impl Session {
     pub(super) fn found_through(&mut self, found: impl Fn() -> FoundAnswer + 'static) {
         let says = move |_: &backend::RpcClient, _: &backend::NetworkSeat| found();
         self.reach.found = Rc::new(says);
+    }
+
+    #[cfg(all(test, feature = "reach"))]
+    pub(super) fn whereabouts_through(
+        &mut self,
+        whereabouts: impl Fn() -> WhereaboutsAnswer + 'static,
+    ) {
+        self.reach.whereabouts = Rc::new(move |_: &str| whereabouts());
     }
 
     #[cfg(all(test, feature = "reach"))]
@@ -981,6 +1002,12 @@ impl Session {
             found.await.ok()
         }
         .boxed_local()
+    }
+
+    #[cfg(feature = "reach")]
+    fn whereabouts_answer(origin: &str) -> WhereaboutsAnswer {
+        let client = backend::rpc_client(origin);
+        async move { client.whereabouts().await.ok().flatten() }.boxed_local()
     }
 
     #[cfg(feature = "reach")]
@@ -2038,6 +2065,11 @@ impl Session {
         if moved {
             self.hear_door(cx);
         }
+        let is_a_new_link = moved && *now == Reaching::Linked;
+        if is_a_new_link {
+            self.asks_where = None;
+            self.vouch(cx);
+        }
     }
 
     #[cfg(not(feature = "reach"))]
@@ -2108,6 +2140,7 @@ impl Session {
         let backend::KeySeat::Open(key) = seat.key_seat() else {
             return;
         };
+        self.asks_where_it_is(&seat, &key, cx);
         if self.asks_to_be_let_in(&seat, &key, cx) {
             return;
         }
@@ -2520,6 +2553,7 @@ impl Session {
             self.vouching = None;
             self.letting_in = None;
             self.asks_found = None;
+            self.asks_where = None;
             self.pass = None;
             self.direct = None;
             self.door = None;

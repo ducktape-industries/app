@@ -13,12 +13,13 @@ publish = false
 
 [dependencies]
 abi.workspace = true
+ducklink.workspace = true
 finding.workspace = true
 futures.workspace = true
 halo.workspace = true
 halo-lane.workspace = true
 node-seal = { workspace = true, features = ["reach"] }
-noded-client = { path = "../noded-client" }
+noded-client = { path = "../noded-client", features = ["known-by"] }
 ducktape-locale.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true

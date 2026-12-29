@@ -755,7 +755,7 @@ node it installs; `RELEASE_KEY`, the public half of the key its releases are sig
 `AUTH_PAGE`, the page a passkey belongs to, whose `/.well-known/webauthn` lists the addresses a web
 page offers passkeys at and lets any page read it; `SITE`, whose links phones open and whose
 `/cards/duck.jpg` a pasted link to the web page shows; `INTRODUCER_KEY` and `INTRODUCER_AT`, the
-introducer a network's link is looked up at when the link names none, which should be the one
+introducer a network's link is looked up at when it names neither one nor a computer, which should be the one
 networks founded with this app list; and `APPLE_TEAM`.
 `tools/dep-gate.sh` refuses a second copy of any of them. A new release key starts a chain of its
 own, so `crates/updater/release-keys.json` goes back to `[]` with it.
@@ -808,14 +808,15 @@ invite's secret or say that it adds a device of one's own. A link to a page or a
 device keeps no node of opens that network's own link first, and the page once the person is in
 (`KnownState::opens_first`).
 
-No address is in it. The device asks the introducer, the one of `publisher.env` or those the link names, which
-computer runs the network now, and gets a card: the network's first block, the computers that run it, and
-whether anyone may join, signed by one of them. A card opens the network only where it holds the computers this
-device goes by, or follows on from them: those it last saw there, or those its invite names. A bare link takes
-the introducer's word for them. An invite never replaces what an account's device knows. Where all of a network's
-computers were replaced at once, none signs for the next, so the screen says that others run it now, and the person
-forgets the network there before they open a new invite. Where the network takes new people by invite and the link brings none, the
-person reads that before any of its computers hears of this device.
+No address is in it where somebody introduces devices to the network. The device asks the introducer, the one of
+`publisher.env` or those the link names, which computer runs the network now, and gets a card: the network's first
+block, the computers that run it, and whether anyone may join, signed by one of them. A card opens the network only
+where it holds the computers this device goes by, or follows on from them: those it last saw there, or those its
+invite names. A bare link takes the introducer's word for them. An invite never replaces what an account's device
+knows. Where all of a network's computers were replaced at once, none signs for the next, so the screen says that
+others run it now, and the person forgets the network there before they open a new invite. Where the network takes
+new people by invite and the link brings none, the person reads that before any of its computers hears of this
+device.
 
 Until an account there lets the device in, the introducer carries its link to that computer, and the node
 answers what a private network answers an outsider: enough to make an account, to be added to one, or to show
@@ -824,17 +825,32 @@ by, a key of its own on each network, and from then on the two link directly, wi
 Taking the device off the account ends that too. Where that computer doesn't answer later, another that runs
 the network is looked up the same way, with nothing to ask the person (`crates/reach/src/found.rs`).
 
+A network may list no introducer, and is then opened from the networks its computers are on: a home's Wi-Fi, or a
+private one such as Tailscale. In an introducer's place an invite to it names each computer and where it is on those,
+never where it is on the internet, since links are passed on. The device goes there itself and takes the card from the
+computer that answers, by the same rule and only where that computer signed it (`crates/reach/src/found/beside.rs`):
+anybody can write a link that names a computer of theirs, or hand on the card of another. That holds for a device an
+account let in too, but for the computer it was on last, whose card it took before. A computer that shows no card of its
+own is passed over, and one that says nothing keeps the device from no other (`Way::goes_itself`,
+`crates/reach/src/found.rs`). Once an account let the device in, it asks the computer it is on where it is, over each new
+link and on the internet too, and goes to all of that the next time (`Session::asks_where_it_is`,
+`crates/host/src/backend/by_link/computers.rs`). What a link says stands beside that, until the next link, and in no
+invite of this device's own. Where every address changed while the device was away, a new invite opened there says the new
+ones. From when the network lists an introducer, that one leads there, and whoever came in by an invite from before is
+let in as well. The bare link of a network that lists none opens nothing on a device that never was on it.
+
 A network chooses to be found by its link, and takes that back, so each link this device writes goes by what the
 network's own computers say: one that runs it says so in the validators program for as long as an introducer it
 chose takes its card. The app reads that as it connects and at each write of that program, and keeps it in the
-network's record (`Session::asks_whether_it_is_found`, `ByLink::found`). From when it stands, an invite is the
+network's record (`Session::asks_whether_it_is_found`, `ByLink::found`), as it does where an introducer led the device
+there (`ItsCard::is_introduced`). From when it stands, an invite is the
 network's link with a fresh secret in it (`by_link::link_into`), the network's page shows the short link, and the
 halo of this computer joins by it. Until then an invite and that halo go by the node's access info or its address.
 
 What is known of it stands in the network's record (`ByLink`, `crates/host/src/backend/networks.rs`), whose node
 goes by the URL `https://tls-65e87242.invalid`, which no address answers. A device that came in by a node's
-access info moves over by itself once its account is open and an introducer finds the network
-(`by_link::lets_in`, [docs/moves.md](docs/moves.md)). A page in a browser opens no network by its link, since
+access info moves over by itself once its account is open and an introducer finds the network, or it knows itself where
+the computer is (`by_link::lets_in`, [docs/moves.md](docs/moves.md)). A page in a browser opens no network by its link, since
 it can hold no such connection.
 
 ## Whose halo runs here

@@ -982,6 +982,24 @@ impl Client {
         })
     }
 
+    /// The network's card and how its computers changed since the set of that digest, by which a device that knows the
+    /// set knows the network.
+    #[cfg(feature = "known-by")]
+    pub async fn card_since(&self, set: light::SetDigest) -> Result<finding::Found> {
+        let route = format!("{}?since={}", route::CARD, hex::hex_encode(&set));
+        self.fetch(&route).await
+    }
+
+    /// Where the computer that answers is, which it tells its network's own alone.
+    pub async fn whereabouts(&self) -> Result<Option<wire::Whereabouts>> {
+        let told: abi::open::Open<wire::Whereabouts> = self
+            .read(route::WHEREABOUTS, |url, pass| async move {
+                answered(self.http().get_with(&url, &carrying(pass))).await
+            })
+            .await?;
+        Ok(told.read())
+    }
+
     async fn fetch<T: BorshDeserialize>(&self, route: &str) -> Result<T> {
         answered(self.http().get(&self.url(route))).await
     }

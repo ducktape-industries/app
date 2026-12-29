@@ -248,7 +248,7 @@ async fn quiet_member(context: &runtime::Context, internet: &Internet, pass: &Pa
     member
 }
 
-pub(crate) fn answers(asked: halo::Streams<Arc<halo::Links>>) {
+fn answers(asked: halo::Streams<Arc<halo::Links>>) {
     tokio::spawn(async move {
         while let Some(asked) = asked.accept().await {
             tokio::spawn(async move {

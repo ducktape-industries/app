@@ -515,6 +515,8 @@ pub mod tests {
             futures::future::pending().boxed_local()
         };
         #[cfg(feature = "reach")]
+        let whereabouts = |_: &str| futures::future::pending().boxed_local();
+        #[cfg(feature = "reach")]
         let lets_in = |_: &crate::backend::RpcClient,
                        _: &crate::backend::NetworkSeat,
                        _: u64,
@@ -530,6 +532,8 @@ pub mod tests {
             links_may_have_ended: std::rc::Rc::new(|| ()),
             #[cfg(feature = "reach")]
             found: std::rc::Rc::new(found),
+            #[cfg(feature = "reach")]
+            whereabouts: std::rc::Rc::new(whereabouts),
             #[cfg(feature = "reach")]
             lets_in: std::rc::Rc::new(lets_in),
         }

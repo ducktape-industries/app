@@ -5,10 +5,12 @@ use std::sync::mpsc;
 
 use abi::role::halo::Coordinator;
 use ducklink::{Lets, NetworkLink};
+use ducktape_reach::ItsCard;
 use finding::testkit::{self, FIRST, SECOND, founded_by};
 use finding::{Card, Known};
 use futures::FutureExt as _;
 use gpui_kit::TestAppContext;
+use noded_client::wire::Whereabouts;
 use tokio::sync::watch;
 
 use super::*;
@@ -36,7 +38,7 @@ fn card(anyone_joins: bool) -> Card {
 }
 
 fn link(lets: Lets) -> NetworkLink {
-    card(false).link(lets).unwrap()
+    card(false).link(lets, Vec::new()).unwrap()
 }
 
 /// The network's link alone, as somebody types it.
@@ -50,7 +52,11 @@ fn typed() -> NetworkLink {
 fn found(card: Card) {
     let seated = card.seated.clone();
     let name = typed().network.authority();
-    note_found(&name, &Known { card, seated });
+    let its_card = ItsCard {
+        known: Known { card, seated },
+        is_introduced: true,
+    };
+    note_found(&name, &its_card);
 }
 
 struct Device {
@@ -332,17 +338,20 @@ fn an_account_made_from_outside_lets_the_device_in_and_opens_the_network_the_nex
     assert_eq!(told(&url), Some(Told::Open), "it needs no invite again");
 }
 
-#[gpui_kit::test]
-fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it(
+const URL: &str = "http://127.0.0.1:43";
+
+/// A session on an account of the network at an address of it, whose node gives `card`, and how often that account was
+/// asked to hold the key this device links by.
+fn at_its_address(
+    card: Card,
+    plays: impl FnOnce(&mut Session),
     cx: &mut TestAppContext,
-) {
-    const URL: &str = "http://127.0.0.1:43";
+) -> (Entity<Session>, Rc<Cell<usize>>) {
     let founding = founded_by(FIRST);
     let (network, genesis) = (founding.network.clone(), founding.genesis());
-    let chain = crate::runtime::chain_named(&network, &genesis);
     let known = RecentEndpoint {
         url: URL.to_owned(),
-        network: network.clone(),
+        network,
         founded: founding.time,
         genesis: Some(genesis),
         signed_in: false,
@@ -350,8 +359,8 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
     note_endpoint(known, None);
     let session = cx.update(session);
     let (_, account, _) = session.read_with(cx, |session, _| session.parts());
-    let (is_found, lets_in) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
-    let (says, count) = (is_found.clone(), lets_in.clone());
+    let lets_in = Rc::new(Cell::new(0));
+    let count = lets_in.clone();
     let (answers, _) = source(|_| {
         Ok(backend::NodeStatus {
             network: founded_by(FIRST).network,
@@ -361,12 +370,12 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
         })
     });
     session.update(cx, |session, cx| {
-        session.card_through(|| std::future::ready(Some(card(false))).boxed_local());
-        session.found_through(move || std::future::ready(Some(says.get())).boxed_local());
+        session.card_through(move || std::future::ready(Some(card.clone())).boxed_local());
         session.let_in_through(move || {
             count.set(count.get() + 1);
             std::future::pending().boxed_local()
         });
+        plays(session);
         session.watching_with(backend::rpc_client(URL), watched);
         session.connect_through(URL.to_owned(), answers, cx);
     });
@@ -376,7 +385,22 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
         account.resolved(URL, &key, Some((18, "ada".into())), cx)
     });
     cx.run_until_parked();
+    (session, lets_in)
+}
+
+#[gpui_kit::test]
+fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it(
+    cx: &mut TestAppContext,
+) {
+    let is_found = Rc::new(Cell::new(false));
+    let says = is_found.clone();
+    let plays = |session: &mut Session| {
+        session.found_through(move || std::future::ready(Some(says.get())).boxed_local());
+    };
+    let (_session, lets_in) = at_its_address(card(false), plays, cx);
     let writes_a_link = || link_into(&networks(), URL, Lets::OwnDevice).is_some();
+    let founding = founded_by(FIRST);
+    let chain = crate::runtime::chain_named(&founding.network, &founding.genesis());
     assert_eq!(networks()[0].chain(), Some(chain));
     assert!(!writes_a_link());
     assert_eq!(lets_in.get(), 0, "no introducer finds it");
@@ -391,4 +415,29 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
     written("valset");
     cx.run_until_parked();
     assert!(!writes_a_link(), "the network took it back");
+}
+
+#[gpui_kit::test]
+fn a_device_asks_where_the_computer_is_of_a_network_that_lists_nobody_and_is_let_in_to_go_there(
+    cx: &mut TestAppContext,
+) {
+    let said = Whereabouts {
+        computer: testkit::computer(1),
+        inside: vec!["192.168.1.5:9000".to_owned()],
+        outside: Vec::new(),
+    };
+    let asked = Rc::new(Cell::new(0));
+    let count = asked.clone();
+    let plays = |session: &mut Session| {
+        session.found_through(|| std::future::ready(None).boxed_local());
+        session.whereabouts_through(move || {
+            count.set(count.get() + 1);
+            std::future::ready(Some(said.clone())).boxed_local()
+        });
+    };
+    let lists_nobody = testkit::card(&founded_by(FIRST), 1, FIRST, 1);
+    let (_session, lets_in) = at_its_address(lists_nobody, plays, cx);
+    assert_eq!(asked.get(), 1);
+    assert_eq!(lets_in.get(), 1);
+    assert!(link_into(&networks(), URL, Lets::OwnDevice).is_some());
 }

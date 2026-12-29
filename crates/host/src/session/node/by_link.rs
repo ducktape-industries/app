@@ -210,6 +210,32 @@ impl Session {
         }));
     }
 
+    /// Asks the node in hand where its computer is, once over each link to it, where no introducer leads to its network
+    /// and an account there holds `key`: that is where this device goes next time.
+    pub(super) fn asks_where_it_is(
+        &mut self,
+        seat: &backend::NetworkSeat,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let known = self.known.read(cx).get();
+        let is_on_it = known.account_of(seat.chain(), key).is_some() && !self.is_outside(cx);
+        let is_gone_to = by_link::is_gone_to_unintroduced(&known.networks, seat.chain());
+        let is_to_be_asked = is_on_it && is_gone_to && self.asks_where.is_none();
+        if !is_to_be_asked {
+            return;
+        }
+        let asked = (self.reach.whereabouts)(&self.state.connected_rpc);
+        let chain = seat.chain().to_owned();
+        self.asks_where = Some(spawn_on_runtime(cx, asked, move |this, said, cx| {
+            let Some(said) = said else {
+                return;
+            };
+            (this.known).update(cx, |known, cx| known.note_whereabouts(&chain, &said, cx));
+            this.vouch(cx);
+        }));
+    }
+
     /// Has the account of this device hold the key it links by on the network in hand, where it does not yet; whether
     /// that is under way.
     pub(super) fn asks_to_be_let_in(

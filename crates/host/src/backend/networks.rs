@@ -84,6 +84,28 @@ pub struct ByLink {
     /// Whether an introducer finds the network by its link, as its computers last said, or as one that led this device
     /// there showed.
     pub found: bool,
+    /// The computers this device goes to itself where no introducer leads there (`backend/by_link/computers.rs`).
+    pub computers: Vec<KnownComputer>,
+}
+
+/// A computer by its key in hex, and the `host:port` of its halo at each address known of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownComputer {
+    pub key: String,
+    /// On a network of its own: its Wi-Fi, or a private one.
+    pub inside: Vec<String>,
+    /// On the internet, which only the network's own may learn.
+    pub outside: Vec<String>,
+    /// Where the link this device was given last says it is, as anybody may have written: the computer said the others.
+    pub named: Vec<String>,
+}
+
+impl KnownComputer {
+    pub fn is_somewhere(&self) -> bool {
+        let at = [&self.inside, &self.outside, &self.named];
+        at.iter().any(|at| !at.is_empty())
+    }
 }
 
 /// Whose this device is on a network until a node there answers: the key its nodes last named an
