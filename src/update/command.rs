@@ -5,6 +5,7 @@ use ducktape_host::locale::Tongue;
 use ducktape_updater::TrustedKeys;
 use ducktape_updater::layout::{BASE_URL, Channel};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::channel::{self, Input, Shown, Updater, Updates};
 use super::{Layout, Refusal};
@@ -109,8 +110,8 @@ fn handed_over(update: Asked) -> Result<Option<Told>, String> {
     })
 }
 
-pub(crate) fn answer_to_a_shell(words: &[u8]) -> Option<Vec<u8>> {
-    let Handed { update } = serde_json::from_slice(words).ok()?;
+pub(crate) fn answer_to_a_shell(asked: &Value) -> Option<Vec<u8>> {
+    let Handed { update } = Handed::deserialize(asked).ok()?;
     serde_json::to_vec(&taken_by_the_app(update)).ok()
 }
 
@@ -227,6 +228,7 @@ fn choices(shown: &Shown) -> String {
 mod tests {
     use super::*;
     use ducktape_host::locale::Words;
+    use serde_json::json;
 
     fn parsed(args: &[&str]) -> Option<Vec<Input>> {
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
@@ -289,13 +291,19 @@ mod tests {
 
     #[test]
     fn only_what_a_shell_asks_of_the_updater_is_answered() {
-        let launch = serde_json::to_vec(&crate::shell::Launch::default()).unwrap();
+        let launch = serde_json::to_value(crate::shell::Launch::default()).unwrap();
         assert_eq!(answer_to_a_shell(&launch), None, "a launch goes on");
-        let newer = br#"{"update":{"channel":null,"automatic":null,"now":false,"later":true}}"#;
-        assert_eq!(answer_to_a_shell(newer), None, "half of an ask is not done");
+        let newer = json!({
+            "update": {"channel": null, "automatic": null, "now": false, "later": true},
+        });
+        assert_eq!(
+            answer_to_a_shell(&newer),
+            None,
+            "half of an ask is not done"
+        );
         let update = Asked::parse(&[]).unwrap();
-        let words = serde_json::to_vec(&Handed { update }).unwrap();
-        assert!(serde_json::from_slice::<crate::shell::Launch>(&words).is_err());
-        assert!(answer_to_a_shell(&words).is_some());
+        let asked = serde_json::to_value(Handed { update }).unwrap();
+        assert!(crate::shell::Launch::deserialize(&asked).is_err());
+        assert!(answer_to_a_shell(&asked).is_some());
     }
 }

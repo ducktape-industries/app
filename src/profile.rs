@@ -1,6 +1,7 @@
 //! The one running app: the copy holding `<config>/lock`. A later launch hands its arguments
 //! or what `ducktape-app update` asks to it over a socket named for the config folder in a short
-//! private directory; a launch the OS made at login leaves the running app as it is.
+//! private directory; a launch the OS made at login leaves the running app as it is. Those words
+//! end where their JSON does, since macOS does not always tell that a launch closed its side.
 
 use std::fs::{File, TryLockError};
 use std::io::{Read as _, Write as _};
@@ -12,6 +13,8 @@ use std::sync::{Mutex, PoisonError};
 
 use ducktape_host::locale::Phrase;
 use noded_client::words::{self, Told};
+use serde::Deserialize as _;
+use serde_json::Value;
 use tracing::{info, warn};
 
 const TARGET: &str = "ducktape::app";
@@ -203,7 +206,9 @@ fn hand_over(socket: &Path, launch: &Launch) -> Result<(), Phrase> {
 fn answered(mut stream: UnixStream, asked: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut said = Vec::new();
     stream.write_all(asked)?;
-    stream.shutdown(Shutdown::Write)?;
+    // Only an older running copy waits for this end. One that has answered may have closed already,
+    // which macOS makes an error of though the answer is still there to be read.
+    let _ = stream.shutdown(Shutdown::Write);
     stream.read_to_end(&mut said)?;
     Ok(said)
 }
@@ -283,6 +288,11 @@ impl Profile {
     }
 }
 
+fn heard(stream: &UnixStream) -> serde_json::Result<Value> {
+    let mut words = serde_json::Deserializer::from_reader(stream).into_iter();
+    words.next().unwrap_or(Ok(Value::Null))
+}
+
 fn serve_on(listener: &UnixListener, deliver: &dyn Fn(Launch) -> bool) {
     for stream in listener.incoming() {
         let mut stream = match stream {
@@ -292,16 +302,16 @@ fn serve_on(listener: &UnixListener, deliver: &dyn Fn(Launch) -> bool) {
                 return;
             }
         };
-        let mut asked = Vec::new();
-        if stream.read_to_end(&mut asked).is_err() {
-            continue;
-        }
+        let asked = match heard(&stream) {
+            Err(error) if error.is_io() => continue,
+            asked => asked.unwrap_or_default(),
+        };
         if let Some(answer) = crate::update::answer_to_a_shell(&asked) {
             let _ = stream.write_all(&answer);
             continue;
         }
-        let Ok(launch) = serde_json::from_slice::<Launch>(&asked) else {
-            warn!(target: TARGET, event = "profile_unread", bytes = asked.len(), "a later launch said what this copy can't read: the console comes forward, and the launch is not taken");
+        let Ok(launch) = Launch::deserialize(&asked) else {
+            warn!(target: TARGET, event = "profile_unread", "a later launch said what this copy can't read: the console comes forward, and the launch is not taken");
             deliver(Launch::default());
             continue;
         };
@@ -371,6 +381,21 @@ mod tests {
         let mut said = Vec::new();
         stream.read_to_end(&mut said).unwrap();
         said
+    }
+
+    #[test]
+    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
+    fn a_launch_is_taken_where_its_words_end_though_its_side_never_closes() {
+        let (config, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
+        serving(&first, |_| true);
+        let socket = socket_of(config.path(), sockets.path());
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        let launch = serde_json::to_vec(&Launch::default()).unwrap();
+        stream.write_all(&launch).unwrap();
+        let mut said = Vec::new();
+        stream.read_to_end(&mut said).unwrap();
+        assert_eq!(said, TAKEN);
     }
 
     #[test]
