@@ -6,7 +6,7 @@ use gpui::{
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSAttributedStringKey, NSComparisonResult, NSCopying, NSDictionary,
@@ -140,6 +140,11 @@ define_class!(
     unsafe impl NSObjectProtocol for TextInputView {}
 
     impl TextInputView {
+        /// UIKit asks a text view for this, though no protocol of its names it.
+        #[unsafe(method_id(insertionPointColor))]
+        fn insertion_point_color(&self) -> Retained<UIColor> {
+            UIColor::clearColor()
+        }
         #[unsafe(method(canBecomeFirstResponder))]
         fn can_become_first_responder(&self) -> bool {
             self.ivars().keyboard_eligible.get()
@@ -335,6 +340,15 @@ define_class!(
         }
         #[unsafe(method(isSecureTextEntry))]
         fn is_secure_text_entry(&self) -> bool { self.ivars().keyboard.get().secure }
+        /// UIKit takes a field that says nothing of itself for one to sign in at, and offers Passwords over the keyboard.
+        #[unsafe(method_id(textContentType))]
+        fn text_content_type(&self) -> Option<Retained<UITextContentType>> {
+            match self.ivars().keyboard.get() {
+                Keyboard { secure: true, .. } => None,
+                Keyboard { kind: KeyboardKind::Url, .. } => Some(unsafe { UITextContentTypeURL }.retain()),
+                _ => Some(NSString::new()),
+            }
+        }
         #[unsafe(method(autocorrectionType))]
         fn autocorrection_type(&self) -> UITextAutocorrectionType {
             let secure = self.ivars().keyboard.get().secure;
@@ -358,10 +372,6 @@ define_class!(
         #[unsafe(method(inlinePredictionType))]
         fn inline_prediction_type(&self) -> UITextInlinePredictionType {
             UITextInlinePredictionType::No
-        }
-        #[unsafe(method_id(insertionPointColor))]
-        fn insertion_point_color(&self) -> Retained<UIColor> {
-            UIColor::clearColor()
         }
         #[unsafe(method(smartQuotesType))]
         fn smart_quotes_type(&self) -> UITextSmartQuotesType {
@@ -1195,6 +1205,10 @@ pub(super) mod tests {
         });
         assert_eq!(view.keyboardType(), UIKeyboardType::Default);
         assert!(!view.isSecureTextEntry());
+        let content_type = || -> Option<Retained<UITextContentType>> {
+            unsafe { msg_send![&*view, textContentType] }
+        };
+        assert!(content_type().is_some_and(|says| says.is_empty()));
         assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::Yes);
         assert_eq!(view.inlinePredictionType(), UITextInlinePredictionType::No);
         let caret: Retained<UIColor> = unsafe { msg_send![&*view, insertionPointColor] };
@@ -1224,6 +1238,21 @@ pub(super) mod tests {
         });
         assert_eq!(view.keyboardType(), UIKeyboardType::EmailAddress);
         assert!(view.isSecureTextEntry());
+        assert!(content_type().is_none());
+        view.set_keyboard(Keyboard {
+            kind: KeyboardKind::Url,
+            secure: false,
+            takes_pictures: false,
+        });
+        assert_eq!(
+            content_type().as_deref(),
+            Some(unsafe { UITextContentTypeURL })
+        );
+        view.set_keyboard(Keyboard {
+            kind: KeyboardKind::Email,
+            secure: true,
+            takes_pictures: false,
+        });
         view.ivars().configuration_changed.set(false);
         view.set_keyboard(Keyboard {
             kind: KeyboardKind::Email,
