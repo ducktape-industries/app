@@ -1004,6 +1004,7 @@ impl Account {
     /// "Sign in" from the bar: the key step, the key reopened.
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.clear_error(cx);
         self.show(self.entry_screen(), cx);
         self.open_key(true, cx);
     }

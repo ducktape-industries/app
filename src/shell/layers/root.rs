@@ -20,7 +20,7 @@
 //! it (`panes.rs`), and the switch timer.
 
 use super::super::entities::{
-    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Slice, Stands,
+    Derived, Desk, Entities, KeyStep, Observed, Overlay, Overlays, Raised, RootDrawn, Slice, Stands,
 };
 use super::super::layouts::DrawnLayout;
 use super::super::spoken::Voice;
@@ -53,7 +53,6 @@ pub(in crate::shell) struct WindowRoot {
     pub(in crate::shell) drawn: Observed<Derived<RootDrawn>>,
     /// What is open over the desk, for the keys to open and close.
     pub(in crate::shell) overlays: Entity<Overlays>,
-    account: Entity<Account>,
     /// The sidebar or the bar, and its menus (the console only).
     pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
@@ -192,7 +191,6 @@ impl WindowRoot {
             desk,
             drawn,
             overlays,
-            account: app.account.clone(),
             chrome,
             panes,
             carried,
@@ -408,12 +406,12 @@ impl WindowRoot {
         self.overlays.clone()
     }
 
-    fn opens_the_key(&self, ink: &ink::Ink, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
-        key_opening(
-            ink,
-            self.account.clone(),
-            ducktape_host::locale::Tongue::of(cx),
-        )
+    fn key_step(&self, step: &KeyStep, ink: &ink::Ink, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+        let (windows, net) = (self.app.windows.clone(), self.app.net.clone());
+        let signs_in = move |cx: &mut gpui_kit::App| {
+            windows.update(cx, |windows, cx| windows.sign_in(&net, cx));
+        };
+        key_step(step, signs_in, ink, ducktape_host::locale::Tongue::of(cx))
     }
 
     /// This window's panes (the `Desk` slice).
@@ -509,9 +507,9 @@ impl Render for WindowRoot {
                     .into_any_element()
             }
             _ if control_center => {
-                let column = match drawn.waits_on_key {
-                    true => Some(self.opens_the_key(&ink, cx)),
-                    false => self.chrome.clone().map(IntoElement::into_any_element),
+                let column = match &drawn.key_step {
+                    Some(step) => Some(self.key_step(step, &ink, cx)),
+                    None => self.chrome.clone().map(IntoElement::into_any_element),
                 };
                 div()
                     .id("control-center")
@@ -546,9 +544,9 @@ impl Render for WindowRoot {
                         };
                         room.child(chrome)
                     });
-                let desk = match drawn.waits_on_key {
-                    true => (below().child(self.opens_the_key(&ink, cx))).into_any_element(),
-                    false => self.panes.clone().into_any_element(),
+                let desk = match &drawn.key_step {
+                    Some(step) => (below().child(self.key_step(step, &ink, cx))).into_any_element(),
+                    None => self.panes.clone().into_any_element(),
                 };
                 let console = div().id("console").size_full().flex();
                 let seat = div().id("seat").flex_1();
@@ -614,12 +612,20 @@ impl Render for WindowRoot {
     }
 }
 
-fn key_opening(
+fn key_step(
+    step: &KeyStep,
+    signs_in: impl Fn(&mut gpui_kit::App) + 'static,
     ink: &ink::Ink,
-    account: Entity<Account>,
     t: ducktape_host::locale::Tongue,
 ) -> gpui_kit::AnyElement {
     use gpui_kit::InteractiveElement as _;
+    let said = match step {
+        KeyStep::Opening => say!(t, opening_this_devices_key),
+        KeyStep::Locked { network } => say!(t, network_locked, network),
+    };
+    let opening = *step == KeyStep::Opening;
+    let mark = opening.then(|| ink::spinner("key-opening/mark", ink.muted));
+    let next = opening.then(|| ink::words("key-opening/next", say!(t, if_system_shows_no_prompt)));
     div()
         .id("key-opening")
         .size_full()
@@ -634,21 +640,15 @@ fn key_opening(
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(ink::status(
-                    "key-opening/said",
-                    say!(t, opening_this_devices_key),
-                ))
-                .child(ink::spinner("key-opening/mark", ink.muted)),
+                .child(ink::status("key-opening/said", said))
+                .children(mark),
         )
-        .child(ink::words(
-            "key-opening/next",
-            say!(t, if_system_shows_no_prompt),
-        ))
+        .children(next)
         .child(ink::button(
             "unlock",
             say!(t, unlock),
             ink::Kind::Primary,
-            move |cx| account.update(cx, |account, cx| account.sign_in(cx)),
+            signs_in,
             false,
             ink,
         ))

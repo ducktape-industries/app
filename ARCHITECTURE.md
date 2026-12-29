@@ -649,9 +649,12 @@ that window closes, when the network is left or forgotten, or when the layout
 gives every view a window of its own. A window of its own goes with the network it
 was opened out of (`Windows::left_in`). One that shows the app's own (Settings,
 Help) needs no network and no key (`Layout::needs_programs`): it stays when the
-network is left, and shows before this device's key has opened. A phone holds one
-network, so changing it there leaves the one before: its views close, its node is
-let go and its programs stop (`Net::leave`).
+network is left, and shows before this device's key has opened. While a console is
+on its key step, the views' windows of its network say that it is locked, and
+Unlock there brings that console forward (`RootSources::key_step`): the console
+alone takes a password and tells a refusal. A phone holds one network, so changing
+it there leaves the one before: its views close, its node is let go and its
+programs stop (`Net::leave`).
 
 What is open on a console fills the desk, or shares it. The desk is a tree
 (`src/ui/layout/split.rs`): each branch divides its room side by side or one

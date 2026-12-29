@@ -2,7 +2,7 @@
 //! entities around them do on their own: a toast's clock, a pref's write,
 //! the theme's sync, the network left.
 use super::tests::{active, desk_of, entities, notifies, programs};
-use super::{Entities, Overlay, SessionState, Windows};
+use super::{Entities, KeyStep, Overlay, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
 use crate::ui::layout::Content;
@@ -3083,7 +3083,7 @@ fn settings_shows_while_this_devices_key_opens(cx: &mut TestAppContext) {
     let waits = |key| {
         app.windows.read_with(cx, |windows, cx| {
             let own = windows.own(key).expect("an open window");
-            own.root.read(cx).get().waits_on_key
+            own.root.read(cx).get().key_step == Some(KeyStep::Opening)
         })
     };
     assert!(
@@ -3091,6 +3091,85 @@ fn settings_shows_while_this_devices_key_opens(cx: &mut TestAppContext) {
         "what is the network's waits"
     );
     assert!(!waits(settings), "Settings asks for a key it doesn't need");
+}
+
+fn at_the_key_step(app: &Entities, key: crate::backend::KeySeat, cx: &mut TestAppContext) {
+    app.session.update(cx, |session, cx| {
+        let on = SessionState {
+            network: "home-net".to_owned(),
+            ..session.get().clone()
+        };
+        session.seed(on, cx)
+    });
+    app.account.update(cx, |account, cx| {
+        let seated = super::AccountState {
+            key,
+            ..account.get().clone()
+        };
+        account.seed(seated, None, None, cx)
+    });
+    app.screen.update(cx, |screen, cx| {
+        screen.set(super::Screen::Unlock { awaiting: false }, cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_views_window_says_its_network_is_locked_until_the_key_opens(cx: &mut TestAppContext) {
+    use crate::backend::KeySeat;
+    let (app, _, popped, settings) = beside_settings("locked-with-its-network", cx);
+    let locked = KeyStep::Locked {
+        network: "home-net".to_owned(),
+    };
+    for (key, step) in [
+        (KeySeat::Locked, Some(locked.clone())),
+        (KeySeat::Password, Some(locked)),
+        (KeySeat::Opening, Some(KeyStep::Opening)),
+        (KeySeat::Open("ada".to_owned()), None),
+    ] {
+        at_the_key_step(&app, key.clone(), cx);
+        let step_in = |window| {
+            app.windows.read_with(cx, |windows, cx| {
+                let own = windows.own(window).expect("an open window");
+                own.root.read(cx).get().key_step.clone()
+            })
+        };
+        assert_eq!(step_in(popped), step, "{key:?}");
+        assert_eq!(step_in(settings), None, "Settings needs no key: {key:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn unlock_in_a_views_window_signs_in_at_the_console(cx: &mut TestAppContext) {
+    use ducktape_host::ax::natives;
+    cx.executor().allow_parking();
+    let (app, console, popped, _) = beside_settings("unlocks-at-the-console", cx);
+    cx.update(natives::serve);
+    at_the_key_step(&app, crate::backend::KeySeat::Locked, cx);
+    app.account.update(cx, |account, cx| {
+        account.fail(Phrase::as_is("the prompt was cancelled"), cx);
+        account.seed_network("", "testkit", "locked-testkit")
+    });
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&popped]);
+    let mut window = VisualTestContext::from_window(handle, cx);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    let front = |cx: &TestAppContext| app.windows.read_with(cx, |windows, _| windows.front());
+    assert_eq!(front(&window), Some(popped));
+    window.update(|window, cx| {
+        ducktape_host::render::draw_frame(window, cx);
+        let unlock = crate::shell::layers::tests::native(Some("key-opening"), "unlock", window, cx);
+        natives::press(&unlock, "click", window, cx).unwrap_or_else(|(_, why)| panic!("{why}"));
+    });
+    window.run_until_parked();
+    assert_eq!(
+        front(&window),
+        Some(console),
+        "a password is typed at the console"
+    );
+    let account = (app.account).read_with(&window, |account, _| account.get().clone());
+    assert!(!account.signer_key().is_empty(), "Unlock opened no key");
+    assert!(account.error.is_empty(), "the last try's words stayed");
 }
 
 #[gpui_kit::test]

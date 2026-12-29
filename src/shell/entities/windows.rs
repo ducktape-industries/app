@@ -2189,7 +2189,7 @@ impl Windows {
         }
     }
 
-    fn sign_in(&mut self, net: &Net, cx: &mut Context<Self>) {
+    pub(crate) fn sign_in(&mut self, net: &Net, cx: &mut Context<Self>) {
         let visits_from = (net.account.read(cx).visits_from())
             .map(|seat| (seat.chain().to_owned(), seat.network().to_owned()));
         let signs = match &visits_from {
@@ -2200,7 +2200,7 @@ impl Windows {
             let home = visits_from.map_or_else(String::new, |(_, network)| network);
             return self.refused(sign_in_first(&home), cx);
         };
-        self.bring_console_of(&signs, cx);
+        self.bring_forward(&signs, cx);
         (signs.account).update(cx, |account, cx| account.sign_in(cx));
     }
 
