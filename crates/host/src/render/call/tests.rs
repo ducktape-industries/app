@@ -8,6 +8,7 @@ use crate::backend::live::{Ask, Track};
 use crate::runtime::devices::{self, Device};
 
 const SPEAKER: &str = "no-such-speaker";
+const HEADSET: &str = "no-such-headset";
 
 fn voice(id: String, output: Option<&str>) -> wire::Node {
     wire::Node::Remote {
@@ -94,6 +95,12 @@ fn speaking_as(name: &str, muted: bool) -> wire::Node {
         }),
         muted,
         on_level: None,
+    }
+}
+
+fn picks(another: &str, microphone: &mut wire::Node) {
+    if let wire::Node::Microphone { device, .. } = microphone {
+        *device = Some(another.into());
     }
 }
 
@@ -300,6 +307,40 @@ fn whoever_leaves_a_call_gives_the_track_of_their_voice_back(cx: &mut gpui_kit::
 }
 
 #[gpui_kit::test]
+fn whoever_picks_another_microphone_goes_on_in_the_same_track(cx: &mut gpui_kit::TestAppContext) {
+    let tree = seen_by_no_window(cx);
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let kept = told.clone();
+    cx.update(|cx| {
+        cx.subscribe(&tree, move |_, event: &wire::Event, _| {
+            if let wire::Event::Media { handler, .. } = event {
+                kept.borrow_mut().push(*handler);
+            }
+        })
+        .detach()
+    });
+    let in_a_call = |microphone| vec![voice("voice/1".into(), None), microphone];
+    arrives(&tree, in_a_call(speaking_as("mic/3", false)), cx);
+    let before = open(&tree, cx);
+
+    let mut another = speaking_as("mic/3", false);
+    picks(HEADSET, &mut another);
+    if let wire::Node::Microphone { on_state, .. } = &mut another {
+        *on_state = Some(2);
+    }
+    arrives(&tree, in_a_call(another), cx);
+    assert_eq!(open(&tree, cx), before);
+    assert_eq!(
+        told.borrow().last(),
+        Some(&2),
+        "the view hears how it stands"
+    );
+    let headset = Some(HEADSET.into());
+    let left_to_pick = tree.update(cx, |tree, _| tree.calls.named.moved(&headset, &None));
+    assert_eq!(left_to_pick, Pick::default());
+}
+
+#[gpui_kit::test]
 fn a_muted_microphone_no_longer_says_its_device_is_open(cx: &mut gpui_kit::TestAppContext) {
     let tree = seen_by_no_window(cx);
     let feed = Arc::<MicFeed>::default();
@@ -396,8 +437,11 @@ impl Unasked {
     }
 
     fn places(&mut self, muted: bool) {
-        let speaks = vec![speaking_as("voice/3", muted)];
-        arrives(&self.tree, speaks, &mut self.native.cx);
+        self.shows(speaking_as("voice/3", muted));
+    }
+
+    fn shows(&mut self, microphone: wire::Node) {
+        arrives(&self.tree, vec![microphone], &mut self.native.cx);
         self.drawn();
     }
 
@@ -467,6 +511,24 @@ fn a_microphone_refused_in_a_call_leaves_its_person_there_muted(cx: &mut gpui_ki
     let taken_back = devices::taken_back(device).english().to_string();
     assert_eq!(call.failed(), Some(taken_back));
     assert!(!call.is_asked());
+}
+
+#[gpui_kit::test]
+fn whoever_refused_a_microphone_is_asked_again_as_they_pick_another(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut call = Unasked::opened("picks-after-refusing", cx);
+    call.places(false);
+    let (track, _) = call.sends().expect("a track");
+    call.answers(false);
+    let mut another = speaking_as("voice/3", false);
+    picks(HEADSET, &mut another);
+    call.shows(another);
+    assert!(call.is_asked());
+    assert_eq!(call.failed(), None);
+    assert_eq!(call.sends(), Some((track, true)), "muted until the answer");
+    call.answers(true);
+    assert_eq!(call.sends(), Some((track, false)), "the same track, let in");
 }
 
 #[gpui_kit::test]

@@ -5,7 +5,9 @@
 //! (crates/av, where every device call and every OS's words live), one
 //! per node, kept from the frame that first has the node to the frame that
 //! no longer does, wherever a frame puts it (its device released then, at
-//! once), and made again when its kind or device changes; a view opens a
+//! once), and made again when its kind or device changes, but for a microphone
+//! that publishes: the voice I/O holds its device, so another one is picked there
+//! and the track goes on. A view opens a
 //! device once, where it places the piece, drawn or not (`placed.rs`). Without it each
 //! piece says the build has none, and the methods are unknown requests
 //! (the kernel has no arm for them). A camera or microphone opens only for
@@ -323,7 +325,7 @@ struct Source {
 #[cfg(feature = "av")]
 impl Source {
     /// A microphone that publishes: its track is up whatever the person answers, muted until they
-    /// let the view have the device, so others hear of who is there.
+    /// let the view have the device, and whichever device they pick, so others hear of who is there.
     fn is_fed(&self) -> bool {
         self.publishing && self.kind == ducktape_av::Kind::Microphone
     }
@@ -899,7 +901,7 @@ impl ViewTree {
         let permitted = self.supplies.permits(source.needs);
         let again = self.media.pieces.get(path).is_none_or(|piece| {
             piece.opened.kind() != source.kind
-                || piece.device != source.device
+                || piece.device != source.device && !source.is_fed()
                 || piece.publishing != source.publishing
                 || !piece.opened.holds_a_device() && piece.may_open(permitted, refusal.is_none())
         });
@@ -909,9 +911,12 @@ impl ViewTree {
         }
         let piece = self.media.pieces.get_mut(path).expect("held above");
         piece.on_state = on_state;
-        let told = std::mem::take(&mut piece.has_moved).then(|| piece.told.clone());
+        let picked_another = piece.device != source.device;
+        piece.device = source.device;
+        let begins_anew = std::mem::take(&mut piece.has_moved) | picked_another;
+        let told = begins_anew.then(|| piece.told.clone());
         let needs_another = std::mem::replace(&mut piece.needs, source.needs) != source.needs;
-        let leave = match (permitted, needs_another) {
+        let leave = match (permitted, needs_another | picked_another) {
             (true, _) => Leave::Given,
             (false, true) => Leave::Asking,
             (false, false) => piece.leave,
