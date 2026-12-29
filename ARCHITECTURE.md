@@ -531,9 +531,15 @@ programs and then moves the pin here.
 - **When a write goes.** A network's outbox (`crates/host/src/runtime/kernel/node/outbox.rs`)
   signs a write on the newest head it heard and sends it as soon as it is held:
   it waits for no next head, and for no answer about the writes sent before it,
-  which are asked about beside it. The writes no node has yet go one after
+  which are asked about beside it. The writes no node took yet go one after
   another in the order they were held, and so do the questions about the others:
   each has its turn before any has a second, however many heads come meanwhile.
+  A node took a write once it answered so. One whose answer was lost, or that an
+  earlier run of the app left, is looked up and sent again in its place in that
+  order. While no node answers at all the turn stays with the write that has it,
+  so what waited for a network that was away lands in the order it was written. A
+  write that gets no answer from a node that did answer a look-up of it is alone
+  in that, and the next one goes.
 - **Where a write waits.** What an outbox holds is on the device too
   (`outbox/shelf.rs`) until it ends, so what was asked while the network was
   away goes out once it is back, also from the app's next run after a quit or a

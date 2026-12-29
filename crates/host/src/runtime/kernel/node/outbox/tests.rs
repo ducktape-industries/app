@@ -470,6 +470,72 @@ async fn a_write_no_node_took_is_sent_again_before_one_held_after_it() {
 }
 
 #[tokio::test]
+async fn what_waits_for_a_network_that_is_away_lands_in_the_order_it_was_written() {
+    let network = network("in-order");
+    seated(&network).await;
+    for (is_another_run, a_head_comes_during_the_step) in
+        [(false, false), (false, true), (true, false)]
+    {
+        let (client, chain) = chain(Answering::Loses);
+        let mut outbox = a_run_on(&network).await;
+        outbox.client = Some(client.clone());
+        outbox.tip = Some(tip(7));
+        outbox.hold(write(&network, "chat", &[1]).0);
+        let lost = outbox.set_off().expect("the first is sent");
+        outbox.hold(write(&network, "chat", &[2]).0);
+        assert!(outbox.set_off().is_none(), "one after another");
+        let lost = lost.await;
+        if a_head_comes_during_the_step {
+            outbox.tip = Some(tip(8));
+        }
+        outbox.stepped(lost).await;
+        if is_another_run {
+            is_cut_off(outbox);
+            outbox = a_run_on(&network).await;
+            outbox.client = Some(client.clone());
+        }
+        if !a_head_comes_during_the_step {
+            assert!(
+                outbox.set_off().is_none(),
+                "the second goes on the same head"
+            );
+        }
+        *chain.answering.lock().unwrap() = Answering::Pools;
+        outbox.tip = Some(tip(8));
+        let first = outbox.set_off().expect("the first is looked up");
+        assert!(outbox.set_off().is_none(), "the second overtakes it");
+        outbox.stepped(first.await).await;
+        every_step(&mut outbox).await;
+        assert_eq!(bodies(&chain), [[1], [1], [2]]);
+        let sent = chain.sent();
+        assert_eq!(sent[0], sent[1], "the same frame: it can land once");
+        for frame in &sent[1..] {
+            chain.carry(frame, applied(Vec::new()));
+        }
+        pass(&mut outbox, &client, 9).await;
+        assert!(outbox.writes.is_empty());
+        is_cut_off(outbox);
+    }
+}
+
+#[tokio::test]
+async fn a_write_that_alone_gets_no_answer_holds_up_no_other() {
+    let network = network("alone");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Loses);
+    let mut outbox = Outbox::default();
+    for body in [[1], [2]] {
+        outbox.hold(write(&network, "chat", &body).0);
+    }
+    pass(&mut outbox, &client, 7).await;
+    assert_eq!(bodies(&chain), [[1]], "nothing says that a node is there");
+    pass(&mut outbox, &client, 8).await;
+    assert_eq!(bodies(&chain), [[1], [1], [2]], "the look-up was answered");
+    pass(&mut outbox, &client, 9).await;
+    assert_eq!(bodies(&chain), [[1], [1], [2], [2], [1]]);
+}
+
+#[tokio::test]
 async fn every_write_has_its_turn_though_a_head_comes_during_each_step() {
     let network = network("turns");
     seated(&network).await;

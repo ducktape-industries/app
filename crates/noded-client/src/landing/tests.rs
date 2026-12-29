@@ -174,6 +174,37 @@ fn a_refusal_of_a_frame_a_node_may_already_hold_does_not_end_the_write() {
 }
 
 #[test]
+fn a_node_took_a_frame_only_once_it_answered_so() {
+    let refused = |reason| Err(Error::Refused(Refusal::new(reason, "said by the node")));
+    assert!(a_node_took_it(&Ok(applied())));
+    assert!(a_node_took_it(&refused(abi::reason::DUPLICATE)));
+    let lost = Err(Error::Transport(crate::words::own("the connection reset")));
+    for untaken in [refused(abi::reason::ANCHOR), lost] {
+        assert!(!a_node_took_it(&untaken), "{untaken:?}");
+    }
+}
+
+#[test]
+fn an_answer_no_node_wrote_is_told_from_one_a_node_did() {
+    let of_no_node = [
+        Error::Transport(crate::words::own("the connection reset")),
+        Error::Unreachable(crate::words::own("no route")),
+        Error::Offline(crate::words::own("this device is offline")),
+        Error::Failed {
+            status: 502,
+            sentence: "upstream went away".into(),
+        },
+        Error::NotANode { status: 403 },
+    ];
+    for error in of_no_node {
+        assert!(came_from_no_node::<()>(&Err(error)));
+    }
+    let refused = Error::Refused(Refusal::new(abi::reason::ANCHOR, "the node is behind"));
+    assert!(!came_from_no_node::<()>(&Err(refused)));
+    assert!(!came_from_no_node(&Ok(())));
+}
+
+#[test]
 fn only_a_send_that_reached_no_node_leaves_a_frame_that_cannot_land() {
     let duplicate = Refusal::new(abi::reason::DUPLICATE, "held");
     for held in [

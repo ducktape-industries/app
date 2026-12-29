@@ -97,6 +97,31 @@ pub fn a_node_may_hold_it_after(sent: &Result<Receipt>) -> bool {
     }
 }
 
+/// The node answered that it has the frame.
+pub fn a_node_took_it(sent: &Result<Receipt>) -> bool {
+    match sent {
+        Ok(_) => true,
+        Err(Error::Refused(refusal)) => refusal.reason == abi::reason::DUPLICATE,
+        Err(_) => false,
+    }
+}
+
+/// No node wrote this answer: none came, or whatever stands before the node wrote one of its own.
+fn came_from_no_node<T>(answer: &Result<T>) -> bool {
+    let a_page_of_another =
+        |error: &Error| matches!(error, Error::Failed { .. } | Error::NotANode { .. });
+    (answer.as_ref()).is_err_and(|error| error.unanswered() || a_page_of_another(error))
+}
+
+/// What came back to what a step asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Heard {
+    #[default]
+    NothingAsked,
+    NoNode,
+    ANode,
+}
+
 /// How a write ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Landed {
@@ -120,6 +145,10 @@ pub struct Landing {
     frame: Option<Frame>,
     sent: u64,
     may_be_held: bool,
+    #[borsh(skip)]
+    taken: bool,
+    #[borsh(skip)]
+    heard: Heard,
 }
 
 impl Landing {
@@ -131,6 +160,8 @@ impl Landing {
             frame: None,
             sent: 0,
             may_be_held: false,
+            taken: false,
+            heard: Heard::NothingAsked,
         }
     }
 
@@ -150,6 +181,23 @@ impl Landing {
         }
     }
 
+    /// A node told this writer that it has its frame.
+    pub fn is_taken(&self) -> bool {
+        self.taken
+    }
+
+    /// Its last step asked, and no node answered any of it: what failed is the way there, for any write alike.
+    pub fn found_no_node(&self) -> bool {
+        self.heard == Heard::NoNode
+    }
+
+    fn hears<T>(&mut self, answer: &Result<T>) {
+        self.heard = match self.heard {
+            Heard::NothingAsked | Heard::NoNode if came_from_no_node(answer) => Heard::NoNode,
+            _ => Heard::ANode,
+        };
+    }
+
     pub fn unknown_if_a_node_may_hold_it(&self) -> Option<Landed> {
         let frame = self.frame.clone().filter(|_| self.may_be_held)?;
         Some(Landed::Unknown { frame })
@@ -159,6 +207,8 @@ impl Landing {
     pub fn at_rest(&self) -> Self {
         Self {
             sent: 0,
+            taken: false,
+            heard: Heard::NothingAsked,
             ..self.clone()
         }
     }
@@ -178,15 +228,21 @@ impl Landing {
         signed: impl Fn(Landing) -> Kept,
     ) -> Option<Landed> {
         let mut next = on_head(self.holding(), tip.height);
+        self.heard = Heard::NothingAsked;
         loop {
             next = match next {
                 Next::Look => {
                     let hash = self.frame.as_ref()?.body.id();
                     let found = client.tx_find(&TxFind { hash, most: 0 }).await;
+                    self.hears(&found);
                     looked(self.holding(), tip.height, found)
                 }
                 Next::Sign => {
-                    let anchor = match client.anchor_near(tip).await {
+                    let anchor = client.anchor_near(tip).await;
+                    if anchor.is_err() {
+                        self.hears(&anchor);
+                    }
+                    let anchor = match anchor {
                         Ok(anchor) => anchor,
                         Err(Error::Another(why)) => return Some(Landed::Unsigned(SignError(why))),
                         Err(_) => return None,
@@ -205,6 +261,7 @@ impl Landing {
                         Ok(frame) => {
                             self.frame = Some(frame);
                             self.may_be_held = false;
+                            self.taken = false;
                             let once_sent = Self {
                                 may_be_held: true,
                                 ..self.at_rest()
@@ -223,8 +280,10 @@ impl Landing {
                     let frame = self.frame.as_ref()?;
                     self.sent = tip.height;
                     let sent = client.preconfirm(frame.encode()).await;
+                    self.hears(&sent);
                     let next = after_send(&sent, self.may_be_held);
                     self.may_be_held |= a_node_may_hold_it_after(&sent);
+                    self.taken |= a_node_took_it(&sent);
                     next
                 }
                 Next::Wait => return None,

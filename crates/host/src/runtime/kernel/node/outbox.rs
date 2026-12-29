@@ -70,7 +70,7 @@ struct Write {
     call: methods::Call,
     answer: Option<oneshot::Sender<Answer>>,
     bulk: bool,
-    a_node_may_hold_it: bool,
+    a_node_took_it: bool,
     stepped_on: Option<u64>,
     at_rest: Option<Going>,
     shelved: Shelved,
@@ -94,7 +94,7 @@ impl Write {
             call,
             answer: None,
             bulk: false,
-            a_node_may_hold_it: false,
+            a_node_took_it: false,
             stepped_on: None,
             at_rest: Some(going),
             shelved: Shelved::No,
@@ -117,9 +117,14 @@ struct Going {
     packet: Option<Packet>,
 }
 
-/// Each write of a kind has its turn, in the order they were held, before any has a second: the last one's number, or 0.
+/// Each write of a kind has its turn, in the order they were held, before any has a second.
 #[derive(Default)]
-struct Round(u64);
+struct Round {
+    /// The number of the last one that had it, or 0.
+    had: u64,
+    /// No node answered that one, so the turn is still its own: no other write would have been answered.
+    is_still_its_own: bool,
+}
 
 /// A step that is over: the write it was of, the head it went on, and how the write ended if it did.
 struct Stepped {
@@ -679,7 +684,7 @@ impl Outbox {
         };
         self.hold(Write {
             bulk: kept.bulk,
-            a_node_may_hold_it: going.a_node_may_hold_it(),
+            a_node_took_it: going.a_node_took_it(),
             ..Write::new(by, kept.call, going)
         })
     }
@@ -743,13 +748,13 @@ impl Outbox {
         Some(step(write.number, going, client, tip, kept))
     }
 
-    fn next(&mut self, a_node_may_hold_it: bool, tip: noded::Tip) -> Option<usize> {
+    fn next(&mut self, a_node_took_it: bool, tip: noded::Tip) -> Option<usize> {
         let mut kind = (self.writes.iter().enumerate())
-            .filter(move |(_, write)| write.a_node_may_hold_it == a_node_may_hold_it);
+            .filter(move |(_, write)| write.a_node_took_it == a_node_took_it);
         if kind.clone().any(|(_, write)| write.at_rest.is_none()) {
             return None;
         }
-        let round = match a_node_may_hold_it {
+        let round = match a_node_took_it {
             true => &mut self.asking,
             false => &mut self.sending,
         };
@@ -757,9 +762,17 @@ impl Outbox {
             let is_new_to_it = write.stepped_on != Some(tip.height);
             is_new_to_it && write.may_go()
         };
-        let still_to_go = |due: &(usize, &Write)| is_due(due) & (due.1.number > round.0);
+        let goes_on = (kind.clone().filter(|_| round.is_still_its_own))
+            .find(|(_, write)| write.number == round.had && write.may_go());
+        if let Some(same) = goes_on {
+            return is_due(&same).then_some(same.0);
+        }
+        let still_to_go = |due: &(usize, &Write)| is_due(due) & (due.1.number > round.had);
         let next = (kind.clone().find(still_to_go)).or_else(|| kind.find(is_due));
-        round.0 = next.map_or(0, |(_, write)| write.number);
+        *round = Round {
+            had: next.map_or(0, |(_, write)| write.number),
+            is_still_its_own: false,
+        };
         next.map(|(at, _)| at)
     }
 
@@ -775,7 +788,10 @@ impl Outbox {
             return;
         };
         let write = &mut self.writes[at];
-        write.a_node_may_hold_it = going.a_node_may_hold_it();
+        if !write.a_node_took_it {
+            self.sending.is_still_its_own = going.landing.found_no_node();
+        }
+        write.a_node_took_it = going.a_node_took_it();
         write.stepped_on = Some(on);
         let Some(end) = end else {
             write.at_rest = Some(going);
@@ -1051,15 +1067,10 @@ async fn step(
 }
 
 impl Going {
-    fn a_node_may_hold_it(&self) -> bool {
-        let holding = self.landing.holding();
-        matches!(
-            holding,
-            Holding::Signed {
-                may_be_held: true,
-                ..
-            }
-        )
+    /// A node answered that it has the frame, or a block carried it.
+    fn a_node_took_it(&self) -> bool {
+        let is_carried_at_home = (self.packet.as_ref()).is_some_and(|packet| packet.sent.is_some());
+        is_carried_at_home || self.landing.is_taken()
     }
 
     fn as_its_view_reads_it(&self, end: End) -> End {
