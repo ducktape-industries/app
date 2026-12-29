@@ -111,6 +111,8 @@ struct More {
     view: Option<ViewNode>,
     /// Set for an element that has one.
     place: Option<KeptPlace>,
+    /// Set for an element that floats from another: the handle of that one.
+    floats_from: Option<FocusId>,
 }
 
 /// Where the box of an element stands, for whoever asks that past the frame it was drawn in. The tree
@@ -172,6 +174,7 @@ impl More {
             listeners: mem::take(&mut self.listeners),
             view,
             place: self.place.clone(),
+            floats_from: self.floats_from,
         }
     }
 }
@@ -362,6 +365,11 @@ impl DispatchTree {
         let node_id = *self.node_stack.last().unwrap();
         self.nodes[node_id.0].focus_id = Some(focus_id);
         self.focusable_node_ids.insert(focus_id, node_id);
+    }
+
+    /// Has the keys go up from the active node to the one `focus_id` is of, wherever that is drawn.
+    pub fn set_floats_from(&mut self, focus_id: FocusId) {
+        self.active_more().floats_from = Some(focus_id);
     }
 
     pub fn set_view_id(&mut self, view_id: EntityId) {
@@ -758,7 +766,7 @@ impl DispatchTree {
                 if node_id == *parent_node_id {
                     return true;
                 }
-                current_node_id = self.nodes[node_id.0].parent;
+                current_node_id = self.keys_go_up_from(node_id);
             }
         }
         false
@@ -962,12 +970,21 @@ impl DispatchTree {
         (input, to_replay)
     }
 
+    /// The node the keys go on to from `node`: the one it floats from, else the one it is drawn in.
+    fn keys_go_up_from(&self, node: DispatchNodeId) -> Option<DispatchNodeId> {
+        let node = self.nodes.get(node.0)?;
+        let more = node.more.and_then(|more| self.more.get(more));
+        let floats_from = more.and_then(|more| more.floats_from);
+        let floats_from = floats_from.and_then(|from| self.focusable_node_ids.get(&from));
+        floats_from.copied().or(node.parent)
+    }
+
     pub fn dispatch_path(&self, target: DispatchNodeId) -> SmallVec<[DispatchNodeId; 32]> {
         let mut dispatch_path: SmallVec<[DispatchNodeId; 32]> = SmallVec::new();
         let mut current_node_id = Some(target);
         while let Some(node_id) = current_node_id {
             dispatch_path.push(node_id);
-            current_node_id = self.nodes.get(node_id.0).and_then(|node| node.parent);
+            current_node_id = self.keys_go_up_from(node_id);
         }
         dispatch_path.reverse(); // Reverse the path so it goes from the root to the focused node.
         dispatch_path
@@ -977,11 +994,10 @@ impl DispatchTree {
         let mut focus_path: SmallVec<[FocusId; 8]> = SmallVec::new();
         let mut current_node_id = self.focusable_node_ids.get(&focus_id).copied();
         while let Some(node_id) = current_node_id {
-            let node = &self.nodes[node_id.0];
-            if let Some(focus_id) = node.focus_id {
+            if let Some(focus_id) = self.nodes[node_id.0].focus_id {
                 focus_path.push(focus_id);
             }
-            current_node_id = node.parent;
+            current_node_id = self.keys_go_up_from(node_id);
         }
         focus_path.reverse(); // Reverse the path so it goes from the root to the focused node.
         focus_path

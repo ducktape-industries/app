@@ -1,6 +1,7 @@
 //! A key a node of the view consumes reaches it ahead of a host binding while the
 //! focus is on it or in it, whoever gave it that. One it does not consume, or one
-//! pressed with the focus outside it, reaches the binding.
+//! pressed with the focus outside it, reaches the binding. Escape shuts the dialog the
+//! focus is in, whatever around it consumes that key.
 
 use super::*;
 use gpui_kit::{KeyBinding, VisualTestContext};
@@ -150,4 +151,63 @@ fn a_node_no_press_gives_the_keyboard_to_takes_its_keys_ahead_of_the_host_too(
         (2, 2),
         "a key it does not consume is the host's"
     );
+}
+
+#[gpui_kit::test]
+fn escape_shuts_the_dialog_the_keys_are_in_ahead_of_the_node_it_floats_from(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    const SHUT: u32 = 9;
+    let page = |label: &str| {
+        let dialog = wire::Node::Overlay {
+            id: named_id("ask"),
+            label: Some(label.into()),
+            style: crate::render::plain_style(),
+            on_dismiss: Some(SHUT),
+            children: vec![button("link", "Link"), button("yes", "Yes")],
+        };
+        let mut page = container("page", [dialog]);
+        let takes = super::keys::acts(&mut page);
+        takes.on_key_down = Some(DOWN);
+        takes.consumes_keys = vec!["escape".into()];
+        page
+    };
+    let bound = Rc::new(RefCell::new(0));
+    let counted = bound.clone();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.on_action(move |_: &Bound, _| *counted.borrow_mut() += 1);
+    });
+    for is_bound in [false, true] {
+        if is_bound {
+            cx.update(|cx| cx.bind_keys([KeyBinding::new("escape", Bound, None)]));
+        }
+        for label in ["", "Delete it?"] {
+            let window = cx.open_window(size(px(200.), px(80.)), |_, _| ViewTree::new(page(label)));
+            let tree = window.root(cx).unwrap();
+            let mut native = VisualTestContext::from_window(window.into(), cx);
+            let (events, _subscription) = emitted(&tree, &mut native);
+            let shut = || {
+                let events = events.borrow();
+                let shuts = |event: &&wire::Event| matches!(event, wire::Event::Message(SHUT));
+                events.iter().filter(shuts).count()
+            };
+            native.update(crate::render::draw_frame);
+            focus(&tree, &["page", "ask", "yes"], &mut native);
+            press(&mut native, "escape");
+            assert_eq!(
+                (shut(), heard(&events)),
+                (1, 0),
+                "the dialog {label:?} is the nearest, bound: {is_bound}"
+            );
+            focus(&tree, &["page", "ask", "link"], &mut native);
+            press(&mut native, "escape");
+            assert_eq!(
+                (shut(), heard(&events)),
+                (1, 1),
+                "beside {label:?} it is the page's, bound: {is_bound}"
+            );
+        }
+    }
+    assert_eq!(*bound.borrow(), 0, "no press was the host's");
 }

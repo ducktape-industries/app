@@ -350,6 +350,7 @@ mod faces;
 mod field_height;
 mod field_reveal;
 mod file_drop;
+mod floats;
 mod follow;
 mod gpui_activation;
 mod gpui_clip;

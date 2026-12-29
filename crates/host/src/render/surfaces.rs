@@ -247,15 +247,21 @@ impl ViewTree {
             dialog_entry(entry, window, cx);
         }
         let layer = escape(layer, dismiss, cx);
-        if !named {
-            return layer.into_any_element();
-        }
-        let dialog = crate::a11y::modal(self.named(announce(layer, accessible(node))));
-        match entry {
-            Some(entry) => dialog
-                .focus_trap(host_id("focus-trap-container"), &entry)
-                .into_any_element(),
-            None => dialog.into_any_element(),
+        let dialog = match named {
+            true => {
+                let dialog = crate::a11y::modal(self.named(announce(layer, accessible(node))));
+                match entry {
+                    Some(entry) => dialog
+                        .focus_trap(host_id("focus-trap-container"), &entry)
+                        .into_any_element(),
+                    None => dialog.into_any_element(),
+                }
+            }
+            false => layer.into_any_element(),
+        };
+        match dismiss {
+            Some(message) => self.shut_by_escape(dialog, message, cx),
+            None => dialog,
         }
     }
 }
@@ -270,8 +276,7 @@ fn escape<E: gpui_kit::InteractiveElement>(
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    this.keep_keys_waiting(window, cx);
-                    cx.emit(wire::Event::Message(message));
+                    this.dismissed_by_a_key(message, window, cx);
                 }
             }))
         }

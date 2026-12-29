@@ -7042,6 +7042,15 @@ impl Window {
         self.next_frame.dispatch_tree.set_focus_id(focus_handle.id);
     }
 
+    /// Has the keys go up from the current element to the one `from` is the handle of, which it floats
+    /// from, and not to the one it is drawn in. The two are drawn in the same frame, in either order.
+    ///
+    /// This method should only be called as part of the prepaint phase of element drawing.
+    pub fn set_floats_from(&mut self, from: &FocusHandle) {
+        self.invalidator.debug_assert_prepaint();
+        self.next_frame.dispatch_tree.set_floats_from(from.id);
+    }
+
     /// Sets the view id for the current element, which will be used to manage view caching.
     ///
     /// This method should only be called as part of element prepaint. We plan on removing this

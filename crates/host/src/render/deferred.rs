@@ -1,6 +1,7 @@
 //! A view's layer and a desk window's. A view's deferred draws are drawn by a
 //! portal by priority, its pane's (its embedder's, for a frame lent it) or a dialog's own inside the dialog: over the
-//! view, under the pane above it and every host layer. Desk windows draw masked.
+//! view, under the pane above it and every host layer. It stays in the node it was deferred in
+//! (`DeferredAt`): the keys in it go up through that one. Desk windows draw masked.
 use super::*;
 use gpui_kit::AvailableSpace;
 use std::cell::{Cell, RefCell};
@@ -8,7 +9,14 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-type Scopes = Rc<RefCell<Option<super::pointer::Scopes>>>;
+/// The place a draw was deferred at, told to what is drawn of it elsewhere: the scopes around it, and
+/// the handle of its element, which the keys go up to.
+struct DeferredAt {
+    scopes: super::pointer::Scopes,
+    place: FocusHandle,
+}
+
+type Told = Rc<RefCell<Option<DeferredAt>>>;
 
 /// Where a tree may draw, as its last drawing found it: its pane, and the screen past it where a
 /// view may go over that. None for what is drawn over the window.
@@ -384,13 +392,13 @@ impl Destination {
 }
 
 fn slot(child: AnyElement, priority: usize, destination: Destination) -> SlotDeferred {
-    let scopes = Scopes::default();
+    let deferred_at = Told::default();
     SlotDeferred {
-        child: Some(Inside(child, scopes.clone()).into_any_element()),
+        child: Some(Inside(child, deferred_at.clone()).into_any_element()),
         priority,
         shows: None,
         left: None,
-        scopes,
+        deferred_at,
         destination,
     }
 }
@@ -401,7 +409,7 @@ pub(super) struct SlotDeferred {
     shows: Thing,
     /// Of what leaves, where it lay.
     left: Option<Rank>,
-    scopes: Scopes,
+    deferred_at: Told,
     destination: Destination,
 }
 
@@ -474,10 +482,13 @@ impl Element for SlotDeferred {
             Destination::Place(portal) => (portal.clone(), Some(bounds)),
             Destination::Layer(portal) | Destination::Tree(portal, _) => (portal.clone(), None),
         };
-        *self.scopes.borrow_mut() = Some(match &self.destination {
+        let scopes = match &self.destination {
             Destination::Tree(_, tree) => super::pointer::Scopes::around_tree(*tree, window),
             _ => super::pointer::Scopes::around(window),
-        });
+        };
+        let place = cx.focus_handle();
+        window.set_focus_handle(&place, cx);
+        *self.deferred_at.borrow_mut() = Some(DeferredAt { scopes, place });
         let key = window.with_global_id(ElementId::Name("deferred".into()), |id, _| {
             let mut hasher = std::hash::DefaultHasher::new();
             id.hash(&mut hasher);
@@ -823,7 +834,7 @@ pub(super) fn drawn_at(portal: &Portal, window: &Window) -> Option<Rank> {
     draining.find_map(|(drains, rank)| (drains == portal).then_some(*rank))
 }
 
-struct Inside(AnyElement, Scopes);
+struct Inside(AnyElement, Told);
 
 impl Element for Inside {
     type RequestLayoutState = ();
@@ -864,7 +875,10 @@ impl Element for Inside {
         cx: &mut App,
     ) {
         match self.1.take() {
-            Some(scopes) => window.provide(scopes, |window| self.0.prepaint(window, cx)),
+            Some(at) => {
+                window.set_floats_from(&at.place);
+                window.provide(at.scopes, |window| self.0.prepaint(window, cx))
+            }
             None => self.0.prepaint(window, cx),
         };
     }

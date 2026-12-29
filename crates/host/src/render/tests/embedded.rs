@@ -535,7 +535,7 @@ fn chat_place(cap: f32) -> wire::Node {
     }
 }
 
-fn page_with_frame(top: f32, below: f32) -> wire::Node {
+pub(super) fn page_with_frame(top: f32, below: f32) -> wire::Node {
     container_with_style(
         "root",
         {
@@ -594,7 +594,7 @@ fn framed(
     framed_in(network, cx, name, drawing, page_with_frame(top, below))
 }
 
-fn framed_in(
+pub(super) fn framed_in(
     network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut gpui_kit::TestAppContext,
     name: &'static str,
@@ -1155,7 +1155,7 @@ fn a_frame_kept_out_of_sight_takes_no_sideways_drag(cx: &mut gpui_kit::TestAppCo
     crate::contract::testing::touch_first_for_test(false);
 }
 
-fn sharing_its_layer(mut page: wire::Node) -> wire::Node {
+pub(super) fn sharing_its_layer(mut page: wire::Node) -> wire::Node {
     if let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut page {
         for child in children {
             if let wire::Node::Embed { shares_layer, .. } = child {

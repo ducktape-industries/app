@@ -1293,6 +1293,13 @@ shortcut never clashes with the app's: where both have a key, the app's row says
 what it is in that view. Whether the person types is told with each key
 (`KeyDown.typing`), since the host alone knows it as the key is pressed.
 
+A key goes up the view's own tree. A menu, a dialog or a sheet is drawn in a layer
+over the view, and the keys in it are still in the node that holds it there: they
+have not left that node, which hears each key the menu lets go up
+(`crates/host/src/render/deferred.rs`, `Window::set_floats_from`). Where several
+nodes on the way claim one key, the innermost has it, and a dialog that can be
+dismissed claims Escape (`ViewTree::shut_by_escape`).
+
 A press of a shortcut always reaches the element that hears it. Where nothing
 drawn has the keys, they are the window's own outermost element's
 (`Window::rest_keys_on`, `src/shell/layers/root.rs`), and on a Mac a key held with

@@ -6,7 +6,7 @@ use gpui_kit::{Role, VisualTestContext};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-const NEAR: u32 = 7;
+pub(super) const NEAR: u32 = 7;
 
 pub(super) fn acts(node: &mut wire::Node) -> &mut wire::Interactivity {
     let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = node else {
@@ -42,14 +42,14 @@ fn walking(mut field: wire::Node) -> wire::Node {
     field
 }
 
-struct Shown {
-    tree: Entity<ViewTree>,
-    native: VisualTestContext,
+pub(super) struct Shown {
+    pub(super) tree: Entity<ViewTree>,
+    pub(super) native: VisualTestContext,
     told: Rc<RefCell<Vec<bool>>>,
 }
 
 impl Shown {
-    fn new(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Self {
+    pub(super) fn new(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Self {
         let (tree, mut native) = super::typed::seated(root, cx);
         native.update(|window, _| {
             window.activate_window();
@@ -72,13 +72,13 @@ impl Shown {
         shown
     }
 
-    fn drawn(&mut self) {
+    pub(super) fn drawn(&mut self) {
         self.native.run_until_parked();
         self.native.update(crate::render::draw_frame);
         self.native.run_until_parked();
     }
 
-    fn focus(&mut self, path: &[&str]) {
+    pub(super) fn focus(&mut self, path: &[&str]) {
         let target = path.iter().map(|key| named_id(key)).collect();
         let command = wire::WidgetCommand::Focus { target };
         self.native.update(|window, cx| {
@@ -101,17 +101,17 @@ impl Shown {
         self.keys()
     }
 
-    fn keys(&mut self) -> Option<String> {
+    pub(super) fn keys(&mut self) -> Option<String> {
         self.native
             .update(|window, cx| keys_at(self.tree.read(cx), window))
     }
 
-    fn becomes(&mut self, root: wire::Node) {
+    pub(super) fn becomes(&mut self, root: wire::Node) {
         (self.tree).update(&mut self.native, |tree, cx| tree.replace(root, &[], cx));
         self.drawn();
     }
 
-    fn said(&mut self) -> Vec<bool> {
+    pub(super) fn said(&mut self) -> Vec<bool> {
         std::mem::take(&mut self.told.borrow_mut())
     }
 }

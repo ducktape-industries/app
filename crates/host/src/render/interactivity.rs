@@ -5,11 +5,11 @@
 use super::gpui_of::view::ToWire;
 use super::{AuthoredPath, ViewTree};
 use gpui_kit::{
-    App, Context, DispatchPhase, Entity, FocusHandle, Global, IntoElement, KeyDownEvent,
-    KeyUpEvent, Keystroke, KeystrokeEvent, LongPressEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent, PanWay,
-    PinchEvent, ScrollEvent, StatefulInteractiveElement, Subscription, TouchPhase, WeakEntity,
-    Window,
+    AnyElement, App, Context, DispatchPhase, Entity, FocusHandle, Global, IntoElement,
+    KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, LongPressEvent, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent,
+    PanWay, PinchEvent, ScrollEvent, StatefulInteractiveElement, Subscription, TouchPhase,
+    WeakEntity, Window,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -496,6 +496,8 @@ pub(super) struct Consumer {
     capture: Option<u32>,
     bubble: Option<u32>,
     holds: Option<AuthoredPath>,
+    /// Of a layer, what shuts it.
+    dismiss: Option<u32>,
 }
 
 impl ViewTree {
@@ -560,9 +562,46 @@ impl ViewTree {
             keys,
             capture: interactivity.capture_key_down,
             bubble: interactivity.on_key_down,
+            dismiss: None,
         });
         self.hear_keystrokes(cx);
         Some(way)
+    }
+
+    /// `layer`, which Escape shuts with the keys in it, ahead of the app and of what it floats from.
+    pub(super) fn shut_by_escape(
+        &mut self,
+        layer: AnyElement,
+        dismiss: u32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let way = cx.focus_handle();
+        self.owned().consumers.push(Consumer {
+            way: way.clone(),
+            own: None,
+            path: None,
+            keys: TakenKeys {
+                within: vec![Keystroke::parse("escape").expect("a key")],
+                at_rest: Vec::new(),
+                own: Vec::new(),
+            },
+            capture: None,
+            bubble: None,
+            holds: None,
+            dismiss: Some(dismiss),
+        });
+        self.hear_keystrokes(cx);
+        super::keys::on_the_way(way, layer)
+    }
+
+    pub(super) fn dismissed_by_a_key(
+        &self,
+        dismiss: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_keys_waiting(window, cx);
+        cx.emit(wire::Event::Message(dismiss));
     }
 
     fn holding(&self, keystroke: &Keystroke, window: &Window, cx: &App) -> Vec<Consumer> {
@@ -585,6 +624,9 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(dismiss) = taker.dismiss {
+            return self.dismissed_by_a_key(dismiss, window, cx);
+        }
         let down = KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,

@@ -1097,6 +1097,18 @@ Published sources and the Apache-2.0 license retained.
   the focus and one after it that has not, and a focus given twice to what isn't drawn makes no such pair.
   Files: `src/window.rs`.
   Tests: `src/shell/panes_tests.rs`: `a_shortcut_is_heard_while_nothing_drawn_has_the_keys`.
+- **What floats from an element stays in it for the keys.** The published dispatch tree has one parent for an
+  element, the one it is drawn in, and `defer_draw` keeps that right by drawing at the end of the window what
+  it still files where it was deferred. The host draws what a view floats (a menu, a dialog, a sheet) in a
+  layer of its own at the end of the pane, clipped and ordered there, so the element it floats from was not
+  around it: the keys going into a menu left the line it belongs to, and a key pressed in it never went up
+  that line. `Window::set_floats_from` names the handle of the element that the keys go up to instead: what
+  contains the focus, who is told of it, and where keys, actions and bindings go. The tree of what is drawn
+  in what stays the one before, by which views are kept, taken and drawn alone.
+  Files: `src/key_dispatch.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/floats.rs`: `the_keys_in_what_floats_from_a_node_are_in_the_node`,
+  `what_floats_from_a_node_stays_in_it_as_the_rest_of_the_view_is_drawn`,
+  `what_floats_from_a_node_in_a_frame_is_in_it_whoever_draws_it`.
 - **The menu the OS lists windows in is marked, not named.** The published macOS platform gives its
   window list to the menu called "Window". `Menu::windows` marks the menu, so one in another language
   gets the list too.
