@@ -367,3 +367,19 @@ fn a_node_reached_stands_first_though_another_shared_its_place() {
         assert_eq!(recent_of(&records)[0].url, url);
     }
 }
+
+#[test]
+fn whoever_finds_the_records_moved_finds_that_counted() {
+    let moves = moves::Counted::new();
+    let is_read_meanwhile = moves.moving(|| {
+        let another = std::thread::scope(|scope| scope.spawn(|| !moves.is_held()).join());
+        (true, another.unwrap())
+    });
+    assert!(
+        !is_read_meanwhile,
+        "another thread read the count of records that had moved already"
+    );
+    assert_eq!(moves.count(), 1);
+    moves.moving(|| (false, ()));
+    assert_eq!(moves.count(), 1);
+}

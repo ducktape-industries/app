@@ -247,20 +247,19 @@ pub(crate) fn edit_networks(change: impl Fn(&mut Vec<NetworkRecord>) + Send + Sy
 }
 
 fn changed(change: impl Fn(&mut Vec<NetworkRecord>) + Send + Sync + 'static) -> Landing {
-    let before = networks();
-    let landing = edit_prefs(move |prefs| {
-        let mut records = networks_in(prefs);
-        change(&mut records);
-        records.retain(|record| !record.nodes.is_empty());
-        let mut chains = BTreeSet::new();
-        records.retain(|record| record.chain().is_none_or(|chain| chains.insert(chain)));
-        former::remove(prefs);
-        prefs[KEPT] = serde_json::json!(records);
-    });
-    if networks() != before {
-        moves::moved();
-    }
-    landing
+    moves::moving(|| {
+        let before = networks();
+        let landing = edit_prefs(move |prefs| {
+            let mut records = networks_in(prefs);
+            change(&mut records);
+            records.retain(|record| !record.nodes.is_empty());
+            let mut chains = BTreeSet::new();
+            records.retain(|record| record.chain().is_none_or(|chain| chains.insert(chain)));
+            former::remove(prefs);
+            prefs[KEPT] = serde_json::json!(records);
+        });
+        (networks() != before, landing)
+    })
 }
 
 /// The key folder this device keeps for a network, bound to its genesis on first ask. Every network
@@ -612,52 +611,91 @@ pub(crate) mod moves {
     //! Who hears that the records moved, whichever thread moved them. A test's records are its own
     //! thread's, and so are its watchers.
 
-    #[derive(Default)]
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
     struct Moves {
         count: u64,
         watchers: Vec<async_channel::Sender<()>>,
     }
 
-    #[cfg(not(any(test, feature = "test-support")))]
-    static MOVES: std::sync::Mutex<Moves> = std::sync::Mutex::new(Moves {
-        count: 0,
-        watchers: Vec::new(),
-    });
-
-    #[cfg(any(test, feature = "test-support"))]
-    thread_local! {
-        static MOVES: std::cell::RefCell<Moves> = std::cell::RefCell::default();
-    }
-
-    fn with<R>(act: impl FnOnce(&mut Moves) -> R) -> R {
-        #[cfg(not(any(test, feature = "test-support")))]
-        return act(&mut MOVES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner));
-        #[cfg(any(test, feature = "test-support"))]
-        MOVES.with(|moves| act(&mut moves.borrow_mut()))
-    }
-
-    pub(super) fn moved() {
-        with(|moves| {
-            moves.count += 1;
-            moves.watchers.retain(|watcher| {
+    impl Moves {
+        fn moved(&mut self) {
+            self.count += 1;
+            self.watchers.retain(|watcher| {
                 !matches!(
                     watcher.try_send(()),
                     Err(async_channel::TrySendError::Closed(()))
                 )
             });
-        });
+        }
+    }
+
+    /// The records' moves, held while the records change: a thread that finds them moved finds that counted.
+    pub(super) struct Counted(Mutex<Moves>);
+
+    impl Counted {
+        pub(super) const fn new() -> Self {
+            Self(Mutex::new(Moves {
+                count: 0,
+                watchers: Vec::new(),
+            }))
+        }
+
+        fn held(&self) -> MutexGuard<'_, Moves> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Runs `change`, which says whether it moved the records.
+        pub(super) fn moving<R>(&self, change: impl FnOnce() -> (bool, R)) -> R {
+            let mut moves = self.held();
+            let (moved, done) = change();
+            if moved {
+                moves.moved();
+            }
+            done
+        }
+
+        pub(super) fn count(&self) -> u64 {
+            self.held().count
+        }
+
+        #[cfg(test)]
+        pub(super) fn is_held(&self) -> bool {
+            self.0.try_lock().is_err()
+        }
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    static MOVES: Counted = Counted::new();
+
+    #[cfg(any(test, feature = "test-support"))]
+    thread_local! {
+        static MOVES: Counted = const { Counted::new() };
+    }
+
+    fn with<R>(act: impl FnOnce(&Counted) -> R) -> R {
+        #[cfg(not(any(test, feature = "test-support")))]
+        return act(&MOVES);
+        #[cfg(any(test, feature = "test-support"))]
+        MOVES.with(act)
+    }
+
+    pub(super) fn moving<R>(change: impl FnOnce() -> (bool, R)) -> R {
+        with(|moves| moves.moving(change))
+    }
+
+    pub(super) fn moved() {
+        moving(|| (true, ()));
     }
 
     /// How many times the records moved: a value read off them stands while this does.
     pub(crate) fn count() -> u64 {
-        with(|moves| moves.count)
+        with(Counted::count)
     }
 
     pub(crate) fn watch() -> async_channel::Receiver<()> {
         let (sender, receiver) = async_channel::bounded(1);
-        with(|moves| moves.watchers.push(sender));
+        with(|moves| moves.held().watchers.push(sender));
         receiver
     }
 }
