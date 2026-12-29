@@ -61,6 +61,32 @@ fn a_tabs_back_and_forward_walk_the_phones_screens(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_page_a_link_was_followed_on_is_one_of_the_screens_each_way(cx: &mut TestAppContext) {
+    let tab = TestTab::kept(false);
+    let dir = tempfile::tempdir().expect("a folder");
+    let (root, _, _, cx) = kept_phone(&dir.path().join("phone.json"), CHAIN, cx);
+    goes(&root, |root, cx| root.go_to(Tab::Account, cx), cx);
+    goes(&root, |root, cx| root.show_about(CHAT, cx), cx);
+    goes(&root, |root, cx| root.open_at(FILES, "a/b", cx), cx);
+    goes(&root, |root, cx| root.show_about(FILES, cx), cx);
+    assert_eq!(stands(tab), Some(steps(4, 0)));
+    for (by, left, shown) in [
+        (-1, steps(3, 1), Page::Program(FILES, 0)),
+        (-1, steps(2, 1), Page::About(CHAT)),
+        (-1, steps(1, 2), Page::Root(Tab::Account)),
+        (1, steps(2, 1), Page::About(CHAT)),
+        (1, steps(3, 0), Page::Program(FILES, 0)),
+        (-1, steps(2, 1), Page::About(CHAT)),
+        (-1, steps(1, 2), Page::Root(Tab::Account)),
+    ] {
+        assert_eq!(walks(tab, &root, by, cx), left);
+        assert_eq!(page(&root, cx), shown);
+    }
+    goes(&root, |root, cx| root.pick(Tab::Home, cx), cx);
+    assert_eq!(stands(tab), Some(steps(0, 0)), "nothing of it is ahead");
+}
+
+#[gpui_kit::test]
 fn a_tabs_back_shuts_what_stands_over_the_screen_first(cx: &mut TestAppContext) {
     let tab = TestTab::kept(false);
     let dir = tempfile::tempdir().expect("a folder");

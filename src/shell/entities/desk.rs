@@ -129,7 +129,7 @@ impl Desk {
                 layout.initialized = true;
                 edit(layout);
                 let front = layout.panes.get(layout.focused());
-                let is_handed_a_route = front.filter(|_| arrival == Arrival::Link);
+                let is_handed_a_route = front.filter(|_| arrival != Arrival::Front);
                 if let Some(instance) = is_handed_a_route.map(|pane| pane.instance) {
                     layout.handed_a_route(instance);
                 }

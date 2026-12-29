@@ -114,6 +114,48 @@ fn the_list_holds_networks_alone_and_a_row_opens_its_page_moving_nothing(cx: &mu
 }
 
 #[gpui_kit::test]
+fn back_from_a_programs_row_pressed_on_the_page_returns_to_the_page(cx: &mut TestAppContext) {
+    const VIEW: &str = "phone-network-rows";
+    const ROW: &str = "program/phone-network-rows/settings";
+    ducktape_host::contract::testing::touch_first_for_test(true);
+    let (root, shared, cx) = on_north(cx);
+    let menus = r#"[{"menu":"network","route":"settings","icon":"icons/bot.svg","name":"Network settings"}]"#;
+    let says = [
+        ("name", "Operations"),
+        ("group", "Monitor"),
+        ("menus", menus),
+    ];
+    ducktape_host::runtime::seat_saying_for_test(&shared.net.network, VIEW, &says);
+    pages::lists(&shared, &[VIEW], cx);
+    click(NORTHS, cx);
+    let norths = page(&root, cx);
+    assert!(matches!(norths, Page::Network(_)));
+    for by_finger in [false, true] {
+        click(ROW, cx);
+        let Page::Program(VIEW, seat) = page(&root, cx) else {
+            panic!("the row opened nothing");
+        };
+        let settings = Navigation::Visit(b"settings".to_vec());
+        root.update(cx, |root, cx| root.navigated(seat, &settings, cx));
+        run_out(cx);
+        let under = root.read_with(cx, |root, cx| root.under(cx));
+        assert_eq!(under, Some(norths), "what the finger uncovers");
+        if by_finger {
+            assert!(swipe_back_from_the_middle(&root, cx));
+            let_go(&root, cx);
+        } else {
+            root.update(cx, |root, cx| root.back(cx));
+        }
+        run_out(cx);
+        assert_eq!(page(&root, cx), norths, "by finger: {by_finger}");
+    }
+    root.update(cx, |root, cx| root.back(cx));
+    run_out(cx);
+    assert_eq!(page(&root, cx), Page::Root(Tab::Account));
+    ducktape_host::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn a_page_opened_by_keys_begins_at_its_first_control(cx: &mut TestAppContext) {
     let (root, _, cx) = on_north(cx);
     cx.simulate_keystrokes("tab");
@@ -315,10 +357,10 @@ fn what_a_program_puts_on_the_networks_page_and_by_its_node_opens_that_programs_
     assert!(matches!(page(&root, cx), Page::Program(NODES, _)));
     root.update(cx, |root, cx| root.back(cx));
     run_out(cx);
-    click(NORTHS, cx);
+    assert!(matches!(page(&root, cx), Page::Network(_)));
     click(SETTINGS, cx);
     assert!(matches!(page(&root, cx), Page::Program(VOTES, _)));
-    root.update(cx, |root, cx| root.back(cx));
+    root.update(cx, |root, cx| root.pick(Tab::Account, cx));
     run_out(cx);
     click(SOUTHS, cx);
     assert!(!drawn(HERE, cx) && !drawn(SETTINGS, cx), "another network");

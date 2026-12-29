@@ -55,6 +55,10 @@ pub struct Kept {
     pub tab: Tab,
     /// The programs pushed over it, the bottom first.
     pub pushed: Vec<String>,
+    /// Whether the first of them was opened by a link followed on the screen they stand over. The shell's own pages
+    /// are not kept, so Back from it returns to the tab's root.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub from_the_root: bool,
     /// Every program open, the latest first.
     pub open: Vec<KeptOpen>,
     /// The view in the `sidebar` role, and the place it showed.
@@ -436,8 +440,9 @@ impl Stack {
     }
 
     /// Back: the visit before this one, in the seat on top or the one under it (a seat left is
-    /// kept); at a root other than the first, the first, the main view's places being roots too; at
-    /// the first, nothing (the OS then does what it does there).
+    /// kept); from the first visit, the screen its link was followed on, and otherwise the seat's own
+    /// root before that; at a root other than the first, the first, the main view's places being
+    /// roots too; at the first, nothing (the OS then does what it does there).
     pub fn back(&mut self, now: Instant) -> Popped {
         let Some(left) = self.history.current() else {
             return self.back_from_a_root();
@@ -606,6 +611,7 @@ impl Stack {
                 pushed.dedup();
                 pushed
             },
+            from_the_root: self.history.is_from_beneath(),
             open: open.collect(),
             main: main.or_else(|| self.main_left.clone()),
             visits: None,
@@ -676,6 +682,7 @@ impl Stack {
                 self.history.hand_behind(*instance);
             }
             self.history.take_up(&visits);
+            self.history.began(kept.from_the_root);
             self.forget_the_seats_let_go();
             return routes;
         }
@@ -684,6 +691,7 @@ impl Stack {
             self.history
                 .arrive(instance, Arrival::handed(is_handed_a_route));
         }
+        self.history.began(kept.from_the_root);
         routes
     }
 
@@ -832,6 +840,84 @@ mod tests {
         assert_eq!(stack.top_seat(), Some(("chat", chat)));
         assert_eq!(stack.back(now), Popped::Screen);
         assert_eq!((stack.tab(), stack.top()), (Tab::Home, None));
+    }
+
+    #[test]
+    fn a_link_followed_on_a_root_goes_back_there_and_one_followed_from_it_back_to_it() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        stack.pick(Tab::Notifications, now);
+        let chat = stack.push_as("chat", Arrival::Followed);
+        stack.visit(chat, b"general/9".to_vec());
+        assert_eq!(stack.before(chat), Some(true));
+        assert_eq!(stack.uncovers_within_its_seat(), None);
+        assert_eq!(stack.under_seat(), None, "the root is under it");
+        assert_eq!(
+            stack.steps().back,
+            2,
+            "the tab it came from, then the first"
+        );
+        stack.visit(chat, Vec::new());
+        let pages = stack.push_as("pages", Arrival::Followed);
+        stack.visit(pages, b"7".to_vec());
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top_seat(), Some(("chat", chat)));
+        let general = Popped::Place("chat", chat, b"general/9".to_vec());
+        assert_eq!(stack.back(now), general);
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!((stack.tab(), stack.top()), (Tab::Notifications, None));
+        assert_eq!(stack.forward(), Popped::Screen);
+        assert_eq!(stack.before(chat), Some(true), "gone forward to");
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top(), None);
+    }
+
+    #[test]
+    fn a_program_left_deep_inside_goes_back_by_how_it_was_opened_this_time() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let chat = stack.push_as("chat", Arrival::Followed);
+        stack.visit(chat, b"general/9".to_vec());
+        stack.back(now);
+        assert_eq!(stack.push("chat"), chat, "by its icon");
+        assert_eq!(stack.before(chat), Some(false));
+        assert_eq!(stack.back(now), Popped::Place("chat", chat, Vec::new()));
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.push_as("chat", Arrival::Followed), chat);
+        stack.visit(chat, b"random/3".to_vec());
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top(), None);
+        stack.push_as("chat", Arrival::Link);
+        stack.visit(chat, b"random/3".to_vec());
+        let its_root = Popped::Place("chat", chat, Vec::new());
+        assert_eq!(stack.back(now), its_root, "a link from outside the app");
+    }
+
+    #[test]
+    fn a_link_followed_on_a_root_still_goes_back_there_after_the_app_is_started_again() {
+        let now = Instant::now();
+        for (arrival, first_goes_to) in [
+            (Arrival::Followed, Popped::Screen),
+            (Arrival::Link, Popped::Place("chat", 1, Vec::new())),
+        ] {
+            let mut stack = Stack::default();
+            let chat = stack.push_as("chat", arrival);
+            stack.visit(chat, b"general/9".to_vec());
+            assert!(stack.set_showing(chat, "general"));
+            let kept = serde_json::to_string(&stack.kept()).expect("JSON");
+            for in_a_tab in [false, true] {
+                let kept = serde_json::from_str(&kept).expect("the record as kept");
+                let kept = Kept {
+                    visits: in_a_tab.then(|| stack.visits()),
+                    ..kept
+                };
+                let mut next = Stack::default();
+                next.take_up(&kept);
+                let chat = next.instance("chat").expect("taken up");
+                next.visit(chat, b"general/9".to_vec());
+                assert_eq!(next.back(now), first_goes_to, "in a tab: {in_a_tab}");
+            }
+        }
     }
 
     #[test]

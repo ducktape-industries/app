@@ -1,7 +1,9 @@
 //! One window's visits, in the order the person made them, across every seat in the window.
 //! A place is bytes only its seat's view reads; the empty place is that view's root.
 //! What is stepped back from lies ahead, and Forward leads there until the person goes somewhere new.
-//! A stacked window shows one seat's one page at a time, so its last visit leaves to its root.
+//! A stacked window shows one seat's one page at a time, over the screen it was opened from. A link followed on
+//! that screen (`Arrival::Followed`) is the first visit, and Back from it returns there. Come there any other way,
+//! by its program's icon or by a link from outside the app, the first visit is left by its seat's root.
 //! Where a window shows several seats, in places beside each other and as tabs, Back and Forward walk
 //! the visits of the seat the person is in (`stand_in`): going to another seat is no visit, and what
 //! is done in one leaves what lies ahead in the others.
@@ -69,6 +71,8 @@ pub struct History {
     places: BTreeMap<u64, Arc<[u8]>>,
     handed_behind: BTreeSet<u64>,
     stacked: bool,
+    /// Whether the first visit is a link followed on the screen a stacked window stands over.
+    is_from_beneath: bool,
     /// The seat the person is in, whose visits stand last in both lists; none where Back goes from
     /// seat to seat.
     stands_in: Option<u64>,
@@ -141,6 +145,8 @@ pub enum Arrival {
     Front,
     /// A route was handed to it, a link's or the one it was left at: its place is the one its view names next.
     Link,
+    /// A link's route, as `Link`, and the person followed it on the screen before this one.
+    Followed,
 }
 
 impl Arrival {
@@ -293,6 +299,16 @@ impl History {
         visits.filter(|visit| visit.seat == seat).collect()
     }
 
+    /// Whether Back from the first visit returns to the screen a stacked window stands over, and not to its seat's root.
+    pub fn is_from_beneath(&self) -> bool {
+        self.stacked && self.is_from_beneath
+    }
+
+    /// The first visit of those taken up came as it did before: a link followed `from_beneath`, or not.
+    pub fn began(&mut self, from_beneath: bool) {
+        self.is_from_beneath = from_beneath;
+    }
+
     pub fn hand_behind(&mut self, seat: u64) {
         self.handed_behind.insert(seat);
     }
@@ -301,7 +317,10 @@ impl History {
         if self.current() == Some(seat) {
             return;
         }
-        let is_handed_a_route = self.handed_behind.remove(&seat) || arrival == Arrival::Link;
+        if self.visits.is_empty() {
+            self.is_from_beneath = arrival == Arrival::Followed;
+        }
+        let is_handed_a_route = self.handed_behind.remove(&seat) || arrival != Arrival::Front;
         let shown = match (is_handed_a_route, self.places.get(&seat)) {
             (true, _) => Shown::Awaited,
             (false, Some(place)) => Shown::Named(place.clone()),
@@ -421,7 +440,7 @@ impl History {
 
     pub fn before(&self, seat: u64) -> Option<bool> {
         let latest = self.visits.iter().rposition(|visit| visit.seat == seat);
-        latest.map(|at| at > 0)
+        latest.map(|at| at > 0 || self.is_from_beneath())
     }
 
     pub fn before_in(&self, seat: u64) -> bool {
@@ -470,7 +489,7 @@ impl History {
     }
 
     fn leads_nowhere_from(&self, only: &Visit) -> bool {
-        !self.stacked || self.stands_on_its_root(only)
+        !self.stacked || self.is_from_beneath || self.stands_on_its_root(only)
     }
 
     fn stands_on_its_root(&self, visit: &Visit) -> bool {
@@ -522,7 +541,7 @@ impl History {
 
     fn leave_the_last(&mut self) -> Return {
         let is_on_its_root = (self.visits.last()).is_none_or(|last| self.stands_on_its_root(last));
-        if !is_on_its_root {
+        if !is_on_its_root && !self.is_from_beneath() {
             self.lay_the_root_beneath_the_last();
             return self.return_to_the_visit_before();
         }
@@ -535,7 +554,10 @@ impl History {
     /// Whether the first visit of a stacked window has its seat's root beneath it, which it leaves by though nobody was
     /// there yet.
     fn has_a_root_beneath(&self) -> bool {
-        let first = self.visits.first().filter(|_| self.stacked);
+        let first = self
+            .visits
+            .first()
+            .filter(|_| self.stacked && !self.is_from_beneath);
         first.is_some_and(|first| !self.stands_on_its_root(first))
     }
 

@@ -201,6 +201,12 @@ programs and then moves the pin here.
   `host.before` tells each view whether a visit is before the one it stands in.
   With one, Back is the window's and returns there. With none there is nowhere
   to return to, and the view leaves its pages one by one down to its root.
+  On the phone the screen a link was followed on is before the place it led to
+  (`Arrival::Followed`), so a room opened on Desk goes back to Desk, and a
+  program's row pressed on a network's page back to that page, which stays
+  beneath the stack (`Root::beneath`). A program opened by its icon, by a link
+  that names no place in it, as an icon's is, or by a link from outside the app
+  has nothing before it.
   On the phone what a view has open over itself shuts first, as its root then
   hears Back (`on_back`). On a desk, Back and Forward go through the visits of
   the pane that has the keys and no other's, as in a browser's tab, so they never

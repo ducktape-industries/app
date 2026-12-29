@@ -3008,7 +3008,7 @@ impl Windows {
             None => {
                 desk.update(cx, |desk, cx| match arrival {
                     Arrival::Front => desk.open(program, seat, cx),
-                    Arrival::Link => desk.open_for_link(program, seat, cx),
+                    Arrival::Link | Arrival::Followed => desk.open_for_link(program, seat, cx),
                 });
                 // `Layout::open` leaves the pane it opened or found focused
                 let layout = desk.read(cx).get();

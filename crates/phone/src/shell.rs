@@ -723,6 +723,9 @@ enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Opens {
+    /// A link from outside the app: no screen of it was before.
+    FromOutside,
+    /// The others were followed on the screen now, which Back returns to.
     InItsSeat,
     InANewSeat,
     ForALook(u64),
@@ -767,11 +770,6 @@ impl Page {
             Page::Program(program, _) => Page::Program(program, 0),
             page => page,
         }
-    }
-
-    /// One of the shell's own pages, pushed over the stack.
-    fn pushed(self) -> bool {
-        matches!(self, Page::About(_) | Page::Group(_) | Page::Network(_))
     }
 }
 
@@ -863,8 +861,11 @@ pub struct Root {
     /// The alert of another network's link over everything but the consent sheet (Expo `Alert`):
     /// its title and its sentence, dismissed by OK, Back or the way to add that network.
     alert: Option<(Phrase, Phrase)>,
-    /// The shell's own pages over the stack, the top last.
+    /// The shell's own pages, the top last.
     pages: Vec<Page>,
+    /// How many of `pages`, from the first, the stack stands over while a program is on it: those its first link was
+    /// followed on, which Back from it returns to. The others are over it, and at a tab's root all of them are.
+    beneath: usize,
     /// Those Back popped, the next Forward shows again last.
     pages_ahead: Vec<Page>,
     /// What the browser's tab was last told of the screens each way.
@@ -1105,6 +1106,7 @@ impl Root {
             consent: None,
             alert: None,
             pages: Vec::new(),
+            beneath: 0,
             pages_ahead: Vec::new(),
             told: None,
             unreached: None,
@@ -1201,6 +1203,7 @@ impl Root {
     /// `tab`'s root, still: a tabs' swipe settling is over.
     fn pick(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.paging = None;
+        self.pages_ahead.clear();
         let now = Self::now(cx);
         self.moves_the_stack(cx, |stack| stack.pick(tab, now));
     }
@@ -1251,7 +1254,7 @@ impl Root {
     }
 
     fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
-        self.open_in_its_seat(program, Some(route.to_owned()), Arrival::Link, cx);
+        self.open_in_its_seat(program, Some(route.to_owned()), Arrival::Followed, cx);
     }
 
     /// `program` in its one seat at `route`: with none at the place it is woken at, or as it stands.
@@ -1291,10 +1294,17 @@ impl Root {
         }
         self.set_sheet(None, cx);
         let from = self.page(cx);
-        self.keep_pages(0, cx);
-        let arrival = match route {
-            Some(_) => Arrival::Link,
-            None => arrival,
+        let beneath = match (self.stack.read(cx).top_instance(), arrival) {
+            (Some(_), _) => self.beneath,
+            (None, Arrival::Followed) => self.pages.len(),
+            (None, Arrival::Front | Arrival::Link) => 0,
+        };
+        self.pages_went(&self.pages, cx);
+        self.keep_pages(beneath, cx);
+        self.beneath = beneath;
+        let arrival = match (&route, arrival) {
+            (Some(_), Arrival::Front) => Arrival::Link,
+            (_, arrival) => arrival,
         };
         let instance = self.moves_the_stack(cx, |stack| push(stack, program, arrival));
         if let Some(route) = route {
@@ -1332,7 +1342,16 @@ impl Root {
     fn keep_pages(&mut self, kept: usize, cx: &mut Context<Self>) {
         self.pages_ahead.clear();
         let gone = self.pages.split_off(kept.min(self.pages.len()));
+        self.beneath = self.beneath.min(kept);
         self.pages_went(&gone, cx);
+    }
+
+    /// The shell's pages over the program on top, or over the tab's root with none there.
+    fn pages_over(&self, cx: &App) -> &[Page] {
+        match self.stack.read(cx).top_instance() {
+            Some(_) => &self.pages[self.beneath..],
+            None => &self.pages,
+        }
     }
 
     /// The page of what is listed no more leaves the stack, wherever in it it stands: a program's
@@ -1348,16 +1367,19 @@ impl Root {
             Page::Root(_) | Page::Program(..) => true,
         };
         let ahead = self.pages_ahead.iter().copied().filter(listed).collect();
+        let beneath = self.pages.iter().take(self.beneath);
+        let beneath = beneath.filter(|page| listed(page)).count();
         let (pages, gone): (Vec<_>, Vec<_>) = self.pages.iter().copied().partition(listed);
         self.pages_ahead = ahead;
         if !gone.is_empty() {
+            self.beneath = beneath;
             self.pages = pages;
             self.pages_went(&gone, cx);
             cx.notify();
         }
     }
 
-    /// A network's page gone, a switch made on it waits no longer.
+    /// A network's page gone from the screen, a switch made on it waits no longer.
     fn pages_went(&self, gone: &[Page], cx: &mut Context<Self>) {
         let switches = gone.iter().any(|page| matches!(page, Page::Network(_)));
         if switches {
@@ -1517,7 +1539,7 @@ impl Root {
     /// What the stack shows now: the shell's page on top, else the program on top, else the tab's
     /// root.
     fn page(&self, cx: &App) -> Page {
-        if let Some(&page) = self.pages.last() {
+        if let Some(&page) = self.pages_over(cx).last() {
             return page;
         }
         let stack = self.stack.read(cx);
@@ -1528,25 +1550,23 @@ impl Root {
     }
 
     /// The screen a pop would show: the page under the shell's page on
-    /// top, else the one under the program on top; `None` on a root.
+    /// top, else the one under the program on top, a page of the shell's
+    /// where its link was followed on one; `None` on a root.
     fn under(&self, cx: &App) -> Option<Page> {
         let stack = self.stack.read(cx);
         let root = Page::Root(stack.tab());
-        if self.page(cx).pushed() {
-            let below = self.pages.len().checked_sub(2).map(|at| self.pages[at]);
-            let top = stack
-                .top_seat()
-                .map(|(program, instance)| Page::Program(program, instance));
-            return Some(below.unwrap_or_else(|| top.unwrap_or(root)));
+        let seat = |(program, instance)| Page::Program(program, instance);
+        if let Some((_, below)) = self.pages_over(cx).split_last() {
+            let below = below.last().copied();
+            let top = stack.top_seat().map(seat);
+            return Some(below.or(top).unwrap_or(root));
         }
         stack.top()?;
         if stack.uncovers_within_its_seat().is_some() {
             return None;
         }
-        let under = stack
-            .under_seat()
-            .map(|(program, instance)| Page::Program(program, instance));
-        Some(under.unwrap_or(root))
+        let beneath = self.pages.last().copied().unwrap_or(root);
+        Some(stack.under_seat().map_or(beneath, seat))
     }
 
     /// The stack went from `from` to the screen it shows now, by a push, or
@@ -1804,7 +1824,7 @@ impl Root {
         if is_covered {
             return swipe::Shown::default();
         }
-        let seat = (self.seat_on_screen(cx)).filter(|_| self.pages.is_empty());
+        let seat = (self.seat_on_screen(cx)).filter(|_| self.pages_over(cx).is_empty());
         let tree = seat.and_then(|seat| seat.read(cx).tree());
         let lifted = self.swipe.is_none();
         swipe::Shown {
@@ -1883,7 +1903,7 @@ impl Root {
     fn link_of(&self, program: &str, cx: &App) -> Option<String> {
         let chain = &self.shared.session.read(cx).get().chain;
         let on_top = self.stack.read(cx).top_seat();
-        let on_top = on_top.filter(|(top, _)| *top == program && self.pages.is_empty());
+        let on_top = on_top.filter(|(top, _)| *top == program && self.pages_over(cx).is_empty());
         let showing = on_top.and_then(|(_, instance)| self.panes.route(instance));
         runtime::link_to(chain, program, showing)
     }
@@ -2141,7 +2161,7 @@ impl Root {
             self.close_sheet(cx);
         } else if self.drawer.is_some() {
             self.shut_networks(cx);
-        } else if !self.pages.is_empty() {
+        } else if !self.pages_over(cx).is_empty() {
             self.pop_page(cx);
         } else {
             let heard = (self.back_goes_to(cx))
@@ -2157,20 +2177,20 @@ impl Root {
         self.goes_along(|stack| stack.back(now), true, cx)
     }
 
-    /// Forward, which only a browser's tab has: the visit Back came from last, else the shell's page it popped last.
-    /// What stands over the screen leads nowhere on.
+    /// Forward, which only a browser's tab has: the shell's page Back popped last, else the visit it came from last,
+    /// whose link was followed on that page where both are ahead. What stands over the screen leads nowhere on.
     fn goes_forward(&mut self, cx: &mut Context<Self>) {
         if self.covered(cx) {
             return;
         }
         self.paging = None;
-        if self.stack.read(cx).steps().forward > 0 {
-            self.goes_along(Stack::forward, false, cx);
-        } else if let Some(page) = self.pages_ahead.pop() {
+        if let Some(page) = self.pages_ahead.pop() {
             let from = self.page(cx);
             self.pages.push(page);
             self.moved(from, false, cx);
             cx.notify();
+        } else if self.stack.read(cx).steps().forward > 0 {
+            self.goes_along(Stack::forward, false, cx);
         }
     }
 
@@ -2181,7 +2201,11 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> bool {
         let from = self.page(cx);
+        let was_at_a_root = self.stack.read(cx).top_instance().is_none();
         let popped = self.moves_the_stack(cx, step);
+        if was_at_a_root {
+            self.beneath = self.pages.len();
+        }
         let went = !matches!(popped, Popped::Nothing);
         match popped {
             Popped::Nothing | Popped::Screen => {}
@@ -2419,7 +2443,7 @@ impl Root {
             self.refused(phrase!(invalid_link), cx);
             return;
         };
-        self.open_link(&link, cx);
+        self.open_link_as(&link, Opens::FromOutside, cx);
     }
 
     fn take_invite(&mut self, access: String, cx: &mut Context<Self>) {
@@ -2449,7 +2473,7 @@ impl Root {
         match notify::row_opens(chain, notice.clone(), None) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().starts_over(),
             Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
-            Some(Banner::Link { link, .. }) => self.take_link(link, cx),
+            Some(Banner::Link { link, .. }) => self.open_link(&link, cx),
             Some(Banner::WhetherNoticesShow) => {
                 let registrar = cx.global::<Phone>().registrar.clone();
                 registrar.update(cx, |registrar, cx| registrar.allow(cx));
@@ -2502,16 +2526,21 @@ impl Root {
                 route,
                 notice,
             } => {
-                let (at, arrival) = (route.clone(), Arrival::Front);
+                let arrival = match (&route, opens) {
+                    (None, _) => Arrival::Front,
+                    (Some(_), Opens::FromOutside) => Arrival::Link,
+                    (Some(_), _) => Arrival::Followed,
+                };
+                let at = route.clone();
                 let instance = match opens {
                     Opens::InANewSeat => self.open_by(Stack::push_new, program, at, arrival, cx),
-                    Opens::InItsSeat | Opens::ForALook(_) => {
+                    Opens::FromOutside | Opens::InItsSeat | Opens::ForALook(_) => {
                         self.open_in_its_seat(program, at, arrival, cx)
                     }
                 };
                 let looks = match opens {
                     Opens::ForALook(origin) => Some(origin),
-                    Opens::InItsSeat | Opens::InANewSeat => None,
+                    Opens::FromOutside | Opens::InItsSeat | Opens::InANewSeat => None,
                 };
                 self.panes.opened_by(instance, route.as_deref(), looks);
                 if let Some(said) = notice {
@@ -2663,7 +2692,7 @@ impl Root {
                 self.publish_window(cx);
             }
             SeatsEvent::Create(_, ask, program) => {
-                let instance = self.open_as(program, Arrival::Link, cx);
+                let instance = self.open_as(program, Arrival::Followed, cx);
                 create::hand(&self.chain(cx), *ask, instance);
             }
             SeatsEvent::Turned(instance) => self.turned(*instance, cx),
@@ -2698,7 +2727,7 @@ impl Root {
         let left = left.and_then(Page::instance);
         let stack = self.stack.read(cx);
         // the shell's pages cover the program on top
-        let top = stack.top_instance().filter(|_| self.pages.is_empty());
+        let top = (stack.top_instance()).filter(|_| self.pages_over(cx).is_empty());
         let seats = self.shared.seats.read(cx);
         let stands = |instance: u64| {
             let seat = seats.seat(instance);
@@ -2871,7 +2900,7 @@ impl Root {
 
     fn tell_the_bars(&mut self, cx: &App) {
         let top = self.stack.read(cx).top_instance();
-        let bled = (top.filter(|_| self.pages.is_empty()))
+        let bled = (top.filter(|_| self.pages_over(cx).is_empty()))
             .and_then(|top| self.shared.seats.read(cx).seat(top))
             .and_then(|seat| seat.read(cx).full_bleed(cx));
         let dark = match bled {
@@ -3691,6 +3720,7 @@ mod tests {
     mod app_icon;
     mod back_swipe;
     mod face;
+    mod followed;
     #[path = "https.rs"]
     mod https;
     mod intro;

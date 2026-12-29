@@ -51,6 +51,45 @@ fn the_page_of_a_program_listed_no_more_leaves_and_one_back_leaves_what_stands(
 }
 
 #[gpui_kit::test]
+fn the_pages_a_link_was_followed_on_stay_beneath_it_and_leave_as_the_others_do(
+    cx: &mut TestAppContext,
+) {
+    const KEPT: &str = "phone-beneath-kept";
+    const GONE: &str = "phone-beneath-gone";
+    let (root, _, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    for program in [KEPT, GONE] {
+        ducktape_host::runtime::seat_listed_for_test(&shared.net.network, program, program, false);
+    }
+    lists(&shared, &[KEPT, GONE], cx);
+    root.update(cx, |root, cx| {
+        root.show_about(GONE, cx);
+        root.show_about(KEPT, cx);
+        root.open_at(KEPT, "a/b", cx);
+        root.show_about(KEPT, cx);
+    });
+    run_out(cx);
+    assert_eq!(shown(&root, cx), (Page::About(KEPT), 3));
+    lists(&shared, &[KEPT], cx);
+    for stands in [
+        (Page::About(KEPT), 2),
+        (Page::Program(KEPT, 0), 1),
+        (Page::About(KEPT), 1),
+        (Page::Root(Tab::Home), 0),
+    ] {
+        assert_eq!(shown(&root, cx), stands);
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+    }
+    root.update(cx, |root, cx| {
+        root.show_about(KEPT, cx);
+        root.open(KEPT, cx);
+    });
+    run_out(cx);
+    assert_eq!(shown(&root, cx), (Page::Program(KEPT, 0), 0), "by its icon");
+}
+
+#[gpui_kit::test]
 fn a_link_to_the_main_view_goes_to_its_tab_and_seats_no_second_one(cx: &mut TestAppContext) {
     const MAIN: &str = "phone-pages-main";
     const OVER: &str = "phone-pages-over-main";

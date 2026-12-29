@@ -94,6 +94,37 @@ fn a_stacked_window_leaves_its_last_visit_by_its_seats_root_and_then_the_seat() 
 }
 
 #[test]
+fn a_stacked_windows_first_link_goes_back_to_the_screen_it_was_followed_on_and_no_seats_root() {
+    let mut window = History::stacked();
+    window.arrive(1, Arrival::Followed);
+    window.visit(1, b"room/17".to_vec());
+    assert_eq!(window.ahead(), Ahead::Root);
+    assert!(!window.leads_back());
+    assert_eq!(window.before(1), Some(true), "a screen is before it");
+    assert_eq!(window.steps(), steps(1, 0));
+    assert_eq!(window.back(), Return::Root);
+    assert_eq!(window.current(), None);
+    assert_eq!(window.forward(), Return::Focus(1));
+    window.visit(1, Vec::new());
+    assert_eq!(
+        window.steps(),
+        steps(2, 0),
+        "its list is a visit of its own"
+    );
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+    assert_eq!(window.back(), Return::Root);
+}
+
+#[test]
+fn a_link_followed_beside_other_panes_has_nothing_before_it() {
+    let mut window = History::default();
+    window.arrive(1, Arrival::Followed);
+    window.visit(1, b"room/17".to_vec());
+    assert_eq!(window.before(1), Some(false));
+    assert_eq!(window.back_asked(), Return::Restore(1, Vec::new()));
+}
+
+#[test]
 fn a_seat_brought_back_after_every_seat_was_left_stands_where_it_stood() {
     let mut window = History::stacked();
     linked(&mut window, 1, b"room/17");
