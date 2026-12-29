@@ -10,14 +10,15 @@ kept nothing holds the tool back until it passes and hands it no folder, so
 each tool refuses by itself, before it signs or uploads anything, when a file it reads is missing. No job asks a running network anything: a release serves every
 network, and the node's `/v1` wire only grows, so it goes out whatever any node runs or whether it
 answers (`signer-tools-test.py` reads the workflows for it). The jobs still run on duckpond's forge and
-fetch `duck://` sources from it. The three signing jobs name `signer-eddy`
-(account 63) as their only runner, so no other account can claim or report them. The fourth tool,
+fetch `duck://` sources from it. Every signer job names `signer-eddy`
+(account 63) as its only runner, so no other account can claim or report it. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `release-phone.toml`'s
-`testflight` job (as soon as its `archive` passed), which names signer-eddy too: it uploads the phone archive
-that job kept, and builds nothing. A `phone` dispatch starts that workflow, a `stable` one `release-stable.toml`, and each push to `main`
+`testflight` job (as soon as its `archive` passed): it uploads the phone archive
+that job kept, and builds nothing. `outside-testers.sh`, for the job of that name after it, gives the uploaded build to
+the external testers. A `phone` dispatch starts that workflow, a `stable` one `release-stable.toml`, and each push to `main`
 `release-development.toml`, each a run of its own, so no release waits for another's to end and a failed one holds back
 itself alone; the phone's and the stable desktop's share the Mac release slot, and all three this signer. The signer takes one job at a time and
-holds this one until Apple has processed the build, so a desktop signature that falls due meanwhile waits for Apple. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the job `notes`,
+holds `outside-testers` until Apple has processed the build, so a desktop signature that falls due meanwhile waits for Apple. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the job `notes`,
 `ops/release-notes.py`, which gathers the notes since the stable release the mirror offers as the run starts, so
 `mirror` waits on it): it asks the signer to post those of them that came after the release `mirror` found offered before this one, which is a newer one
 where a release held back went out while this one was built, under the release `publish` signed, in the room the job's env `ROOM`
@@ -29,7 +30,8 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/macos/<UUID>.dSYM.tar.gz`, `SIGNER_ENV_CHANNEL` | `offered.json`, the sequence the mirror offered as it came; over an older one it uploads to R2 the Mac build's symbols, the archives and the DMG, and the channel file after them, so a failed upload is mirrored again by a rerun and whoever reads a channel file, an installed app or the site's list of builds (landing `worker.js`), finds every file it names |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>`, `ducktape-found-<platform>`, `git-remote-duck-<platform>` and `ducktape-sealed-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, and that build's `source.json`; `inputs/source/` (`core/`, `programs/` and `app/`, each a copy of that repository git reads from static files); `SIGNER_ENV_SOURCE`, the repository core's code is in | nothing; it refuses a `SIGNER_ENV_CHANNEL` other than `stable`, and uploads to R2 under `ducktape/` the programs pack and `ducktape-sealed` by `programs_time`, `anchors_time` and, when `release.json` names codes or a page, `codes_time` and `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. `release.signed.json` and `release.json` go last. |
-| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight, where the internal testers alone get the build |
+| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job | once it has uploaded to TestFlight, `publish.json`, asking for the tag `testflight/<build>`, and `uploaded.json`, the bundle id and build number it uploaded |
+| `outside-testers.sh` | `inputs/testflight/uploaded.json` | `outside.json`: the build, and whether it was submitted to beta review, waits for the review of another build, or already stands past submission |
 | `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `inputs/mirror/offered.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` or the mirror offers a newer release, which told them |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
@@ -121,8 +123,12 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
   must be Admin, or App Manager with access to those certificates). Then it asks the signer for the tag `testflight/<build>` on
   the commit. TestFlight refuses a build number it already has, so a second run of one commit fails
-  at the upload. It gives the build to nobody outside the team and sends Apple's beta review nothing
-  (`phone/README.md`, External testers).
+  at the upload. The signer publishes nothing for a tool that fails, so the upload is the last thing here that
+  Apple can refuse: what comes after it is another job's.
+- **outside-testers** runs `ops/app-store-connect.swift beta` with the notary key and the checkout's
+  `phone/ios/testflight/external.json` over the build `testflight` uploaded, which gives it to the external testers and sends
+  it to Apple's beta review (`phone/README.md`, External testers). It uploads nothing, so whether it failed or its build waits, it is run again
+  alone.
 
 ## Installing
 
@@ -139,7 +145,7 @@ if that fails, no release can be signed from that commit.
 `r2-mirror` takes the channels' branches as `release-manifest` does:
 
 ```json
-"repos": {"app": {"developer-id": ["main"], "testflight": ["main"],
+"repos": {"app": {"developer-id": ["main"], "testflight": ["main"], "outside-testers": ["main"],
                   "release-manifest": {"stable": ["main"], "development": ["main"]},
                   "r2-mirror": {"stable": ["main"], "development": ["main"]},
                   "announce": ["main"]}},
@@ -147,6 +153,7 @@ if that fails, no release can be signed from that commit.
           "release-manifest": ["<app checkout>/ops/signer/release-manifest.sh"],
           "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"],
           "testflight": ["<app checkout>/ops/signer/testflight.sh"],
+          "outside-testers": ["<app checkout>/ops/signer/outside-testers.sh"],
           "announce": ["<app checkout>/ops/signer/announce.sh"]},
 "publish": {"app": {"release-manifest": {"files": "/shared/releases/app/", "tags": "release/"},
                     "testflight": {"tags": "testflight/"},

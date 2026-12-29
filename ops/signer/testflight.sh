@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's testflight tool: `testflight.sh <inputs> <out>` builds nothing: it takes the unsigned App Store archive the workflow's archive job kept (inputs/archive), signs it through the App Store Connect API key, uploads it to TestFlight, and asks the signer for the tag testflight/<build> on the commit. The internal testers alone get the build (phone/README.md, External testers).
+# The signer's testflight tool: `testflight.sh <inputs> <out>` builds nothing: it takes the unsigned App Store archive the workflow's archive job kept (inputs/archive), signs it through the App Store Connect API key, uploads it to TestFlight, asks the signer for the tag testflight/<build> on the commit, and leaves uploaded.json, which names the build to the outside-testers job. The upload alone reaches the internal testers (phone/README.md, External testers).
 # It runs from the signer's pinned checkout, never the built commit, and reads its keys from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "testflight: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -15,6 +15,7 @@ tar xzf "$packed" -C "$work"
 archive="$work/Ducktape.xcarchive"
 build=$(plutil -extract ApplicationProperties.CFBundleVersion raw -o - "$archive/Info.plist")
 [[ "$build" =~ ^[0-9]+$ ]] || { echo "testflight: the archive's build number is $build, not a whole number" >&2; exit 1; }
+bundle_id=$(plutil -extract ApplicationProperties.CFBundleIdentifier raw -o - "$archive/Info.plist")
 (umask 077 && secret notary-key | base64 --decode > "$work/key.p8")
 key_id=$(secret notary-key-id)
 issuer=$(secret notary-issuer)
@@ -38,3 +39,4 @@ PATH="/usr/bin:$PATH" "$xcodebuild" -exportArchive -archivePath "$archive" -expo
   -authenticationKeyIssuerID "$issuer"
 mkdir -p "$out"
 printf '{"tag": {"name": "testflight/%s", "message": "TestFlight build %s of %s", "time": %s}}\n' "$build" "$build" "$SIGNER_COMMIT" "$build" > "$out/publish.json"
+printf '{"bundle_id": "%s", "build": "%s"}\n' "$bundle_id" "$build" > "$out/uploaded.json"

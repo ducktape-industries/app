@@ -1,14 +1,18 @@
 // The App Store Connect API as the signer's tools use it, through the notary key (DUCKTAPE_NOTARY_KEY, the .p8's path, DUCKTAPE_NOTARY_KEY_ID, DUCKTAPE_NOTARY_ISSUER).
 // `profile <bundle id> <certificate serial> <out>` writes the Developer ID provisioning profile developer-id.sh embeds (TN3137).
-// `beta <bundle id> <build> <external.json>` gives an uploaded build to the external testers and sends it to beta review; no job runs it yet (phone/README.md, External testers).
+// `beta <bundle id> <build> <external.json>` gives testflight.sh's uploaded build to the external testers, sends it to beta review unless Apple is reviewing another build of its version, and prints what became of it as JSON (phone/README.md, External testers).
 import CryptoKit
 import Foundation
 
 let appStoreConnectReadInterval: Duration = .seconds(60)
 let profileReusableWithDaysLeft: Double = 30
 
-func fail(_ message: String) -> Never {
+func note(_ message: String) {
     FileHandle.standardError.write(Data("app-store-connect: \(message)\n".utf8))
+}
+
+func fail(_ message: String) -> Never {
+    note(message)
     exit(1)
 }
 
@@ -70,6 +74,7 @@ struct Resource: Decodable {
         let profileContent: String?
         let expirationDate: String?
         let bundleId: String?
+        let version: String?
         let locale: String?
         let isInternalGroup: Bool?
         let publicLink: String?
@@ -259,8 +264,28 @@ struct External: Decodable {
     let marketingUrl: String
     let privacyPolicyUrl: String
     let whatToTest: String
-    let reviewNotes: String
     let group: Group
+}
+
+enum Outside {
+    case submitted
+    case waits(behind: String)
+    case stands(state: String)
+
+    func say(of build: String) {
+        let said: [String: String]
+        switch self {
+        case .submitted: said = ["build": build, "outcome": "submitted"]
+        case .waits(let other): said = ["build": build, "outcome": "waits", "in_review": other]
+        case .stands(let state): said = ["build": build, "outcome": "stands", "state": state]
+        }
+        do {
+            let line = try JSONSerialization.data(withJSONObject: said, options: .sortedKeys)
+            print(String(decoding: line, as: UTF8.self))
+        } catch {
+            fail("what became of build \(build): \(error)")
+        }
+    }
 }
 
 func beta(_ api: API, bundleIdentifier: String, build: String, external path: String) async {
@@ -291,10 +316,6 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
             "relationships": toApp,
         ])
     }
-    let review = await api.one("apps/\(app.id)/betaAppReviewDetail")
-    let reviewDetail: [String: Any] = ["demoAccountRequired": false, "notes": external.reviewNotes]
-    _ = await api.patch("betaAppReviewDetails/\(review.id)",
-        ["type": "betaAppReviewDetails", "id": review.id, "attributes": reviewDetail])
 
     let publicLink: [String: Any] = external.group.publicLinkLimit.map { limit -> [String: Any] in
         ["publicLinkEnabled": true, "publicLinkLimitEnabled": true, "publicLinkLimit": limit]
@@ -320,6 +341,15 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
         fail("build \(build) of \(bundleIdentifier) ended its processing \(processing)")
     }
     let uploaded = await api.get("builds", thisBuild)[0]
+    let version = await api.one("builds/\(uploaded.id)/preReleaseVersion")
+    let inReview = await api.get("builds", [
+        "filter[app]": app.id, "filter[preReleaseVersion]": version.id,
+        "filter[betaAppReviewSubmission.betaReviewState]": "WAITING_FOR_REVIEW,IN_REVIEW",
+    ])
+    if let other = inReview.first(where: { $0.id != uploaded.id }) {
+        Outside.waits(behind: other.attributes?.version ?? other.id).say(of: build)
+        return
+    }
     let whatToTest: [String: Any] = ["whatsNew": external.whatToTest]
     if let localization = await api.get("builds/\(uploaded.id)/betaBuildLocalizations", ["limit": "200"])
         .first(where: { $0.attributes?.locale == external.locale }) {
@@ -333,6 +363,7 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
         ])
     }
     await api.relate("betaGroups/\(group.id)/relationships/builds", [["type": "builds", "id": uploaded.id]])
+    note("build \(build) is in \"\(external.group.name)\" (\(group.attributes?.publicLink ?? "no public link"))")
 
     let externalState = await settled {
         await api.one("builds/\(uploaded.id)/buildBetaDetail").attributes?.externalBuildState
@@ -341,9 +372,9 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
     case "READY_FOR_BETA_SUBMISSION":
         _ = await api.post("betaAppReviewSubmissions",
             ["type": "betaAppReviewSubmissions", "relationships": toBuild(uploaded.id)])
-        print("app-store-connect: build \(build) is in \"\(external.group.name)\" (\(group.attributes?.publicLink ?? "no public link")) and sent to beta review")
+        Outside.submitted.say(of: build)
     case "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING":
-        print("app-store-connect: build \(build) is in \"\(external.group.name)\" (\(group.attributes?.publicLink ?? "no public link")), \(externalState)")
+        Outside.stands(state: externalState).say(of: build)
     default:
         fail("build \(build) is \(externalState) for external testing: not sent to beta review")
     }

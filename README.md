@@ -771,7 +771,8 @@ finds every place of one:
 - **The desktop's own id, `dev.ducktape.app`**: Linux's desktop entry and the windows that answer to
   it, and the keychain group and service the device key is kept under (`ops/sign-app-macos.sh`,
   `src/backend/device_key.rs`, `src/backend/secrets.rs`).
-- **What Apple's testers and reviewers read**: `phone/ios/testflight/external.json`, all of it.
+- **What outside testers read**: `phone/ios/testflight/external.json`, all of it. What Apple's reviewer reads, and whom the
+  review may call, are typed into App Store Connect instead (`phone/README.md`, External testers).
 - **Who signs**: the runner accounts (`runners`) and the `sign:` label in
   `.forge/workflows/release-stable.toml`, `release-phone.toml` and `release-development.toml`, and the signer's keychain
   (`ops/signer/README.md`).

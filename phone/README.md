@@ -305,7 +305,7 @@ send when a person on a phone would notice it, or when a view waits for it (a vi
 only once the newest TestFlight build answers it too, tools `docs/deploy-check.md`). What a view or a program changes
 reaches the phone without a build.
 
-The dispatch runs two jobs:
+The dispatch runs three jobs:
 
 1. **archive** (a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
@@ -326,25 +326,33 @@ The dispatch runs two jobs:
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
    the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the
    internal testers. TestFlight refuses a build number it already has, so a second run of one commit fails there.
-   No job gives a build to anyone else (External testers, below).
+3. **outside-testers** (the signer, after `testflight`): gives that build to the outside testers and sends it to Apple's
+   beta review (External testers, below). It uploads nothing.
 
 ### External testers
 
-`ios/testflight/external.json` is what outside testers and Apple's beta review read: the beta app description,
-feedback email, marketing and privacy policy urls, what to test, the review notes (where the reviewer's network is and
-how to get in), and the external group's name with its public link cap (`public_link_limit`, `null` for invitations
-only).
+`ios/testflight/external.json` is what outside testers read: the beta app description, feedback email, marketing and
+privacy policy urls, what to test, and the external group's name with its public link cap (`public_link_limit`, `null`
+for invitations only).
 
-Outside testing is not open: the file's feedback email is empty, and no job sends the file or a build to outside testers.
-`ops/app-store-connect.swift beta <bundle id> <build> <external.json>`, with the notary key, is the command that would. It writes
+Every upload goes to outside testers: the job after it runs
+`ops/app-store-connect.swift beta <bundle id> <build> <external.json>` with the notary key. It writes
 the file to App Store Connect, finds or makes the group with its public link, and reads the build once a minute until
 Apple has processed it (Apple sends a signer no event; a minute spends 60 of the key's 3600 hourly requests). Then it adds
 the build to the group and sends it to beta review when its external state is `READY_FOR_BETA_SUBMISSION`. It fails on a build
 that failed processing, and on an external state other than waiting, in or past review.
 
-The change that fills in the feedback email makes that command the last step of the signer's `testflight.sh`, so every upload
-from then on goes to outside testers. Whom Apple's review may call is typed once into App Store Connect (TestFlight, Test
-Information) by that person: no command writes or holds it, and Apple takes no build for review without it.
+Apple reviews one build of a version at a time, and ours is always `0.1.0`. While it reviews another, `beta` gives this
+build to nobody outside, and the job passes with `outcome` `waits` in its `outside.json`, `in_review` naming the other
+build. Outside testers get it from a rerun of that job (forge-ci `rerun`) once Apple has answered, or they get the next upload in its
+place. Nothing asks again by itself, and nothing takes a build out of its review.
+
+A change to the file reaches App Store Connect with the next uploaded build, once the signer's pinned checkout holds it.
+What Apple's reviewer alone reads is typed once into App Store Connect (TestFlight, Test Information) by the person the
+review may call: that person's name, phone and email, without which Apple takes no build for review, and the review notes,
+which hold the address of the network kept for the reviewer, with sign-in marked as not required, since the app has no
+account to hand out. No command writes, reads or holds any of it, since everyone
+reads this repository and whoever has that address can join.
 
 Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `APPLE_TEAM` in `publisher.env`: the Expo app's App Store
 Connect record, so this build replaces it for testers.
@@ -358,7 +366,7 @@ distribution certificates); notarization alone works with less.
 ### Running it by hand
 
 - Forge `{"dispatch": {"repo": "app", "at": {"oid": "<commit>"}, "event_type": "phone", "payload": ""}}` at a commit of
-  `main`: `testflight` uploads once `archive` passes. A failed job is that job's rerun. A second dispatch of the same
+  `main`: `testflight` uploads once `archive` passes, and `outside-testers` follows it. A failed job is that job's rerun. A second dispatch of the same
   commit uploads nothing new: a run going or passed there answers it, and one that archives again fails on the build
   number TestFlight already has.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives

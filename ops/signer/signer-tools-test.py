@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, announce.sh, over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw; and for the release workflows' jobs, read from their files.
+# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, outside-testers.sh, announce.sh, over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw; and for the release workflows' jobs, read from their files.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, tar and bash 5 or later first on PATH, which each tool runs under by its path as the signer runs it.
 import base64
 import hashlib
@@ -92,8 +92,12 @@ log("xcodebuild", key=Path(args[args.index("-authenticationKeyPath") + 1]).read_
     "swift": """
 args = sys.argv[1:]
 log("swift", notary_key=Path(os.environ["DUCKTAPE_NOTARY_KEY"]).read_text())
+if os.environ.get("STUB_SWIFT_FAILS"):
+    sys.exit(1)
 if args[1] == "profile":
     Path(args[4]).write_text("profile for " + args[2] + " " + args[3])
+else:
+    print(json.dumps({"build": args[3], "outcome": "submitted"}))
 """,
     "spctl": """
 log("spctl")
@@ -192,7 +196,7 @@ class Rig:
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
         for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh",
-                     "r2.sh", "announce.sh", "announce.py"):
+                     "outside-testers.sh", "r2.sh", "announce.sh", "announce.py"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
         (self.repo / "publisher.env").write_text("# who\nDOWNLOADS=https://downloads.test\nAPPLE_TEAM=TEAM123\n")
         sign = self.repo / "ops" / "sign-app-macos.sh"
@@ -268,7 +272,7 @@ class Rig:
         archive.mkdir(parents=True)
         built = self.root / "phone" / "Ducktape.xcarchive"
         built.mkdir(parents=True)
-        (built / "Info.plist").write_text("<plist/>")
+        (built / "Info.plist").write_text("dev.ducktape.app")
         with tarfile.open(archive / "Ducktape.xcarchive.tar.gz", "w:gz") as packed:
             packed.add(built, arcname="Ducktape.xcarchive")
 
@@ -381,13 +385,13 @@ class ReleaseWorkflows(unittest.TestCase):
                    for job in parsed["jobs"] if job["steps"] == ["testflight"]]
         self.assertEqual(uploads, [("release-phone.toml", ["phone"])],
                          "Apple mails every tester about every build, so none goes up beside another release (phone/README.md, How a build reaches TestFlight)")
-        self.assertEqual([job["id"] for job in self.workflows["release-phone.toml"]["jobs"]], ["archive", "testflight"],
+        self.assertEqual([job["id"] for job in self.workflows["release-phone.toml"]["jobs"]], ["archive", "testflight", "outside-testers"],
                          "a run waits for a started run of its file, so a desktop job in the phone's file is one the next phone build waits for")
 
 
 class Modes(unittest.TestCase):
     def test_each_tool_the_signer_runs_is_executable(self):
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "announce.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "outside-testers.sh", "announce.sh"):
             self.assertTrue(os.access(HERE / tool, os.X_OK), f"the signer runs {tool} by its path, so it must be executable")
 
 
@@ -986,14 +990,42 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(publish, {"tag": {"name": "testflight/1792500000",
                                            "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
         self.assertEqual(self.rig.entries("aws"), [])
+        self.assertEqual(self.rig.entries("swift"), [], "the signer pushes no tag for a tool that fails, so nothing Apple can refuse comes after the upload")
 
-    def test_an_upload_gives_the_build_to_no_outside_tester(self):
-        ran = self.rig.run("testflight.sh")
+    def hand_over_the_upload(self):
+        shutil.copytree(self.rig.out, self.rig.inputs / "testflight")
+        shutil.rmtree(self.rig.out)
+        self.rig.log.unlink()
+
+    def test_the_job_after_it_gives_the_uploaded_build_to_the_external_testers(self):
+        self.assertEqual(self.rig.run("testflight.sh").returncode, 0)
+        self.hand_over_the_upload()
+        ran = self.rig.run("outside-testers.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.rig.entries("xcodebuild")), 1)
-        self.assertEqual(self.rig.entries("swift"), [], "nothing writes to App Store Connect after the upload")
+        [beta] = self.rig.entries("swift")
+        self.assertEqual(beta["argv"], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "beta", "dev.ducktape.app",
+                                        "1792500000", str(self.rig.repo / "phone" / "ios" / "testflight" / "external.json")])
+        self.assertEqual(beta["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
+        self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_KEY_ID"], SECRETS["notary-key-id"])
+        self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_ISSUER"], SECRETS["notary-issuer"])
         read = [entry["argv"][entry["argv"].index("-a") + 1] for entry in self.rig.entries("security")]
         self.assertEqual(set(read), {"notary-key", "notary-key-id", "notary-issuer"})
+        self.assertEqual(json.loads((self.rig.out / "outside.json").read_text()), {"build": "1792500000", "outcome": "submitted"})
+        self.assertFalse((self.rig.out / "publish.json").exists(), "the upload's own job asked for the tag")
+
+    def test_what_apple_refuses_fails_the_outside_job_and_uploads_nothing(self):
+        self.assertEqual(self.rig.run("testflight.sh").returncode, 0)
+        self.hand_over_the_upload()
+        ran = self.rig.run("outside-testers.sh", STUB_SWIFT_FAILS="1")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+
+    def test_without_an_upload_nothing_is_given_to_outside_testers(self):
+        ran = self.rig.run("outside-testers.sh")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("wrote no uploaded.json", ran.stderr)
+        self.assertEqual(self.rig.entries("security"), [])
+        self.assertEqual(self.rig.entries("swift"), [])
 
     def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):
         ran = self.rig.run("testflight.sh", STUB_BUILD="1.0")

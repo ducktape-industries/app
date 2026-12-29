@@ -1,4 +1,4 @@
-# The phone's release, a Dispatch of its own: "phone", at a main commit, and nothing else uploads a build. Apple mails every tester about every build, so one goes up at most once a day and only when the phone needs it (phone/README.md, How a build reaches TestFlight). `archive` builds the phone's unsigned App Store archive as a compute run on the Mac release slot (mac-release), and `testflight`, the signer's tool, signs that kept archive through the App Store Connect key and uploads it, building nothing, then tags the commit testflight/<build>.
+# The phone's release, a Dispatch of its own: "phone", at a main commit, and nothing else uploads a build. Apple mails every tester about every build, so one goes up at most once a day and only when the phone needs it (phone/README.md, How a build reaches TestFlight). `archive` builds the phone's unsigned App Store archive as a compute run on the Mac release slot (mac-release), and `testflight`, the signer's tool, signs that kept archive through the App Store Connect key and uploads it, building nothing, then tags the commit testflight/<build>. `outside-testers`, the signer's too, gives that build to the external testers and sends it to Apple's beta review: a job of its own, so an upload is tagged whatever Apple answers it, and it is run again alone (phone/README.md, External testers).
 # The Mac release slot runs one build at a time, the oldest queued first: sent before a stable, `archive` (minutes) goes ahead of that release's `macos` (a fat LTO build), and sent after it, waits for it.
 name = "release-phone"
 
@@ -19,3 +19,10 @@ runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["archive"]
 steps = ["testflight"]
+
+[[jobs]]
+id = "outside-testers"
+runs-on = ["sign:dev.ducktape.app"]
+runners = [63]
+needs = ["testflight"]
+steps = ["outside-testers"]
