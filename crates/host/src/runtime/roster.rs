@@ -590,9 +590,19 @@ impl Network {
     }
 
     /// The program whose view stays over every screen here: the one the view in `roster`'s
-    /// `sidebar` role names, where the network lists it.
+    /// `sidebar` role names, where the network lists it and its code knows the place. One built
+    /// before there was such a place would draw its whole page over the window, and the person could
+    /// reach nothing beneath.
     pub fn over_all(&self, roster: &Roster) -> SidebarSeats {
-        self.sidebar_seats(roster, |listing| listing.over_all.clone())
+        let named = self.sidebar_seats(roster, |listing| listing.over_all.clone());
+        let SidebarSeats::View(program) = named else {
+            return named;
+        };
+        match self.faces.of(program) {
+            None => SidebarSeats::Unread,
+            Some(Face::View { listing, .. }) if knows_the_place(&listing) => named,
+            Some(Face::View { .. } | Face::NoView) => SidebarSeats::Nobody,
+        }
     }
 
     fn sidebar_seats(
@@ -1615,13 +1625,17 @@ pub enum SidebarSays {
     At(String),
 }
 
+fn knows_the_place(listing: &Listing) -> bool {
+    super::view::level(&listing.wire) >= wire::OVER_ALL_LEVEL
+}
+
 /// Whose view the one in a network's `sidebar` role names for a seat of the shell's, such as what
 /// stays over every screen ([`Network::over_all`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarSeats {
-    /// The view that says so is still on its way.
+    /// The view that says so, or what the one it names knows, is still on its way.
     Unread,
-    /// It names none, or one the network does not list.
+    /// It names none, or one that the network does not list or that cannot sit there.
     Nobody,
     View(&'static str),
 }
@@ -2643,7 +2657,28 @@ mod rail_tests {
             ..Default::default()
         };
         (network.faces).wear_for_test(SIDEBAR, Some(says(Some("@rail-tests/player"))));
+        assert_eq!(network.over_all(&with), SidebarSeats::Unread, "its code");
+        let built_at = |level: u32| Listing {
+            wire: level.to_string(),
+            ..Default::default()
+        };
+        let before_the_place = built_at(wire::OVER_ALL_LEVEL - 1);
+        network
+            .faces
+            .wear_for_test(PLAYER, Some(before_the_place.clone()));
+        assert_eq!(
+            network.over_all(&with),
+            SidebarSeats::Nobody,
+            "it would cover every screen with its page"
+        );
+        network
+            .faces
+            .wear_for_test(PLAYER, Some(built_at(wire::OVER_ALL_LEVEL)));
         assert_eq!(network.over_all(&with), SidebarSeats::View(PLAYER));
+        network.faces.wear_for_test(PLAYER, Some(before_the_place));
+        assert_eq!(network.over_all(&with), SidebarSeats::Nobody, "put back");
+        network.faces.wear_for_test(PLAYER, None);
+        assert_eq!(network.over_all(&with), SidebarSeats::Nobody, "no view");
         assert_eq!(
             network.over_all(&without),
             SidebarSeats::Nobody,
