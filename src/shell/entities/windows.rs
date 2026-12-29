@@ -163,6 +163,7 @@ pub(crate) struct Windows {
     desk_seats: Option<Entity<DeskSeats>>,
     held: Vec<HeldLink>,
     held_addresses: Vec<Address>,
+    behind: Option<Behind>,
     welcomes: Vec<Net>,
     link_that_waits: Option<(LinkAsking, Pressed)>,
     opened_ahead: Vec<OpenedAhead>,
@@ -244,6 +245,13 @@ struct HeldLink {
     on: Option<Net>,
     link: String,
     opens: Opens,
+}
+
+/// A link pressed into a network this computer kept no node of: `on` opens that network first.
+struct Behind {
+    on: Net,
+    chain: ducklink::ChainId,
+    link: String,
 }
 
 fn not_kept_here(chain: &str) -> Phrase {
@@ -442,6 +450,7 @@ impl Windows {
             origins: BTreeMap::new(),
             held: Vec::new(),
             held_addresses: Vec::new(),
+            behind: None,
             welcomes: Vec::new(),
             starting: None,
             kept: ducktape_host::kept::Keeper::load("windows.json"),
@@ -515,14 +524,7 @@ impl Windows {
                     if !this.front_console_of(id, cx) {
                         return;
                     }
-                    let chain = crate::runtime::chain_of(&event.status);
-                    let net = this.reach(
-                        chain,
-                        event.origin.clone(),
-                        event.source.clone(),
-                        Some(event.status.clone()),
-                        cx,
-                    );
+                    let net = this.reach_identified(event, cx);
                     founding.update(cx, |source, cx| source.open_on(&net.founding, cx));
                     this.landed(cx);
                 },
@@ -550,6 +552,7 @@ impl Windows {
                 self.let_go(net);
                 self.covered.retain(|covered| covered.seating.net != *net);
                 self.held.retain(|held| held.on.as_ref() != Some(net));
+                self.nothing_behind(net);
                 self.welcomes.retain(|welcomed| welcomed != net);
                 self.link_that_waits.take_if(|(link, _)| link.on == *net);
                 self.opened_ahead.retain(|ahead| ahead.link.on != *net);
@@ -3464,19 +3467,28 @@ impl Windows {
         self.held_addresses.extend(held);
         let links = args.into_iter().filter(|arg| a_link(arg));
         let (invites, links): (Vec<_>, Vec<_>) =
-            links.partition(|link| ducktape_host::backend::holds_access(link));
+            links.partition(|link| ducktape_host::backend::opens_a_network(link));
         for address in now {
             self.open_address(address, cx);
         }
         for invite in invites {
             self.join_by(invite, cx);
         }
-        let links = links.into_iter();
-        self.held.extend(links.map(|link| HeldLink {
-            on: None,
-            link,
-            opens: Opens::Desk(None),
-        }));
+        let home = self.home().clone();
+        for link in links {
+            let here = home.session.read(cx).get().chain.clone();
+            let opens_its_network = match home.rail.read(cx).opening(&link, &here, cx) {
+                Opening::Elsewhere { chain, .. } => self.opens_first(&chain, &link, cx),
+                _ => false,
+            };
+            if !opens_its_network {
+                self.held.push(HeldLink {
+                    on: None,
+                    link,
+                    opens: Opens::Desk(None),
+                });
+            }
+        }
         let nothing_asked = self.held.is_empty() & self.held_addresses.is_empty();
         if self.waits_to_be_opened & !nothing_asked {
             self.raise_console(cx);
@@ -3492,7 +3504,44 @@ impl Windows {
         self.connect_typed(&session, cx);
     }
 
+    /// Whether the network `chain`, of which this computer keeps no node, is being opened by its own link, `link` once
+    /// the person is in.
+    fn opens_first(
+        &mut self,
+        chain: &ducklink::ChainId,
+        link: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_held = self.net_of_chain(&chain.to_string(), cx).is_some();
+        let first = self.common.known.read(cx).get().opens_first(chain);
+        let Some(first) = first.filter(|_| !is_held) else {
+            return false;
+        };
+        self.join_by(first.link, cx);
+        self.behind = Some(Behind {
+            on: self.home().clone(),
+            chain: chain.clone(),
+            link: link.to_owned(),
+        });
+        true
+    }
+
+    fn open_behind(&mut self, cx: &mut Context<Self>) {
+        let Some(behind) = self.behind.take_if(|behind| ready(&behind.on, cx)) else {
+            return;
+        };
+        let landed = behind.on.session.read(cx).get().chain.clone();
+        if landed == behind.chain.to_string() {
+            self.open_link_into(&behind.on, &behind.link, Opens::Desk(None), cx);
+        }
+    }
+
+    fn nothing_behind(&mut self, net: &Net) {
+        self.behind.take_if(|behind| behind.on == *net);
+    }
+
     fn open_held(&mut self, cx: &mut Context<Self>) {
+        self.open_behind(cx);
         let nothing_held = self.held.is_empty() & self.held_addresses.is_empty();
         if nothing_held {
             return;
@@ -3651,6 +3700,9 @@ impl Windows {
             return;
         }
         if self.visit_as_guest(on, link, &there, cx) {
+            return;
+        }
+        if self.opens_first(chain, link, cx) {
             return;
         }
         let label = &chain.label;
@@ -4584,15 +4636,17 @@ impl Windows {
         if !self.front_console_of(id, cx) {
             return;
         }
-        let chain = crate::runtime::chain_of(&event.status);
-        let answered = Some(event.status.clone());
-        self.reach(
+        self.reach_identified(event, cx);
+    }
+
+    fn reach_identified(&mut self, event: &Identified, cx: &mut Context<Self>) -> Net {
+        let Identified {
+            origin,
+            source,
             chain,
-            event.origin.clone(),
-            event.source.clone(),
             answered,
-            cx,
-        );
+        } = event.clone();
+        self.reach(chain, origin, source, answered, cx)
     }
 
     fn reach(
@@ -4829,6 +4883,7 @@ impl Windows {
             | Opens::At(..) => beside | (on != left),
         };
         (self.held).retain(|held| (held.on.as_ref()).is_none_or(|on| stays(on, &held.opens)));
+        self.nothing_behind(left);
         (self.link_that_waits).take_if(|(link, pressed)| !stays(&link.on, &pressed.opens));
         self.welcomes.retain(|net| beside | (net != left));
         (self.nets).update(cx, |nets, cx| nets.passed_over(left, cx));

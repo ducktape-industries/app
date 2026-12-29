@@ -12,4 +12,9 @@ pub const AUTH_PAGE: &str = env!("PUBLISHER_AUTH_PAGE");
 pub const LINKS: &str = concat!(env!("PUBLISHER_SITE"), "/link/");
 pub const PRIVACY_POLICY: &str = concat!(env!("PUBLISHER_SITE"), "/privacy/");
 pub const CARD_PICTURE: &str = concat!(env!("PUBLISHER_SITE"), "/cards/duck.jpg");
+/// Where a network's link is looked up when it names no introducer: that one's key in hex, and its address.
+pub const INTRODUCER: (&str, &str) = (
+    env!("PUBLISHER_INTRODUCER_KEY"),
+    env!("PUBLISHER_INTRODUCER_AT"),
+);
 pub const APPLE_TEAM: &str = env!("PUBLISHER_APPLE_TEAM");

@@ -4,6 +4,7 @@ use commonware_cryptography::ed25519::PrivateKey;
 use node_seal::reach::{Access, Coordinator};
 
 use super::*;
+use crate::backend::{Brought, brought, opens_a_network};
 use crate::locale::Phrase;
 
 const URL: &str = "https://home.example";
@@ -57,15 +58,16 @@ fn access_info_is_read_from_the_apps_link_and_the_older_ones_and_is_no_address()
     let pass = pass(&node, 2, Some([5; 32]));
     let older = format!("{}#{}", publisher::LINKS, pass.write().to_ascii_uppercase());
     for text in [pass.linked(), older, pass.write()] {
-        assert_eq!(access_pasted(&format!(" {text}\n")), Some(Ok(pass.clone())));
+        let brought = brought(&format!(" {text}\n"));
+        assert_eq!(brought, Some(Ok(Brought::Access(pass.clone()))));
         assert_eq!(noded_client::endpoint::endpoint_origin(&text), None);
     }
     assert!(
-        holds_access("duck://#AB"),
+        opens_a_network("duck://#AB"),
         "a cut link is told as no invite"
     );
     for other in [URL, publisher::LINKS, "duck://home-725bcad1/chat/general"] {
-        assert_eq!(access_pasted(other), None, "{other}");
+        assert!(!opens_a_network(other), "{other}");
     }
 }
 

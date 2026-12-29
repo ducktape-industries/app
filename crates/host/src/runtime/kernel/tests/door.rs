@@ -80,7 +80,11 @@ async fn an_address_the_node_no_longer_answers_at_is_none_however_the_node_is_re
     for base in [closed, taken] {
         let stands = node_of(NODE, named());
         let at = noded_client::endpoint::host_of(stands.client.endpoint());
-        ways::hold(&base, std::sync::Arc::new(At(at.to_owned())), NODE);
+        ways::hold(
+            &base,
+            std::sync::Arc::new(At(at.to_owned())),
+            ways::At::Node(NODE),
+        );
         let reached = node::Node {
             client: RpcClient::new(base.clone()),
             ..stands
@@ -102,7 +106,7 @@ async fn a_node_of_this_computer_is_at_the_port_its_home_says() {
     let stands = node_of(MOVED, named());
     let address = stands.client.endpoint().to_owned();
     let at = noded_client::endpoint::host_of(&address).to_owned();
-    ways::hold(&base, std::sync::Arc::new(At(at)), MOVED);
+    ways::hold(&base, std::sync::Arc::new(At(at)), ways::At::Node(MOVED));
     ways::answers_at(MOVED, address.clone());
     let reached = node::Node {
         client: RpcClient::new(base.clone()),

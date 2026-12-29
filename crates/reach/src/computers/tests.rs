@@ -2,6 +2,7 @@
 //! its own. The computer is the one node `crate::tests::home` starts.
 
 use std::future::ready;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 
 use commonware_cryptography::Signer as _;
@@ -79,6 +80,7 @@ fn device(context: &runtime::Context, home: &Home, internet: &Internet) -> Reach
     };
     let (asked, heard) = mpsc::unbounded_channel();
     let device = Reach {
+        keys: PathBuf::new(),
         key: bytes(&identity),
         named: AtomicU64::new(0),
         asked,
@@ -89,7 +91,7 @@ fn device(context: &runtime::Context, home: &Home, internet: &Internet) -> Reach
 }
 
 async fn asked(device: &Reach, home: &Home) -> Option<mpsc::Receiver<LaneSaid>> {
-    let proof = invited(home).proofs.pop();
+    let proof = invited(home).proofs.pop().map(Shown::Proof);
     asked_proving(device, home, Box::pin(ready(proof))).await
 }
 
@@ -112,7 +114,7 @@ async fn asked_proving(
 async fn asked_until_it_is_proven_with(device: &Reach, home: &Home, proof: Option<&[u8]>) {
     loop {
         let (tells, proven) = oneshot::channel();
-        let shown = proof.map(Vec::from);
+        let shown = proof.map(|proof| Shown::Proof(proof.to_vec()));
         let proving = async move {
             let _ = tells.send(());
             shown

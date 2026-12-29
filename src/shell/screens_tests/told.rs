@@ -96,7 +96,7 @@ fn who_has_the_keys_is_told_as_a_screen_takes_their_control_away(cx: &mut TestAp
     told(&mut native);
     native.simulate_keystrokes("tab");
     let nodes = told(&mut native);
-    assert_eq!(have_the_keys(&nodes), ["Node address or access info"]);
+    assert_eq!(have_the_keys(&nodes), ["Network link or address"]);
 
     set_screen(&view, Screen::Unlock { awaiting: false }, &mut native);
     native.run_until_parked();

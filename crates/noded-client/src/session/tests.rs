@@ -8,7 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::ways::tests::{Linking, NODE, elsewhere, status_of};
-use crate::ways::{Opener, hold, release};
+use crate::ways::{At, Opener, hold, release};
 use crate::wire::{
     Change, LaneCall, Outcome, SessionAsk, SessionAsked, SessionTold, Told, Watch, Writes,
     capabilities,
@@ -425,7 +425,7 @@ async fn what_is_followed_goes_on_over_a_nodes_way_once_its_link_stands_and_back
     let base = elsewhere(&base);
     let linking = Linking::to(&over);
     let opener: Arc<dyn Opener> = linking.clone();
-    hold(&base, opener.clone(), NODE);
+    hold(&base, opener.clone(), At::Node(NODE));
     let client = Client::new(&base);
     let mut heads = client.heads_kept().await.unwrap();
     assert_eq!(heads.next().await.unwrap().unwrap(), head(7));
@@ -471,7 +471,7 @@ async fn a_session_held_as_it_opens_at_the_address_opens_over_the_way_once_its_l
         let base = elsewhere(&base);
         let linking = Linking::to(&over);
         let opener: Arc<dyn Opener> = linking.clone();
-        hold(&base, opener.clone(), NODE);
+        hold(&base, opener.clone(), At::Node(NODE));
         let client = Client::new(&base);
         holds(&address).store(true, Ordering::SeqCst);
         let mut waits = Box::pin(client.heads_kept());

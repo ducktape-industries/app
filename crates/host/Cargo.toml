@@ -91,7 +91,10 @@ passkey = ["dep:keyscheme"]
 # this device reaching its nodes from anywhere (`backend/access.rs`, `backend/reach.rs`,
 # `crates/reach`): the nodes' signed access info and a halo on the device's own key, both of which
 # link commonware's ed25519; the desktop and iOS turn it on
-reach = ["dep:ducktape-reach", "node-seal/reach"]
+reach = ["dep:ducktape-reach", "node-seal/reach", "known-by"]
+# what is signed on a network names a block of the computers this device knows it by (noded-client's
+# `known_by`): every shell. Off by default, so the host stays key-blind (tools/dep-gate.sh row 1)
+known-by = ["dep:finding", "noded-client/known-by"]
 # a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
 # the ML-DSA-65 key they hold, or the ed25519 key they held before): every shell. Off by default, so
 # the host stays key-blind (tools/dep-gate.sh row 1)
@@ -198,6 +201,7 @@ tempfile.workspace = true
 # the node's client, shared with the phone; a signer is whatever the shell
 # seats (`noded_client::Signer`), so no key crate is named here
 noded-client = { path = "../noded-client" }
+finding = { workspace = true, optional = true }
 ducktape-reach = { path = "../reach", optional = true }
 ducktape-founding = { path = "../founding" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
@@ -259,6 +263,8 @@ noded-client = { path = "../noded-client", features = ["keyscheme", "test-suppor
 wat = "1"
 # gpui's path hash, re-derived by `render/tests/host_ids.rs` to forge ids against it
 rustc-hash = "2.1"
+# the cards of a network opened by its link (`backend/by_link/tests.rs`)
+finding = { workspace = true, features = ["testkit"] }
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)

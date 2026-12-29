@@ -199,10 +199,6 @@
     "Answers at",
     "주소"
   ],
-  "any_node_on_it_will": [
-    "Any node on it will do. The node serves the programs you use and keeps your account.",
-    "그 네트워크의 노드라면 어느 것이든 됩니다. 노드가 내가 쓰는 프로그램을 제공하고 내 계정을 지킵니다."
-  ],
   "app": [
     "App",
     "앱"
@@ -2130,10 +2126,6 @@
   "node_address": [
     "Node address",
     "노드 주소"
-  ],
-  "node_address_or_access_info": [
-    "Node address or access info",
-    "노드 주소 또는 접속 정보"
   ],
   "node_contract": [
     "Node contract",

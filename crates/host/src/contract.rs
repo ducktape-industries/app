@@ -373,12 +373,12 @@ pub trait Cards: Send + Sync {
 /// node key and a workspace of its own.
 pub trait Halos: Send + Sync {
     /// Has `told` hear the halo `asked` names, each step of it and its end last: the one that
-    /// runs, where it stands told first, else one started for it, which its first join is let in
-    /// by `vouch`.
+    /// runs, where it stands told first, else one started for it, whose account lets it in by
+    /// `lets_in`.
     fn start(
         &self,
         asked: HaloAsked,
-        vouch: Vouch,
+        lets_in: LetsIn,
         told: futures::channel::mpsc::UnboundedSender<HaloTold>,
     );
     /// The halo of `network`, founded at `founded`, joined it on an earlier start.
@@ -441,6 +441,20 @@ pub type Vouch = std::sync::Arc<
     dyn Fn([u8; 32], [u8; 32]) -> rt::Fut<'static, Result<Vec<u8>, String>> + Send + Sync,
 >;
 
+/// Has the account a halo is started for hold that halo's key, asked with that key, so that every computer of the
+/// network lets it in, or why it does not.
+pub type Holds =
+    std::sync::Arc<dyn Fn([u8; 32]) -> rt::Fut<'static, Result<(), String>> + Send + Sync>;
+
+/// How the account a halo is started for has the network let that halo in at its first join.
+#[derive(Clone)]
+pub struct LetsIn {
+    /// By its word to the one node that access info or an address names.
+    pub vouch: Vouch,
+    /// By holding the halo's key, where it joins by the network's link.
+    pub holds: Holds,
+}
+
 /// The halo of one network, as the host asks the shell to run it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HaloAsked {
@@ -448,8 +462,8 @@ pub struct HaloAsked {
     pub network: String,
     /// When the network was founded, which tells it apart from another of its name.
     pub founded: u64,
-    /// The node the app reached the network through, which a new halo joins by: its address, or its
-    /// access info where that is what the app reaches it by.
+    /// What a new halo joins by: the network's link where the app found the network by it, else the
+    /// node the app reached it through, by its address or by its access info.
     pub join: String,
     /// The account that owns the halo and rules what runs on it.
     pub owner: u64,

@@ -1,5 +1,5 @@
-//! One network's page over the Settings tab: going to it, its settings and nodes, what this phone checks on it, and
-//! forgetting it, with the sheets a node's menu and forgetting open. A page and a sheet name their network by `key`.
+//! One network's page over the Settings tab: going to it, the link that leads others there, its settings and nodes, what
+//! this phone checks on it, and forgetting it, with the sheets a node's menu and forgetting open. A page and a sheet name their network by `key`.
 
 use super::drawn::AccountDrawn;
 use super::look::{self, Labelled as _, Palette, Spoken as _};
@@ -7,12 +7,12 @@ use super::row::{self, Line, Row};
 use super::sheet::{self, Sheet};
 use super::{Page, Root, about, account, direct, home, join, networks, notifications};
 use ducktape_host::a11y;
-use ducktape_host::backend::has_address;
+use ducktape_host::backend::{ShortLink, has_address};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
-    Direct, ForgetAsk, KnownNetwork, Link, NetworkAction, SessionState, networks_of,
+    Direct, ForgetAsk, KnownNetwork, KnownState, Link, NetworkAction, SessionState, networks_of,
 };
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -53,10 +53,13 @@ pub(super) fn trouble(
     }
 }
 
-/// How a page names the node at `url`: its address, or that only access info leads to it.
-fn node_name(url: &str, t: Tongue) -> Words {
-    match has_address(url) {
-        true => Words::as_is(join::host_of(url).to_owned()),
+/// How a page names the node at `url`: its address, else what leads to it.
+fn node_name(url: &str, known: &KnownState, t: Tongue) -> Words {
+    if has_address(url) {
+        return Words::as_is(join::host_of(url).to_owned());
+    }
+    match known.is_led_by_the_link(url) {
+        true => say!(t, node_found_by_networks_link),
         false => say!(t, node_reached_by_access_info),
     }
 }
@@ -180,6 +183,7 @@ impl Root {
             .iter()
             .map(|its| row::of_a_program(its, palette, cx));
         let refused = network.current() && self.drawn.heading(cx).refused();
+        let link = drawn.known.link_of(network.node());
         let body = look::scrolls("network", say!(t, network), palette)
             .flex_1()
             .pb(ends_above)
@@ -187,6 +191,7 @@ impl Root {
             .children(refused.then(|| ask_again(palette, cx)))
             .children(switch(&network, &going, palette, cx))
             .child(div().h(px(1.)).bg(palette.border()))
+            .children(link.map(|link| by_link(&link, palette, cx)))
             .children(notifications::whole(&network, palette, cx))
             .children(programs)
             .children(network.verifying.map(|on| verify(on, palette, cx)))
@@ -222,9 +227,11 @@ impl Root {
             let url = intern(&node.url);
             let in_use = network.in_hand.as_deref() == Some(url);
             if !in_use {
-                return vec![other_node(url, network, going, palette, cx)];
+                let name = node_name(url, &drawn.known, Tongue::of(cx));
+                return vec![other_node(url, name, network, going, palette, cx)];
             }
-            let mut rows = vec![node_in_use(url, palette, cx)];
+            let name = node_name(url, &drawn.known, Tongue::of(cx));
+            let mut rows = vec![node_in_use(url, name, palette, cx)];
             rows.extend((programs.iter()).map(|its| row::of_a_program(its, palette, cx)));
             rows.extend(reached_by(url, drawn, palette, Tongue::of(cx)));
             rows
@@ -381,6 +388,29 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
         .child(alert)
 }
 
+/// The network's link, which a press copies, and what it does for whoever it is given to.
+fn by_link(short: &ShortLink, palette: Palette, cx: &Context<Root>) -> Div {
+    let t = Tongue::of(cx);
+    let link = short.link.clone();
+    let row = Row::new(
+        "network/by-link",
+        "icons/link.svg",
+        ShortLink::title(t),
+        palette,
+    )
+    .under(Words::as_is(link.clone()))
+    .copies(t)
+    .on_press(cx.listener(move |root, _, _, cx| root.copy(&link, cx)));
+    let said = palette
+        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+        .px(px(look::GUTTER))
+        .py(px(look::gap::LG))
+        .border_b_1()
+        .border_color(palette.border())
+        .says("network/by-link/said", short.does(t));
+    div().child(row).child(said)
+}
+
 fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let title = say!(t, verify_everything);
@@ -410,10 +440,14 @@ fn copies_its_address(row: Row, url: &'static str, cx: &Context<Root>) -> Statef
     }
 }
 
-fn node_in_use(url: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
+fn node_in_use(
+    url: &'static str,
+    name: Words,
+    palette: Palette,
+    cx: &Context<Root>,
+) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let row = Row::new(node_id(url), "icons/server.svg", node_name(url, t), palette)
-        .badge(say!(t, in_use));
+    let row = Row::new(node_id(url), "icons/server.svg", name, palette).badge(say!(t, in_use));
     copies_its_address(row, url, cx)
 }
 
@@ -427,13 +461,13 @@ fn reached_by(url: &str, drawn: &AccountDrawn, palette: Palette, t: Tongue) -> V
 
 fn other_node(
     url: &'static str,
+    name: Words,
     network: &KnownNetwork,
     going: &Going,
     palette: Palette,
     cx: &Context<Root>,
 ) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let name = node_name(url, t);
     let reaching = going.reaching(network, t).filter(|_| going.is_to(url));
     let reaching = reaching.map(|said| Line::new(said, palette.muted()));
     let missed = going.missed(url).map(|why| {
@@ -468,11 +502,12 @@ fn forget(named: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful
 
 pub(super) fn node_sheet(
     url: &'static str,
+    known: &KnownState,
     palette: Palette,
     cx: &Context<Root>,
 ) -> (Words, AnyElement) {
     let t = Tongue::of(cx);
-    let name = node_name(url, t);
+    let name = node_name(url, known, t);
     let copy = has_address(url).then(|| {
         let copy = say!(t, copy_address);
         sheet::row("node/copy", Some("icons/copy.svg"), copy, None, palette).on_press(cx.listener(

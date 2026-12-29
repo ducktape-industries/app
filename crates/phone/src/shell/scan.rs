@@ -1,9 +1,9 @@
-//! Scan an invite: the camera over the whole window, a square for the QR code and a sentence under it. Access info read
+//! Scan an invite: the camera over the whole window, a square for the QR code and a sentence under it. A network's link
 //! goes to the join screens as it is, whole or broken; any other code is said to be none, and the camera looks on. Its
 //! colours are the dark appearance's whatever the phone's is, for it is drawn over a picture.
 
 use super::look::{self, Palette, Spoken as _};
-use super::{Root, join};
+use super::{Brought, Root, join};
 use ducktape_av::{Kind, Scanned, Scanner, Status};
 use ducktape_host::a11y;
 use ducktape_host::haptics::Pressed as _;
@@ -49,7 +49,7 @@ pub(super) fn over(root: &mut Root, opens: Opens, window: &mut Window, cx: &mut 
         &scan,
         window,
         |root, _, ends: &Ends, window, cx| match ends {
-            Ends::Read(access) => root.bring(access, window, cx),
+            Ends::Read(read) => root.bring(&Brought::alone(read.clone()), window, cx),
             Ends::Shut => root.shut_scan(cx),
         },
     );
@@ -94,7 +94,7 @@ impl Scan {
     }
 
     fn read(&mut self, said: &str, cx: &mut Context<Self>) {
-        if ducktape_host::backend::holds_access(said) {
+        if ducktape_host::backend::opens_a_network(said) {
             ducktape_host::haptics::play(Haptic::Done);
             return cx.emit(Ends::Read(said.to_owned()));
         }

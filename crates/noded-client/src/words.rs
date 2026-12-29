@@ -101,6 +101,7 @@ mod tests {
             Error::Unreachable(own("why")),
             Error::Offline(own("why")),
             Error::Transport(own("why")),
+            Error::Another(phrase!(this_isnt_network_this_device)),
         ];
         for error in answers {
             let said = error.said();

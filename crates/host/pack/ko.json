@@ -291,6 +291,10 @@
     "Could not save verification setting",
     "검증 설정을 저장하지 못했습니다"
   ],
+  "couldnt_look_link_up": [
+    "Couldn't look the link up. Check this {device}'s internet connection, then try again.",
+    "링크를 찾아보지 못했습니다. 이 {device}의 인터넷 연결을 확인한 뒤 다시 시도하세요."
+  ],
   "couldnt_open_this_yet": [
     "Couldn't open this yet",
     "아직 열지 못했습니다"
@@ -324,16 +328,20 @@
     "12월"
   ],
   "device_drops_what_it_keeps": [
-    "This {here} drops the nodes and notification choices it keeps for {name}. The network, your account on it and this {here}'s key stay, so you can join again with the address of any of its nodes.",
-    "이 {here}에 저장해 둔 {name} 네트워크의 노드와 알림 설정을 지웁니다. 네트워크와 내 계정, 이 {here}의 키는 그대로 남아, 노드 주소만 있으면 언제든 다시 참여할 수 있습니다."
+    "This {here} drops the nodes and notification choices it keeps for {name}. The network, your account on it and this {here}'s key stay, so you can join again with its link or the address of any of its nodes.",
+    "이 {here}에 저장해 둔 {name} 네트워크의 노드와 알림 설정을 지웁니다. 네트워크와 내 계정, 이 {here}의 키는 그대로 남아, 네트워크 링크나 노드 주소만 있으면 언제든 다시 참여할 수 있습니다."
   ],
   "device_leaves_and_drops": [
-    "This {here} leaves {name} and drops its nodes and notification choices. The network, your account on it and this {here}'s key stay, so you can join again with the address of any of its nodes.",
-    "이 {here}에서 {name} 네트워크를 떠나고, 저장해 둔 노드와 알림 설정을 지웁니다. 네트워크와 내 계정, 이 {here}의 키는 그대로 남아, 노드 주소만 있으면 언제든 다시 참여할 수 있습니다."
+    "This {here} leaves {name} and drops its nodes and notification choices. The network, your account on it and this {here}'s key stay, so you can join again with its link or the address of any of its nodes.",
+    "이 {here}에서 {name} 네트워크를 떠나고, 저장해 둔 노드와 알림 설정을 지웁니다. 네트워크와 내 계정, 이 {here}의 키는 그대로 남아, 네트워크 링크나 노드 주소만 있으면 언제든 다시 참여할 수 있습니다."
   ],
   "dismissed": [
     "dismissed",
     "취소됨"
+  ],
+  "domain_or_host_and_port": [
+    "A domain, or a host and a port, with http:// or https:// in front if you like.",
+    "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다."
   ],
   "dont_allow": [
     "Don't allow",
@@ -350,6 +358,10 @@
   "drag_it": [
     "(drag it)",
     "(돌려 보세요)"
+  ],
+  "duck_home_net_5f3a9c21": [
+    "duck://home-net-5f3a9c21",
+    "duck://home-net-5f3a9c21"
   ],
   "ducktape_isnt_downloaded_yet": [
     "ducktape isn’t downloaded yet",
@@ -723,6 +735,18 @@
     "The network holds no blob {id}.",
     "네트워크에 블롭 {id, particle, 이/가} 없습니다."
   ],
+  "network_link": [
+    "Network link",
+    "네트워크 링크"
+  ],
+  "network_link_or_address": [
+    "Network link or address",
+    "네트워크 링크 또는 주소"
+  ],
+  "network_s_computer_is_asleep": [
+    "{network}'s computer is asleep, off or not on the internet. Try again once it is back.",
+    "{network}의 컴퓨터가 잠들었거나, 꺼져 있거나, 인터넷에 연결돼 있지 않습니다. 돌아오면 다시 시도해 보세요."
+  ],
   "network_s_node_on_this": [
     "{network}'s node on this computer isn't running",
     "이 컴퓨터의 {network} 노드가 꺼져 있습니다"
@@ -767,6 +791,10 @@
     "No microphone found.",
     "마이크를 찾지 못했습니다."
   ],
+  "no_network_was_found_for": [
+    "No network was found for this link. Check the letters and numbers after its name. If they are right, the network's computer may need an update.",
+    "이 링크로 찾은 네트워크가 없습니다. 이름 뒤의 글자와 숫자를 확인해 보세요. 맞다면 그 네트워크의 컴퓨터를 업데이트해야 할 수 있습니다."
+  ],
   "no_picture_shown_newer_app": [
     "no picture shown: a newer app sent it",
     "더 새로운 앱에서 보낸 영상이라 보여 주지 못했습니다"
@@ -803,6 +831,10 @@
     "the node",
     "이 노드"
   ],
+  "node_address": [
+    "Node address",
+    "노드 주소"
+  ],
   "node_could_not_be_reached": [
     "The node could not be reached. This page opens by itself when the node answers.",
     "노드에 연결하지 못했습니다. 노드가 답하면 이 페이지는 저절로 열립니다."
@@ -814,6 +846,10 @@
   "node_does_not_hold_these": [
     "The node does not hold these bytes yet.",
     "노드가 이 데이터를 아직 갖고 있지 않습니다."
+  ],
+  "node_example_com": [
+    "node.example.com",
+    "node.example.com"
   ],
   "node_installed_for_this_founding": [
     "The node installed for this founding holds a network already.",
@@ -902,6 +938,10 @@
   "origin_is_node_of_reached": [
     "{origin} is a node of {reached}, not of {bound}.",
     "{origin, particle, 은/는} {bound, particle, 이/가} 아니라 {reached}의 노드입니다."
+  ],
+  "other_computers_run_than_ones": [
+    "Other computers run {network} than the ones this {device} knows, so nothing was opened. Ask someone on {network}. If all of its computers were replaced, forget {network} on this {device}, then open a new invite link from them.",
+    "지금 {network} 네트워크를 운영하는 컴퓨터는 이 {device}에서 알던 컴퓨터가 아니어서 아무것도 열지 않았습니다. {network} 네트워크에 있는 사람에게 물어보세요. 컴퓨터가 모두 바뀐 것이라면, 이 {device}에서 {network} 네트워크를 잊은 다음 그 사람에게 새 초대 링크를 받아 여세요."
   ],
   "passkey_step_cancelled": [
     "Passkey step cancelled",
@@ -1095,6 +1135,10 @@
     "The server that tells where it is doesn't answer. This network may block it, or it is down. Try another Wi-Fi or mobile data.",
     "위치를 알려 주는 서버가 응답하지 않습니다. 이곳의 네트워크가 막고 있거나 그 서버가 멈춘 것입니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
   ],
+  "server_this_link_is_looked": [
+    "The server this link is looked up at opens no way to {network}. Use a web address of {network} instead.",
+    "이 링크를 찾아 주는 서버가 {network}까지 연결해 주지 않습니다. 대신 {network}의 웹 주소를 써 보세요."
+  ],
   "session_asks_to_work_this": [
     "{session} asks to work this app's windows",
     "{session}에서 이 앱의 창을 조작하려고 합니다"
@@ -1142,6 +1186,10 @@
   "so_workspace_is_theirs_to": [
     "So the workspace is theirs to improve. What gets in your way gets fixed. What is missing gets built.",
     "만든 회사가 고쳐 주기를 기다릴 이유가 없습니다. 불편한 곳은 말해서 고치고, 없는 기능은 지으세요."
+  ],
+  "someone_on_network_can_tell": [
+    "Someone on the network can tell you its link. A web address works too.",
+    "링크는 그 네트워크에 있는 사람이 알려 줄 수 있습니다. 웹 주소도 됩니다."
   ],
   "sound": [
     "sound",
@@ -1262,6 +1310,10 @@
   "the_type_is_too_small": [
     "the type is too small",
     "글씨가 너무 작아요"
+  ],
+  "these_words_open_old_messages": [
+    "These words open old messages, and this link alone doesn't show that it leads to the {network} they are from. Open an invite link from someone on {network}, then type the words again.",
+    "이 복구 단어로는 예전 메시지가 열리는데, 이 링크만으로는 그 메시지가 있던 {network} 네트워크인지 확인할 수 없습니다. {network} 네트워크에 있는 사람에게 초대 링크를 받아 연 다음 복구 단어를 다시 입력하세요."
   ],
   "these_words_words_dont_belong": [
     "These {words, number} words don't belong together. Compare them with your paper: one may be wrong or out of order.",
@@ -1427,9 +1479,25 @@
     "This founding could not be kept on this device: {error}",
     "네트워크 만들기 기록을 이 기기에 남기지 못했습니다: {error}"
   ],
+  "this_isnt_network_your_account": [
+    "This isn't the {network} your account knows: other computers run it. Nothing of yours was opened. Ask someone on {network} for an invite link.",
+    "내 계정이 알던 {network} 네트워크가 아닙니다. 다른 컴퓨터가 운영하고 있어 아무것도 열지 않았습니다. {network} 네트워크에 있는 사람에게 초대 링크를 받으세요."
+  ],
   "this_link_is_not_one": [
     "This link is not one this app opens.",
     "이 앱이 여는 링크가 아닙니다."
+  ],
+  "this_link_now_leads_to": [
+    "This link now leads to a different network, not the {network} this {device} knows. Nothing was opened.",
+    "이 링크는 지금 이 {device}에서 쓰던 네트워크({network})가 아닌 다른 네트워크로 이어집니다. 그래서 아무것도 열지 않았습니다."
+  ],
+  "this_link_was_cut_short": [
+    "This link was cut short or changed on its way. Copy the whole link, then open it again.",
+    "이 링크는 중간이 잘렸거나 옮기면서 바뀌었습니다. 링크 전체를 복사해 다시 열어 주세요."
+  ],
+  "this_link_was_made_by": [
+    "This link was made by a newer version of this app. Update this app, then open it again.",
+    "이 링크는 이 앱의 더 새로운 버전에서 만들었습니다. 앱을 업데이트한 뒤 다시 열어 주세요."
   ],
   "this_network_does_not_list": [
     "This network does not list this screen",
@@ -1530,6 +1598,14 @@
   "type_all_words_words": [
     "Type all {words, number} words.",
     "단어 {words}개를 모두 입력해 주세요."
+  ],
+  "type_it_on_any_phone": [
+    "Type it on any phone or computer to reach this network. It lets nobody in by itself: people new here need an invite.",
+    "어느 휴대폰이나 컴퓨터에서든 이 링크를 적으면 이 네트워크에 닿습니다. 링크만으로는 아무도 들어오지 못합니다. 새로 오는 사람은 초대가 있어야 합니다."
+  ],
+  "type_it_on_any_phone_where_anyone_joins": [
+    "Type it on any phone or computer to reach this network. Anyone can make an account here.",
+    "어느 휴대폰이나 컴퓨터에서든 이 링크를 적으면 이 네트워크에 닿습니다. 이곳에서는 누구나 계정을 만들 수 있습니다."
   ],
   "type_name_others_will_see": [
     "Type the name others will see first.",

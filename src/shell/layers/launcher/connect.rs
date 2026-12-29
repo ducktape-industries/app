@@ -1,4 +1,4 @@
-//! The Connect screen, first in the launcher: a node address, the networks
+//! The Connect screen, first in the launcher: a network's link or a node's address, the networks
 //! reached before, each forgotten once asked where it may be, and why the last
 //! try did not land.
 
@@ -10,7 +10,7 @@ use super::super::sheet::{Answers, forgetting};
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{Entry, KnownNetwork, LocalNodesShown};
+use ducktape_host::session::{Entry, KnownNetwork, LocalNodesShown, OPENED_BY};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -87,7 +87,7 @@ impl LauncherLayer {
         let input = self.fields.endpoint.input(
             "endpoint",
             TextField {
-                label: say!(t, node_address_or_access_info),
+                label: OPENED_BY.asked.said(t),
                 hint: None,
                 private: false,
                 error: note.clone(),
@@ -119,7 +119,7 @@ impl LauncherLayer {
         };
         let form = field(
             "endpoint-label",
-            say!(t, node_address_or_access_info),
+            OPENED_BY.asked.said(t),
             field_box(input, focused, note.is_some(), 44., &ink)
                 .font_family(theme::FAMILY_MONO)
                 .into_any_element(),
@@ -269,7 +269,7 @@ impl LauncherLayer {
                 },
                 label: say!(t, network),
                 headline: say!(t, connect_to_network),
-                lead: Some(say!(t, any_node_on_it_will)),
+                lead: Some(OPENED_BY.hint.said(t)),
                 body: std::iter::once(form.into_any_element())
                     .chain(recent)
                     .chain(std::iter::once(set_up))

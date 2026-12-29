@@ -1,0 +1,296 @@
+//! A network opened by its link, whose introducer and computers are played by how far this device's reach says it came.
+
+use std::sync::mpsc;
+
+use abi::role::halo::Coordinator;
+use ducklink::{Lets, NetworkLink};
+use finding::testkit::{self, FIRST, SECOND, founded_by};
+use finding::{Card, Known};
+use futures::FutureExt as _;
+use gpui_kit::TestAppContext;
+use tokio::sync::watch;
+
+use super::*;
+use crate::backend::by_link::{note_found, note_let_in, open_link};
+use crate::backend::{Holder, RecentEndpoint, networks, note_account, note_endpoint};
+use crate::session::tests::{session, source, status};
+use crate::session::{AccountState, AccountStep};
+
+/// One no test's device reaches.
+fn introducer() -> Coordinator {
+    Coordinator {
+        key: vec![7; 32],
+        at: "127.0.0.1:1".to_owned(),
+    }
+}
+
+fn card(anyone_joins: bool) -> Card {
+    let mut card = testkit::card(&founded_by(FIRST), 1, FIRST, 1);
+    card.coordinators.list = vec![introducer()];
+    Card {
+        anyone_joins,
+        ..card
+    }
+}
+
+fn link(lets: Lets) -> NetworkLink {
+    card(false).link(lets).unwrap()
+}
+
+/// The network's link alone, as somebody types it.
+fn typed() -> NetworkLink {
+    NetworkLink {
+        brings: None,
+        ..link(Lets::OwnDevice)
+    }
+}
+
+fn found(card: Card) {
+    let seated = card.seated.clone();
+    let name = typed().network.authority();
+    note_found(&name, &Known { card, seated });
+}
+
+struct Device {
+    session: Entity<Session>,
+    reach: watch::Sender<Reaching>,
+    asked: mpsc::Receiver<String>,
+}
+
+impl Device {
+    fn opens(url: &str, cx: &mut TestAppContext) -> Device {
+        cx.executor().allow_parking();
+        let reach = reach::played(url);
+        let session = cx.update(session);
+        let (tell, asked) = mpsc::channel();
+        session.update(cx, |session, cx| {
+            session.client_through(move |seat, origin| {
+                let tell = tell.clone();
+                let asks = move |url: &str| _ = tell.send(url.to_owned());
+                seat.client(origin).unanswered(asks)
+            });
+            session.connect(url.to_owned(), cx);
+        });
+        cx.run_until_parked();
+        Device {
+            session,
+            reach,
+            asked,
+        }
+    }
+
+    fn comes_to(&self, now: Reaching, cx: &mut TestAppContext) -> SessionState {
+        self.reach.send_replace(now);
+        cx.run_until_parked();
+        self.state(cx)
+    }
+
+    fn state(&self, cx: &mut TestAppContext) -> SessionState {
+        self.session
+            .read_with(cx, |session, _| session.get().clone())
+    }
+
+    fn account(&self, cx: &mut TestAppContext) -> (AccountState, Screen) {
+        let (_, account, screen) = self.session.read_with(cx, |session, _| session.parts());
+        let account = account.read_with(cx, |account, _| account.get().clone());
+        (account, screen.read_with(cx, |screen, _| *screen.get()))
+    }
+
+    fn was_asked(&self) -> bool {
+        self.asked.try_iter().count() > 0
+    }
+}
+
+const NAMES_ITSELF: Screen = Screen::Account {
+    step: AccountStep::Name,
+};
+const SHOWS_A_CODE: Screen = Screen::Account {
+    step: AccountStep::Link,
+};
+
+#[gpui_kit::test]
+fn a_network_of_the_invited_alone_hears_nothing_until_the_person_says_how_they_come_in(
+    cx: &mut TestAppContext,
+) {
+    let url = open_link(&typed()).unwrap();
+    found(card(false));
+    let device = Device::opens(&url, cx);
+    let state = device.state(cx);
+    assert!(state.connected && !state.connecting);
+    assert_eq!(state.network, founded_by(FIRST).network);
+    let (account, screen) = device.account(cx);
+    assert_eq!((account.coming_in, screen), (ComingIn::Waits, NAMES_ITSELF));
+    assert!(account.uninvited);
+    assert!(!device.was_asked());
+
+    let (_, account, _) = device.session.read_with(cx, |session, _| session.parts());
+    account.update(cx, |account, cx| account.link_start(cx));
+    cx.run_until_parked();
+    assert_eq!(device.account(cx).0.coming_in, ComingIn::Asks);
+    assert!(device.was_asked());
+}
+
+#[gpui_kit::test]
+fn a_link_is_looked_up_first_and_says_what_became_of_that(cx: &mut TestAppContext) {
+    let url = open_link(&link(Lets::Invited([5; 32]))).unwrap();
+    let device = Device::opens(&url, cx);
+    assert!(device.state(cx).connecting, "nothing is known of it yet");
+    let nobody = device.comes_to(Reaching::Nowhere(Nowhere::Unknown), cx);
+    assert!(!nobody.connected && !nobody.connecting);
+    assert_eq!(nobody.error, phrase!(no_network_was_found_for));
+
+    found(card(false));
+    let named = device.comes_to(Reaching::Named, cx);
+    assert!(named.connected, "the attempt waited for it");
+    assert_eq!(device.account(cx).0.coming_in, ComingIn::Asks);
+
+    let asleep = device.comes_to(Reaching::Nowhere(Nowhere::Away), cx);
+    let said = asleep.unreached.english().to_string();
+    assert!(said.contains("computer is asleep"), "{said}");
+    assert_eq!(asleep.link, Link::Disconnected(asleep.unreached));
+    let back = device.comes_to(Reaching::Named, cx);
+    assert_eq!(
+        (back.link, back.unreached),
+        (Link::Connected, Phrase::default())
+    );
+}
+
+#[gpui_kit::test]
+fn a_link_that_adds_a_device_shows_its_code_and_back_from_there_stays_back(
+    cx: &mut TestAppContext,
+) {
+    let url = open_link(&link(Lets::OwnDevice)).unwrap();
+    found(card(false));
+    let device = Device::opens(&url, cx);
+    let key = device.account(cx).0.signer_key().to_owned();
+    let (_, account, _) = device.session.read_with(cx, |session, _| session.parts());
+    let nobody_holds_it = |cx: &mut TestAppContext| {
+        account.update(cx, |account, cx| account.resolved(&url, &key, None, cx));
+        device.account(cx).1
+    };
+    assert_eq!(nobody_holds_it(cx), SHOWS_A_CODE);
+
+    account.update(cx, |account, cx| account.link_cancel(cx));
+    assert_eq!(nobody_holds_it(cx), NAMES_ITSELF);
+}
+
+#[gpui_kit::test]
+fn the_account_step_says_that_nothing_leads_there_until_something_does(cx: &mut TestAppContext) {
+    let url = open_link(&link(Lets::Invited([5; 32]))).unwrap();
+    found(card(false));
+    let device = Device::opens(&url, cx);
+    let told = |cx: &mut TestAppContext| {
+        let account = device.account(cx).0;
+        device.state(cx).told_at_the_account_step(&account)
+    };
+    device.comes_to(Reaching::Named, cx);
+    assert_eq!(told(cx), Phrase::default());
+
+    let asleep = device.comes_to(Reaching::Nowhere(Nowhere::Away), cx);
+    assert_eq!(told(cx), asleep.unreached);
+    device.comes_to(Reaching::Named, cx);
+    assert_eq!(told(cx), Phrase::default());
+}
+
+#[gpui_kit::test]
+fn a_link_that_leads_to_another_network_than_it_names_opens_none(cx: &mut TestAppContext) {
+    let url = open_link(&link(Lets::OwnDevice)).unwrap();
+    let device = Device::opens(&url, cx);
+    let state = device.comes_to(Reaching::Named, cx);
+    assert!(!state.connected);
+    let network = founded_by(FIRST).network;
+    let device = crate::contract::os().facts().device_noun;
+    assert_eq!(
+        state.error,
+        phrase!(this_link_now_leads_to, network, device)
+    );
+}
+
+#[gpui_kit::test]
+fn a_device_is_inside_once_it_is_let_in_and_linked_and_asks_from_outside_once_it_is_turned_out(
+    cx: &mut TestAppContext,
+) {
+    let url = open_link(&link(Lets::OwnDevice)).unwrap();
+    found(card(false));
+    let device = Device::opens(&url, cx);
+    device.comes_to(Reaching::Carried, cx);
+    let (answers, polled) = source(|_| {
+        Ok(backend::NodeStatus {
+            network: founded_by(FIRST).network,
+            genesis: founded_by(FIRST).genesis(),
+            ..status(7)
+        })
+    });
+    let key = device.account(cx).0.signer_key().to_owned();
+    let holder = Holder {
+        key: key.clone(),
+        name: "ada".into(),
+    };
+    note_account(&url, Some((18, holder)));
+    note_let_in(&device.state(cx).chain, &key);
+    device.session.update(cx, |session, cx| {
+        session.status_through(answers);
+        session.known().update(cx, |known, cx| known.reread(cx));
+    });
+    assert_eq!(polled.get(), 0);
+    let inside = device.comes_to(Reaching::Linked, cx);
+    assert_eq!(device.account(cx).0.coming_in, ComingIn::Done);
+    assert_eq!(inside.direct, Some(Direct::Open));
+    assert!(polled.get() > 0, "its node is followed");
+
+    let out = device.comes_to(Reaching::Named, cx);
+    assert!(out.connected);
+    assert_eq!(device.account(cx).0.coming_in, ComingIn::Asks);
+    assert_eq!(networks()[0].by_link.let_in_by, None);
+}
+
+#[gpui_kit::test]
+fn a_new_invite_to_a_network_whose_computers_were_all_replaced_says_to_forget_it_first(
+    cx: &mut TestAppContext,
+) {
+    let url = open_link(&link(Lets::OwnDevice)).unwrap();
+    found(card(false));
+    let holder = Holder {
+        key: "ab".into(),
+        name: "ada".into(),
+    };
+    note_account(&url, Some((18, holder)));
+    let mut replaced = link(Lets::Invited([5; 32]));
+    replaced.brings.as_mut().unwrap().set = testkit::seated(1, SECOND).set();
+    assert_eq!(open_link(&replaced), Ok(url.clone()));
+    let device = Device::opens(&url, cx);
+    let state = device.comes_to(Reaching::Nowhere(Nowhere::Another), cx);
+    let network = Phrase::as_is(founded_by(FIRST).network);
+    let device = crate::contract::os().facts().device_noun;
+    assert_eq!(
+        state.unreached,
+        phrase!(other_computers_run_than_ones, network, device)
+    );
+}
+
+#[gpui_kit::test]
+fn a_node_that_shows_another_networks_card_says_nothing_of_who_runs_that_one(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let founding = founded_by(FIRST);
+    let known = RecentEndpoint {
+        url: "http://127.0.0.1:41".to_owned(),
+        network: founding.network.clone(),
+        founded: founding.time,
+        genesis: Some(founding.genesis()),
+        signed_in: false,
+    };
+    note_endpoint(known, None);
+    let session = cx.update(session);
+    let (answers, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.card_through(|| std::future::ready(Some(card(true))).boxed_local());
+        session.connect_through("http://127.0.0.1:42".to_owned(), answers, cx);
+    });
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |session, _| session.get().connected));
+    let records = networks();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|record| record.seated.is_none()));
+}

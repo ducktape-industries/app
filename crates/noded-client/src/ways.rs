@@ -11,6 +11,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 use crate::endpoint::{has_address, is_on_this_computer};
+use crate::wire::{Status, StatusHead};
 
 pub trait Carried: AsyncRead + AsyncWrite + Send + Unpin {}
 
@@ -34,10 +35,43 @@ pub(crate) enum Route {
     Way,
 }
 
+/// What answers at the address a base names, where it is what the base leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    /// The base names no address.
+    Nowhere,
+    Node([u8; 32]),
+    /// Any node of the network whose first block has this digest. `node` answered there last.
+    Network {
+        genesis: [u8; 32],
+        node: Option<[u8; 32]>,
+    },
+}
+
+impl At {
+    pub(crate) fn is(&self, status: &[u8]) -> bool {
+        match self {
+            At::Nowhere => false,
+            At::Node(node) => StatusHead::of(status).is_some_and(|head| head.identity == node),
+            At::Network { genesis, .. } => {
+                abi::decode::<Status>(status).is_ok_and(|status| status.genesis == *genesis)
+            }
+        }
+    }
+
+    fn node(&self) -> Option<[u8; 32]> {
+        match self {
+            At::Nowhere => None,
+            At::Node(node) => Some(*node),
+            At::Network { node, .. } => *node,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Held {
     pub(crate) opener: Arc<dyn Opener>,
-    pub(crate) node: [u8; 32],
+    pub(crate) at: At,
     route: Arc<watch::Sender<Route>>,
 }
 
@@ -79,11 +113,11 @@ fn held() -> &'static Ways {
 }
 
 /// A node of this computer stays at its address, which nothing stands before.
-pub fn hold(base: &str, opener: Arc<dyn Opener>, node: [u8; 32]) {
+pub fn hold(base: &str, opener: Arc<dyn Opener>, at: At) {
     let base = base.trim_end_matches('/').to_owned();
     let way = Held {
         opener,
-        node,
+        at,
         route: Arc::new(watch::Sender::new(Route::Undecided)),
     };
     held().send_modify(|ways| {
@@ -171,7 +205,7 @@ pub(crate) fn address_of(base: &str) -> Option<String> {
     homes()
         .lock()
         .expect("the homes lock is never poisoned")
-        .get(&way.node)
+        .get(&way.at.node()?)
         .cloned()
 }
 

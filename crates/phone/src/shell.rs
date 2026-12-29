@@ -851,9 +851,26 @@ struct Frame {
 }
 
 /// What opens once a switch to its network lands.
+#[derive(Clone)]
 enum Lands {
     Link(String),
     RecoveryKey,
+}
+
+/// The chain a switch goes to, what it lands on, and the node it reaches.
+type Switching = (ducklink::ChainId, Lands, String);
+
+/// What the join is given to open a network by, and what goes on once it is open.
+#[derive(Clone)]
+struct Brought {
+    opens: String,
+    then: Option<Switching>,
+}
+
+impl Brought {
+    fn alone(opens: String) -> Self {
+        Self { opens, then: None }
+    }
 }
 
 /// The window's root: the join, or the stack over the host's entities, the
@@ -898,7 +915,7 @@ pub struct Root {
     links_waiting_for_the_views: Vec<(String, Opens)>,
     /// What opens on another listed network, its chain and the node the
     /// switch reaches, until that switch lands or ends another way.
-    switching: Option<(ducklink::ChainId, Lands, String)>,
+    switching: Option<Switching>,
     /// The appearance last put on the theme (`sync_appearance`).
     appearance: Appearance,
     dark_bars: Option<bool>,
@@ -1461,7 +1478,7 @@ impl Root {
         self.show(Sheet::Switch, cx);
     }
 
-    fn bring(&mut self, access: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn bring(&mut self, brought: &Brought, window: &mut Window, cx: &mut Context<Self>) {
         self.scan = None;
         self.shared
             .prefs
@@ -1470,7 +1487,11 @@ impl Root {
             self.show(Sheet::Switch, cx);
         }
         self.join
-            .update(cx, |join, cx| join.bring(access, window, cx));
+            .update(cx, |join, cx| join.bring(&brought.opens, window, cx));
+        let (root, then) = (cx.weak_entity(), brought.then.clone());
+        cx.defer(move |cx| {
+            root.update(cx, |root, _| root.switching = then).ok();
+        });
     }
 
     fn intro_steps(
@@ -1511,23 +1532,21 @@ impl Root {
     /// network goes, before the screen goes where the host sends it (with
     /// no account there, the join, whole). A switch a link of another
     /// network's made: the link opens here, once the network lists its
-    /// programs; a node that answered for another chain says whose link it
-    /// is, as before. Another node landed (a switch of the reader's own
-    /// took over): the link is let go, unsaid.
+    /// programs, whichever node of that network landed; a node that answered
+    /// for another chain says whose link it is, as before. Another network
+    /// landed (a switch of the reader's own took over): the link is let go,
+    /// unsaid.
     fn switched(&mut self, origin: &str, cx: &mut Context<Self>) {
         self.close_switch(cx);
         let Some((chain, lands, node)) = self.switching.take() else {
             return;
         };
-        if node != origin {
-            return;
-        }
-        match self.shared.session.read(cx).get().chain == chain.to_string() {
-            true => match lands {
-                Lands::Link(link) => self.take_link(link, cx),
-                Lands::RecoveryKey => self.want_a_recovery_key(cx),
-            },
-            false => self.said_elsewhere(&chain.label, cx),
+        let is_there = self.shared.session.read(cx).get().chain == chain.to_string();
+        match (is_there, lands) {
+            (true, Lands::Link(link)) => self.take_link(link, cx),
+            (true, Lands::RecoveryKey) => self.want_a_recovery_key(cx),
+            (false, _) if node == origin => self.said_elsewhere(&chain.label, cx),
+            (false, _) => {}
         }
     }
 
@@ -1544,7 +1563,11 @@ impl Root {
     }
 
     fn switch_failed(&mut self, origin: &str, said: Phrase, cx: &mut Context<Self>) {
-        self.switching = None;
+        let is_at_the_address = join::step(*self.shared.screen.read(cx).get()).is_some();
+        let is_tried_again_there = is_at_the_address | (self.sheet == Some(Sheet::Switch));
+        if !is_tried_again_there {
+            self.switching = None;
+        }
         if self.sheet == Some(Sheet::Switch) {
             self.join
                 .update(cx, |join, cx| join.switch_failed(said, cx));
@@ -2516,8 +2539,8 @@ impl Root {
     }
 
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
-        if ducktape_host::backend::holds_access(&link) {
-            return self.take_invite(link, cx);
+        if ducktape_host::backend::opens_a_network(&link) {
+            return self.take_brought(Brought::alone(link), cx);
         }
         let Some(link) = crate::links::incoming(link) else {
             self.refused(phrase!(invalid_link), cx);
@@ -2526,11 +2549,11 @@ impl Root {
         self.open_link_as(&link, Opens::FromOutside, cx);
     }
 
-    fn take_invite(&mut self, access: String, cx: &mut Context<Self>) {
+    fn take_brought(&mut self, brought: Brought, cx: &mut Context<Self>) {
         let (root, window) = (cx.weak_entity(), self.window);
         cx.defer(move |cx| {
             let brings = |root: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                root.bring(&access, window, cx)
+                root.bring(&brought, window, cx)
             };
             window
                 .update(cx, |_, window, cx| {
@@ -2584,8 +2607,9 @@ impl Root {
     /// A link, read as every shell reads it (`Rail::opening`): this chain's
     /// program comes on top and its view is handed the route. Another
     /// chain's switches to the listed node on that chain and opens there
-    /// once the switch lands; with none listed it is said and not opened,
-    /// as the Expo app says it.
+    /// once the switch lands; with none listed its network is opened first,
+    /// by that network's own link, or said and not opened where no link
+    /// opens one.
     fn open_link(&mut self, link: &str, cx: &mut Context<Self>) {
         self.open_link_as(link, Opens::InItsSeat, cx);
     }
@@ -2594,7 +2618,11 @@ impl Root {
         let chain = self.shared.session.read(cx).get().chain.clone();
         let rail = self.shared.rail.read(cx);
         let nothing_listed = rail.rows().is_empty();
-        let opening = match rail.opening(link, &chain, cx) {
+        let opening = rail.opening(link, &chain, cx);
+        if let Some(first) = self.opens_first(&opening, link, cx) {
+            return self.take_brought(first, cx);
+        }
+        let opening = match opening {
             Opening::Elsewhere { .. } if chain.is_empty() => Opening::Waiting,
             anywhere @ (Opening::Elsewhere { .. } | Opening::Invite) => anywhere,
             _ if nothing_listed => Opening::Waiting,
@@ -2628,13 +2656,25 @@ impl Root {
                 }
             }
             Opening::Elsewhere { chain, .. } => self.go_elsewhere(chain, link, cx),
-            Opening::Invite => self.take_invite(link.to_owned(), cx),
+            Opening::Invite => self.take_brought(Brought::alone(link.to_owned()), cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.refused(said, cx),
             Opening::Waiting => self
                 .links_waiting_for_the_views
                 .push((link.to_owned(), opens)),
         }
+    }
+
+    /// What opens the network `link` is to, where this phone keeps none of its nodes.
+    fn opens_first(&self, opening: &Opening, link: &str, cx: &App) -> Option<Brought> {
+        let Opening::Elsewhere { chain, .. } = opening else {
+            return None;
+        };
+        let first = self.shared.known.read(cx).get().opens_first(chain)?;
+        Some(Brought {
+            opens: first.link,
+            then: Some((chain.clone(), Lands::Link(link.to_owned()), first.node)),
+        })
     }
 
     fn go_elsewhere(&mut self, chain: ducklink::ChainId, link: &str, cx: &mut Context<Self>) {
@@ -3098,7 +3138,9 @@ impl Root {
                     .child(self.join.clone());
                 (name, content.into_any_element())
             }
-            Sheet::Node(url) => network::node_sheet(url, palette, cx),
+            Sheet::Node(url) => {
+                network::node_sheet(url, &self.drawn.account(cx).known, palette, cx)
+            }
             Sheet::ForgetNetwork(network) => self.forget_sheet(network, palette, cx)?,
         };
         let close = Self::close_sheet;

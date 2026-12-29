@@ -12,8 +12,8 @@ use super::tests::{
     status, still,
 };
 use super::{
-    Account, AccountState, AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent,
-    SessionState, Silence, Typed,
+    Account, AccountState, AccountStep, ComingIn, KnownState, Link, Reach, Screen, Session,
+    SessionEvent, SessionState, Silence, Typed,
 };
 use crate::backend::NodeStatus;
 use ducktape_locale::{Phrase, Tongue};
@@ -354,10 +354,11 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
 fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_node() {
     use super::Direct;
     use crate::backend::reach::Reaching;
-    use ducktape_reach::Unmet;
+    use ducktape_reach::{Nowhere, Unmet};
     let of = |steps: &[Unmet]| {
         let at = |step: &Unmet| ("meet.example:9100".to_owned(), *step);
-        Direct::of(&Reaching::Unmet(steps.iter().map(at).collect()))
+        let steps = steps.iter().map(at).collect();
+        Direct::of(&Reaching::Unmet(steps), &Phrase::as_is("home-net"))
     };
     let failed = |steps: &[Unmet]| match of(steps) {
         Direct::Failed(why) => why.english().to_string(),
@@ -372,7 +373,13 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     assert!(at_home.contains("Ducktape node"), "{at_home}");
     assert!(failed(&[outside, Unmet::Declined]).contains("turned this device down"));
     assert_eq!(of(&[Unmet::Unreached, Unmet::Unreached]), Direct::Unlisted);
-    assert_eq!(Direct::of(&Reaching::Offline), Direct::Offline);
+    let direct = |reaching| Direct::of(&reaching, &Phrase::as_is("home-net"));
+    assert_eq!(direct(Reaching::Offline), Direct::Offline);
+    assert_eq!(
+        direct(Reaching::Nowhere(Nowhere::Unasked)),
+        Direct::Unlisted
+    );
+    assert_eq!(direct(Reaching::Nowhere(Nowhere::Away)), Direct::Absent);
     let one_answered = failed(&[Unmet::Unreached, Unmet::Declined]);
     assert!(one_answered.contains("turned this device down"));
 }
@@ -2209,7 +2216,7 @@ fn an_app_that_reads_by_a_link_asks_whether_it_still_may_as_a_read_is_refused(
         .client(ORIGIN)
         .unanswered(move |url: &str| _ = tell.send(url.to_owned()));
     account.update(cx, |account, cx| {
-        account.take_up("the-link".into(), node, seat.clone(), cx)
+        account.take_up("the-link".into(), node, seat.clone(), ComingIn::Done, cx)
     });
     cx.run_until_parked();
     assert_eq!(asked.try_iter().count(), 1, "the network was not asked");

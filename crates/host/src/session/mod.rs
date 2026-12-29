@@ -37,8 +37,8 @@ mod trails;
 mod wakes;
 
 pub use account::{
-    Account, AccountEvent, AccountState, Approving, KeysKept, Linking, READ_ONLY, Secret, Standing,
-    Uninvited, Visit, link_ended,
+    Account, AccountEvent, AccountState, Approving, ComingIn, KeysKept, Linking, READ_ONLY, Secret,
+    Standing, Uninvited, Visit, link_ended,
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};
@@ -61,8 +61,8 @@ pub use networks::{
     names_beside_notices, networks_of, node_of_chain, nodes_of_chain, switcher_tail,
 };
 pub use node::{
-    AccessSource, Direct, DoorAnswer, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach,
-    Session, SessionEvent, SessionState, StatusSource, Typed,
+    AccessSource, CardAnswer, Direct, DoorAnswer, Elsewhere, HeadsSource, Identified, Link, Nodes,
+    OPENED_BY, OpenedBy, Reach, Session, SessionEvent, SessionState, StatusSource, Typed,
 };
 pub use notifications::{Notifications, permission};
 pub use offers::Offers;
@@ -515,6 +515,7 @@ pub mod tests {
             address: std::rc::Rc::new(status),
             heads: std::rc::Rc::new(|_: &str| quiet()),
             access: std::rc::Rc::new(access),
+            card: std::rc::Rc::new(|_: &str| std::future::ready(None).boxed_local()),
             door: std::rc::Rc::new(|_: &str| futures::future::pending().boxed_local()),
             client: std::rc::Rc::new(client),
             links_may_have_ended: std::rc::Rc::new(|| ()),

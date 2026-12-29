@@ -431,6 +431,18 @@ impl Network {
         self.chain.get().map(String::as_str)
     }
 
+    /// Bound to `chain` where it is bound to none yet. A node of another chain than it is bound to is refused.
+    pub fn bind(&self, chain: &str) -> Result<(), OtherChain> {
+        let bound = self.chain.get_or_init(|| chain.to_owned());
+        match bound == chain {
+            true => Ok(()),
+            false => Err(OtherChain {
+                bound: bound.clone(),
+                reached: chain.to_owned(),
+            }),
+        }
+    }
+
     /// A node of `chain` was connected: bound to `chain` at the first, its
     /// log held in the centre for whoever its session names, its notifiers
     /// stopped and the roster read so every seat is asked again of it and its
@@ -444,13 +456,7 @@ impl Network {
         verified: bool,
     ) -> Result<(), OtherChain> {
         let chain = seat.chain();
-        let bound = self.chain.get_or_init(|| chain.to_owned());
-        if bound != chain {
-            return Err(OtherChain {
-                bound: bound.clone(),
-                reached: chain.to_owned(),
-            });
-        }
+        self.bind(chain)?;
         self.recall_opened(chain);
         super::notify::center().lock().hold(chain);
         let session = self.props.borrow().clone();

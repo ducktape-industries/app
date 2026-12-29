@@ -981,7 +981,11 @@ fn a_node_down_after_a_run_on_another_port_is_the_networks_by_the_port_that_run_
 ) {
     const NODE: [u8; 32] = [0x28; 32];
     let known_by = "http://127.0.0.1:8547";
-    ways::hold(known_by, std::sync::Arc::new(Unopened), NODE);
+    ways::hold(
+        known_by,
+        std::sync::Arc::new(Unopened),
+        ways::At::Node(NODE),
+    );
     let (_, nodes) = launched_beside(refused_apart(), cx);
     let down =
         |cx: &mut TestAppContext| nodes.read_with(cx, |nodes, _| nodes.down(known_by, &home()));

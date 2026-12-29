@@ -24,6 +24,8 @@ pub mod identity;
 pub mod ids;
 pub mod join;
 pub mod keyring;
+#[cfg(feature = "known-by")]
+pub mod known_by;
 pub mod landing;
 mod listing;
 mod net;
@@ -127,6 +129,8 @@ pub enum Error {
     /// no connection was made because this device has no way out to the
     /// internet
     Offline(Phrase),
+    /// The node proved no block of the network this device knows it as, so nothing was signed.
+    Another(Phrase),
     /// the body did not decode as the type asked for
     Decode(Refusal),
 }
@@ -139,9 +143,10 @@ impl std::fmt::Display for Error {
             }
             Error::Failed { status, sentence } => write!(f, "node answered {status}: {sentence}"),
             Error::NotANode { status } => write!(f, "node answered {status}: {NOT_A_NODE}"),
-            Error::Unreachable(why) | Error::Transport(why) | Error::Offline(why) => {
-                f.write_str(&why.english())
-            }
+            Error::Unreachable(why)
+            | Error::Transport(why)
+            | Error::Offline(why)
+            | Error::Another(why) => f.write_str(&why.english()),
         }
     }
 }
@@ -158,6 +163,7 @@ impl Error {
             }
             Error::Unreachable(why) | Error::Offline(why) => words::unreached(why),
             Error::Transport(why) => phrase!(nodes_answer_did_not_come, why),
+            Error::Another(why) => why.clone(),
         }
     }
 
@@ -216,8 +222,8 @@ struct Pass {
 }
 
 impl Pass {
-    fn stands(&self, key: &[u8], anchor: Tip) -> bool {
-        let in_window = anchor.height < self.at.height + wire::ANCHOR_WINDOW;
+    fn stands(&self, key: &[u8], newest: Tip) -> bool {
+        let in_window = newest.height < self.at.height + wire::ANCHOR_WINDOW;
         in_window & (self.key == key)
     }
 }
@@ -468,7 +474,7 @@ impl Client {
             .map_err(Asked::Unsigned)?;
         match self.signed_query(layer, frame).await {
             Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR => {
-                let fresh = self.status().await.map_err(Asked::Node)?.anchor();
+                let fresh = self.anchor_after(anchor).await.map_err(Asked::Node)?;
                 if fresh == anchor {
                     return Err(Asked::Node(Error::Refused(refusal)));
                 }
@@ -487,21 +493,47 @@ impl Client {
         network: &[u8],
         target: &str,
         payload: Vec<u8>,
-    ) -> std::result::Result<Vec<u8>, Asked> {
+    ) -> std::result::Result<Frame, Asked> {
         let anchor = self.anchor().await.map_err(Asked::Node)?;
         wire::sign_query(signer, network, anchor, target, payload)
             .await
-            .map(|frame| frame.encode())
             .map_err(Asked::Unsigned)
     }
 
-    async fn anchor(&self) -> Result<Tip> {
-        let known = *self
+    /// The block to sign over.
+    pub async fn anchor(&self) -> Result<Tip> {
+        let newest = self.newest().await?;
+        self.anchor_near(newest).await
+    }
+
+    /// The block to sign over once the node turned `refused` down.
+    #[cfg_attr(not(feature = "known-by"), allow(unused_variables))]
+    pub async fn anchor_after(&self, refused: Tip) -> Result<Tip> {
+        let newest = self.status().await?.anchor();
+        #[cfg(feature = "known-by")]
+        if let Some(by) = known_by::of(&self.base) {
+            by.lapses(refused).await;
+        }
+        self.anchor_near(newest).await
+    }
+
+    /// The block to sign over where the node's newest is `newest`: one finalized by the computers this device knows
+    /// the network by, where it knows any.
+    pub async fn anchor_near(&self, newest: Tip) -> Result<Tip> {
+        #[cfg(feature = "known-by")]
+        if let Some(by) = known_by::of(&self.base) {
+            return by.anchor(self, newest).await;
+        }
+        Ok(newest)
+    }
+
+    async fn newest(&self) -> Result<Tip> {
+        let heard = *self
             .newest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match known {
-            Some(anchor) => Ok(anchor),
+        match heard {
+            Some(newest) => Ok(newest),
             None => Ok(self.status().await?.anchor()),
         }
     }
@@ -940,6 +972,16 @@ impl Client {
         Ok(door.and_then(|door| door.read()))
     }
 
+    /// What the node says of its network to whoever looks it up: refused by one that does not run the network.
+    #[cfg(feature = "known-by")]
+    pub async fn card(&self) -> Result<finding::Card> {
+        let signed: finding::Signed = self.fetch(route::CARD).await?;
+        signed.read().map_err(|why| {
+            tracing::warn!(target: "ducktape::app", %why, "a node's card does not hold together");
+            Error::Another(phrase!(this_isnt_network_this_device))
+        })
+    }
+
     async fn fetch<T: BorshDeserialize>(&self, route: &str) -> Result<T> {
         answered(self.http().get(&self.url(route))).await
     }
@@ -996,15 +1038,14 @@ impl Client {
             &answer,
             Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR
         );
-        let pass_aged_out = anchor_refused && sent.is_some();
-        if !pass_aged_out {
+        let Some(aged_out) = sent.filter(|_| anchor_refused) else {
             return answer;
-        }
+        };
         *self
             .pass
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.status().await?;
+        self.anchor_after(aged_out.at).await?;
         self.asked_on(&self.pass().await, &ask).await
     }
 
@@ -1033,7 +1074,7 @@ impl Client {
 
     async fn pass(&self) -> Option<Pass> {
         let readers = self.readers.clone()?;
-        let anchor = self.anchor().await.ok()?;
+        let newest = self.newest().await.ok()?;
         let heard = self
             .network
             .lock()
@@ -1050,9 +1091,10 @@ impl Client {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        if let Some(pass) = kept.filter(|kept| kept.stands(&key, anchor)) {
+        if let Some(pass) = kept.filter(|kept| kept.stands(&key, newest)) {
             return Some(pass);
         }
+        let anchor = self.anchor_near(newest).await.ok()?;
         let frame = wire::sign_read(signer.as_ref(), network.as_bytes(), anchor)
             .await
             .ok()?;

@@ -23,6 +23,9 @@ publish = false
 
 [features]
 keyscheme = ["dep:keyscheme"]
+# what is signed names a block the computers a network is known by finalized (`known_by`): every shell. `light` checks
+# their signatures through keyscheme, so it is off by default as that is
+known-by = ["dep:finding", "dep:light"]
 # a client whose node never answers (`Client::unanswered`), for tests in a process alone
 test-support = []
 
@@ -33,6 +36,8 @@ ducktape-locale.workspace = true
 live-wire.workspace = true
 node-wire.workspace = true
 keyscheme = { workspace = true, features = ["signer"], optional = true }
+finding = { workspace = true, optional = true }
+light = { workspace = true, optional = true }
 identity.workspace = true
 borsh.workspace = true
 # a blob's pieces handed on as the connection read them (`BlobStream`)
@@ -77,6 +82,8 @@ getrandom = { version = "0.2", features = ["js"] }
 # browser job builds this crate's tests too, where none of these exist
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 commonware-cryptography.workspace = true
+# headers a network's computers signed, for `known_by`'s tests
+header-fixture.workspace = true
 mldsa.workspace = true
 tempfile.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "test-util"] }

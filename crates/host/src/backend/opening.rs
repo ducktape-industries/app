@@ -1,0 +1,120 @@
+//! What a person opens a network with, however it came to this device: typed, pasted, scanned or pressed.
+
+use ducklink::{ChainId, NetworkLink};
+use ducktape_locale::Phrase;
+use node_seal::reach::{Pass, Unread};
+use publisher::LINKS;
+
+use super::{by_link, open_access};
+
+const SCHEME: &str = "duck://";
+/// What a page in a browser, or the system, hands a link to this app under.
+const HANDED_UNDER: [&str; 2] = [LINKS, "ducktape://"];
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Brought {
+    Link(NetworkLink),
+    Access(Pass),
+}
+
+impl Brought {
+    /// The URL of the node to reach.
+    pub fn opened(self) -> Result<String, Phrase> {
+        match self {
+            Self::Link(link) => by_link::open_link(&link),
+            Self::Access(pass) => Ok(open_access(pass)),
+        }
+    }
+}
+
+/// What `text` opens a network with, or why it does not. None where it is no such thing: an address, a link to a page
+/// of a network, or one to a program.
+pub fn brought(text: &str) -> Option<Result<Brought, Phrase>> {
+    let brought = text.trim();
+    let handed = (HANDED_UNDER.iter()).find_map(|under| brought.strip_prefix(under));
+    let handed = handed.map(|path| format!("{SCHEME}{path}"));
+    let link = handed.as_deref().unwrap_or(brought);
+    if names_a_network(link) {
+        let link = NetworkLink::meant(link)?;
+        return Some(link.map(Brought::Link).map_err(|refused| unread(&refused)));
+    }
+    match Pass::read(brought) {
+        Ok(pass) => Some(Ok(Brought::Access(pass))),
+        Err(Unread::Prefix) => None,
+        Err(why) => Some(Err(phrase!(this_access_info_does_not, unread = why))),
+    }
+}
+
+pub fn opens_a_network(text: &str) -> bool {
+    brought(text).is_some()
+}
+
+fn names_a_network(text: &str) -> bool {
+    let Some((scheme, named)) = text.split_at_checked(SCHEME.len()) else {
+        return false;
+    };
+    let (named, letters) = match named.split_once('#') {
+        Some((named, letters)) => (named, Some(letters)),
+        None => (named, None),
+    };
+    let named = named.strip_suffix('/').unwrap_or(named);
+    let is_one_name = !named.is_empty() && !named.contains('/');
+    let is_a_network = letters.is_some() || named.to_ascii_lowercase().parse::<ChainId>().is_ok();
+    scheme.eq_ignore_ascii_case(SCHEME) && is_one_name && is_a_network
+}
+
+fn unread(refused: &ducklink::Refused) -> Phrase {
+    match refused.reason == abi::reason::UNSUPPORTED {
+        true => phrase!(this_link_was_made_by),
+        false => phrase!(this_link_was_cut_short),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NETWORK: &str = "duck://tls-65e87242";
+
+    fn named(text: &str) -> Option<String> {
+        match brought(text)? {
+            Ok(Brought::Link(link)) => Some(link.to_string()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_networks_link_is_read_in_each_form_it_comes_in() {
+        for written in [
+            "duck://tls-65e87242",
+            " duck://tls-65e87242/\n",
+            "DUCK://TLS-65E87242",
+        ] {
+            assert_eq!(named(written).as_deref(), Some(NETWORK), "{written}");
+        }
+        for under in HANDED_UNDER {
+            let handed = format!("{under}tls-65e87242");
+            assert_eq!(named(&handed).as_deref(), Some(NETWORK), "{handed}");
+        }
+    }
+
+    #[test]
+    fn what_opens_no_network_is_left_to_whoever_reads_it() {
+        for other in [
+            "duck://tls-65e87242/@ducktape-industries/pages/7",
+            "duck://chat",
+            "duck://chat/general",
+            "tls-65e87242",
+            "https://example.org",
+            "",
+        ] {
+            assert!(!opens_a_network(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_link_cut_short_says_so() {
+        let cut = brought("duck://tls-65e87242#ab");
+        assert_eq!(cut, Some(Err(phrase!(this_link_was_cut_short))));
+    }
+}

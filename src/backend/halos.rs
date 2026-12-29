@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use super::halo_log::Kept;
 use ducktape_host::backend::app_log::ShellLines;
 use ducktape_host::contract::{
-    HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos, Vouch,
+    HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos, LetsIn, Vouch,
 };
 use ducktape_host::locale::Phrase;
 use ducktape_host::teardown::Why;
@@ -134,7 +134,7 @@ impl Halos for Runs {
         folder_of(network, founded).is_ok_and(|folder| joined_in(&folder))
     }
 
-    fn start(&self, asked: HaloAsked, vouch: Vouch, told: UnboundedSender<HaloTold>) {
+    fn start(&self, asked: HaloAsked, lets_in: LetsIn, told: UnboundedSender<HaloTold>) {
         let folder = match folder_of(&asked.network, asked.founded) {
             Ok(folder) => folder,
             Err(said) => return tell_end(&told, unstarted(said)),
@@ -147,7 +147,7 @@ impl Halos for Runs {
             let folder = folder.clone();
             std::thread::Builder::new()
                 .name(format!("halo {}", asked.network))
-                .spawn(move || RUNS.ran(&asked, folder, vouch, stopped))
+                .spawn(move || RUNS.ran(&asked, folder, lets_in, stopped))
         };
         if let Err(error) = running {
             self.finished(&folder, |_| unstarted(said(error)));
@@ -302,11 +302,11 @@ impl Runs {
         &'static self,
         asked: &HaloAsked,
         folder: PathBuf,
-        vouch: Vouch,
+        lets_in: LetsIn,
         stopped: oneshot::Receiver<()>,
     ) {
         retire_released_binary();
-        let run = AssertUnwindSafe(|| self.served(asked, &folder, vouch, stopped));
+        let run = AssertUnwindSafe(|| self.served(asked, &folder, lets_in, stopped));
         let end = match catch_unwind(run) {
             Ok(end) => end,
             Err(panic) => HaloEnd::Stopped(HaloStop::Crashed(panicked(panic.as_ref()))),
@@ -318,7 +318,7 @@ impl Runs {
         &'static self,
         asked: &HaloAsked,
         folder: &Path,
-        vouch: Vouch,
+        lets_in: LetsIn,
         stopped: oneshot::Receiver<()>,
     ) -> HaloEnd {
         let workspace = Workspace::at(folder);
@@ -332,6 +332,7 @@ impl Runs {
             join: Some(asked.join.clone()),
             ..Bootstrap::default()
         };
+        let LetsIn { vouch, holds } = lets_in;
         let vouch = proven_by(vouch);
         let reach = {
             let folder = folder.to_owned();
@@ -352,6 +353,7 @@ impl Runs {
                 its_person_asks: asked.its_person_asks,
                 stop,
                 vouch: vouch.clone(),
+                holds: holds.clone(),
                 serving,
                 reach: reach.clone(),
                 asked_at,
@@ -589,9 +591,12 @@ mod tests {
                 owner: 7,
                 its_person_asks,
             };
-            let vouch: Vouch = Arc::new(|_, _| panic!("no node answered, so none is vouched to"));
+            let lets_in = LetsIn {
+                vouch: Arc::new(|_, _| panic!("no node answered, so none is vouched to")),
+                holds: Arc::new(|_| panic!("no node answered, so none asks who holds the key")),
+            };
             let (_stop, stopped) = oneshot::channel();
-            RUNS.served(&asked, dir.path(), vouch, stopped)
+            RUNS.served(&asked, dir.path(), lets_in, stopped)
         };
         let taken_out = HaloEnd::Stopped(HaloStop::TakenOut);
         assert_eq!(ends(false), taken_out);

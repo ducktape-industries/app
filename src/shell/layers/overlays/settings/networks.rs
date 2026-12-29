@@ -1,8 +1,8 @@
 //! Settings › Networks: a row for each network this device knows, which opens that network's own
-//! page in the same pane (its nodes, this computer's node and halo, checking, leaving it), and what
-//! holds for every network. While a network ends here, or is asked to be forgotten, a sheet takes the pane.
+//! page in the same pane (the link that leads to it, its nodes, this computer's node and halo, checking,
+//! leaving it), and what holds for every network. While a network ends here, or is asked to be forgotten, a sheet takes the pane.
 use super::super::OverlayLayer;
-use super::{halo, heading, node, setting};
+use super::{beside, halo, heading, node, setting};
 use crate::a11y::Control as _;
 use crate::shell::entities::{
     DialogShown, Forgets, NetworksShown, Overlays, Phase, Session, Windows,
@@ -10,7 +10,7 @@ use crate::shell::entities::{
 use crate::shell::ink::{self, Ink, capitals, sans, words};
 use crate::shell::layers::sheet::{Answers, forgetting};
 use crate::shell::layers::teardown;
-use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
+use ducktape_host::backend::{NetworkPlace, RecentEndpoint, ShortLink};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::menus::ProgramRow;
 use ducktape_host::runtime::notify::OpensIn;
@@ -222,6 +222,11 @@ impl OverlayLayer {
                     ink.ink,
                 ))
             });
+        let link = states.link.as_ref().map(|short| {
+            let link = Words::as_is(short.link.clone());
+            let copied = ink::copyable("settings/network/link", link, short.link.clone(), ink);
+            beside(ShortLink::title(t), short.does(t), copied.whole(), ink)
+        });
         let nodes = network
             .nodes
             .iter()
@@ -262,6 +267,7 @@ impl OverlayLayer {
         let leave = self.leave(network, states, acts, ink, t);
         [div().child(back), head]
             .into_iter()
+            .chain(link)
             .chain(programs)
             .chain([nodes])
             .chain(here)

@@ -1,7 +1,7 @@
-//! This device's reach to each node it holds access info for (`ducktape_reach`): one for the app,
-//! its halo key under the app's data, each node reached by its URL with this device's proof while its
-//! access info is held, and how far each has come. A test's nodes are its own thread's, as its
-//! records are.
+//! This device's reach (`ducktape_reach`), one for the app, its keys under the app's data: to each network it opens by
+//! its link (`by_link`), found once however many nodes of it are known here, and to each node it holds access info for,
+//! by its URL with this device's proof; and how far each has come. A test's nodes are its own thread's, as its records
+//! are.
 
 use ducktape_locale::Phrase;
 use futures::StreamExt as _;
@@ -13,13 +13,14 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-pub use ducktape_reach::Reaching;
-use ducktape_reach::{Node, Reach, Unmet};
+use ducktape_reach::{Finding, Network, Node, Nowhere, Reach, Shown, Unmet};
+pub use ducktape_reach::{Known, Reaching};
 use node_seal::reach::{Pass, Proof, VOUCHED};
 use tokio::sync::watch;
 
+use super::by_link::{self, Found};
 use super::programs::Seat;
-use super::{HeldAccess, NetworkSeat, RpcClient};
+use super::{HeldAccess, NetworkRecord, NetworkSeat, RpcClient};
 use crate::contract::LOCAL_NETWORK_ON_A_MAC;
 
 struct Tended {
@@ -51,7 +52,38 @@ fn reach() -> Option<&'static Reach> {
     started.as_ref()
 }
 
-type Table = Mutex<HashMap<String, Tended>>;
+struct Led {
+    network: Network,
+    finding: Finding,
+}
+
+/// Whether an introducer led this device's reach to a computer of the network.
+fn leads(now: &watch::Receiver<Reaching>) -> bool {
+    let now = now.borrow();
+    matches!(*now, Reaching::Linked | Reaching::Named | Reaching::Carried)
+}
+
+/// Each node by its base, and each network opened by its link by what it is known as.
+#[derive(Default)]
+struct Reached {
+    nodes: HashMap<String, Tended>,
+    networks: HashMap<String, Led>,
+    #[cfg(any(test, feature = "test-support"))]
+    played: HashMap<String, watch::Sender<Reaching>>,
+}
+
+impl Reached {
+    fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.networks.is_empty()
+    }
+
+    fn led_from(&self, url: &str) -> Option<(&String, &Led)> {
+        let mut networks = self.networks.iter();
+        networks.find(|(_, led)| led.finding.leading.leads_from(url))
+    }
+}
+
+type Table = Mutex<Reached>;
 
 #[cfg(not(any(test, feature = "test-support")))]
 fn table() -> &'static Table {
@@ -67,23 +99,77 @@ fn table() -> &'static Table {
     TENDED.with(|tended| *tended)
 }
 
-fn tended() -> MutexGuard<'static, HashMap<String, Tended>> {
+fn tended() -> MutexGuard<'static, Reached> {
     table()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Reaches each node `held` names as it is held now, and lets go of every other. One linked now
-/// keeps its link: an invite used up or a proof made is for the next one.
-pub fn tend(held: &[HeldAccess]) {
+/// Reaches what `records` name as they stand now, and lets go of everything else.
+pub fn tend(records: &[NetworkRecord]) {
+    let (held, found) = (super::held_in(records), by_link::found_in(records));
     let mut tended = tended();
-    let nothing_to_tend = held.is_empty() && tended.is_empty();
+    let nothing_to_tend = held.is_empty() && found.is_empty() && tended.is_empty();
     if nothing_to_tend {
         return;
     }
     let Some(reach) = reach() else {
         return;
     };
+    tend_nodes(reach, &mut tended.nodes, &held);
+    tend_networks(reach, &mut tended.networks, found);
+}
+
+fn tend_networks(reach: &Reach, tended: &mut HashMap<String, Led>, found: Vec<Found>) {
+    tended.retain(|name, _| {
+        let still_found = found.iter().any(|now| now.name == *name);
+        if !still_found {
+            reach.lose(name);
+        }
+        still_found
+    });
+    for Found {
+        name,
+        network,
+        bases,
+    } in found
+    {
+        if !tended.contains_key(&name) {
+            let Some(led) = led(reach, &name, network.clone()) else {
+                continue;
+            };
+            tended.insert(name.clone(), led);
+        }
+        let Some(led) = tended.get_mut(&name) else {
+            continue;
+        };
+        led.finding.leading.from(bases);
+        if led.network != network {
+            led.network = network.clone();
+            reach.learn_of(&name, network);
+        }
+    }
+}
+
+fn led(reach: &Reach, name: &str, network: Network) -> Option<Led> {
+    let finding = reach
+        .find(name, network.clone())
+        .inspect_err(|error| tracing::warn!(%error, "this device made no key to link by"))
+        .ok()?;
+    let (name, mut known) = (name.to_owned(), finding.known.clone());
+    drop(rt::task::spawn(async move {
+        while known.changed().await.is_ok() {
+            let now = known.borrow_and_update().clone();
+            if let Some(now) = now {
+                by_link::note_found(&name, &now);
+            }
+        }
+    }));
+    Some(Led { network, finding })
+}
+
+/// One linked now keeps its link: an invite used up or a proof made is for the next one.
+fn tend_nodes(reach: &Reach, tended: &mut HashMap<String, Tended>, held: &[HeldAccess]) {
     tended.retain(|url, _| {
         let still_held = held.iter().any(|node| node.url == *url);
         if !still_held {
@@ -136,15 +222,75 @@ fn known(reach: &Reach, url: &str, pass: &Pass, proof: Option<&[u8]>) -> Node {
 /// Reaches the node at `url` from the start, as each attempt does, unless its link is open: what the
 /// last attempt learned may be of another network, or of a permission not given yet.
 pub fn renew(url: &str) {
-    let mut tended = tended();
-    let Some(was) = tended.get_mut(url) else {
+    let Some(reach) = reach() else {
         return;
     };
-    if was.linked() {
+    let mut tended = tended();
+    let of_a_network = tended
+        .led_from(url)
+        .map(|(name, led)| (name.clone(), leads(&led.finding.reaching)));
+    if let Some((name, leads_there)) = of_a_network {
+        if !leads_there {
+            find_again(reach, &mut tended.networks, &name);
+        }
         return;
     }
-    if let Some(reach) = reach() {
+    let node = tended.nodes.get_mut(url);
+    if let Some(was) = node.filter(|was| !was.linked()) {
         was.reaching = sought(reach, url, &was.pass, was.proof.as_deref());
+    }
+}
+
+fn find_again(reach: &Reach, networks: &mut HashMap<String, Led>, name: &str) {
+    let Some(was) = networks.get_mut(name) else {
+        return;
+    };
+    let Some(mut now) = led(reach, name, was.network.clone()) else {
+        return;
+    };
+    now.finding
+        .leading
+        .from(was.finding.leading.bases().to_vec());
+    *was = now;
+}
+
+/// Whether an introducer of `network` leads this device there: it brought it to the node at `url`, or says so as it is
+/// asked now.
+pub async fn is_led_to(url: &str, network: Network) -> bool {
+    let goes_by_its_link = tended().led_from(url).is_some();
+    let led = reaching(url).filter(|now| goes_by_its_link && leads(now));
+    if led.is_some() {
+        return true;
+    }
+    looked_up(network).await.is_some()
+}
+
+/// What an introducer of `network` says of it now, checked by what it is sought by.
+pub async fn looked_up(network: Network) -> Option<Known> {
+    reach()?.looked_up(network).await
+}
+
+/// The key this device links by on the network known as `name`: `another`, where an account there may not take the one
+/// it has.
+pub fn links_by(name: &str, another: bool) -> std::io::Result<[u8; 32]> {
+    let reach = reach().ok_or(std::io::ErrorKind::NotConnected)?;
+    if another {
+        reach.another_key_for(name)?;
+        find_again(reach, &mut tended().networks, name);
+    }
+    reach.key_for(name)
+}
+
+/// Notes the card this device's reach found of the network of the node at `url`: who hears how far the reach has come
+/// may hear it before the card is noted.
+pub fn note_its_card(url: &str) {
+    let found = {
+        let tended = tended();
+        let led = tended.led_from(url);
+        led.and_then(|(name, led)| Some((name.clone(), led.finding.known.borrow().clone()?)))
+    };
+    if let Some((name, known)) = found {
+        by_link::note_found(&name, &known);
     }
 }
 
@@ -158,9 +304,24 @@ pub fn links_may_have_ended() {
     }
 }
 
-/// How far this device has come reaching the node at `url`; none while it holds no access info.
+/// How far this device has come reaching the node at `url`; none while it holds nothing to reach it by.
 pub fn reaching(url: &str) -> Option<watch::Receiver<Reaching>> {
-    tended().get(url).map(|tended| tended.reaching.clone())
+    let tended = tended();
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(played) = tended.played.get(url) {
+        return Some(played.subscribe());
+    }
+    let of_a_network = tended.led_from(url).map(|(_, led)| &led.finding.reaching);
+    let of_a_node = tended.nodes.get(url).map(|node| &node.reaching);
+    of_a_network.or(of_a_node).cloned()
+}
+
+/// This device's reach to the node at `url`, as a test moves it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn played(url: &str) -> watch::Sender<Reaching> {
+    let played = watch::Sender::new(Reaching::Seeking);
+    tended().played.insert(url.to_owned(), played.clone());
+    played
 }
 
 pub async fn lane_said_over_a_link_of_this_device(
@@ -169,17 +330,30 @@ pub async fn lane_said_over_a_link_of_this_device(
     call: LaneCall,
 ) -> Option<rt::BoxStream<'static, noded_client::Result<LaneSaid>>> {
     let url = client.endpoint();
-    let is_tended = tended().contains_key(url);
-    let reach = is_tended.then(reach).flatten()?;
+    let (name, knows_this_device) = {
+        let tended = tended();
+        let of_a_network = tended.led_from(url).filter(|(_, led)| led.network.let_in);
+        match of_a_network {
+            Some((name, _)) => (name.clone(), true),
+            None => (
+                tended.nodes.contains_key(url).then(|| url.to_owned())?,
+                false,
+            ),
+        }
+    };
+    let reach = reach()?;
     let computer = <[u8; 32]>::try_from(call.node.as_slice()).ok()?;
     let network = Seat::new(client.clone(), &seat);
     let proving = async move {
         let is_listed = lists_the_computer(&network.ok()?, &computer).await.ok()?;
+        if knows_this_device {
+            return is_listed.then_some(Shown::Nothing);
+        }
         let signer = seat.seated_signer().ok().filter(|_| is_listed)?;
-        vouched(&signer, &computer).await
+        vouched(&signer, &computer).await.map(Shown::Proof)
     };
     let mut said = reach
-        .lane_said_over_its_own_link(url, call, Box::pin(proving))
+        .lane_said_over_its_own_link(&name, call, Box::pin(proving))
         .await?;
     let said = futures::stream::poll_fn(move |cx| said.poll_recv(cx));
     Some(Box::pin(said.map(Ok)))
@@ -219,16 +393,19 @@ pub async fn vouched_for(
     Ok(proof.write())
 }
 
-/// What a person reads of `reaching`: the node's own refusal alone where one came, whichever
+/// What a person reads of `reaching` a node of `network`: the node's own refusal alone where one came, whichever
 /// coordinator brought it; else each coordinator's step that failed, and only what that coordinator
-/// said (spec page 1795990001); nothing while the node is sought or linked.
-pub fn unreached(reaching: &Reaching) -> Phrase {
+/// said (spec page 1795990001); nothing while the node is sought or a link leads to it.
+pub fn unreached(reaching: &Reaching, network: &Phrase) -> Phrase {
     match reaching {
-        Reaching::Seeking | Reaching::Linked => Phrase::default(),
+        Reaching::Seeking | Reaching::Linked | Reaching::Named | Reaching::Carried => {
+            Phrase::default()
+        }
         Reaching::Offline => {
             let device = crate::contract::os().facts().device_noun;
             phrase!(this_device_is_offline_now, device)
         }
+        Reaching::Nowhere(why) => nowhere(*why, network),
         Reaching::Unstarted(why) => phrase!(this_device_could_not_start, why),
         Reaching::Unmet(steps) if steps.is_empty() => phrase!(this_network_names_no_server),
         Reaching::Unmet(steps) => {
@@ -244,6 +421,29 @@ pub fn unreached(reaching: &Reaching) -> Phrase {
             });
             Phrase::joined(said, " ")
         }
+    }
+}
+
+/// Why this device's reach leads to none of the computers of the network of the node at `url`; nothing where it does, or
+/// may still.
+pub fn why_unreached(url: &str) -> Phrase {
+    let Some(reaching) = reaching(url) else {
+        return Phrase::default();
+    };
+    let mut records = super::networks().into_iter();
+    let network = records.find(|record| record.holds(url));
+    let network = Phrase::as_is(network.map(|record| record.network).unwrap_or_default());
+    unreached(&reaching.borrow(), &network)
+}
+
+fn nowhere(why: Nowhere, network: &Phrase) -> Phrase {
+    let device = crate::contract::os().facts().device_noun;
+    match why {
+        Nowhere::Unasked => phrase!(couldnt_look_link_up, device),
+        Nowhere::Uncarried => phrase!(server_this_link_is_looked, network),
+        Nowhere::Unknown => phrase!(no_network_was_found_for),
+        Nowhere::Away => phrase!(network_s_computer_is_asleep, network),
+        Nowhere::Another => phrase!(other_computers_run_than_ones, network, device),
     }
 }
 

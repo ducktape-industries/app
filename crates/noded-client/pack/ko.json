@@ -195,6 +195,10 @@
     "This device's key already belongs to an account. Unlock it instead.",
     "이 기기의 키는 이미 계정에 속해 있습니다. 대신 잠금을 해제하세요."
   ],
+  "this_isnt_network_this_device": [
+    "This isn't the network this device knows, so nothing was signed. If all of its computers were replaced, forget the network on this device, then open a new invite link from someone on it.",
+    "이 기기가 알던 네트워크가 아니어서 아무것도 서명하지 않았습니다. 네트워크의 컴퓨터가 모두 바뀐 것이라면, 이 기기에서 네트워크를 잊은 다음 네트워크에 있는 사람에게 새 초대 링크를 받아 여세요."
+  ],
   "this_names_account_network_does": [
     "This names an account {network} does not have.",
     "{network}에 없는 계정입니다."
@@ -202,6 +206,10 @@
   "this_network_has_to_update": [
     "This network has to update before a device can be added to an account by a code.",
     "이 네트워크가 먼저 업데이트되어야 코드로 기기를 계정에 추가할 수 있습니다."
+  ],
+  "this_node_hasnt_caught_up": [
+    "This node hasn't caught up with the network yet. Try again in a moment.",
+    "이 노드가 아직 네트워크를 다 따라잡지 못했습니다. 잠시 뒤 다시 시도하세요."
   ],
   "too_many_wrong_approvals_came": [
     "Too many wrong approvals came for this code. Make a new one.",

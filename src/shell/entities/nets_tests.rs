@@ -2171,11 +2171,8 @@ fn a_founding_its_window_and_its_figure_go_over_to_the_network_it_made_at_once(
         })
     };
     let stood = figure(cx);
-    let answered = Identified {
-        origin: B.into(),
-        source: source(|_| Ok(node("nets-b", 1))).0,
-        status: node("nets-b", 1),
-    };
+    let (answers, _) = source(|_| Ok(node("nets-b", 1)));
+    let answered = Identified::by(B.into(), answers, node("nets-b", 1));
     (a.founding).update(cx, |_, cx| cx.emit(answered));
     let b = net_of(&app, console, cx);
     assert!(b != a, "its window stayed on the network it left");

@@ -1,6 +1,7 @@
 //! What this device asks of a network's other computers over links of its own: one halo a network,
 //! beside the one that reaches its node. The first thing asked of a computer has a link proven and
-//! introduced; it ends for good, and all of them once another account is seated here (`are_of`).
+//! introduced, or introduced alone where the network knows the key this device links by; it ends for
+//! good, and all of them once another account is seated here (`are_of`).
 
 use std::collections::HashMap;
 use std::io;
@@ -16,12 +17,20 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
+use super::found::{self, Network};
 use super::{Node, lane_numbered_by_its_far_end, reached_where_coordinators_say, seats};
 
 const PIECE_BYTES: usize = 16 << 10;
 
-/// The proof this device shows a computer, made as it seeks a link to it.
-pub type Proving = Pin<Box<dyn Future<Output = Option<Vec<u8>>> + Send>>;
+/// Whether this device may link with a computer, and the proof it shows there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Nothing,
+    Proof(Vec<u8>),
+}
+
+/// What this device shows a computer, asked as it seeks a link to it: none where it may not link.
+pub type Proving = Pin<Box<dyn Future<Output = Option<Shown>> + Send>>;
 
 pub(crate) struct Calling {
     pub(crate) call: LaneCall,
@@ -29,8 +38,35 @@ pub(crate) struct Calling {
     pub(crate) tells_if_linked: oneshot::Sender<mpsc::Receiver<LaneSaid>>,
 }
 
+/// What a network's computers are introduced by, and what this device shows them.
+#[derive(Clone)]
+pub(crate) struct Introduced {
+    /// The network the node's access info names; none where the network was opened by its link, which stays the one.
+    chain: Option<String>,
+    proofs: Vec<Vec<u8>>,
+    by: Vec<Seat>,
+}
+
+impl Introduced {
+    pub(crate) fn to_a_node(node: &Node) -> Introduced {
+        Introduced {
+            chain: Some(node.access.chain.clone()),
+            proofs: node.proofs.clone(),
+            by: seats(&node.access.coordinators),
+        }
+    }
+
+    pub(crate) fn to_a_network(network: &Network) -> Introduced {
+        Introduced {
+            chain: None,
+            proofs: Vec::new(),
+            by: found::seats(&network.introducers),
+        }
+    }
+}
+
 pub(crate) struct Computers {
-    chain: String,
+    chain: Option<String>,
     proofs: Vec<Vec<u8>>,
     calls: mpsc::UnboundedSender<(Calling, Vec<Seat>)>,
     answering: JoinHandle<()>,
@@ -43,27 +79,26 @@ impl Drop for Computers {
 }
 
 impl Computers {
-    pub(crate) fn over(halo: Halo, node: &Node) -> Computers {
+    pub(crate) fn over(halo: Halo, introduced: &Introduced) -> Computers {
         let (calls, called) = mpsc::unbounded_channel();
         Computers {
-            chain: node.access.chain.clone(),
-            proofs: node.proofs.clone(),
+            chain: introduced.chain.clone(),
+            proofs: introduced.proofs.clone(),
             calls,
             answering: tokio::spawn(answering(Arc::new(halo), called)),
         }
     }
 
-    pub(crate) fn are_of(&self, node: &Node) -> bool {
-        self.chain == node.access.chain && self.proofs == node.proofs
+    pub(crate) fn are_of(&self, introduced: &Introduced) -> bool {
+        self.chain == introduced.chain && self.proofs == introduced.proofs
     }
 
     pub(crate) fn have_a_socket(&self) -> bool {
         !self.calls.is_closed()
     }
 
-    pub(crate) fn call(&self, calling: Calling, node: &Node) {
-        let introducing = seats(&node.access.coordinators);
-        let _ = self.calls.send((calling, introducing));
+    pub(crate) fn call(&self, calling: Calling, introduced: Introduced) {
+        let _ = self.calls.send((calling, introduced.by));
     }
 }
 
@@ -115,10 +150,12 @@ async fn linked_once(
     introducing: Vec<Seat>,
     linked: watch::Sender<bool>,
 ) {
-    let Some(proof) = proving.await else {
-        return;
+    let proof = match proving.await {
+        None => return,
+        Some(Shown::Nothing) => None,
+        Some(Shown::Proof(proof)) => Some(proof),
     };
-    halo.prove(&computer, Some(proof));
+    halo.prove(&computer, proof);
     let held_until_the_link_ends = halo.peering().peers();
     let computers_seat = || [reached_where_coordinators_say(computer.clone())];
     held_until_the_link_ends.hold(computers_seat(), introducing);

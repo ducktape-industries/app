@@ -658,7 +658,8 @@ impl noded_client::Signer for Seated {
 }
 
 async fn anchor(client: &RpcClient) -> Result<Tip, Error> {
-    Ok(client.status().await.map_err(refused)?.anchor())
+    let newest = client.status().await.map_err(refused)?.anchor();
+    client.anchor_near(newest).await.map_err(refused)
 }
 
 /// A query `signer` signs: a network seat's `query_signer` for the network in hand, the

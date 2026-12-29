@@ -114,6 +114,39 @@ fn the_list_holds_networks_alone_and_a_row_opens_its_page_moving_nothing(cx: &mu
 }
 
 #[gpui_kit::test]
+fn a_press_copies_a_networks_link_where_other_devices_find_it_by_that(cx: &mut TestAppContext) {
+    use ducktape_host::backend::{NetworkRecord, NodeRecord};
+    use ducktape_host::session::KnownState;
+    use finding::testkit::{FIRST, card, founded_by};
+    const BY_LINK: &str = "network/by-link";
+    let (_, shared, cx) = on_north(cx);
+    click(NORTHS, cx);
+    assert!(!drawn(BY_LINK, cx), "a link nothing leads by");
+
+    let mut north = NetworkRecord {
+        network: "north".into(),
+        genesis: Some([1; 32]),
+        nodes: vec![NodeRecord {
+            url: NORTH.into(),
+            ..NodeRecord::default()
+        }],
+        ..NetworkRecord::default()
+    };
+    let card = card(&founded_by(FIRST), 1, FIRST, 1);
+    north.by_link.card = Some(noded_client::hex::hex_encode(&abi::encode(&card)));
+    north.by_link.let_in_by = Some("this phone's key".into());
+    let known = KnownState {
+        networks: vec![north],
+        ..KnownState::default()
+    };
+    (shared.known).update(cx, |it, cx| it.seed(known, cx));
+    run_out(cx);
+    click(BY_LINK, cx);
+    let copied = cx.read_from_clipboard().and_then(|held| held.text());
+    assert_eq!(copied.as_deref(), Some("duck://north-01010101"));
+}
+
+#[gpui_kit::test]
 fn back_from_a_programs_row_pressed_on_the_page_returns_to_the_page(cx: &mut TestAppContext) {
     const VIEW: &str = "phone-network-rows";
     const ROW: &str = "program/phone-network-rows/settings";

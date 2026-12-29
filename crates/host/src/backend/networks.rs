@@ -65,7 +65,22 @@ pub struct NetworkRecord {
     pub notices: BTreeMap<String, String>,
     /// The programs a pane of this device ever opened there.
     pub opened: BTreeSet<String>,
+    /// The computers this device last checked its blocks to come from (`backend/known_by.rs`), in hex.
+    pub seated: Option<String>,
+    pub by_link: ByLink,
     pub nodes: Vec<NodeRecord>,
+}
+
+/// What this device opens a network by from anywhere (`backend/by_link.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ByLink {
+    /// The link a person opened it by, until what it brings is used up.
+    pub link: Option<String>,
+    /// The newest card of the network, in hex.
+    pub card: Option<String>,
+    /// The key of this device whose account let in the one it links by there.
+    pub let_in_by: Option<String>,
 }
 
 /// Whose this device is on a network until a node there answers: the key its nodes last named an
@@ -91,6 +106,9 @@ pub struct NodeRecord {
     /// Its place among every node reached: the highest was reached last.
     pub reached: u64,
     pub verify: bool,
+    /// The node that answered there last.
+    #[serde(with = "digest")]
+    pub node: Option<[u8; 32]>,
     pub access: Option<Access>,
     pub door: Option<HeardDoor>,
 }
@@ -164,8 +182,13 @@ impl NetworkRecord {
         self.chain().as_deref() == Some(chain)
     }
 
-    fn holds(&self, url: &str) -> bool {
+    pub(super) fn holds(&self, url: &str) -> bool {
         self.nodes.iter().any(|node| node.url == url)
+    }
+
+    #[cfg(feature = "reach")]
+    pub(super) fn was_reached(&self) -> bool {
+        self.nodes.iter().any(|node| node.reached > 0)
     }
 
     pub(super) fn node_mut(&mut self, url: &str) -> Option<&mut NodeRecord> {
@@ -383,6 +406,7 @@ pub fn note_account(url: &str, account: Option<(u64, Holder)>) {
             let another = record.account != account.as_ref().map(|(number, _)| *number);
             if another {
                 record.face = None;
+                record.by_link.let_in_by = None;
             }
             (record.account, record.holder) = account.clone().unzip();
             record.without_account &= account.is_none();
@@ -437,6 +461,23 @@ pub(crate) fn note_face(genesis: &[u8; 32], picture: Option<[u8; 32]>) {
             .find(|record| record.genesis == Some(genesis) && record.account.is_some());
         if let Some(record) = held {
             record.face = Some(Face { picture });
+        }
+    });
+}
+
+/// `node` answered at `url`.
+#[cfg(feature = "reach")]
+pub(crate) fn note_node(url: &str, node: [u8; 32]) {
+    let is_known = |record: &NetworkRecord| {
+        (record.nodes.iter()).any(|known| known.url == url && known.node == Some(node))
+    };
+    if networks().iter().any(is_known) {
+        return;
+    }
+    let url = url.to_owned();
+    edit_networks(move |records| {
+        if let Some(known) = records.iter_mut().find_map(|record| record.node_mut(&url)) {
+            known.node = Some(node);
         }
     });
 }
@@ -518,7 +559,7 @@ pub(crate) fn save_opened(chain: &str, programs: impl IntoIterator<Item = String
     });
 }
 
-fn on_chain(chain: &str, change: impl Fn(&mut NetworkRecord) + Send + Sync + 'static) {
+pub(super) fn on_chain(chain: &str, change: impl Fn(&mut NetworkRecord) + Send + Sync + 'static) {
     let chain = chain.to_owned();
     edit_networks(move |records| {
         if let Some(record) = records.iter_mut().find(|record| record.is_chain(&chain)) {

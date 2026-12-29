@@ -5,6 +5,7 @@
 identity crates/noded-client/src/identity.rs The device's key and the account it acts for: made, joined, read and signed for.
 identity crates/noded-client/src/join.rs A new device's key onto its person's account, by the letters another device shows.
 identity crates/host/src/backend/identity.rs The same flows for the key in hand.
+identity crates/host/src/backend/by_link.rs The key this device links to the network's computers with, put on the account so that they let it in.
 identity crates/host/src/backend/join.rs A device let onto the person's account by one that is on it already.
 identity crates/host/src/backend/recovery.rs A key kept as words on paper, which lets a new device in when none is left.
 identity crates/host/src/backend/upgrade.rs An older build's key replaced on the account by the one kept now.

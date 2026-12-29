@@ -7,8 +7,9 @@
 //! node, kept on disk by their ids ([`blobs`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]),
 //! one record per network this device knows ([`networks`]); the access info each node gave this device
-//! (`access`) and the reach from anywhere it feeds (`reach`), both feature `reach`; where the host keeps its files
-//! ([`dirs`], the shell's word). What only the desktop runs (this device's
+//! (`access`), the networks it opens by their link (`by_link`), what a person brings to open either (`opening`) and the
+//! reach from anywhere both feed (`reach`), all feature `reach`; the computers it knows each network by (`known_by`,
+//! feature `known-by`); where the host keeps its files ([`dirs`], the shell's word). What only the desktop runs (this device's
 //! key in the OS store, the key directory, a passkey's touch through the auth
 //! page and its loopback listener, invite minting with the node this machine
 //! runs) stays in the desktop shell's `backend/`.
@@ -17,15 +18,21 @@
 mod access;
 pub mod app_log;
 pub mod blobs;
+#[cfg(feature = "reach")]
+pub mod by_link;
 mod choices;
 mod door;
 pub mod founding;
 pub mod identity;
 pub mod join;
+#[cfg(feature = "known-by")]
+pub mod known_by;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
 mod networks;
 pub mod notices_view;
+#[cfg(feature = "reach")]
+mod opening;
 pub mod passkey;
 mod prefs;
 pub mod programs;
@@ -66,17 +73,73 @@ pub fn dirs() -> &'static crate::contract::Dirs {
 }
 #[cfg(feature = "reach")]
 pub use access::{
-    HeldAccess, access_pasted, device_invite, drop_another, held_access, held_in, holds_access,
-    note_access, note_proof, open_access, spend_invite,
+    HeldAccess, device_invite, drop_another, held_access, held_in, note_access, note_proof,
+    open_access, spend_invite,
 };
+#[cfg(feature = "reach")]
+pub use by_link::{adds_a_device, bare_link, is_led_by_the_link, short_link};
+#[cfg(feature = "known-by")]
+pub use finding::Card;
+#[cfg(feature = "known-by")]
+pub(crate) use known_by::note_card;
+#[cfg(feature = "reach")]
+pub(crate) use networks::note_node;
+#[cfg(feature = "reach")]
+pub use opening::{Brought, brought, opens_a_network};
+#[cfg(feature = "reach")]
+pub use reach::why_unreached;
 
-/// Whether this build reads access info, so an invite is of use to it.
+/// A network's link, which leads any device there and lets none in, and whether anyone may join there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortLink {
+    pub link: String,
+    pub anyone_joins: bool,
+}
+
+/// The link of a network with nothing else in it, and the URL its node opens at here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BareLink {
+    pub link: String,
+    pub node: String,
+}
+
+/// Whether this build finds a network by its link and reads access info, so an invite is of use to it.
 pub const READS_ACCESS: bool = cfg!(feature = "reach");
 
 #[cfg(not(feature = "reach"))]
-pub fn holds_access(_: &str) -> bool {
+pub fn opens_a_network(_: &str) -> bool {
     false
 }
+
+#[cfg(not(feature = "reach"))]
+pub fn bare_link(_: &ducklink::ChainId) -> Option<BareLink> {
+    None
+}
+
+#[cfg(not(feature = "reach"))]
+pub fn adds_a_device(_: &str) -> bool {
+    false
+}
+
+#[cfg(not(feature = "reach"))]
+pub fn is_led_by_the_link(_: &[NetworkRecord], _: &str) -> bool {
+    false
+}
+
+#[cfg(not(feature = "reach"))]
+pub fn short_link(_: &[NetworkRecord], _: &str) -> Option<ShortLink> {
+    None
+}
+
+#[cfg(not(feature = "reach"))]
+pub fn why_unreached(_: &str) -> crate::locale::Phrase {
+    crate::locale::Phrase::default()
+}
+
+/// What a network's nodes say of it (`/v1/card`), which only an app that knows networks by their computers reads.
+#[cfg(not(feature = "known-by"))]
+#[derive(Clone, Debug)]
+pub enum Card {}
 
 /// A device holds no access info to hand out without `reach`.
 #[cfg(not(feature = "reach"))]
@@ -186,6 +249,7 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
             "The node's answer did not come back.",
             &why,
         ),
+        Error::Another(why) => view_wire::Error::new(refusal::RPC_CLIENT, why.english()),
     }
 }
 

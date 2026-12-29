@@ -22,7 +22,7 @@ view-wire.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "sockets", "call", "browser", "passkey", "recovery"] }
+ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "sockets", "call", "browser", "known-by", "passkey", "recovery"] }
 ducktape-av = { path = "../av" }
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }

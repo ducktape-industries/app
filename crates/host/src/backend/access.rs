@@ -2,25 +2,16 @@
 //! (`node_seal::reach::Pass`, an invite's secret with it until that is spent) and this device's proof for
 //! the node's halo, kept with the node in its network's record (`networks`).
 
-use node_seal::reach::{Pass, Proof, Unread};
+use ducklink::Lets;
+use node_seal::invite::Invite;
+use node_seal::reach::{Pass, Proof};
 use noded_client::endpoint::UNADDRESSED;
 use noded_client::hex::{hex_decode, hex_encode};
 
+use super::by_link;
 use super::networks::{
     Access, NetworkRecord, access_of, add_unreached, edit_networks, keep_access, networks,
 };
-
-/// The access info a person brought, in any form [`Pass::read`] takes. None where the text is none.
-pub fn access_pasted(text: &str) -> Option<Result<Pass, Unread>> {
-    match Pass::read(text) {
-        Err(Unread::Prefix) => None,
-        read => Some(read),
-    }
-}
-
-pub fn holds_access(text: &str) -> bool {
-    access_pasted(text).is_some()
-}
 
 /// One node's access info as this device holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,8 +59,8 @@ fn held_at(records: &[NetworkRecord], url: &str) -> Option<HeldAccess> {
 }
 
 /// Takes `fresh` for the known node at `url`: whole when none is held, else only the same node key's
-/// word, its access info when its sequence is higher and its invite when it brings one. True when
-/// it changed what is held.
+/// word, its access info when its sequence is higher and its invite when it brings one. A network this
+/// device was let in on by its link needs none. True when it changed what is held.
 pub fn note_access(url: &str, fresh: Pass) -> bool {
     let news = noted(&mut networks(), url, fresh.clone());
     if news {
@@ -82,6 +73,10 @@ pub fn note_access(url: &str, fresh: Pass) -> bool {
 }
 
 fn noted(records: &mut [NetworkRecord], url: &str, fresh: Pass) -> bool {
+    let of_it = records.iter().find(|record| record.holds(url));
+    if of_it.is_some_and(|record| record.by_link.let_in_by.is_some()) {
+        return false;
+    }
     let held = held_at(records, url);
     let Some(pass) = kept(held.as_ref().map(|held| &held.pass), fresh) else {
         return false;
@@ -144,19 +139,21 @@ pub fn note_proof(url: &str, proof: Vec<u8>, halo: [u8; 32]) {
     });
 }
 
-/// The public key of the invite held for the node at `url`, which identity's invited ops name.
-pub(super) fn invite_key(url: &str) -> Option<Vec<u8>> {
-    let held = held_at(&networks(), url)?;
-    held.pass.invite_key().map(Vec::from)
+/// The invite the node at `url` was opened with, while it is not spent.
+pub(super) fn invite_at(url: &str) -> Option<Invite> {
+    let records = networks();
+    let held = || held_at(&records, url)?.pass.invite.map(Invite);
+    by_link::invite_at(&records, url).or_else(held)
 }
 
-/// The signature of the invite secret held for the node at `url` over `message` under `namespace`.
-pub(super) fn invite_signs(url: &str, namespace: &[u8], message: &[u8]) -> Option<Vec<u8>> {
-    let held = held_at(&networks(), url)?;
-    held.pass.invite_signs(namespace, message)
-}
-
+/// An invite to the network of `client`'s node: the key identity lists it by, and the link that brings somebody in
+/// with it, or the node's access info where this device does not find the network by its link.
 pub async fn device_invite(client: &noded_client::Client) -> Option<(Vec<u8>, String)> {
+    let invite = Invite::mint();
+    let lets = Lets::Invited(invite.0);
+    if let Some(link) = by_link::link_into(&networks(), client.endpoint(), lets) {
+        return Some((invite.key().to_vec(), link));
+    }
     let answer = client.access(None).await.ok();
     let now = answer.and_then(|text| Pass::read(&text).ok());
     inviting(&networks(), client.endpoint(), now)
@@ -173,6 +170,7 @@ fn inviting(records: &[NetworkRecord], url: &str, now: Option<Pass>) -> Option<(
 pub fn spend_invite(url: &str) {
     let url = url.to_owned();
     edit_networks(move |records| {
+        by_link::spend_invite(records, &url);
         if let Some(held) = held_at(records, &url) {
             let pass = Pass {
                 invite: None,

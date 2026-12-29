@@ -17,7 +17,7 @@ use view_wire::methods::HaloDoor;
 use super::{Account, Endings, Known, LocalNodes, NodeHere, Session, Standing, spawn_on_runtime};
 use crate::backend::programs::Seat;
 use crate::backend::{NetworkPlace, NetworkSeat, RpcClient, address_client};
-use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos, Vouch};
+use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos, LetsIn};
 
 const HALO: &str = "halo";
 
@@ -515,8 +515,9 @@ impl Halo {
         let Some(halos) = self.halos else {
             return;
         };
-        let vouch = vouched_by(self.account.read(cx).seat().clone());
-        halos.start(asked.clone(), vouch, self.told.clone());
+        let account = self.account.read(cx);
+        let lets_in = let_in_by(account.client(), account.seat(), asked.owner);
+        halos.start(asked.clone(), lets_in, self.told.clone());
         self.asked = Some(asked);
         self.listen = None;
         self.edit(HaloState::started, cx);
@@ -686,24 +687,40 @@ fn said(error: impl std::fmt::Display) -> String {
 }
 
 #[cfg(feature = "reach")]
-fn vouched_by(seat: NetworkSeat) -> Vouch {
-    std::sync::Arc::new(move |node, halo| {
-        let seat = seat.clone();
-        Box::pin(async move {
-            let signer = seat.signer_once_seated().await;
-            let signer = signer.ok_or("this device's keys are gone")?;
-            let vouched = crate::backend::reach::vouched_for(&signer, &node, &halo);
-            (vouched.await).map_err(|refused| refused.0.english().to_string())
-        })
-    })
+const KEYS_GONE: &str = "this device's keys are gone";
+
+/// Each waits until the device's keys are open.
+#[cfg(feature = "reach")]
+fn let_in_by(client: RpcClient, seat: &NetworkSeat, owner: u64) -> LetsIn {
+    use crate::backend::{by_link, reach};
+    let (vouching, holding) = (seat.clone(), seat.clone());
+    LetsIn {
+        vouch: std::sync::Arc::new(move |node, halo| {
+            let seat = vouching.clone();
+            Box::pin(async move {
+                let signer = seat.signer_once_seated().await.ok_or(KEYS_GONE)?;
+                let vouched = reach::vouched_for(&signer, &node, &halo);
+                (vouched.await).map_err(|refused| refused.0.english().to_string())
+            })
+        }),
+        holds: std::sync::Arc::new(move |halo| {
+            let (client, seat) = (client.clone(), holding.clone());
+            Box::pin(rt::task::entered(async move {
+                seat.signer_once_seated().await.ok_or(KEYS_GONE)?;
+                let held = by_link::holds_a_halo(&client, &seat, owner, halo);
+                (held.await).map_err(|refused| refused.english().to_string())
+            }))
+        }),
+    }
 }
 
 #[cfg(not(feature = "reach"))]
-fn vouched_by(_: NetworkSeat) -> Vouch {
-    std::sync::Arc::new(|_, _| {
-        let none = "this build vouches for no halo".to_owned();
-        Box::pin(std::future::ready(Err(none)))
-    })
+fn let_in_by(_: RpcClient, _: &NetworkSeat, _: u64) -> LetsIn {
+    let none = || "this build lets no halo in".to_owned();
+    LetsIn {
+        vouch: std::sync::Arc::new(move |_, _| Box::pin(std::future::ready(Err(none())))),
+        holds: std::sync::Arc::new(move |_| Box::pin(std::future::ready(Err(none())))),
+    }
 }
 
 async fn asked(seat: &Seat, query: Value) -> Result<Value, Refused> {
@@ -931,7 +948,7 @@ mod tests {
     }
 
     impl Halos for Ran {
-        fn start(&self, asked: HaloAsked, _: Vouch, _: mpsc::UnboundedSender<HaloTold>) {
+        fn start(&self, asked: HaloAsked, _: LetsIn, _: mpsc::UnboundedSender<HaloTold>) {
             self.started.lock().unwrap().push(asked);
         }
 

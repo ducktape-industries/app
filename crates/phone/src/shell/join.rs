@@ -1,4 +1,4 @@
-//! Joining a network over the host's own steps: the node's address, then with no account on this phone's key a new
+//! Joining a network over the host's own steps: its link or a node's address, then with no account on this phone's key a new
 //! account by name or by passkey (where passkeys work), or this phone added by a code or a passkey. On a
 //! network the address screen is Add a network, a sheet over the Settings tab.
 
@@ -15,7 +15,7 @@ use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
 use ducktape_host::session::{
-    AccountStep, KnownNetwork, Linking, Screen, SessionState, Shared, Typed, Uninvited,
+    AccountStep, KnownNetwork, Linking, OPENED_BY, Screen, SessionState, Shared, Typed, Uninvited,
 };
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
@@ -36,7 +36,7 @@ mod recovery;
 /// What the join shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Join a network: the node's address, and the nodes reached before.
+    /// Join a network: its link or a node's address, and the nodes reached before.
     Node,
     /// The account step: a name for a new account, or the way to the code.
     Name,
@@ -73,7 +73,6 @@ pub(super) fn reaching(host: &str, t: Tongue) -> Words {
     say!(t, reaching_host, host)
 }
 
-const EXAMPLE: Phrase = crate::sentences::node_example_com;
 const NAME_IT: Phrase = crate::sentences::name_new_account;
 const ADD_A_DEVICE: Phrase = crate::sentences::add_device;
 pub(super) const SCAN: Phrase = crate::sentences::scan_invite_qr;
@@ -125,7 +124,7 @@ impl Join {
             .map(|entry| entry.url);
         let node = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(EXAMPLE.said(Tongue::of(cx)))
+                .placeholder(OPENED_BY.example.said(Tongue::of(cx)))
                 .default_value(last.clone().unwrap_or_default())
         });
         let named = NAME_IT.said(Tongue::of(cx));
@@ -558,15 +557,15 @@ impl Join {
                     input: &self.node,
                     keys: url_keyboard(),
                     id: "join/node",
-                    label: say!(t, node_address_or_access_info),
-                    placeholder: Some(EXAMPLE.said(t)),
+                    label: OPENED_BY.asked.said(t),
+                    placeholder: Some(OPENED_BY.example.said(t)),
                     mono: true,
                     focused,
                     required: true,
                     private: false,
                     under: match problem {
                         Some(problem) => Under::Refused(problem),
-                        None => Under::Hint(say!(t, domain_or_host_and_port)),
+                        None => Under::Hint(OPENED_BY.hint.said(t)),
                     },
                 }
                 .drawn(palette, cx)
@@ -843,8 +842,7 @@ impl Join {
     fn uninvited(&self, uninvited: Uninvited, cx: &Context<Self>) -> Div {
         let palette = look::palette(cx);
         let t = Tongue::of(cx);
-        let error = &self.shared.account.read(cx).get().error;
-        let problem = (!error.is_empty()).then(|| error.said(t));
+        let problem = self.told_at_the_account_step(cx);
         let open = uninvited.opens_here.then(|| {
             button(
                 "join/open-invite",
@@ -877,6 +875,12 @@ impl Join {
             .children(self.waits_for_a_passkey(cx))
     }
 
+    fn told_at_the_account_step(&self, cx: &App) -> Option<Words> {
+        let account = self.shared.account.read(cx).get();
+        let told = (self.shared.session.read(cx).get()).told_at_the_account_step(account);
+        (!told.is_empty()).then(|| told.said(Tongue::of(cx)))
+    }
+
     fn new_account(&self, title: Words, window: &Window, cx: &mut Context<Self>) -> Div {
         let palette = look::palette(cx);
         let t = Tongue::of(cx);
@@ -887,7 +891,7 @@ impl Join {
         let creating = busy && !passkey_waiting;
         let passkeys = self.shared.account.read(cx).offers_passkeys();
         let told = self.shared.account.read(cx).told_before_a_new_account(t);
-        let problem = (!account.error.is_empty()).then(|| account.error.said(t));
+        let problem = self.told_at_the_account_step(cx);
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
         let (plain, with_passkey) = match passkey_first {
             true => (Kind::Small, Kind::Primary),

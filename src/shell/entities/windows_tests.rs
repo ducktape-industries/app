@@ -226,7 +226,8 @@ fn a_window_keeps_its_door_name(cx: &mut TestAppContext) {
 }
 
 /// A link, read against the chain in hand: on this chain the seat opens
-/// and its view is handed the route; another chain's link opens the seat,
+/// and its view is handed the route; the link of another chain this computer
+/// keeps, pressed while the one in front is still connecting, opens the seat,
 /// routes nothing, and says why; a view nobody lists opens nothing.
 #[gpui_kit::test]
 fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
@@ -234,8 +235,18 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
     app.session.update(cx, |session, cx| {
         let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
         state.chain = "testkit#0a1b2c3d".into();
+        state.connecting = true;
         session.seed(state, cx);
     });
+    let mut genesis = [0; 32];
+    genesis[..4].copy_from_slice(&[0x0a, 0x1b, 0x2c, 0x3d]);
+    let kept = super::KnownState::reached(vec![crate::backend::RecentEndpoint {
+        url: "http://127.0.0.1:4".into(),
+        network: "othernet".into(),
+        genesis: Some(genesis),
+        ..crate::backend::RecentEndpoint::default()
+    }]);
+    app.known.update(cx, |known, cx| known.seed(kept, cx));
     listed(&app, &["link-test-here", "link-test-away"], cx);
     let toast = |cx: &TestAppContext| {
         app.toast
@@ -349,6 +360,76 @@ fn adds_a_network(
     let state = added.read_with(cx, |session, _| session.get().clone());
     assert_eq!(state.endpoint, broken);
     assert!(!state.endpoint_error.is_empty(), "nothing says why");
+}
+
+const TO_A_PAGE_ELSEWHERE: &str = "duck://othernet-0a1b2c3d/chat/room/9";
+
+#[gpui_kit::test]
+fn a_link_the_system_opens_into_a_network_not_kept_opens_that_network_first(
+    cx: &mut TestAppContext,
+) {
+    opens_the_other_network_first(cx, |windows, cx| {
+        windows.hold_links(vec![TO_A_PAGE_ELSEWHERE.into()], cx)
+    });
+}
+
+#[gpui_kit::test]
+fn a_link_pressed_in_a_view_into_a_network_not_kept_opens_that_network_first(
+    cx: &mut TestAppContext,
+) {
+    opens_the_other_network_first(cx, |windows, cx| {
+        windows.open_link(&windows.home().clone(), TO_A_PAGE_ELSEWHERE, None, cx)
+    });
+}
+
+fn opens_the_other_network_first(
+    cx: &mut TestAppContext,
+    press: impl FnOnce(&mut super::Windows, &mut gpui_kit::Context<super::Windows>),
+) {
+    cx.executor().allow_parking();
+    let (app, _) = console(cx);
+    app.session.update(cx, |session, cx| {
+        let here = SessionState {
+            connected: true,
+            chain: "testkit#0a1b2c3d".into(),
+            ..SessionState::default()
+        };
+        session.seed(here, cx)
+    });
+    listed(&app, &["chat"], cx);
+    (app.screen).update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.windows.update(cx, press);
+    cx.run_until_parked();
+    let added = (app.windows).read_with(cx, |windows, _| windows.home().clone());
+    assert!(added.session != app.session, "the network in hand was left");
+    let state = (added.session).read_with(cx, |session, _| session.get().clone());
+    assert_eq!(state.endpoint, "duck://othernet-0a1b2c3d");
+    assert_eq!(state.reaching, "https://othernet-0a1b2c3d.invalid");
+
+    added.session.update(cx, |session, cx| {
+        let landed = SessionState {
+            connected: true,
+            chain: "othernet#0a1b2c3d".into(),
+            ..SessionState::default()
+        };
+        session.seed(landed, cx)
+    });
+    added.rail.update(cx, |rail, cx| {
+        rail.read_off(crate::runtime::Roster::listing(&["chat"]), cx)
+    });
+    cx.run_until_parked();
+    let routed = |cx: &TestAppContext| {
+        let console = app.windows.read_with(cx, |windows, _| windows.console());
+        let desk = desk_of(&app, console.expect("a window"), cx);
+        let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+        let mut panes = layout.panes.iter();
+        let pane = panes.find(|pane| pane.program() == Some("chat"))?;
+        crate::runtime::take_route(&added.network, "chat", pane.instance)
+    };
+    assert_eq!(routed(cx), None, "the link opened before the person was in");
+    (added.screen).update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    assert_eq!(routed(cx).as_deref(), Some("room/9"));
 }
 
 #[gpui_kit::test]

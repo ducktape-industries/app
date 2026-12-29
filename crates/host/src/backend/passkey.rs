@@ -289,11 +289,15 @@ pub async fn create_account(
             proof,
         },
     };
-    let anchor = client
+    let newest = client
         .status()
         .await
         .map_err(|error| error.said())?
         .anchor();
+    let anchor = client
+        .anchor_near(newest)
+        .await
+        .map_err(|error| error.said())?;
     let target = client
         .bound(abi::role::IDENTITY)
         .await

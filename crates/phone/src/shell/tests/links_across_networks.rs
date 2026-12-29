@@ -156,20 +156,41 @@ fn another_listed_networks_link_switches_to_it_and_opens_there(cx: &mut TestAppC
         "the link did not open on testkit"
     );
 
-    opens(&root, &chain_of("far"), cx);
-    let alert = root.read_with(cx, |root, _| root.alert.clone());
-    assert_eq!(
-        alert.map(|(title, line)| (english(title), english(line))),
-        Some((
-            "Another network".to_owned(),
-            "This link is for far, you're on testkit. Add far to open it.".to_owned()
-        ))
-    );
+    (there.screen).update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+    run_out(cx);
+    let far = chain_of("far");
+    let by_its_link = ducktape_host::backend::bare_link(&far.parse().expect("a chain id"));
+    opens(&root, &far, cx);
+    assert_eq!(sheet_up(&root, cx), (Some(Sheet::Switch), false));
+    assert!(root.read_with(cx, |root, _| root.alert.is_none()));
     assert_eq!(
         reaching(&there, cx),
-        "",
-        "a link of no listed network reached a node"
+        by_its_link.expect("a link").node,
+        "a network this phone keeps nothing of was not looked up by its link"
     );
+}
+
+#[gpui_kit::test]
+fn a_link_waits_while_its_network_is_tried_again(cx: &mut TestAppContext) {
+    let kept = tempfile::tempdir().expect("a folder");
+    let (root, shared, window) = on_no_network(kept.path(), cx);
+    let cx = &mut VisualTestContext::from_window(window, cx);
+    opens(&root, &chain_of("testkit"), cx);
+    let reaching = (shared.session).read_with(cx, |session, _| session.get().reaching.clone());
+    (shared.session).update(cx, |_, cx| {
+        cx.emit(SessionEvent::NotReached {
+            origin: reaching,
+            said: ducktape_host::locale::Phrase::as_is("testkit's computer is asleep"),
+        })
+    });
+    run_out(cx);
+
+    let there = reaches("testkit", NODE, cx);
+    lists_its_programs(&there, cx);
+    (there.screen).update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+    run_out(cx);
+    let stack = root.read_with(cx, |root, _| root.stack.clone());
+    assert_eq!(top(&stack, cx), Some(PROGRAM));
 }
 
 #[gpui_kit::test]

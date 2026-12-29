@@ -351,9 +351,9 @@ newest Linux archive of each channel.
   card of that view waits or there is no window to ask in, is refused `not_asked`.
   Then `program.describe`,
   `chain.status`/`ask`/`block`/`blocks`/`heads`, `invite.create`,
-  `invite.device` (with feature `reach`: the access info this node signs now, or the one held where it
-  gives none, carrying a fresh invite secret for one more device, as a link that opens this app: `duck://#` and the access info's letters,
-  which names no page and needs no server. The view draws it as a QR code or copies it,
+  `invite.device` (with feature `reach`: a link that opens this app with a fresh invite secret for one more
+  device, and needs no server: the network's own link where any device finds the network by it, else `duck://#` and
+  the letters of the access info this node signs now, or of the one held where it gives none. The view draws it as a QR code or copies it,
   and registers the secret's key with identity `Invite`),
   `blob.get` (a blob's body, kept on disk by its id once read, or once put from here), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `blob.unseal` (the blobs of a file put sealed, by the key that sealed it: from then on the host opens each for that view's program alone wherever a view of it names one, in a picture, a video, a sound, a save, a preview or a read, while the disk keeps it sealed, `crates/host/src/runtime/unseal.rs`; `op.put` seals a picked file the same way as it goes up), `link.visit` (a link opened where the view stands, in a new pane beside it, or in a window of its own; a pane is a window too in the headless layout, and on a phone goes over the view; wherever it was to open, a program whose view is in a live room takes it in that view, since a second one would take the call from the first; an email address, `mailto:` and nothing after it, opens an empty letter in the device's own mail app), `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.page` (what an `https://` page says of itself in its Open Graph tags: its title, its description and its picture, drawn anew as a JPEG, read by this device (`crates/page-reader`) as any visitor's; only an address the person typed or pasted in that view, whole and once, given at a click, at Enter or by the paste key, so that no view sends what it read off in an address of its own making (`crates/host/src/runtime/by_hand.rs`); the desktop and the phone, host feature `page-reader`), `link.read` (what a `duck://` file or blob holds, a range at a time, off the node its chain names), `host.widget` (a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
@@ -405,8 +405,12 @@ newest Linux archive of each channel.
 - **Sign in.** The key file under `$DUCKTAPE_USER_KEY`, else the network's
   active wallet under the one directory of `<ducktape home>/remotes/` its
   chain is marked in (`noded_client::keyring`). A write is a frame
-  anchored at the tip `/v1/status` reports and salted with a random number,
-  so the node runs it once and only while that block is recent. Opening a
+  anchored at a recent block and salted with a random number, so the node runs
+  it once and only while that block is recent. Where this device knows which
+  computers run the network, the block is one they finalized, so what is signed
+  at a node that only goes by the network's name counts nowhere else
+  (`crates/noded-client/src/known_by.rs`); else it is the tip `/v1/status`
+  reports. Opening a
   key is a sign-in and goes through Unlock. An open key this device moves to
   another of its own (`crates/host/src/backend/upgrade.rs`) is none: the
   screen, the call in flight and the recovery words shown stay, a founding
@@ -425,7 +429,12 @@ newest Linux archive of each channel.
   phrase waits and is settled by itself, and a key the network turns down is
   told, since that paper opens nothing. The notice
   about an only key stands until then (`crates/host/src/session/account.rs`,
-  `crates/host/src/backend/recovery.rs`).
+  `crates/host/src/backend/recovery.rs`). The words also open the account's old
+  messages, so on a network this device knows by an introducer's word alone each
+  archive key they open is used only if the note its own devices sealed under it
+  names the computers that run the network. Where no key has such a note the
+  person is asked to open an invite link first
+  (`crates/host/src/backend/recovery/noted.rs`).
 
 ## Updating from the terminal
 
@@ -569,10 +578,10 @@ earlier one, and when each can go.
 
 | Path | What |
 |---|---|
-| `crates/noded-client` | a client of the node's `/v1`, whose messages and signed frame are core's `node-wire` and `abi` crates themselves, and the flows onto an account, and any program asked and sent ops in its own JSON (`crates/noded-client/src/programs.rs`); shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); every follow of a node's programs and every reader of its heads shares one session of this process (`crates/noded-client/src/session.rs`), or a socket each where the node names no `session_follows`, and every request goes over connections kept there for all clients of the node (HTTP/2 where it is offered), however long they rest; natively a socket ends once its own address is taken from this computer (`crates/rt/src/net.rs`), and all that stood to a node is opened anew after the computer slept; a read's pass goes in the `ducktape-read` header, or among the subprotocols of a browser's socket, which can set no header, and never in a URL, which a proxy logs; natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the way carries the base from when its link stands and the node has answered over it until that link falls, however soon the address answers, and the session and the live session go on over whichever leads to the node then, as a read still unanswered and a socket still opening do, asked again there, while what may have been done already, a frame sent, an upload or a call on a lane, ends where it began; while it carries nothing, the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, and the two race again once a request over the way fails, the address takes no connection, or a socket opens where the address carried (the session, before it asks what the node serves), ends or is dropped; a node of this computer stays at its address; a base with no address, `*.invalid`, is asked over its way alone; `Client::at` asks an address itself, whoever answers there, as founding does) |
-| `crates/reach` | Unix only, behind host feature `reach` (the desktop on macOS and Linux, the iPhone): this device as a halo endpoint, one per node it tends, introduced to the node by a coordinator its signed access info names (`node_seal::reach`), with no relay, over two sockets, one for IPv4 and its door (core's `halo::door`) for a node with an address on IPv6; its lane table lists the one lane it opens, `ducktape/halo`, since a halo opens no other; each node's link is a way the client opens in this process, with no socket file, and is told of as it stands and falls, and `Reaching` says which step failed when none opens; a halo whose socket the system took back, or which the node turned down with another of this device's proofs left to say (its account's first, which the key seated on a network signs for each of its nodes, and another key anew once it is seated; then its invite's), is followed by another, as is one whose link no longer carries when the app comes back from the background or the computer from sleep (the link itself is asked, so one a call kept alive stays, and it goes once it is silent and the other is linked), and a proof or coordinators learned while linked leave the link; a device that moves to another network, as from Wi-Fi to LTE, or whose node falls silent on the link, as where a router between them started again and nobody was told, has the coordinators introduce it again at once, before its old link ends, and is `Seeking` until another holds or the old one is answered on again; the phone shows its link to the node in use, and what that node's router did, in two rows under the node in its Settings › Networks (`crates/phone/src/shell/direct.rs`), and the host keeps what the node last said of its door with the node's record for when no link stands (`crates/host/src/backend/door.rs`); what a view follows on another computer's lane (`lane.follow`) goes over a second halo on the same key, one per network, started when something is first asked that way (`crates/reach/src/computers.rs`): the first thing asked of a computer has the coordinators introduce it there with the account's proof, the node carries what is asked until that link holds, and what is asked once it ended, or none opened, has another introduced; one whose computer falls silent on it ends, and what was heard on it goes on through the node; an attempt at the node leaves those links alone, and another key seated, the app's coming back or the computer's waking ends them all |
+| `crates/noded-client` | a client of the node's `/v1`, whose messages and signed frame are core's `node-wire` and `abi` crates themselves, and the flows onto an account, and any program asked and sent ops in its own JSON (`crates/noded-client/src/programs.rs`); shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); every follow of a node's programs and every reader of its heads shares one session of this process (`crates/noded-client/src/session.rs`), or a socket each where the node names no `session_follows`, and every request goes over connections kept there for all clients of the node (HTTP/2 where it is offered), however long they rest; natively a socket ends once its own address is taken from this computer (`crates/rt/src/net.rs`), and all that stood to a node is opened anew after the computer slept; a read's pass goes in the `ducktape-read` header, or among the subprotocols of a browser's socket, which can set no header, and never in a URL, which a proxy logs; natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the way carries the base from when its link stands and the node has answered over it until that link falls, however soon the address answers, and the session and the live session go on over whichever leads to the node then, as a read still unanswered and a socket still opening do, asked again there, while what may have been done already, a frame sent, an upload or a call on a lane, ends where it began; while it carries nothing, the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, or, where an account holds the key this device links by, the network's first block, and the two race again once a request over the way fails, the address takes no connection, or a socket opens where the address carried (the session, before it asks what the node serves), ends or is dropped; a node of this computer stays at its address; a base with no address, `*.invalid`, is asked over its way alone; `Client::at` asks an address itself, whoever answers there, as founding does) |
+| `crates/reach` | Unix only, behind host feature `reach` (the desktop on macOS and Linux, the iPhone): this device as a halo endpoint, one per node it tends, introduced to the node by a coordinator its signed access info names (`node_seal::reach`), with no relay, over two sockets, one for IPv4 and its door (core's `halo::door`) for a node with an address on IPv6; its lane table lists the one lane it opens, `ducktape/halo`, since a halo opens no other; each node's link is a way the client opens in this process, with no socket file, and is told of as it stands and falls, and `Reaching` says which step failed when none opens; a halo whose socket the system took back, or which the node turned down with another of this device's proofs left to say (its account's first, which the key seated on a network signs for each of its nodes, and another key anew once it is seated; then its invite's), is followed by another, as is one whose link no longer carries when the app comes back from the background or the computer from sleep (the link itself is asked, so one a call kept alive stays, and it goes once it is silent and the other is linked), and a proof or coordinators learned while linked leave the link; a device that moves to another network, as from Wi-Fi to LTE, or whose node falls silent on the link, as where a router between them started again and nobody was told, has the coordinators introduce it again at once, before its old link ends, and is `Seeking` until another holds or the old one is answered on again; the phone shows its link to the node in use, and what that node's router did, in two rows under the node in its Settings › Networks (`crates/phone/src/shell/direct.rs`), and the host keeps what the node last said of its door with the node's record for when no link stands (`crates/host/src/backend/door.rs`); what a view follows on another computer's lane (`lane.follow`) goes over a second halo on the same key, one per network, started when something is first asked that way (`crates/reach/src/computers.rs`): the first thing asked of a computer has the coordinators introduce it there with the account's proof, the node carries what is asked until that link holds, and what is asked once it ended, or none opened, has another introduced; one whose computer falls silent on it ends, and what was heard on it goes on through the node; an attempt at the node leaves those links alone, and another key seated, the app's coming back or the computer's waking ends them all; a network opened by its link is found and kept by `crates/reach/src/found.rs` (A network opened by its link, below) |
 | `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`, `blocking_on`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: its number, the local offset, pages, resident memory); with `tls`, natively, the TLS every client socket speaks (`crates/rt/src/tls.rs`: rustls on ring with the webpki roots, whatever providers rustls was built with); tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`); std's own process number, clocks, threads and temporary folder panic in a page, which stops it for good, so `ops/web/clippy.toml` refuses them in all code built for one |
-| `publisher.env`, `crates/publisher` | who publishes this app: where it looks for updates, the key a release is signed by, the page a passkey belongs to, the site whose links phones open and the Apple team, each written once in `publisher.env`; the crate hands them to the Rust code, and the release scripts and workflow read the file (Another publisher, below) |
+| `publisher.env`, `crates/publisher` | who publishes this app: where it looks for updates, the key a release is signed by, the page a passkey belongs to, the site whose links phones open, the introducer a network's link is looked up at and the Apple team, each written once in `publisher.env`; the crate hands them to the Rust code, and the release scripts and workflow read the file (Another publisher, below) |
 | `crates/locale` | the app's own words in every language it speaks (`Tongue`, `Words`, `Phrase`, the packs' `sentences!`, and `Told`, a refusal of its own on an `io::Error`), below every crate that says something to a person, so that a sentence in one language does not compile; what a view's manifest shows (its name, its group, its places, what it makes) is a `Phrase` too, drawn in the reader's language and known, sorted and asked for by its English; `crates/locale/src/bare.rs` reads out of the sources what no type can hold |
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
 | `crates/page-reader` | behind host feature `page-reader` (the desktop and the phone): what a web page says of itself in its Open Graph tags, read as a link preview is, with GETs that carry nothing of the person, over `https://` alone, by no proxy and only from an address anyone on the internet reaches (`ducktape_artifact_fence::reachable`), so a page of the person's own network is never read; each redirect is a request of its own, checked anew, and the page's picture is decoded and written again as a JPEG no larger than a preview needs |
@@ -744,7 +753,9 @@ or their builds take this publisher's updates and trust this publisher's key.
 node it installs; `RELEASE_KEY`, the public half of the key its releases are signed by;
 `AUTH_PAGE`, the page a passkey belongs to, whose `/.well-known/webauthn` lists the addresses a web
 page offers passkeys at and lets any page read it; `SITE`, whose links phones open and whose
-`/cards/duck.jpg` a pasted link to the web page shows; and `APPLE_TEAM`.
+`/cards/duck.jpg` a pasted link to the web page shows; `INTRODUCER_KEY` and `INTRODUCER_AT`, the
+introducer a network's link is looked up at when the link names none, which should be the one
+networks founded with this app list; and `APPLE_TEAM`.
 `tools/dep-gate.sh` refuses a second copy of any of them. A new release key starts a chain of its
 own, so `crates/updater/release-keys.json` goes back to `[]` with it.
 
@@ -786,6 +797,39 @@ blocks are read out of `/v1/health`. Nothing is added to that file, and it goes 
 A view from before `chain.ask` asks by the names it had, which view-wire turns into this one as its
 frame hands them over (`crates/host/src/runtime/view/older.rs`).
 
+## A network opened by its link
+
+`duck://tls-65e87242` is the whole of what a person needs to open a network, typed, pasted, scanned or
+pressed. `crates/host/src/backend/opening.rs` alone reads what opens a network, and every screen asks it. The
+link names the network by its label and eight digits of its first block, and after a `#` it may carry an
+invite's secret or say that it adds a device of one's own. A link to a page or a room of a network this
+device keeps no node of opens that network's own link first, and the page once the person is in
+(`KnownState::opens_first`).
+
+No address is in it. The device asks the introducer, the one of `publisher.env` or those the link names, which
+computer runs the network now, and gets a card: the network's first block, the computers that run it, and
+whether anyone may join, signed by one of them. A card opens the network only where it holds the computers this
+device goes by, or follows on from them: those it last saw there, or those its invite names. A bare link takes
+the introducer's word for them. An invite never replaces what an account's device knows. Where all of a network's
+computers were replaced at once, none signs for the next, so the screen says that others run it now, and the person
+forgets the network there before they open a new invite. Where the network takes new people by invite and the link brings none, the
+person reads that before any of its computers hears of this device.
+
+Until an account there lets the device in, the introducer carries its link to that computer, and the node
+answers what a private network answers an outsider: enough to make an account, to be added to one, or to show
+an invite (`crates/host/src/session/node/by_link.rs`). The person's account then holds the key this device links
+by, a key of its own on each network, and from then on the two link directly, with no introducer between them.
+Taking the device off the account ends that too. Where that computer doesn't answer later, another that runs
+the network is looked up the same way, with nothing to ask the person (`crates/reach/src/found.rs`). An invite
+made on a device let in so is that same link with a fresh secret in it; made anywhere else, where no introducer
+may know the network, it is the node's access info (`by_link::link_into`).
+
+What is known of it stands in the network's record (`ByLink`, `crates/host/src/backend/networks.rs`), whose node
+goes by the URL `https://tls-65e87242.invalid`, which no address answers. A device that came in by a node's
+access info moves over by itself once its account is open and the link leads to the network
+(`by_link::lets_in`, [docs/moves.md](docs/moves.md)). A page in a browser opens no network by its link, since
+it can hold no such connection.
+
 ## Whose halo runs here
 
 A computer takes part in a network's halo work once. Where it runs a node of the network, that node
@@ -822,10 +866,11 @@ While a network is being ended here, from whichever window, the app's halo answe
 this computer until the network let it go, and from the first step on this computer the app starts none
 (`Endings::takes_off`): a halo started then would put the computer back on the list it just left. When somebody asks on the network that this computer starts again (halo's
 `start_again`, whose README says who may), the app runs it once more in its place, on the same thread and
-workspace, and tells it the height it was asked at (`Runs::served`, `src/backend/halos.rs`). A new halo joins by the way this app reaches the node
-(`Session::joined_by`): the node's access info where the app's own link to it is open, else its address. The
-account signed in here vouches for the halo's own key (`contract::Vouch`), so a network none of whose
-validators names an address, as one kept at home is, lets it in.
+workspace, and tells it the height it was asked at (`Runs::served`, `src/backend/halos.rs`). A new halo joins by the way this app reaches the network
+(`Session::joined_by`): the network's link where the app found the network by it, the node's access info where
+the app's own link to that node is open, else its address. The account signed in here lets it in
+(`contract::LetsIn`), so it joins a network none of whose validators names an address, as one kept at home:
+for the link the account holds the halo's key, and for the other two it vouches for that key to the one node.
 
 ## A halo's door
 

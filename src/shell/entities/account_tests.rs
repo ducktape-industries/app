@@ -11,7 +11,7 @@ use crate::ui::layout::Content;
 use ducktape_host::backend::join::Next;
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::tests::{join_request, joining};
-use ducktape_host::session::{Approving, Linking, Standing};
+use ducktape_host::session::{Approving, ComingIn, Linking, Standing};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 use noded_client::identity::Missed;
 use noded_client::join::{Unjoined, failed};
@@ -222,6 +222,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
                     testkit(),
                     backend::RpcClient::new(UNREACHABLE_NODE),
                     seat,
+                    ComingIn::Done,
                     cx,
                 );
             },
@@ -954,6 +955,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
             "testkit".into(),
             backend::RpcClient::new(UNREACHABLE_NODE),
             seat,
+            ComingIn::Done,
             cx,
         )
     });
@@ -973,6 +975,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
             "testkit+200".into(),
             backend::RpcClient::new(UNREACHABLE_NODE),
             seat,
+            ComingIn::Done,
             cx,
         )
     });

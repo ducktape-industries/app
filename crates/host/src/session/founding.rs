@@ -5,11 +5,11 @@ use ducktape_locale::{InEach, Phrase, Tongue, phrase};
 use std::sync::Arc;
 
 use super::{
-    Account, GivenUp, Identified, Link, Screen, Session, SessionState, Slice, Teardown,
-    TeardownEvent, on_runtime, spawn_on_runtime,
+    Account, GivenUp, Identified, Link, Screen, Session, SessionState, Slice, StatusSource,
+    Teardown, TeardownEvent, on_runtime, spawn_on_runtime,
 };
-use crate::backend::address_client;
 use crate::backend::founding::{founder_key, held_founder_key};
+use crate::backend::{NodeStatus, address_client};
 use crate::contract::{Fetched, Release, Started};
 use crate::teardown::{Found, Over};
 use ducktape_founding::opening::{Arrival, Lookup, Opening};
@@ -1310,23 +1310,21 @@ impl Founding {
         self.call = Some(spawn_on_runtime(cx, founded(), move |this, result, cx| {
             this.call = None;
             match result {
-                Ok(status) => this.identified(
-                    Identified {
-                        origin,
-                        source,
-                        status,
-                    },
-                    cx,
-                ),
+                Ok(status) => this.identified(origin, source, status, cx),
                 Err(error) => this.fail(error.said(), cx),
             }
         }));
     }
 
-    fn identified(&mut self, node: Identified, cx: &mut Context<Self>) {
+    fn identified(
+        &mut self,
+        origin: String,
+        source: StatusSource,
+        status: NodeStatus,
+        cx: &mut Context<Self>,
+    ) {
         let Some(founder) = &self.founder else { return };
-        let status = &node.status;
-        let chain = crate::runtime::chain_of(status);
+        let chain = crate::runtime::chain_of(&status);
         let opened = Opening::identify(
             &founder.consent,
             &status.network,
@@ -1337,7 +1335,7 @@ impl Founding {
         match opened {
             Ok(opening) => {
                 self.opening = Some(opening);
-                cx.emit(node);
+                cx.emit(Identified::by(origin, source, status));
             }
             Err(why) => self.fail(why, cx),
         }

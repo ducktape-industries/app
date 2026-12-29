@@ -59,7 +59,7 @@ async fn serving<F: Future<Output = ()> + Send + 'static>(
 }
 
 /// A node that closes no connection, and names nothing it serves beyond the contract.
-async fn node(mut stream: TcpStream) {
+async fn node(mut stream: impl AsyncRead + AsyncWrite + Unpin) {
     while asked(&mut stream).await {
         let none = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
         stream.write_all(none).await.unwrap();
@@ -209,6 +209,40 @@ async fn every_client_of_a_node_asks_over_the_one_connection_until_it_is_let_go(
         assert_eq!(opened.load(Ordering::SeqCst), so_far);
         clients[0].connects_anew();
     }
+}
+
+struct Opened(Arc<AtomicUsize>);
+
+impl Opener for Opened {
+    fn open(&self) -> crate::ways::Opened {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let (near, far) = tokio::io::duplex(4096);
+        tokio::spawn(node(far));
+        Box::pin(async move { Ok(Box::new(near) as Box<dyn Carried>) })
+    }
+
+    fn links(&self, _: bool) -> crate::ways::Links {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_client_asks_over_the_one_stream_of_a_way_until_it_is_let_go() {
+    const BASE: &str = "https://kept.invalid";
+    let _stopped = stopped_clock();
+    let opened = Arc::<AtomicUsize>::default();
+    let opener: Arc<dyn Opener> = Arc::new(Opened(opened.clone()));
+    crate::ways::hold(BASE, opener.clone(), At::Nowhere);
+    let client = Client::new(BASE);
+    for so_far in 1..=2 {
+        for _ in 0..2 {
+            client.capabilities().await.unwrap();
+            passes(TO_SETTLE).await;
+        }
+        assert_eq!(opened.load(Ordering::SeqCst), so_far);
+        client.connects_anew();
+    }
+    crate::ways::release(BASE, &opener);
 }
 
 #[tokio::test]

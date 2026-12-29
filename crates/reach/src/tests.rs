@@ -105,7 +105,7 @@ async fn a_way_whose_reach_has_stopped_opens_nothing() {
 
 pub(crate) const HALO: u16 = 9100;
 const MEETING: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
-const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
+pub(crate) const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
 pub(crate) const AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 9);
 const SILENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
 const ELSEWHERE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 11);
@@ -135,7 +135,7 @@ impl halo::Admission for Inviting {
     }
 }
 
-fn behind(kind: Kind, public: Ipv4Addr, internet: &Internet) -> Udp {
+pub(crate) fn behind(kind: Kind, public: Ipv4Addr, internet: &Internet) -> Udp {
     let router = Router::new(kind, public, internet);
     router.behind(HALO).unwrap().into()
 }
@@ -152,22 +152,37 @@ pub(crate) struct Home {
 }
 
 const NODE: u64 = 2;
+const MET_BY: u64 = 1;
+const CARRIES: halo::Carries = halo::Carries {
+    at_once: 8,
+    bytes_each: 8 << 20,
+};
+
+pub(crate) fn meeting(context: &runtime::Context, internet: &Internet) -> halo::Coordinator {
+    halo::Coordinator::start(
+        &context.child("meeting"),
+        PrivateKey::from_seed(MET_BY),
+        behind(Kind::Open, MEETING, internet),
+        halo::Introducer::unkept(CARRIES),
+    )
+    .unwrap()
+}
+
+/// Where `meeting` is found.
+pub(crate) fn introducer() -> Coordinator {
+    Coordinator {
+        key: bytes(&PrivateKey::from_seed(MET_BY)),
+        at: format!("{MEETING}:{HALO}"),
+    }
+}
 
 pub(crate) async fn home(context: &runtime::Context, internet: &Internet) -> Home {
-    let [meeting, node] = [1, NODE].map(PrivateKey::from_seed);
-    let coordinator = halo::Coordinator::start(
-        &context.child("meeting"),
-        meeting.clone(),
-        behind(Kind::Open, MEETING, internet),
-    )
-    .unwrap();
+    let node = PrivateKey::from_seed(NODE);
+    let coordinator = meeting(context, internet);
     let access = Access {
         node: bytes(&node),
         chain: "home-1".to_owned(),
-        coordinators: vec![Coordinator {
-            key: bytes(&meeting),
-            at: format!("{MEETING}:{HALO}"),
-        }],
+        coordinators: vec![introducer()],
         sequence: 1,
     };
     let pass = Pass::inviting(access.sign(&node));
@@ -223,6 +238,16 @@ async fn quiet_member(context: &runtime::Context, internet: &Internet, pass: &Pa
     let Ok(asked) = member.plane().streams(halo_lane::LANE, WAITING) else {
         panic!("the lane is bound once");
     };
+    answers(asked);
+    let coordinators = seats(&pass.signed.access.coordinators);
+    let meeting = coordinators[0].key.clone();
+    member.coordinate(coordinators);
+    member.linked(&meeting).await;
+    held(&member, &meeting).await;
+    member
+}
+
+pub(crate) fn answers(asked: halo::Streams<Arc<halo::Links>>) {
     tokio::spawn(async move {
         while let Some(asked) = asked.accept().await {
             tokio::spawn(async move {
@@ -235,12 +260,6 @@ async fn quiet_member(context: &runtime::Context, internet: &Internet, pass: &Pa
             });
         }
     });
-    let coordinators = seats(&pass.signed.access.coordinators);
-    let meeting = coordinators[0].key.clone();
-    member.coordinate(coordinators);
-    member.linked(&meeting).await;
-    held(&member, &meeting).await;
-    member
 }
 
 /// Returns once `meeting` holds its end of `member`'s link: it has answered what `member` asked over
@@ -260,7 +279,7 @@ struct Away {
     reported: watch::Receiver<Reaching>,
 }
 
-fn linked(now: &Reaching) -> bool {
+pub(crate) fn linked(now: &Reaching) -> bool {
     *now == Reaching::Linked
 }
 
@@ -318,7 +337,7 @@ async fn streamed(halo: &Halo, node: &PublicKey) -> impl AsyncRead + AsyncWrite 
     }
 }
 
-async fn answered(way: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
+pub(crate) async fn answered(way: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
     asked(way).await.unwrap();
 }
 

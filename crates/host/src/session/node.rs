@@ -3,8 +3,8 @@
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
 use super::{
-    Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Silence, Slice,
-    Wearer, on_runtime, spawn_on_runtime,
+    Account, AccountEvent, AccountState, Chain, ComingIn, Down, Known, KnownState, LocalNodes,
+    Screen, Silence, Slice, Wearer, on_runtime, spawn_on_runtime,
 };
 #[cfg(feature = "reach")]
 use crate::backend::reach::Reaching;
@@ -12,7 +12,7 @@ use crate::backend::{self, NetworkPlace};
 use crate::runtime::{Roster, SaysAway, notify};
 use ducktape_locale::{Phrase, Tongue, Words};
 #[cfg(feature = "reach")]
-use ducktape_reach::Unmet;
+use ducktape_reach::{Nowhere, Unmet};
 use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, StreamExt as _};
@@ -25,6 +25,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use view_wire::methods::NetworkWords;
+
+#[cfg(feature = "reach")]
+mod by_link;
 
 /// The session's compared value.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,12 +88,14 @@ pub enum Direct {
 
 #[cfg(feature = "reach")]
 impl Direct {
-    pub(super) fn of(reaching: &Reaching) -> Self {
+    pub(super) fn of(reaching: &Reaching, network: &Phrase) -> Self {
         let steps: &[(String, Unmet)] = match reaching {
-            Reaching::Seeking => return Self::Opening,
+            Reaching::Seeking | Reaching::Named | Reaching::Carried => return Self::Opening,
             Reaching::Linked => return Self::Open,
             Reaching::Offline => return Self::Offline,
-            Reaching::Unstarted(_) => &[],
+            Reaching::Nowhere(Nowhere::Away) => return Self::Absent,
+            Reaching::Nowhere(Nowhere::Unasked) => return Self::Unlisted,
+            Reaching::Nowhere(_) | Reaching::Unstarted(_) => &[],
             Reaching::Unmet(steps) => steps.as_slice(),
         };
         let came_to = |step: Unmet| steps.iter().any(|(_, unmet)| *unmet == step);
@@ -98,7 +103,7 @@ impl Direct {
         let inside = came_to(Unmet::Undialed { inside: true });
         let own_words = came_to(Unmet::Declined) || (inside && asks_leave);
         if own_words {
-            return Self::Failed(backend::reach::unreached(reaching));
+            return Self::Failed(backend::reach::unreached(reaching, network));
         }
         let met = inside || came_to(Unmet::Undialed { inside: false });
         let is_unanswered =
@@ -107,7 +112,7 @@ impl Direct {
             (true, _) => Self::Barred,
             (false, true) => Self::Absent,
             (false, false) if is_unanswered => Self::Unlisted,
-            (false, false) => Self::Failed(backend::reach::unreached(reaching)),
+            (false, false) => Self::Failed(backend::reach::unreached(reaching, network)),
         }
     }
 }
@@ -200,7 +205,39 @@ fn not_kept() -> Phrase {
     phrase!(could_not_save_verification_setting)
 }
 
+/// What a person opens a network with here, as the field that takes it says: its name, what one looks like, and where a
+/// person has it from.
+pub struct OpenedBy {
+    pub asked: Phrase,
+    pub example: Phrase,
+    pub hint: Phrase,
+}
+
+pub const OPENED_BY: OpenedBy = match backend::READS_ACCESS {
+    true => OpenedBy {
+        asked: crate::sentences::network_link_or_address,
+        example: crate::sentences::duck_home_net_5f3a9c21,
+        hint: crate::sentences::someone_on_network_can_tell,
+    },
+    false => OpenedBy {
+        asked: crate::sentences::node_address,
+        example: crate::sentences::node_example_com,
+        hint: crate::sentences::domain_or_host_and_port,
+    },
+};
+
 impl SessionState {
+    /// What went wrong at the account step: with what was asked there last, else that nothing leads to a network this
+    /// device is outside of.
+    pub fn told_at_the_account_step(&self, account: &AccountState) -> Phrase {
+        let is_outside = account.coming_in != ComingIn::Done;
+        let unled = self.link.lost().filter(|_| is_outside);
+        match account.error.is_empty() {
+            true => unled.unwrap_or_default(),
+            false => account.error.clone(),
+        }
+    }
+
     /// The state at launch: the last node `known` names in the address
     /// field, else nothing.
     pub fn booted(known: &KnownState) -> Self {
@@ -297,10 +334,24 @@ pub struct Elsewhere {
     pub answered: Option<(StatusSource, backend::NodeStatus)>,
 }
 
+/// The node at `origin` is of `chain`. `answered` is what it said, or none where the network is known by its card alone.
+#[derive(Clone)]
 pub struct Identified {
     pub origin: String,
     pub source: StatusSource,
-    pub status: backend::NodeStatus,
+    pub chain: String,
+    pub answered: Option<backend::NodeStatus>,
+}
+
+impl Identified {
+    pub fn by(origin: String, source: StatusSource, status: backend::NodeStatus) -> Self {
+        Self {
+            origin,
+            source,
+            chain: crate::runtime::chain_of(&status),
+            answered: Some(status),
+        }
+    }
 }
 
 /// Where a status comes from: the node's `/v1/status`, or a test's answer.
@@ -319,6 +370,9 @@ pub type HeadsSource =
 pub type AccessSource =
     Rc<dyn Fn(Option<u64>) -> LocalBoxFuture<'static, Result<String, noded_client::Error>>>;
 
+/// What a node says of its network (`/v1/card`): none where it says nothing of it, or did not answer.
+pub type CardAnswer = LocalBoxFuture<'static, Option<backend::Card>>;
+
 /// What a node says of its door once its router answered: none where it has none.
 pub type DoorAnswer =
     LocalBoxFuture<'static, Result<Option<noded_client::wire::HaloDoor>, noded_client::Error>>;
@@ -326,16 +380,17 @@ pub type DoorAnswer =
 /// The client a network's account, runtime and halo ask the node at an origin through.
 pub type ClientSource = Rc<dyn Fn(&backend::NetworkSeat, &str) -> backend::RpcClient>;
 
-/// How a session reaches a node: the status asks, the heads, the access info, the door and the
-/// client of the node this device follows at each origin, the status of whatever node answers
-/// at an address itself, and the word that this device's own links may have ended, which has the
-/// way to each node looked for anew.
+/// How a session reaches a node: the status asks, the heads, the access info, the card, the door and
+/// the client of the node this device follows at each origin, the status of whatever node answers at
+/// an address itself, and the word that this device's own links may have ended, which has the way to
+/// each node looked for anew.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
     pub address: Rc<dyn Fn(&str) -> StatusSource>,
     pub heads: Rc<dyn Fn(&str) -> HeadsSource>,
     pub access: Rc<dyn Fn(&str) -> AccessSource>,
+    pub card: Rc<dyn Fn(&str) -> CardAnswer>,
     pub door: Rc<dyn Fn(&str) -> DoorAnswer>,
     pub client: ClientSource,
     pub links_may_have_ended: Rc<dyn Fn()>,
@@ -359,6 +414,7 @@ impl Reach {
             address: Rc::new(Session::address_source),
             heads: Rc::new(Session::heads_source),
             access: Rc::new(Session::access_source),
+            card: Rc::new(Session::card_answer),
             door: Rc::new(Session::door_answer),
             client: Rc::new(client),
             links_may_have_ended: Rc::new(|| {
@@ -447,9 +503,12 @@ pub struct Session {
     #[cfg(feature = "reach")]
     vouching: Option<Vouching>,
     #[cfg(feature = "reach")]
+    letting_in: Option<by_link::LettingIn>,
+    #[cfg(feature = "reach")]
     direct: Option<Task<()>>,
     #[cfg(feature = "reach")]
     door: Option<Task<()>>,
+    card: Option<Task<()>>,
     asking: Option<Task<()>>,
     heard: Vec<Task<()>>,
     /// Goes with the session: a client of the network may outlive it, on any thread.
@@ -531,9 +590,12 @@ impl Session {
             #[cfg(feature = "reach")]
             vouching: None,
             #[cfg(feature = "reach")]
+            letting_in: None,
+            #[cfg(feature = "reach")]
             direct: None,
             #[cfg(feature = "reach")]
             door: None,
+            card: None,
             asking: None,
             heard: Vec::new(),
             _refusals: refusals,
@@ -595,6 +657,11 @@ impl Session {
     #[cfg(all(test, feature = "reach"))]
     pub(super) fn links_looked_for_through(&mut self, links_may_have_ended: impl Fn() + 'static) {
         self.reach.links_may_have_ended = Rc::new(links_may_have_ended);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn card_through(&mut self, card: impl Fn() -> CardAnswer + 'static) {
+        self.reach.card = Rc::new(move |_: &str| card());
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -815,6 +882,17 @@ impl Session {
         })
     }
 
+    #[cfg(feature = "known-by")]
+    fn card_answer(origin: &str) -> CardAnswer {
+        let client = backend::rpc_client(origin);
+        async move { client.card().await.ok() }.boxed_local()
+    }
+
+    #[cfg(not(feature = "known-by"))]
+    fn card_answer(_: &str) -> CardAnswer {
+        std::future::ready(None).boxed_local()
+    }
+
     fn door_answer(origin: &str) -> DoorAnswer {
         let client = backend::rpc_client(origin);
         async move { client.halo_door(true).await }.boxed_local()
@@ -907,9 +985,17 @@ impl Session {
             },
             cx,
         );
+        if self.is_outside(cx) {
+            return;
+        }
         let seat = self.keys.of(&chain, &self.state.network);
         let client = (self.reach.client)(&seat, &origin);
         self.hand_runtime(&client, &seat, cx);
+    }
+
+    /// Whether no account let this device into the network in hand yet, whose node answers it only what coming in takes.
+    pub(super) fn is_outside(&self, cx: &gpui_kit::App) -> bool {
+        self.account.read(cx).get().coming_in != ComingIn::Done
     }
 
     fn verifies_as_chosen(&mut self, origin: &str, kept: bool, cx: &mut Context<Self>) -> bool {
@@ -980,13 +1066,15 @@ impl Session {
         }
     }
 
-    /// The node the typed text names: an address, or access info a person brought, which this
-    /// device keeps and reaches the node by from anywhere.
+    /// The node the typed text names: an address, or one of the network that a link or access info a
+    /// person brought opens, which this device keeps and reaches the node by from anywhere.
     pub fn typed(&mut self, cx: &mut Context<Self>) -> Option<Typed> {
-        let typed = noded_client::endpoint::endpoint_origin(&self.state.endpoint)
-            .map(Typed::Address)
-            .ok_or(noded_client::endpoint::ENDPOINT_REFUSAL)
-            .or_else(|refusal| self.opened_access(refusal, cx).map(Typed::Node));
+        let typed = match self.opened(cx) {
+            Some(opened) => opened.map(Typed::Node),
+            None => noded_client::endpoint::endpoint_origin(&self.state.endpoint)
+                .map(Typed::Address)
+                .ok_or(noded_client::endpoint::ENDPOINT_REFUSAL),
+        };
         match typed {
             Ok(typed) => Some(typed),
             Err(refusal) => {
@@ -1003,22 +1091,16 @@ impl Session {
     }
 
     #[cfg(feature = "reach")]
-    fn opened_access(&mut self, refusal: Phrase, cx: &mut Context<Self>) -> Result<String, Phrase> {
-        let pass = match backend::access_pasted(&self.state.endpoint) {
-            Some(Ok(pass)) => pass,
-            None => return Err(refusal),
-            Some(Err(unread)) => {
-                return Err(phrase!(this_access_info_does_not, unread));
-            }
-        };
-        let origin = backend::open_access(pass);
+    fn opened(&mut self, cx: &mut Context<Self>) -> Option<Result<String, Phrase>> {
+        let brought = backend::brought(&self.state.endpoint)?;
+        let origin = brought.and_then(backend::Brought::opened);
         self.known.update(cx, |known, cx| known.reread(cx));
-        Ok(origin)
+        Some(origin)
     }
 
     #[cfg(not(feature = "reach"))]
-    fn opened_access(&mut self, refusal: Phrase, _: &mut Context<Self>) -> Result<String, Phrase> {
-        Err(refusal)
+    fn opened(&mut self, _: &mut Context<Self>) -> Option<Result<String, Phrase>> {
+        None
     }
 
     /// Reaches the node at `origin`: its first status answers, and the
@@ -1041,6 +1123,10 @@ impl Session {
             tracing::info!(target: "ducktape::perf", since_start_ms = elapsed.as_secs_f64() * 1000.0, "join_start");
         }
         self.aim(&origin, &source, false, cx);
+        #[cfg(feature = "reach")]
+        if self.goes_by_its_link(&origin, cx) {
+            return;
+        }
         let saved = self.known.read(cx).get().node(&origin);
         if !self.state.connected
             && let Some(saved) = saved
@@ -1058,6 +1144,10 @@ impl Session {
 
     pub fn identify(&mut self, origin: String, source: StatusSource, cx: &mut Context<Self>) {
         self.aim(&origin, &source, true, cx);
+        #[cfg(feature = "reach")]
+        if self.goes_by_its_link(&origin, cx) {
+            return;
+        }
         let work = source();
         self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.identified(origin, source, answer, cx)
@@ -1105,11 +1195,7 @@ impl Session {
         match answer {
             Ok(status) => {
                 self.let_go(cx);
-                cx.emit(Identified {
-                    origin,
-                    source,
-                    status,
-                })
+                cx.emit(Identified::by(origin, source, status))
             }
             Err(error) => self.unanswered(origin, error, cx),
         }
@@ -1160,7 +1246,7 @@ impl Session {
         self.let_go(cx);
         self.edit(
             |state| {
-                let pasted = backend::holds_access(&state.endpoint);
+                let pasted = backend::opens_a_network(&state.endpoint);
                 if backend::has_address(origin) | !pasted {
                     state.endpoint = addressed(origin);
                 }
@@ -1202,10 +1288,8 @@ impl Session {
                 }
             }
         });
-        self.edit(
-            |state| state.unreached = backend::reach::unreached(&now),
-            cx,
-        );
+        let unreached = backend::reach::unreached(&now, &self.network_at(origin, cx));
+        self.edit(|state| state.unreached = unreached, cx);
         if let Some(tried) = &mut self.tried {
             tried.heard = Some(heard);
             if now == Reaching::Linked {
@@ -1226,7 +1310,12 @@ impl Session {
             true => Way::OpenedMeanwhile,
             false => Way::Shut,
         };
-        self.edit(|state| state.unreached = backend::reach::unreached(now), cx);
+        let origin = tried.origin.clone();
+        let unreached = backend::reach::unreached(now, &self.network_at(&origin, cx));
+        self.edit(|state| state.unreached = unreached, cx);
+        if backend::by_link::told(&origin).is_some() {
+            return self.looked_up(&origin, now, cx);
+        }
         if !self.state.connecting {
             self.take_up(cx);
         }
@@ -1264,37 +1353,10 @@ impl Session {
         let Some(Ok(keyring)) = keyring.now_or_never() else {
             return;
         };
-        let network = saved.network.clone();
-        let seat = self.keys.of(&chain, &network);
-        let client = (self.reach.client)(&seat, origin);
-        if let Some(kept_ms) = self.known.read(cx).get().block_time_at(origin) {
-            client.presume_block_time(kept_ms);
-        }
-        let kept = self.attempt_choice.is_none_or(|verified| {
-            (self.known.clone()).update(cx, |known, cx| known.verify(&chain, origin, verified, cx))
-        });
-        if !self.verifies_as_chosen(origin, kept, cx) {
+        let in_hand = self.takes_in_hand(origin, &saved, keyring, ComingIn::Done, cx);
+        let Some((client, seat)) = in_hand else {
             return;
-        }
-        let other_chain = self.known.read(cx).get().shares_its_name(&chain);
-        let taken = seat.clone();
-        self.account.update(cx, |account, cx| {
-            account.take_up(keyring, client.clone(), taken, cx)
-        });
-        self.edit(
-            |state| {
-                state.connected_rpc = origin.to_owned();
-                state.direct = None;
-                state.network = network.clone();
-                state.founded = saved.founded;
-                state.genesis = saved.genesis;
-                state.chain = chain.clone();
-                state.other_chain = other_chain;
-                state.connected = true;
-                state.link = Link::Connected;
-            },
-            cx,
-        );
+        };
         if !self.hand_runtime(&client, &seat, cx) {
             return;
         }
@@ -1310,6 +1372,55 @@ impl Session {
         });
         self.confirming = true;
         self.look_at_its_node(cx);
+    }
+
+    /// The network of the node `saved` at `origin` in hand as this device knows it, that node asked nothing yet: the
+    /// client it is asked through, and its seat.
+    fn takes_in_hand(
+        &mut self,
+        origin: &str,
+        saved: &backend::RecentEndpoint,
+        keyring: String,
+        coming_in: ComingIn,
+        cx: &mut Context<Self>,
+    ) -> Option<(backend::RpcClient, backend::NetworkSeat)> {
+        let genesis = saved.genesis?;
+        let chain = crate::runtime::chain_named(&saved.network, &genesis);
+        let network = saved.network.clone();
+        let seat = self.keys.of(&chain, &network);
+        let client = (self.reach.client)(&seat, origin);
+        if let Some(kept_ms) = self.known.read(cx).get().block_time_at(origin) {
+            client.presume_block_time(kept_ms);
+        }
+        let kept = self.attempt_choice.is_none_or(|verified| {
+            (self.known.clone()).update(cx, |known, cx| known.verify(&chain, origin, verified, cx))
+        });
+        if !self.verifies_as_chosen(origin, kept, cx) {
+            return None;
+        }
+        let other_chain = self.known.read(cx).get().shares_its_name(&chain);
+        let taken = seat.clone();
+        self.account.update(cx, |account, cx| {
+            account.take_up(keyring, client.clone(), taken, coming_in, cx)
+        });
+        self.edit(
+            |state| {
+                state.connected_rpc = origin.to_owned();
+                state.direct = None;
+                if !backend::has_address(origin) {
+                    state.endpoint.clear();
+                }
+                state.network = network.clone();
+                state.founded = saved.founded;
+                state.genesis = saved.genesis;
+                state.chain = chain.clone();
+                state.other_chain = other_chain;
+                state.connected = true;
+                state.link = Link::Connected;
+            },
+            cx,
+        );
+        Some((client, seat))
     }
 
     /// Whether an answer from `origin` is the first of the network in hand, taken up as this device
@@ -1399,6 +1510,13 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         #[cfg(feature = "reach")]
+        if let Some(why) = backend::by_link::is_another(&origin, &status.genesis) {
+            if self.confirms(&origin) {
+                self.disconnect(cx);
+            }
+            return self.connect_failed(&origin, why, cx);
+        }
+        #[cfg(feature = "reach")]
         self.known.update(cx, |known, cx| {
             known.answered(&origin, &status.identity, cx)
         });
@@ -1416,20 +1534,42 @@ impl Session {
             return;
         }
         let keyring = backend::keyring_of(status.network.clone(), status.time, status.genesis);
-        let mut keyring = Box::pin(keyring);
-        if let Some(keyring) = keyring.as_mut().now_or_never() {
-            return self.keyring_bound(origin, source, status, keyring, cx);
+        let knows_its_computers =
+            (self.known.read(cx).get()).knows_the_computers_of(&status.genesis);
+        let card = match knows_its_computers {
+            true => std::future::ready(None).boxed_local(),
+            false => (self.reach.card)(&origin),
+        };
+        let both = futures::future::join(keyring, card);
+        let at = origin.clone();
+        let bound = move |this: &mut Self, (keyring, card), cx: &mut Context<Self>| {
+            this.keyring_bound(origin, source, status, (keyring, card), cx)
+        };
+        self.goes_on_with(&at, both, bound, cx);
+    }
+
+    /// Goes on `with` what `work` answers: at once where it does, else as the attempt for the node at `origin` still.
+    fn goes_on_with<T: 'static>(
+        &mut self,
+        origin: &str,
+        work: impl Future<Output = T> + 'static,
+        with: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let mut work = Box::pin(on_runtime(work));
+        if let Some(answer) = work.as_mut().now_or_never() {
+            return with(self, answer, cx);
         }
         self.edit(
             |state| {
                 state.connecting = true;
-                state.reaching = origin.clone();
+                state.reaching = origin.to_owned();
             },
             cx,
         );
-        self.connect = Some(spawn_on_runtime(cx, keyring, move |this, keyring, cx| {
+        self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.reached_for(cx);
-            this.keyring_bound(origin, source, status, keyring, cx)
+            with(this, answer, cx)
         }));
     }
 
@@ -1449,7 +1589,7 @@ impl Session {
         origin: String,
         source: StatusSource,
         status: backend::NodeStatus,
-        keyring: Result<String, Phrase>,
+        (keyring, card): (Result<String, Phrase>, Option<backend::Card>),
         cx: &mut Context<Self>,
     ) {
         let keyring = match keyring {
@@ -1472,13 +1612,17 @@ impl Session {
         if !self.verifies_as_chosen(&origin, kept, cx) {
             return;
         }
+        if let Some(card) = card {
+            let genesis = &status.genesis;
+            (self.known.clone()).update(cx, |known, cx| known.hears(genesis, &card, cx));
+        }
         self.attempt_choice = None;
         let known = self.known.read(cx).get();
         let signed_in = known.node(&origin).is_some_and(|node| node.signed_in);
         let other_chain = known.shares_its_name(&chain);
         let taken = seat.clone();
         let starts_afresh = self.account.update(cx, |account, cx| {
-            account.take_up(keyring, client.clone(), taken, cx)
+            account.take_up(keyring, client.clone(), taken, ComingIn::Done, cx)
         });
         self.confirming = false;
         self.edit(
@@ -1557,6 +1701,11 @@ impl Session {
             true => phrase!(who_has_not_answered_and_is_tried_on, who, device),
             false => phrase!(who_has_not_answered_yet, who),
         }
+    }
+
+    #[cfg(feature = "reach")]
+    fn network_at(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
+        self.known.read(cx).get().network_at(origin)
     }
 
     fn who(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
@@ -1684,8 +1833,25 @@ impl Session {
             })
             .await
         }));
+        self.hear_card(cx);
         self.follow_access(cx);
         self.follow_direct(cx);
+    }
+
+    /// The network's card as its node has it now: the introducers it lists may have changed, and who runs it.
+    fn hear_card(&mut self, cx: &mut Context<Self>) {
+        let Some(genesis) = self.state.genesis else {
+            return;
+        };
+        let card = (self.reach.card)(&self.state.connected_rpc);
+        self.card = Some(spawn_on_runtime(cx, card, move |this, card, cx| {
+            this.card = None;
+            if let Some(card) = card {
+                this.known
+                    .update(cx, |known, cx| known.hears(&genesis, &card, cx));
+                this.vouch(cx);
+            }
+        }));
     }
 
     pub fn joined_by(&self) -> Option<String> {
@@ -1706,9 +1872,14 @@ impl Session {
         if self.state.direct != Some(Direct::Open) {
             return None;
         }
-        let mut held = backend::held_access().into_iter();
-        let reached = held.find(|held| held.url == self.state.connected_rpc)?;
-        Some(reached.pass.write())
+        let url = &self.state.connected_rpc;
+        let link = backend::by_link::link_of_a_device(url);
+        let held = || {
+            let mut held = backend::held_access().into_iter();
+            let reached = held.find(|held| held.url == *url)?;
+            Some(reached.pass.write())
+        };
+        link.or_else(held)
     }
 
     #[cfg(not(feature = "reach"))]
@@ -1744,7 +1915,17 @@ impl Session {
 
     #[cfg(feature = "reach")]
     pub(super) fn direct_moved(&mut self, now: &Reaching, cx: &mut Context<Self>) {
-        let direct = Some(Direct::of(now));
+        if *now == Reaching::Linked {
+            self.is_linked();
+        }
+        if self.is_outside(cx) {
+            return self.outside_moved(now, cx);
+        }
+        if *now == Reaching::Named {
+            return self.turned_out(cx);
+        }
+        let network = self.network_at(&self.state.connected_rpc, cx);
+        let direct = Some(Direct::of(now, &network));
         let moved = self.edit(|state| state.direct = direct, cx);
         let is_explained_by_it =
             matches!(&self.state.link, Link::Away(known) if *known != Silence::Offline);
@@ -1791,8 +1972,13 @@ impl Session {
                     let _ = this.update(cx, |this, _| this.access = None);
                     return;
                 };
-                after = Some(pass.signed.access.sequence);
-                let told = this.update(cx, |this, cx| this.access_heard(pass, cx));
+                let is_anew = after.replace(pass.signed.access.sequence).is_some();
+                let told = this.update(cx, |this, cx| {
+                    this.access_heard(pass, cx);
+                    if is_anew {
+                        this.hear_card(cx);
+                    }
+                });
                 if told.is_err() {
                     return;
                 }
@@ -1818,6 +2004,9 @@ impl Session {
         let backend::KeySeat::Open(key) = seat.key_seat() else {
             return;
         };
+        if self.asks_to_be_let_in(&seat, &key, cx) {
+            return;
+        }
         let nodes = (self.known.read(cx).get()).unvouched(seat.chain(), &key);
         let is_under_way =
             (self.vouching.as_ref()).is_some_and(|out| out.key == key && out.nodes == nodes);
@@ -2034,6 +2223,11 @@ impl Session {
 
     /// That this device is offline stands until an ask says otherwise.
     fn reach_again(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "reach")]
+        {
+            self.letting_in = None;
+            backend::reach::renew(&self.state.connected_rpc);
+        }
         if self.state.link != Link::Away(Silence::Offline) {
             let link = self.explained(Link::Away(Silence::Unexplained), cx);
             self.edit(|state| state.link = link, cx);
@@ -2115,6 +2309,7 @@ impl Session {
                 self.falls_silent(cx);
                 self.follow = None;
                 self.access = None;
+                self.card = None;
                 self.asking = None;
                 self.heard.clear();
                 self.connects_anew();
@@ -2156,6 +2351,10 @@ impl Session {
         if !self.state.connected {
             return;
         }
+        #[cfg(feature = "reach")]
+        if self.is_outside(cx) {
+            return self.tries_again_from_outside(cx);
+        }
         match self.state.link {
             Link::Down(_) => self.bring_back_its_node(cx),
             Link::Connected => self.start_follow(true, cx),
@@ -2169,16 +2368,7 @@ impl Session {
         let _timed = timed();
         self.keeps_when_it_answered(cx);
         self.connect = None;
-        self.follow = None;
-        self.access = None;
-        #[cfg(feature = "reach")]
-        {
-            self.vouching = None;
-            self.direct = None;
-            self.door = None;
-        }
-        self.asking = None;
-        self.source = None;
+        self.asks_its_node_nothing();
         self.silent_since = None;
         self.let_go(cx);
         self.confirming = false;
@@ -2210,6 +2400,30 @@ impl Session {
         });
         self.screen
             .update(cx, |screen, cx| screen.set(Screen::Connect, cx));
+        self.takes_its_views_off();
+        if one_is_in_hand {
+            cx.emit(SessionEvent::LeftNetwork);
+        }
+    }
+
+    /// Whatever is asked of the node in hand, or waited for from it, is over.
+    fn asks_its_node_nothing(&mut self) {
+        self.follow = None;
+        self.access = None;
+        self.card = None;
+        #[cfg(feature = "reach")]
+        {
+            self.vouching = None;
+            self.letting_in = None;
+            self.direct = None;
+            self.door = None;
+        }
+        self.asking = None;
+        self.source = None;
+    }
+
+    /// The views are on no node from here on.
+    fn takes_its_views_off(&mut self) {
         if self.hands_runtime {
             self.network.disconnected();
         }
@@ -2218,9 +2432,6 @@ impl Session {
         self.client = None;
         self.armed = None;
         self.roster.clear();
-        if one_is_in_hand {
-            cx.emit(SessionEvent::LeftNetwork);
-        }
     }
 
     /// Another node from the switcher: reached first, and only once it

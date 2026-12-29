@@ -116,7 +116,7 @@ async fn a_standing_refused_to_its_reader_tells_whose_key_that_was() {
         key: node.signer().public_key(),
     };
     for pushed in [asked, moved] {
-        let (mut sent, mut parked) = (BTreeSet::new(), BTreeSet::new());
+        let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
         pushing.heard(pushed, &mut sent, &mut parked).await;
         assert_eq!(refusals.try_recv(), Ok(reader.clone()));
         assert!(refusals.try_recv().is_err());

@@ -12,6 +12,8 @@ pub(crate) enum Waited {
     OwnNode(Down),
     /// The network, which does not answer.
     Network(Link),
+    /// The network, which nothing leads to, and why.
+    Unled(Phrase),
     /// The node, which answered this instead of the key the account holds.
     Unsaid(Phrase),
 }
@@ -25,6 +27,7 @@ pub(crate) fn waited(key: &KeySeat, link: &Link, account_awaited: bool) -> Optio
             Some(Waited::Unsaid(why.clone()))
         }
         (Link::Connected, _) => None,
+        (Link::Disconnected(why), _) if account_awaited => Some(Waited::Unled(why.clone())),
         (away, _) if node_owes_the_key => Some(Waited::Network(away.clone())),
         _ => None,
     }
@@ -59,6 +62,15 @@ mod tests {
         assert_eq!(waited(&key, &down, true), own_node);
         assert_eq!(waited(&key, &down, false), None);
         assert_eq!(waited(&key, &Link::Away(Silence::Unexplained), true), None);
+    }
+
+    #[test]
+    fn an_account_awaited_of_a_network_nothing_leads_to_says_why() {
+        let key = KeySeat::Open("00".to_owned());
+        let why = Phrase::as_is("its computer is asleep");
+        let unled = Link::Disconnected(why.clone());
+        assert_eq!(waited(&key, &unled, true), Some(Waited::Unled(why)));
+        assert_eq!(waited(&key, &unled, false), None);
     }
 
     #[test]

@@ -373,10 +373,12 @@ impl<'a> Asking<'a> {
 
     pub(crate) async fn submit(&self, program: &str, op: Vec<u8>) -> Settled<()> {
         let signer = signer(self.want).await?;
+        let newest = self.status.anchor();
+        let anchor = self.client.anchor_near(newest).await.map_err(unreached)?;
         let frame = sign(
             &*signer,
             self.network().as_bytes(),
-            self.status.anchor(),
+            anchor,
             Some(salt()),
             program,
             op,

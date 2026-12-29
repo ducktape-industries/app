@@ -4,8 +4,8 @@
 //! for the app's own sentences too, and the app speaks with the first on the rail that has the reader's language.
 
 use super::SessionState;
-use crate::backend;
-use crate::locale::{self, Phrase, Tongue};
+use crate::backend::{self, ShortLink};
+use crate::locale::{self, Phrase, Tongue, Words};
 use crate::render::{FACE_SIDES, KeptPicture, LOGO_SIDES, Worn};
 use crate::runtime::{Network, pictures};
 use gpui_kit::{App, Context, Task};
@@ -22,6 +22,20 @@ pub enum Wearer {
     Network([u8; 32]),
     /// The account this device holds there.
     Holder([u8; 32]),
+}
+
+/// What its network's page says beside it, for a person to copy it or read it to somebody.
+impl ShortLink {
+    pub fn title(t: Tongue) -> Words {
+        say!(t, network_link)
+    }
+
+    pub fn does(&self, t: Tongue) -> Words {
+        match self.anyone_joins {
+            true => say!(t, type_it_on_any_phone_where_anyone_joins),
+            false => say!(t, type_it_on_any_phone),
+        }
+    }
 }
 
 impl Wearer {
@@ -134,10 +148,38 @@ impl KnownState {
         if backend::has_address(url) {
             return Phrase::as_is(noded_client::endpoint::address_now(url));
         }
+        self.network_at(url)
+    }
+
+    /// The network of the node at `url`, as a sentence names it.
+    pub fn network_at(&self, url: &str) -> Phrase {
         (self.node(url))
             .map(|node| node.network)
             .filter(|network| !network.is_empty())
             .map_or_else(|| UNNAMED, Phrase::as_is)
+    }
+
+    /// Whether the node at `url` is one its network's link leads this device to.
+    pub fn is_led_by_the_link(&self, url: &str) -> bool {
+        backend::is_led_by_the_link(&self.networks, url)
+    }
+
+    /// The link of the network of the node at `url`, where any other device finds that network by it.
+    pub fn link_of(&self, url: &str) -> Option<ShortLink> {
+        backend::short_link(&self.networks, url)
+    }
+
+    /// What opens `network` before a link to something in it does: none where this device keeps a node of it, or
+    /// opens no network by its link.
+    pub fn opens_first(&self, network: &ducklink::ChainId) -> Option<backend::BareLink> {
+        let kept = super::nodes_of_chain(&self.networks, &network.to_string());
+        backend::bare_link(network).filter(|_| kept.is_empty())
+    }
+
+    /// Whether this device knows by which computers the network of `genesis` is run.
+    pub(super) fn knows_the_computers_of(&self, genesis: &[u8; 32]) -> bool {
+        let mut networks = self.networks.iter();
+        networks.any(|record| record.genesis.as_ref() == Some(genesis) && record.seated.is_some())
     }
 
     /// The account this device last held on the network of the node at `url`.
@@ -274,7 +316,7 @@ impl Known {
         cx.observe_global::<locale::Languages>(Self::speak).detach();
         let moves = backend::network_moves::count();
         let state = KnownState::load();
-        tend_reach(&state);
+        tend(&state);
         let unread = state.unread_as_the_app_starts();
         let mut known = Self {
             state,
@@ -410,9 +452,28 @@ impl Known {
     /// `node` answered at `url`: what is held to reach another node there is let go.
     #[cfg(feature = "reach")]
     pub(super) fn answered(&mut self, url: &str, node: &[u8], cx: &mut Context<Self>) {
-        if backend::drop_another(url, node) {
-            self.reread(cx);
+        backend::drop_another(url, node);
+        if let Ok(node) = node.try_into() {
+            backend::note_node(url, node);
         }
+        self.reread(cx);
+    }
+
+    /// A node of the network of `genesis` gave `card`.
+    #[cfg(feature = "known-by")]
+    pub(super) fn hears(
+        &mut self,
+        genesis: &[u8; 32],
+        card: &backend::Card,
+        cx: &mut Context<Self>,
+    ) {
+        backend::note_card(genesis, card);
+        self.reread(cx);
+    }
+
+    #[cfg(not(feature = "known-by"))]
+    pub(super) fn hears(&mut self, _: &[u8; 32], card: &backend::Card, _: &mut Context<Self>) {
+        match *card {}
     }
 
     pub fn move_network(&mut self, node: &str, before: usize, cx: &mut Context<Self>) {
@@ -557,7 +618,7 @@ impl Known {
         }
         self.moves = moves;
         let mut next = KnownState::load();
-        tend_reach(&next);
+        tend(&next);
         let stays = |wearer: &Wearer| next.still_there(*wearer, &self.state);
         let (pictures, left): (BTreeMap<_, _>, BTreeMap<_, _>) =
             (self.state.pictures.clone().into_iter()).partition(|(wearer, _)| stays(wearer));
@@ -588,13 +649,16 @@ impl Known {
     }
 }
 
-#[cfg(feature = "reach")]
-fn tend_reach(known: &KnownState) {
-    backend::reach::tend(&backend::held_in(&known.networks));
+/// Has what this device signs at each network name its own blocks, and each reached from anywhere.
+#[cfg(feature = "known-by")]
+fn tend(known: &KnownState) {
+    backend::known_by::tend(&known.networks);
+    #[cfg(feature = "reach")]
+    backend::reach::tend(&known.networks);
 }
 
-#[cfg(not(feature = "reach"))]
-fn tend_reach(_: &KnownState) {}
+#[cfg(not(feature = "known-by"))]
+fn tend(_: &KnownState) {}
 
 #[cfg(test)]
 mod tests {

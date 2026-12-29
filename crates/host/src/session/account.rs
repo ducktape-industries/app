@@ -33,9 +33,24 @@ use view_wire::methods::Haptic;
 /// step wipes what it held.
 pub type Secret = zeroize::Zeroizing<String>;
 
+/// How far this device is in on the network in hand. One it opened by its link answers nothing but what coming in
+/// takes, until an account there let the device in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComingIn {
+    /// Its node is asked as any other.
+    #[default]
+    Done,
+    /// It is asked what coming in takes, and nothing else.
+    Asks,
+    /// Its computers hear nothing yet: new people come in by invite, this device brings none, and the person has not
+    /// said how they come in.
+    Waits,
+}
+
 /// The account's compared value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountState {
+    pub coming_in: ComingIn,
     pub key: backend::KeySeat,
     pub account: Option<Option<(u64, String)>>,
     /// A sign-in call is out (any step's); a second submit is ignored.
@@ -488,6 +503,7 @@ impl Account {
         keyring: String,
         client: backend::RpcClient,
         seat: backend::NetworkSeat,
+        coming_in: ComingIn,
         cx: &mut Context<Self>,
     ) -> bool {
         let _timed = timed();
@@ -497,6 +513,7 @@ impl Account {
         if starts_afresh {
             self.leave_network(cx);
         }
+        self.edit(|state| state.coming_in = coming_in, cx);
         if self.screen(cx) == Screen::Connect {
             self.show(self.entry_screen(), cx);
         }
@@ -510,6 +527,34 @@ impl Account {
         }
         self.seat_moved(cx);
         starts_afresh
+    }
+
+    /// The network in hand is asked as any other from here on, or once more only what coming in takes.
+    #[cfg(feature = "reach")]
+    pub(super) fn comes_in(&mut self, coming_in: ComingIn, cx: &mut Context<Self>) {
+        self.edit(|state| state.coming_in = coming_in, cx);
+        self.ask_whether_it_answers_without_key(cx);
+        self.resolve(cx);
+    }
+
+    /// The person said how they come in, so the network's computers are asked from here on, over a link made anew.
+    fn asks_its_computers(&mut self, cx: &mut Context<Self>) {
+        if self.state.coming_in == ComingIn::Done {
+            return;
+        }
+        self.edit(|state| state.coming_in = ComingIn::Asks, cx);
+        #[cfg(feature = "reach")]
+        backend::reach::renew(self.node());
+    }
+
+    /// Why what was asked of the network came to nothing: that no computer of it is reached, where this device's reach
+    /// says so, else `why`.
+    fn told_by_the_reach(&self, why: Phrase) -> Phrase {
+        let unreached = backend::why_unreached(self.node());
+        match unreached.is_empty() {
+            true => why,
+            false => unreached,
+        }
     }
 
     fn follow_seat(&mut self, moves: async_channel::Receiver<()>, cx: &mut Context<Self>) {
@@ -865,7 +910,8 @@ impl Account {
     ) -> Option<(backend::RpcClient, backend::NetworkSeat)> {
         let decides_the_screen = self.is_at_the_key(cx) | self.state.reads_only;
         let has_a_node = !self.node().is_empty();
-        (self.attended & decides_the_screen & has_a_node)
+        let is_in = self.state.coming_in == ComingIn::Done;
+        (self.attended & decides_the_screen & has_a_node & is_in)
             .then(|| (self.client(), self.seat.clone()))
     }
 
@@ -1109,6 +1155,10 @@ impl Account {
             self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
+        if self.state.coming_in == ComingIn::Waits {
+            self.edit(|state| state.uninvited = true, cx);
+            return self.resolved(&node, &signer, None, cx);
+        }
         let chain = network.chain().to_owned();
         let last = self.last_account(cx);
         let asked_of = self.state.number();
@@ -1263,8 +1313,10 @@ impl Account {
         let awaited = screen == (Screen::Unlock { awaiting: true });
         let on_the_desk = matches!(screen, Screen::Desk | Screen::Layout);
         let signed_out = on_the_desk && self.state.number().is_some() && account.is_none();
-        if presumed_without_account || awaited || signed_out {
-            let to_the_desk = account.is_some() || self.known.read(cx).get().without_account(node);
+        let moves_on = presumed_without_account || awaited || signed_out;
+        let to_the_desk = account.is_some() || self.known.read(cx).get().without_account(node);
+        let comes_to_the_account_step = moves_on && !to_the_desk;
+        if moves_on {
             self.show(
                 match to_the_desk {
                     true => Screen::Desk,
@@ -1302,6 +1354,10 @@ impl Account {
         let due = std::mem::take(&mut self.back_up_due);
         if due {
             self.back_up_once_the_account_is_known(cx);
+        }
+        let came_to_be_added = comes_to_the_account_step && backend::adds_a_device(node);
+        if came_to_be_added {
+            self.link_start(cx);
         }
     }
 
@@ -1597,6 +1653,7 @@ impl Account {
         if !backend::recovery::is_a_recovery_phrase(&phrase) {
             return self.fail(backend::recovery::not_a_recovery_phrase(&phrase), cx);
         }
+        self.asks_its_computers(cx);
         let (client, network) = (self.client(), self.seat.clone());
         let call = match retype {
             Some(retype) => {
@@ -1647,6 +1704,7 @@ impl Account {
         if !matches!(self.screen(cx), Screen::Account { .. }) || self.link.is_some() {
             return;
         }
+        self.asks_its_computers(cx);
         self.edit(
             |state| {
                 state.link = Linking::Asking;
@@ -1729,6 +1787,11 @@ impl Account {
     }
 
     fn link_ended(&mut self, why: Unjoined, cx: &mut Context<Self>) {
+        let unreached = backend::why_unreached(self.node());
+        let why = match unreached.is_empty() {
+            true => why,
+            false => join::failed(unreached),
+        };
         self.link = None;
         self.stop_asking(cx);
         self.edit(
@@ -1805,7 +1868,7 @@ impl Account {
                 }
                 self.resolve(cx);
             }
-            Err(error) => self.fail(error, cx),
+            Err(error) => self.fail(self.told_by_the_reach(error), cx),
         }
     }
 
@@ -1861,6 +1924,7 @@ impl Account {
             self.fail(phrase!(name_your_account_first), cx);
             return None;
         }
+        self.asks_its_computers(cx);
         self.edit(
             |state| {
                 state.busy = true;
@@ -1887,7 +1951,7 @@ impl Account {
     pub fn passkey_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
-        self.fail_unfelt(error, cx);
+        self.fail_unfelt(self.told_by_the_reach(error), cx);
     }
 
     /// The passkey made (or joined) the account: the desk.
@@ -2022,6 +2086,7 @@ impl Account {
         if name.is_empty() {
             return self.fail(phrase!(type_name_others_will_see), cx);
         }
+        self.asks_its_computers(cx);
         let (client, network) = (self.client(), self.seat.clone());
         self.edit(
             |state| {
@@ -2055,7 +2120,7 @@ impl Account {
             }
             Err(error) => {
                 let error = account_error(self.seat.network(), error);
-                self.fail(error, cx);
+                self.fail(self.told_by_the_reach(error), cx);
             }
         }
     }

@@ -314,6 +314,26 @@ pub async fn recovery_seals(
     }
 }
 
+/// What the devices of `account` keep under `name` for `program`, sealed. None where they keep nothing under it.
+pub async fn shared_secret(
+    client: &Client,
+    network: &str,
+    account: u64,
+    (program, name): (&str, [u8; 32]),
+    signer: &dyn Signer,
+) -> Result<Option<Vec<u8>>, Phrase> {
+    let asked = Query::SharedSecret {
+        program: program.to_owned(),
+        account,
+        name,
+    };
+    match ask_if_known(client, network, asked, signer).await? {
+        Some(Reply::SharedSecret(secret)) => Ok(secret.map(|secret| secret.sealed)),
+        Some(_) => Err(words::misanswered("identity", network)),
+        None => Ok(None),
+    }
+}
+
 pub async fn reads_as(
     client: &Client,
     network: &str,

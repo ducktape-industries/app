@@ -8,7 +8,7 @@ use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Linking, Uninvited};
+use ducktape_host::session::{ComingIn, Linking, Uninvited};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use noded_client::join::said;
@@ -32,13 +32,14 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
+        let problem = self.told_at_the_account_step(cx);
         let name = self.fields.name.input(
             "create-account-name",
             TextField {
                 label: say!(t, account_name),
                 hint: None,
                 private: false,
-                error: (!account.error.is_empty()).then(|| account.error.said(t)),
+                error: problem.clone(),
                 size: 22.,
             },
             cx,
@@ -47,14 +48,14 @@ impl LauncherLayer {
         let passkeys = self.account.read(cx).offers_passkeys();
         let passkey_first = self.account.read(cx).passkey_first();
         let told = self.account.read(cx).told_before_a_new_account(t);
-        let below = match account.error.is_empty() {
-            true => ink::note(
+        let below = match problem {
+            None => ink::note(
                 "account-name-note",
                 told.unwrap_or_else(|| say!(t, account_number_is_given_when)),
                 ink.muted,
             )
             .into_any_element(),
-            false => alert("create-account-error", account.error.said(t), &ink),
+            Some(problem) => alert("create-account-error", problem, &ink),
         };
         let busy = account.busy;
         let typed = self.fields.name.state.read(cx).value().trim().to_owned();
@@ -105,13 +106,14 @@ impl LauncherLayer {
         );
         let now = busy.then(|| say!(t, creating_typed, typed));
         let join = self.already_on_an_account(&ink, cx);
+        let may_wait = account.coming_in == ComingIn::Done;
         self.frame(
             LauncherScreen {
                 id: "account-step",
                 caption: self.node_caption(cx),
                 now,
                 footer: Footer {
-                    links: vec![self.not_now(&ink, cx)],
+                    links: Vec::from_iter(may_wait.then(|| self.not_now(&ink, cx))),
                     actions: match (passkeys, passkey_first) {
                         (false, _) => vec![create],
                         (true, true) => vec![create, passkey],
@@ -198,13 +200,12 @@ impl LauncherLayer {
 
     fn uninvited(&self, uninvited: Uninvited, window: &mut Window, cx: &App) -> AnyElement {
         let t = Tongue::of(cx);
-        let error = &self.account.read(cx).get().error;
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let refused =
-            (!error.is_empty()).then(|| alert("create-account-error", error.said(t), &ink));
+        let problem = self.told_at_the_account_step(cx);
+        let refused = problem.map(|problem| alert("create-account-error", problem, &ink));
         let open = uninvited.opens_here.then(|| {
             ink::button(
                 "open-invite",
@@ -230,6 +231,12 @@ impl LauncherLayer {
             window,
             cx,
         )
+    }
+
+    fn told_at_the_account_step(&self, cx: &App) -> Option<Words> {
+        let account = self.account.read(cx).get();
+        let told = (self.session.read(cx).get()).told_at_the_account_step(account);
+        (!told.is_empty()).then(|| told.said(Tongue::of(cx)))
     }
 
     fn not_now(&self, ink: &Ink, cx: &App) -> AnyElement {

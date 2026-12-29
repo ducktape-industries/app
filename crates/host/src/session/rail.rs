@@ -156,7 +156,7 @@ impl Rail {
     /// `chain`, the chain in hand. Each shell opens it its own way (the
     /// desktop's desk, the phone's stack).
     pub fn opening(&self, link: &str, chain: &str, cx: &App) -> Opening {
-        if crate::backend::holds_access(link) {
+        if crate::backend::opens_a_network(link) {
             return Opening::Invite;
         }
         let parsed = self.parse_link(link);

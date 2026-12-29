@@ -21,6 +21,8 @@ use super::{NetworkSeat, RecoveryWords, Retype, RpcClient, ShownWords};
 use crate::contract::KeyRefusal;
 use crate::secrets::{self, Owner};
 
+#[cfg(feature = "reach")]
+mod noted;
 pub mod typed;
 
 const LABEL: &str = "Recovery key";
@@ -399,6 +401,8 @@ pub async fn join_with_recovery_key(
     }
     let seals = recovery_seals(client, network, recovery.public_key(), recovery).await?;
     let opened = words.opens.open(seat.chain(), account, &seals);
+    #[cfg(feature = "reach")]
+    let opened = noted::borne_out(client, seat, (account, recovery), opened).await?;
     let signer = hex_encode(&device);
     keep_opened(seat.chain(), &signer, &opened).await?;
     if on.is_none()

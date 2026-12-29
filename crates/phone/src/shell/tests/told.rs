@@ -64,7 +64,7 @@ fn a_sheet_takes_the_keys_as_it_comes_and_gives_them_back_as_it_goes(cx: &mut Te
     assert_eq!(sheet_up(&root, cx).0, Some(Sheet::Switch));
     assert_eq!(
         with_the_keys(cx),
-        "TextInput Node address or access info",
+        "TextInput Network link or address",
         "a sheet of one field opens in it"
     );
     let behind = told(cx)

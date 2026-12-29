@@ -12,6 +12,7 @@ use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::shortcuts::Listed;
+use ducktape_host::backend::ShortLink;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
@@ -73,6 +74,8 @@ pub(crate) struct NetworksShown {
     pub(crate) halo_on: bool,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
     pub(crate) network: Option<super::NetworkShown>,
+    /// The link that leads to that network.
+    pub(crate) link: Option<ShortLink>,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -219,8 +222,15 @@ impl OverlaySources {
                 let session = reads.read(&self.session).get();
                 let known = reads.read(&self.known).get();
                 let rail = reads.read(&self.rail);
+                let networks = networks_of(known, session);
+                let network = reads.read(&self.overlays).network().cloned();
+                let open = network.as_ref().and_then(|shown| {
+                    let mut networks = networks.iter();
+                    networks.find(|network| network.place().is(&shown.place))
+                });
+                let link = open.and_then(|network| known.link_of(network.node()));
                 DialogShown::Networks(Box::new(NetworksShown {
-                    networks: networks_of(known, session),
+                    networks,
                     name: session.network.clone(),
                     rows: rail.placed().menu(Menu::Network),
                     computer: rail.placed().said(Menu::Computer),
@@ -228,7 +238,8 @@ impl OverlaySources {
                     halo: reads.read(&self.halo).get().clone(),
                     halo_on: known.halo_on(&session.chain),
                     nodes: reads.read(&self.nodes).shown(),
-                    network: reads.read(&self.overlays).network().cloned(),
+                    network,
+                    link,
                 }))
             }
             #[cfg(not(target_arch = "wasm32"))]

@@ -493,13 +493,16 @@ programs and then moves the pin here.
   which alone knows which links hold), and what is asked once it holds goes over
   it, past the node. The view asks one thing and is told nothing of the way. The
   two ends of such a link learn each other's address, so the app seeks a
-  computer the network lists, and no other, and shows it the seated account's
-  word for this device. Both are asked for one link alone: once it ended, or
-  none opened, the next thing asked of that computer has the list read and the
-  word given anew, and a key seated anew ends the links of the one before. What
-  `lane.call` asks says nothing of who asks, which the node judges, so it goes
-  by the node alone. A browser has no halo, and hears all of it through the
-  node. A view follows the lanes of its own program, and another program's only
+  computer the network lists, and no other. Where the node is reached by its
+  access info, the app shows that computer the seated account's word for this
+  device, and a key seated anew ends the links of the one before. On a network
+  opened by its link an account holds the key this device links by, so the app
+  shows nothing, and another key to link by ends the links of the one before.
+  The list, and the word where one is shown, are asked for one link alone: once
+  it ended, or none opened, the next thing asked of that computer has the list
+  read and the word given anew. What `lane.call` asks says nothing of who asks,
+  which the node judges, so it goes by the node alone. A browser has no halo,
+  and hears all of it through the node. A view follows the lanes of its own program, and another program's only
   where the manifest of the code the network lists for it shares them
   (`shared_lanes`): that is asked as the stream is, which waits for that code to
   be read, and not again while the stream stands. The app signs the ask as the

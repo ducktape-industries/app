@@ -14,10 +14,19 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
+        let t = Tongue::of(cx);
         let network = self.session.read(cx).get().network.clone();
         let screen = match on {
             Waited::OwnNode(down) => self.own_node_down(&network, &down, &ink, cx),
-            Waited::Network(link) => self.not_answering(&network, &link, &ink, cx),
+            Waited::Network(link) => {
+                self.not_answering(link.away(&network, t), link.press(t), &ink, cx)
+            }
+            Waited::Unled(why) => {
+                let lead = why.said(t);
+                let link = Link::Disconnected(why);
+                let (headline, _) = link.away(&network, t);
+                self.not_answering((headline, lead), link.press(t), &ink, cx)
+            }
             Waited::Unsaid(why) => self.unsaid(&network, &why, &ink, cx),
         };
         self.frame(screen, window, cx)
@@ -59,10 +68,15 @@ impl LauncherLayer {
         }
     }
 
-    fn not_answering(&self, network: &str, link: &Link, ink: &Ink, cx: &App) -> LauncherScreen {
+    fn not_answering(
+        &self,
+        (headline, next): (Words, Words),
+        press: Option<Words>,
+        ink: &Ink,
+        cx: &App,
+    ) -> LauncherScreen {
         let t = Tongue::of(cx);
-        let (headline, next) = link.away(network, t);
-        let press = link.press(t).map(|label| {
+        let press = press.map(|label| {
             let run = self.on_session(Session::poll_now);
             ink::button("bring-back", label, Kind::Primary, run, false, ink)
         });

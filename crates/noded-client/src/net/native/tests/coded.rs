@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use super::super::*;
 use crate::Client;
 use crate::ways::tests::unanswered;
-use crate::ways::{Links, Opened, hold, release};
+use crate::ways::{At, Links, Opened, hold, release};
 
 const ID: BlobId = BlobId::Sha256([0; 32]);
 
@@ -99,7 +99,7 @@ async fn an_answer_reads_as_its_own_bytes_over_a_way() {
     let base = unanswered();
     let base = base.as_str();
     let opener: Arc<dyn Opener> = Arc::new(Answering);
-    hold(base, opener.clone(), [7; 32]);
+    hold(base, opener.clone(), At::Node([7; 32]));
     let url = format!("{base}/v1/query");
     let answer = Net::new(None).by(base).get(&url).await.unwrap();
     assert_eq!(answer.bytes().await.unwrap(), &b"the answer"[..]);

@@ -327,10 +327,6 @@
     "Dismiss",
     "닫기"
   ],
-  "domain_or_host_and_port": [
-    "A domain, or a host and a port, with http:// or https:// in front if you like.",
-    "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다."
-  ],
   "done": [
     "Done",
     "완료"
@@ -667,17 +663,13 @@
     "There is no window to show the files in.",
     "파일들을 보여 줄 창이 없습니다."
   ],
-  "node_address_or_access_info": [
-    "Node address or access info",
-    "노드 주소 또는 접속 정보"
-  ],
   "node_asks_its_router_for": [
     "The node asks its router for nothing",
     "노드가 공유기에 묻지 않습니다"
   ],
-  "node_example_com": [
-    "node.example.com",
-    "node.example.com"
+  "node_found_by_networks_link": [
+    "Node found by the network's link",
+    "네트워크 링크로 찾은 노드"
   ],
   "node_had_way_in_open": [
     "The node had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data.",

@@ -4,7 +4,7 @@
 //! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
 use crate::endpoint::{address_now, has_address, host_of, is_on_this_computer};
-use crate::ways::{Carried, Held, Opener, Route};
+use crate::ways::{At, Carried, Held, Opener, Route};
 use crate::wire::READ_HEADER;
 use crate::words::{Told, own, told};
 use crate::{Error, Result, refusal};
@@ -129,11 +129,12 @@ impl Net {
         kept.expect("a client lock is never poisoned").clone()
     }
 
-    /// Lets go of the connections kept to the address: what is under way ends on its own, and what is
-    /// asked from here on goes over one opened since.
+    /// Lets go of the connections kept to the address and over a way: what is under way ends on its
+    /// own, and what is asked from here on goes over one opened since.
     pub(crate) fn connects_anew(&self) {
         let anew = client(reqwest::Client::builder(), self.routed.deadlines);
         *(self.address.lock()).expect("a client lock is never poisoned") = anew;
+        *(self.routed.way.lock()).expect("a way lock is never poisoned") = None;
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
@@ -573,21 +574,24 @@ enum AtTheAddress {
     Nothing,
 }
 
-async fn at_the_address(address: &reqwest::Client, status: &str, node: &[u8]) -> AtTheAddress {
+async fn at_the_address(address: &reqwest::Client, status: &str, at: At) -> AtTheAddress {
+    if at == At::Nowhere {
+        return AtTheAddress::Nothing;
+    }
     let answered = async { address.get(status).send().await?.bytes().await };
     let Ok(body) = answered.await else {
         return AtTheAddress::Nothing;
     };
-    match crate::wire::StatusHead::of(&body) {
-        Some(head) if head.identity == node => AtTheAddress::TheNode,
-        _ => AtTheAddress::AnythingElse,
+    match at.is(&body) {
+        true => AtTheAddress::TheNode,
+        false => AtTheAddress::AnythingElse,
     }
 }
 
 async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route> {
     let there = address_now(base);
     let status_there = format!("{there}{}", crate::wire::route::STATUS);
-    let by_address = Box::pin(at_the_address(address, &status_there, &way.held.node));
+    let by_address = Box::pin(at_the_address(address, &status_there, way.held.at));
     let by_way = Box::pin(way.answers(base));
     let (at_the_address, way_answered) = match futures::future::select(by_address, by_way).await {
         futures::future::Either::Left((AtTheAddress::TheNode, _)) => (AtTheAddress::TheNode, false),

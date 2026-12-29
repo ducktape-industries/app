@@ -276,14 +276,7 @@ impl Attaching {
         self.founding.update(cx, |this, cx| {
             this.call = None;
             let source = (this.reach.status)(&node);
-            this.identified(
-                super::Identified {
-                    origin: node,
-                    status,
-                    source,
-                },
-                cx,
-            );
+            this.identified(node, source, status, cx);
             this.open_on(&self.founding, cx);
         });
     }

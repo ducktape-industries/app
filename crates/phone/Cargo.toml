@@ -33,7 +33,7 @@ ducktape-locale.workspace = true
 publisher = { package = "ducktape-publisher", path = "../publisher" }
 # what every phone screen takes of the host, the iPhone's and a browser's: a recovery key on the
 # account step and the Account tab (`recovery`); each target adds its own below
-ducktape-host = { path = "../host", default-features = false, features = ["recovery"] }
+ducktape-host = { path = "../host", default-features = false, features = ["known-by", "recovery"] }
 ducktape-artifact-fence.workspace = true
 # the host's runner is the phone's own pick (`os::runner`): wasmtime below,
 # JavaScriptCore on iOS, where no wasmtime is linked
@@ -126,6 +126,8 @@ ducktape-av = { path = "../av", features = ["scan", "test-support"] }
 # an invite signed as a node signs its own (`shell/tests/invites.rs`)
 node-seal = { workspace = true, features = ["reach"] }
 commonware-cryptography.workspace = true
+# the card an introducer gives of a network (`shell/tests/network_page.rs`)
+finding = { workspace = true, features = ["testkit"] }
 push = { package = "ducktape-push", path = "../push", features = ["test-support"] }
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }

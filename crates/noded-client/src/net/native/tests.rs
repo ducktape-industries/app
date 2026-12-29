@@ -164,7 +164,7 @@ async fn a_socket_is_to_leave_the_address_once_a_link_carries_and_that_link_once
     let mut leaves = settled.leaves();
     assert!(futures::poll!(leaves.next()).is_pending(), "no way is held");
     let opener: Arc<dyn Opener> = linking.clone();
-    crate::ways::hold(base, opener.clone(), NODE);
+    crate::ways::hold(base, opener.clone(), At::Node(NODE));
     let way = crate::ways::of(base).unwrap();
     way.took(Route::Address);
     linking.stands.send_replace(true);

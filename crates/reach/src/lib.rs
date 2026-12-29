@@ -1,16 +1,18 @@
 //! How this device reaches a node from anywhere: a halo on its own key, introduced by the node's
 //! coordinators, and a way the client opens in this process, each stream of it crossing on the
 //! `ducktape/halo` lane; and the network's other computers, by a halo beside that one (`computers`).
+//! A network opened by its link is found first (`found`), by a key this device links with there alone.
 
 #[macro_use(phrase)]
 extern crate ducktape_locale as _;
 
 mod computers;
+mod found;
 
 use std::collections::HashMap;
 use std::io;
 use std::net::Ipv4Addr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,8 +31,10 @@ use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
-pub use computers::Proving;
-use computers::{Calling, Computers};
+use computers::{Calling, Computers, Introduced};
+pub use computers::{Proving, Shown};
+pub use finding::{Known, Sought};
+pub use found::{Base, Finding, Leading, Network, Nowhere};
 
 const KEY: &str = "halo.key";
 const KEY_BYTES: usize = 32;
@@ -48,30 +52,42 @@ pub struct Node {
 pub enum Reaching {
     Seeking,
     Linked,
+    /// An introducer named the network's computer, and nothing was asked of it.
+    Named,
+    /// An introducer carries the link to the network's computer, which knows no key of this device.
+    Carried,
     Unmet(Vec<(String, Unmet)>),
     /// Nothing answered while this device had no way out, which says nothing of what was asked. It stands until the
     /// node is heard of or the way is looked for anew ([`Reach::links_may_have_ended`]).
     Offline,
+    Nowhere(Nowhere),
     Unstarted(Phrase),
 }
 
 pub struct Reach {
+    keys: PathBuf,
     key: [u8; 32],
     named: AtomicU64,
     asked: mpsc::UnboundedSender<Asked>,
 }
 
 struct Bound {
-    known: watch::Receiver<Node>,
+    kept: Kept,
     named: u64,
-    opened: mpsc::UnboundedReceiver<Opening>,
     held: Held,
+}
+
+/// What reaches the node of a base once the reach runs it.
+enum Kept {
+    Node(watch::Receiver<Node>, mpsc::UnboundedReceiver<Opening>),
+    Network(Box<found::Bound>),
 }
 
 enum Asked {
     Reach(Box<Bound>, watch::Sender<Reaching>),
     Call(String, Box<Calling>),
     Learn(Box<Node>),
+    Hear(String, Box<Network>),
     Again,
     Release(String),
 }
@@ -99,7 +115,7 @@ impl ways::Opener for Ways {
         })
     }
 
-    /// A reach that is over has no link again.
+    /// Its own link alone counts, not one an introducer carries. A reach that is over has no link again.
     fn links(&self, stands: bool) -> ways::Links {
         let mut reported = self.reported.clone();
         Box::pin(async move {
@@ -125,6 +141,7 @@ impl Reach {
                     .start(|context| reaching(context, identity, heard, sockets))
             })?;
         Ok(Reach {
+            keys: keys.to_owned(),
             key,
             named: AtomicU64::new(0),
             asked,
@@ -137,40 +154,112 @@ impl Reach {
 
     pub fn reach(&self, node: Node) -> watch::Receiver<Reaching> {
         let (report, reported) = watch::channel(Reaching::Seeking);
-        let named = self.named.fetch_add(1, Ordering::Relaxed) + 1;
         let (opens, opened) = mpsc::unbounded_channel();
         let opener: Arc<dyn ways::Opener> = Arc::new(Ways {
             opens,
             reported: reported.clone(),
         });
-        ways::hold(&node.base, opener.clone(), node.access.node);
+        ways::hold(&node.base, opener.clone(), ways::At::Node(node.access.node));
         let base = node.base.clone();
         let (learned, known) = watch::channel(node);
         let held = Held {
-            base,
-            opener,
-            learned,
+            name: base,
+            opener: Some(opener),
+            links_by: None,
+            learned: Learned::Node(learned),
             again: Arc::default(),
             task: None,
             computers: None,
         };
-        let bound = Bound {
-            known,
-            named,
-            opened,
-            held,
+        self.keeps(Kept::Node(known, opened), held, report);
+        reported
+    }
+
+    /// Reaches the network known as `name`, opened by its link, by the key this device made for it alone.
+    pub fn find(&self, name: &str, network: Network) -> io::Result<Finding> {
+        let links_by = identity(&self.keys.join(format!("{name}.key")))?;
+        Ok(self.finding(name, network, links_by))
+    }
+
+    /// What an introducer of `network` says of it now, checked by what it is sought by and asked by a key made for this
+    /// alone. None where none leads there.
+    pub async fn looked_up(&self, network: Network) -> Option<Known> {
+        let seed: [u8; KEY_BYTES] = rand::random();
+        let asks_by = PrivateKey::decode(Copying(seed.as_slice())).ok()?;
+        let turn = self.named.fetch_add(1, Ordering::Relaxed) + 1;
+        let looking = Looking {
+            reach: self,
+            name: format!("looked up {turn}"),
         };
+        let network = Network {
+            computer: None,
+            let_in: false,
+            ..network
+        };
+        let mut finding = self.finding(&looking.name, network, asks_by);
+        let told = (finding.reaching).wait_for(|now| *now != Reaching::Seeking);
+        told.await.ok()?;
+        finding.known.borrow().clone()
+    }
+
+    fn finding(&self, name: &str, network: Network, links_by: PrivateKey) -> Finding {
+        let (report, reported) = watch::channel(Reaching::Seeking);
+        let (opens, opened) = mpsc::unbounded_channel();
+        let (learned, known) = watch::channel(network);
+        let (found, shown) = watch::channel(None);
+        let again: Arc<Notify> = Arc::default();
+        let kept = found::Bound {
+            known,
+            opened,
+            again: again.clone(),
+            found,
+        };
+        let held = Held {
+            name: name.to_owned(),
+            opener: None,
+            links_by: Some(links_by),
+            learned: Learned::Network(learned),
+            again,
+            task: None,
+            computers: None,
+        };
+        self.keeps(Kept::Network(Box::new(kept)), held, report);
+        let opener = Ways {
+            opens,
+            reported: reported.clone(),
+        };
+        Finding {
+            reaching: reported,
+            known: shown,
+            leading: Leading::by(Arc::new(opener)),
+        }
+    }
+
+    /// The key this device links by on the network known as `name`.
+    pub fn key_for(&self, name: &str) -> io::Result<[u8; 32]> {
+        let key = identity(&self.keys.join(format!("{name}.key")))?.public_key();
+        Ok(key.as_ref().try_into().expect("an ed25519 key is 32 bytes"))
+    }
+
+    /// Makes this device another key for that network, whose account may not take the one it has.
+    pub fn another_key_for(&self, name: &str) -> io::Result<()> {
+        made(&self.keys.join(format!("{name}.key"))).map(|_| ())
+    }
+
+    fn keeps(&self, kept: Kept, held: Held, report: watch::Sender<Reaching>) {
+        let named = self.named.fetch_add(1, Ordering::Relaxed) + 1;
+        let bound = Bound { kept, named, held };
         if let Err(mpsc::error::SendError(Asked::Reach(_, report))) =
             self.asked.send(Asked::Reach(Box::new(bound), report))
         {
             report.send_replace(Reaching::Unstarted(stopped()));
         }
-        reported
     }
 
+    /// `name` is a node's base, or what a network opened by its link is known as.
     pub async fn lane_said_over_its_own_link(
         &self,
-        base: &str,
+        name: &str,
         call: LaneCall,
         proving: Proving,
     ) -> Option<mpsc::Receiver<LaneSaid>> {
@@ -180,7 +269,7 @@ impl Reach {
             proving,
             tells_if_linked,
         };
-        let asked = Asked::Call(base.to_owned(), Box::new(calling));
+        let asked = Asked::Call(name.to_owned(), Box::new(calling));
         self.asked.send(asked).ok()?;
         answered.await.ok()
     }
@@ -191,13 +280,36 @@ impl Reach {
         let _ = self.asked.send(Asked::Learn(Box::new(node)));
     }
 
+    /// What is new of the network known as `name`, such as that an account there holds this device's key.
+    pub fn learn_of(&self, name: &str, network: Network) {
+        let heard = Asked::Hear(name.to_owned(), Box::new(network));
+        let _ = self.asked.send(heard);
+    }
+
     pub fn links_may_have_ended(&self) {
         let _ = self.asked.send(Asked::Again);
     }
 
     pub fn release(&self, base: &str) {
         ways::let_go(base);
-        let _ = self.asked.send(Asked::Release(base.to_owned()));
+        self.lose(base);
+    }
+
+    /// Reaches the network known as `name` no more: its bases go with its [`Leading`].
+    pub fn lose(&self, name: &str) {
+        let _ = self.asked.send(Asked::Release(name.to_owned()));
+    }
+}
+
+/// A network looked up once, and let go of with this.
+struct Looking<'a> {
+    reach: &'a Reach,
+    name: String,
+}
+
+impl Drop for Looking<'_> {
+    fn drop(&mut self) {
+        self.reach.lose(&self.name);
     }
 }
 
@@ -231,18 +343,53 @@ fn read(path: &Path, seed: &[u8]) -> io::Result<PrivateKey> {
     })
 }
 
+/// What a base leads to, told whoever reaches it once more is known.
+enum Learned {
+    Node(watch::Sender<Node>),
+    Network(watch::Sender<Network>),
+}
+
+impl Learned {
+    fn node(&self) -> Option<[u8; 32]> {
+        match self {
+            Learned::Node(node) => Some(node.borrow().access.node),
+            Learned::Network(network) => network.borrow().computer,
+        }
+    }
+
+    fn introduced(&self) -> Introduced {
+        match self {
+            Learned::Node(node) => Introduced::to_a_node(&node.borrow()),
+            Learned::Network(network) => Introduced::to_a_network(&network.borrow()),
+        }
+    }
+}
+
 struct Held {
-    base: String,
-    opener: Arc<dyn ways::Opener>,
-    learned: watch::Sender<Node>,
+    /// A node's base, or what a network opened by its link is known as.
+    name: String,
+    /// What the node's base leads by.
+    opener: Option<Arc<dyn ways::Opener>>,
+    /// The key this device links by there, where it made one for that network alone.
+    links_by: Option<PrivateKey>,
+    learned: Learned,
     again: Arc<Notify>,
     task: Option<tokio::task::JoinHandle<()>>,
     computers: Option<Computers>,
 }
 
+impl Held {
+    /// The key made for that network alone, as its computers know this device.
+    fn known_by(&self) -> Option<PublicKey> {
+        self.links_by.as_ref().map(PrivateKey::public_key)
+    }
+}
+
 impl Drop for Held {
     fn drop(&mut self) {
-        ways::release(&self.base, &self.opener);
+        if let Some(opener) = &self.opener {
+            ways::release(&self.name, opener);
+        }
         if let Some(task) = &self.task {
             task.abort();
         }
@@ -261,30 +408,41 @@ async fn reaching(
         match asked {
             Asked::Reach(bound, report) => {
                 let Bound {
-                    known,
+                    kept: keeping,
                     named,
-                    opened,
                     held: mut reached,
                 } = *bound;
-                let before = held.remove(&reached.base);
-                let computers = before.and_then(|mut before| before.computers.take());
-                reached.computers = computers.filter(|computers| computers.are_of(&known.borrow()));
+                let before = held.remove(&reached.name);
+                let same_key = before.filter(|before| before.known_by() == reached.known_by());
+                let computers = same_key.and_then(|mut before| before.computers.take());
+                let introduced = reached.learned.introduced();
+                reached.computers = computers.filter(|computers| computers.are_of(&introduced));
                 let context = context.child("reach").with_attribute("node", named);
-                let (identity, again) = (identity.clone(), reached.again.clone());
+                let links_by = reached.links_by.as_ref().unwrap_or(&identity).clone();
                 let on = sockets.clone();
-                let kept = kept(context, identity, known, opened, again, on, report);
-                reached.task = Some(tokio::spawn(kept));
-                held.insert(reached.base.clone(), reached);
+                reached.task = Some(match keeping {
+                    Kept::Node(known, opened) => {
+                        let again = reached.again.clone();
+                        let kept = kept(context, links_by, known, opened, again, on, report);
+                        tokio::spawn(kept)
+                    }
+                    Kept::Network(bound) => {
+                        tokio::spawn(found::kept(context, links_by, *bound, on, report))
+                    }
+                });
+                held.insert(reached.name.clone(), reached);
             }
-            Asked::Call(base, calling) => {
-                let Some(held) = held.get_mut(&base) else {
+            Asked::Call(name, calling) => {
+                let Some(held) = held.get_mut(&name) else {
                     continue;
                 };
-                let node = held.learned.borrow();
-                let is_the_node_itself = calling.call.node == node.access.node;
+                let node = held.learned.node();
+                let is_the_node_itself =
+                    node.is_some_and(|node| calling.call.node == node.as_slice());
                 if is_the_node_itself {
                     continue;
                 }
+                let introduced = held.learned.introduced();
                 let have_a_socket = held
                     .computers
                     .as_ref()
@@ -292,9 +450,10 @@ async fn reaching(
                 if !have_a_socket {
                     turn += 1;
                     let context = context.child("computers").with_attribute("turn", turn);
-                    let halo = sockets().and_then(|on| halo_on(&context, &identity, on, None));
+                    let links_by = held.links_by.as_ref().unwrap_or(&identity);
+                    let halo = sockets().and_then(|on| halo_on(&context, links_by, on, None));
                     held.computers = match halo {
-                        Ok(halo) => Some(Computers::over(halo, &node)),
+                        Ok(halo) => Some(Computers::over(halo, &introduced)),
                         Err(error) => {
                             tracing::warn!(%error, "this device links to no computer but its node");
                             None
@@ -302,13 +461,24 @@ async fn reaching(
                     };
                 }
                 if let Some(computers) = &held.computers {
-                    computers.call(*calling, &node);
+                    computers.call(*calling, introduced);
                 }
             }
             Asked::Learn(node) => {
-                if let Some(held) = held.get_mut(&node.base) {
-                    held.computers.take_if(|computers| !computers.are_of(&node));
-                    held.learned.send_replace(*node);
+                if let Some(held) = held.get_mut(&node.base)
+                    && let Learned::Node(learned) = &held.learned
+                {
+                    learned.send_replace(*node);
+                    let introduced = held.learned.introduced();
+                    held.computers
+                        .take_if(|computers| !computers.are_of(&introduced));
+                }
+            }
+            Asked::Hear(name, network) => {
+                if let Some(held) = held.get_mut(&name)
+                    && let Learned::Network(learned) = &held.learned
+                {
+                    learned.send_replace(*network);
                 }
             }
             Asked::Again => {
@@ -372,6 +542,7 @@ async fn kept(
         sockets().and_then(|on| started(&context, &identity, &latest.borrow(), on))
     };
     let mut nth = 0;
+    let to = To::default();
     let mut begun = another();
     loop {
         let (halo, node) = match begun {
@@ -381,12 +552,13 @@ async fn kept(
                 return;
             }
         };
+        to.leads(&node);
         let next = tokio::select! {
             () = halo.endpoint_lost() => {
                 tracing::warn!("the halo that reaches a node lost its socket");
                 None
             }
-            () = accepting(&mut opened, &halo, &node, &report) => return,
+            () = accepting(&mut opened, &halo, &to, &report) => return,
             () = tended(&halo, &node, &mut known, &mut nth, &report) => None,
             next = followed(&again, &halo, &node, &learned, &report, &mut another) => {
                 nth = 0;
@@ -419,17 +591,21 @@ async fn followed(
             return Ok(next);
         }
         asking(&next.0, &next.1, &known.borrow(), 0);
-        let silent = async {
-            next.0.linked(&next.1).await;
-            halo.strayed(node).await;
-        };
-        let carries = tokio::select! {
-            carries = carries(halo, node) => carries,
-            () = silent => false,
-        };
-        if !carries {
+        if !carries_before(halo, &next.0, node).await {
             return Ok(next);
         }
+    }
+}
+
+/// Whether `halo` still carries what is asked of `node`, told before `next` links with it and `halo` falls silent.
+async fn carries_before(halo: &Halo, next: &Halo, node: &PublicKey) -> bool {
+    let silent = async {
+        next.linked(node).await;
+        halo.strayed(node).await;
+    };
+    tokio::select! {
+        carries = carries(halo, node) => carries,
+        () = silent => false,
     }
 }
 
@@ -491,12 +667,18 @@ fn reached_where_coordinators_say(key: PublicKey) -> Seat {
 }
 
 fn seats(coordinators: &[Coordinator]) -> Vec<Seat> {
-    coordinators
+    let listed = coordinators
         .iter()
-        .filter_map(|coordinator| {
+        .map(|coordinator| (coordinator.key.as_slice(), coordinator.at.as_str()));
+    reached_at(listed)
+}
+
+fn reached_at<'a>(listed: impl Iterator<Item = (&'a [u8], &'a str)>) -> Vec<Seat> {
+    listed
+        .filter_map(|(key, at)| {
             Some(Seat {
-                key: PublicKey::decode(Copying(coordinator.key.as_slice())).ok()?,
-                halo: Some(coordinator.at.clone()),
+                key: PublicKey::decode(Copying(key)).ok()?,
+                halo: Some(at.to_owned()),
                 https: None,
                 validator: false,
             })
@@ -529,16 +711,16 @@ async fn tended(
             }
         }
         halo.coordinate(Vec::new());
-        let mut coordinators = asking.coordinators;
+        let mut introducers = seats(&asking.coordinators);
         loop {
             tokio::select! {
                 () = halo.unlinked(node) => break,
-                () = met_again(halo, node, &coordinators, report) => {}
+                () = met_again(halo, node, &introducers, report) => {}
                 Ok(()) = known.changed() => {
                     *nth = 0;
                     let learned = known.borrow_and_update();
                     halo.prove(node, learned.proofs.first().cloned());
-                    coordinators.clone_from(&learned.access.coordinators);
+                    introducers = seats(&learned.access.coordinators);
                 }
             }
             halo.coordinate(Vec::new());
@@ -603,7 +785,7 @@ fn came_to(steps: Vec<(String, Unmet)>, was_offline: bool) -> Reaching {
 async fn met_again(
     halo: &Halo,
     node: &PublicKey,
-    coordinators: &[Coordinator],
+    coordinators: &[Seat],
     report: &watch::Sender<Reaching>,
 ) {
     let mut strayed = std::pin::pin!(halo.strayed(node));
@@ -618,7 +800,7 @@ async fn met_again(
         }
     }
     report.send_replace(Reaching::Seeking);
-    halo.coordinate(seats(coordinators));
+    halo.coordinate(coordinators.iter().cloned());
     loop {
         let mut changes = halo.link_changes(node);
         changes.borrow_and_update();
@@ -629,19 +811,68 @@ async fn met_again(
     }
 }
 
+/// Where the streams of a base lead: the computer reached now, and how many of them wait for a link there.
+struct To {
+    node: watch::Sender<Option<PublicKey>>,
+    waiting: watch::Sender<usize>,
+}
+
+impl Default for To {
+    fn default() -> To {
+        To {
+            node: watch::Sender::new(None),
+            waiting: watch::Sender::new(0),
+        }
+    }
+}
+
+impl To {
+    fn leads(&self, node: &PublicKey) {
+        self.node.send_replace(Some(node.clone()));
+    }
+
+    fn node(&self) -> Option<PublicKey> {
+        self.node.borrow().clone()
+    }
+
+    /// Returns once a stream waits for a link.
+    async fn asked(&self) {
+        let mut waiting = self.waiting.subscribe();
+        let _ = waiting.wait_for(|waiting| *waiting > 0).await;
+    }
+}
+
+/// One stream that waits for a link, for as long as it does.
+struct Waits(watch::Sender<usize>);
+
+impl Waits {
+    fn on(waiting: watch::Sender<usize>) -> Waits {
+        waiting.send_modify(|waiting| *waiting += 1);
+        Waits(waiting)
+    }
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        self.0.send_modify(|waiting| *waiting -= 1);
+    }
+}
+
 /// Opens each stream asked for on `halo`, and ends every one with it: none is left waiting on a halo
 /// another has followed.
 async fn accepting(
     opened: &mut mpsc::UnboundedReceiver<Opening>,
     halo: &Arc<Halo>,
-    node: &PublicKey,
+    to: &To,
     report: &watch::Sender<Reaching>,
 ) {
     let mut streams = JoinSet::new();
     loop {
         tokio::select! {
             Some(answer) = opened.recv() => {
-                streams.spawn(carried(answer, halo.clone(), node.clone(), report.subscribe()));
+                let waits = Waits::on(to.waiting.clone());
+                let leads = to.node.subscribe();
+                streams.spawn(carried(answer, halo.clone(), leads, waits, report.subscribe()));
             }
             Some(_) = streams.join_next() => {}
             else => return,
@@ -654,15 +885,20 @@ async fn accepting(
 async fn carried(
     mut answer: Opening,
     halo: Arc<Halo>,
-    node: PublicKey,
+    leads: watch::Receiver<Option<PublicKey>>,
+    waits: Waits,
     mut reported: watch::Receiver<Reaching>,
 ) {
     let stream = async {
-        let settled = reported.wait_for(|now| *now != Reaching::Seeking);
-        let linked = settled.await.is_ok_and(|now| *now == Reaching::Linked);
-        if !linked {
+        let settled = reported.wait_for(|now| !matches!(now, Reaching::Seeking | Reaching::Named));
+        let linked = settled
+            .await
+            .is_ok_and(|now| matches!(*now, Reaching::Linked | Reaching::Carried));
+        drop(waits);
+        let node = leads.borrow().clone();
+        let Some(node) = node.filter(|_| linked) else {
             return Err(unlinked());
-        }
+        };
         let plane = halo.plane();
         let stream = plane.open(halo_lane::LANE, &node, Class::Client, &[]);
         stream.await.map_err(|error| untaken(&own(error)))

@@ -2,7 +2,7 @@
 //! (`program.watch`), and a view hears every request it has on one feed through one joint, so one
 //! block lands in one redraw.
 use super::*;
-use noded_client::wire::{Outcome, Pushed, Watch, Writes};
+use noded_client::wire::{Outcome, Pushed, Tip, Watch, Writes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -349,7 +349,7 @@ impl Pushing<'_> {
         mut pushed: impl futures::Stream<Item = noded_client::Result<Pushed>> + Unpin,
     ) -> String {
         use futures::StreamExt as _;
-        let (mut sent, mut parked) = (BTreeSet::new(), BTreeSet::new());
+        let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
         let mut heads = None;
         loop {
             if !self.asked(watching, &mut sent, &mut parked).await {
@@ -377,7 +377,7 @@ impl Pushing<'_> {
     async fn asked(
         &self,
         watching: &noded_client::Watching,
-        sent: &mut BTreeSet<u32>,
+        sent: &mut BTreeMap<u32, Tip>,
         parked: &mut BTreeSet<u32>,
     ) -> bool {
         let (asks, drops) = {
@@ -387,7 +387,7 @@ impl Pushing<'_> {
                 .held
                 .iter()
                 .filter(|(id, standing)| {
-                    !sent.contains(*id) && !parked.contains(*id) && !standing.ended()
+                    !sent.contains_key(*id) && !parked.contains(*id) && !standing.ended()
                 })
                 .map(|(id, standing)| {
                     let signer = standing.signer.clone();
@@ -395,7 +395,7 @@ impl Pushing<'_> {
                 })
                 .collect();
             let drops: Vec<u32> = sent
-                .iter()
+                .keys()
                 .filter(|id| !table.held.contains_key(*id))
                 .copied()
                 .collect();
@@ -426,7 +426,8 @@ impl Pushing<'_> {
                     continue;
                 }
             };
-            sent.insert(id);
+            sent.insert(id, frame.body.anchor);
+            let frame = frame.encode();
             if !watching.send(Watch::Ask { id, frame }) {
                 return false;
             }
@@ -434,19 +435,26 @@ impl Pushing<'_> {
         true
     }
 
-    async fn heard(&self, pushed: Pushed, sent: &mut BTreeSet<u32>, parked: &mut BTreeSet<u32>) {
+    async fn heard(
+        &self,
+        pushed: Pushed,
+        sent: &mut BTreeMap<u32, Tip>,
+        parked: &mut BTreeSet<u32>,
+    ) {
         match pushed {
             Pushed::Answer {
                 id,
                 outcome: Outcome::Refused(refusal),
                 ..
             } => {
-                sent.remove(&id);
+                let signed_over = sent.remove(&id);
                 if refusal.reason == abi::reason::ANCHOR {
                     if !self.may_ask_again(id) {
                         parked.insert(id);
                     }
-                    let _ = self.client.status().await;
+                    if let Some(refused) = signed_over {
+                        let _ = self.client.anchor_after(refused).await;
+                    }
                     return;
                 }
                 self.refused(id, &refusal);

@@ -12,6 +12,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+abi.workspace = true
+finding.workspace = true
+futures.workspace = true
 halo.workspace = true
 halo-lane.workspace = true
 node-seal = { workspace = true, features = ["reach"] }
@@ -25,6 +28,7 @@ rand.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+finding = { workspace = true, features = ["testkit"] }
 halo = { workspace = true, features = ["sim"] }
 quinn = { version = "0.11", default-features = false }
 tempfile.workspace = true

@@ -1033,7 +1033,7 @@ mod tests {
             std::fs::write(node.identity_path(), hex_encode(&[seed; 32])).unwrap();
             let key = key_of(&node.identity().unwrap());
             let usual = local_url(answering("404 Not Found", b"another program".to_vec()));
-            ways::hold(&usual, Arc::new(Unopened), key);
+            ways::hold(&usual, Arc::new(Unopened), ways::At::Node(key));
             let client = RpcClient::new(usual.clone());
             assert!(client.status().await.is_err(), "{seed:x}");
             read(&node, answering("200 OK", status_of(key)));

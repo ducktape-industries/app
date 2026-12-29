@@ -93,6 +93,7 @@ pub fn a_node_may_hold_it_after(sent: &Result<Receipt>) -> bool {
         | Err(
             Error::Transport(_) | Error::Decode(_) | Error::Failed { .. } | Error::NotANode { .. },
         ) => true,
+        Err(Error::Another(_)) => false,
     }
 }
 
@@ -185,11 +186,16 @@ impl Landing {
                     looked(self.holding(), tip.height, found)
                 }
                 Next::Sign => {
+                    let anchor = match client.anchor_near(tip).await {
+                        Ok(anchor) => anchor,
+                        Err(Error::Another(why)) => return Some(Landed::Unsigned(SignError(why))),
+                        Err(_) => return None,
+                    };
                     let payload = self.payload.clone();
                     let frame = wire::sign(
                         signer,
                         &self.network,
-                        tip,
+                        anchor,
                         Some(salt()),
                         &self.target,
                         payload,

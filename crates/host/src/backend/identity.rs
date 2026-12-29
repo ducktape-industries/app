@@ -182,7 +182,8 @@ pub(super) async fn standing_invite(
     scheme: abi::Scheme,
 ) -> Option<Invited> {
     let url = client.endpoint();
-    let key = super::access::invite_key(url)?;
+    let invite = super::access::invite_at(url)?;
+    let key = invite.key().to_vec();
     let asked = identity::Query::Invite { key: key.clone() };
     let (network, signer) = (seat.network(), seat.query_signer());
     let answer = noded_client::identity::ask(client, network, asked, &*signer).await;
@@ -196,7 +197,7 @@ pub(super) async fn standing_invite(
         scheme,
         key: noded_client::Signer::public_key(&seated),
     };
-    let proof = super::access::invite_signs(url, identity::INVITE_NAMESPACE, &used.preimage())?;
+    let proof = invite.proves(&used);
     Some(Invited { key, proof })
 }
 
