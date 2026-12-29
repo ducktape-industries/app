@@ -4,7 +4,6 @@ use crate::shell::entities::{Entities, Spot};
 use crate::shell::layers::tests::{self, frame, line, pane, pop_out, run_spot, tree_renders};
 use crate::shell::panes_tests::{bare_desk, console, key};
 use crate::shell::{PaneMessage, WindowRoot, layout};
-use ducktape_host::motion::LONGEST_KEPT;
 use gpui_kit::{
     Entity, LOADING_DELAY, Modifiers, Styled as _, TestAppContext, VisualTestContext, point, px,
 };
@@ -112,7 +111,7 @@ fn a_screen_that_takes_long_is_said_to_load(cx: &mut TestAppContext) {
     opens(FIRST, &view, &mut native);
     opens(NEXT, &view, &mut native);
     assert_eq!(seen(&["first"], &mut native), Some("first"));
-    ducktape_host::frames::deliver(&mut native, 2 * LONGEST_KEPT.duration);
+    ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
     assert_eq!(seen(&["first"], &mut native), None);
     assert!(!keeps_something(&view, &mut native));
 }
@@ -139,27 +138,61 @@ fn a_tab_and_its_screen_turn_in_one_step(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_tab_answers_the_press_ahead_of_a_screen_that_takes_long(cx: &mut TestAppContext) {
+fn each_press_turns_the_tab_and_its_place_however_long_the_screens_take(cx: &mut TestAppContext) {
     const FIRST: &str = "strip-stood";
     const NEXT: &str = "strip-waited";
     const LAST: &str = "strip-last";
     let (app, _, view, mut native) = console(cx);
     seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
     opens(FIRST, &view, &mut native);
-    opens(NEXT, &view, &mut native);
-    let tab = |native: &mut VisualTestContext| last_tab_seen(&[FIRST, NEXT, LAST], &app, native);
-    assert_eq!(tab(&mut native), Some(FIRST));
-    ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
-    assert_eq!(tab(&mut native), Some(NEXT));
-    assert_eq!(seen(&["first"], &mut native), Some("first"));
-
-    opens(LAST, &view, &mut native);
-    assert_eq!(tab(&mut native), Some(LAST), "a tab that turned went back");
-    assert_eq!(seen(&["first"], &mut native), Some("first"));
+    for pressed in [NEXT, LAST] {
+        opens(pressed, &view, &mut native);
+        ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
+        let tab = last_tab_seen(&[FIRST, NEXT, LAST], &app, &mut native);
+        assert_eq!(tab, Some(pressed));
+        let stood = seen(&["first"], &mut native);
+        assert_eq!(stood, None, "the first screen stands under {pressed}'s tab");
+    }
+    assert!(!keeps_something(&view, &mut native));
 }
 
 #[gpui_kit::test]
-fn a_press_on_the_strip_meets_the_tab_that_came_ahead_of_its_screen(cx: &mut TestAppContext) {
+fn presses_that_follow_each_other_faster_than_a_wait_share_the_wait_of_the_first(
+    cx: &mut TestAppContext,
+) {
+    const STOOD: &str = "quick-stood";
+    const PASSED: &str = "quick-passed-by";
+    const LAST: &str = "quick-last";
+    let (app, _, view, mut native) = console(cx);
+    seat_drawing_for_test(&app.net.network, STOOD, 400, line("stood"));
+    opens(STOOD, &view, &mut native);
+    let tab = |native: &mut VisualTestContext| last_tab_seen(&[STOOD, PASSED, LAST], &app, native);
+    let fills = |native: &mut VisualTestContext| {
+        native.update(|window, _| {
+            let quads = window.painted_quads().into_iter();
+            let fills = quads.filter_map(|quad| quad.background.as_solid());
+            fills.filter(|fill| fill.a > 0.).count()
+        })
+    };
+    let half_a_wait = LOADING_DELAY / 2;
+    opens(PASSED, &view, &mut native);
+    ducktape_host::frames::deliver(&mut native, half_a_wait);
+    assert_eq!(tab(&mut native), Some(STOOD));
+    opens(LAST, &view, &mut native);
+    ducktape_host::frames::deliver(&mut native, half_a_wait + LOADING_DELAY / 10);
+    assert_eq!(tab(&mut native), Some(LAST));
+    assert_eq!(seen(&["stood"], &mut native), None);
+    let as_what_stood_goes = fills(&mut native);
+    ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
+    let once_it_waited_alone = fills(&mut native);
+    assert_eq!(
+        as_what_stood_goes, once_it_waited_alone,
+        "it was left blank"
+    );
+}
+
+#[gpui_kit::test]
+fn a_press_on_the_strip_meets_the_tab_that_came(cx: &mut TestAppContext) {
     const FIRST: &str = "strip-behind";
     const NEXT: &str = "strip-closed-at-once";
     let (app, _, view, mut native) = console(cx);
@@ -298,7 +331,7 @@ fn a_program_opens_again_while_the_picture_of_its_closed_tab_stays(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn the_bare_desk_stays_until_a_screen_has_come_over_it(cx: &mut TestAppContext) {
+fn the_bare_desk_stays_until_the_screen_over_it_is_a_wait(cx: &mut TestAppContext) {
     const NEXT: &str = "bare-desk";
     let (app, _, view, mut native) = console(cx);
     let stood = words(&mut native);
@@ -326,11 +359,8 @@ fn the_bare_desk_stays_until_a_screen_has_come_over_it(cx: &mut TestAppContext) 
     assert_eq!(in_front(&view, &mut native), Some(NEXT));
     assert_eq!(its_words(&mut native), stood, "nothing moved");
     ducktape_host::frames::deliver(&mut native, 2 * LOADING_DELAY);
-    assert!(says_all(&mut native), "{desk:?}: {:?}", words(&mut native));
-    seat_drawing_for_test(&app.net.network, NEXT, 400, line("next"));
-    frames(&mut native);
-    assert!(words(&mut native).contains(&"next".to_owned()));
-    assert!(!says_all(&mut native));
+    assert!(its_words(&mut native).is_empty(), "the press is not heard");
+    assert!(!keeps_something(&view, &mut native));
 }
 
 fn field() -> view_wire::Node {

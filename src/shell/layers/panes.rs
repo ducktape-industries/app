@@ -41,6 +41,7 @@ use crate::render::pointer::{Load, lifts};
 use crate::runtime::{Seat, Standin};
 use crate::ui::layout::Content;
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::motion::Wait;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -506,7 +507,7 @@ impl Render for PaneLayer {
         let ink =
             super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let strip = strip_height(console);
-        let desk_that_stood = self.kept.desk_that_stood(bare, strip, ink.bg, cx);
+        let desk_that_stood = self.kept.desk_that_stood(bare, strip, ink.bg);
         let desk_that_stood = desk_that_stood.map(|desk| crate::render::deferred::clipped(desk, 0));
         let over_the_panes = layout.panes.len();
         let lines = layout.lines().into_iter().enumerate();
@@ -651,6 +652,17 @@ impl PaneView {
             Body::Missing => false,
             _ => true,
         }
+    }
+
+    fn goes_on_with(&self, wait: Wait, cx: &mut App) {
+        let Body::Seat(seat) = &self.body else {
+            return;
+        };
+        let instance = seat.entity().read(cx).instance();
+        let rows = self.strip.read(cx).rows.clone();
+        rows.goes_on_with(instance, wait.clone());
+        let seat = seat.entity().clone();
+        seat.update(cx, |seat, cx| seat.goes_on_with(wait, cx));
     }
 
     fn went_to_another_window(&self, cx: &App) -> bool {

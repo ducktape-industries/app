@@ -470,6 +470,16 @@ impl Desk {
         self.edit(|layout| _ = layout.set_item(instance, Some(item)), cx);
     }
 
+    pub(crate) fn names_what_it_opened(
+        &mut self,
+        instance: u64,
+        item: String,
+        cx: &mut Context<Self>,
+    ) {
+        let _timed = timed();
+        self.edit(|layout| layout.names_what_it_opened(instance, item), cx);
+    }
+
     pub(crate) fn take_up(
         &mut self,
         mut kept: Layout,

@@ -165,33 +165,33 @@ pub const FADE: Motion = Motion {
 #[derive(Clone, Default)]
 pub struct Wait(pub(crate) AnimationClock);
 
-/// `drawn` unseen for as long as gpui leaves any load unsaid, then faded in. It is what stands for a thing still on
-/// its way: one that comes sooner takes its place with nothing flashing ahead of it.
+#[cfg(feature = "ui")]
+impl Wait {
+    pub fn begun(since: Instant) -> Self {
+        Self(AnimationClock::begun(since))
+    }
+}
+
 #[cfg(feature = "ui")]
 pub fn once_it_is_a_wait(drawn: Div, wait: Option<&Wait>) -> AnyElement {
     let unseen = Animation::new(LOADING_DELAY).with_steps(1).essential();
+    if let Some(wait) = wait {
+        let seen = drawn.with_animation("wait", unseen, |drawn, at| drawn.opacity(at));
+        return seen.on_clock(&wait.0).into_any_element();
+    }
     let comes = Animation::new(FADE.duration).with_easing(ease_in_out);
     let shown = |leg: usize, at: f32| if leg == 0 { 0. } else { at };
     let drawn = drawn.with_animations("wait", vec![unseen, comes], move |drawn, leg, at| {
         drawn.opacity(shown(leg, at))
     });
-    match wait {
-        Some(wait) => drawn.on_clock(&wait.0).into_any_element(),
-        None => drawn.into_any_element(),
-    }
+    drawn.into_any_element()
 }
-
-#[cfg(feature = "ui")]
-pub const LONGEST_KEPT: Motion = Motion {
-    duration: ms(1000),
-    curve: Curve::EaseInOut,
-    slides: false,
-};
 
 #[cfg(feature = "ui")]
 pub const UNTIL_A_WAIT: Motion = Motion {
     duration: LOADING_DELAY,
-    ..LONGEST_KEPT
+    curve: Curve::EaseInOut,
+    slides: false,
 };
 
 /// How long `pulses` takes to go down and come back, as gpui-kit's own skeleton does.

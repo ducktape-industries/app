@@ -84,6 +84,10 @@ impl Rows {
         standing
     }
 
+    pub(super) fn goes_on_with(&self, instance: u64, wait: Wait) {
+        self.waits.borrow_mut().insert(instance, wait);
+    }
+
     pub(super) fn until_it_is_named(
         &self,
         instance: u64,

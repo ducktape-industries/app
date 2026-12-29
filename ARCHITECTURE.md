@@ -255,19 +255,34 @@ programs and then moves the pin here.
   load is a wait, or until that view stands whole and named nothing, so what is
   named at once is read by its own name alone (`Pane::name_is_out`,
   `Seat::names_while_it_loads`).
+- **A press waits for no view that is busy.** Which item of a program a link leads
+  into only that program's views know (`host.item`), and the desk turns to the pane
+  that shows the item. A link that names the item itself brings that pane up at
+  once. For any other the desk asks an open view of the program, one with nothing
+  else to do before one that is busy (`Windows::ask_item_of`). A row of the sidebar
+  waits for the first and never for the second: it opens by its route, ahead of the
+  answer (`Windows::opened_ahead`). Once the view has said that another pane shows
+  the item, the pane opened ahead gives way to that one. It stays if what it was
+  opened for stands in it by then, if a person sees it beside the pane that has the
+  keys, or if another link has sent it on (`Windows::send_pane_to`). A window comes
+  forward for that only in the place of the one in front. A link pressed in a page
+  waits for a busy view too, since by its route alone it leads the program's first
+  pane away from what that shows. Each new press first opens the link that still
+  waits (`Windows::open_the_link_that_waits`), so none goes unopened and what is
+  pressed last is in front.
 - **What stood there stays.** On the desk nothing slides in, so what a press takes
   the place of, a pane or the bare desk, is kept over the new pane until that one
   stands whole, and goes at once (`src/shell/layers/panes/kept.rs`). Whether it does
   is the seat's to say (`Seat::has_come`): its view drew and marks no part as still
   read (`aria-busy`), or, where it marks none at all, waits for nothing it has to
   read since it was opened or sent; and so did each view framed in it as a part of
-  the screen and in sight. Or no view comes, and it says why. The strip is seen as
-  it stood until that is a wait (`LOADING_DELAY`), so a screen that comes sooner
-  turns with its tab and its name in one step; past that the new pane's is seen,
-  which is the sign that the press was heard. A pointer and a reader meet the new
-  strip from the press on, so a tab just opened closes at once. After
-  `motion::LONGEST_KEPT`, a second, the pane shows what it has, or that it loads:
-  as long as a person waits on a press and still has in mind what they pressed.
+  the screen and in sight. Or no view comes, and it says why. Past `LOADING_DELAY`
+  that is a wait, and what stood goes: the pane's own strip is seen, over what the
+  pane has or the sign that it loads. The strip turns with the screen in one step,
+  sooner or then. A press that comes before that keeps the same screen up and goes
+  on with the wait of the one before it, so however fast presses follow each other,
+  the desk is never longer than one wait behind them. A pointer and a reader meet
+  the new strip from the press on, so a tab just opened closes at once.
   What is kept is the last frame's drawing: no press, key or reader meets it, and
   the view of a pane that closed goes to the next pane of its program all the same
   (`Seat::gives_its_view_back`). Where nothing stood, as in a place just split off
@@ -275,12 +290,15 @@ programs and then moves the pin here.
   stood for programs not listed yet: that is a sign of a load, whose end brought
   the pane. A pane that went to another window is drawn there alone.
 - **One wait.** What stands for a thing on its way is unseen for a moment, since
-  one that comes sooner needs no sign. A screen has several in turn: its view's
-  load, what the view reads, a view framed in it as a part that loads or is sent
-  on (`Parent::has_it_wait_too`). A person waits for them once, so they share one
-  `Wait` (`crates/host/src/motion.rs`) from the press until the screen stands
-  whole (`Seat::wait_until_it_has_come`), and once one of them was seen the next
-  is seen from its first drawing. A view says which parts of its tree are such
+  one that comes sooner needs no sign. A screen's is seen whole from then on, since
+  what stood there goes with that frame; a part's fades in. A screen has several in
+  turn: its view's load, what the view reads, a view framed in it as a part that
+  loads or is sent on (`Parent::has_it_wait_too`). A person waits for them once, so
+  they share one `Wait` (`crates/host/src/motion.rs`) from the press until the
+  screen stands whole (`Seat::wait_until_it_has_come`), and once one of them was
+  seen the next is seen from its first drawing. The name in its tab goes on with the
+  same wait, and so does a screen pressed before the last one was seen
+  (`Kept::draws`). A view says which parts of its tree are such
   signs (`aria-busy`), and no view knows what stood before it. What is read later,
   in a screen that stands, is a wait of its own.
 - **One press, one movement.** What brings a screen moves it, and nothing else

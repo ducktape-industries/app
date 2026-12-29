@@ -1325,6 +1325,14 @@ impl Layout {
         }
     }
 
+    pub(crate) fn names_what_it_opened(&mut self, instance: u64, item: String) {
+        let mut panes = self.panes.iter_mut();
+        let pane = panes.find(|pane| pane.instance == instance);
+        if let Some(opened_for) = pane.and_then(|pane| pane.opened_for.as_mut()) {
+            *opened_for = item;
+        }
+    }
+
     pub(crate) fn set_item(&mut self, instance: u64, item: Option<String>) -> bool {
         let item = item.filter(|item| !item.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {

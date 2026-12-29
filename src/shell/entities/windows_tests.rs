@@ -4194,6 +4194,7 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
     );
 }
 
+mod busy_view;
 mod scenarios;
 
 #[gpui_kit::test]

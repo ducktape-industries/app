@@ -624,9 +624,13 @@ impl Seat {
     }
 
     pub(super) fn waits_anew(&mut self, waits: Wait, cx: &mut Context<Self>) {
-        self.waits = waits;
         self.has_come = false;
         self.has_marked_a_part_busy = false;
+        self.goes_on_with(waits, cx);
+    }
+
+    pub fn goes_on_with(&mut self, wait: Wait, cx: &mut Context<Self>) {
+        self.waits = wait;
         self.tell_the_tree_of_the_wait(cx);
     }
 

@@ -164,7 +164,8 @@ pub(crate) struct Windows {
     held: Vec<HeldLink>,
     held_addresses: Vec<Address>,
     welcomes: Vec<Net>,
-    links_asking_their_item: BTreeMap<u64, (Net, &'static str, String, Opens)>,
+    link_that_waits: Option<(LinkAsking, Pressed)>,
+    opened_ahead: Vec<OpenedAhead>,
     origins: BTreeMap<u64, (Option<String>, u64)>,
     starting: Option<String>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
@@ -201,6 +202,40 @@ enum Opens {
     Aside(Option<(&'static str, u64)>),
     /// Where it was let go over that window's desk.
     At(layout::Landing, WindowKey),
+}
+
+impl Opens {
+    fn turns_to_what_is_open(&self) -> bool {
+        !matches!(self, Self::Aside(_) | Self::At(..))
+    }
+}
+
+/// Where a pressed link opens, and the window whose sidebar held it when it was a row of one.
+#[derive(Clone, Copy)]
+struct Pressed {
+    opens: Opens,
+    row: Option<WindowKey>,
+}
+
+/// What a view was asked, and whether it does nothing else before it answers.
+#[derive(Clone, Copy)]
+struct ItemAsk {
+    ask: u64,
+    is_answered_next: bool,
+}
+
+/// A link into `program` whose item a view of it was asked, by the number of that ask.
+struct LinkAsking {
+    ask: u64,
+    on: Net,
+    program: &'static str,
+    route: String,
+}
+
+/// The pane a link opened before its item was named, for as long as it is headed where that link leads.
+struct OpenedAhead {
+    link: LinkAsking,
+    pane: u64,
 }
 
 /// A link waiting for its network to list what it opens: `on` the network it was pressed in, or
@@ -289,15 +324,6 @@ fn welcomes_now(net: &Net, cx: &App) -> bool {
 fn starting(net: &Net, cx: &App) -> Option<Opening> {
     let here = &net.session.read(cx).get().chain;
     net.rail.read(cx).starting(here, cx)
-}
-
-fn route_to_pane(on: &Net, (program, instance): (&'static str, u64), route: String, cx: &mut App) {
-    crate::runtime::route_to(&on.network, program, instance, route);
-    let seat = on.seats.read(cx).seat(instance);
-    let left_at_another_place = seat.filter(|seat| seat.read(cx).is_hidden());
-    if let Some(seat) = left_at_another_place {
-        seat.update(cx, |seat, cx| seat.goes_elsewhere(Until::ItStandsThere, cx));
-    }
 }
 
 fn taking(layout: &Layout, program: &'static str, seat: layout::Seat) -> Option<u64> {
@@ -406,7 +432,8 @@ impl Windows {
             layout,
             subscriptions,
             desk_seats: None,
-            links_asking_their_item: BTreeMap::new(),
+            link_that_waits: None,
+            opened_ahead: Vec::new(),
             origins: BTreeMap::new(),
             held: Vec::new(),
             held_addresses: Vec::new(),
@@ -518,7 +545,8 @@ impl Windows {
                 self.covered.retain(|covered| covered.seating.net != *net);
                 self.held.retain(|held| held.on.as_ref() != Some(net));
                 self.welcomes.retain(|welcomed| welcomed != net);
-                self.links_asking_their_item.retain(|_, (on, ..)| on != net);
+                self.link_that_waits.take_if(|(link, _)| link.on == *net);
+                self.opened_ahead.retain(|ahead| ahead.link.on != *net);
                 cx.notify();
             }
             NetsEvent::Left(net) => {
@@ -3151,7 +3179,7 @@ impl Windows {
             }
         };
         if let Some((program, route)) = content.program().zip(route) {
-            route_to_pane(on, (program, instance), route, cx);
+            self.send_pane_to(on, (program, instance), route, cx);
         }
     }
 
@@ -3788,6 +3816,9 @@ impl Windows {
         opens: Opens,
         cx: &mut Context<Self>,
     ) {
+        self.open_the_link_that_waits(cx);
+        let row = self.row_window(&opens, cx);
+        let pressed = Pressed { opens, row };
         let live = self.pane_in_a_live_room(on, program, cx);
         if let Some((pane, route)) = live.zip(route.clone()) {
             return self.raise_pane(on, program, pane, route, cx);
@@ -3799,26 +3830,102 @@ impl Windows {
             Opens::Window | Opens::Aside(_) | Opens::At(..) => true,
             Opens::Pane(_) => false,
         };
-        let asked = (route.as_deref())
-            .filter(|_| by_item)
-            .and_then(|route| self.ask_item_of(on, program, route, cx));
-        match (asked, route) {
-            (Some(ask), Some(route)) => {
-                let asking = (on.clone(), program, route, opens);
-                (self.links_asking_their_item).insert(ask, asking);
+        let route = match route {
+            Some(route) if by_item => route,
+            route => {
+                _ = self.seat_opens_at(on, program, None, route, pressed, cx);
+                return;
             }
-            (_, route) => {
-                let item = route.clone().filter(|_| by_item);
-                self.seat_opens_at(on, program, item, route, opens, cx);
-            }
+        };
+        let its_pane_is_open =
+            opens.turns_to_what_is_open() && self.raise_item(on, program, &route, &route, cx);
+        if its_pane_is_open {
+            return;
+        }
+        let Some(asked) = self.ask_item_of(on, program, &route, cx) else {
+            let to = Some(route);
+            _ = self.seat_opens_at(on, program, to.clone(), to, pressed, cx);
+            return;
+        };
+        let link = LinkAsking {
+            ask: asked.ask,
+            on: on.clone(),
+            program,
+            route,
+        };
+        self.link_that_waits = Some((link, pressed));
+        let waits_for_a_busy_view = row.is_some() && !asked.is_answered_next;
+        if waits_for_a_busy_view {
+            self.open_the_link_that_waits(cx);
         }
     }
 
-    pub(crate) fn item_named(&mut self, ask: u64, item: String, cx: &mut Context<Self>) {
-        let Some((on, program, route, opens)) = self.links_asking_their_item.remove(&ask) else {
+    fn open_the_link_that_waits(&mut self, cx: &mut Context<Self>) {
+        let Some((link, pressed)) = self.link_that_waits.take() else {
             return;
         };
-        self.seat_opens_at(&on, program, Some(item), Some(route), opens, cx);
+        let to = Some(link.route.clone());
+        let opened_from_a_row =
+            self.seat_opens_at(&link.on, link.program, to.clone(), to, pressed, cx);
+        let ahead = opened_from_a_row.map(|pane| OpenedAhead { link, pane });
+        self.opened_ahead.extend(ahead);
+    }
+
+    pub(crate) fn item_named(&mut self, ask: u64, item: String, cx: &mut Context<Self>) {
+        let waited = self.link_that_waits.take_if(|(link, _)| link.ask == ask);
+        if let Some((link, pressed)) = waited {
+            let (item, route) = (Some(item), Some(link.route));
+            _ = self.seat_opens_at(&link.on, link.program, item, route, pressed, cx);
+            return;
+        }
+        let mut opened_ahead = self.opened_ahead.iter();
+        if let Some(nth) = opened_ahead.position(|ahead| ahead.link.ask == ask) {
+            let ahead = self.opened_ahead.remove(nth);
+            self.gives_way_to_the_pane_of(item, ahead, cx);
+        }
+    }
+
+    fn gives_way_to_the_pane_of(
+        &mut self,
+        item: String,
+        ahead: OpenedAhead,
+        cx: &mut Context<Self>,
+    ) {
+        let OpenedAhead { link, pane: opened } = ahead;
+        let LinkAsking {
+            on, program, route, ..
+        } = link;
+        let Some((key, index, _)) = self.pane_of_net(&on, cx, |pane| pane.instance == opened)
+        else {
+            return;
+        };
+        let desk = self.by_window[&key].desk.clone();
+        let layout = desk.read(cx).get();
+        let has_the_keys = layout.focused() == index;
+        let is_seen_beside_the_keys = !has_the_keys && !layout.covered(index);
+        let has_come =
+            (on.seats.read(cx).seat(opened)).is_some_and(|seat| seat.read(cx).has_come());
+        let stays = has_come || is_seen_beside_the_keys;
+        let shows_it = |pane: &Pane| pane.instance != opened && pane.holds(program, &item);
+        let shown = self.pane_of_net(&on, cx, shows_it).filter(|_| !stays);
+        let Some((shown_in, at, shows)) = shown else {
+            if let Some((opened_for, _)) = self.origins.get_mut(&opened) {
+                *opened_for = Some(item.clone());
+            }
+            return desk.update(cx, |desk, cx| desk.names_what_it_opened(opened, item, cx));
+        };
+        let is_in_front = has_the_keys && self.front == Some(key);
+        let comes_up = has_the_keys && (is_in_front || shown_in == key);
+        if comes_up {
+            let desk = &self.by_window[&shown_in].desk;
+            desk.update(cx, |desk, cx| desk.focus_for_link(at, cx));
+        }
+        let takes_the_front = is_in_front && shown_in != key;
+        if takes_the_front {
+            self.raise(shown_in, cx);
+        }
+        self.send_pane_to(&on, (program, shows), route, cx);
+        self.close_pane(key, index, cx);
     }
 
     fn ask_item_of(
@@ -3827,8 +3934,8 @@ impl Windows {
         program: &'static str,
         route: &str,
         cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        let seats: Vec<_> = (self.by_window.values())
+    ) -> Option<ItemAsk> {
+        let seats = (self.by_window.values())
             .filter(|own| own.net == *on)
             .flat_map(|own| {
                 let layout = own.desk.read(cx).get();
@@ -3837,12 +3944,17 @@ impl Windows {
                     .filter(|pane| pane.program() == Some(program))
                     .filter_map(|pane| seats.seat(pane.instance))
                     .collect::<Vec<_>>()
-            })
-            .collect();
-        seats.into_iter().find_map(|seat| {
+            });
+        let (busy, free): (Vec<_>, Vec<_>) = seats.partition(|seat| seat.read(cx).in_flight());
+        let free = free.into_iter().map(|seat| (seat, true));
+        let busy = busy.into_iter().map(|seat| (seat, false));
+        free.chain(busy).find_map(|(seat, is_answered_next)| {
             match seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)) {
-                ItemAsked::Asked(ask) => Some(ask),
-                _ => None,
+                ItemAsked::Asked(ask) => Some(ItemAsk {
+                    ask,
+                    is_answered_next,
+                }),
+                ItemAsked::NoAsker => None,
             }
         })
     }
@@ -3853,29 +3965,37 @@ impl Windows {
         program: &'static str,
         item: Option<String>,
         route: Option<String>,
-        opens: Opens,
+        Pressed { opens, row }: Pressed,
         cx: &mut Context<Self>,
-    ) {
-        let turns_to_what_is_open = !matches!(opens, Opens::Aside(_) | Opens::At(..));
-        let open = (item.as_deref().zip(route.as_deref())).filter(|_| turns_to_what_is_open);
-        let raised =
-            open.is_some_and(|(item, route)| self.raise_item(on, program, item, route, cx));
+    ) -> Option<u64> {
+        let open = item.as_deref().zip(route.as_deref());
+        let raised = (open.filter(|_| opens.turns_to_what_is_open()))
+            .is_some_and(|(item, route)| self.raise_item(on, program, item, route, cx));
         let origin = match opens {
             Opens::Tagged(_, origin) => Some(origin),
             _ => None,
         };
-        let slot = match opens {
-            Opens::Desk(Some((_, instance))) | Opens::Tagged(Some((_, instance)), _)
-                if route.is_some() =>
-            {
-                self.slot_window(instance, cx)
+        let its_window_is_here = |key: &WindowKey| {
+            let own = self.by_window.get(key);
+            own.is_some_and(|own| own.net == *on)
+        };
+        let row = row.filter(|key| route.is_some() && its_window_is_here(key));
+        match (raised, row) {
+            (true, _) => None,
+            (false, Some(key)) => self.open_row_pane(key, program, item, route, origin, cx),
+            (false, None) => {
+                self.open_as_asked(on, program, (item, route), opens, cx);
+                None
+            }
+        }
+    }
+
+    fn row_window(&self, opens: &Opens, cx: &App) -> Option<WindowKey> {
+        match opens {
+            Opens::Desk(Some((_, instance))) | Opens::Tagged(Some((_, instance)), _) => {
+                self.slot_window(*instance, cx)
             }
             _ => None,
-        };
-        match (raised, slot) {
-            (true, _) => {}
-            (false, Some(key)) => self.open_row_pane(key, program, item, route, origin, cx),
-            (false, None) => self.open_as_asked(on, program, (item, route), opens, cx),
         }
     }
 
@@ -3894,10 +4014,8 @@ impl Windows {
         route: Option<String>,
         origin: Option<u64>,
         cx: &mut Context<Self>,
-    ) {
-        let Some(own) = self.by_window.get(&key) else {
-            return;
-        };
+    ) -> Option<u64> {
+        let own = self.by_window.get(&key)?;
         let (desk, net) = (own.desk.clone(), own.net.clone());
         let arrival = Arrival::handed(route.is_some());
         let instance = desk.update(cx, |desk, cx| {
@@ -3914,9 +4032,10 @@ impl Windows {
             self.origins.insert(instance, (item, origin));
         }
         if let Some(route) = route {
-            route_to_pane(&net, (program, instance), route, cx);
+            self.send_pane_to(&net, (program, instance), route, cx);
         }
         self.raise(key, cx);
+        Some(instance)
     }
 
     fn open_where_let_go(
@@ -3936,7 +4055,7 @@ impl Windows {
             desk.open_at(program, item, landing, arrival, cx)
         });
         if let Some(route) = route {
-            route_to_pane(on, (program, instance), route, cx);
+            self.send_pane_to(on, (program, instance), route, cx);
         }
         self.raise(key, cx);
     }
@@ -3968,7 +4087,24 @@ impl Windows {
             .desk
             .update(cx, |desk, cx| desk.focus_for_link(index, cx));
         self.raise(key, cx);
-        route_to_pane(on, (program, instance), route, cx);
+        self.send_pane_to(on, (program, instance), route, cx);
+    }
+
+    fn send_pane_to(
+        &mut self,
+        on: &Net,
+        (program, instance): (&'static str, u64),
+        route: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.opened_ahead
+            .retain(|ahead| ahead.pane != instance || ahead.link.route == route);
+        crate::runtime::route_to(&on.network, program, instance, route);
+        let seat = on.seats.read(cx).seat(instance);
+        let left_at_another_place = seat.filter(|seat| seat.read(cx).is_hidden());
+        if let Some(seat) = left_at_another_place {
+            seat.update(cx, |seat, cx| seat.goes_elsewhere(Until::ItStandsThere, cx));
+        }
     }
 
     fn pane_in_a_live_room(
@@ -4051,7 +4187,7 @@ impl Windows {
             desk.open_new(program, None, beside, arrival, cx)
         });
         if let Some(route) = route {
-            route_to_pane(&net, (program, instance), route, cx);
+            self.send_pane_to(&net, (program, instance), route, cx);
         }
     }
 
@@ -4071,7 +4207,7 @@ impl Windows {
             desk.open_aside(program, item, asking, arrival, cx)
         });
         if let Some(route) = route {
-            route_to_pane(&net, (program, instance), route, cx);
+            self.send_pane_to(&net, (program, instance), route, cx);
         }
     }
 
@@ -4139,7 +4275,7 @@ impl Windows {
             }
         };
         if let Some(route) = route {
-            route_to_pane(on, (program, instance), route, cx);
+            self.send_pane_to(on, (program, instance), route, cx);
         }
     }
 
@@ -4157,7 +4293,7 @@ impl Windows {
     ) {
         if let Some((_, instance)) = from.filter(|(from, _)| *from == program) {
             if let Some(route) = route {
-                route_to_pane(on, (program, instance), route, cx);
+                self.send_pane_to(on, (program, instance), route, cx);
             }
             return;
         }
@@ -4183,7 +4319,7 @@ impl Windows {
             }
         };
         if let Some((route, instance)) = route.zip(seat) {
-            route_to_pane(on, (program, instance), route, cx);
+            self.send_pane_to(on, (program, instance), route, cx);
         }
     }
 
@@ -4603,7 +4739,7 @@ impl Windows {
             | Opens::At(..) => beside | (on != left),
         };
         (self.held).retain(|held| (held.on.as_ref()).is_none_or(|on| stays(on, &held.opens)));
-        (self.links_asking_their_item).retain(|_, (on, .., opens)| stays(on, opens));
+        (self.link_that_waits).take_if(|(link, pressed)| !stays(&link.on, &pressed.opens));
         self.welcomes.retain(|net| beside | (net != left));
         (self.nets).update(cx, |nets, cx| nets.passed_over(left, cx));
     }
@@ -4890,6 +5026,7 @@ impl Windows {
         let Some(own) = self.by_window.get(&key) else {
             return;
         };
+        let net = own.net.clone();
         let routes: Vec<(&'static str, u64, String)> = layout
             .panes
             .iter()
@@ -4898,7 +5035,7 @@ impl Windows {
         own.desk
             .update(cx, |desk, cx| desk.take_up(layout, visits.as_ref(), cx));
         for (program, instance, route) in routes {
-            route_to_pane(&own.net, (program, instance), route, cx);
+            self.send_pane_to(&net, (program, instance), route, cx);
         }
     }
 

@@ -649,6 +649,14 @@ impl Render for Sign {
 }
 
 fn is_seen_after(millis: &[u64], wait: &crate::motion::Wait, cx: &mut TestAppContext) -> bool {
+    how_much_is_seen_after(millis, wait, cx) > 0.
+}
+
+fn how_much_is_seen_after(
+    millis: &[u64],
+    wait: &crate::motion::Wait,
+    cx: &mut TestAppContext,
+) -> f32 {
     let wait = wait.clone();
     let window = cx.open_window(size(px(10.), px(10.)), |_, _| Sign(wait));
     let mut native = VisualTestContext::from_window(window.into(), cx);
@@ -659,9 +667,18 @@ fn is_seen_after(millis: &[u64], wait: &crate::motion::Wait, cx: &mut TestAppCon
     }
     native.update(|window, _| {
         let quads = window.painted_quads().into_iter();
-        let mut fills = quads.filter_map(|quad| quad.background.as_solid());
-        fills.any(|fill| fill.a > 0.)
+        let fills = quads.filter_map(|quad| quad.background.as_solid());
+        fills.map(|fill| fill.a).fold(0., f32::max)
     })
+}
+
+#[gpui_kit::test]
+fn a_screens_load_is_seen_whole_as_what_stood_there_goes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let wait = crate::motion::Wait::default();
+    let until_a_wait = crate::motion::UNTIL_A_WAIT.duration.as_millis() as u64;
+    assert_eq!(how_much_is_seen_after(&[until_a_wait - 1], &wait, cx), 0.);
+    assert_eq!(how_much_is_seen_after(&[1], &wait, cx), 1.);
 }
 
 #[gpui_kit::test]
