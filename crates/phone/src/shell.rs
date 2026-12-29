@@ -77,7 +77,7 @@ use ducktape_host::runtime::{
 };
 use ducktape_host::session::{
     AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
-    SeatsEvent, Session, SessionEvent, Shared, slot_feed,
+    SeatsEvent, Session, SessionEvent, Shared, Standing, slot_feed,
 };
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
@@ -2604,6 +2604,17 @@ impl Root {
         }
     }
 
+    fn show_account(&mut self, cx: &mut Context<Self>) {
+        let standing = self.shared.account.read(cx).get().standing();
+        match standing {
+            Standing::NoAccount => (self.join).update(cx, |join, cx| join.open_from_the_app(cx)),
+            Standing::Checking
+            | Standing::SignedOut
+            | Standing::Account(..)
+            | Standing::ReadsOnly => self.go_to(Tab::Account, cx),
+        }
+    }
+
     /// What a seat asked of the window: its title, or a link to open.
     fn seats_said(&mut self, event: &SeatsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
@@ -2622,10 +2633,7 @@ impl Root {
                 self.open_link_as(link, Opens::InANewSeat, cx)
             }
             SeatsEvent::OpenHeld(_, notice, place) => self.open_held(notice, *place, cx),
-            // the reader's account: the Account tab, as from a header's avatar
-            SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
-                self.go_to(Tab::Account, cx)
-            }
+            SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => self.show_account(cx),
             SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
                 self.show_approve(window, cx)
             }

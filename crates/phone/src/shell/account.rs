@@ -333,9 +333,11 @@ fn set_up_an_account(network: &str, palette: Palette, cx: &Context<Root>) -> Sta
     Row::new("account/set-up", "icons/circle-user.svg", title, palette)
         .under(said)
         .opens()
-        .on_press(cx.listener(|root, _, _, cx| {
-            root.join.update(cx, |join, cx| join.open_from_settings(cx))
-        }))
+        .on_press(
+            cx.listener(|root, _, _, cx| {
+                root.join.update(cx, |join, cx| join.open_from_the_app(cx))
+            }),
+        )
 }
 
 /// The tab, `storage` what the key store said for the keyring in hand: its

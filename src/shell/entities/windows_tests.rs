@@ -4468,10 +4468,10 @@ fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_new_account_meets_help_in_front_of_what_the_sidebar_starts_with(cx: &mut TestAppContext) {
+fn a_new_account_stays_at_what_stood_open_as_it_was_made(cx: &mut TestAppContext) {
     const PROGRAM: &str = "somebody/rooms";
     const SIDEBAR: &str = "welcome-test-sidebar";
-    let (app, console) = console(cx);
+    let (app, key) = console(cx);
     app.session.update(cx, |session, cx| {
         let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
         state.chain = "testkit#0a1b2c3d".into();
@@ -4483,12 +4483,7 @@ fn a_new_account_meets_help_in_front_of_what_the_sidebar_starts_with(cx: &mut Te
     listed(&app, &[PROGRAM, SIDEBAR], cx);
     app.account.update(cx, |account, cx| account.welcome(cx));
     cx.run_until_parked();
-    let desk = desk_of(&app, console, cx);
-    let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    let rooms = (layout.panes.iter()).any(|pane| pane.program() == Some(PROGRAM));
-    assert!(rooms, "what the sidebar names opens on the desk");
-    let front = layout.panes[layout.focused()].content;
-    assert_eq!(front, Content::Help, "help in front");
+    assert_eq!(programs(&app, key, cx), ["chat"]);
 }
 
 /// The desk first opens over its display's work area, in place rather

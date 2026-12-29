@@ -626,7 +626,16 @@ impl Windows {
         }
     }
 
+    fn has_a_program_open(&self, net: &Net, cx: &App) -> bool {
+        let its_own = self.by_window.values().filter(|own| own.net == *net);
+        (its_own.flat_map(|own| &own.desk.read(cx).get().panes))
+            .any(|pane| pane.program().is_some())
+    }
+
     fn welcome_on(&mut self, net: &Net, cx: &mut Context<Self>) {
+        if self.has_a_program_open(net, cx) {
+            return;
+        }
         let start = match starting(net, cx) {
             Some(Opening::Seat { program, route, .. }) => Some((program, route)),
             _ => None,

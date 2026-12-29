@@ -104,8 +104,7 @@ pub struct Join {
     node_keys: Entity<TextInput<InputMode>>,
     name_keys: Entity<TextInput<InputMode>>,
     pub(super) scroll: ScrollHandle,
-    /// The name step was opened from Settings, and its Back goes there.
-    from_settings: bool,
+    opened_from_the_app: bool,
     /// The address form was drawn since this step began: a node given there is reached with it on screen.
     form: bool,
     recovery: recovery::Fields,
@@ -183,7 +182,7 @@ impl Join {
             node_keys,
             name_keys,
             scroll: ScrollHandle::new(),
-            from_settings: false,
+            opened_from_the_app: false,
             form: false,
             recovery: recovery::Fields::new(window, cx),
             _subscriptions: subscriptions,
@@ -274,16 +273,12 @@ impl Join {
         step(*self.shared.screen.read(cx).get())
     }
 
-    /// Back on the account step: the code goes back to the name step, its
-    /// wait and any failure with it; the name step goes back to Settings
-    /// where it was opened there ([`Join::open_from_settings`]), else it
-    /// leaves the network ([`Join::leave`]).
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.recovery_back(cx) {
             return;
         }
         if self.shown(cx) != Some(Step::Code) {
-            return match self.from_settings {
+            return match self.opened_from_the_app {
                 true => (self.shared.account).update(cx, |account, cx| account.create_later(cx)),
                 false => self.leave(cx),
             };
@@ -295,8 +290,8 @@ impl Join {
     }
 
     /// The ways to an account, for a key that has none on the network in hand.
-    pub fn open_from_settings(&mut self, cx: &mut Context<Self>) {
-        self.from_settings = true;
+    pub fn open_from_the_app(&mut self, cx: &mut Context<Self>) {
+        self.opened_from_the_app = true;
         (self.shared.account).update(cx, |account, cx| account.create_account(cx));
     }
 
@@ -367,7 +362,7 @@ impl Join {
         }
         let shown = self.shown(cx);
         if matches!(shown, None | Some(Step::Node)) {
-            self.from_settings = false;
+            self.opened_from_the_app = false;
         }
         if shown != Some(Step::Node) {
             self.form = false;

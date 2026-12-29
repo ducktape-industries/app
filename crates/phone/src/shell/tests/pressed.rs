@@ -406,3 +406,31 @@ fn a_key_left_with_no_account_finds_the_way_to_one_and_back(cx: &mut TestAppCont
     let connected = (shared.session).read_with(cx, |session, _| session.get().connected);
     assert!(connected);
 }
+
+#[gpui_kit::test]
+fn a_views_way_to_an_account_is_the_form_and_back_shows_that_view_again(cx: &mut TestAppContext) {
+    let (root, shared, cx) = connected(cx);
+    let without_an_account = AccountState {
+        key: KeySeat::Open(noded_client::hex::hex_encode(&KEY)),
+        account: Some(None),
+        ..Default::default()
+    };
+    (shared.prefs).update(cx, |prefs, cx| prefs.set_layout(Layout::Sidebar, cx));
+    (shared.screen).update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+    (shared.account).update(cx, |it, cx| it.seed(without_an_account, None, None, cx));
+    root.update(cx, |root, cx| _ = root.open(PROGRAM, cx));
+    whole(cx);
+    let page = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.page(cx));
+    let step = |cx: &mut VisualTestContext| {
+        (shared.screen).read_with(cx, |screen, _| join::step(*screen.get()))
+    };
+    let the_view = page(cx);
+    let asked = SeatsEvent::Show(PROGRAM, 0, view_wire::methods::Place::Account);
+    cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
+    run_out(cx);
+    assert_eq!(step(cx), Some(join::Step::Name));
+    click("back", cx);
+    assert_eq!(step(cx), None, "Back left the network");
+    assert_eq!(page(cx), the_view);
+    assert_ne!(the_view, Page::Root(Tab::Account));
+}
