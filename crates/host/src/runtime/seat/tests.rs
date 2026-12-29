@@ -508,8 +508,7 @@ pub(in crate::runtime) fn wait_for_seat(
 
 /// A node on a local socket: it answers the programs role's two roster
 /// questions with `programs` and `views`, the roles question with `roles`
-/// (counted), and
-/// a blob among `blobs` (bodies) with its bytes. Any other blob it holds —
+/// (counted), and a blob among `blobs` (bodies) with its bytes. Any other blob it holds —
 /// the request read, no answer — until it is dropped, counting the blobs it
 /// holds at once and the most it ever did.
 pub(in crate::runtime) struct FakeNode {
@@ -551,9 +550,25 @@ struct Answers {
 }
 
 enum RolesAnswer {
-    Bound(abi::Roles),
+    Filled(Vec<::programs::Filled>),
+    /// From before `Filled` was asked.
+    Older(abi::Roles),
     Refused,
     Unreadable,
+}
+
+fn filled(role: &str, program: &str, office: bool) -> ::programs::Filled {
+    ::programs::Filled {
+        role: role.into(),
+        program: program.into(),
+        office,
+    }
+}
+
+fn offices() -> RolesAnswer {
+    let every = roles();
+    let every = every.iter();
+    RolesAnswer::Filled((every.map(|(role, program)| filled(role, program, true))).collect())
 }
 
 impl FakeNode {
@@ -562,7 +577,7 @@ impl FakeNode {
         views: Vec<::programs::View>,
         blobs: Vec<Vec<u8>>,
     ) -> Self {
-        Self::with_roles(programs, views, RolesAnswer::Bound(roles()), blobs)
+        Self::with_roles(programs, views, offices(), blobs)
     }
 
     fn with_roles(
@@ -751,30 +766,30 @@ fn answer(
                         .collect(),
                 })
             }
-            ::programs::Query::Roles => {
+            ::programs::Query::Filled => {
                 held.lock().unwrap().roles_asked += 1;
                 match &answers.roles {
-                    RolesAnswer::Bound(roles) => ::programs::Reply::Roles(roles.clone()),
-                    RolesAnswer::Refused => {
-                        let refused = abi::Refusal::new("invalid_input", "Query did not decode");
-                        return respond(&mut stream, "400 Bad Request", &abi::encode(&refused));
-                    }
+                    RolesAnswer::Filled(filled) => ::programs::Reply::Filled(filled.clone()),
+                    RolesAnswer::Older(_) | RolesAnswer::Refused => return unknown(&mut stream),
                     RolesAnswer::Unreadable => {
                         let newer = [abi::encode(&::programs::Reply::Roles(roles())), vec![1]];
                         return respond(&mut stream, "200 OK", &abi::encode(&newer.concat()));
                     }
                 }
             }
+            ::programs::Query::Roles => match &answers.roles {
+                RolesAnswer::Older(roles) => ::programs::Reply::Roles(roles.clone()),
+                _ => return unknown(&mut stream),
+            },
             ::programs::Query::Renames(_) => {
                 let mut asked = held.lock().unwrap();
                 asked.renames_asked += 1;
-                let unknown = asked.renames_unknown;
+                let is_unknown = asked.renames_unknown;
                 let failing = asked.renames_failing > 0;
                 asked.renames_failing = asked.renames_failing.saturating_sub(1);
                 drop(asked);
-                if unknown {
-                    let refused = abi::Refusal::new("invalid_input", "Query did not decode");
-                    return respond(&mut stream, "400 Bad Request", &abi::encode(&refused));
+                if is_unknown {
+                    return unknown(&mut stream);
                 }
                 if failing {
                     return respond(&mut stream, "503 Service Unavailable", b"catching up");
@@ -1197,35 +1212,45 @@ fn roles() -> abi::Roles {
     ])
 }
 
+/// Roles move with no code moved, as a vote gives one or takes it, so each read of the roster asks them.
 #[test]
-fn the_roles_come_with_the_roster_and_are_asked_once() {
-    let roles = roles();
+fn the_roles_come_with_each_read_of_the_roster() {
+    let listed = || vec![listed("roles-programs", "roles")];
+    let node = FakeNode::with_roles(listed(), Vec::new(), offices(), Vec::new());
+    let (roster, registry) = (Roster::default(), Registry::default());
+    handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
+    assert_eq!(roster.roles(), Some(roles()));
+    assert_eq!(roster.offices(), Some(roles()));
+    handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
+    let held = node.held.lock().unwrap();
+    let asked = (held.roles_asked, held.scheduled_asked);
+    assert_eq!(asked, (2, 2), "and so is the next scheduled change");
+    drop(held);
+    let given = RolesAnswer::Filled(vec![
+        filled(abi::role::IDENTITY, "roles-identity", true),
+        filled("messaging", "roles-conversations", false),
+    ]);
+    let voted = FakeNode::with_roles(listed(), Vec::new(), given, Vec::new());
+    handle().block_on(read_roster(voted.asked_of.clone(), &roster, &registry));
+    let identity = (abi::role::IDENTITY, "roles-identity");
+    let every = abi::Roles::from_iter([identity, ("messaging", "roles-conversations")]);
+    assert_eq!(roster.roles(), Some(every), "found by its role");
+    let offices = abi::Roles::from_iter([identity]);
+    assert_eq!(roster.offices(), Some(offices), "and asked nothing");
+}
+
+#[test]
+fn where_the_programs_role_tells_no_office_from_a_seat_every_role_is_an_office() {
     let node = FakeNode::with_roles(
-        vec![listed("roles-programs", "roles")],
+        vec![listed("roles-programs", "older")],
         Vec::new(),
-        RolesAnswer::Bound(roles.clone()),
+        RolesAnswer::Older(roles()),
         Vec::new(),
     );
     let (roster, registry) = (Roster::default(), Registry::default());
     handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
-    assert_eq!(roster.roles(), Some(roles.clone()));
-    handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
-    let asked = node.held.lock().unwrap().roles_asked;
-    assert_eq!(asked, 1, "not every block");
-    assert_eq!(
-        node.held.lock().unwrap().scheduled_asked,
-        2,
-        "the next scheduled change is read with each roster read"
-    );
-    let upgraded = FakeNode::with_roles(
-        vec![listed("roles-programs", "upgraded")],
-        Vec::new(),
-        RolesAnswer::Bound(roles.clone()),
-        Vec::new(),
-    );
-    handle().block_on(read_roster(upgraded.asked_of.clone(), &roster, &registry));
-    let asked = upgraded.held.lock().unwrap().roles_asked;
-    assert_eq!(asked, 1, "asked again once the roster moved");
+    assert_eq!(roster.roles(), Some(roles()));
+    assert_eq!(roster.offices(), Some(roles()));
 }
 
 #[test]
@@ -1290,6 +1315,12 @@ fn a_finder_is_still_to_come_only_while_another_read_of_the_programs_follows() {
         !told.has_changed().unwrap(),
         "whoever else is on this chain was told of this network's own"
     );
+}
+
+/// What a programs role answers a query it is older than.
+fn unknown(stream: &mut std::net::TcpStream) {
+    let refused = abi::Refusal::new(abi::reason::INVALID_INPUT, "Query did not decode");
+    crate::runtime::kernel::tests::respond(stream, "400 Bad Request", &abi::encode(&refused));
 }
 
 fn renames_of(answers: &Answers) -> ::programs::Reply {

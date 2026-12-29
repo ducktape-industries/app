@@ -109,19 +109,69 @@ fn misspelled_said(network: &str, ids: Vec<String>) {
     }
 }
 
-/// Which programs fill the roles the kernel calls, as genesis bound them
-/// and the programs role answers them.
+/// Who fills a network's roles, as its programs role answers it. Two facts, and one is never read off the
+/// other: which program a role's name finds, and which programs a person trusts with more than their own
+/// rows (programs' docs/roles.md, "Offices and seats").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Roles {
+    /// Every role with the program that fills it: whom a role's name finds.
+    pub every: abi::Roles,
+    /// Those of them that are offices: what an op is asked about before it goes there, and whose own view is
+    /// trusted (`runtime::consent`).
+    pub offices: abi::Roles,
+}
+
+impl Roles {
+    /// Roles that are all offices, as they are where nobody tells the two apart.
+    pub fn all_offices(roles: abi::Roles) -> Roles {
+        Roles {
+            every: roles.clone(),
+            offices: roles,
+        }
+    }
+}
+
+impl From<Vec<::programs::Filled>> for Roles {
+    fn from(filled: Vec<::programs::Filled>) -> Roles {
+        let offices = filled.iter().filter(|filled| filled.office);
+        let offices = offices.map(|office| (office.role.clone(), office.program.clone()));
+        Roles {
+            offices: offices.collect(),
+            every: ::programs::every_role(filled),
+        }
+    }
+}
+
+/// Who fills the network's roles. A programs role from before `Filled` answers `Roles` alone, where every
+/// role is an office.
 pub async fn roles(
     client: &RpcClient,
     network: &str,
     signer: &dyn noded_client::Signer,
-) -> Result<abi::Roles, Fetch> {
+) -> Result<Roles, Fetch> {
     use ::programs::{Query, Reply};
-    match ask(client, network, signer, Query::Roles).await? {
-        Reply::Roles(roles) => Ok(roles),
+    let answer = match known(asked(client, network, signer, Query::Filled).await)? {
+        Some(answer) => answer,
+        None => ask(client, network, signer, Query::Roles).await?,
+    };
+    match answer {
+        Reply::Filled(filled) => Ok(Roles::from(filled)),
+        Reply::Roles(roles) => Ok(Roles::all_offices(roles)),
         _ => Err(Fetch::Unreadable(
             "the programs role answered the roles question with another reply".into(),
         )),
+    }
+}
+
+/// An answer, or none where the programs role is from before the question.
+fn known(answer: Result<Vec<u8>, noded_client::Asked>) -> Result<Option<::programs::Reply>, Fetch> {
+    match answer {
+        Err(noded_client::Asked::Node(noded_client::Error::Refused(refusal)))
+            if refusal.reason == abi::reason::INVALID_INPUT =>
+        {
+            Ok(None)
+        }
+        answer => decoded(&answer.map_err(asked_error)?).map(Some),
     }
 }
 
@@ -132,17 +182,10 @@ pub async fn renames(
     height: u64,
 ) -> Result<Vec<(String, String)>, Fetch> {
     use ::programs::{Query, Reply};
-    let answer = match asked(client, network, signer, Query::Renames(height)).await {
-        Err(noded_client::Asked::Node(noded_client::Error::Refused(refusal)))
-            if refusal.reason == abi::reason::INVALID_INPUT =>
-        {
-            return Ok(Vec::new());
-        }
-        answer => answer.map_err(asked_error)?,
-    };
-    match decoded(&answer)? {
-        Reply::Renames(renames) => Ok(renames),
-        _ => Err(Fetch::Unreadable(
+    match known(asked(client, network, signer, Query::Renames(height)).await)? {
+        None => Ok(Vec::new()),
+        Some(Reply::Renames(renames)) => Ok(renames),
+        Some(_) => Err(Fetch::Unreadable(
             "the programs role answered the renames question with another reply".into(),
         )),
     }

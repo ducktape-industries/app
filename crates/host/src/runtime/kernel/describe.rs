@@ -458,6 +458,14 @@ pub(super) mod tests {
             assert_eq!(read.title, title);
             assert_eq!(read.fields, [::describe::field(label, value)]);
         }
+        network.roster.bind(None);
+        network.roster.seat("halo", "describe-lanes");
+        let read = described(&node(&network), "describe-vote", vec![1]).await;
+        let title = read.unwrap().unwrap().title;
+        assert_eq!(
+            title, "Vote · Close lane · chat",
+            "a role that is no office"
+        );
     }
 
     #[tokio::test]
@@ -615,7 +623,7 @@ pub(super) mod tests {
         Signing {
             program: "asks".into(),
             formerly: Vec::new(),
-            roles: None,
+            offices: None,
             target: target.into(),
             body,
             own: None,

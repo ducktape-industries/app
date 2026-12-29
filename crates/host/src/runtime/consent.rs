@@ -5,9 +5,11 @@
 //! beside its describe module): the card says it in the program's words, whoever asks. The app keeps
 //! no list of such ops. Where that module is there and cannot be read, or says nothing for the op,
 //! the card says so and asks as well, as it does before each op of an identity that ships none. The
-//! other is every op to a program bound to a role (the
-//! programs role, the validators, identity) from a view whose own program is not: an account with a
-//! grant may change that view's code (no vote reviews it). Two kinds of op ask neither for a role nor
+//! other is every op to a program that fills an office (programs, the validators, identity) from a view
+//! whose own program fills none: an account with a grant may change that view's code (no vote reviews it).
+//! Which roles are offices the programs role says (`Query::Filled`, `backend::views::roles`): a role that
+//! programs only ask each other at, as `files` and `messaging`, is not among them, so an ordinary save or
+//! message there asks nothing. Two kinds of op ask neither for a role nor
 //! for an identity that ships no such module: identity's
 //! ops on a program's device entries, device group, shared secret and recovery seals that name the
 //! requesting view's own program (any other program's are carded), and `op.put`: the host builds
@@ -214,11 +216,12 @@ pub fn let_go() {
     lock().clear();
 }
 
-pub(super) fn bound(program: &str, roles: Option<&abi::Roles>) -> bool {
-    roles.is_some_and(|roles| roles.iter().any(|(_, bound)| bound == program))
+/// Whether `program` fills one of the network's offices (`Roster::offices`).
+pub(super) fn is_in_office(program: &str, offices: Option<&abi::Roles>) -> bool {
+    offices.is_some_and(|offices| offices.iter().any(|(_, filled_by)| filled_by == program))
 }
 
-/// The role programs the person let one view write while it is open (`op.allow`).
+/// The programs in an office that the person let one view write while it is open (`op.allow`).
 #[derive(Clone, Debug, Default)]
 pub struct Allowed(std::sync::Arc<Mutex<std::collections::BTreeSet<String>>>);
 

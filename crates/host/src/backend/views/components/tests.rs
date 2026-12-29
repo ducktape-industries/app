@@ -396,6 +396,42 @@ async fn a_list_kept_with_no_faces_this_app_reads_is_still_taken_up() {
     assert!(reader.recall_faces().await.is_empty());
 }
 
+/// An app from before offices were told from the other roles kept one list, and found programs by their role there.
+#[tokio::test]
+async fn roles_kept_before_offices_were_told_apart_are_all_offices() {
+    let client = RpcClient::new("http://kept-roles");
+    let reader = Components::new(client, "kept-roles", false);
+    let identity = (abi::role::IDENTITY, "identity");
+    let offices = abi::Roles::from_iter([identity]);
+    let every = abi::Roles::from_iter([identity, ("messaging", "conversations")]);
+    let mut listed = crate::backend::views::Kept {
+        programs: Vec::new(),
+        roles: Some(crate::backend::views::Roles {
+            every,
+            offices: offices.clone(),
+        }),
+        renames: Vec::new(),
+    };
+    reader.keep(listed.clone(), Default::default()).await;
+    assert_eq!(
+        reader.recall().await,
+        Some((listed.clone(), Default::default()))
+    );
+
+    let layouts: Vec<(BlobId, SectionLayout)> = Vec::new();
+    let retired: Vec<(BlobId, bool)> = Vec::new();
+    let before = (
+        &listed.programs,
+        Some(&offices),
+        &listed.renames,
+        retired,
+        layouts,
+    );
+    std::fs::write(reader.root.join("listed"), abi::encode(&before)).unwrap();
+    listed.roles = Some(crate::backend::views::Roles::all_offices(offices));
+    assert_eq!(reader.recall().await, Some((listed, Default::default())));
+}
+
 /// An app from before a code's own id was read kept none, and what it kept is still taken up: it is what an app
 /// lists with no node to ask.
 #[tokio::test]
@@ -422,8 +458,9 @@ async fn a_list_kept_before_ids_were_read_is_still_taken_up() {
 
     let layouts: Vec<(BlobId, SectionLayout)> = Vec::new();
     let files_or_not = vec![(code, false)];
-    let before = (listed.clone(), files_or_not, layouts);
-    let before_contents = abi::encode(&(before.clone(), written_as.clone()));
+    let kept = (&listed.programs, None::<abi::Roles>, &listed.renames);
+    let before = (kept, files_or_not, layouts);
+    let before_contents = abi::encode(&(&before, written_as.clone()));
     std::fs::write(reader.root.join("listed"), before_contents).unwrap();
     let of_codes = crate::backend::views::OfCodes {
         written_as,

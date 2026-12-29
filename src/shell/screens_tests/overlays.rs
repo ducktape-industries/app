@@ -1003,7 +1003,7 @@ fn stops() -> InEach<consent::Card> {
     let signing = consent::Signing {
         program: "chat".into(),
         formerly: Vec::new(),
-        roles: None,
+        offices: None,
         target: "identity".into(),
         body: vec![1],
         own: Some(7),

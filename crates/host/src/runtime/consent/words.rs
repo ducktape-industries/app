@@ -6,7 +6,7 @@
 //! nothing from anyone, the view asks before it, and Settings undoes it.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::bound;
+use super::is_in_office;
 use crate::locale::{InEach, Phrase, Tongue, Words};
 use crate::runtime::devices::{Device, Grantee};
 
@@ -58,15 +58,15 @@ pub struct Signing {
     pub program: String,
     /// What that program was called before: its devices' groups stay under the name they began by.
     pub formerly: Vec<String>,
-    /// `None` until the node's programs role answered them.
-    pub roles: Option<abi::Roles>,
+    /// The network's offices, `None` until the node's programs role answered them.
+    pub offices: Option<abi::Roles>,
     pub target: String,
     pub body: Vec<u8>,
     /// The account the seated key holds as the app resolved it.
     pub own: Option<u64>,
 }
 
-/// The role an op writes to, asked for a view whose own program is bound to none.
+/// The office an op goes to, asked for a view whose own program is in none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoleAsk {
     Vote,
@@ -163,21 +163,21 @@ fn named(name: Option<&String>) -> Option<String> {
 }
 
 /// The program that fills a network's identity role.
-pub fn identity_of(roles: Option<&abi::Roles>) -> &str {
-    roles
-        .and_then(|roles| roles.bound(abi::role::IDENTITY).ok())
+pub fn identity_of(offices: Option<&abi::Roles>) -> &str {
+    offices
+        .and_then(|offices| offices.bound(abi::role::IDENTITY).ok())
         .map_or(identity::PROGRAM, String::as_str)
 }
 
 impl Signing {
-    /// The role card's ask: an op to a role's program from a view whose program is bound to none.
+    /// The office card's ask: an op to a program in an office from a view whose own program is in none.
     /// The view's own device entry asks none, nor does a block; hearing someone again does.
     pub fn role(&self) -> Option<RoleAsk> {
-        let roles = self.roles.as_ref()?;
-        if bound(&self.program, Some(roles)) {
+        let offices = self.offices.as_ref()?;
+        if is_in_office(&self.program, Some(offices)) {
             return None;
         }
-        let (role, _) = roles.iter().find(|(_, bound)| **bound == self.target)?;
+        let (role, _) = (offices.iter()).find(|(_, filled_by)| **filled_by == self.target)?;
         if self.keeps_its_own_device() {
             return None;
         }
@@ -201,7 +201,7 @@ impl Signing {
 
     /// The identity program of its network.
     pub fn identity(&self) -> &str {
-        identity_of(self.roles.as_ref())
+        identity_of(self.offices.as_ref())
     }
 
     pub fn words(&self, role: Option<RoleAsk>, read: &Read, names: &Names) -> InEach<Card> {
@@ -589,22 +589,19 @@ pub fn filled_field(
     }
 }
 
-/// `op.allow`: the ops of one view to one role's program, for as long as its window is open. `None` where such an op
+/// `op.allow`: the ops of one view to one program in an office, for as long as its window is open. `None` where such an op
 /// asks nothing anyway; refused where each is asked by itself.
 pub fn allowing(
     program: &str,
-    roles: Option<&abi::Roles>,
+    offices: Option<&abi::Roles>,
     target: &str,
 ) -> Result<Option<InEach<Card>>, String> {
-    let unbound = !bound(program, roles);
-    let Some(roles) = roles.filter(|_| unbound) else {
-        return Ok(None);
-    };
-    if !roles.iter().any(|(_, bound)| *bound == target) {
+    if is_in_office(program, offices) || !is_in_office(target, offices) {
         return Ok(None);
     }
-    let identity = identity_of(Some(roles));
-    let validators = roles.bound(abi::role::VALIDATORS).ok().map(String::as_str);
+    let identity = identity_of(offices);
+    let validators = offices.and_then(|offices| offices.bound(abi::role::VALIDATORS).ok());
+    let validators = validators.map(String::as_str);
     if [Some(identity), validators].contains(&Some(target)) {
         return Err(format!("{target}'s ops are confirmed one by one"));
     }

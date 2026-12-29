@@ -234,7 +234,7 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
 
 /// The reason `kind` is refused for, asked by a view declaring `declared`,
 /// the view of the program bound to the programs role (`invite.create` is
-/// a role's own view's) while [`acl_roles`] are bound; `None` if it is not
+/// for an office's own view) while [`acl_roles`] are bound; `None` if it is not
 /// refused at once.
 fn refused_with(declared: &[Capability], kind: &str) -> Option<String> {
     let mut view = view();
@@ -552,12 +552,12 @@ fn acl_roles(network: &std::sync::Arc<crate::runtime::Network>) -> AclRoles {
     AclRoles(network.clone())
 }
 
-/// `invite.create`, which the node's key signs, is a role's own view's: a
-/// view whose program is bound to no role is refused before the node is
-/// reached, and so is every view while no bindings are known; a role's
-/// view goes on to the node (here, none connected).
+/// `invite.create`, which the node's key signs, is for an office's own view: a
+/// view whose program is in none is refused before the node is reached, one that fills
+/// a role that is no office too, and so is every view while no bindings are known; an
+/// office's view goes on to the node (here, none connected).
 #[test]
-fn invite_create_is_a_role_views_own() {
+fn invite_create_is_for_an_offices_own_view() {
     let network = own_network();
     let _serial = roles_serial();
     let mint = wire::encode(&methods::CreateInvite { ttl_days: 7 });
@@ -577,6 +577,9 @@ fn invite_create_is_a_role_views_own() {
     let unbound = refused("acl-programs");
     assert_eq!(unbound.as_deref(), Some(refusal::UNDECLARED_CAPABILITY));
     let _roles = acl_roles(&network);
+    network.roster.seat("files", "acl-files");
+    let seated = refused("acl-files");
+    assert_eq!(seated.as_deref(), Some(refusal::UNDECLARED_CAPABILITY));
     // a manifest name is the view's own word: the roster's program decides
     let mut named = view();
     named.listing.name = ducktape_locale::Phrase::as_is("acl-programs");
@@ -2442,8 +2445,8 @@ fn a_bulk_with_a_marked_step_asks_in_its_programs_words() {
     assert!(consent::front().is_none());
 }
 
-/// A view whose program is bound to no role asks the person before its op
-/// to a role's program, whatever its manifest calls it, and the card goes
+/// A view whose program is in no office asks the person before its op
+/// to an office, whatever its manifest calls it, and the card goes
 /// up only once the target has described the op: in the validators'
 /// program's own words, or as the op's size where the programs role's code
 /// carries no describe module. Cancel refuses it and the node is never
@@ -2467,7 +2470,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     let mut view = view();
-    // a manifest name that reads as a role's: the card asks all the same,
+    // a manifest name that reads as an office's: the card asks all the same,
     // naming the roster's program
     view.listing.name = ducktape_locale::Phrase::as_is("acl-valset");
     let (told, heads) = std::sync::mpsc::channel();

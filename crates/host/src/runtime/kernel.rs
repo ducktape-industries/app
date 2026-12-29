@@ -204,6 +204,12 @@ pub(super) fn is_for_its_pane(capability: Capability, operation: &str) -> bool {
     )
 }
 
+/// Whether the program `view` is of fills one of the network's offices.
+fn is_of_an_office(view: &View) -> bool {
+    let offices = view.connection.on.roster().offices();
+    super::consent::is_in_office(view.program, offices.as_ref())
+}
+
 /// Routes one kernel request; `false` when the kind is not the kernel's.
 pub(super) fn answer(
     view: &mut View,
@@ -425,26 +431,26 @@ pub(super) fn answer(
             spawn_asked(view, id, payload, facts, "host_call.chain.facts")
         }
         (Capability::Chain, "txs") => spawn_asked(view, id, payload, txs, "host_call.chain.txs"),
-        // the node's key signs an invite: only a role's own view asks
+        // the node's key signs an invite: only an office's own view asks
         // for one (a view no vote reviewed could hand it to its program)
         (Capability::Invite, "create") => {
-            if !super::consent::bound(view.program, view.connection.on.roster().roles().as_ref()) {
+            if !is_of_an_office(view) {
                 view.refuse(
                     id,
                     refusal::UNDECLARED_CAPABILITY,
-                    "`invite.create` is a role's own view's: this view's program is bound to no role",
+                    "`invite.create` is for the view of a program in an office: this view's program is in none",
                 );
                 return true;
             }
             spawn_asked(view, id, payload, invite, "host_call.invite.create")
         }
-        // a device invite carries the node's access info: a role's own view's, as `create`
+        // a device invite carries the node's access info: an office's own view's, as `create`
         (Capability::Invite, "device") => {
-            if !super::consent::bound(view.program, view.connection.on.roster().roles().as_ref()) {
+            if !is_of_an_office(view) {
                 view.refuse(
                     id,
                     refusal::UNDECLARED_CAPABILITY,
-                    "`invite.device` is a role's own view's: this view's program is bound to no role",
+                    "`invite.device` is for the view of a program in an office: this view's program is in none",
                 );
                 return true;
             }
@@ -458,7 +464,7 @@ pub(super) fn answer(
         }
         // a write: to any program, after the person's native yes where the
         // program says the op takes something away, or a view no vote
-        // reviewed writes to a role (`consent`)
+        // reviewed writes to an office (`consent`)
         (Capability::Op, "submit") => {
             let Some(call) = node::enveloped(view, id, payload) else {
                 return true;
@@ -476,7 +482,7 @@ pub(super) fn answer(
         // the blobs-role op itself from the bytes the view hands it
         // (`node::put`), so a view can only ask it to keep bytes, never
         // craft a blobs op (a `Receipt`). The card's reason, a view
-        // crafting an op to a role's program (`consent`), does not
+        // crafting an op to an office (`consent`), does not
         // arise.
         (Capability::Op, "put") => spawn_put(view, id, payload),
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),

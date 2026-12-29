@@ -343,7 +343,8 @@ newest Linux archive of each channel.
   the program it goes to says the op takes
   something away (its `ducktape.warning` section, whose words the card shows; an identity that
   ships none is asked about before each of its ops), or a view whose
-  program is bound to no role writes to a role's (but not for identity's ops on that view's own device
+  program fills no office writes to an office's, a role that the network's `programs` says is one
+  (`Query::Filled`; for a `programs` from before that query, each role `Query::Roles` answers; but not for identity's ops on that view's own device
   entry, nor for its `Block` that blocks someone; the one that hears them again is asked). A card calls an
   account, and what a program keeps (a room, a policy), as the program that keeps it calls it now, asked by its
   `link_previews` (`crates/host/src/runtime/kernel/labels.rs`), or as the op alone says where it answers nothing.

@@ -1,5 +1,5 @@
 //! What a view may not do on its own: the person's yes an op waits for before it is signed. An op to
-//! a role's program is known to ask when the request arrives; an op its own program marks as taking
+//! a program in an office is known to ask when the request arrives; an op its own program marks as taking
 //! something away is known once that program has been asked, so the task holds the press that came
 //! with the request and spends it only if a card goes up.
 use super::super::super::consent;
@@ -120,7 +120,7 @@ impl Asking {
     }
 }
 
-/// `call` as it would be signed for `view`, and the role's card it asks for; `op.allow` stands in for that card.
+/// `call` as it would be signed for `view`, and the office's card it asks for; `op.allow` stands in for that card.
 pub(super) fn signing(
     view: &View,
     call: &methods::Call,
@@ -130,7 +130,7 @@ pub(super) fn signing(
     let signing = consent::Signing {
         program: view.program.to_owned(),
         formerly: roster.renamed_from(view.program),
-        roles: roster.roles(),
+        offices: roster.offices(),
         target: call.target.clone(),
         body: call.body.clone(),
         own,
@@ -142,7 +142,7 @@ pub(super) fn signing(
 }
 
 /// `op.submit`: signed once its target has said it takes nothing away, or once the person has
-/// approved the card (`consent`). `op.allow` stands in for a role's card, never for what an op
+/// approved the card (`consent`). `op.allow` stands in for an office's card, never for what an op
 /// takes away.
 pub(in crate::runtime::kernel) fn spawn_submit(
     view: &mut View,
@@ -180,9 +180,9 @@ pub(in crate::runtime::kernel) fn keep_device(
         Ok(body) => body,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    let roles = view.connection.on.roster().roles();
+    let offices = view.connection.on.roster().offices();
     let call = methods::Call {
-        target: consent::identity_of(roles.as_ref()).to_owned(),
+        target: consent::identity_of(offices.as_ref()).to_owned(),
         body,
     };
     if !signing(view, &call, own).0.keeps_devices_together() {
@@ -218,8 +218,8 @@ pub(in crate::runtime::kernel) fn allow(view: &mut View, id: u64, payload: &[u8]
         );
     }
     let target = view.program_named(&target);
-    let roles = view.connection.on.roster().roles();
-    let words = match consent::allowing(view.program, roles.as_ref(), &target) {
+    let offices = view.connection.on.roster().offices();
+    let words = match consent::allowing(view.program, offices.as_ref(), &target) {
         Ok(Some(words)) if !view.allowed.holds(&target) => words,
         Ok(_) => return view.done(id),
         Err(why) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),

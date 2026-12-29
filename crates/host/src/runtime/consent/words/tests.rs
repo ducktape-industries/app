@@ -1,11 +1,11 @@
 use super::*;
 use describe::{Description, Value, field, say};
 
-fn signing(program: &str, roles: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
+fn signing(program: &str, offices: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
     Signing {
         program: program.into(),
         formerly: Vec::new(),
-        roles: roles.cloned(),
+        offices: offices.cloned(),
         target: target.into(),
         body: body.to_vec(),
         own: Some(7),

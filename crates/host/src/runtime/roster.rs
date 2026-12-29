@@ -993,7 +993,7 @@ pub fn chain_named(network: &str, genesis: &[u8; 32]) -> String {
 }
 
 /// A roster as a node last listed it, every program and its code, and
-/// which of them fill the roles the kernel calls; shared by whoever holds
+/// which of them fill the network's roles; shared by whoever holds
 /// a clone: a network's, which its node's reads fill, its views load from
 /// and its windows draw, or a test's own. A change tells
 /// the rail ([`changes_channel`]), never a window.
@@ -1006,7 +1006,7 @@ pub struct Roster {
 #[derive(Default)]
 struct Bound {
     asked_of: Option<u64>,
-    roles: Option<abi::Roles>,
+    roles: Option<crate::backend::views::Roles>,
     renames: Vec<(String, String)>,
     gives_contents: std::collections::HashMap<abi::BlobId, bool>,
     /// The id each code says it was written as, `None` for one that says none.
@@ -1147,22 +1147,28 @@ impl Roster {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The programs genesis bound to the roles the kernel calls (the
-    /// programs role, the validators, identity), as the node's programs role
-    /// answers them: `None` until read.
+    /// Every role of the network with the program that fills it, for whoever looks a program up by its
+    /// role: `None` until the node's programs role answered.
     pub fn roles(&self) -> Option<abi::Roles> {
-        self.bound().roles.clone()
+        let bound = self.bound();
+        bound.roles.as_ref().map(|roles| roles.every.clone())
+    }
+
+    /// The offices among them: what is asked before an op goes there, and whose own view is trusted.
+    pub fn offices(&self) -> Option<abi::Roles> {
+        let bound = self.bound();
+        bound.roles.as_ref().map(|roles| roles.offices.clone())
     }
 
     pub(crate) fn mark_provider(&self) -> Option<&'static str> {
         let bound = self.bound();
-        let program = bound.roles.as_ref()?.bound("profile").ok()?;
+        let program = bound.roles.as_ref()?.every.bound("profile").ok()?;
         Some(intern(program))
     }
 
     pub(crate) fn slotted(&self) -> Option<&'static str> {
         let bound = self.bound();
-        let roles = bound.roles.as_ref()?;
+        let roles = &bound.roles.as_ref()?.every;
         let program = intern(roles.bound(crate::runtime::slot::ROLE).ok()?);
         drop(bound);
         Some(program).filter(|program| self.lists(program))
@@ -1215,10 +1221,21 @@ impl Roster {
         self.bound().renames = renames;
     }
 
-    /// The role bindings as if the programs role had answered `roles`.
+    /// The role bindings as if the programs role had answered `roles`, each an office.
     #[cfg(any(test, feature = "test-support"))]
     pub fn bind(&self, roles: Option<abi::Roles>) {
-        self.bound().roles = roles;
+        self.bound().roles = roles.map(crate::backend::views::Roles::all_offices);
+    }
+
+    /// One role more, which is no office.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seat(&self, role: &str, program: &str) {
+        let mut bound = self.bound();
+        let roles = bound.roles.get_or_insert_default();
+        let every = roles.every.iter();
+        roles.every = (every.map(|(role, program)| (role.to_owned(), program.clone())))
+            .chain([(role.to_owned(), program.to_owned())])
+            .collect();
     }
 
     /// A roster of its own that lists `programs`, for a test to draw or
@@ -1902,7 +1919,7 @@ pub(super) async fn read_roster(
 /// What a read of a network's programs answered, or what an earlier one's answer was kept as.
 struct Answered {
     programs: Vec<crate::backend::views::Program>,
-    roles: Option<abi::Roles>,
+    roles: Option<crate::backend::views::Roles>,
     renames: Option<Vec<(String, String)>>,
     due: Option<Due>,
 }
@@ -1988,13 +2005,9 @@ async fn programs_read(
     }
     let listed_before = roster.codes();
     let newly_listed = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
-    let roles = if newly_listed {
-        let roles =
-            crate::backend::views::roles(client, &asked_of.network, &*asked_of.signer()).await;
-        Some(roles.map_err(|error| ("roles_unreadable", error))?)
-    } else {
-        None
-    };
+    // A role is given or taken with no code moved.
+    let roles = crate::backend::views::roles(client, &asked_of.network, &*asked_of.signer()).await;
+    let roles = roles.map_err(|error| ("roles_unreadable", error))?;
     let renames = match newly_listed {
         true => {
             let read = crate::backend::views::renames(
@@ -2010,7 +2023,7 @@ async fn programs_read(
     };
     let answered = Answered {
         programs: programs.clone(),
-        roles,
+        roles: Some(roles),
         renames,
         due: Some(due),
     };
