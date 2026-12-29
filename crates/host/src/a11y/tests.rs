@@ -97,7 +97,7 @@ fn a_control_whose_edge_is_marked_wears_the_apps_ring_and_keeps_the_shadow_it_th
     let style = |mut drawn: gpui_kit::Div| drawn.style().clone();
     let raised = style(div().shadow(vec![thrown()]));
     cx.update(|cx| {
-        let [beside, line] = ring_seen_on_any_colour(cx).try_into().unwrap();
+        let [beside, line] = focus_ring(ink(cx)).try_into().unwrap();
         let ringed = Some(vec![thrown(), beside, line]);
         let blue = || div().border_color(gpui_kit::blue());
         for said in [

@@ -442,7 +442,7 @@ impl EmptyPane {
                         .into_any_element(),
                 }),
             );
-        let bar = crate::a11y::around_field(bar, typing, ink.ring(false));
+        let bar = crate::a11y::around_field(bar, typing, ink.ink);
         let searches = search.map(|search| {
             let name = say!(t, search_everything_for_typed_text, typed_text);
             ("empty/search".to_owned(), name, None, search)

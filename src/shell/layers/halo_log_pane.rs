@@ -182,7 +182,7 @@ impl HaloLogPane {
                     .id(id)
                     .control(Role::RadioButton, said.clone())
                     .aria_toggled(on.into()),
-                ink.ring(on),
+                ink.ink,
             )
             .flex()
             .items_center()

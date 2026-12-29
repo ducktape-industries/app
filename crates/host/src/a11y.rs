@@ -318,16 +318,16 @@ pub fn keyboard<E: StatefulInteractiveElement>(element: E, color: Hsla) -> E {
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
-/// The focus ring: 2px inside the edge, in `color` — the palette's ink, or
-/// on an ink fill the ink's opposite (`Ink::ring` in the shell) — which reads
-/// over a filled button as over a bare word, and moves nothing.
 pub fn ring(color: Hsla) -> gpui_kit::BoxShadow {
     inset(color, 2.)
 }
 
-pub fn ring_seen_on_any_colour(cx: &App) -> Vec<gpui_kit::BoxShadow> {
-    let colors = &gpui_kit::base::Theme::global(cx).tokens.colors;
-    vec![inset(colors.background, 3.), ring(colors.ring)]
+pub fn focus_ring(color: Hsla) -> Vec<gpui_kit::BoxShadow> {
+    let beside = match color.l < 0.5 {
+        true => gpui_kit::white(),
+        false => gpui_kit::black(),
+    };
+    vec![inset(beside, 3.), ring(color)]
 }
 
 pub fn with_the_apps_ring(
@@ -340,7 +340,7 @@ pub fn with_the_apps_ring(
         let stands = worn.box_shadow.take().or(unfocused.box_shadow.clone());
         let mut shadows = stands.unwrap_or_default();
         shadows.retain(|shadow| !shadow.inset);
-        shadows.extend(ring_seen_on_any_colour(cx));
+        shadows.extend(focus_ring(ink(cx)));
         worn.box_shadow = Some(shadows);
     }
     worn
@@ -375,7 +375,7 @@ pub fn ink(cx: &App) -> Hsla {
 /// It is brought into sight as the keys come to it, where [`scrolls`] holds it.
 pub fn focus_shown<E: InteractiveElement>(element: E, color: Hsla) -> E {
     let element = element.seen_by_keys();
-    element.focus_visible(move |style| style.shadow(vec![ring(color)]).border_color(color))
+    element.focus_visible(move |style| style.shadow(focus_ring(color)).border_color(color))
 }
 
 /// A scroller the keyboard reads: the arrows, Page Up and Page Down, Home

@@ -1352,7 +1352,7 @@ fn bar_button(
                 answer(cx);
             })
             .child(text),
-        ink.ring(filled),
+        ink.ink,
     )
     .into_any_element()
 }

@@ -700,6 +700,6 @@ fn the_ring_a_view_says_is_the_apps_and_is_over_what_the_control_holds(
         shown.focus(&["page", control]);
         assert!(over_it(&mut shown).is_empty(), "no key was pressed");
         shown.a_key("a");
-        assert_eq!(over_it(&mut shown), ink_beside_the_page(cx));
+        assert_eq!(over_it(&mut shown), ink_beside_its_opposite(cx));
     }
 }

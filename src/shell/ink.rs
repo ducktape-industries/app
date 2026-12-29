@@ -44,15 +44,6 @@ pub(super) struct Ink {
 }
 
 impl Ink {
-    /// The colour a control's focus ring and border take: ink, and on a
-    /// control filled with ink the page's colour, so the ring stays seen.
-    pub(super) fn ring(&self, filled: bool) -> Hsla {
-        match filled {
-            true => self.bg,
-            false => self.ink,
-        }
-    }
-
     pub(super) fn of(look: design::Look, dark: bool) -> Self {
         let palette = look.palette(dark);
         let colour = ducktape_host::theme::hsla;
@@ -363,7 +354,7 @@ pub(super) fn radio_button(
         })
         .child(sans(500, 15.).child(on_the_line(icon(radio_mark(picked), lit))))
         .child(told);
-    crate::a11y::keyboard(button, ink.ring(false)).into_any_element()
+    crate::a11y::keyboard(button, ink.ink).into_any_element()
 }
 
 /// A button that copies a text made as it is pressed.
@@ -540,7 +531,7 @@ impl RenderOnce for Copyable {
             })
             .child(marked(value, beside, &ink))
             .child(mark);
-        crate::a11y::keyboard(control, ink.ring(false))
+        crate::a11y::keyboard(control, ink.ink)
     }
 }
 
@@ -575,7 +566,6 @@ pub(super) fn drawn(
         Kind::Danger => (ink.danger, ink.bg, ink.danger),
         Kind::Secondary | Kind::Small => (gpui_kit::transparent_black(), ink.ink, ink.ink),
     };
-    let filled = matches!(kind, Kind::Primary | Kind::Danger);
     let (height, pad, size) = match kind {
         Kind::Small => (34., 12., 14.),
         _ => (44., 18., 15.),
@@ -608,7 +598,7 @@ pub(super) fn drawn(
         disabled,
         ..Default::default()
     }
-    .on(crate::a11y::keyboard(button, ink.ring(filled)))
+    .on(crate::a11y::keyboard(button, ink.ink))
 }
 
 pub(super) fn switch(
@@ -816,7 +806,7 @@ pub(super) fn field_box(
         .bg(ink.bg)
         .text_color(ink.ink)
         .child(div().flex_1().min_w_0().child(field));
-    crate::a11y::around_field(field_box, focused, ink.ring(false))
+    crate::a11y::around_field(field_box, focused, ink.ink)
 }
 
 /// A check box's square.
@@ -864,9 +854,9 @@ mod tests {
         let mut on = super::field_box(field(), true, true, 44., &ink);
         assert_eq!(
             on.style().box_shadow,
-            Some(vec![crate::a11y::field_mark(ink.ring(false))])
+            Some(vec![crate::a11y::field_mark(ink.ink)])
         );
-        assert_eq!(on.style().border_color, Some(ink.ring(false)));
+        assert_eq!(on.style().border_color, Some(ink.ink));
         let mut off = super::field_box(field(), false, true, 44., &ink);
         assert_eq!(off.style().box_shadow, None);
         assert_eq!(off.style().border_color, Some(ink.danger));
@@ -1019,11 +1009,9 @@ mod tests {
     #[test]
     fn the_focus_ring_and_state_marks_read_at_three_to_one() {
         reach(3., |ink| {
-            let (ring, inverted) = (ink.ring(false), ink.ring(true));
             vec![
-                ("the focus ring", ring, ink.bg),
-                ("the focus ring on a chosen row", ring, ink.surface),
-                ("the focus ring on a filled button", inverted, ink.ink),
+                ("the focus ring", ink.ink, ink.bg),
+                ("the focus ring on a chosen row", ink.ink, ink.surface),
                 ("the frame of the window with the keys", ink.accent, ink.bg),
                 ("a switch on", ink.ink, ink.bg),
                 ("the node's dot, in sync", ink.ok, ink.bg),
@@ -1039,8 +1027,11 @@ mod tests {
     }
 
     #[test]
-    fn of_the_two_lines_round_a_views_control_one_is_seen_on_any_ground() {
-        reach(9., |ink| vec![("ink beside the page", ink.ink, ink.bg)]);
+    fn of_the_two_lines_of_the_focus_ring_one_is_seen_on_any_ground() {
+        reach(9., |ink| {
+            let ring = crate::a11y::focus_ring(ink.ink);
+            vec![("one line beside the other", ring[0].color, ring[1].color)]
+        });
     }
 
     /// The ring is the theme's ink, so a view's field and link wear the
@@ -1059,12 +1050,8 @@ mod tests {
         });
     }
 
-    /// What a keyboard-focused shell button (`ink::button`'s own)
-    /// shows, and a mouse-moved one does not: a 2px ink ring and border on
-    /// the outline button, the page's colour on the ink-filled Primary, and
-    /// nothing once the last input was the mouse.
     #[gpui_kit::test]
-    fn a_keyboard_focused_button_wears_an_ink_ring_that_inverts_on_ink(
+    fn a_keyboard_focused_button_wears_a_ring_that_is_seen_on_ink_too(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use super::{Kind, Press, button};
@@ -1120,23 +1107,23 @@ mod tests {
             // both are drawn with an ink border
             let bare = (vec![], Some(ink.ink));
             assert_eq!(shown(&mut native), vec![bare.clone(), bare.clone()]);
-            let ring = |color| {
-                let ring = BoxShadow {
-                    color,
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.),
-                    inset: true,
-                };
-                (vec![ring], Some(color))
+            let line = |color, within: f32| BoxShadow {
+                color,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(within),
+                inset: true,
             };
-            // Tab lands on the outline button: ink
+            let beside = match dark {
+                true => gpui_kit::black(),
+                false => gpui_kit::white(),
+            };
+            let ringed = (vec![line(beside, 3.), line(ink.ink, 2.)], Some(ink.ink));
             native.update(|window, cx| focus[0].focus(window, cx));
             native.simulate_keystrokes("shift");
-            assert_eq!(shown(&mut native), vec![ring(ink.ink), bare.clone()]);
-            // and on the ink-filled one: the page's colour, over its border too
+            assert_eq!(shown(&mut native), vec![ringed.clone(), bare.clone()]);
             native.update(|window, cx| focus[1].focus(window, cx));
-            assert_eq!(shown(&mut native), vec![bare.clone(), ring(ink.bg)]);
+            assert_eq!(shown(&mut native), vec![bare.clone(), ringed]);
             // a click moves the mouse: the focus stays, the ring goes
             native.simulate_click(point(px(5.), px(5.)), Modifiers::default());
             assert_eq!(shown(&mut native), vec![bare.clone(), bare]);

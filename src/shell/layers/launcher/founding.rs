@@ -690,7 +690,7 @@ impl LauncherLayer {
                     .flex_shrink_0()
                     .when(open, |way| way.bg(ink.surface))
                     .when(nth > 0, |way| way.border_t_1().border_color(ink.line))
-                    .child(crate::a11y::keyboard(row, ink.ring(false)))
+                    .child(crate::a11y::keyboard(row, ink.ink))
                     .children(under)
             })
             .collect();
@@ -852,7 +852,7 @@ impl LauncherLayer {
             let row = choice_row(offered, mark, picked, self.choose(&offered.id), ink)
                 .control(Role::RadioButton, Words::as_is(offered.title.clone()))
                 .aria_toggled(picked.into());
-            crate::a11y::roving_item(row, stop, ink.ring(false))
+            crate::a11y::roving_item(row, stop, ink.ink)
         });
         let picks: Vec<_> = shown.iter().map(|shown| self.choose(&shown.id)).collect();
         let scroll = self.choices.scroll.clone();
@@ -894,7 +894,7 @@ impl LauncherLayer {
             .overflow_y_scroll()
             .track_scroll(&self.choices.scroll);
         let title = Words::as_is(choosing.input.title.clone());
-        let list = crate::a11y::scrolls(list, role, title, ink.ring(false));
+        let list = crate::a11y::scrolls(list, role, title, ink.ink);
         let searched = self.choices.searched(choosing);
         let search = searched.then(|| self.search(window, cx, ink));
         let framed = div()
@@ -975,8 +975,7 @@ impl LauncherLayer {
             .border_color(ink.line)
             .child(on_the_line(icon("icons/search.svg", ink.muted)))
             .child(div().flex_1().min_w_0().child(input));
-        crate::a11y::around_field(row, field.focused(window, cx), ink.ring(false))
-            .into_any_element()
+        crate::a11y::around_field(row, field.focused(window, cx), ink.ink).into_any_element()
     }
 }
 
@@ -1189,7 +1188,7 @@ fn option(
         .on_click(move |_, _, cx| pick(cx))
         .child(tick.debug_selector(move || format!("{ticked}/tick")))
         .child(sans(500, 14.).min_w_0().child(offered.title.clone()));
-    crate::a11y::keyboard(option, ink.ring(false)).into_any_element()
+    crate::a11y::keyboard(option, ink.ink).into_any_element()
 }
 
 #[cfg(test)]

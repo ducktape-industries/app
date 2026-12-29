@@ -69,7 +69,7 @@ pub(super) fn mode_switch(
             });
         match tab_switches {
             true => side,
-            false => crate::a11y::keyboard(side, ink.ring(false)),
+            false => crate::a11y::keyboard(side, ink.ink),
         }
     };
     div()

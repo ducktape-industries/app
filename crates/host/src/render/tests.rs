@@ -70,10 +70,13 @@ fn ring_over(
     })
 }
 
-fn ink_beside_the_page(cx: &gpui_kit::TestAppContext) -> [gpui_kit::Hsla; 2] {
+fn ink_beside_its_opposite(cx: &gpui_kit::TestAppContext) -> [gpui_kit::Hsla; 2] {
     cx.read(|cx| {
-        let colors = &gpui_kit::base::Theme::global(cx).tokens.colors;
-        [colors.background, colors.ring]
+        let ink = gpui_kit::base::Theme::global(cx).tokens.colors.ring;
+        match ink.l < 0.5 {
+            true => [gpui_kit::white(), ink],
+            false => [gpui_kit::black(), ink],
+        }
     })
 }
 

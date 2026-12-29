@@ -511,7 +511,7 @@ impl Intro {
         };
         let id = SharedString::from(format!("intro-row/{nth}"));
         let row = placed(id, at).control(Role::Button, label);
-        a11y::keyboard(current.on(row), color)
+        a11y::keyboard(current.on(row), ink)
             .border_t_1()
             .border_color(ink)
             .when(here, |row| row.bg(ink))

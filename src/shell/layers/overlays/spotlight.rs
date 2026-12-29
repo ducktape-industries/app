@@ -273,7 +273,7 @@ impl OverlayLayer {
             .items_center()
             .border_b_1()
             .border_color(match popped && focused {
-                true => ink.ring(false),
+                true => ink.ink,
                 false => ink.line,
             })
             .gap(px(12.))
@@ -290,7 +290,7 @@ impl OverlayLayer {
                     .children(switch)
                     .child(keycap(&ink, Cap::Escape.drawn()))
             });
-        let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
+        let header = crate::a11y::around_field(header, focused && !popped, ink.ink);
         let (answers, foot) = match &ask {
             Some(ask) => (
                 Some(self.answers(ask, state.choosing, &ink, t)),

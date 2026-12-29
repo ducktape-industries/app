@@ -146,7 +146,8 @@ impl ViewTree {
             let is_claimed = interactivity.aria.active_descendant;
             let is_ringed = is_claimed && self.is_walked_by_keys(window, cx);
             if is_ringed {
-                element = element.shadows_over_children(crate::a11y::ring_seen_on_any_colour(cx));
+                element =
+                    element.shadows_over_children(crate::a11y::focus_ring(crate::a11y::ink(cx)));
             }
             if is_claimed {
                 self.owned().claims.insert(path.clone());

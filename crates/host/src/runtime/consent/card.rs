@@ -299,5 +299,5 @@ fn button(
                 .when(!sizes.stacked, |label| label.truncate())
                 .child(label),
         );
-    crate::a11y::keyboard(button, color(ink))
+    crate::a11y::keyboard(button, color(palette.foreground))
 }

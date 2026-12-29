@@ -187,7 +187,7 @@ fn back(newer: usize, reader: Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
         sans(500, 12.)
             .id("halo-log/newest")
             .control(Role::Button, label.clone()),
-        ink.ring(true),
+        ink.ink,
     )
     .occlude()
     .flex()

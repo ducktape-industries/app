@@ -265,5 +265,5 @@ fn the_ring_round_a_row_is_a_line_of_ink_and_one_of_the_page_whatever_the_row_sh
     let over_the_photo = |shown: &mut Shown| ring_over(gpui_kit::black().into(), &mut shown.native);
     assert!(over_the_photo(&mut shown).is_empty(), "no key was pressed");
     shown.a_key("a");
-    assert_eq!(over_the_photo(&mut shown), ink_beside_the_page(cx));
+    assert_eq!(over_the_photo(&mut shown), ink_beside_its_opposite(cx));
 }

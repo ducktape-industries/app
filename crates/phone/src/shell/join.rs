@@ -1297,8 +1297,6 @@ impl From<bool> for Stands {
     }
 }
 
-/// A button called `label`, whose press the caller gives while it stands ready. It is pressed in
-/// 44 however low it is drawn, and wears the focus ring over its own ground.
 pub(super) fn button(
     id: &'static str,
     label: Words,
@@ -1308,11 +1306,6 @@ pub(super) fn button(
     palette: Palette,
 ) -> gpui_kit::Stateful<Div> {
     let stands = stands.into();
-    let ring = match kind {
-        Kind::Primary => palette.primary_foreground(),
-        Kind::Danger => palette.background(),
-        Kind::Secondary | Kind::Small | Kind::Quiet => palette.foreground(),
-    };
     let (height, role, weight, tone, ground, edge) = match kind {
         Kind::Primary => (
             look::CONTROL,
@@ -1397,12 +1390,12 @@ pub(super) fn button(
         .control(Role::Button, label)
         .debug_selector(move || id.to_owned());
     match stands {
-        Stands::Ready => a11y::keyboard(button, ring),
+        Stands::Ready => a11y::keyboard(button, palette.foreground()),
         Stands::Busy => Patch::default()
             .busy()
             .disabled()
             .live(Live::Polite)
-            .on(a11y::keyboard(button, ring)),
+            .on(a11y::keyboard(button, palette.foreground())),
         Stands::Off => Patch::default().disabled().on(button),
     }
 }
