@@ -116,6 +116,7 @@ pub(super) struct TextInputIvars {
     session: RefCell<Rc<()>>,
     configuration: RefCell<TextInputConfiguration>,
     keyboard: Cell<Keyboard>,
+    held_secret: Cell<bool>,
     delegate: RefCell<Weak<ProtocolObject<dyn UITextInputDelegate>>>,
     marked_style: RefCell<Option<Retained<NSDictionary<NSAttributedStringKey, AnyObject>>>>,
     keyboard_desired: Cell<bool>,
@@ -213,6 +214,7 @@ define_class!(
             self.ivars().keyboard_eligible.set(eligible);
             let wanted = eligible && self.ivars().keyboard_desired.get();
             if wanted {
+                self.leave_the_secret();
                 if !self.isFirstResponder() { self.becomeFirstResponder(); }
             } else if self.isFirstResponder() {
                 let previous = self.ivars().reconciling_responder.replace(true);
@@ -629,6 +631,7 @@ impl TextInputView {
             session: RefCell::new(Rc::new(())),
             configuration: RefCell::new(TextInputConfiguration::default()),
             keyboard: Cell::new(Keyboard::default()),
+            held_secret: Cell::new(false),
             delegate: RefCell::new(Weak::default()),
             marked_style: RefCell::new(None),
             keyboard_desired: Cell::new(false),
@@ -862,8 +865,39 @@ impl TextInputView {
         if self.ivars().keyboard.replace(keyboard) == keyboard {
             return;
         }
+        if keyboard.secure {
+            self.ivars().held_secret.set(true);
+        }
         self.ivars().configuration_changed.set(true);
         self.refresh_keyboard();
+    }
+
+    /// UIKit takes a view that held a secret for a place to sign in until it leaves its window, and
+    /// keeps Passwords over the keyboard, in place of suggestions, for every field after. It comes
+    /// back beneath the web pages the app lays over the window. A stand-in types for it meanwhile, or
+    /// the keyboard goes down and comes up again.
+    fn leave_the_secret(&self) {
+        let Some(parent) = self.superview() else {
+            return;
+        };
+        if self.ivars().keyboard.get().secure || !self.ivars().held_secret.replace(false) {
+            return;
+        }
+        let previous = self.ivars().reconciling_responder.replace(true);
+        let stand_in = self.isFirstResponder().then(|| {
+            let stand_in = Self::new(CGRect::ZERO, self.mtm());
+            stand_in.ivars().keyboard_eligible.set(true);
+            parent.addSubview(&stand_in);
+            stand_in.becomeFirstResponder();
+            stand_in
+        });
+        self.removeFromSuperview();
+        parent.insertSubview_atIndex(self, 0);
+        if let Some(stand_in) = stand_in {
+            self.becomeFirstResponder();
+            stand_in.removeFromSuperview();
+        }
+        self.ivars().reconciling_responder.set(previous);
     }
 
     pub(super) fn state_changed(&self, change: TextInputStateChange) {
@@ -1287,6 +1321,31 @@ pub(super) mod tests {
         view.ivars().keyboard_eligible.set(true);
         assert!(view.becomeFirstResponder());
         assert!(view.isFirstResponder());
+        view.leave_the_secret();
+        assert!(
+            view.isFirstResponder(),
+            "a secret keeps its place while it is typed"
+        );
+        let parent = view.superview().expect("the window shows the view");
+        let above = UIView::new(main_thread);
+        parent.insertSubview_atIndex(&above, 0);
+        let beneath = |view: &TextInputView| {
+            let shown = parent.subviews();
+            shown.count() == 2 && std::ptr::eq(&*shown.objectAtIndex(0), &**view)
+        };
+        view.set_keyboard(Keyboard::default());
+        assert!(!beneath(&view));
+        view.leave_the_secret();
+        assert!(
+            beneath(&view),
+            "it left and came back beneath the rest, and no stand-in stays"
+        );
+        assert!(view.isFirstResponder(), "it types on");
+        assert!(view.ivars().keyboard_desired.get());
+        parent.insertSubview_atIndex(&above, 0);
+        view.leave_the_secret();
+        assert!(!beneath(&view), "it leaves once for each secret");
+        above.removeFromSuperview();
         assert!(view.resignFirstResponder());
         assert!(!view.isFirstResponder());
         assert!(

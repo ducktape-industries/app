@@ -32,6 +32,9 @@ into UIKit's frames.
   its predictions wait in the suggestion bar until tapped, never typed ahead into a field.
   A field for a web address answers that as its `textContentType`, a secret nothing, and any other an empty
   one: UIKit takes a field that says nothing for one to sign in at, and puts Passwords over the keyboard.
+  It also takes the one view that serves every field for such a place once it held a secret, so the view
+  leaves its window and comes back before the next ordinary field is typed in, and a stand-in keeps the
+  keyboard up meanwhile.
   Files: `src/gpui_platform_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
   `tests/text_input.rs`.
   Tests: `native_protocol_smoke_test`.
