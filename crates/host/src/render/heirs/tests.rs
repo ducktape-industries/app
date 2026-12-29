@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::render::tests::named_id;
-use gpui_kit::Role;
 
 const TREES: u64 = 200;
 

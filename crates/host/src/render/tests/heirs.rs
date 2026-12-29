@@ -77,6 +77,22 @@ fn the_keys_of_a_row_that_goes_are_the_next_ones(cx: &mut gpui_kit::TestAppConte
     assert_eq!(shown.becomes(rows(&[])), None);
 }
 
+fn beside_a_list(asks: bool) -> wire::Node {
+    let mut line = button("line", "Resize the list");
+    line.interactivity_mut().unwrap().role = Some(gpui_kit::Role::Splitter);
+    let title = asks.then(|| button("title", "Create"));
+    let panes = [button("list", "Tasks"), line].into_iter().chain(title);
+    axis_container("root", Axis::Row, panes)
+}
+
+#[gpui_kit::test]
+fn the_keys_pass_a_line_between_panes_by(cx: &mut gpui_kit::TestAppContext) {
+    let mut shown = Shown::new(beside_a_list(true), cx);
+    shown.focus(&["root", "title"]);
+    let after = shown.becomes(beside_a_list(false));
+    assert_eq!(after.as_deref(), Some("root/list"));
+}
+
 #[gpui_kit::test]
 fn the_keys_pass_on_through_every_frame_before_a_draw(cx: &mut gpui_kit::TestAppContext) {
     let mut shown = Shown::new(rows(&["a", "b", "c", "d"]), cx);

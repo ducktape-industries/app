@@ -1,8 +1,9 @@
 //! Where the keys go when what held them is drawn no more (AX-127): to the list whose row they were
-//! in, else to the Tab stop that stood next after it and still stands, else to the one before it,
-//! inside the dialog they were in. The view SDK's `testing/focus.rs` moves a test's keys by this rule.
+//! in, else to the next Tab stop that still stands, else to the one before, in the same dialog and
+//! never to a line that parts two panes. The view SDK's `testing/focus.rs` moves a test's keys so.
 
 use super::*;
+use gpui_kit::Role;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
@@ -20,6 +21,7 @@ enum Held {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stand {
     takes_tab: bool,
+    parts_panes: bool,
     dialog: Option<AuthoredPath>,
 }
 
@@ -275,6 +277,7 @@ struct Around {
     list: Option<List>,
     row_of: Option<Held>,
     is_passed: bool,
+    parts_panes: bool,
 }
 
 /// The nearest node that holds rows: what takes its keys, where the arrows walk it.
@@ -296,6 +299,7 @@ impl Around {
             self.row_of = Some(walked);
             self.is_passed |= !reached::claims(node);
         }
+        self.parts_panes = interactivity.role == Some(Role::Splitter);
         let stops = is_a_stop_by_itself(node);
         let mut out = Vec::new();
         match node {
@@ -322,6 +326,7 @@ impl Around {
     fn stands(&self, held: Held, takes_tab: bool) -> (Held, Stand, Option<Held>) {
         let stand = Stand {
             takes_tab: takes_tab && !self.is_passed,
+            parts_panes: self.parts_panes,
             dialog: self.dialog.clone(),
         };
         (held, stand, self.row_of.clone())
@@ -456,6 +461,7 @@ impl ViewTree {
 
     fn stops_still(&self, held: &Held, stand: &Stand) -> bool {
         stand.takes_tab
+            && !stand.parts_panes
             && self.tab_handle(held).is_some()
             && self.stands_now(held).as_ref() == Some(stand)
     }
