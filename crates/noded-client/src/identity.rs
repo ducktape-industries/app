@@ -2,6 +2,7 @@
 //! read an account, ask which account a key holds, build the admission a
 //! consent signs, submit an op. [`join`](crate::join) builds on it.
 
+use abi::carrier::{self, valset};
 use ducktape_locale::Phrase;
 use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
@@ -377,7 +378,6 @@ pub async fn by_invite_alone(
     network: &str,
     signer: &dyn Signer,
 ) -> Result<bool, Phrase> {
-    use abi::carrier::{self, valset};
     use abi::kernel::validators::QueryPolicy;
     let read = abi::encode(&carrier::Read::Valset(valset::Read::QueryPolicy));
     let (layer, on) = (Layer::Confirmed, network.as_bytes());
@@ -398,19 +398,57 @@ pub async fn by_invite_alone(
     }
 }
 
-/// Whether the node that signs by `key` is a validator of the network, whose invites alone it takes.
-pub async fn validates(client: &Client, network: &str, key: &dyn Signer) -> Result<bool, Phrase> {
-    use abi::carrier::{self, valset};
-    let read = abi::encode(&carrier::Read::Valset(valset::Read::Validators));
+async fn ask_valset(
+    client: &Client,
+    network: &str,
+    read: valset::Read,
+    signer: &dyn Signer,
+) -> Result<valset::Answer, Phrase> {
+    let read = abi::encode(&carrier::Read::Valset(read));
     let (layer, on) = (Layer::Confirmed, network.as_bytes());
-    let asked = client.query(layer, key, on, carrier::PROGRAM, read).await;
+    let asked = client
+        .query(layer, signer, on, carrier::PROGRAM, read)
+        .await;
     let reply = asked.map_err(Asked::said)?;
     match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
-        carrier::Answer::Valset(valset::Answer::Validators(validators)) => {
-            Ok(validators.contains(&key.public_key()))
-        }
+        carrier::Answer::Valset(answer) => Ok(answer),
         _ => Err(words::misanswered("valset", network)),
     }
+}
+
+/// The keys of the computers that run the network.
+async fn validators(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<Vec<Vec<u8>>, Phrase> {
+    match ask_valset(client, network, valset::Read::Validators, signer).await? {
+        valset::Answer::Validators(validators) => Ok(validators),
+        _ => Err(words::misanswered("valset", network)),
+    }
+}
+
+/// Whether the node that signs by `key` is a validator of the network, whose invites alone it takes.
+pub async fn validates(client: &Client, network: &str, key: &dyn Signer) -> Result<bool, Phrase> {
+    let validators = validators(client, network, key).await?;
+    Ok(validators.contains(&key.public_key()))
+}
+
+/// Whether the network's link leads to it: a computer that runs it says so for as long as an introducer the network chose
+/// takes its card.
+pub async fn is_found_by_link(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<bool, Phrase> {
+    let validators = validators(client, network, signer).await?;
+    let said = ask_valset(client, network, valset::Read::Speaking, signer).await?;
+    let valset::Answer::Speaking(speaking) = said else {
+        return Err(words::misanswered("valset", network));
+    };
+    let runs = (speaking.iter()).filter(|(key, _)| validators.contains(key));
+    let mut names = runs.flat_map(|(_, names)| names);
+    Ok(names.any(|name| name == valset::FOUND_BY_LINK))
 }
 
 /// An admission of `key` (of `scheme`) onto `account`, at the generation
@@ -880,7 +918,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_takes_an_invite_where_the_validators_let_its_own_people_alone_read() {
-        use abi::carrier::{self, valset};
         use abi::kernel::validators::QueryPolicy;
         let told = async |said: Result<QueryPolicy, &'static str>| {
             let answers = move |read: carrier::Read| {
@@ -900,7 +937,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_node_validates_its_network_where_its_key_is_among_the_validators() {
-        use abi::carrier::{self, valset};
         let among = async |validators: Vec<Vec<u8>>| {
             let answers = move |read: carrier::Read| {
                 assert_eq!(read, carrier::Read::Valset(valset::Read::Validators));
@@ -916,6 +952,34 @@ mod tests {
             among(vec![another, FixedSigner.public_key()]).await,
             Ok(true)
         );
+    }
+
+    #[tokio::test]
+    async fn a_network_is_found_by_its_link_where_a_computer_that_runs_it_says_so() {
+        let (runs, left) = (vec![1; 32], vec![2; 32]);
+        let where_they_say = async |speaking: Vec<(Vec<u8>, Vec<String>)>| {
+            let validators = vec![runs.clone()];
+            let answers = move |read: carrier::Read| {
+                let answer = match read {
+                    carrier::Read::Valset(valset::Read::Validators) => {
+                        valset::Answer::Validators(validators.clone())
+                    }
+                    _ => valset::Answer::Speaking(speaking.clone()),
+                };
+                Ok(carrier::Answer::Valset(answer))
+            };
+            let (client, _) = node_serving(identity::PROGRAM, carrier::PROGRAM, answers).await;
+            is_found_by_link(&client, "testkit", &FixedSigner).await
+        };
+        let other = || vec!["stated".to_owned()];
+        let found = || vec!["stated".to_owned(), valset::FOUND_BY_LINK.to_owned()];
+        assert_eq!(
+            where_they_say(vec![(runs.clone(), found())]).await,
+            Ok(true)
+        );
+        let one_that_left = vec![(runs.clone(), other()), (left, found())];
+        assert_eq!(where_they_say(one_that_left).await, Ok(false));
+        assert_eq!(where_they_say(Vec::new()).await, Ok(false));
     }
 
     #[tokio::test]

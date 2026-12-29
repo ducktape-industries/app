@@ -1,5 +1,6 @@
 //! A network opened by its link, whose introducer and computers are played by how far this device's reach says it came.
 
+use std::cell::Cell;
 use std::sync::mpsc;
 
 use abi::role::halo::Coordinator;
@@ -11,8 +12,9 @@ use gpui_kit::TestAppContext;
 use tokio::sync::watch;
 
 use super::*;
-use crate::backend::by_link::{note_found, note_let_in, open_link};
+use crate::backend::by_link::{link_into, note_found, note_let_in, open_link, told};
 use crate::backend::{Holder, RecentEndpoint, networks, note_account, note_endpoint};
+use crate::session::node_tests::{watched, written};
 use crate::session::tests::{session, source, status};
 use crate::session::{AccountState, AccountStep};
 
@@ -94,6 +96,19 @@ impl Device {
         let (_, account, screen) = self.session.read_with(cx, |session, _| session.parts());
         let account = account.read_with(cx, |account, _| account.get().clone());
         (account, screen.read_with(cx, |screen, _| *screen.get()))
+    }
+
+    /// How often an account is asked to hold the key this device links by; none answers.
+    fn counts_who_lets_it_in(&self, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
+        let asked = Rc::new(Cell::new(0));
+        let count = asked.clone();
+        self.session.update(cx, |session, _| {
+            session.let_in_through(move || {
+                count.set(count.get() + 1);
+                std::future::pending().boxed_local()
+            })
+        });
+        asked
     }
 
     fn was_asked(&self) -> bool {
@@ -293,4 +308,87 @@ fn a_node_that_shows_another_networks_card_says_nothing_of_who_runs_that_one(
     let records = networks();
     assert_eq!(records.len(), 2);
     assert!(records.iter().all(|record| record.seated.is_none()));
+}
+
+#[gpui_kit::test]
+fn an_account_made_from_outside_lets_the_device_in_and_opens_the_network_the_next_time(
+    cx: &mut TestAppContext,
+) {
+    let url = open_link(&link(Lets::Invited([5; 32]))).unwrap();
+    found(card(false));
+    let device = Device::opens(&url, cx);
+    let lets_in = device.counts_who_lets_it_in(cx);
+    device.comes_to(Reaching::Carried, cx);
+    assert_eq!(lets_in.get(), 0, "there is no account to ask");
+
+    backend::spend_invite(&url);
+    let (_, account, _) = device.session.read_with(cx, |session, _| session.parts());
+    account.update(cx, |account, cx| {
+        account.account_created(Ok((18, "ada".into())), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(lets_in.get(), 1);
+    assert_eq!(networks()[0].account, Some(18));
+    assert_eq!(told(&url), Some(Told::Open), "it needs no invite again");
+}
+
+#[gpui_kit::test]
+fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it(
+    cx: &mut TestAppContext,
+) {
+    const URL: &str = "http://127.0.0.1:43";
+    let founding = founded_by(FIRST);
+    let (network, genesis) = (founding.network.clone(), founding.genesis());
+    let chain = crate::runtime::chain_named(&network, &genesis);
+    let known = RecentEndpoint {
+        url: URL.to_owned(),
+        network: network.clone(),
+        founded: founding.time,
+        genesis: Some(genesis),
+        signed_in: false,
+    };
+    note_endpoint(known, None);
+    let session = cx.update(session);
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let (is_found, lets_in) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+    let (says, count) = (is_found.clone(), lets_in.clone());
+    let (answers, _) = source(|_| {
+        Ok(backend::NodeStatus {
+            network: founded_by(FIRST).network,
+            genesis: founded_by(FIRST).genesis(),
+            roles: abi::Roles::from_iter([(abi::role::VALIDATORS, "valset")]),
+            ..status(7)
+        })
+    });
+    session.update(cx, |session, cx| {
+        session.card_through(|| std::future::ready(Some(card(false))).boxed_local());
+        session.found_through(move || std::future::ready(Some(says.get())).boxed_local());
+        session.let_in_through(move || {
+            count.set(count.get() + 1);
+            std::future::pending().boxed_local()
+        });
+        session.watching_with(backend::rpc_client(URL), watched);
+        session.connect_through(URL.to_owned(), answers, cx);
+    });
+    cx.run_until_parked();
+    account.update(cx, |account, cx| {
+        let key = account.get().signer_key().to_owned();
+        account.resolved(URL, &key, Some((18, "ada".into())), cx)
+    });
+    cx.run_until_parked();
+    let writes_a_link = || link_into(&networks(), URL, Lets::OwnDevice).is_some();
+    assert_eq!(networks()[0].chain(), Some(chain));
+    assert!(!writes_a_link());
+    assert_eq!(lets_in.get(), 0, "no introducer finds it");
+
+    is_found.set(true);
+    written("valset");
+    cx.run_until_parked();
+    assert!(writes_a_link());
+    assert_eq!(lets_in.get(), 1);
+
+    is_found.set(false);
+    written("valset");
+    cx.run_until_parked();
+    assert!(!writes_a_link(), "the network took it back");
 }

@@ -373,6 +373,18 @@ pub type AccessSource =
 /// What a node says of its network (`/v1/card`): none where it says nothing of it, or did not answer.
 pub type CardAnswer = LocalBoxFuture<'static, Option<backend::Card>>;
 
+/// Whether the network's computers say that an introducer finds it by its link: none where they did not answer.
+#[cfg(feature = "reach")]
+pub type FoundAnswer = LocalBoxFuture<'static, Option<bool>>;
+#[cfg(feature = "reach")]
+pub type FoundSource = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat) -> FoundAnswer>;
+
+/// What came of having an account hold the key this device links by.
+#[cfg(feature = "reach")]
+pub type LetInAnswer = LocalBoxFuture<'static, Result<(), Phrase>>;
+#[cfg(feature = "reach")]
+pub type LetsIn = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat, u64, &str) -> LetInAnswer>;
+
 /// What a node says of its door once its router answered: none where it has none.
 pub type DoorAnswer =
     LocalBoxFuture<'static, Result<Option<noded_client::wire::HaloDoor>, noded_client::Error>>;
@@ -382,8 +394,9 @@ pub type ClientSource = Rc<dyn Fn(&backend::NetworkSeat, &str) -> backend::RpcCl
 
 /// How a session reaches a node: the status asks, the heads, the access info, the card, the door and
 /// the client of the node this device follows at each origin, the status of whatever node answers at
-/// an address itself, and the word that this device's own links may have ended, which has the way to
-/// each node looked for anew.
+/// an address itself, the word that this device's own links may have ended, which has the way to each
+/// node looked for anew, whether an introducer finds the network by its link, and what has an account
+/// hold the key this device links by.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
@@ -394,6 +407,10 @@ pub struct Reach {
     pub door: Rc<dyn Fn(&str) -> DoorAnswer>,
     pub client: ClientSource,
     pub links_may_have_ended: Rc<dyn Fn()>,
+    #[cfg(feature = "reach")]
+    pub found: FoundSource,
+    #[cfg(feature = "reach")]
+    pub lets_in: LetsIn,
 }
 
 /// What every Net hands its Session from `Common`: the nodes this device knows and how it reaches
@@ -421,6 +438,10 @@ impl Reach {
                 #[cfg(feature = "reach")]
                 backend::reach::links_may_have_ended();
             }),
+            #[cfg(feature = "reach")]
+            found: Rc::new(Session::found_answer),
+            #[cfg(feature = "reach")]
+            lets_in: Rc::new(Session::let_in_answer),
         }
     }
 
@@ -504,6 +525,12 @@ pub struct Session {
     vouching: Option<Vouching>,
     #[cfg(feature = "reach")]
     letting_in: Option<by_link::LettingIn>,
+    /// Whether an introducer finds the network in hand by its link, as it is asked.
+    #[cfg(feature = "reach")]
+    asks_found: Option<Task<()>>,
+    /// The access info of the node in hand, as it last said it.
+    #[cfg(feature = "reach")]
+    pass: Option<Pass>,
     #[cfg(feature = "reach")]
     direct: Option<Task<()>>,
     #[cfg(feature = "reach")]
@@ -592,6 +619,10 @@ impl Session {
             #[cfg(feature = "reach")]
             letting_in: None,
             #[cfg(feature = "reach")]
+            asks_found: None,
+            #[cfg(feature = "reach")]
+            pass: None,
+            #[cfg(feature = "reach")]
             direct: None,
             #[cfg(feature = "reach")]
             door: None,
@@ -657,6 +688,19 @@ impl Session {
     #[cfg(all(test, feature = "reach"))]
     pub(super) fn links_looked_for_through(&mut self, links_may_have_ended: impl Fn() + 'static) {
         self.reach.links_may_have_ended = Rc::new(links_may_have_ended);
+    }
+
+    #[cfg(all(test, feature = "reach"))]
+    pub(super) fn found_through(&mut self, found: impl Fn() -> FoundAnswer + 'static) {
+        let says = move |_: &backend::RpcClient, _: &backend::NetworkSeat| found();
+        self.reach.found = Rc::new(says);
+    }
+
+    #[cfg(all(test, feature = "reach"))]
+    pub(super) fn let_in_through(&mut self, lets_in: impl Fn() -> LetInAnswer + 'static) {
+        let asks =
+            move |_: &backend::RpcClient, _: &backend::NetworkSeat, _: u64, _: &str| lets_in();
+        self.reach.lets_in = Rc::new(asks);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -772,6 +816,14 @@ impl Session {
             Self::hear(heard, cx, asks_whose_the_key_is, refused)
         });
         self.heard = programs.into_iter().chain(identity).collect();
+        #[cfg(feature = "reach")]
+        {
+            let validators = writes(abi::role::VALIDATORS);
+            let says_anew =
+                |heard| Self::hear(heard, cx, Self::asks_whether_it_is_found, |_, _| {});
+            self.heard.extend(validators.map(says_anew));
+            self.asks_whether_it_is_found(cx);
+        }
     }
 
     /// Has everything asked again, as at a first connect, once the node refused who read before: another key, or this
@@ -891,6 +943,28 @@ impl Session {
     #[cfg(not(feature = "known-by"))]
     fn card_answer(_: &str) -> CardAnswer {
         std::future::ready(None).boxed_local()
+    }
+
+    #[cfg(feature = "reach")]
+    fn found_answer(client: &backend::RpcClient, seat: &backend::NetworkSeat) -> FoundAnswer {
+        let (client, seat) = (client.clone(), seat.clone());
+        async move {
+            let (network, signer) = (seat.network(), seat.query_signer());
+            let found = noded_client::identity::is_found_by_link(&client, network, &*signer);
+            found.await.ok()
+        }
+        .boxed_local()
+    }
+
+    #[cfg(feature = "reach")]
+    fn let_in_answer(
+        client: &backend::RpcClient,
+        seat: &backend::NetworkSeat,
+        account: u64,
+        name: &str,
+    ) -> LetInAnswer {
+        let (client, seat, name) = (client.clone(), seat.clone(), name.to_owned());
+        async move { backend::by_link::lets_in(&client, &seat, account, &name).await }.boxed_local()
     }
 
     fn door_answer(origin: &str) -> DoorAnswer {
@@ -1879,7 +1953,8 @@ impl Session {
             let reached = held.find(|held| held.url == *url)?;
             Some(reached.pass.write())
         };
-        link.or_else(held)
+        let said = || Some(self.pass.as_ref()?.write());
+        link.or_else(held).or_else(said)
     }
 
     #[cfg(not(feature = "reach"))]
@@ -1988,6 +2063,8 @@ impl Session {
 
     #[cfg(feature = "reach")]
     fn access_heard(&mut self, pass: Pass, cx: &mut Context<Self>) {
+        self.pass = Some(pass.clone());
+        cx.notify();
         if backend::note_access(&self.state.connected_rpc, pass) {
             self.known.update(cx, |known, cx| known.reread(cx));
             self.follow_direct(cx);
@@ -2415,6 +2492,8 @@ impl Session {
         {
             self.vouching = None;
             self.letting_in = None;
+            self.asks_found = None;
+            self.pass = None;
             self.direct = None;
             self.door = None;
         }

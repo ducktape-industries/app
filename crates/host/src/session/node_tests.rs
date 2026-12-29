@@ -2046,7 +2046,7 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-fn watched(_: &crate::backend::RpcClient, program: &str) -> crate::runtime::Writes {
+pub(super) fn watched(_: &crate::backend::RpcClient, program: &str) -> crate::runtime::Writes {
     let (tell, writes) = crate::runtime::Writes::idle();
     WATCHED.with(|watched| watched.borrow_mut().push((program.to_owned(), tell)));
     writes
@@ -2493,7 +2493,7 @@ async fn a_device_whose_key_left_its_account_shows_that_it_is_signed_out(cx: &mu
     );
 }
 
-fn written(program: &str) {
+pub(super) fn written(program: &str) {
     WATCHED.with(|watched| {
         let watched = watched.borrow();
         let open = watched

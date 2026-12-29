@@ -821,13 +821,18 @@ answers what a private network answers an outsider: enough to make an account, t
 an invite (`crates/host/src/session/node/by_link.rs`). The person's account then holds the key this device links
 by, a key of its own on each network, and from then on the two link directly, with no introducer between them.
 Taking the device off the account ends that too. Where that computer doesn't answer later, another that runs
-the network is looked up the same way, with nothing to ask the person (`crates/reach/src/found.rs`). An invite
-made on a device let in so is that same link with a fresh secret in it; made anywhere else, where no introducer
-may know the network, it is the node's access info (`by_link::link_into`).
+the network is looked up the same way, with nothing to ask the person (`crates/reach/src/found.rs`).
+
+A network chooses to be found by its link, and takes that back, so each link this device writes goes by what the
+network's own computers say: one that runs it says so in the validators program for as long as an introducer it
+chose takes its card. The app reads that as it connects and at each write of that program, and keeps it in the
+network's record (`Session::asks_whether_it_is_found`, `ByLink::found`). From when it stands, an invite is the
+network's link with a fresh secret in it (`by_link::link_into`), the network's page shows the short link, and the
+halo of this computer joins by it. Until then an invite and that halo go by the node's access info or its address.
 
 What is known of it stands in the network's record (`ByLink`, `crates/host/src/backend/networks.rs`), whose node
 goes by the URL `https://tls-65e87242.invalid`, which no address answers. A device that came in by a node's
-access info moves over by itself once its account is open and the link leads to the network
+access info moves over by itself once its account is open and an introducer finds the network
 (`by_link::lets_in`, [docs/moves.md](docs/moves.md)). A page in a browser opens no network by its link, since
 it can hold no such connection.
 

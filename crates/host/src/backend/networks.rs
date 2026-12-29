@@ -81,6 +81,9 @@ pub struct ByLink {
     pub card: Option<String>,
     /// The key of this device whose account let in the one it links by there.
     pub let_in_by: Option<String>,
+    /// Whether an introducer finds the network by its link, as its computers last said, or as one that led this device
+    /// there showed.
+    pub found: bool,
 }
 
 /// Whose this device is on a network until a node there answers: the key its nodes last named an

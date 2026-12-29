@@ -510,6 +510,15 @@ pub mod tests {
         let client = |seat: &crate::backend::NetworkSeat, origin: &str| {
             seat.client(origin).unanswered(|_| ())
         };
+        #[cfg(feature = "reach")]
+        let found = |_: &crate::backend::RpcClient, _: &crate::backend::NetworkSeat| {
+            futures::future::pending().boxed_local()
+        };
+        #[cfg(feature = "reach")]
+        let lets_in = |_: &crate::backend::RpcClient,
+                       _: &crate::backend::NetworkSeat,
+                       _: u64,
+                       _: &str| { futures::future::pending().boxed_local() };
         Reach {
             status: std::rc::Rc::new(status),
             address: std::rc::Rc::new(status),
@@ -519,6 +528,10 @@ pub mod tests {
             door: std::rc::Rc::new(|_: &str| futures::future::pending().boxed_local()),
             client: std::rc::Rc::new(client),
             links_may_have_ended: std::rc::Rc::new(|| ()),
+            #[cfg(feature = "reach")]
+            found: std::rc::Rc::new(found),
+            #[cfg(feature = "reach")]
+            lets_in: std::rc::Rc::new(lets_in),
         }
     }
 

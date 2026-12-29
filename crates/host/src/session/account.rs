@@ -1299,13 +1299,7 @@ impl Account {
         if self.unanswered.take().is_some() {
             cx.notify();
         }
-        if self.guest.is_none() {
-            let named = account.clone().map(|(number, name)| {
-                let key = key.to_owned();
-                (number, backend::Holder { key, name })
-            });
-            (self.known.clone()).update(cx, |known, cx| known.note_account(node, named, cx));
-        }
+        self.notes_account(account.clone(), cx);
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);
         let presumed_without_account = was_presumed && account.is_none();
@@ -1359,6 +1353,18 @@ impl Account {
         if came_to_be_added {
             self.link_start(cx);
         }
+    }
+
+    /// This device's record of the network names the account the key in hand is on there: what lets the device in by the
+    /// network's link, now and as the app opens next.
+    fn notes_account(&mut self, account: Option<(u64, String)>, cx: &mut Context<Self>) {
+        if self.guest.is_some() {
+            return;
+        }
+        let key = self.state.signer_key().to_owned();
+        let named = account.map(|(number, name)| (number, backend::Holder { key, name }));
+        let node = self.node().to_owned();
+        (self.known.clone()).update(cx, |known, cx| known.note_account(&node, named, cx));
     }
 
     fn move_key(&mut self, account: u64, cx: &mut Context<Self>) {
@@ -2112,6 +2118,7 @@ impl Account {
         self.edit(|state| state.busy = false, cx);
         match created {
             Ok(account) => {
+                self.notes_account(Some(account.clone()), cx);
                 self.edit(|state| state.account = Some(Some(account)), cx);
                 if matches!(self.screen(cx), Screen::Account { .. }) {
                     self.arrived(cx);

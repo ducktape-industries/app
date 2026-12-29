@@ -19,7 +19,7 @@ use super::known_by::{card_of, seated_of, takes};
 use super::networks::{
     ByLink, NetworkRecord, NodeRecord, edit_networks, has_address, networks, on_chain,
 };
-use super::reach::{is_led_to, links_by, looked_up};
+use super::reach::{links_by, looked_up};
 use super::{BareLink, NetworkSeat, RpcClient, ShortLink};
 
 const SCHEME: &str = "https://";
@@ -229,7 +229,19 @@ pub fn note_found(name: &str, known: &Known) {
             record.genesis = Some(genesis);
         }
         takes(record, &card, &seated);
+        record.by_link.found = true;
     });
+}
+
+/// The computers of `chain` said whether an introducer finds it by its link. True when that is news.
+pub fn note_whether_found(chain: &str, found: bool) -> bool {
+    let records = networks();
+    let record = (records.iter()).find(|record| record.chain().as_deref() == Some(chain));
+    let is_news = record.is_some_and(|record| record.by_link.found != found);
+    if is_news {
+        on_chain(chain, move |record| record.by_link.found = found);
+    }
+    is_news
 }
 
 /// What is known of the network of the node at `url` before a computer of it is asked. None where this device does not
@@ -260,13 +272,14 @@ pub fn adds_a_device(url: &str) -> bool {
     lets == Some(Lets::OwnDevice)
 }
 
-/// What the network of `chain` is known as to this device's reach, where its card names introducers and the device's key
-/// `key` did not let in the one the device links by there.
+/// What the network of `chain` is known as to this device's reach, where an introducer finds it by its link and the
+/// device's key `key` did not let in the one the device links by there.
 pub fn lets_in_next(records: &[NetworkRecord], chain: &str, key: &str) -> Option<String> {
     let record = (records.iter()).find(|record| record.chain().as_deref() == Some(chain))?;
     let is_let_in = record.by_link.let_in_by.as_deref() == Some(key);
     let names_introducers = card_of(record).is_some_and(|card| !card.coordinators.list.is_empty());
-    let id = id_of(record).filter(|_| names_introducers && !is_let_in)?;
+    let is_found = record.by_link.found && names_introducers;
+    let id = id_of(record).filter(|_| is_found && !is_let_in)?;
     Some(id.authority())
 }
 
@@ -289,24 +302,14 @@ pub fn forget_let_in(chain: &str) {
 }
 
 /// Has `account`, whose key `seat` holds, hold the key this device links by on the network known as `name`: another one
-/// where an account there holds that one already. A network no introducer leads to is asked for nothing, since from here
-/// on it is found by its link alone.
+/// where an account there holds that one already. From here on the network is found by its link alone, so only one that
+/// is found so is asked ([`lets_in_next`]).
 pub async fn lets_in(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
     name: &str,
 ) -> Result<(), Phrase> {
-    let network = (networks().iter())
-        .filter_map(network_of)
-        .find(|(known_as, _)| known_as == name);
-    let is_led_to = match network {
-        Some((_, network)) => is_led_to(client.endpoint(), network).await,
-        None => false,
-    };
-    if !is_led_to {
-        return Err(phrase!(no_network_was_found_for));
-    }
     let unmade = |error: std::io::Error| phrase!(this_device_could_not_start, why = error);
     let mut key = links_by(name, false).map_err(unmade)?.to_vec();
     let reader = seat.query_signer();
@@ -418,13 +421,13 @@ pub fn is_led_by_the_link(records: &[NetworkRecord], url: &str) -> bool {
     })
 }
 
-/// The link of the network of the node at `url` as a person types it. None where this device does not find that network
-/// by its link, or only an introducer other than the one every app asks leads there.
+/// The link of the network of the node at `url` as a person types it. None where no introducer finds that network by its
+/// link, or only another than the one every app asks.
 pub fn short_link(records: &[NetworkRecord], url: &str) -> Option<ShortLink> {
-    let record = records.iter().find(|record| record.holds(url))?;
-    let introducers = found(record)?.network.introducers;
+    let record = found_at(records, url)?;
+    let (_, network) = network_of(record)?;
     let is_asked_anyway =
-        (introducers.iter()).any(|introducer| introducer.key == default_introducer().key);
+        (network.introducers.iter()).any(|introducer| introducer.key == default_introducer().key);
     let link = NetworkLink {
         network: id_of(record).filter(|_| is_asked_anyway)?,
         brings: None,
@@ -435,11 +438,15 @@ pub fn short_link(records: &[NetworkRecord], url: &str) -> Option<ShortLink> {
     })
 }
 
-/// The link that lets whom it says into the network of the node at `url`. None where no account let this device in there
-/// by its link, since no introducer may know the network then.
+fn found_at<'a>(records: &'a [NetworkRecord], url: &str) -> Option<&'a NetworkRecord> {
+    let mut of_it = records.iter().filter(|record| record.holds(url));
+    of_it.find(|record| record.by_link.found)
+}
+
+/// The link that lets whom it says into the network of the node at `url`. None where no introducer finds it by its link:
+/// a network chooses to be found so, and takes that back.
 pub fn link_into(records: &[NetworkRecord], url: &str, lets: Lets) -> Option<String> {
-    let of_it = |record: &&NetworkRecord| record.holds(url) && record.by_link.let_in_by.is_some();
-    let record = records.iter().find(of_it)?;
+    let record = found_at(records, url)?;
     let mut link = card_of(record)?.link(lets)?;
     if let Some(brings) = &mut link.brings {
         let is_the_default = brings.introducers == [default_introducer()];

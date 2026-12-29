@@ -44,6 +44,7 @@ crosspond crates/host/src/runtime/kernel/node/outbox.rs A write of a guest goes 
 crosspond crates/host/src/runtime/kernel/node/outbox/shelf.rs That write, kept on the device with the link it goes over.
 crosspond crates/host/src/teardown/chain.rs A network that ends with this computer closes its links and tells the others.
 identity crates/host/src/teardown/chain.rs The same: whether this key is its account's last.
+validators crates/host/src/session/node.rs Whether the network is found by its link is read again as it writes: what each link and this computer's halo go by.
 validators crates/host/src/teardown/chain.rs The same: whether the network ends with this computer.
 sessions crates/host/src/runtime/kernel/session.rs A live room is joined at the node that leads it, over a stream no op carries.
 halo crates/host/src/session/halo.rs A halo asks its owner on chain, and only the app knows that this one is the halo it started for them.

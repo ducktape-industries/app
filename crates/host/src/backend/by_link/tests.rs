@@ -138,6 +138,12 @@ fn an_account_that_let_this_device_in_has_every_node_found_by_the_link_and_no_ac
         "no card yet"
     );
     note_card(&genesis(), &card_of_a_listed_introducer());
+    assert_eq!(
+        lets_in_next(&networks(), &chain(), KEY),
+        None,
+        "no introducer finds it"
+    );
+    assert!(note_whether_found(&chain(), true));
     assert_eq!(lets_in_next(&networks(), &chain(), KEY), Some(name()));
     assert_eq!(found_in(&networks()), [], "its address leads there alone");
     note_let_in(&chain(), KEY);
@@ -268,12 +274,8 @@ fn an_invite_names_the_computers_checked_last_and_no_introducer_every_app_asks_a
     let into = |lets| link_into(&networks(), ADDRESS, lets);
     assert_eq!(into(Lets::OwnDevice), None, "no card yet");
     note_card(&genesis(), &card_of_a_listed_introducer());
-    assert_eq!(
-        into(Lets::OwnDevice),
-        None,
-        "an introducer led nobody there"
-    );
-    note_let_in(&chain(), KEY);
+    assert_eq!(into(Lets::OwnDevice), None, "no introducer finds it");
+    assert!(note_whether_found(&chain(), true));
     let secret = Invite::mint().0;
     let text = into(Lets::Invited(secret)).unwrap();
     let brings = NetworkLink::read(&text).unwrap().brings.unwrap();
@@ -281,4 +283,11 @@ fn an_invite_names_the_computers_checked_last_and_no_introducer_every_app_asks_a
     assert_eq!(brings.genesis, genesis());
     assert_eq!(brings.set, testkit::seated(1, FIRST).set());
     assert_eq!(brings.introducers, []);
+
+    note_let_in(&chain(), KEY);
+    assert!(short_link(&networks(), ADDRESS).is_some());
+    assert!(note_whether_found(&chain(), false));
+    assert!(!note_whether_found(&chain(), false), "that is no news");
+    assert_eq!(into(Lets::OwnDevice), None, "the network took it back");
+    assert_eq!(short_link(&networks(), ADDRESS), None);
 }

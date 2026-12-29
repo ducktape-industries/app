@@ -147,7 +147,7 @@ pub(super) fn invite_at(url: &str) -> Option<Invite> {
 }
 
 /// An invite to the network of `client`'s node: the key identity lists it by, and the link that brings somebody in
-/// with it, or the node's access info where this device does not find the network by its link.
+/// with it, or the node's access info where no introducer finds the network by its link.
 pub async fn device_invite(client: &noded_client::Client) -> Option<(Vec<u8>, String)> {
     let invite = Invite::mint();
     let lets = Lets::Invited(invite.0);

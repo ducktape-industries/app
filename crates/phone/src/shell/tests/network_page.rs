@@ -134,7 +134,7 @@ fn a_press_copies_a_networks_link_where_other_devices_find_it_by_that(cx: &mut T
     };
     let card = card(&founded_by(FIRST), 1, FIRST, 1);
     north.by_link.card = Some(noded_client::hex::hex_encode(&abi::encode(&card)));
-    north.by_link.let_in_by = Some("this phone's key".into());
+    north.by_link.found = true;
     let known = KnownState {
         networks: vec![north],
         ..KnownState::default()

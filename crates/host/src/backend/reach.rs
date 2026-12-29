@@ -254,17 +254,6 @@ fn find_again(reach: &Reach, networks: &mut HashMap<String, Led>, name: &str) {
     *was = now;
 }
 
-/// Whether an introducer of `network` leads this device there: it brought it to the node at `url`, or says so as it is
-/// asked now.
-pub async fn is_led_to(url: &str, network: Network) -> bool {
-    let goes_by_its_link = tended().led_from(url).is_some();
-    let led = reaching(url).filter(|now| goes_by_its_link && leads(now));
-    if led.is_some() {
-        return true;
-    }
-    looked_up(network).await.is_some()
-}
-
 /// What an introducer of `network` says of it now, checked by what it is sought by.
 pub async fn looked_up(network: Network) -> Option<Known> {
     reach()?.looked_up(network).await

@@ -192,6 +192,24 @@ impl Session {
         self.start_follow(true, cx);
     }
 
+    /// Asks the computers of the network in hand whether an introducer finds it by its link: from when one does, the
+    /// account of this device lets it in by that link.
+    pub(super) fn asks_whether_it_is_found(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = &self.client else {
+            return;
+        };
+        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        let asked = (self.reach.found)(client, &seat);
+        let chain = seat.chain().to_owned();
+        self.asks_found = Some(spawn_on_runtime(cx, asked, move |this, found, cx| {
+            let Some(found) = found else {
+                return;
+            };
+            (this.known).update(cx, |known, cx| known.note_whether_found(&chain, found, cx));
+            this.vouch(cx);
+        }));
+    }
+
     /// Has the account of this device hold the key it links by on the network in hand, where it does not yet; whether
     /// that is under way.
     pub(super) fn asks_to_be_let_in(
@@ -209,8 +227,8 @@ impl Session {
         if let Some(asked) = (self.letting_in.as_ref()).filter(|asked| asked.key == key) {
             return matches!(asked.asked, Asked::UnderWay { .. });
         }
-        let (client, network) = (self.account.read(cx).client(), seat.clone());
-        let work = async move { by_link::lets_in(&client, &network, account, &name).await };
+        let client = self.account.read(cx).client();
+        let work = (self.reach.lets_in)(&client, seat, account, &name);
         let (chain, by) = (seat.chain().to_owned(), key.to_owned());
         let asks = spawn_on_runtime(cx, work, move |this, let_in, cx| {
             this.was_let_in(&chain, &by, let_in, cx)

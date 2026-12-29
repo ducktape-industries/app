@@ -417,6 +417,13 @@ impl Known {
         self.reread(cx);
     }
 
+    #[cfg(feature = "reach")]
+    pub(super) fn note_whether_found(&mut self, chain: &str, found: bool, cx: &mut Context<Self>) {
+        if backend::by_link::note_whether_found(chain, found) {
+            self.reread(cx);
+        }
+    }
+
     pub fn note_without_account(&mut self, url: &str, cx: &mut Context<Self>) {
         backend::note_without_account(url);
         self.reread(cx);
