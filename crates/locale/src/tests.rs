@@ -289,6 +289,9 @@ fn a_network_calls_its_own_program_by_another_name_in_a_language_the_app_brings_
         forget();
         assert_eq!(said(tasks("home")), before, "taken back in {language}");
     }
+    let as_in_english = on("home", KOREAN, vec![names("task", "Tasks", "Tasks")]);
+    assert!(put("ko", "home", [as_in_english]).is_empty());
+    assert_eq!(tasks("home").translated(speaks("ko")), None);
 }
 
 #[test]

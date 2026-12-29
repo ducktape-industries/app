@@ -2,7 +2,8 @@
 
 use crate::Text;
 
-/// What the app shows a reader, in that reader's language.
+/// What the app shows a reader, in that reader's language. Two are the same only where they are without a network's
+/// words too, so what is asked of what is read, like whether a text says it again, is asked of the text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Words {
     text: Text,

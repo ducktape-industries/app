@@ -156,7 +156,7 @@ impl Panes {
 fn beside(label: &Phrase, title: Option<&String>, t: Tongue) -> Option<String> {
     let names = [label.said(t), label.english()];
     title
-        .filter(|title| !names.contains(&Words::as_is((*title).clone())))
+        .filter(|title| names.iter().all(|name| *name != title.as_str()))
         .cloned()
 }
 
@@ -302,15 +302,37 @@ impl PaneSources {
 mod tests {
     use super::*;
     use crate::runtime::shown_for_test;
+    use ducktape_locale::{Put, Says, Written, put};
 
     #[test]
     fn a_title_that_is_the_programs_name_again_is_not_drawn() {
         let label = shown_for_test("Now", "활동 현황");
-        let korean = Tongue::brought("ko");
-        let drawn = |title: &str| beside(&label, Some(&title.into()), korean);
+        let korean = || Tongue::among(["ko"]);
+        let drawn = |title: &str| beside(&label, Some(&title.into()), korean());
         assert_eq!(drawn("Now"), None);
         assert_eq!(drawn("활동 현황"), None);
         assert_eq!(drawn("Now and then"), Some("Now and then".into()));
-        assert_eq!(beside(&label, None, korean), None);
+        assert_eq!(beside(&label, None, korean()), None);
+        let written = Written {
+            plurals: "",
+            between: ",",
+            zero: '0',
+            last: 3,
+            others: 3,
+            least: 1,
+        };
+        let line = Put {
+            of: "tests-view/manifest".into(),
+            name: "now".into(),
+            english: "Now".into(),
+            line: "지금".into(),
+        };
+        let network = Says {
+            chain: String::new(),
+            written,
+            lines: [line],
+        };
+        assert!(put("ko", "", [network]).is_empty());
+        assert_eq!(drawn("지금"), None, "as its network calls it");
     }
 }

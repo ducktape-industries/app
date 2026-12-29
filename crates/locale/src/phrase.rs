@@ -136,7 +136,7 @@ impl Phrase {
 
     /// What it says to the reader `tongue` is for, where that is not its English.
     pub fn translated(&self, tongue: Tongue) -> Option<Words> {
-        Some(self.said(tongue)).filter(|said| *said != self.english())
+        Some(self.said(tongue)).filter(|said| *said != self.english().as_str())
     }
 }
 
