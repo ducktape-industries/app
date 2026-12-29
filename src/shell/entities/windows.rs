@@ -3166,7 +3166,16 @@ impl Windows {
         self.open_seat(program, route.map(str::to_owned), None, on, cx);
         let shows_it = !self.headless() & (on == self.home());
         if let Some(console) = self.console().filter(|_| shows_it) {
+            self.close_settings_lying_over(console, cx);
             self.raise(console, cx);
+        }
+    }
+
+    fn close_settings_lying_over(&self, console: WindowKey, cx: &mut Context<Self>) {
+        if let Some(own) = self.by_window.get(&console) {
+            own.overlays.update(cx, |overlays, cx| {
+                overlays.close(Overlay::Settings(SettingsPage::default()), cx)
+            });
         }
     }
 

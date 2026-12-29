@@ -1049,6 +1049,34 @@ fn a_networks_page_opened_from_settings_brings_the_console_forward(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_networks_page_opened_from_settings_over_the_console_is_in_sight(cx: &mut TestAppContext) {
+    use super::{Overlay, SettingsPage};
+    use ducktape_host::contract::testing::{TestHost, host_for_test};
+    let (app, console, a) = on_a("nets-page", cx);
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    host_for_test(TestHost::OverCurrent);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(SettingsPage::Networks), cx)
+    });
+    cx.run_until_parked();
+    let over = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, cx| {
+            let own = windows.own(console).expect("the console");
+            *own.overlays.read(cx).get()
+        })
+    };
+    let settings = Overlay::Settings(SettingsPage::Networks);
+    assert_eq!(over(cx), Some(settings), "Settings lies over the desk");
+    app.windows.update(cx, |windows, cx| {
+        windows.open_place("nets-page", None, &a, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(over(cx), None, "Settings covers what its row opened");
+}
+
+#[gpui_kit::test]
 fn settings_follows_the_console_through_a_parked_console(cx: &mut TestAppContext) {
     let two = two("nets-settings-view", cx);
     two.app.windows.update(cx, |windows, cx| {
