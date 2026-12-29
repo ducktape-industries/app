@@ -11,6 +11,7 @@ use abi::open::{Later as Grown, Open};
 use abi::{BlobId, HashKind, ProgramId};
 use conversations::{Block as Paragraph, SealedPost, group_id};
 use ducktape_locale::{Phrase, Words as Spoken};
+use email_contract::{Envelope, Keyring, Noted, Person, Sender};
 use futures::SinkExt as _;
 use mls_keys::mls_member::Member;
 use noded_client::wire::{self, Ask, Change as Block, Status};
@@ -18,7 +19,7 @@ use notifications_contract::{
     Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Panel, Picture, Query, ROLE, Reason,
     Reply, Said as Drawn, Sealed, Source, Strength, Told as Answered, Words, tables::ENDS,
 };
-use push_contract::{Holder, SaidBy};
+use push_contract::{Enrolled, Reads, SaidBy};
 use store::PageResponse;
 use store::progress::{LinkProgress, Progress, ProgressAsk};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -356,7 +357,7 @@ fn row(url: &str) -> Network {
         network: "net".into(),
         url: url.into(),
         account: 18,
-        key: "03".repeat(32),
+        key: "03".repeat(mldsa::PUBLIC_KEY_LEN),
         keyring: "net".into(),
         generation: 7,
         letters: [19; 32],
@@ -388,13 +389,15 @@ fn carried_to(letters: [u8; 32], plain: &[u8]) -> String {
 }
 
 fn letter(change: u64, what: What) -> push_contract::Told {
-    let holder = Holder {
-        network: b"net".to_vec(),
-        account: 18,
-        key: vec![3; 32],
-        generation: 7,
+    let phone = row("");
+    let enrolled = Enrolled {
+        holder: phone.holder().unwrap(),
+        sender: [1; 32],
+        letters: Reads::new(delivery::Pending::from_seed(phone.letters).recipient()),
+        token: push_contract::Sealed::new(Vec::new()),
+        by_digest: Grown(true),
     };
-    push_contract::Told::new(holder, change, what)
+    enrolled.told(change, what)
 }
 
 /// A letter that says nothing of its notice, as one from before letters did.
@@ -513,6 +516,7 @@ async fn what_an_app_that_knew_no_letter_enrolled_goes_on_with_its_seeds() {
     let before = before.to_string();
     items.store.set("push-wakes", before.as_bytes()).unwrap();
     let adopted = Network {
+        key: "03".repeat(32),
         keyring: String::new(),
         ..row("http://127.0.0.1:1")
     };
@@ -1189,6 +1193,123 @@ async fn what_was_said_sealed_shows_the_words_it_opens_to_with_what_the_app_lent
 
     lend(&items, CHAIN, 18, &room, None).await.unwrap();
     assert_eq!(shown().await, unopened, "it was taken back");
+}
+
+/// The notice of a mail to mailbox 1 that begins with these words, sealed to key 3 of it.
+fn mailed(first_words: &str) -> Open<Answered> {
+    const ADDRESS: &str = "support@example.org";
+    let kept = mail::sealing::Kept {
+        network: b"net",
+        program: email_contract::PROGRAM,
+        address: ADDRESS,
+        mail: [7; 32],
+    };
+    let to = mail::sealing::Mailbox {
+        key: 3,
+        public: &mail::sealing::public_of([2; 32]),
+    };
+    let envelope = Envelope {
+        from: Person {
+            name: "Mina Park".into(),
+            address: "mina@example.com".into(),
+        },
+        sender: Sender::Confirmed,
+        to: Vec::new(),
+        subject: "Invoice for December".into(),
+        first_words: first_words.into(),
+        files: 0,
+    };
+    let random = [1; mail::sealing::RANDOM];
+    let made = kept
+        .mail(to, &envelope, b"the mail".to_vec(), &random)
+        .unwrap();
+    let noted = Noted {
+        mailbox: 1,
+        address: ADDRESS.into(),
+        sealed: email_contract::Sealed {
+            body: Vec::new(),
+            ..made.sealed
+        },
+    };
+    let words = Words {
+        title: "New mail".into(),
+        body: ADDRESS.into(),
+        ..words()
+    };
+    let drawn = Drawn {
+        by: None,
+        room: None,
+        text: "New mail".into(),
+        picture: None,
+        answer: None,
+        sealed: Grown(Some(Sealed {
+            form: Noted::FORM.into(),
+            message: borsh::to_vec(&noted).unwrap(),
+        })),
+    };
+    message(true, Some(words), Some(drawn))
+}
+
+/// What Email lends of mailbox 1.
+async fn lends_its_key(items: &dyn Items) {
+    let keys = borsh::to_vec(&vec![Keyring {
+        mailbox: 1,
+        secrets: [(3, [2; 32])].into(),
+    }]);
+    let lent_as = mls_keys::keys_of(email_contract::PROGRAM);
+    let lent = lend(items, CHAIN, 18, &lent_as, keys.ok()).await;
+    lent.unwrap();
+}
+
+fn title_and_body(shown: &Woken) -> [&str; 2] {
+    [shown.title.as_str(), shown.body.as_str()]
+}
+
+#[tokio::test]
+async fn a_mail_shows_who_wrote_it_over_what_it_says_with_the_key_the_app_lent() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, mailed("Where do I find it?"));
+    let push = carried(43, What::Notice);
+    let unopened = woken(&items, &push, "en").await;
+    assert_eq!(
+        title_and_body(&unopened),
+        ["New mail", "support@example.org"]
+    );
+    lends_its_key(&items).await;
+    let shown = woken(&items, &push, "en").await;
+    let mail = "Invoice for December\nWhere do I find it?";
+    assert_eq!(title_and_body(&shown), ["Mina Park", mail]);
+}
+
+#[tokio::test]
+async fn a_mail_too_large_for_its_letter_is_told_by_its_address_until_its_network_answers() {
+    let node = Node::started().await;
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    lends_its_key(&items).await;
+    let first_words = "Where do I find it? ".repeat(200);
+    let mail = mailed(&first_words);
+    let push = saying(&mail, None);
+    node.says(43, mail);
+    let in_short = ["New mail", "support@example.org"];
+    for shown in [
+        opened(&items, &push, "en").await,
+        woken(&items, &push, "en").await,
+    ] {
+        assert_eq!(
+            (shown.kind, title_and_body(&shown)),
+            (Kind::Notice, in_short)
+        );
+    }
+    assert!(
+        unread(&items, CHAIN).await.contains(&43),
+        "it is still to be read"
+    );
+    let read = read_again(&items, &row(&node.url), Tongue::ENGLISH).await;
+    assert_eq!(read[0].title.as_str(), "Mina Park");
+    kept(&items, &row(&node.url)).await;
+    let shown = woken(&items, &push, "en").await;
+    assert_eq!(shown.title.as_str(), "Mina Park");
 }
 
 #[tokio::test]

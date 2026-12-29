@@ -1009,9 +1009,10 @@ impl OsServices for PhoneOs {
     }
 
     #[cfg(target_os = "ios")]
-    fn lend(&self, lent: ducktape_host::contract::Lent) -> rt::Fut<'static, Result<(), Phrase>> {
-        let items = crate::device::items();
-        Box::pin(async move { push::lend(&*items, lent).await })
+    fn lending(&self) -> Option<&dyn ducktape_host::contract::Lending> {
+        static LENT: std::sync::LazyLock<push::LentIn> =
+            std::sync::LazyLock::new(|| push::LentIn(crate::device::items()));
+        Some(&*LENT)
     }
 
     #[cfg(target_os = "ios")]

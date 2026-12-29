@@ -2,7 +2,7 @@
 //! app open or not, and that extension asks each network by itself, as this device's reader. Which networks those are,
 //! the reader's key on each and what stands unread here, the registrar keeps where the extension reads them
 //! (`crates/push`, whose device this Mac is by `src/device.rs`). What opens the unread words
-//! that were said sealed is kept there too, as the views lend it ([`lend`]). macOS asks the extension once an hour; the
+//! that were said sealed is kept there too, as the views lend it (`crate::os`). macOS asks the extension once an hour; the
 //! app has them read again once anything it keeps for them has moved, and as the person leaves it for the desktop.
 //!
 //! WidgetKit speaks Swift alone, so the app's side of it is a library in the bundle (`packaging/widgets/Shelf.swift`),
@@ -12,7 +12,6 @@
 
 #![allow(unsafe_code, reason = "the C ABI to the Swift library in the bundle")]
 
-use ducktape_host::contract::Lent;
 use ducktape_host::locale::Phrase;
 use push::Kept;
 use std::ffi::{CStr, CString, c_void};
@@ -31,14 +30,6 @@ pub(crate) fn kept() -> Option<Kept> {
         })
     });
     KEPT.clone()
-}
-
-/// Keeps `lent` where the widgets read it; nothing on a device that has none.
-pub(crate) async fn lend(lent: Lent) -> Result<(), Phrase> {
-    match kept() {
-        Some(items) => push::lend(&*items, lent).await,
-        None => Ok(()),
-    }
 }
 
 /// Where the bundle has it; none in an app that is no bundle.

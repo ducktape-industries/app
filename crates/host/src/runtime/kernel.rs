@@ -816,7 +816,7 @@ fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     if !openable(&link) {
-        let refused = format!("`{kind}` opens a duck:// or https:// link");
+        let refused = format!("`{kind}` opens a duck:// or https:// link, or an email address");
         return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
     }
     if !view.take_activation() {
@@ -917,7 +917,7 @@ fn press_link(view: &mut View, id: u64, payload: &[u8]) {
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     if !openable(&link) {
-        let refused = "`link.press` presses a duck:// or https:// link";
+        let refused = "`link.press` presses a duck:// or https:// link, or an email address";
         return view.refuse(id, refusal::MALFORMED_REQUEST, refused.to_owned());
     }
     if !view.take_activation() {
@@ -954,12 +954,13 @@ impl View {
 }
 
 /// Whether `link.visit` may open `link`: `duck://` or `https://` with
-/// something after it.
+/// something after it, or an email address ([`methods::mail_address`]).
 pub(crate) fn openable(link: &str) -> bool {
-    ["duck://", "https://"].iter().any(|scheme| {
+    let leads_to_a_page = ["duck://", "https://"].iter().any(|scheme| {
         link.strip_prefix(scheme)
             .is_some_and(|rest| !rest.is_empty())
-    })
+    });
+    leads_to_a_page || methods::mail_address(link).is_some()
 }
 
 pub use rt::process::local_offset;

@@ -9,15 +9,15 @@
 
 use crate::backend::device_key::{NO_NETWORK, Prompt};
 use ducktape_host::contract::{
-    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, LOCAL_NETWORK_ON_A_MAC, Limits,
-    MintInvite, Minted, NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal,
-    SoftKeyboard,
+    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, LOCAL_NETWORK_ON_A_MAC, Lending,
+    Limits, MintInvite, Minted, NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets,
+    Signal, SoftKeyboard,
 };
 use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::runtime::notify::{Click, Notice, OpensIn, Settings};
 use gpui_kit::Window;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 // Each platform module exposes `post(&Notice, click: Option<Click>) -> raised`,
 // `withdraw(chain, tags)` and `withdraw_host()`. All block on OS calls; a view's run
@@ -256,9 +256,16 @@ impl OsServices for DesktopOs {
         Some(&crate::backend::secrets::DesktopSecrets)
     }
 
-    #[cfg(unix)]
-    fn lend(&self, lent: ducktape_host::contract::Lent) -> rt::Fut<'static, Result<(), Phrase>> {
-        Box::pin(crate::widgets::lend(lent))
+    /// Beside what a Mac's widgets read, for they word notices with the app closed. Nothing else on a desktop does.
+    fn lending(&self) -> Option<&dyn Lending> {
+        static LENT: LazyLock<push::LentIn> = LazyLock::new(|| {
+            #[cfg(unix)]
+            if let Some(kept) = crate::widgets::kept() {
+                return push::LentIn(kept);
+            }
+            push::LentIn::while_it_runs()
+        });
+        Some(&*LENT)
     }
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {

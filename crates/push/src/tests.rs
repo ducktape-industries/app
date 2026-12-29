@@ -4,12 +4,14 @@ use super::*;
 use crate::enroll::{
     ELSEWHERE, KEY_MOVED, NO_KEY, UNOPENED, digest, made_for, signer, stands, unasked, unreached,
 };
+use conversations::{Block as Paragraph, SealedPost, group_id};
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::runtime::notify::{Opened, row_opens};
 use ducktape_host::session::{AccountState, Chain, KnownState, SessionState, known_networks};
 use futures::executor::block_on;
 use gpui_kit::TestAppContext;
+use mls_keys::mls_member::Member;
 use noded_client::hex::hex_encode;
 use push_contract::{Registration, Routed};
 use std::cell::RefCell;
@@ -892,6 +894,53 @@ async fn what_was_lent_to_the_account_before_goes_at_the_first_look_the_store_le
     });
     look.await;
     assert_eq!(lent(), [false, true]);
+}
+
+#[test]
+fn what_a_view_lent_opens_what_is_said_to_its_account_on_its_network_until_it_is_taken_back() {
+    const ROOM: &str = "dm-3-4";
+    let member = |account| Member::new(b"home", account, group_id).unwrap();
+    let (mut ada, mut here) = (member(3), member(4));
+    ada.found(ROOM).unwrap();
+    let package = here.key_package(false).unwrap();
+    let (_, welcome) = ada.propose(ROOM, &[package], &[]).unwrap();
+    ada.settle(ROOM, true).unwrap();
+    here.join(ROOM, &welcome.unwrap()).unwrap();
+    let post = SealedPost {
+        message_id: "lunch-1".into(),
+        said: vec![Paragraph::paragraph("is this ready?")].into(),
+    };
+    let said = SealedNotice {
+        account: 4,
+        form: SealedPost::FORM.into(),
+        message: ada.say(ROOM, &borsh::to_vec(&post).unwrap()).unwrap(),
+        by: Some(3),
+        item: "lunch-1".into(),
+    };
+
+    let lending = LentIn::while_it_runs();
+    let lend = |reader| {
+        block_on(lending.lend(Lent {
+            chain: HOME.into(),
+            account: 4,
+            group: group_id(b"home", ROOM),
+            reader,
+        }))
+    };
+    let opened = |chain: &str, account| {
+        let said = SealedNotice {
+            account,
+            ..said.clone()
+        };
+        block_on(lending.open(chain.into(), said)).map(|opened| (opened.by, opened.text))
+    };
+    assert_eq!(opened(HOME, 4), None, "nothing was lent");
+    lend(Some(here.reader(ROOM).unwrap())).unwrap();
+    let words = (None, "is this ready?".to_owned());
+    assert_eq!(opened(HOME, 4), Some(words));
+    assert_eq!([opened(HOME, 5), opened(AWAY, 4)], [None, None]);
+    lend(None).unwrap();
+    assert_eq!(opened(HOME, 4), None);
 }
 
 #[gpui_kit::test]

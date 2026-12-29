@@ -2,7 +2,10 @@
 //! from before `notify.filed` come to.
 use super::*;
 use crate::runtime::notify::{Entry, HOST, center, wall};
-use methods::{Delivery, FiledNotice, NoticeNews, NoticeTold, Notification, UnfiledNotices};
+use methods::{
+    Delivery, FiledNotice, NoticeNews, NoticeTold, Notification, SealedNotice, UnfiledNotices,
+    UnsealedNotice,
+};
 
 const SIDEBAR: &str = "filing-tests-sidebar";
 const READER: u64 = 7;
@@ -122,6 +125,46 @@ fn the_sidebars_notifier_files_a_notice_as_it_words_it_and_takes_it_back() {
         None
     );
     assert!(rows(chain)[0].read);
+}
+
+#[test]
+fn what_a_notice_says_sealed_is_opened_for_the_sidebars_notifier_and_its_own_reader_alone() {
+    let chain = "filing#4a1b2c3d";
+    let _bound = bound(chain);
+    let asks = |account, message: &[u8]| {
+        methods::NotifyUnseal::encode_request(&SealedNotice {
+            account,
+            form: "Mina Park".into(),
+            message: message.to_vec(),
+            by: None,
+            item: "42".into(),
+        })
+    };
+    let mut other = notifier("filing-tests-other", chain);
+    let to_another = sends(&mut other, "notify.unseal", asks(READER, b"Invoice"));
+    assert_eq!(to_another.as_deref(), Some(refusal::UNKNOWN_REQUEST));
+    let mut sidebar = notifier(SIDEBAR, chain);
+    let of_another = sends(&mut sidebar, "notify.unseal", asks(8, b"Invoice"));
+    assert_eq!(of_another.as_deref(), Some(refusal::NO_READER));
+
+    let mut opened = |message| {
+        assert_eq!(
+            sends(&mut sidebar, "notify.unseal", asks(READER, message)),
+            None
+        );
+        match awaited(&mut sidebar) {
+            Some(wire::Event::Response {
+                result: Ok(answer), ..
+            }) => methods::NotifyUnseal::decode_reply(&answer).unwrap(),
+            other => panic!("no answer: {other:?}"),
+        }
+    };
+    let words = UnsealedNotice {
+        by: Some("Mina Park".into()),
+        text: "Invoice".into(),
+    };
+    assert_eq!(opened(b"Invoice"), Some(words));
+    assert_eq!(opened(&[0xff]), None);
 }
 
 #[test]

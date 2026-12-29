@@ -1,7 +1,7 @@
 //! One network asked to wake this device, or no more: its route read, this device's address sealed to
 //! the relay the route names and the whole enrollment to the sending node, and the row it keeps held
 //! against what this device sealed last. The cards it moves here follow in the same look (`cards`).
-use abi::open::Open;
+use abi::open::{Later, Open};
 use ducktape_host::backend::{keyring_of, rpc_client, upgrade};
 use ducktape_host::contract::os;
 use ducktape_host::locale::{Phrase, Tongue};
@@ -21,6 +21,8 @@ use wake::{Network, Own, Sealing, Talk};
 use crate::{Address, Device, Here, Kept, Off, Reached, cards};
 
 const READER: &str = "notices on this device";
+/// `Letter::open` reads one that names this device's key by its digest, which leaves a notice's words the room.
+const BY_DIGEST: Later<bool> = Later(true);
 pub(crate) const NO_KEY: Phrase = crate::sentences::this_device_keeps_no_key;
 pub(crate) const KEY_MOVED: Phrase = crate::sentences::another_key_is_kept_for;
 pub(crate) const UNKNOWN: Phrase = crate::sentences::this_device_no_longer_knows;
@@ -511,6 +513,7 @@ pub(crate) fn made_for(route: &Routed, sending: &[u8], address: &Address, row: &
         (address, &route.relay.key, sending),
         (&route.key, row.account, row.generation),
         (delivery::Pending::from_seed(row.letters).recipient(),),
+        BY_DIGEST,
     );
     digest(&abi::encode(&of))
 }
@@ -546,6 +549,7 @@ fn sealed(
         sender: route.key,
         letters: Reads::new(delivery::Pending::from_seed(row.letters).recipient()),
         token: token.seal(&route.relay.key, &fresh())?,
+        by_digest: BY_DIGEST,
     });
     enrollment.seal(program, &fresh())
 }

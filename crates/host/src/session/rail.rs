@@ -427,7 +427,7 @@ pub enum Opening {
     },
     /// The link is access info: the network it names is added.
     Invite,
-    /// An address for the system browser.
+    /// An address outside the app: a page for the system browser, an email address for the mail app.
     Browser(String),
     /// Nothing opens; the notice says why.
     Nothing(Phrase),

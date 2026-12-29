@@ -4,6 +4,7 @@
 use ducktape_locale::{Tongue, Words};
 use notifications_contract::{Object, Said, Sealed, Source};
 use push_contract::Says;
+use sealed_notice::Opened;
 use serde::Serialize;
 
 use crate::{Network, pictures};
@@ -125,19 +126,25 @@ impl Woken {
         }
     }
 
+    /// What was said sealed in the words `opened` has, where something here opened it.
     pub(crate) fn worded(
         network: &Network,
         change: u64,
         says: Option<&Says>,
+        opened: Option<Opened>,
         voice: &Voice,
     ) -> Self {
         let Some(says) = says else {
             return Self::over(network, change, voice);
         };
-        let (Some(notice), Some(words)) = (says.notice.read(), says.words.read()) else {
+        let (Some(notice), Some(mut words)) = (says.notice.read(), says.words.read()) else {
             return Self::unread(network, Some(change), voice);
         };
-        let said = says.said.as_ref().and_then(|(_, said)| said.read());
+        let mut said = says.said.as_ref().and_then(|(_, said)| said.read());
+        if let (Some(said), Some(Opened { by, text })) = (&mut said, opened) {
+            words = words.opened(&said.text, by, &text);
+            said.text = text;
+        }
         let plain = Woken {
             network: voice.called.clone().unwrap_or_default(),
             ..Self::at(network, change, Kind::Notice, voice)
@@ -146,20 +153,6 @@ impl Woken {
         match said {
             Some(said) => worded.drawn(said),
             None => worded,
-        }
-    }
-
-    /// `words` in the place of the text its network gave, which only said that something came.
-    pub(crate) fn opened(self, words: String) -> Self {
-        let line = words.lines().next().unwrap_or_default();
-        let body = match self.body.as_str().strip_suffix(self.text.as_str()) {
-            Some(before) => format!("{before}{line}"),
-            None => line.to_owned(),
-        };
-        Woken {
-            body: Words::as_is(body),
-            text: words,
-            ..self
         }
     }
 
@@ -198,12 +191,12 @@ impl Woken {
     }
 }
 
-/// What a notice carries sealed, who said it and as what.
-pub(crate) fn sealed(says: &Says) -> Option<(Sealed, u64, String)> {
+/// What a notice carries sealed, the account that said it, where one did, and as what.
+pub(crate) fn sealed(says: &Says) -> Option<(Sealed, Option<u64>, String)> {
     let notice = says.notice.read()?;
     let said = says.said.as_ref()?.1.read()?;
     let item = notice.change.source.object.id().to_owned();
-    Some((said.sealed.0?, said.by?, item))
+    Some((said.sealed.0?, said.by, item))
 }
 
 pub(crate) fn linked(chain: &str, path: Option<&str>) -> String {

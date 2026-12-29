@@ -2159,7 +2159,7 @@ pub enum Link {
     },
     /// `duck://<chain>/<program>/<tail>`: which chain is for the caller.
     Chain(ducklink::Link),
-    /// An `http(s)` page, for the system browser.
+    /// An `http(s)` page for the system browser, or an email address for the mail app.
     Web(String),
     /// Nothing this app opens.
     Unknown,
@@ -2174,9 +2174,7 @@ fn parse_link_among(link: &str, rows: &[RailRow]) -> Link {
     }
     match ducklink::Link::parse(link) {
         Ok(parsed) => Link::Chain(parsed),
-        Err(_) if link.starts_with("http://") || link.starts_with("https://") => {
-            Link::Web(link.to_owned())
-        }
+        Err(_) if leaves_the_app(link) => Link::Web(link.to_owned()),
         Err(_) => match local_seat_route(link, rows) {
             Some((program, route)) => Link::View {
                 program,
@@ -2185,6 +2183,11 @@ fn parse_link_among(link: &str, rows: &[RailRow]) -> Link {
             None => Link::Unknown,
         },
     }
+}
+
+fn leaves_the_app(link: &str) -> bool {
+    let is_a_page = link.starts_with("http://") || link.starts_with("https://");
+    is_a_page || wire::methods::mail_address(link).is_some()
 }
 
 /// The link to the route `program`'s view shows, or to the program where it named none a link holds.
@@ -2434,7 +2437,12 @@ mod local_link_tests {
             parse_link_among("https://ducktape.dev/x", &rows),
             Link::Web("https://ducktape.dev/x".into())
         );
-        for link in ["ftp://x", "duck://unknown/../x", "catalog"] {
+        assert_eq!(
+            parse_link_among("mailto:mina@example.com", &rows),
+            Link::Web("mailto:mina@example.com".into())
+        );
+        let begun = "mailto:mina@example.com?body=x";
+        for link in ["ftp://x", "duck://unknown/../x", "catalog", begun] {
             assert_eq!(parse_link_among(link, &rows), Link::Unknown, "{link}");
         }
     }

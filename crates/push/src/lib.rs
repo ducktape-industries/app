@@ -4,7 +4,7 @@
 //! have changed: the list, the account or the device's address moved, the app came back in front, the
 //! route of the network in hand moved, or a person opened the page that says it. What a person types on
 //! a notice is sent from here too (`answer`), with no window open, and so is a press on a widget (`press`).
-//! What opens a notice said sealed is kept here beside what it enrolled (`lend`), and so is what stands
+//! What opens a notice said sealed is kept here beside what it enrolled (`LentIn`), and so is what stands
 //! unread, on a device that shows it with the app closed (`Registrar::stand`).
 //!
 //! A device no push reaches keeps the same rows where something on it reads its networks with the app closed, as a Mac's
@@ -24,7 +24,7 @@ pub use notices::{Kind, Notices, Off, Refusal};
 pub use push_contract::{Address, RelayAt};
 pub use wake::{Change, Items, Woken};
 
-use ducktape_host::contract::Lent;
+use ducktape_host::contract::{Lending, Lent};
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
 use ducktape_host::runtime::notify::{UNASKED, center, wall};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
@@ -34,11 +34,13 @@ use ducktape_host::session::{
 use enroll::{Enrolled, Failed, Rows, Settled, Want};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use noded_client::hex::hex_decode;
+use notifications_contract::Sealed;
 use push_contract::{Query, ROLE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::Arc;
-use wake::{Own, Talk};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use view_wire::methods::{SealedNotice, UnsealedNotice};
+use wake::{OneByOne, Own, Store, Talk, To};
 
 pub type Kept = Arc<dyn Items>;
 
@@ -74,11 +76,6 @@ pub trait Device: Send + Sync {
     fn show(&self, woken: Woken);
     /// What takes the person to where they allow notices; none where this device has no such way.
     fn allow(&self) -> Option<Box<dyn Fn()>>;
-}
-
-/// Keeps what the app lent where this device's push handler reads it.
-pub async fn lend(items: &dyn Items, lent: Lent) -> Result<(), Phrase> {
-    wake::lend(items, &lent.chain, lent.account, &lent.group, lent.reader).await
 }
 
 pub async fn answer(items: &dyn Items, id: &str, typed: &str) -> Result<(), Phrase> {
@@ -150,6 +147,66 @@ impl Items for Secrets {
             let kept = ducktape_host::secrets::keep(name, Some(next)).await;
             kept.map_err(|refused| refused.sentence())
         })
+    }
+}
+
+/// What the views lend this device, with what its push handler, or its widgets, read.
+pub struct LentIn(pub Kept);
+
+impl LentIn {
+    /// For a device on which nothing words a notice with the app closed: it opens the app's own while the app runs,
+    /// and is gone with it.
+    pub fn while_it_runs() -> LentIn {
+        LentIn(Arc::new(OneByOne::new(InHand::default())))
+    }
+}
+
+impl Lending for LentIn {
+    fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+        let items = self.0.clone();
+        Box::pin(async move {
+            wake::lend(&*items, &lent.chain, lent.account, &lent.group, lent.reader).await
+        })
+    }
+
+    fn open(&self, chain: String, said: SealedNotice) -> rt::Fut<'static, Option<UnsealedNotice>> {
+        let items = self.0.clone();
+        Box::pin(async move {
+            let to = To {
+                chain: &chain,
+                network: &mls_keys::network(&chain),
+                account: said.account,
+            };
+            let sealed = Sealed {
+                form: said.form,
+                message: said.message,
+            };
+            let opened = wake::unsealed(&*items, to, &sealed, said.by, &said.item).await?;
+            Some(UnsealedNotice {
+                by: opened.by,
+                text: opened.text,
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct InHand(Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl InHand {
+    fn held(&self) -> MutexGuard<'_, BTreeMap<String, Vec<u8>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Store for InHand {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
+        Ok(self.held().get(name).cloned())
+    }
+
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
+        self.held().insert(name.to_owned(), value.to_vec());
+        Ok(())
     }
 }
 

@@ -104,15 +104,20 @@ fn what_a_member_lends_is_the_devices_once_it_is_answered_and_a_refusal_is_said(
     futures::executor::block_on(async {
         disk.lend(vec![7], Some(vec![1])).await.unwrap();
         disk.lend(vec![7], None).await.unwrap();
+        disk.lend_keys(Some(vec![2])).await.unwrap();
+        disk.lend_keys(None).await.unwrap();
         let refused = locked.lend(vec![7], None).await.unwrap_err();
         assert_eq!(refused.code, refusal::HOST_FAULT);
     });
-    let lent = |reader| Lent {
+    let keys = mls_keys::keys_of(disk.program);
+    let lent = |group: &[u8], reader| Lent {
         chain: "lent#01".into(),
         account: 1,
-        group: vec![7],
+        group: group.to_vec(),
         reader,
     };
+    let of_the_group = [lent(&[7], Some(vec![1])), lent(&[7], None)];
+    let of_the_program = [lent(&keys, Some(vec![2])), lent(&keys, None)];
     let told = contract::testing::lent_for_test("lent#01");
-    assert_eq!(told, [lent(Some(vec![1])), lent(None)]);
+    assert_eq!(told, [of_the_group, of_the_program].concat());
 }

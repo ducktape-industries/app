@@ -29,7 +29,7 @@ pub use kept::{
     Change, Items, Network, OneByOne, Sealing, Store, calls, draws_in, enrolled, highlight,
     item_of, keep, received, speaks, tongue, unread, without,
 };
-pub use lent::{lend, take_back};
+pub use lent::{To, lend, take_back, unsealed};
 pub use panels::{Asks, Face, Glance, Joined, Press, Row, Shown, glance};
 pub use pieces::{Ink, Look, Own, Piece, Style};
 pub use read::{Links, answer, ended, links, reader_key};
@@ -61,6 +61,15 @@ impl Heard {
             Opened::Unread => None,
         }
     }
+
+    /// The same, or of one whose letter was too small for what was said sealed, the words that stand for it.
+    fn says_alone(&self) -> Option<Says> {
+        let in_short = || match &self.opened {
+            Opened::Told { in_short, .. } => in_short.as_ref()?.read(),
+            Opened::Unread => None,
+        };
+        self.says().or_else(in_short)
+    }
 }
 
 async fn heard(items: &dyn Items, carried: &str, tongue: Tongue) -> Option<Heard> {
@@ -87,7 +96,7 @@ async fn voice(items: &dyn Items, network: &Network, tongue: Tongue) -> Voice {
 }
 
 /// What a push says by itself, no network asked: a ring and an end whole, and a notice in the words its
-/// letter has, or as one to come and read where that has none. A handler shows this first, for a network may
+/// letter has, in short where it was too small for the rest, or as one to come and read where that has none. A handler shows this first, for a network may
 /// not answer in the time its system gives it. It is in the language the app speaks here (`speaks`), and
 /// until the app said one, in the first of `languages` (the reader's, as tags, comma apart, the first choice
 /// first) the app knows. The network it came from has the name the app gives it (`calls`).
@@ -103,12 +112,12 @@ async fn said_alone(items: &dyn Items, heard: &Heard) -> Woken {
     let (network, voice) = (&heard.network, &heard.voice);
     match &heard.opened {
         Opened::Told { change, what, .. } => match what {
-            What::Notice => match heard.says() {
+            What::Notice => match heard.says_alone() {
                 Some(says) => worded(items, network, *change, Some(says), voice).await,
                 None => Woken::unread(network, Some(*change), voice),
             },
             What::Ring { by } => {
-                let says = heard.says();
+                let says = heard.says_alone();
                 Woken::ring(network, *change, by.as_deref(), says.as_ref(), voice)
             }
             What::Over { added } => Woken::over(network, *added, voice),
@@ -135,9 +144,9 @@ pub async fn over(items: &dyn Items, carried: &str) -> Option<Woken> {
     Some(said_alone(items, &heard).await)
 }
 
-/// What a push says, a notice's words read from its network where its letter has none. A notice counts as
-/// read here only once its words were: one that could not be read stands in `unread` until `read_again`
-/// reads it. `languages` as in `opened`.
+/// What a push says, a notice's words read from its network where its letter has none, or only those that stand
+/// for what was said sealed. A notice counts as read here only once its words were: one that could not be read
+/// stands in `unread` until `read_again` reads it. `languages` as in `opened`.
 pub async fn woken(items: &dyn Items, carried: &str, languages: &str) -> Woken {
     let tongue = tongue(items, languages).await;
     match heard(items, carried, tongue).await {
@@ -165,8 +174,8 @@ async fn words(items: &dyn Items, client: &Client, heard: &Heard) -> Woken {
         return alone;
     };
     let noted = arrived(items, &network.chain, change).await;
-    let said = match alone.kind {
-        Kind::Unread => match read::asked(client, network, change).await {
+    let said = match heard.says() {
+        None => match read::asked(client, network, change).await {
             Ok(told) => worded(items, network, change, told.and_then(Says::of), voice).await,
             Err(error) => {
                 let error = error.english();
@@ -174,7 +183,7 @@ async fn words(items: &dyn Items, client: &Client, heard: &Heard) -> Woken {
                 return alone;
             }
         },
-        _ => alone,
+        Some(_) => alone,
     };
     let settled = match noted {
         Ok(()) => words_read(items, &network.chain, change).await,
@@ -196,14 +205,11 @@ async fn worded(
     says: Option<Says>,
     voice: &Voice,
 ) -> Woken {
-    let woken = Woken::worded(network, change, says.as_ref(), voice);
-    let Some((sealed, by, item)) = says.as_ref().and_then(said::sealed) else {
-        return woken;
+    let opened = match says.as_ref().and_then(said::sealed) {
+        Some((sealed, by, item)) => unsealed(items, To::of(network), &sealed, by, &item).await,
+        None => None,
     };
-    match lent::opened(items, network, &sealed, by, &item).await {
-        Some(words) => woken.opened(words),
-        None => woken,
-    }
+    Woken::worded(network, change, says.as_ref(), opened, voice)
 }
 
 /// A push as a system draws a message: what it says, who said it and the picture that came with it.
@@ -256,7 +262,7 @@ pub async fn message(
         tracing::warn!(target: "ducktape::wake", %error, "what is unread is not kept as a push told it");
     }
     let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
-    let told = heard.says().and_then(|says| says.by).map(Who::from);
+    let told = heard.says_alone().and_then(|says| says.by).map(Who::from);
     let message = Message {
         who: told.as_ref().map(Who::unpictured),
         ..of(said)

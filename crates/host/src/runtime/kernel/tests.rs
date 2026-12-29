@@ -306,6 +306,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "notify.items_of"
                 | "notify.filed"
                 | "notify.unfiled"
+                | "notify.unseal"
                 | "notify.told"
                 | "notify.change"
                 | "notify.held"
@@ -598,24 +599,32 @@ fn node_methods_answer_for_the_missing_node_first() {
         );
     }
 }
-/// `link.visit` opens `duck://` and `https://` and refuses every other
-/// scheme at the method, before the app is asked.
+/// `link.visit` opens `duck://`, `https://` and an email address, and refuses
+/// every other scheme, and a letter a view would begin, at the method, before
+/// the app is asked.
 #[test]
-fn open_link_refuses_any_scheme_but_duck_and_https() {
+fn open_link_refuses_all_but_duck_https_and_an_email_address() {
     let open = |link: &str| {
         let mut view = view();
         view.activation = Some(crate::runtime::view::Press::now());
         view.answer(link_request(5, link), &None);
         (refusal_code(&mut view), view.intents.len())
     };
-    for link in ["duck://chat/general", "https://example.com/a"] {
+    for link in [
+        "duck://chat/general",
+        "https://example.com/a",
+        "mailto:mina@example.com",
+    ] {
         assert_eq!(open(link), (None, 1), "{link}");
     }
     for link in [
         "http://example.com",
         "file:///etc/passwd",
         "javascript:alert(1)",
-        "mailto:a@b.c",
+        "mailto:",
+        "mailto:mina",
+        "mailto:mina@example.com?subject=read&body=here",
+        "mailto:mina@example.com,jun@example.com",
         "duck://",
         "",
         // a system settings page is `host.show`'s, never a link

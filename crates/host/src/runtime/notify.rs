@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use super::kernel::{in_order, spawn_reply};
 use super::wire::methods::{self, Capability, Delivery, Method as _, Notification, refusal};
 use super::{Intent, Props, View, slot, wire};
+use crate::contract::Lending;
 
 mod alerts;
 mod center;
@@ -72,6 +73,12 @@ pub(super) fn answer(
         (Capability::Notify, "seen") => seen(view, id, payload),
         (Capability::Notify, "filed") if slot::finds(view) => filed(view, id, payload),
         (Capability::Notify, "unfiled") if slot::finds(view) => unfiled(view, id, payload),
+        (Capability::Notify, "unseal") if slot::finds(view) => {
+            let Some(lending) = crate::contract::os().lending() else {
+                return false;
+            };
+            unseal(view, lending, id, payload);
+        }
         (Capability::Notify, "told") if slot::finds(view) => {
             told(view, id, methods::NotifyTold::decode_request(payload))
         }
@@ -389,6 +396,21 @@ fn unfiled(view: &mut View, id: u64, payload: &[u8]) {
             view.done(id);
         }
     }
+}
+
+/// `notify.unseal`: what a notice says sealed, in words, to the notifier that finishes them all.
+fn unseal(view: &mut View, lending: &dyn Lending, id: u64, payload: &[u8]) {
+    let said = match methods::NotifyUnseal::decode_request(payload) {
+        Ok(said) => said,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if reader_of(view).is_none_or(|(reader, _)| reader != said.account) {
+        return view.refuse(id, refusal::NO_READER, NO_READER);
+    }
+    let opened = lending.open(view.connection.chain.clone(), said);
+    spawn_reply(view, id, async move {
+        Ok(methods::NotifyUnseal::encode_reply(&opened.await))
+    });
 }
 
 /// `notify.told` and `notify.change`, as the same notifier from before `notify.filed` tells a change: its

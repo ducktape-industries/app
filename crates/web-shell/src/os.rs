@@ -17,7 +17,7 @@ use crate::shell::Shell;
 pub use banners::{bannered, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, CodeStore, Dirs, Files, KeyKind, KeyLevel, KeyRefusal,
-    KeyStorage, Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices,
+    KeyStorage, Lending, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices,
     Passkeys, Preload, Secrets, TabHistory, Videos,
 };
 use ducktape_host::locale::{Phrase, Spoken, Tongue};
@@ -25,7 +25,7 @@ use ducktape_host::memory::{Figure, OsMemory};
 use ducktape_web_store::{idb, turns::UNGRANTED};
 use noded_client::fs::Disk;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use wasm_bindgen::{JsCast as _, JsValue};
 
 static SPOKEN: Spoken = Spoken::new();
@@ -165,8 +165,10 @@ impl OsServices for WebOs {
         kept_secrets().filter(|_| !self.reads_only())
     }
 
-    fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
-        Box::pin(push::lend(&push::Secrets, lent))
+    fn lending(&self) -> Option<&dyn Lending> {
+        static LENT: LazyLock<push::LentIn> =
+            LazyLock::new(|| push::LentIn(Arc::new(push::Secrets)));
+        self.secrets().map(|_| &*LENT as &dyn Lending)
     }
 
     fn code(&self) -> &dyn CodeStore {

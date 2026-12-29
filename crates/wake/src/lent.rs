@@ -1,9 +1,12 @@
-//! What opens a notice said sealed here: a reader of its MLS group, lent by the view that keeps the group's
-//! member (mls-keys' `lend`), which opens what is said in its epoch and signs nothing. Each is kept for the
-//! account it was lent to, enrolled yet or not, until the registrar finds the device is no longer that account.
+//! What opens a notice said sealed here, lent by the view that keeps an MLS group's member: a reader of that
+//! group (mls-keys' `lend`), which opens what is said in its epoch and signs nothing, or the keys its program says
+//! this account has now (`lend_keys`), under a name of the program's own. Each is kept for the account it was lent
+//! to, enrolled yet or not, until the next lending under its name or until the registrar finds the device is no
+//! longer that account.
 use ducktape_locale::Phrase;
 use noded_client::hex::hex_encode;
 use notifications_contract::Sealed;
+use sealed_notice::Opened;
 use serde::{Deserialize, Serialize};
 
 use crate::kept::{held, news};
@@ -94,21 +97,39 @@ async fn put(items: &dyn Items, name: &str, holds: &[u8]) -> Result<(), Phrase> 
     items.change(name, Box::new(put)).await
 }
 
-/// The words `sealed` holds, said by `by` as `item`; none where no reader here opens them.
-pub(crate) async fn opened(
+/// Whom a notice was said to: an account of the network that goes by this name on this chain.
+#[derive(Clone, Copy, Debug)]
+pub struct To<'a> {
+    pub chain: &'a str,
+    pub network: &'a str,
+    pub account: u64,
+}
+
+impl<'a> To<'a> {
+    pub(crate) fn of(network: &'a Network) -> To<'a> {
+        To {
+            chain: &network.chain,
+            network: &network.network,
+            account: network.account,
+        }
+    }
+}
+
+/// What `sealed` holds, said by `by` as `item`; none where nothing lent here opens it.
+pub async fn unsealed(
     items: &dyn Items,
-    network: &Network,
+    to: To<'_>,
     sealed: &Sealed,
-    by: u64,
+    by: Option<u64>,
     item: &str,
-) -> Option<String> {
-    let group = hex_encode(&sealed_notice::group(sealed)?);
-    let reader = reader_at(&network.chain, network.account, &group);
-    let reader = items.get(&reader).await.ok()??;
+) -> Option<Opened> {
+    let lent_as = hex_encode(&sealed_notice::lent_as(sealed)?);
+    let at = reader_at(to.chain, to.account, &lent_as);
+    let lent = items.get(&at).await.ok()??;
     let said = sealed_notice::Said {
-        network: network.network.as_bytes(),
+        network: to.network.as_bytes(),
         by,
         item,
     };
-    sealed_notice::words(&reader, sealed, &said)
+    sealed_notice::opened(&lent, sealed, &said)
 }

@@ -1,7 +1,7 @@
 //! `key.mls` and `key.mls_turn`: this device's MLS member of each program's groups, kept in that
 //! program's own store file and secrets for its view and the views it frames (mls-keys' `Kept`),
 //! changed only in the asking view's turn and saved as that turn ends. What it lends of a group goes to
-//! the device's own keeping (`OsServices::lend`).
+//! the device's own keeping (`contract::Lending`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -146,6 +146,10 @@ impl Store for Disk {
         store::put(&self.file, name, None).await
     }
 
+    async fn lend_keys(&self, keys: Option<Vec<u8>>) -> Result<(), wire::Error> {
+        self.lend(mls_keys::keys_of(self.program), keys).await
+    }
+
     async fn lend(&self, group: Vec<u8>, reader: Option<Vec<u8>>) -> Result<(), wire::Error> {
         let lent = Lent {
             chain: self.chain.clone(),
@@ -153,7 +157,10 @@ impl Store for Disk {
             group,
             reader,
         };
-        contract::os().lend(lent).await.map_err(|refused| {
+        let Some(lending) = contract::os().lending() else {
+            return Ok(());
+        };
+        lending.lend(lent).await.map_err(|refused| {
             let error = refused.english();
             tracing::warn!(target: "ducktape::app", reason = "mls_reader_not_lent", %error, "the device did not keep what a view's member lent, or did not take it back");
             fault(&error)

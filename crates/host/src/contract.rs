@@ -43,6 +43,7 @@ use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::{AppLifecyclePhase, Bounds, Pixels, Window, WindowInsets};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use view_wire::methods::{SealedNotice, UnsealedNotice};
 
 /// What a shell gives the host. One impl per shell.
 pub trait OsServices: Send + Sync + 'static {
@@ -115,10 +116,9 @@ pub trait OsServices: Send + Sync + 'static {
     /// `store.secret_set`); `None` where this device has none, which a view
     /// hears as `no_secret_store`.
     fn secrets(&self) -> Option<&dyn Secrets>;
-    /// Keeps `lent` where this device words a notice with the app closed, or takes back what it kept
-    /// for that group. Nothing, the default, where nothing here does.
-    fn lend(&self, _lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
-        Box::pin(std::future::ready(Ok(())))
+    /// What this device keeps of what the views lend it; `None` where it keeps nothing they lend.
+    fn lending(&self) -> Option<&dyn Lending> {
+        None
     }
     /// Which key that is, and whether it is linkable to the device, is the
     /// shell's call: the desktop answers a throwaway key made per process.
@@ -279,17 +279,27 @@ pub trait OsServices: Send + Sync + 'static {
     }
 }
 
-/// What opens what is said sealed in one MLS group of an account, and signs nothing
-/// ([`OsServices::lend`]).
+/// What the views lend this device to open notices said sealed with, for no view runs where most of them are worded:
+/// with the app closed, where something here words one then, and in the notifier that files the app's own
+/// (`notify.unseal`).
+pub trait Lending: Send + Sync {
+    /// Keeps `lent` in place of what was kept under its name, or takes that back.
+    fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>>;
+    /// What `said` on `chain` opens to; none where nothing lent here opens it.
+    fn open(&self, chain: String, said: SealedNotice) -> rt::Fut<'static, Option<UnsealedNotice>>;
+}
+
+/// What opens what is said sealed to an account, in one MLS group or with the keys one program holds, and
+/// signs nothing ([`Lending::lend`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lent {
-    /// The network the group is on.
+    /// The network it is said on.
     pub chain: String,
-    /// Whose member it is.
+    /// Whom it was lent to.
     pub account: u64,
-    /// The group's MLS id.
+    /// The group's MLS id, or the name of the program's keys (`mls_keys::keys_of`).
     pub group: Vec<u8>,
-    /// None takes the group's back.
+    /// None takes back what was lent under that name.
     pub reader: Option<Vec<u8>>,
 }
 
@@ -1290,8 +1300,8 @@ pub fn install(os: Arc<dyn OsServices>) {
 /// What Ducktape keeps about a person, where, and how to have it removed.
 pub use publisher::PRIVACY_POLICY;
 
-/// Opens a web page outside the app: by the installed services where they
-/// open it, else by the platform.
+/// Opens a web page, or an email address in the mail app, outside the app: by
+/// the installed services where they open it, else by the platform.
 #[cfg(feature = "ui")]
 pub fn open_web_page(url: &str, cx: &gpui_kit::App) {
     let opened_by_the_services = os().open_web_page(url);
@@ -2058,16 +2068,39 @@ pub mod testing {
     /// Told off the test's own thread, so each test reads those of its own chain.
     static LENT: std::sync::Mutex<Vec<Lent>> = std::sync::Mutex::new(Vec::new());
 
-    /// The chain [`OsServices::lend`] refuses here.
+    /// The chain [`Lending::lend`] refuses here.
     pub const LENDS_NOTHING: &str = "locked#01";
 
-    /// What [`OsServices::lend`] was told of `chain`, in the order it was.
+    /// What [`Lending::lend`] was told of `chain`, in the order it was.
     pub fn lent_for_test(chain: &str) -> Vec<Lent> {
         let lent = LENT.lock().expect("what was lent");
         (lent.iter())
             .filter(|lent| lent.chain == chain)
             .cloned()
             .collect()
+    }
+
+    /// The test services' keeping of what views lend: what [`lent_for_test`] lists, which opens nothing. A notice says
+    /// how it opens itself: its form is who wrote it, where the network knows no such account, and its message the words.
+    pub struct TestLending;
+
+    impl Lending for TestLending {
+        fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+            if lent.chain == LENDS_NOTHING {
+                let locked = Phrase::as_is("The phone is locked.");
+                return Box::pin(std::future::ready(Err(locked)));
+            }
+            LENT.lock().expect("what was lent").push(lent);
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn open(&self, _: String, said: SealedNotice) -> rt::Fut<'static, Option<UnsealedNotice>> {
+            let text = String::from_utf8(said.message).ok();
+            let by = said.by.is_none().then_some(said.form);
+            Box::pin(std::future::ready(
+                text.map(|text| UnsealedNotice { by, text }),
+            ))
+        }
     }
 
     /// A computer whose node workspace, for every chain, is the one a test names, holding the
@@ -2353,13 +2386,8 @@ pub mod testing {
             Some(&TestSecrets)
         }
 
-        fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
-            if lent.chain == LENDS_NOTHING {
-                let locked = Phrase::as_is("The phone is locked.");
-                return Box::pin(std::future::ready(Err(locked)));
-            }
-            LENT.lock().expect("what was lent").push(lent);
-            Box::pin(std::future::ready(Ok(())))
+        fn lending(&self) -> Option<&dyn Lending> {
+            Some(&TestLending)
         }
 
         fn reader(&self) -> Arc<dyn noded_client::Signer> {

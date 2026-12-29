@@ -16,6 +16,7 @@ delivery.workspace = true
 ducklink.workspace = true
 ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
 identity.workspace = true
+mls-keys.workspace = true
 noded-client = { path = "../noded-client" }
 notifications-contract.workspace = true
 push-contract.workspace = true
@@ -24,6 +25,7 @@ rt = { package = "ducktape-rt", path = "../rt" }
 sha2.workspace = true
 store.workspace = true
 tracing.workspace = true
+view-wire.workspace = true
 wake = { package = "ducktape-wake", path = "../wake" }
 async-channel = "2"
 
@@ -37,6 +39,8 @@ gpui-kit = "=1.1.0"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component"] }
 
 [dev-dependencies]
+borsh.workspace = true
+conversations.workspace = true
 design.workspace = true
 ducktape-host = { path = "../host", features = ["test-support"] }
 futures.workspace = true

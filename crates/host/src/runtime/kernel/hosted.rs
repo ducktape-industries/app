@@ -42,6 +42,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let carded = ["host.card", "host.card_lower", "host.cards"];
     let keeps_cards = crate::contract::os().cards().is_some();
+    let is_lent = crate::contract::os().lending().is_some();
     let captures = [
         "camera.devices",
         "microphone.devices",
@@ -61,6 +62,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
     let files = [
         methods::NotifyFiled::KIND,
         methods::NotifyUnfiled::KIND,
+        methods::NotifyUnseal::KIND,
         methods::NotifyTold::KIND,
         methods::NotifyChange::KIND,
     ];
@@ -83,6 +85,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
             crate::runtime::store::SHARED_ACROSS_INSTANCES || **kind != methods::StoreTurn::KIND
         })
         .filter(|kind| finds || !files.contains(kind))
+        .filter(|kind| is_lent || **kind != methods::NotifyUnseal::KIND)
         .filter(|kind| lists_notices || !held.contains(kind))
         .filter(|kind| picks_the_menu || **kind != methods::SetNotifyMenu::KIND)
         .filter(|kind| slotted || !kind.starts_with("slot."))

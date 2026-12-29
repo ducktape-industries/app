@@ -86,22 +86,25 @@ reader key in them, which reads as the account and signs nothing for it:
 - **A notice** (`ios/Wake`): the push's sealed letter names it by number and says what it does (push's `Says`): its
   words, a long message cut to what a push holds, and who said them. So a notice shows its words however its network
   or the phone's own connection is just then. The extension asks the notice's own network for them only where the
-  letter has none, which push's README tells when. One somebody said is drawn as iOS draws a message: the sender's
+  letter has none, or has them in short since what was said sealed was too large for it, which push's README tells
+  when; where that network doesn't answer in time, the short words stand. One somebody said is drawn as iOS draws a message: the sender's
   face, their name, the network and the room, the picture sent. The network is named only on a phone that knows
   several, by the name the app gives it, which the registrar keeps beside the rows. The network and the room go to iOS
   as the name of the message's group, the one line it draws there, and iOS draws a group with the group's own picture
   and never its sender's, so the face is handed as both. Its words stand first, and a face
   this phone has not kept and the picture are read side by side over one connection (`wake::message`). iOS shows it
   once, when all of it came or its some thirty seconds ran out, so whatever the extension waits for holds it back.
-  What was said sealed reaches the network as bytes, so the extension opens it itself, with a reader of its
-  conversation the app lent once it had read that conversation (`OsServices::lend`, kept by `crates/wake`'s
-  `lent.rs`). A reader opens what is said until the conversation's keys next change and signs nothing; where none
-  opens it, the notice says who wrote. Each is kept for the account it was lent to, which may be before that account
-  enrolled, until the registrar finds the device is another account there or the network gone from its list. Readers
-  stand in the same Keychain group, which a phone opens from its first unlock after a restart on. One that takes an
-  answer has a reply field: the app sends what is typed (`push::answer`, signed with the device's key, so the phone
-  has to be unlocked), with no view of the network open. iOS starts the app for it with no window, so the phone's
-  services are installed as the process starts (`os::opened`) and not with the shell. What the answer is sent as is
+  What was said sealed reaches the network as bytes, so the extension opens it itself, with what the view that reads
+  there lent this phone once it had (`contract::Lending`, kept by `crates/wake`'s `lent.rs`). Of a conversation that
+  is a reader of its group, which opens what is said until the conversation's keys next change and signs nothing; of a
+  mail address it is the key its mail is sealed to, which Email lends whole for all the addresses its person reads and
+  takes back for one they read no more, and a mail's notice then names its writer over the subject and the first words. Where nothing lent opens it, the notice stands in the network's words. Each is kept for the account it
+  was lent to, which may be before that account enrolled, until the registrar finds the device is another account
+  there or the network gone from its list. Readers stand in the same Keychain group, which a phone opens from its
+  first unlock after a restart on. One that takes an answer has a reply field: the app sends what is typed
+  (`push::answer`, signed with the device's key, so the phone has to be unlocked), with no view of the network open.
+  iOS starts the app for it with no window, so the phone's services are installed as the process starts (`os::opened`)
+  and not with the shell. What the answer is sent as is
   the network's to say (`NoticeSaid::answer`), so this app names no program. A reply that was not sent is shown as
   such, with its words.
 - **The widgets** (`ios/Widgets`, iOS 17), on the home screen and the lock screen. What they show is made elsewhere: the

@@ -931,7 +931,7 @@ to keep (`crates/push`), as on every device: a row and a reader key for each net
 notices stand unread here, in a keychain group the two share, which signs nothing and holds no device key. The
 registrar never asks the person for the device key it enrolls that reader with; where Touch ID was not answered yet,
 the network waits for the answer the app is given. `src/device.rs` starts it, for a device no push reaches;
-`src/widgets.rs` keeps beside it what the views lend to open sealed words (`OsServices::lend`), and has the widgets
+`src/widgets.rs` keeps beside it what the views lend to open sealed words (`contract::Lending`), and has the widgets
 read again once any of that was kept and as the person leaves the app. What is unread the extension knows from the
 app alone, since how far a person read is sealed for their devices and a Mac takes no push: the app's windows may be
 closed, but once it is quit, that one widget stands as the app left it until the app runs again. A network with no
@@ -1055,7 +1055,9 @@ banner, the phone's launcher, the web page's `lang`) the shell keeps the choice
 host says off its window, such as why a file page did not open. A push that comes
 with the app closed is worded by `crates/wake` in the choice the push registrar
 kept for it (`wake::speaks`), and what was said sealed is opened there with what the
-views' members lent (`OsServices::lend`). Views hear the same languages as the view wire's
+views lent (`contract::Lending`). The app's own notices are opened with the same, by whoever
+words them: the notifier asks for it (`notify.unseal`) before it files one. A desktop with no
+widgets holds what it was lent only while it runs. Views hear the same languages as the view wire's
 `Event::Locale`. Code decides on a state or an id, never on what it says.
 
 A fault's own words (an OS error, a node's answer, what a parser met, a trap)
