@@ -1,7 +1,6 @@
-//! What the networks say for the app's own sentences and for what their views' manifests show, in a language the app does
-//! not bring. The app speaks one such language at a time, so all of it stands here. A line is taken only where it reads
-//! and takes the values its English does, and is said only over that English and, of the app's own, for one its crate says
-//! a network may word (`pack/en.json`): a network words no button that allows, deletes, leaves, stops or installs.
+//! What the networks say for the app's own sentences and for what their views' manifests show, in the one language the app
+//! speaks. A line is taken only where it reads and takes the values its English does, and is said only over that English
+//! and, of the app's own, for one a network may word (`pack/en.json`): none that allows, deletes, leaves or installs.
 
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
@@ -9,7 +8,7 @@ use std::sync::{PoisonError, RwLock};
 use design::sentence::{Line, Pattern, Rules, Value, fits};
 pub use design::sentence::{Put, Written};
 
-use crate::{InPack, Text, Tongue, speaks};
+use crate::{InPack, Text, speaks};
 
 /// The crates with a sentence a network may word, the app's own first.
 pub const OPEN_IN: [&str; 10] = [
@@ -28,95 +27,137 @@ pub const OPEN_IN: [&str; 10] = [
 /// The sentence of the app's own pack that says a language's own name.
 pub const OWN_NAME: &str = "this_language";
 
-struct Lines {
-    tongue: Tongue,
-    rules: Rules,
-    lines: HashMap<[Text; 3], Pattern>,
+/// What the network of `chain` says, and how it writes numbers.
+pub struct Says<'a, Lines> {
+    pub chain: String,
+    pub written: Written<'a>,
+    pub lines: Lines,
 }
+
+type Place = [Text; 3];
 
 struct Network {
+    chain: String,
+    rules: Rules,
+    lines: HashMap<Place, Pattern>,
+}
+
+/// What each network says in `language`, the first on the rail first. A view's text is its own network's to word and a sentence of the app's the network's `in_front`. Where the view or the app brings no words in `language`, every other network is heard after that one.
+struct Networks {
     revision: u64,
-    lines: Option<Lines>,
+    language: Option<&'static str>,
+    in_front: String,
+    each: Vec<Network>,
 }
 
-static NETWORK: RwLock<Network> = RwLock::new(Network {
-    revision: 0,
-    lines: None,
-});
+impl Networks {
+    const SILENT: Self = Self {
+        revision: 0,
+        language: None,
+        in_front: String::new(),
+        each: Vec::new(),
+    };
 
-fn change(change: impl FnOnce(&mut Network)) {
-    change(&mut NETWORK.write().unwrap_or_else(PoisonError::into_inner));
+    fn said(
+        &self,
+        chain: &str,
+        place: &Place,
+        values: &[Value],
+        is_brought: bool,
+    ) -> Option<String> {
+        let own = self.each.iter().filter(|network| network.chain == chain);
+        let others = (self.each.iter()).filter(|network| !is_brought && network.chain != chain);
+        own.chain(others)
+            .find_map(|network| Some(network.lines.get(place)?.said(values, &network.rules)))
+    }
 }
 
-/// The app says a sentence as the first of `networks` that has it does, and writes numbers as the first of them does,
-/// wherever its reader's language is `tag`, until it is told otherwise. One whose numbers do not read is left out, and
-/// why is answered.
-pub fn put<'a, Said: IntoIterator<Item = Put>>(
+#[cfg(not(any(test, feature = "test-support")))]
+fn networks() -> &'static RwLock<Networks> {
+    static NETWORKS: RwLock<Networks> = RwLock::new(Networks::SILENT);
+    &NETWORKS
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn networks() -> &'static RwLock<Networks> {
+    thread_local! {
+        static NETWORKS: &'static RwLock<Networks> = Box::leak(Box::new(RwLock::new(Networks::SILENT)));
+    }
+    NETWORKS.with(|networks| *networks)
+}
+
+fn change(change: impl FnOnce(&mut Networks)) {
+    change(&mut networks().write().unwrap_or_else(PoisonError::into_inner));
+}
+
+fn reading<T>(read: impl FnOnce(&Networks) -> T) -> T {
+    read(&networks().read().unwrap_or_else(PoisonError::into_inner))
+}
+
+pub fn put<'a, Lines: IntoIterator<Item = Put>>(
     tag: &str,
-    networks: impl IntoIterator<Item = (Written<'a>, Said)>,
+    in_front: &str,
+    networks: impl IntoIterator<Item = Says<'a, Lines>>,
 ) -> Vec<String> {
     let line = |put: Put| {
         fits(&put.line, &put.english).ok()?;
         let place = [put.of, put.name, put.english].map(Text::from);
         Some((place, Pattern::read(&put.line).ok()?))
     };
-    let (mut rules, mut said, mut unread) = (None, HashMap::new(), Vec::new());
-    for (written, lines) in networks {
+    let (mut each, mut unread) = (Vec::new(), Vec::new());
+    for Says {
+        chain,
+        written,
+        lines,
+    } in networks
+    {
         match Rules::read(written) {
-            Ok(read) => rules = rules.or(Some(read)),
-            Err(why) => {
-                unread.push(why);
-                continue;
-            }
-        }
-        for (place, line) in lines.into_iter().filter_map(line) {
-            said.entry(place).or_insert(line);
+            Ok(rules) => each.push(Network {
+                chain,
+                rules,
+                lines: lines.into_iter().filter_map(line).collect(),
+            }),
+            Err(why) => unread.push(why),
         }
     }
-    change(|network| {
-        let known = network.lines.take().map(|lines| lines.tongue.language());
-        let Some(rules) = rules.filter(|_| !said.is_empty()) else {
-            return;
-        };
-        let tag = match known.filter(|known| *known == tag) {
+    each.retain(|network| !network.lines.is_empty());
+    change(|networks| {
+        let language = match networks.language.filter(|known| *known == tag) {
             Some(known) => known,
             None => Box::leak(tag.into()),
         };
-        network.revision += 1;
-        let tongue = Tongue::put(tag, network.revision);
-        network.lines = Some(Lines {
-            tongue,
-            rules,
-            lines: said,
-        });
+        *networks = Networks {
+            revision: networks.revision + 1,
+            language: Some(language).filter(|_| !each.is_empty()),
+            in_front: in_front.to_owned(),
+            each,
+        };
     });
     unread
 }
 
 /// The app says its own words again.
 pub fn forget() {
-    change(|network| network.lines = None);
+    change(|networks| {
+        networks.language = None;
+        networks.each.clear();
+    });
 }
 
-fn reading<T>(read: impl FnOnce(&Lines) -> Option<T>) -> Option<T> {
-    let network = NETWORK.read().unwrap_or_else(PoisonError::into_inner);
-    network.lines.as_ref().and_then(read)
+pub(crate) fn put_for(tag: &str) -> Option<(&'static str, u64)> {
+    reading(|networks| {
+        let language = networks.language.filter(|language| speaks(language, tag))?;
+        Some((language, networks.revision))
+    })
 }
 
-pub(crate) fn tongue(tag: &str) -> Option<Tongue> {
-    reading(|Lines { tongue, .. }| speaks(tongue.language(), tag).then_some(*tongue))
-}
-
-pub(crate) fn said(line: Line, values: &[Value]) -> Option<String> {
+pub(crate) fn said(line: Line, values: &[Value], is_brought: bool) -> Option<String> {
     let place = [line.pack.of, line.name, line.english()].map(Text::from);
-    said_at(line.is_open.then_some(place)?, values)
+    let place = line.is_open.then_some(place)?;
+    reading(|networks| networks.said(&networks.in_front, &place, values, is_brought))
 }
 
-pub(crate) fn shown(pack: &InPack, english: &str) -> Option<String> {
+pub(crate) fn shown(pack: &InPack, english: &str, is_brought: bool) -> Option<String> {
     let place = [&pack.of, &pack.name, english].map(|part| Text::from(part.to_owned()));
-    said_at(place, &[])
-}
-
-fn said_at(place: [Text; 3], values: &[Value]) -> Option<String> {
-    reading(|Lines { rules, lines, .. }| Some(lines.get(&place)?.said(values, rules)))
+    reading(|networks| networks.said(&pack.chain, &place, &[], is_brought))
 }

@@ -25,10 +25,11 @@ enum Says {
     Kept(BTreeMap<String, String>),
 }
 
-/// A text of a view's manifest in the pack that has it: `of` and `name` are what a network knows the pack and the sentence
-/// by, and `lines` what the view itself brings, by each language's tag.
+/// A text of a view's manifest in the pack that has it: `chain` is the view's network, `of` and `name` are what a network
+/// knows the pack and the sentence by, and `lines` what the view itself brings, by each language's tag.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InPack {
+    pub chain: String,
     pub of: String,
     pub name: String,
     pub lines: Vec<(String, String)>,
@@ -71,8 +72,6 @@ impl Phrase {
         }
     }
 
-    /// What several say with one English, such as the group some views stand in: read alike wherever it stands, as the
-    /// first of them that says it in the reader's language does.
     pub fn alike(said: impl IntoIterator<Item = Phrase>) -> Self {
         Self(Says::Alike(said.into_iter().collect()))
     }
@@ -111,9 +110,12 @@ impl Phrase {
                 (tongue.shown(pack, english)).unwrap_or_else(|| english.clone())
             }
             Says::Alike(said) => {
-                let translated = said.iter().find_map(|phrase| phrase.translated(tongue));
-                let english = || said.first().map(Phrase::english).unwrap_or_default();
-                translated.unwrap_or_else(english).into()
+                let says_other_than =
+                    |own: Tongue| (said.iter()).find(move |one| one.text(tongue) != one.text(own));
+                let first = says_other_than(tongue.asking())
+                    .or_else(|| says_other_than(Tongue::ENGLISH))
+                    .or(said.first());
+                first.map(|one| one.text(tongue)).unwrap_or_default()
             }
             Says::Kept(said) => {
                 let said = [tongue, Tongue::ENGLISH].map(|tongue| said.get(tongue.language()));

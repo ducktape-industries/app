@@ -577,8 +577,8 @@ pub struct Place {
 
 /// `bytes`' manifest as the host reads it; empty and 0 for one whose
 /// manifest cannot be read (`prepare` refuses those before a seat).
-fn manifest_of(bytes: &[u8]) -> Listing {
-    manifest_text(bytes).map(said_by).unwrap_or_default()
+fn manifest_of(chain: &str, bytes: &[u8]) -> Listing {
+    (manifest_text(bytes).map(|text| said_by(chain, text))).unwrap_or_default()
 }
 
 fn manifest_text(bytes: &[u8]) -> Option<&str> {
@@ -586,11 +586,11 @@ fn manifest_text(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(text).ok()
 }
 
-fn said_by(text: &str) -> Listing {
+fn said_by(chain: &str, text: &str) -> Listing {
     use view_wire::manifest;
     let says = manifest::says(text);
     let place = |place: manifest::Place| Place {
-        name: shown(&says, place.name),
+        name: shown(chain, &says, place.name),
         route: place.route,
         icon: place.icon,
     };
@@ -598,27 +598,27 @@ fn said_by(text: &str) -> Listing {
         menu: row.menu,
         route: row.route,
         icon: row.icon,
-        name: shown(&says, row.name),
-        about: row.about.map(|about| shown(&says, about)),
+        name: shown(chain, &says, row.name),
+        about: row.about.map(|about| shown(chain, &says, about)),
     };
     let section = |told: wire::menus::HelpSection| menus::Help {
-        title: shown(&says, told.title),
+        title: shown(chain, &says, told.title),
         says: (told.says.into_iter())
-            .map(|text| shown(&says, text))
+            .map(|text| shown(chain, &says, text))
             .collect(),
     };
     manifest::Manifest::parse(text)
         .map(|manifest| Listing {
-            name: shown(&says, manifest.name),
+            name: shown(chain, &says, manifest.name),
             icon: manifest.icon,
             tint: manifest.tint,
-            description: shown(&says, manifest.description),
+            description: shown(chain, &says, manifest.description),
             pack: Some(says.of.clone()).filter(|of| !of.is_empty()),
             min_width: manifest.min_width,
             width: manifest.width,
             height: manifest::height(text),
             capabilities: manifest.capabilities,
-            group: manifest::group(text).map(|group| shown(&says, group)),
+            group: manifest::group(text).map(|group| shown(chain, &says, group)),
             order: manifest::order(text),
             doorless: manifest::doorless(text),
             places: manifest::places(text).into_iter().map(place).collect(),
@@ -635,8 +635,9 @@ fn said_by(text: &str) -> Listing {
 }
 
 /// `english` of a manifest in the pack its view keeps it in, for whichever reader comes.
-fn shown(says: &view_wire::manifest::Says, english: String) -> Phrase {
+fn shown(chain: &str, says: &view_wire::manifest::Says, english: String) -> Phrase {
     let pack = says.text(&english).map(|text| InPack {
+        chain: chain.to_owned(),
         of: says.of.clone(),
         name: text.name.clone(),
         lines: text.lines.clone(),
@@ -646,7 +647,7 @@ fn shown(says: &view_wire::manifest::Says, english: String) -> Phrase {
 
 fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
     use view_wire::manifest;
-    let listing = said_by(text);
+    let listing = said_by(chain, text);
     opens::seen(chain, program, manifest::opens(text));
     opens::takes(
         chain,
@@ -656,7 +657,7 @@ fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
     );
     let says = manifest::says(text);
     let creates = manifest::creates(text).into_iter();
-    let creates = creates.map(|label| shown(&says, label)).collect();
+    let creates = creates.map(|label| shown(chain, &says, label)).collect();
     create::seen(chain, program, creates);
     listing
 }
@@ -750,7 +751,7 @@ pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &st
 /// `program`'s seat with its manifest read, which says `lines` ([`view::manifest_for_test`]).
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_saying_for_test(network: &Network, program: &'static str, lines: &[(&str, &str)]) {
-    let listing = said_by(&view::manifest_for_test(lines));
+    let listing = said_by("", &view::manifest_for_test(lines));
     network.faces.wear_for_test(program, Some(listing));
     seat_slot_for_test(network, program, Slot::Listed);
 }
@@ -1158,6 +1159,7 @@ pub fn says_for_test(texts: &[(&str, &str)]) -> String {
 pub fn shown_for_test(english: &str, korean: &str) -> Phrase {
     let lines = [("en", english), ("ko", korean)];
     let pack = InPack {
+        chain: String::new(),
         of: "tests-view/manifest".into(),
         name: english.to_lowercase().replace(' ', "_"),
         lines: lines.map(|(tag, line)| (tag.into(), line.into())).into(),

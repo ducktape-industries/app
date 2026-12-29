@@ -79,7 +79,7 @@ use ducktape_host::runtime::{
     self, Back, ItemAsked, Placed, ProgramList, Ships, Until, consent, create,
 };
 use ducktape_host::session::{
-    AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
+    AccountEvent, AccountState, Derived, Elsewhere, Known, KnownNetwork, Opening, Place, Seats,
     SeatsEvent, Session, SessionEvent, Shared, Standing, slot_feed,
 };
 use ducktape_host::soft_keyboard;
@@ -284,9 +284,12 @@ fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
 /// `shared` is the network in hand.
 fn log_on_connect(shared: &Shared, cx: &mut App) {
     hold_chain(&shared.session, cx);
-    cx.observe(&shared.session, |session, cx| {
+    speak_as_worded_on(&shared.session, &shared.known, cx);
+    let known = shared.known.clone();
+    cx.observe(&shared.session, move |session, cx| {
         if cx.global::<Phone>().shared.session == session {
             hold_chain(&session, cx);
+            speak_as_worded_on(&session, &known, cx);
             log_os_notices(cx);
         }
     })
@@ -300,6 +303,11 @@ fn hold_chain(session: &Entity<Session>, cx: &App) {
         true => &session.chain,
         false => "",
     });
+}
+
+fn speak_as_worded_on(session: &Entity<Session>, known: &Entity<Known>, cx: &mut App) {
+    let network = known.read(cx).get().network_of(session.read(cx).get());
+    known.update(cx, |known, cx| known.stands_in_front(network, cx));
 }
 
 /// The stack as `phone.json` keeps it for each network.

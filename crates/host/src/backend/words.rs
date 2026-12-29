@@ -82,13 +82,16 @@ impl NetworksWords {
         &self,
         records: &[NetworkRecord],
         wanted: &[String],
-    ) -> Vec<Arc<NetworkWords>> {
+    ) -> Vec<(String, Arc<NetworkWords>)> {
         let in_language = |tag: &String| -> Vec<_> {
-            let kept = of(records).filter_map(|genesis| self.0.get(&genesis));
-            let speaks = |words: &&Arc<NetworkWords>| {
+            let kept = records.iter().filter_map(|record| {
+                let words = self.0.get(&hex_encode(&record.genesis?))?;
+                Some((record.chain()?, words.clone()))
+            });
+            let speaks = |(_, words): &(String, Arc<NetworkWords>)| {
                 (words.said.as_ref()).is_some_and(|said| speaks(&said.language, tag))
             };
-            kept.filter(speaks).cloned().collect()
+            kept.filter(speaks).collect()
         };
         let mut of_each = wanted.iter().map(in_language);
         of_each.find(|words| !words.is_empty()).unwrap_or_default()
@@ -155,7 +158,7 @@ mod tests {
         let speaks = |records: &[NetworkRecord], wanted: &[&str]| {
             let wanted: Vec<String> = wanted.iter().map(|tag| (*tag).to_owned()).collect();
             let said = kept.wanted_most(records, &wanted).into_iter();
-            said.map(|words| words.said.as_ref().unwrap().language.clone())
+            said.map(|(_, words)| words.said.as_ref().unwrap().language.clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(speaks(&records, &["de-DE", "fr"]), ["de", "de-AT"]);

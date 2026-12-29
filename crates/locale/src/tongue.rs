@@ -8,8 +8,7 @@ use crate::{InPack, Text, network};
 
 include!(concat!(env!("OUT_DIR"), "/brings.rs"));
 
-/// A reader's language, and the network's words for it where the app brings none. Equal to another only where every
-/// sentence says the same.
+/// A reader's language, and which words the networks put for it. Equal to another only where every sentence says the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Tongue {
     language: &'static str,
@@ -34,13 +33,6 @@ impl Tongue {
         language: BRINGS[0],
         put: None,
     };
-
-    pub(crate) const fn put(language: &'static str, revision: u64) -> Self {
-        Self {
-            language,
-            put: Some(revision),
-        }
-    }
 
     /// `tag` in the app's own words, or English where it brings none for it.
     pub fn brought(tag: &str) -> Self {
@@ -68,29 +60,41 @@ impl Tongue {
     /// The first of a reader's languages (tags, most wanted first) that the app brings or a network has put its words
     /// in, else English.
     pub fn among<T: AsRef<str>>(wanted: impl IntoIterator<Item = T>) -> Self {
-        let spoken = |tag: T| {
-            let brought = Self::found(tag.as_ref());
-            brought.or_else(|| network::tongue(tag.as_ref()))
-        };
-        wanted.into_iter().find_map(spoken).unwrap_or_default()
+        let first = (wanted.into_iter()).find_map(|tag| Self::spoken(tag.as_ref()));
+        first
+            .or_else(|| Self::spoken(Self::ENGLISH.language))
+            .unwrap_or_default()
     }
 
-    /// Those of a reader's languages that come before any the app brings: what it would say a network's words in.
-    pub fn wanted(languages: &[String]) -> &[String] {
-        let end = (languages.iter()).position(|tag| Self::found(tag).is_some());
-        &languages[..end.unwrap_or(languages.len())]
+    fn spoken(tag: &str) -> Option<Self> {
+        let (put_in, put) = network::put_for(tag).unzip();
+        let brought = Self::found(tag).map(Self::language);
+        let language = brought.or(put_in)?;
+        Some(Self { language, put })
+    }
+
+    pub fn wanted(languages: &[String]) -> Vec<String> {
+        let brought = languages.iter().find_map(|tag| Self::found(tag));
+        let before = languages
+            .iter()
+            .take_while(|tag| Self::found(tag).is_none());
+        before
+            .cloned()
+            .chain([brought.unwrap_or_default().language.to_owned()])
+            .collect()
     }
 
     pub(crate) fn line(self, line: Line, values: &[Value]) -> Text {
-        let put = self.put.and_then(|_| network::said(line, values));
+        let is_brought = BRINGS.contains(&self.language);
+        let put = (self.put).and_then(|_| network::said(line, values, is_brought));
         put.map_or_else(|| line.brought(self.language, values), Text::from)
     }
 
     /// `english` of a view's manifest in this language, where the network or the view has it.
     pub(crate) fn shown(self, pack: &InPack, english: &str) -> Option<Text> {
-        let put = self.put.and_then(|_| network::shown(pack, english));
-        let brought = || pack.line(self.language).map(str::to_owned);
-        put.or_else(brought).map(Text::from)
+        let brought = pack.line(self.language);
+        let put = (self.put).and_then(|_| network::shown(pack, english, brought.is_some()));
+        put.or_else(|| brought.map(str::to_owned)).map(Text::from)
     }
 }
 

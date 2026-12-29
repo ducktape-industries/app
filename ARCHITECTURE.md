@@ -1064,25 +1064,32 @@ brings each text in every language its view has (`view_wire::manifest::says`,
 group or a label is known, sorted, folded and asked for by its English whoever
 reads, so nothing kept or sent moves with the language; the sidebar's and
 Spotlight's views are told both (`SlotRow::also`, `Creatable::said`), and a search
-takes either. A group that several views name reads as the first of them that has it
-in the reader's language does (`Phrase::alike`).
+takes either. A group that several views name reads as the first of them that a network
+words does, else as the first that has it in the reader's language (`Phrase::alike`).
 
 A language of the app's is added by its files alone, `pack/<tag>.json` in every crate that
 has a pack: which languages the app brings is read from the files of its own
 (`crates/locale/build.rs`), and Settings lists each by the name it has for itself
 (`this_language`). It comes to everyone with the app's next update.
 
-A network may have a language the app does not bring, for itself, with no update of the app.
-The view in a network's profile role hears which languages the reader wants before
-any the app brings (`host.words_wanted`) and hands over what its network says for
+A network may word what the app says for itself, with no update of the app: another name for
+one of its programs in the English and Korean the app brings, or a whole language it does
+not. The view in a network's profile role hears which languages the reader wants, down to
+the first the app brings (`host.words_wanted`), and hands over what its network says for
 the app's sentences and for what the manifests of its own views show
 (`host.network_words`, `runtime/kernel/worn.rs`), and the app knows no program by it.
 `Known` keeps it for each network, in `words.json` (`backend/words.rs`), until the
-network is left. The app speaks the language wanted most that any network has, with
-every network that has it, the first on the rail before the next where two word one
-sentence or write numbers differently, and leaves out one whose numbers do not read.
-So its menus keep their words from network to network and with none reached; Settings
-offers every language some network has.
+network is left. The app speaks the language wanted most that it brings or any network has.
+
+Whose words are said is one rule, `Networks` in `crates/locale/src/network.rs`. What a
+view's manifest shows is its own network's to word, wherever it stands (`InPack::chain`),
+and a sentence of the app's own is the network's in front of the person, which the window
+in front or the phone's session tells (`Known::stands_in_front`). That network's line
+stands over the one the view or the app brings, and no other network's does, so no network
+renames anything on another. Only where neither brings the language is every other network
+heard after it, the first on the rail before the next, so the app's menus keep their words
+from network to network and with none reached. One whose numbers do not read is left out.
+Settings offers every language some network has.
 `ducktape_locale::network` holds the lines being said and checks each itself: a line
 is said only over the very English it was put for, whose values it fits, and of the
 app's own sentences only for one that stands under `a_network_may_word` in its
@@ -1098,8 +1105,7 @@ What asks for a yes speaks `Tongue::asking`, the app's own words alone, down to
 its Close: a consent card is drawn from words made in each language the app
 brings, and `crates/locale/src/bare.rs` refuses a dialog, a sheet or a bar that
 asks in another tongue, unless it names it among those that ask for no yes.
-The app's own English and Korean are never reworded. `/app/sentences.json` of the
-web app lists what is open.
+`/app/sentences.json` of the web app lists what is open.
 
 A layer that draws takes `Tongue::of(cx)`, and a derived slice
 `locale::read(reads)`, which derives again when the language moves. Where the

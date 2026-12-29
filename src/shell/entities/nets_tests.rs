@@ -2632,3 +2632,51 @@ fn a_key_that_asks_for_itself_asks_once_a_window_shows_its_network(cx: &mut Test
     assert!(!seated(&c, cx));
     assert_eq!(keys_asked_for_test().len(), 2);
 }
+
+fn worded(line: &str) -> view_wire::methods::NetworkWords {
+    use view_wire::methods::{NetworkLine, NetworkSaid, NetworkWords, NumbersWritten};
+    NetworkWords {
+        languages: Vec::new(),
+        said: Some(NetworkSaid {
+            language: "en".into(),
+            numbers: NumbersWritten {
+                plurals: "one: i = 1 and v = 0".into(),
+                between: ",".into(),
+                zero: "0".into(),
+                last: 3,
+                others: 3,
+                least: 1,
+            },
+            lines: vec![NetworkLine {
+                of: "ducktape-app".into(),
+                name: "settings".into(),
+                english: "Settings".into(),
+                line: line.into(),
+            }],
+        }),
+    }
+}
+
+#[gpui_kit::test]
+fn the_apps_own_sentences_follow_the_window_in_front_to_its_networks_words(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::locale::{self, Tongue};
+    let two = two("nets-words", cx);
+    cx.update(|cx| locale::choose(Some("en"), cx));
+    let genesis = node("nets-a", 1).genesis;
+    let says = |cx: &mut TestAppContext| cx.update(|cx| say!(Tongue::of(cx), settings));
+    let in_front = |key: WindowKey, cx: &mut TestAppContext| {
+        let handle = (two.app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+        cx.update(|cx| handle.update(cx, |_, window, _| window.activate_window()))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    in_front(two.console, cx);
+    (two.app.known).update(cx, |known, cx| known.says(&genesis, worded("Switches"), cx));
+    assert_eq!(says(cx), "Settings", "B has no words of its own");
+    in_front(two.popped, cx);
+    assert_eq!(says(cx), "Switches", "A's window is in front");
+    in_front(two.console, cx);
+    assert_eq!(says(cx), "Settings", "A words nothing on B");
+}

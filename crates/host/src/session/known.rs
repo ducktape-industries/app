@@ -1,7 +1,7 @@
 //! The networks this device knows, one owner for the app: a record per chain (`backend::networks`) in the order they
 //! stand on the rail, as prefs.json keeps them, and the pictures worn there as they are shown (`Wearer`). Every write of
 //! them reaches `Known`, whichever thread made it, and every list of networks reads it. It keeps what each network says
-//! for the app's own sentences too, and the app speaks with the first on the rail that has the reader's language.
+//! for the app's own sentences and its programs' names too, and which of them is in front, whose words the app speaks.
 
 use super::SessionState;
 use crate::backend::{self, ShortLink};
@@ -113,7 +113,7 @@ impl KnownState {
         }
     }
 
-    fn network_of(&self, session: &SessionState) -> Option<[u8; 32]> {
+    pub fn network_of(&self, session: &SessionState) -> Option<[u8; 32]> {
         let reached_for = || self.record_at(&session.reaching)?.genesis;
         session.genesis.or_else(reached_for)
     }
@@ -274,7 +274,15 @@ pub struct Known {
     recalled: BTreeMap<Wearer, Task<()>>,
     coming: BTreeMap<Wearer, Coming>,
     words: backend::NetworksWords,
-    spoken: Vec<Arc<NetworkWords>>,
+    in_front: Option<[u8; 32]>,
+    spoken: Spoken,
+}
+
+/// What the app speaks with: the words of each network that has them in the language spoken, by its chain, and which of these is in front, if any.
+#[derive(Default, PartialEq)]
+struct Spoken {
+    in_front: Option<String>,
+    words: Vec<(String, Arc<NetworkWords>)>,
 }
 
 fn drawn(
@@ -324,7 +332,8 @@ impl Known {
             recalled: BTreeMap::new(),
             coming: BTreeMap::new(),
             words: backend::NetworksWords::load(),
-            spoken: Vec::new(),
+            in_front: None,
+            spoken: Spoken::default(),
         };
         known.speak(cx);
         for (wearer, kept) in unread {
@@ -600,21 +609,28 @@ impl Known {
         self.words.languages(&self.state.networks)
     }
 
-    /// The app speaks with the words of the network that has them in the language its reader wants most.
-    fn speak(&mut self, cx: &mut Context<Self>) {
-        let words = {
-            let languages = locale::languages(cx);
-            let wanted = Tongue::wanted(&languages);
-            self.words.wanted_most(&self.state.networks, wanted)
-        };
-        let spoken = self.spoken.iter().map(Arc::as_ptr);
-        if !words.iter().map(Arc::as_ptr).eq(spoken) {
-            let said: Vec<_> = (words.iter())
-                .filter_map(|words| words.said.as_ref())
-                .collect();
-            locale::networks_say(&said, cx);
-            self.spoken = words;
+    pub fn stands_in_front(&mut self, network: Option<[u8; 32]>, cx: &mut Context<Self>) {
+        if self.in_front != network {
+            self.in_front = network;
+            self.speak(cx);
         }
+    }
+
+    fn speak(&mut self, cx: &mut Context<Self>) {
+        let wanted = Tongue::wanted(&locale::languages(cx));
+        let words = self.words.wanted_most(&self.state.networks, &wanted);
+        let record = (self.in_front).and_then(|genesis| self.state.of_genesis(&genesis));
+        let in_front = record.and_then(backend::NetworkRecord::chain);
+        let in_front = in_front.filter(|front| words.iter().any(|(chain, _)| chain == front));
+        let speaks = Spoken { in_front, words };
+        if speaks == self.spoken {
+            return;
+        }
+        let said: Vec<_> = (speaks.words.iter())
+            .filter_map(|(chain, words)| Some((chain.as_str(), words.said.as_ref()?)))
+            .collect();
+        locale::networks_say(speaks.in_front.as_deref().unwrap_or_default(), &said, cx);
+        self.spoken = speaks;
     }
 
     /// The records as they stand, when they moved since they were read.
@@ -703,7 +719,8 @@ mod tests {
             recalled: BTreeMap::new(),
             coming: BTreeMap::new(),
             words: backend::NetworksWords::default(),
-            spoken: Vec::new(),
+            in_front: None,
+            spoken: Spoken::default(),
         })
     }
 
@@ -763,12 +780,11 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn a_language_chosen_later_is_spoken_in_the_words_a_network_left_here(cx: &mut TestAppContext) {
-        let dutch = NetworkWords {
+    fn words(language: &str, line: &str) -> NetworkWords {
+        NetworkWords {
             languages: Vec::new(),
             said: Some(NetworkSaid {
-                language: "nl".into(),
+                language: language.into(),
                 numbers: NumbersWritten {
                     plurals: String::new(),
                     between: ".".into(),
@@ -781,10 +797,15 @@ mod tests {
                     of: "ducktape-host".into(),
                     name: "it_stopped_answering".into(),
                     english: "it stopped answering".into(),
-                    line: "het antwoordt niet meer".into(),
+                    line: line.into(),
                 }],
             }),
-        };
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_language_chosen_later_is_spoken_in_the_words_a_network_left_here(cx: &mut TestAppContext) {
+        let dutch = words("nl", "het antwoordt niet meer");
         let known = cx.new(Known::load);
         let reached = state();
         known.update(cx, |known, cx| {
@@ -799,6 +820,30 @@ mod tests {
         assert_eq!(spoken(cx, "en"), "it stopped answering");
         assert_eq!(spoken(cx, "nl-BE"), "het antwoordt niet meer");
         assert_eq!(spoken(cx, "en"), "it stopped answering");
+    }
+
+    #[gpui_kit::test]
+    fn the_app_speaks_korean_as_the_network_in_front_words_it_until_that_takes_its_line_back(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| locale::choose(Some("ko"), cx));
+        let known = cx.new(Known::load);
+        let reached = state();
+        let spoken = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update(|cx| say!(Tongue::of(cx), it_stopped_answering))
+        };
+        known.update(cx, |known, cx| {
+            known.seed(reached, cx);
+            known.says(&NETWORK, words("ko", "대답이 없네요"), cx);
+        });
+        assert_eq!(spoken(cx), "응답이 멈췄습니다", "another is in front");
+        known.update(cx, |known, cx| known.stands_in_front(Some(NETWORK), cx));
+        assert_eq!(spoken(cx), "대답이 없네요");
+        known.update(cx, |known, cx| {
+            known.says(&NETWORK, NetworkWords::default(), cx)
+        });
+        assert_eq!(spoken(cx), "응답이 멈췄습니다");
     }
 
     #[gpui_kit::test]

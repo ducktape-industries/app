@@ -937,7 +937,7 @@ fn an_old_manifest_naming_targets_still_loads() {
     let text = "ducktape.view.manifest\nOld\nFrom before.\nop,program,\n480\n0123abcd\nchat,identity,\n\nteal\n";
     let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
     assert_eq!(
-        crate::runtime::manifest_of(&view),
+        crate::runtime::manifest_of("", &view),
         crate::runtime::Listing {
             name: Phrase::as_is("Old"),
             icon: String::new(),
@@ -975,7 +975,7 @@ fn what_a_manifest_shows_is_read_in_each_language_its_view_has_it_in() {
         "ducktape.view.manifest\nDesk\nWhere work is.\n\n320\n123\n\n\nnone\n420\n\n13\nMonitor\n\n780\n2\n\nChat,\n\n\n\ndesk icons/sun.svg Desk,more icons/box.svg More,\n\n\n\n\n{says}"
     );
     let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
-    let listing = crate::runtime::manifest_of(&view);
+    let listing = crate::runtime::manifest_of("", &view);
     let desk = shown_for_test("Desk", "데스크");
     assert_eq!(listing.name, desk);
     assert_eq!(listing.group, Some(shown_for_test("Monitor", "모니터링")));
@@ -990,9 +990,9 @@ fn what_a_manifest_shows_is_read_in_each_language_its_view_has_it_in() {
 fn a_manifest_names_the_group_the_app_lists_it_in() {
     let text = "ducktape.view.manifest\nNodes\n\nchain,\n480\n20\n\nicons/server.svg\nblue\n\n\n13\nMonitor";
     let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
-    let listing = crate::runtime::manifest_of(&view);
+    let listing = crate::runtime::manifest_of("", &view);
     assert_eq!(listing.group, Some(Phrase::as_is("Monitor")));
     let ungrouped = text.strip_suffix("\nMonitor").unwrap();
     let view = module(&[("ducktape.view.manifest", ungrouped.as_bytes())]);
-    assert_eq!(crate::runtime::manifest_of(&view).group, None);
+    assert_eq!(crate::runtime::manifest_of("", &view).group, None);
 }

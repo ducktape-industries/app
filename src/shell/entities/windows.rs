@@ -468,11 +468,13 @@ impl Windows {
             this.hear(&net, cx);
         }
         this.says_whether_one_is_in_sight(cx);
+        this.says_which_network_is_in_front(cx);
         this.subscriptions.push(cx.observe_self(|this, cx| {
             let console = this.console();
             this.front_console_window
                 .update(cx, |slice, cx| _ = slice.set(console, cx));
             this.says_whether_one_is_in_sight(cx);
+            this.says_which_network_is_in_front(cx);
         }));
         tell_own_pages(cx);
         let settings = this.settings.clone();
@@ -506,6 +508,14 @@ impl Windows {
             .update(cx, |toast, cx| toast.in_sight(in_sight, cx));
     }
 
+    fn says_which_network_is_in_front(&self, cx: &mut App) {
+        let session = self.net_in_front().session.read(cx).get();
+        let network = self.common.known.read(cx).get().network_of(session);
+        self.common
+            .known
+            .update(cx, |known, cx| known.stands_in_front(network, cx));
+    }
+
     fn hear(&mut self, net: &Net, cx: &mut Context<Self>) {
         let id = net.session.entity_id();
         if self.heard.contains_key(&id) {
@@ -534,6 +544,9 @@ impl Windows {
             }),
             cx.subscribe(&net.account, move |this, _, event: &AccountEvent, cx| {
                 this.account_said(id, event, cx)
+            }),
+            cx.observe(&net.session, |this, _, cx| {
+                this.says_which_network_is_in_front(cx)
             }),
             cx.observe(&net.screen, move |this, _, cx| this.screen_moved(id, cx)),
             cx.observe(&net.rail, |this, _, cx| {
@@ -1186,10 +1199,13 @@ impl Windows {
         self.front
     }
 
-    pub(crate) fn chain_in_front(&self, reads: &super::Reads) -> String {
+    fn net_in_front(&self) -> &Net {
         let in_front = (self.last_window_in_front).and_then(|key| self.by_window.get(&key));
-        let net = in_front.map_or(self.home(), |own| &own.net);
-        reads.read(&net.session).get().chain.clone()
+        in_front.map_or(self.home(), |own| &own.net)
+    }
+
+    pub(crate) fn chain_in_front(&self, reads: &super::Reads) -> String {
+        reads.read(&self.net_in_front().session).get().chain.clone()
     }
 
     pub(crate) fn presented(&self, key: WindowKey) -> bool {

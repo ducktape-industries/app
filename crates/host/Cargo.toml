@@ -102,7 +102,7 @@ recovery = ["dep:keystore", "dep:bip39", "dep:commonware-cryptography", "dep:com
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
-test-support = ["ui", "door", "catch", "page-reader", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support", "noded-client/test-support"]
+test-support = ["ui", "door", "catch", "page-reader", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support", "noded-client/test-support", "ducktape-locale/test-support"]
 
 [dependencies]
 ducktape-locale.workspace = true

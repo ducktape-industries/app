@@ -2433,7 +2433,7 @@ fn a_started_view_is_listed_by_every_line_of_its_manifest() {
         ("order", "3"),
         ("doorless", "1"),
     ]);
-    let read = crate::runtime::manifest_of(&bytes);
+    let read = crate::runtime::manifest_of("", &bytes);
     let default = crate::runtime::Listing::default();
     assert!(read.doorless);
     assert_ne!((&read.group, &read.order), (&default.group, &default.order));

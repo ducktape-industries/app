@@ -4,7 +4,7 @@
 use design::sentence::{Line, Pack, Put, Written};
 
 use crate::kit::{Given, Shown, Value, said_with};
-use crate::{InPack, Phrase, Tongue, Words, forget, put};
+use crate::{InPack, Phrase, Says, Tongue, Words, forget, put};
 
 const ENGLISH: Written<'static> = Written {
     plurals: "one: i = 1 and v = 0",
@@ -67,7 +67,12 @@ fn remove(name: &dyn Shown) -> Phrase {
 }
 
 fn shown(of: &str, english: &'static str, lines: &[(&str, &str)]) -> Phrase {
+    shown_on("home", of, english, lines)
+}
+
+fn shown_on(chain: &str, of: &str, english: &'static str, lines: &[(&str, &str)]) -> Phrase {
     let pack = InPack {
+        chain: chain.to_owned(),
         of: of.to_owned(),
         name: english.to_lowercase(),
         lines: (lines.iter())
@@ -75,6 +80,36 @@ fn shown(of: &str, english: &'static str, lines: &[(&str, &str)]) -> Phrase {
             .collect(),
     };
     Phrase::shown(english, Some(pack))
+}
+
+fn says(line: Line, says: &str) -> Put {
+    Put {
+        of: line.pack.of.to_owned(),
+        name: line.name.to_owned(),
+        english: line.english().to_owned(),
+        line: says.to_owned(),
+    }
+}
+
+fn names(of: &str, english: &str, says: &str) -> Put {
+    Put {
+        of: of.to_owned(),
+        name: english.to_lowercase(),
+        english: english.to_owned(),
+        line: says.to_owned(),
+    }
+}
+
+fn on<'a>(chain: &str, written: Written<'a>, lines: Vec<Put>) -> Says<'a, Vec<Put>> {
+    Says {
+        chain: chain.to_owned(),
+        written,
+        lines,
+    }
+}
+
+fn speaks(language: &str) -> Tongue {
+    Tongue::among([language])
 }
 
 #[test]
@@ -153,15 +188,9 @@ fn what_several_views_show_with_one_english_reads_as_the_first_that_has_it_in_th
 
 #[test]
 fn a_network_says_the_open_sentences_that_fit_in_a_language_the_app_does_not_bring() {
-    let says = |line: Line, says: &str| Put {
-        of: line.pack.of.to_owned(),
-        name: line.name.to_owned(),
-        english: line.english().to_owned(),
-        line: says.to_owned(),
-    };
     let languages = ["pl-PL", "ko-KR", "en"].map(str::to_owned);
     let speaks = || Tongue::among(&languages);
-    assert_eq!(Tongue::wanted(&languages), ["pl-PL"]);
+    assert_eq!(Tongue::wanted(&languages), ["pl-PL", "ko"]);
     assert_eq!(speaks(), Tongue::brought("ko"));
     let polish = Written {
         plurals: "one: i = 1 and v = 0",
@@ -179,7 +208,8 @@ fn a_network_says_the_open_sentences_that_fit_in_a_language_the_app_does_not_bri
         says(LEAVE, "Zostań"),
         elsewhere,
     ];
-    let says_alone = |lines: Vec<Put>| assert!(put("pl", [(polish, lines)]).is_empty());
+    let says_alone =
+        |lines: Vec<Put>| assert!(put("pl", "", [on("one", polish, lines)]).is_empty());
     says_alone(lines.into());
     let said = |phrase: Phrase| phrase.said(speaks()).to_string();
     assert_eq!(said(days(2)), "2 dni");
@@ -197,28 +227,31 @@ fn a_network_says_the_open_sentences_that_fit_in_a_language_the_app_does_not_bri
     assert_ne!(speaks(), before, "what was drawn is drawn again");
     assert_eq!(said(Phrase::of(SETTINGS)), "Ustawienia");
     let chat = || shown("chat", "Chat", &[("en", "Chat"), ("ko", "채팅")]);
-    let named = |of: &str, line: &str| Put {
-        of: of.to_owned(),
-        name: "chat".to_owned(),
-        english: "Chat".to_owned(),
-        line: line.to_owned(),
-    };
     let without_a_zero = Written {
         zero: char::MAX,
         ..polish
     };
     let networks = [
-        (without_a_zero, vec![named("chat", "Gadka")]),
-        (
+        on("one", without_a_zero, vec![names("chat", "Chat", "Gadka")]),
+        on(
+            "two",
             polish,
-            vec![named("chat", "Czat"), says(REMOVE, "Usuń {name}")],
+            vec![names("chat", "Chat", "Czat"), says(REMOVE, "Usuń {name}")],
         ),
-        (
+        on(
+            "three",
             ENGLISH,
-            vec![named("chat", "Rozmowa"), named("pages", "Strony")],
+            vec![
+                names("chat", "Chat", "Rozmowa"),
+                names("pages", "Chat", "Strony"),
+            ],
         ),
     ];
-    assert_eq!(put("pl", networks).len(), 1, "one's numbers do not read");
+    assert_eq!(
+        put("pl", "", networks).len(),
+        1,
+        "one's numbers do not read"
+    );
     assert_eq!(said(chat()), "Czat", "the first network's that reads");
     assert_eq!(said(shown("town", "Chat", &[])), "Chat", "another view's");
     assert_eq!(said(remove(&&chat())), "Remove Chat?", "{closed}");
@@ -236,4 +269,80 @@ fn a_network_says_the_open_sentences_that_fit_in_a_language_the_app_does_not_bri
     forget();
     assert_eq!(speaks(), Tongue::brought("ko"));
     assert_eq!(said(chat()), "채팅");
+}
+
+#[test]
+fn a_network_calls_its_own_program_by_another_name_in_a_language_the_app_brings_and_no_other_does()
+{
+    let brought = [("en", "Tasks"), ("ko", "할 일")];
+    let tasks = |chain: &str| shown_on(chain, "task", "Tasks", &brought);
+    for (language, now, before) in [("ko", "심부름", "할 일"), ("en", "Errands", "Tasks")] {
+        let said = |phrase: Phrase| phrase.said(speaks(language)).to_string();
+        let renames = |line: &str| on("home", KOREAN, vec![names("task", "Tasks", line)]);
+        assert!(put(language, "away", [renames(now)]).is_empty());
+        assert_eq!(said(tasks("home")), now, "{language}");
+        assert_eq!(said(tasks("away")), before, "another network's");
+        assert_eq!(said(shown_on("home", "chat", "Chat", &[])), "Chat");
+        assert_eq!(tasks("home").english(), "Tasks", "it is known by");
+        let asked = said(remove(&&tasks("home")));
+        assert!(asked.contains(before), "a question says it: {asked}");
+        forget();
+        assert_eq!(said(tasks("home")), before, "taken back in {language}");
+    }
+}
+
+#[test]
+fn a_reader_of_a_language_nobody_has_hears_english_as_the_network_words_it() {
+    let languages = ["fr".to_owned()];
+    assert_eq!(Tongue::wanted(&languages), ["fr", "en"]);
+    let renames = on("home", ENGLISH, vec![names("task", "Tasks", "Errands")]);
+    assert!(put("en", "home", [renames]).is_empty());
+    let tasks = shown("task", "Tasks", &[("en", "Tasks")]);
+    assert_eq!(tasks.said(Tongue::among(&languages)), "Errands");
+}
+
+#[test]
+fn the_network_in_front_words_the_apps_own_sentences_and_any_does_in_a_language_it_lacks() {
+    let words = |line: &str| vec![says(SETTINGS, line), says(LEAVE, line)];
+    let networks = || {
+        [
+            on("one", KOREAN, words("하나")),
+            on("two", KOREAN, words("둘")),
+        ]
+    };
+    let said = |language: &str, in_front: &str| {
+        assert!(put(language, in_front, networks()).is_empty());
+        Phrase::of(SETTINGS).said(speaks(language)).to_string()
+    };
+    assert_eq!(said("ko", "two"), "둘");
+    assert_eq!(said("ko", "one"), "하나");
+    assert_eq!(said("ko", "three"), "설정", "one with no words of its own");
+    assert_eq!(said("pl", "two"), "둘");
+    assert_eq!(said("pl", "three"), "하나", "the first on the rail");
+    assert_eq!(said("ko", "two"), "둘");
+    let korean = speaks("ko");
+    assert_eq!(Phrase::of(LEAVE).said(korean), "나가기", "a closed one");
+    assert_eq!(Phrase::of(SETTINGS).said(korean.asking()), "설정");
+}
+
+#[test]
+fn a_view_with_no_words_in_the_readers_language_is_named_by_whichever_network_has_them() {
+    let town = |chain: &str| shown_on(chain, "town", "Town", &[("en", "Town")]);
+    let lines = vec![names("town", "Town", "마을")];
+    assert!(put("ko", "away", [on("home", KOREAN, lines)]).is_empty());
+    assert_eq!(town("home").said(speaks("ko")), "마을");
+    assert_eq!(town("away").said(speaks("ko")), "마을");
+}
+
+#[test]
+fn a_group_reads_as_the_first_of_its_views_a_network_words() {
+    let brought = [("en", "Monitor"), ("ko", "모니터링")];
+    let of_a_view = |of: &str| shown(of, "Monitor", &brought);
+    let monitor = Phrase::alike([of_a_view("one"), of_a_view("two")]);
+    for (language, now) in [("ko", "살핌"), ("en", "Watch")] {
+        let lines = vec![names("two", "Monitor", now)];
+        assert!(put(language, "home", [on("home", KOREAN, lines)]).is_empty());
+        assert_eq!(monitor.said(speaks(language)), now);
+    }
+    assert_eq!(monitor.english(), "Monitor");
 }

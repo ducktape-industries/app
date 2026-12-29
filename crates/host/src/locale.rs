@@ -6,7 +6,7 @@ pub use ducktape_locale::{BRINGS, InEach, Phrase, Spoken, Text, Tongue, Words};
 #[cfg(feature = "ui")]
 pub use ducktape_locale::{Languages, languages};
 #[cfg(feature = "ui")]
-use ducktape_locale::{Put, Written};
+use ducktape_locale::{Put, Says, Written};
 #[cfg(feature = "ui")]
 use view_wire::methods::NetworkSaid;
 
@@ -45,10 +45,10 @@ pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
 
 /// The app speaks with what these networks say in one language ([`ducktape_locale::put`]), or with its own words alone.
 #[cfg(feature = "ui")]
-pub(crate) fn networks_say(said: &[&NetworkSaid], cx: &mut gpui_kit::App) {
+pub(crate) fn networks_say(in_front: &str, said: &[(&str, &NetworkSaid)], cx: &mut gpui_kit::App) {
     match said.first() {
-        Some(first) => {
-            for error in ducktape_locale::put(&first.language, said.iter().map(put)) {
+        Some((_, first)) => {
+            for error in ducktape_locale::put(&first.language, in_front, said.iter().map(put)) {
                 tracing::warn!(target: "ducktape::app", %error, "a network's numbers do not read");
             }
         }
@@ -62,7 +62,9 @@ pub(crate) fn networks_say(said: &[&NetworkSaid], cx: &mut gpui_kit::App) {
 /// One network's words as the app takes them. No digit follows the last character there is, so numbers with no zero do not
 /// read.
 #[cfg(feature = "ui")]
-fn put<'a>(said: &&'a NetworkSaid) -> (Written<'a>, impl Iterator<Item = Put>) {
+fn put<'a>(
+    (chain, said): &(&str, &'a NetworkSaid),
+) -> Says<'a, impl Iterator<Item = Put> + use<'a>> {
     let NetworkSaid { numbers, lines, .. } = *said;
     let written = Written {
         plurals: &numbers.plurals,
@@ -78,7 +80,11 @@ fn put<'a>(said: &&'a NetworkSaid) -> (Written<'a>, impl Iterator<Item = Put>) {
         english: line.english.clone(),
         line: line.line.clone(),
     });
-    (written, lines)
+    Says {
+        chain: (*chain).to_owned(),
+        written,
+        lines,
+    }
 }
 
 #[cfg(feature = "ui")]
@@ -156,13 +162,13 @@ mod tests {
         let (unread, read) = (says("", "ne"), says("0", "ne plu respondas"));
         cx.update(|cx| {
             super::choose(Some("eo"), cx);
-            super::networks_say(&[&unread, &read], cx);
+            super::networks_say("", &[("one#1", &unread), ("two#2", &read)], cx);
             let t = super::Tongue::of(cx);
             let name = say!(t, it_stopped_answering);
             assert_eq!(name, "ne plu respondas");
             let asked = say!(t, forget_name, name);
             assert_eq!(asked, "Forget it stopped answering?");
-            super::networks_say(&[], cx);
+            super::networks_say("", &[], cx);
         });
     }
 

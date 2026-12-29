@@ -77,7 +77,12 @@ impl View {
                 .map_err(before_any_candidate)?;
             let view = Box::new(ViewCode {
                 from_file: Some(path.clone()),
-                ..view_code(runner, None, (hash, prepared.hold), &bytes)
+                ..view_code(
+                    runner,
+                    None,
+                    (hash, prepared.hold),
+                    (&asked_of.chain, &bytes),
+                )
             });
             return Ok(match instance == 0 && preload_compiles() {
                 true => Loaded::Compiled(view),
@@ -214,7 +219,12 @@ impl View {
                 },
                 1,
             );
-            let mut view = view_code(runner, blob, (hash, prepared.hold), &view_bytes);
+            let mut view = view_code(
+                runner,
+                blob,
+                (hash, prepared.hold),
+                (&asked_of.chain, &view_bytes),
+            );
             view.components = asked_of.components.clone();
             // a seat no pane holds stops here where the host preloads by
             // compiling (`Preload::Compile`, the desktop): the rail reads its
@@ -1054,7 +1064,12 @@ impl View {
         let started = async {
             let runner = crate::contract::runner();
             let (hash, prepared) = Self::prepare(&**runner, Code::of(bytes), program).await?;
-            let code = view_code(runner, None, (hash, prepared.hold), bytes);
+            let code = view_code(
+                runner,
+                None,
+                (hash, prepared.hold),
+                (&connection.chain, bytes),
+            );
             let mut timing = LoadTiming::default();
             Self::seated_from(program, 0, &code, program, &connection, &mut timing).await
         };
@@ -1459,7 +1474,7 @@ fn view_code(
     runner: &Arc<dyn ViewRunner>,
     blob: Option<::abi::BlobId>,
     (hash, hold): ([u8; 32], Arc<dyn std::any::Any + Send + Sync>),
-    bytes: &[u8],
+    (chain, bytes): (&str, &[u8]),
 ) -> ViewCode {
     ViewCode {
         runner: runner.clone(),
@@ -1467,7 +1482,7 @@ fn view_code(
         components: None,
         hash,
         held: Some(hold),
-        listing: manifest_of(bytes),
+        listing: manifest_of(chain, bytes),
         from_file: None,
     }
 }

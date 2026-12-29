@@ -12,7 +12,7 @@ mod told;
 mod tongue;
 mod words;
 
-pub use network::{OPEN_IN, OWN_NAME, Put, Written, forget, put};
+pub use network::{OPEN_IN, OWN_NAME, Put, Says, Written, forget, put};
 pub use phrase::{InEach, InPack, Phrase};
 #[cfg(feature = "ui")]
 pub use reader::{Languages, languages};

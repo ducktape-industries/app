@@ -1,6 +1,5 @@
 //! What the app wears of the network a view reads: its logo, and its words for the app's own sentences and for what the
-//! network's views show in their manifests, in a language the app brings none for. Only the view that fills the network's
-//! profile role hands them over.
+//! network's views show in their manifests. Only the view that fills the network's profile role hands them over.
 
 use super::node::spawn_host_subscription;
 use super::*;
@@ -51,15 +50,15 @@ pub(super) fn words(view: &mut View, id: u64, payload: &[u8]) -> bool {
     true
 }
 
-/// The app's own open sentences, and what the network's views show in their manifests where a reader may hear it from the
-/// network at all.
 fn wanting(languages: Vec<String>, packs: BTreeSet<String>) -> methods::WordsWanted {
     let own = ducktape_locale::OPEN_IN.map(str::to_owned).into_iter();
-    let shown = packs.into_iter().filter(|_| !languages.is_empty());
     methods::WordsWanted {
-        of: own.chain(shown).collect(),
+        of: own.chain(packs).collect(),
         languages,
         language: ducktape_locale::OWN_NAME.to_owned(),
+        own: (crate::locale::BRINGS.iter())
+            .map(|tag| (*tag).to_owned())
+            .collect(),
     }
 }
 
@@ -81,7 +80,7 @@ pub(super) fn words_wanted(view: &mut View, id: u64, payload: &[u8]) -> bool {
             let Some(packs) = on.get().map(|network| network.faces.packs()) else {
                 return;
             };
-            let wanted = Tongue::wanted(&languages.borrow_and_update()).to_vec();
+            let wanted = Tongue::wanted(&languages.borrow_and_update());
             let now = wanting(wanted, packs);
             if asked.as_ref() != Some(&now) {
                 if !items.send(Ok(wire::encode(&now))).await {
@@ -106,12 +105,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_network_is_asked_what_its_views_show_only_while_a_language_is_wanted_of_it() {
+    fn a_network_is_asked_for_the_app_and_its_views_in_a_language_the_app_brings_too() {
         let packs = BTreeSet::from(["chat-view/manifest".to_owned()]);
-        let own = ducktape_locale::OPEN_IN.map(str::to_owned).to_vec();
-        assert_eq!(wanting(Vec::new(), packs.clone()).of, own);
-        let asked = wanting(vec!["ja".into()], packs);
-        assert_eq!(asked.languages, ["ja"]);
-        assert_eq!(asked.of, [own, vec!["chat-view/manifest".into()]].concat());
+        let mut of = ducktape_locale::OPEN_IN.map(str::to_owned).to_vec();
+        of.push("chat-view/manifest".to_owned());
+        for (reader, wanted) in [("ko-KR", vec!["ko"]), ("ja", vec!["ja", "en"])] {
+            let asked = wanting(Tongue::wanted(&[reader.to_owned()]), packs.clone());
+            assert_eq!(asked.languages, wanted);
+            assert_eq!(asked.own, ["en", "ko"]);
+            assert_eq!(asked.of, of);
+        }
     }
 }
