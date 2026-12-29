@@ -605,7 +605,7 @@ impl StandingAnswer {
         (tell, Self { heard, follower })
     }
 
-    pub(super) fn of(node: &Node, program: &str, query: &[u8]) -> Self {
+    pub(in crate::runtime::kernel) fn of(node: &Node, program: &str, query: &[u8]) -> Self {
         let held = standings_of(&node.client, program, Hears::NoKey).hold(query, node);
         let (feed, slot) = changes_feed(&node.client, program, Hears::NoKey);
         let (tell, heard) = tokio::sync::watch::channel(None);

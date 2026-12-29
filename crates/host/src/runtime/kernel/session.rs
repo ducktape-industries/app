@@ -1,8 +1,10 @@
 //! `session.*`: a room's session (`abi::session`) for a view. The host mirrors the state track from
 //! the named leader's signed keyframes and ticks, asks for a keyframe again once the mirror is lost,
 //! and sends each input on the view's input track, signed by the seated key and numbered by the ticks
-//! it heard, for the room's own code to judge. A connect opens a watch again on the new node, its view
-//! hearing `Reopening` ([`reopen`]).
+//! it heard, for the room's own code to judge. A named leader is on air only once it has started the
+//! room, so a watch waits for its state track, holding the input track up meanwhile, until the role
+//! says that nobody will put the room on air ([`Watching::over`]). A connect opens a watch again on the
+//! new node, its view hearing `Reopening` ([`reopen`]).
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -11,6 +13,8 @@ use abi::session::{
     Write, input_statement, input_track, state_root,
 };
 use abi::view_sign::VIEW_SIGN;
+use futures::FutureExt as _;
+use futures::future::Fuse;
 use live_wire::MAX_GROUP_BYTES;
 use sessions_contract::{Query, Reply};
 use sha2::{Digest as _, Sha256};
@@ -20,7 +24,9 @@ use wire::methods::{
 };
 
 use super::live::{ready, stamp_room};
-use super::node::{Follow, Items, Node, connected, spawn_reply, spawn_subscription};
+use super::node::{
+    Follow, Items, Node, StandingAnswer, connected, spawn_reply, spawn_subscription,
+};
 use super::*;
 use crate::backend::live::{
     Ask, Data, Heard, Mode, Next, Object, Outbox, Pushed, Session, Start, Track,
@@ -52,6 +58,13 @@ fn said(refusal: wire::Error, failure: &Failure) -> wire::Error {
     wire::Error::new(
         refusal.code,
         format!("no node can run this room ({reason}): {detail}"),
+    )
+}
+
+fn has_no_publisher(closed: &wire::Error) -> bool {
+    matches!(
+        closed.code.as_str(),
+        refusal::PUBLISHER_GONE | refusal::TRACK_ENDED | refusal::UNKNOWN_TRACK
     )
 }
 
@@ -497,8 +510,12 @@ impl Mirror {
     }
 }
 
+fn reply_in(answer: &[u8]) -> Result<Reply, wire::Error> {
+    abi::decode(answer).map_err(|fault| host_fault(fault.sentence))
+}
+
 impl Watching {
-    async fn asked(&self, query: Query) -> Result<Reply, wire::Error> {
+    async fn asked(&self, query: &Query) -> Result<Reply, wire::Error> {
         let target = self
             .node
             .client
@@ -511,26 +528,54 @@ impl Watching {
             &*self.node.signer(),
             &self.node.network,
             &target,
-            abi::encode(&query),
+            abi::encode(query),
         )
         .await?;
-        abi::decode(&answer).map_err(|fault| host_fault(fault.sentence))
+        reply_in(&answer)
     }
 
     async fn leader(&self) -> Result<Option<Vec<u8>>, wire::Error> {
-        match self.asked(Query::Session(self.room.clone())).await? {
-            Reply::Session(row) => Ok(row.map(|row| row.leader.unwrap_or_default())),
+        match self.asked(&Query::Session(self.room.clone())).await? {
+            Reply::Session(row) => Ok(row
+                .filter(|row| !row.ended)
+                .map(|row| row.leader.unwrap_or_default())),
             _ => Err(host_fault(
                 "the sessions role answered a session with something else",
             )),
         }
     }
 
-    async fn unled(&self, refusal: wire::Error) -> wire::Error {
-        let asked = self.asked(Query::Failure(self.room.clone())).await;
-        match asked {
-            Ok(Reply::Failure(Some(failure))) => said(refusal, &failure),
-            _ => refusal,
+    /// Why nobody will put on air a room whose state track `closed`, once the role says so: a leader's
+    /// node tells it only after the track is gone.
+    async fn over(&self, closed: wire::Error) -> wire::Error {
+        let role = match self.node.client.bound(abi::role::SESSIONS).await {
+            Ok(role) => role,
+            Err(error) => return refused(error),
+        };
+        let asks = [
+            Query::Session(self.room.clone()),
+            Query::Failure(self.room.clone()),
+        ];
+        let [mut session, mut failure] =
+            (asks.each_ref()).map(|ask| StandingAnswer::of(&self.node, &role, &abi::encode(ask)));
+        loop {
+            let (answer, ask) = tokio::select! {
+                answer = session.next() => (answer, &asks[0]),
+                answer = failure.next() => (answer, &asks[1]),
+            };
+            let reply = match answer {
+                Some(Some(answer)) => reply_in(&answer),
+                Some(None) => self.asked(ask).await,
+                None => return closed,
+            };
+            match reply {
+                Ok(Reply::Session(row)) if row.as_ref().is_none_or(|row| row.ended) => {
+                    return no_session(&self.room.room);
+                }
+                Ok(Reply::Failure(Some(why))) => return said(closed, &why),
+                Ok(_) => {}
+                Err(refusal) => return refusal,
+            }
         }
     }
 
@@ -554,6 +599,12 @@ impl Watching {
         }
     }
 
+    fn announces(&self) -> Ask {
+        Ask::Watch {
+            namespace: self.state.namespace.clone(),
+        }
+    }
+
     async fn run(self, mut sends: mpsc::UnboundedReceiver<Sending>, mut items: Items) {
         let mut leader = match self.leader().await {
             Ok(Some(leader)) => leader,
@@ -569,6 +620,7 @@ impl Watching {
             Ok(request) => request,
             Err(refusal) => return items.last(refusal),
         };
+        let mut over = std::pin::pin!(Fuse::terminated());
         let mut mirror = Mirror::default();
         let mut opened = false;
         let mut group = 0;
@@ -586,8 +638,10 @@ impl Watching {
                         Err(refusal) => return items.last(refusal),
                     },
                 },
+                refusal = over.as_mut() => return items.last(refusal),
                 next = subscription.next() => match next {
                     Some(Next::Heard(Heard::Subscribed { .. })) => {
+                        over.set(Fuse::terminated());
                         mirror.pieces = Pieces::default();
                         let again =
                             std::mem::replace(&mut opened, true) && mirror.state.take().is_some();
@@ -596,7 +650,29 @@ impl Watching {
                             false => continue,
                         }
                     }
-                    Some(Next::Heard(Heard::Closed(refusal))) => return items.last(self.unled(refusal).await),
+                    Some(Next::Heard(Heard::Closed(closed))) => {
+                        if !has_no_publisher(&closed) {
+                            return items.last(closed);
+                        }
+                        over.set(self.over(closed).fuse());
+                        subscription = match self.open(self.announces()).await {
+                            Ok(request) => request,
+                            Err(refusal) => return items.last(refusal),
+                        };
+                        let was_told = mirror.state.is_some();
+                        mirror.subscribed_again();
+                        match was_told {
+                            true => SessionItem::Reopening,
+                            false => continue,
+                        }
+                    }
+                    Some(Next::Heard(Heard::Announce { track, up: true, .. })) if track.name == self.state.name => {
+                        subscription = match self.open(self.subscribe()).await {
+                            Ok(request) => request,
+                            Err(refusal) => return items.last(refusal),
+                        };
+                        continue;
+                    }
                     Some(Next::Heard(_)) => continue,
                     Some(Next::Data(Data::GroupEnd { group, .. })) => {
                         mirror.pieces.ended(group);

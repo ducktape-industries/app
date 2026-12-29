@@ -99,6 +99,19 @@ pub(in crate::runtime) fn read_request(stream: &mut std::net::TcpStream) -> (Str
     (request, body)
 }
 
+/// The request line on `stream`, which stays unread.
+fn asked_line(stream: &std::net::TcpStream) -> String {
+    let mut head = [0; 256];
+    loop {
+        let read = stream.peek(&mut head).unwrap_or(0);
+        let whole = head[..read].windows(2).position(|pair| pair == b"\r\n");
+        if read == 0 || read == head.len() || whole.is_some() {
+            return String::from_utf8_lossy(&head[..whole.unwrap_or(read)]).into_owned();
+        }
+        std::thread::yield_now();
+    }
+}
+
 /// A fake node's answer on `stream`: `status`, then `body`.
 pub(in crate::runtime) fn respond(stream: &mut std::net::TcpStream, status: &str, body: &[u8]) {
     use std::io::Write as _;
@@ -116,6 +129,10 @@ pub(in crate::runtime) fn respond(stream: &mut std::net::TcpStream, status: &str
 pub(super) enum Mode {
     /// `200 OK` with the body, at once.
     Answer(Vec<u8>),
+    /// `200 OK` with what this makes of the request's body, at once.
+    Reads(std::sync::Arc<dyn Fn(Vec<u8>) -> Vec<u8> + Send + Sync>),
+    /// Hands the connection over with its request unread: a socket the test holds.
+    Opens(std::sync::Arc<dyn Fn(std::net::TcpStream) + Send + Sync>),
     /// The status with an empty body, at once.
     Refuse(&'static str),
     /// `200 OK` with the body once the hold is over: a recovering node.
@@ -170,7 +187,13 @@ pub(super) fn fake_node(routes: Vec<(&'static str, Mode)>) -> FakeNode {
 /// One connection to a [`FakeNode`]: its route's mode, played out.
 fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
     use std::io::{Read as _, Write as _};
-    let (line, _) = read_request(&mut stream);
+    let asked = asked_line(&stream);
+    let is_asked = |route: &str| (asked.split(' ').nth(1)).is_some_and(|at| at.starts_with(route));
+    let opens = routes.iter().find(|(route, _)| is_asked(route));
+    if let Some((_, Mode::Opens(serves))) = opens {
+        return serves(stream);
+    }
+    let (line, body) = read_request(&mut stream);
     let path = line.split(' ').nth(1).unwrap_or_default();
     if path == noded_client::wire::route::CAPABILITIES {
         return respond(&mut stream, "404 Not Found", b"");
@@ -182,7 +205,9 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
     let hung_up =
         |stream: &mut std::net::TcpStream| while matches!(stream.read(&mut [0; 64]), Ok(1..)) {};
     match mode {
-        Mode::Answer(body) => respond(&mut stream, "200 OK", body),
+        Mode::Answer(answer) => respond(&mut stream, "200 OK", answer),
+        Mode::Reads(answered) => respond(&mut stream, "200 OK", &answered(body)),
+        Mode::Opens(_) => unreachable!("handed over unread"),
         Mode::Refuse(status) => respond(&mut stream, status, b""),
         Mode::After(hold, body) => {
             std::thread::sleep(*hold);

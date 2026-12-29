@@ -1,12 +1,21 @@
+use std::sync::{Arc, mpsc};
+
 use abi::Root;
 use abi::session::{
-    Failure, Keyframe, PRECONF_NAMESPACE, Preconf, Session as Room, Signed, Update, Write, unled,
+    Declared, Failure, Keyframe, PRECONF_NAMESPACE, Preconf, Row, Session as Room, Signed, Tip,
+    Update, Write, unled,
 };
 use commonware_cryptography::{Signer as _, ed25519};
+use noded_client::wire as noded;
+use sessions_contract::{Query, Reply};
+use tokio::sync::watch;
+use wire::methods::refusal;
 
 use super::{Mirror, Missed, Pieces, SessionItem, StateKeys, rooted, said, wire};
 use crate::backend::live as pipe;
-use crate::runtime::kernel::tests::{Mode, fake_node, view};
+use crate::runtime::View;
+use crate::runtime::kernel::handle;
+use crate::runtime::kernel::tests::{Mode, NEVER, fake_node, view, waited};
 
 struct Unasked;
 
@@ -102,11 +111,15 @@ fn signed<T: borsh::BorshSerialize>(key: &ed25519::PrivateKey, body: T) -> Signe
 }
 
 fn keyframe(key: &ed25519::PrivateKey, tick: u64) -> Update {
+    keyframe_of(room(), key, tick)
+}
+
+fn keyframe_of(session: Room, key: &ed25519::PrivateKey, tick: u64) -> Update {
     let state = StateKeys::new();
     Update::Keyframe(signed(
         key,
         Keyframe {
-            session: room(),
+            session,
             tick,
             root: rooted(&state),
             state: Vec::new(),
@@ -411,18 +424,357 @@ fn pieces_past_a_groups_size_or_of_no_update_are_refused() {
 
 #[test]
 fn a_room_no_node_leads_is_refused_with_the_reason_its_node_gave() {
-    let failure = Failure {
-        code: abi::BlobId::Sha256([3; 32]),
-        by: vec![7; 32],
-        height: 9,
-        reason: unled::CODE_MISSING.into(),
-        detail: "this network names no such blob".into(),
-    };
     let unknown = wire::Error::new("unknown_track", "no one publishes this track");
-    let told = said(unknown, &failure);
+    let told = said(unknown, &no_blob());
     assert_eq!(told.code, "unknown_track");
     assert_eq!(
         told.message,
         "no node can run this room (code_missing): this network names no such blob"
     );
+}
+
+type Asked = (pipe::Ask, pipe::Ends);
+
+struct Relay(mpsc::Sender<Asked>);
+
+impl pipe::Session for Relay {
+    fn open(
+        &self,
+        ask: pipe::Ask,
+    ) -> futures::future::BoxFuture<'static, Result<pipe::Request, wire::Error>> {
+        let (request, ends) = pipe::request(|| {});
+        let _ = self.0.send((ask, ends));
+        Box::pin(async move { Ok(request) })
+    }
+}
+
+/// What the sessions role says of the room.
+type Told = (Option<Row>, Option<Failure>);
+
+fn led_by(leader: Option<&ed25519::PrivateKey>) -> Told {
+    let row = Row {
+        declared: Declared {
+            tick_micros: 50_000,
+            commit_every: 60,
+        },
+        leader: leader.map(public),
+        since: 1,
+        commits: 0,
+        tip: Tip {
+            next: 0,
+            root: Root([0; 32]),
+            present: Vec::new(),
+        },
+        redo: Vec::new(),
+        ended: false,
+    };
+    (Some(row), None)
+}
+
+fn no_blob() -> Failure {
+    Failure {
+        code: abi::BlobId::Sha256([3; 32]),
+        by: vec![7; 32],
+        height: 9,
+        reason: unled::CODE_MISSING.into(),
+        detail: "this network names no such blob".into(),
+    }
+}
+
+fn of_the_role(told: &Told, frame: &[u8]) -> Vec<u8> {
+    let frame: noded::Frame = abi::decode(frame).expect("a frame");
+    let reply = match abi::decode::<Query>(&frame.body.payload).expect("the role's query") {
+        Query::Session(_) => Reply::Session(told.0.clone()),
+        Query::Failure(_) => Reply::Failure(told.1.clone()),
+        other => panic!("the watch asks {other:?}"),
+    };
+    abi::encode(&reply)
+}
+
+fn queried(told: &Told, asked: &[u8]) -> Vec<u8> {
+    let query: noded::Query = abi::decode(asked).expect("a query");
+    let noded::Ask::Signed(frame) = query.ask else {
+        panic!("an unsigned query")
+    };
+    abi::encode(&of_the_role(told, &frame))
+}
+
+/// A node's `/v1/watch`: each query on it is answered at once, which `stands` hears, and again as the role moves.
+async fn pushes(
+    stream: std::net::TcpStream,
+    mut role: watch::Receiver<Told>,
+    stands: mpsc::Sender<()>,
+) {
+    use futures::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+    stream.set_nonblocking(true).expect("a socket");
+    let stream = tokio::net::TcpStream::from_std(stream).expect("a socket");
+    let mut socket = (tokio_tungstenite::accept_async(stream).await).expect("a websocket");
+    let mut asked: Vec<(u32, Vec<u8>)> = Vec::new();
+    loop {
+        let (pushed, answers_an_ask) = tokio::select! {
+            heard = socket.next() => {
+                let Some(Ok(heard)) = heard else {
+                    return;
+                };
+                let Message::Binary(heard) = heard else {
+                    continue;
+                };
+                match abi::decode::<noded::Watch>(&heard).expect("an ask") {
+                    noded::Watch::Ask { id, frame } => {
+                        let answer = of_the_role(&role.borrow(), &frame);
+                        asked.push((id, frame));
+                        let outcome = noded::Outcome::Answered(answer);
+                        (noded::Pushed::Answer { id, height: 7, outcome }, true)
+                    }
+                    noded::Watch::Drop { id } => {
+                        asked.retain(|(held, _)| *held != id);
+                        continue;
+                    }
+                }
+            }
+            moved = role.changed() => {
+                if moved.is_err() {
+                    return;
+                }
+                let told = role.borrow_and_update().clone();
+                let answer = |(id, frame): &(u32, Vec<u8>)| {
+                    (*id, noded::Outcome::Answered(of_the_role(&told, frame)))
+                };
+                let block = noded::Pushed::Block {
+                    height: 8,
+                    root: Root([0; 32]),
+                    writes: Vec::new(),
+                    answers: asked.iter().map(answer).collect(),
+                };
+                (block, false)
+            }
+        };
+        let sent = socket.send(Message::Binary(abi::encode(&pushed))).await;
+        if sent.is_err() {
+            return;
+        }
+        if answers_an_ask {
+            let _ = stands.send(());
+        }
+    }
+}
+
+struct Watched {
+    view: View,
+    role: watch::Sender<Told>,
+    stands: mpsc::Receiver<()>,
+    relay: mpsc::Receiver<Asked>,
+    input: Asked,
+}
+
+impl Watched {
+    fn of(told: Told) -> Watched {
+        let role = watch::Sender::new(told);
+        let (stood, stands) = mpsc::channel();
+        let says = role.subscribe();
+        let answers = Mode::Reads(Arc::new(move |asked: Vec<u8>| {
+            queried(&says.borrow(), &asked)
+        }));
+        let moves = role.subscribe();
+        let follows = Mode::Opens(Arc::new(move |stream| {
+            handle().spawn(pushes(stream, moves.clone(), stood.clone()));
+        }));
+        let node = fake_node(vec![
+            (noded::route::QUERY, answers),
+            (noded::route::WATCH, follows),
+            (noded::route::STATUS, Mode::Refuse("404 Not Found")),
+        ])
+        .node;
+        let roles = abi::Roles::from_iter([(abi::role::SESSIONS, "sessions")]);
+        node.client.heard_roles(&roles);
+        node.client.heard(noded::Tip {
+            height: 7,
+            id: [3; 32],
+        });
+        let (opened, relay) = mpsc::channel();
+        let mut view = view();
+        view.connection = crate::runtime::Connection {
+            client: Some(node.client.clone()),
+            network: node.network.clone(),
+            live: Some(Arc::new(Relay(opened))),
+            ..view.connection.clone()
+        };
+        let session = crate::runtime::props(true, "net#1", "ed25519:7", Some(Some(7)), "");
+        let watch = wire::Request {
+            id: 4,
+            kind: "session.watch".into(),
+            payload: wire::encode(&room().room),
+        };
+        view.answer(watch, &Some(session));
+        assert_eq!(view.pending, [], "the watch was refused");
+        let input = relay.recv_timeout(NEVER).expect("the input track goes up");
+        assert!(matches!(input.0, pipe::Ask::Publish { .. }));
+        Watched {
+            view,
+            role,
+            stands,
+            relay,
+            input,
+        }
+    }
+
+    fn hears_the_role(&self) {
+        for _ in ["its row", "its failure"] {
+            (self.stands.recv_timeout(NEVER)).expect("the watch follows the role");
+        }
+    }
+
+    fn asks(&self) -> Asked {
+        (self.relay.recv_timeout(NEVER)).expect("the watch asks the relay")
+    }
+
+    fn subscribes(&self) -> pipe::Ends {
+        let (asked, ends) = self.asks();
+        assert!(
+            matches!(&asked, pipe::Ask::Subscribe { track, .. } if track.name == super::STATE_TRACK),
+            "{asked:?}"
+        );
+        ends
+    }
+
+    fn waits(&self) -> impl Fn(&str) + use<> {
+        let (asked, ends) = self.asks();
+        let pipe::Ask::Watch { namespace } = asked else {
+            panic!("{asked:?}")
+        };
+        move |name| {
+            let announce = pipe::Heard::Announce {
+                track: pipe::Track {
+                    namespace: namespace.clone(),
+                    name: name.into(),
+                },
+                by: 7,
+                mode: pipe::Mode::Stream,
+                up: true,
+            };
+            ends.heard.send(announce).expect("the watch waits");
+        }
+    }
+
+    fn told(&self) -> (Result<SessionItem, wire::Error>, bool) {
+        let mut changes = self.view.replies.changes();
+        loop {
+            let mut events = Vec::new();
+            self.view.replies.drain_into(&mut events);
+            if let Some(event) = events.pop() {
+                assert_eq!(events, [], "one item at a time");
+                let wire::Event::Response { result, done, .. } = event else {
+                    panic!("{event:?}")
+                };
+                let item = result.map(|item| wire::decode(&item).expect("a session's item"));
+                return (item, done);
+            }
+            waited(changes.changed()).expect("the replies are alive");
+        }
+    }
+
+    fn is_told_nothing(&self) -> bool {
+        let mut events = Vec::new();
+        self.view.replies.drain_into(&mut events);
+        events.is_empty()
+    }
+
+    fn hears_the_field(&self, state: &pipe::Ends, leader: &ed25519::PrivateKey, tick: u64) {
+        let subscribed = pipe::Heard::Subscribed {
+            by: 3,
+            mode: pipe::Mode::Stream,
+            latest: Some(0),
+        };
+        state.heard.send(subscribed).expect("the watch listens");
+        let session = Room {
+            program: self.view.program.into(),
+            ..room()
+        };
+        let object = pipe::Data::Object {
+            group: 0,
+            object: 0,
+            body: abi::encode(&keyframe_of(session, leader, tick)),
+        };
+        state.data.try_send(object).expect("the watch reads");
+        let (told, done) = self.told();
+        assert!(
+            matches!(told, Ok(SessionItem::Reset { tick: at, .. }) if at == tick) & !done,
+            "{told:?}"
+        );
+    }
+}
+
+fn closes(track: &pipe::Ends, code: &str) {
+    let closed = pipe::Heard::Closed(wire::Error::new(code, "no one publishes this track"));
+    track.heard.send(closed).expect("the watch listens");
+}
+
+#[test]
+fn a_watch_waits_for_its_leader_to_go_on_air_and_for_the_next_leader_after_it() {
+    let (first, next) = (key(21), key(22));
+    let watched = Watched::of(led_by(Some(&first)));
+    closes(&watched.subscribes(), refusal::UNKNOWN_TRACK);
+    let goes_up = watched.waits();
+    watched.hears_the_role();
+    assert!(watched.is_told_nothing(), "the leader starts the room");
+    assert!(
+        !watched.input.1.heard.is_closed(),
+        "whoever waits is heard by a node that may take the room"
+    );
+    goes_up("input/9");
+    goes_up(super::STATE_TRACK);
+    let state = watched.subscribes();
+    watched.hears_the_field(&state, &first, 4);
+
+    watched.role.send_replace(led_by(None));
+    closes(&state, refusal::PUBLISHER_GONE);
+    assert_eq!(watched.told(), (Ok(SessionItem::Reopening), false));
+    let goes_up = watched.waits();
+    watched.role.send_replace(led_by(Some(&next)));
+    goes_up(super::STATE_TRACK);
+    watched.hears_the_field(&watched.subscribes(), &next, 2);
+}
+
+#[test]
+fn a_watch_ends_once_the_role_says_that_no_node_will_put_its_room_on_air() {
+    let closed_for_good = led_by(None).0.map(|row| Row { ended: true, ..row });
+    let failed = (led_by(None).0, Some(no_blob()));
+    let gone = refusal::PUBLISHER_GONE;
+    for (told, code, why) in [
+        ((None, None), refusal::NO_SESSION, "holds no session"),
+        (
+            (closed_for_good, None),
+            refusal::NO_SESSION,
+            "holds no session",
+        ),
+        (failed, gone, "no such blob"),
+    ] {
+        for is_told_after_its_track in [false, true] {
+            let watched = Watched::of(led_by(Some(&key(21))));
+            let state = watched.subscribes();
+            if !is_told_after_its_track {
+                watched.role.send_replace(told.clone());
+            }
+            closes(&state, gone);
+            if is_told_after_its_track {
+                watched.hears_the_role();
+                assert!(watched.is_told_nothing(), "its leader is still named");
+                watched.role.send_replace(told.clone());
+            }
+            let (over, done) = watched.told();
+            let over = over.expect_err("the watch is over");
+            assert_eq!((over.code.as_str(), done), (code, true));
+            assert!(over.message.contains(why), "{over:?}");
+        }
+    }
+}
+
+#[test]
+fn a_watch_ends_where_its_track_is_refused_whoever_leads() {
+    let watched = Watched::of(led_by(Some(&key(21))));
+    closes(&watched.subscribes(), refusal::NOT_GRANTED);
+    let (over, done) = watched.told();
+    let over = over.expect_err("the watch is over");
+    assert_eq!((over.code.as_str(), done), (refusal::NOT_GRANTED, true));
 }

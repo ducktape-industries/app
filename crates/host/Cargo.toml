@@ -267,7 +267,7 @@ rustc-hash = "2.1"
 finding = { workspace = true, features = ["testkit"] }
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
-# a fake node's changes socket (`runtime/kernel/node/tests.rs`)
+# a fake node's sockets (`runtime/kernel/node/tests.rs`, `runtime/kernel/session/tests.rs`)
 tokio-tungstenite.workspace = true
 # what a signed roster query asks of the access role (`runtime/seat/tests.rs` ProgramsNode)
 access.workspace = true
