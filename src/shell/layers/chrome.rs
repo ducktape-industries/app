@@ -39,7 +39,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
 use ducktape_host::runtime::Seat;
-use ducktape_host::session::{Link, Silence, Standing};
+use ducktape_host::session::{Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -658,18 +658,25 @@ fn away_in_words(said: Option<Words>, ink: &Ink, t: Tongue) -> Div {
 
 /// [`away_in_words`] beside the dot, since when too where there is room for it.
 fn away_beside(bar: &Bar, narrow: bool, ink: &Ink, t: Tongue) -> Option<Div> {
-    let silence = silence_of(bar)?;
-    let said = match narrow {
-        true => silence.caption(&bar.network, t),
-        false => silence.caption_in_full(&bar.network, t),
+    let said = match (reached_for(bar)?, narrow) {
+        (Link::Down(down), _) => Some(down.state(t)),
+        (link, true) => link.silence()?.caption(&bar.network, t),
+        (link, false) => link.silence()?.caption_in_full(&bar.network, t),
     };
     let beside = away_in_words(said, ink, t);
     Some(beside.flex_shrink_0().whitespace_nowrap())
 }
 
-fn silence_of(bar: &Bar) -> Option<&Silence> {
-    let reached_for = bar.away == Some(Away::ReachedFor);
-    bar.link.silence().filter(|_| reached_for)
+fn reached_for(bar: &Bar) -> Option<&Link> {
+    (bar.away == Some(Away::ReachedFor)).then_some(&bar.link)
+}
+
+/// Why the node in use is away, and what comes next, while it is reached for again.
+fn why_it_is_reached_for(bar: &Bar, t: Tongue) -> Option<Words> {
+    match reached_for(bar)? {
+        Link::Down(down) => Some(down.says(&bar.network, t).1),
+        link => link.silence()?.why(&bar.network, t),
+    }
 }
 
 fn accessible_program_name_with_status_and_unread(
@@ -828,8 +835,12 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Stateful<Div>, Option<AnyElement>) {
-        let said = match (bar.connecting, &bar.link) {
+        let said = match (bar.switching, &bar.link) {
             (true, _) => say!(Tongue::of(cx), node_switching),
+            (false, Link::Unheard) => {
+                let t = Tongue::of(cx);
+                say!(t, node_is, state = say!(t, connecting))
+            }
             (false, Link::Connected) => {
                 say!(Tongue::of(cx), node_in_sync)
             }
@@ -848,7 +859,7 @@ impl Chrome {
                 say!(t, node_is, state = down.state(t))
             }
         };
-        let why = silence_of(bar).and_then(|silence| silence.why(&bar.network, Tongue::of(cx)));
+        let why = why_it_is_reached_for(bar, Tongue::of(cx));
         let open = bar.open == Some(Overlay::Menu(Popover::Node));
         let well = {
             let dot = self.dot.clone();

@@ -32,10 +32,7 @@ impl DotSources {
         );
         DotDrawn {
             slot: *reads.read(&self.slot).get(),
-            link: match session.connecting {
-                true => Link::Connected,
-                false => reads.read(&self.rail).link_shown(&session.link),
-            },
+            link: reads.read(&self.rail).link_shown(&session.link),
             motion: prefs.motion,
             dark: prefs.dark(),
         }

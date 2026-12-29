@@ -12,7 +12,7 @@ use crate::shell::ink::{self, Ink, sans, words};
 use crate::shell::{layout, theme};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
-use ducktape_host::session::Silence;
+use ducktape_host::session::{Link, Silence};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -134,12 +134,16 @@ impl Chrome {
                     .truncate()
                     .child(words("sidebar/network", Words::as_is(drawn.network))),
             )
-            .children(drawn.silence.map(|silence| {
+            .children(drawn.away.map(|link| {
                 let circle = loading_circle(px(TURNING), ink.muted);
-                let unexplained = silence == Silence::Unexplained;
+                let said = match &link {
+                    Link::Down(down) => Some(away_in_words(Some(down.state(t)), &ink, t)),
+                    Link::Away(Silence::Unexplained) => Some(away_in_words(None, &ink, t)),
+                    _ => None,
+                };
                 (div().flex().flex_shrink_0().items_center().gap(px(6.)))
                     .child(circle)
-                    .children(unexplained.then(|| away_in_words(None, &ink, t)))
+                    .children(said)
             }))
             .into_any_element()
     }

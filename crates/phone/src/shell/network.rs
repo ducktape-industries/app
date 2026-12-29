@@ -46,7 +46,7 @@ pub(super) fn trouble(
             let said = known.unwrap_or_else(|| say!(t, not_answering_trying_again));
             Some((said, palette.muted()))
         }
-        Link::Connected | Link::Disconnected(_) | Link::Down(_) => {
+        Link::Connected | Link::Unheard | Link::Disconnected(_) | Link::Down(_) => {
             let why = link.lost()?;
             Some((say!(t, disconnected_why, why), palette.danger()))
         }

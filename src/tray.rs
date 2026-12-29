@@ -200,9 +200,16 @@ impl Snapshot {
         };
         let reaching = seen.known.named(&session.reaching);
         let reaching = reaching.said(t);
-        let trouble = match (session.connecting, session.connected, &session.link) {
+        let trouble = match (
+            session.reaches_elsewhere(),
+            session.connected,
+            &session.link,
+        ) {
             (true, _, _) => Some(say!(t, reaching_dots, reaching)),
             (false, false, _) => Some(say!(t, not_connected)),
+            (false, true, Link::Unheard) => {
+                Some(say!(t, reaching_dots, reaching = network.clone()))
+            }
             (false, true, Link::Away(silence)) => {
                 let known = silence.caption(&session.network, t);
                 Some(known.unwrap_or_else(|| say!(t, reconnecting_dots)))

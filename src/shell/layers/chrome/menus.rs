@@ -32,7 +32,7 @@ impl Chrome {
         let breath = pulse(&states.link, drawn.bar.motion, ink, window, cx);
         let retry = match &states.own_node {
             Some(down) => down.press().map(|label| label.said(t)),
-            None => (states.link != Link::Connected).then(|| say!(t, retry_now)),
+            None => (states.link.is_away()).then(|| say!(t, retry_now)),
         };
         let placed = crate::backend::placed(&states.network, &states.connected_rpc);
         let now = crate::runtime::notify::wall();
@@ -446,6 +446,7 @@ fn how_the_node_is(states: &NodeStates, t: Tongue) -> Words {
     match (&states.own_node, &states.link) {
         (Some(down), _) => down.state(t),
         (None, Link::Connected) => say!(t, in_sync),
+        (None, Link::Unheard) => say!(t, connecting),
         (None, Link::Away(silence)) => {
             (silence.caption(&states.network, t)).unwrap_or_else(|| say!(t, reconnecting))
         }

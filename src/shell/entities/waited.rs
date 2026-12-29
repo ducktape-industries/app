@@ -23,10 +23,11 @@ pub(crate) fn waited(key: &KeySeat, link: &Link, account_awaited: bool) -> Optio
     let on_the_node = account_awaited || node_owes_the_key;
     match (link, key) {
         (Link::Down(down), _) if on_the_node => Some(Waited::OwnNode(down.clone())),
-        (Link::Connected, KeySeat::Failed(Unopened::Node(Missed::Otherwise(why)))) => {
-            Some(Waited::Unsaid(why.clone()))
-        }
-        (Link::Connected, _) => None,
+        (
+            Link::Connected | Link::Unheard,
+            KeySeat::Failed(Unopened::Node(Missed::Otherwise(why))),
+        ) => Some(Waited::Unsaid(why.clone())),
+        (Link::Connected | Link::Unheard, _) => None,
         (Link::Disconnected(why), _) if account_awaited => Some(Waited::Unled(why.clone())),
         (away, _) if node_owes_the_key => Some(Waited::Network(away.clone())),
         _ => None,

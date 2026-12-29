@@ -72,7 +72,8 @@ pub(crate) struct Bar {
     pub(crate) debug: bool,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) network: String,
-    pub(crate) connecting: bool,
+    /// Another node than the one in use is reached for.
+    pub(crate) switching: bool,
     pub(crate) link: Link,
     pub(crate) unread: usize,
     pub(crate) standing: Standing,
@@ -142,8 +143,8 @@ pub(crate) struct NetworksDrawn {
 pub(crate) struct HeadDrawn {
     pub(crate) dark: bool,
     pub(crate) network: String,
-    /// The app reaches for its node again: what is known of why it does not answer.
-    pub(crate) silence: Option<Silence>,
+    /// How its node is away, while the app reaches for it again.
+    pub(crate) away: Option<Link>,
 }
 
 /// What lays the parts out: the view in the sidebar's slot, with its seat once the network's programs could be read, and
@@ -196,7 +197,7 @@ impl ChromeSources {
                 debug: prefs.debug,
                 sidebar_width: prefs.sidebar_width,
                 network: session.network.clone(),
-                connecting: session.connecting,
+                switching: session.reaches_elsewhere(),
                 link: reads.read(&self.rail).link_shown(&session.link),
                 unread: reads.read(&self.notifications).unread(),
                 standing: reads.read(&self.account).get().standing(),
@@ -213,7 +214,7 @@ impl ChromeSources {
 
     fn away(&self, reads: &Reads) -> Option<Away> {
         let (session, rail) = (reads.read(&self.session).get(), reads.read(&self.rail));
-        if session.connecting || rail.says_away(&session.link) {
+        if session.reaches_elsewhere() || rail.says_away(&session.link) {
             return None;
         }
         match rail.link_shown(&session.link) {
@@ -223,15 +224,14 @@ impl ChromeSources {
                 true => Away::Refused,
                 false => Away::ReachedFor,
             }),
-            Link::Connected => None,
+            Link::Connected | Link::Unheard => None,
         }
     }
 
-    /// What is known of why the node in use does not answer, while the app reaches for it again.
-    fn silence(&self, reads: &Reads) -> Option<Silence> {
+    /// How the node in use is away, while the app reaches for it again.
+    fn reached_for(&self, reads: &Reads) -> Option<Link> {
         let link = (reads.read(&self.rail)).link_shown(&reads.read(&self.session).get().link);
-        let reached_for = self.away(reads) == Some(Away::ReachedFor);
-        link.silence().filter(|_| reached_for).cloned()
+        (self.away(reads) == Some(Away::ReachedFor)).then_some(link)
     }
 
     fn refused(&self, reads: &Reads) -> Option<Refused> {
@@ -268,7 +268,7 @@ impl ChromeSources {
                 let link = reads.read(&self.rail).link_shown(&session.link);
                 let chain = reads.read(&self.chain);
                 let has_answered = chain.node.is_some();
-                let is_silent = link != Link::Connected;
+                let is_silent = link.is_away();
                 MenuStates::Node(Box::new(NodeStates {
                     heard: (has_answered & is_silent).then_some(chain.heard),
                     link,
@@ -355,7 +355,7 @@ impl ChromeSources {
         HeadDrawn {
             dark: reads.read(&self.prefs).get().dark(),
             network: reads.read(&self.session).get().network.clone(),
-            silence: self.silence(reads),
+            away: self.reached_for(reads),
         }
     }
 
@@ -371,9 +371,9 @@ impl ChromeSources {
             }),
             away: self.away(reads),
             refused: self.refused(reads),
-            silence: self.silence(reads).map(|silence| {
+            silence: self.reached_for(reads).and_then(|link| {
                 let network = reads.read(&self.session).get().network.clone();
-                (network, silence)
+                Some((network, link.silence()?.clone()))
             }),
         }
     }

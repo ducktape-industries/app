@@ -10,7 +10,7 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::ways;
 use noded_client::wire::OnRouter;
 
-use super::super::tests::{Heads, heads, session, source};
+use super::super::tests::{Heads, heads, session, source, status};
 use super::super::{
     Down, Failure, KnownState, Link, Outside, Prefs, Renewal, Session, SessionState, Silence,
     Slice, StatusSource, known_networks, telling,
@@ -1125,11 +1125,7 @@ fn nodes_that_do_not_read_are_shown_as_why_and_keep_neither_the_apps_nor_another
     assert_eq!(shown.down[Path::new(OWN)], down_apart(None));
 }
 
-#[gpui_kit::test]
-fn a_saved_network_whose_node_is_down_says_so_while_its_address_only_hangs(
-    cx: &mut TestAppContext,
-) {
-    cx.executor().allow_parking();
+fn saved_home() {
     crate::backend::note_endpoint(
         crate::backend::RecentEndpoint {
             url: ADDRESS.to_owned(),
@@ -1140,6 +1136,50 @@ fn a_saved_network_whose_node_is_down_says_so_while_its_address_only_hangs(
         },
         None,
     );
+}
+
+#[gpui_kit::test]
+fn a_saved_network_whose_node_comes_up_says_so_until_that_node_first_answers(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    saved_home();
+    let (played, _nodes) = launched_with(holds_home(false), cx);
+    let (answers, first) = oneshot::channel();
+    let first = std::cell::RefCell::new(Some(first));
+    let held: StatusSource = std::rc::Rc::new(move || {
+        let first = first.borrow_mut().take().expect("it was asked twice");
+        Box::pin(async move { Ok(first.await.unwrap()) })
+    });
+    let session = cx.update(session);
+    let (fed, _heads) = heads();
+    session.update(cx, |session, cx| {
+        session.heads_through(fed);
+        session.connect_through(ADDRESS.to_owned(), held, cx)
+    });
+    cx.run_until_parked();
+    let unheard = link(&session, cx);
+    assert_eq!(unheard, Link::Unheard, "it may have run all along");
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(Down::ComingUp(None)));
+    played.served();
+    let status = crate::backend::NodeStatus {
+        network: "home-net".to_owned(),
+        time: 7,
+        ..status(9)
+    };
+    assert!(answers.send(status).is_ok(), "nobody waits for its answer");
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Connected);
+}
+
+#[gpui_kit::test]
+fn a_saved_network_whose_node_is_down_says_so_while_its_address_only_hangs(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    saved_home();
     let (played, _nodes) = launched_beside(apart(Stands::Runs), cx);
     let session = cx.update(session);
     let never: StatusSource = std::rc::Rc::new(|| Box::pin(std::future::pending()));
@@ -1147,7 +1187,7 @@ fn a_saved_network_whose_node_is_down_says_so_while_its_address_only_hangs(
         session.connect_through(ADDRESS.to_owned(), never, cx)
     });
     cx.run_until_parked();
-    assert_eq!(link(&session, cx), Link::Connected);
+    assert_eq!(link(&session, cx), Link::Unheard);
     played.looked(refused_apart());
     cx.run_until_parked();
     assert_eq!(link(&session, cx), Link::Down(down_apart(None)));

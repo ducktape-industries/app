@@ -1226,6 +1226,7 @@ fn a_saved_network_lands_on_the_desk_before_its_node_answers(cx: &mut TestAppCon
     });
     let presumed = state(&session, cx);
     assert!(presumed.connected && presumed.connecting, "{presumed:?}");
+    assert_eq!(presumed.link, Link::Unheard, "nothing answered yet");
     assert_eq!(
         presumed.chain,
         crate::runtime::chain_named("testkit", &[0; 32])

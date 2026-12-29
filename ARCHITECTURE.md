@@ -1391,6 +1391,11 @@ program are off the desk (`Layout::on_the_desk`, `src/ui/layout.rs`, which
 alone answers what is drawn, covered and in front). The panes are back once a
 read lists the programs; the app's own (Settings, Help, a file) stay throughout.
 
+A network this device knows opens as it last knew it, before its node was heard.
+Until the first answer nothing says that it is connected (`Link::Unheard`): the
+dot is grey and breathes, and the rows wait. Where this computer runs that node
+and the node has yet to serve, the sidebar's head or the bar says that it starts.
+
 In use, a node that is away is quiet words: the app reaches for it again by
 itself. They say as much as this device found out and no more, and what a person
 may try where that would help (`Silence`, `crates/host/src/session/silence.rs`,

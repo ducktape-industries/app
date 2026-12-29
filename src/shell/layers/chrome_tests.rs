@@ -219,6 +219,44 @@ fn a_node_of_this_computer_that_is_down_is_said_with_the_press_that_brings_it_ba
 }
 
 #[gpui_kit::test]
+fn a_network_that_opens_is_in_sync_only_once_its_node_answered(cx: &mut TestAppContext) {
+    let (app, key, _, mut native) = console(cx);
+    listed(&app, Roster::listing(&["chrome-unheard"]), &mut native);
+    app.session.update(&mut native, |session, cx| {
+        let state = session.get().clone();
+        let opening = SessionState {
+            connected: true,
+            connecting: true,
+            reaching: state.connected_rpc.clone(),
+            ..state
+        };
+        session.seed(opening, cx)
+    });
+    let dot = |native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            let own = app.windows.read(cx).own(key).unwrap();
+            own.dot_drawn.read(cx).get().link.clone()
+        })
+    };
+    let comes_up = Link::Down(Down::ComingUp(None));
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
+        draw_as(&app, layout, &mut native);
+        for (link, said) in [
+            (Link::Unheard, "Node: connecting"),
+            (comes_up.clone(), "Node: starting"),
+            (Link::Connected, "Node: in sync"),
+        ] {
+            linked(&app, link.clone(), &mut native);
+            let shown = drawn(&mut native);
+            assert!(named(&shown, said), "{layout:?}: {said}: {shown:?}");
+            assert_eq!(dot(&mut native), link, "{layout:?}: another dot");
+            let starts = named(&shown, "Starting");
+            assert_eq!(starts, link == comes_up, "{layout:?}: {shown:?}");
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn a_bare_desk_waits_for_its_programs_with_the_mark_alone(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
     pane(&view, PaneMessage::Close(0), &mut native);

@@ -1541,8 +1541,10 @@ fn unreached(session: &SessionState) -> Option<Phrase> {
         Link::Away(_) | Link::Disconnected(_) | Link::Down(_) => {
             Some(phrase!(your_node_stopped_answering_ducktape))
         }
-        Link::Connected if given_up & !session.error.is_empty() => Some(session.error.clone()),
-        Link::Connected => None,
+        Link::Connected | Link::Unheard if given_up & !session.error.is_empty() => {
+            Some(session.error.clone())
+        }
+        Link::Connected | Link::Unheard => None,
     }
 }
 

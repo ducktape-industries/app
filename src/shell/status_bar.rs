@@ -1,6 +1,6 @@
 //! `pulse`, the node's status dot: green and still while the node answers, grey and breathing
-//! while it is reached for, red and still where it cannot be; the bar's (`layers::StatusDot`),
-//! the node menu's and the disconnected row's (`layers::Notices`).
+//! until it first does and while it is reached for again, red and still where it cannot be; the
+//! bar's (`layers::StatusDot`), the node menu's and the disconnected row's (`layers::Notices`).
 
 use super::ink::Ink;
 use ducktape_host::session::Link;
@@ -14,7 +14,7 @@ fn said_by_the_dot(link: &Link, ink: &Ink) -> (Hsla, Option<Breath>) {
     let lost = (ink.danger, None);
     match link {
         Link::Connected => (ink.ok, None),
-        Link::Away(_) => reached_for,
+        Link::Unheard | Link::Away(_) => reached_for,
         Link::Disconnected(_) => lost,
         Link::Down(down) => match down.waits_for_a_press() {
             true => lost,
@@ -70,6 +70,7 @@ mod tests {
     fn a_dot_breathes_only_while_the_node_is_reached_for() {
         let ink = Ink::of(Default::default(), false);
         let breathes = |link| said_by_the_dot(&link, &ink).1.is_some();
+        assert!(breathes(Link::Unheard));
         assert!(breathes(Link::Away(Silence::Unexplained)));
         assert!(breathes(Link::Away(Silence::Offline)));
         assert!(breathes(Link::Down(Down::Starting(None))));

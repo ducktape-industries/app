@@ -301,18 +301,14 @@ impl Rail {
         self.rows.is_empty() && self.list.says_away(link)
     }
 
-    /// `link` as a window says it: the node is away too while its programs are not read, and one of this computer that
-    /// comes back by itself is reached for again as any other is.
+    /// `link` as a window says it: the node is away too while its programs are not read.
     pub fn link_shown(&self, link: &super::Link) -> super::Link {
         use super::{Link, Silence};
         let asked_again = self.list == ProgramList::AskedAgain;
         match (self.says_away(link), link) {
             (_, Link::Away(_)) => link.clone(),
             (true, _) if asked_again => Link::Away(Silence::Unexplained),
-            (true, Link::Connected) => Link::Away(Silence::Unexplained),
-            (false, Link::Down(down)) if !down.waits_for_a_press() => {
-                Link::Away(Silence::Unexplained)
-            }
+            (true, Link::Connected | Link::Unheard) => Link::Away(Silence::Unexplained),
             _ => link.clone(),
         }
     }
