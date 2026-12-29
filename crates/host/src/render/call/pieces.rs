@@ -750,6 +750,7 @@ impl Microphone {
                 Woke::Asked(Mic::Muted(true)) => {
                     capture = None;
                     self.feed.set_muted(true);
+                    self.feed.set_status(Status::Starting, Phrase::default());
                 }
                 Woke::Asked(Mic::Muted(false)) => {
                     self.feed.set_muted(false);

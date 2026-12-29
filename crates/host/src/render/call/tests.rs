@@ -263,6 +263,30 @@ fn a_microphone_is_let_in_and_muted_with_nobody_looking(cx: &mut gpui_kit::TestA
 }
 
 #[gpui_kit::test]
+fn a_muted_microphone_no_longer_says_its_device_is_open(cx: &mut gpui_kit::TestAppContext) {
+    let tree = seen_by_no_window(cx);
+    let feed = Arc::<MicFeed>::default();
+    let (tell, asked) = mpsc::unbounded();
+    let nowhere = Some("no-such-microphone".into());
+    let microphone = Microphone {
+        io: voice::hold(Named::default().opened(&nowhere, &None)),
+        feed: feed.clone(),
+        publication: HostLive::silent().publish(&track("voice/3"), Mode::Datagram, VOICE_PRIORITY),
+        teller: tree.update(cx, |tree, cx| tree.calls.teller(cx)),
+        muted: false,
+        tell: tell.clone(),
+    };
+    let its_name = Phrase::as_is("desk microphone");
+    for asks in [Mic::Status(Status::Live, its_name), Mic::Muted(true)] {
+        tell.unbounded_send(asks).unwrap();
+    }
+    let (_running, ended) = oneshot::channel();
+    let ran_out = microphone.sent(asked, ended).now_or_never();
+    assert!(ran_out.is_none());
+    assert_eq!(feed.status(), (Status::Starting, Phrase::default()));
+}
+
+#[gpui_kit::test]
 fn whoever_is_put_elsewhere_in_the_view_goes_on_being_heard(cx: &mut gpui_kit::TestAppContext) {
     let tree = seen_by_no_window(cx);
     let everyone = |place| {
