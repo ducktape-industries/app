@@ -7,6 +7,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::ways::tests::{Linking, NODE, elsewhere, status_of};
+use crate::ways::{Opener, hold, release};
 use crate::wire::{
     Change, LaneCall, Outcome, SessionAsk, SessionAsked, SessionTold, Told, Watch, Writes,
     capabilities,
@@ -19,12 +21,23 @@ struct Node {
     away: AtomicBool,
     older: AtomicBool,
     holds: AtomicBool,
+    holds_sessions: AtomicBool,
     held: tokio::sync::Notify,
     lets_go: tokio::sync::Notify,
     asked: AtomicUsize,
     sessions: AtomicUsize,
     others: AtomicUsize,
     drops: tokio::sync::Notify,
+    left: tokio::sync::Notify,
+}
+
+impl Node {
+    async fn held_by(&self, holds: &AtomicBool) {
+        if holds.swap(false, Ordering::SeqCst) {
+            self.held.notify_one();
+            self.lets_go.notified().await;
+        }
+    }
 }
 
 async fn serving() -> (String, Arc<Node>) {
@@ -60,6 +73,13 @@ async fn taken(stream: &mut TcpStream) {
     }
 }
 
+async fn answered(mut stream: TcpStream, body: &[u8]) {
+    let length = body.len();
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+}
+
 async fn answering(mut stream: TcpStream, node: Arc<Node>) {
     let line = asked(&stream).await;
     if line.starts_with("GET /v1/capabilities ") {
@@ -67,27 +87,23 @@ async fn answering(mut stream: TcpStream, node: Arc<Node>) {
         if node.away.swap(false, Ordering::SeqCst) {
             return;
         }
-        if node.holds.swap(false, Ordering::SeqCst) {
-            node.held.notify_one();
-            node.lets_go.notified().await;
-        }
+        node.held_by(&node.holds).await;
         taken(&mut stream).await;
         let served = match node.older.load(Ordering::SeqCst) {
             true => abi::encode(&Vec::<String>::new()),
             false => abi::encode(&capabilities::served()),
         };
-        let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            served.len()
-        );
-        stream.write_all(head.as_bytes()).await.unwrap();
-        stream.write_all(&served).await.unwrap();
-        return;
+        return answered(stream, &served).await;
+    }
+    if line.starts_with("GET /v1/status ") {
+        taken(&mut stream).await;
+        return answered(stream, &status_of(NODE)).await;
     }
     if !line.starts_with("GET /v1/session ") {
         node.others.fetch_add(1, Ordering::SeqCst);
         return;
     }
+    node.held_by(&node.holds_sessions).await;
     node.sessions.fetch_add(1, Ordering::SeqCst);
     let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
     loop {
@@ -96,6 +112,7 @@ async fn answering(mut stream: TcpStream, node: Arc<Node>) {
             () = node.drops.notified() => return,
         };
         let Some(Ok(Message::Binary(ask))) = message else {
+            node.left.notify_one();
             return;
         };
         let SessionAsk { id, asked, .. } = abi::decode(&ask).unwrap();
@@ -399,6 +416,74 @@ async fn a_node_that_does_not_say_what_it_serves_leaves_no_follow_on_a_socket_of
     assert!(client.watch("chat", Writes::Every).await.is_ok());
     assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
     assert_eq!(node.others.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn what_is_followed_goes_on_over_a_nodes_way_once_its_link_stands_and_back_once_it_falls() {
+    let (base, address) = serving().await;
+    let (over, way) = serving().await;
+    let base = elsewhere(&base);
+    let linking = Linking::to(&over);
+    let opener: Arc<dyn Opener> = linking.clone();
+    hold(&base, opener.clone(), NODE);
+    let client = Client::new(&base);
+    let mut heads = client.heads_kept().await.unwrap();
+    assert_eq!(heads.next().await.unwrap().unwrap(), head(7));
+    let (_, mut pushed) = client.watch("chat", Writes::Every).await.unwrap();
+    let mut changes = client.changes("forge").await.unwrap();
+    let of_one_process = client.heads_of_one_process().await.unwrap();
+    let sessions = || [&address, &way].map(|node| node.sessions.load(Ordering::SeqCst));
+    assert_eq!(sessions(), [1, 0]);
+
+    linking.stands.send_replace(true);
+    let ended = pushed.next().await;
+    assert!(matches!(ended, Some(Err(Error::Transport(_)))), "{ended:?}");
+    assert!(pushed.next().await.is_none());
+    assert_eq!(heads.next().await.unwrap().unwrap(), head(7), "they go on");
+    assert!(client.watch("chat", Writes::Every).await.is_ok());
+    let mut ends = of_one_process.skip_while(|head| std::future::ready(head.is_ok()));
+    assert!(matches!(ends.next().await, Some(Err(_))));
+    drop(ends);
+    assert_eq!(sessions(), [1, 1]);
+
+    let heard_out = futures::poll!(changes.next());
+    assert!(heard_out.is_pending(), "{heard_out:?}");
+    drop(changes);
+    address.left.notified().await;
+
+    linking.stands.send_replace(false);
+    assert_eq!(
+        heads.next().await.unwrap().unwrap(),
+        head(7),
+        "they go back"
+    );
+    assert_eq!(sessions(), [2, 1]);
+    way.left.notified().await;
+    release(&base, &opener);
+}
+
+#[tokio::test]
+async fn a_session_held_as_it_opens_at_the_address_opens_over_the_way_once_its_link_stands() {
+    let held_at: [fn(&Node) -> &AtomicBool; 2] = [|node| &node.holds, |node| &node.holds_sessions];
+    for holds in held_at {
+        let (base, address) = serving().await;
+        let (over, way) = serving().await;
+        let base = elsewhere(&base);
+        let linking = Linking::to(&over);
+        let opener: Arc<dyn Opener> = linking.clone();
+        hold(&base, opener.clone(), NODE);
+        let client = Client::new(&base);
+        holds(&address).store(true, Ordering::SeqCst);
+        let mut waits = Box::pin(client.heads_kept());
+        assert!(futures::poll!(&mut waits).is_pending());
+        address.held.notified().await;
+        linking.stands.send_replace(true);
+        let mut heads = waits.await.unwrap();
+        assert_eq!(heads.next().await.unwrap().unwrap(), head(7));
+        let sessions = [&address, &way].map(|node| node.sessions.load(Ordering::SeqCst));
+        assert_eq!(sessions, [0, 1]);
+        release(&base, &opener);
+    }
 }
 
 #[tokio::test]

@@ -52,10 +52,15 @@ async fn a_connection_crosses_to_the_opened_stream_both_ways() {
     assert_eq!(answer, b"answer");
 }
 
+fn over(opens: mpsc::UnboundedSender<Opening>) -> Ways {
+    let (_, reported) = watch::channel(Reaching::Seeking);
+    Ways { opens, reported }
+}
+
 #[tokio::test]
 async fn a_way_opened_carries_the_stream_its_reach_answers_with() {
     let (opens, mut opened) = mpsc::unbounded_channel::<Opening>();
-    let opening = tokio::spawn(Ways(opens).open());
+    let opening = tokio::spawn(over(opens).open());
     let (near, mut far) = tokio::io::duplex(64);
     let answer = opened.recv().await.unwrap();
     assert!(answer.send(Ok(near)).is_ok());
@@ -72,7 +77,7 @@ async fn a_way_opened_carries_the_stream_its_reach_answers_with() {
 async fn a_way_whose_reach_has_stopped_opens_nothing() {
     let (opens, opened) = mpsc::unbounded_channel::<Opening>();
     drop(opened);
-    let Err(stopped) = Ways(opens).open().await else {
+    let Err(stopped) = over(opens).open().await else {
         panic!("a stopped reach opened a way");
     };
     assert_eq!(stopped.to_string(), "this device's reach has stopped");
@@ -274,7 +279,10 @@ fn away(
     let kept = kept(context, device, known, opened, leaves, sockets, report);
     tokio::spawn(kept);
     Away {
-        opener: Ways(opens),
+        opener: Ways {
+            opens,
+            reported: reported.clone(),
+        },
         learned,
         again,
         reported,
@@ -452,13 +460,13 @@ fn a_device_that_moved_seeks_its_node_while_its_old_link_still_counts() {
             .unwrap();
         let nowhere = Router::new(Kind::Cone, ELSEWHERE, &Internet::default());
         let moving = host.clone();
-        let mut away = away(&context, invited(&home), move || Ok(host.clone().into()));
+        let away = away(&context, invited(&home), move || Ok(host.clone().into()));
         let mut way = away.opener.open().await.unwrap();
         answered(&mut way).await;
-        away.reported.wait_for(linked).await.unwrap();
+        away.opener.links(true).await;
         moving.moves_behind(&nowhere).unwrap();
-        let sought = away.reported.wait_for(|now| !linked(now)).await.unwrap();
-        assert_eq!(*sought, Reaching::Seeking);
+        away.opener.links(false).await;
+        assert_eq!(*away.reported.borrow(), Reaching::Seeking);
         let mut read = [0];
         let ended = tokio::select! {
             biased;

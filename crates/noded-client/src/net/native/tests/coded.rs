@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use super::super::*;
 use crate::Client;
 use crate::ways::tests::unanswered;
-use crate::ways::{Opened, hold, release};
+use crate::ways::{Links, Opened, hold, release};
 
 const ID: BlobId = BlobId::Sha256([0; 32]);
 
@@ -77,6 +77,10 @@ impl Opener for Answering {
             piece(&mut far, b"").await;
         });
         Box::pin(async move { Ok(Box::new(near) as Box<dyn Carried>) })
+    }
+
+    fn links(&self, _: bool) -> Links {
+        Box::pin(std::future::pending())
     }
 }
 

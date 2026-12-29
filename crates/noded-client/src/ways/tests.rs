@@ -4,16 +4,17 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::{Notify, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Carried, Opened, Opener, Route, answers_at, hold, let_go, of, release};
-use crate::endpoint::{address_now, port_now};
+use super::{Carried, Links, Opened, Opener, Route, answers_at, hold, let_go, of, release};
+use crate::endpoint::{address_now, host_of, port_now};
 use crate::wire::Status;
 use crate::words::Told;
 use crate::{Client, Error};
 use ducktape_locale::Tongue;
 
-const NODE: [u8; 32] = [7; 32];
+pub(crate) const NODE: [u8; 32] = [7; 32];
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\nconnection: close\r\n\r\nway";
 
 pub(crate) fn unanswered() -> String {
@@ -21,6 +22,50 @@ pub(crate) fn unanswered() -> String {
     let port = NEXT.fetch_add(1, Ordering::Relaxed);
     assert!(port < 7, "port {port} has a service of its own");
     format!("http://127.0.0.1:{port}")
+}
+
+/// What an opener that says nothing of its link answers.
+fn untold() -> Links {
+    Box::pin(std::future::pending())
+}
+
+/// A link that stands while the test says so, each stream over it a connection to `at`.
+pub(crate) struct Linking {
+    at: String,
+    pub(crate) stands: watch::Sender<bool>,
+}
+
+impl Linking {
+    pub(crate) fn to(base: &str) -> Arc<Linking> {
+        Arc::new(Linking {
+            at: host_of(base).to_owned(),
+            stands: watch::Sender::new(false),
+        })
+    }
+}
+
+impl Opener for Linking {
+    fn open(&self) -> Opened {
+        let stands = *self.stands.borrow();
+        let at = stands.then(|| self.at.clone());
+        Box::pin(async move {
+            let at = at.ok_or_else(|| io::Error::other("no link stands"))?;
+            let stream = tokio::net::TcpStream::connect(at).await?;
+            Ok(Box::new(stream) as Box<dyn Carried>)
+        })
+    }
+
+    fn links(&self, stands: bool) -> Links {
+        let mut told = self.stands.subscribe();
+        Box::pin(async move {
+            let _ = told.wait_for(|now| *now == stands).await;
+        })
+    }
+}
+
+/// `base` as the address of another computer: it leads here, and is none of the names this one goes by.
+pub(crate) fn elsewhere(base: &str) -> String {
+    base.replace("127.0.0.1", "0.0.0.0")
 }
 
 struct Answering;
@@ -35,6 +80,10 @@ impl Opener for Answering {
         });
         Box::pin(async move { Ok(Box::new(near) as Box<dyn Carried>) })
     }
+
+    fn links(&self, _: bool) -> Links {
+        untold()
+    }
 }
 
 struct Unopened;
@@ -42,6 +91,10 @@ struct Unopened;
 impl Opener for Unopened {
     fn open(&self) -> Opened {
         Box::pin(async { Err(io::Error::other("no stream opens")) })
+    }
+
+    fn links(&self, _: bool) -> Links {
+        untold()
     }
 }
 
@@ -51,6 +104,10 @@ impl Opener for Stopped {
     fn open(&self) -> Opened {
         let said = crate::sentences::node_closed_session;
         Box::pin(async move { Err(io::Error::other(Told(said))) })
+    }
+
+    fn links(&self, _: bool) -> Links {
+        untold()
     }
 }
 
@@ -118,7 +175,7 @@ fn an_older_way_let_go_leaves_the_newer_way_of_its_base() {
     assert!(of(base).is_none());
 }
 
-fn status_of(node: [u8; 32]) -> Vec<u8> {
+pub(crate) fn status_of(node: [u8; 32]) -> Vec<u8> {
     abi::encode(&Status {
         network: "n".into(),
         time: 1,
@@ -183,6 +240,132 @@ async fn an_address_the_node_answers_at_carries_the_base() {
     let status = Client::new(base.clone()).status().await.unwrap();
     assert_eq!(status.identity, NODE);
     assert_eq!(of(&base).unwrap().route(), Route::Address);
+    release(&base, &opener);
+}
+
+#[tokio::test]
+async fn a_node_read_at_its_address_is_read_over_its_way_from_when_the_link_stands_until_it_falls()
+{
+    let base = elsewhere(&address_answering("200 OK", status_of(NODE)).await);
+    let linking = Linking::to(&address_answering("200 OK", b"way".to_vec()).await);
+    let opener: Arc<dyn Opener> = linking.clone();
+    hold(&base, opener.clone(), NODE);
+    let way = of(&base).unwrap();
+    let client = Client::new(base.clone());
+    let tip = format!("{base}/v1/tip");
+    let read = || async {
+        let answer = client.http().get(&tip).await.unwrap();
+        answer.bytes().await.unwrap()
+    };
+    assert_eq!(read().await.as_ref(), status_of(NODE));
+    assert_eq!(way.route(), Route::Address);
+
+    linking.stands.send_replace(true);
+    way.taken(Route::Way).await;
+    assert_eq!(read().await.as_ref(), b"way");
+
+    way.took(Route::Address);
+    way.taken(Route::Way).await;
+
+    linking.stands.send_replace(false);
+    way.taken(Route::Undecided).await;
+    assert_eq!(read().await.as_ref(), status_of(NODE));
+    release(&base, &opener);
+}
+
+/// The address of a node that says `status`, where it says any, and holds whatever else it is asked, telling each.
+async fn holding(status: Option<Vec<u8>>) -> (String, Arc<Notify>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let holds = Arc::new(Notify::new());
+    let told = holds.clone();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut asked = [0; 12];
+            if stream.read_exact(&mut asked).await.is_err() {
+                continue;
+            }
+            let is_said = asked.as_slice() == b"GET /v1/stat";
+            match status.as_deref().filter(|_| is_said) {
+                Some(status) => answered(stream, "200 OK", status).await,
+                None => {
+                    held.push(stream);
+                    told.notify_one();
+                }
+            }
+        }
+    });
+    (base, holds)
+}
+
+async fn is_held<T>(asked: &mut (impl Future<Output = T> + Unpin), holds: &Notify) {
+    tokio::select! {
+        _ = asked => panic!("nothing is answered there"),
+        () = holds.notified() => {}
+    }
+}
+
+async fn heard(asked: impl Future<Output = crate::Result<crate::net::Answer>>) -> Vec<u8> {
+    let answer = asked.await.unwrap();
+    answer.bytes().await.unwrap().to_vec()
+}
+
+#[tokio::test]
+async fn a_read_held_at_the_address_is_asked_over_the_way_once_its_link_stands_and_a_write_is_not()
+{
+    let (address, holds) = holding(Some(status_of(NODE))).await;
+    let base = elsewhere(&address);
+    let linking = Linking::to(&address_answering("200 OK", b"way".to_vec()).await);
+    let opener: Arc<dyn Opener> = linking.clone();
+    hold(&base, opener.clone(), NODE);
+    let client = Client::new(base.clone());
+    let url = format!("{base}/v1/asked");
+    let mut read = Box::pin(client.http().read_with(&url, &[], b"ask".to_vec()));
+    is_held(&mut read, &holds).await;
+    let mut write = Box::pin(client.http().post(&url, b"op".to_vec()));
+    is_held(&mut write, &holds).await;
+    linking.stands.send_replace(true);
+    assert_eq!(heard(read).await, b"way");
+    assert!(
+        futures::poll!(&mut write).is_pending(),
+        "it may have been done"
+    );
+    release(&base, &opener);
+}
+
+#[tokio::test]
+async fn a_read_waits_for_no_status_the_address_holds_once_the_link_stands() {
+    let (address, holds) = holding(None).await;
+    let base = elsewhere(&address);
+    let linking = Linking::to(&address_answering("200 OK", b"way".to_vec()).await);
+    let opener: Arc<dyn Opener> = linking.clone();
+    hold(&base, opener.clone(), NODE);
+    let client = Client::new(base.clone());
+    let url = format!("{base}/v1/tip");
+    let mut read = Box::pin(client.http().get(&url));
+    is_held(&mut read, &holds).await;
+    linking.stands.send_replace(true);
+    assert_eq!(heard(read).await, b"way");
+    release(&base, &opener);
+}
+
+#[tokio::test]
+async fn a_read_over_a_way_whose_link_falls_is_asked_at_the_address() {
+    let (far, holds) = holding(Some(status_of(NODE))).await;
+    let base = elsewhere(&address_answering("200 OK", status_of(NODE)).await);
+    let linking = Linking::to(&far);
+    let opener: Arc<dyn Opener> = linking.clone();
+    hold(&base, opener.clone(), NODE);
+    linking.stands.send_replace(true);
+    of(&base).unwrap().taken(Route::Way).await;
+    let client = Client::new(base.clone());
+    let url = format!("{base}/v1/tip");
+    let mut read = Box::pin(client.http().get(&url));
+    is_held(&mut read, &holds).await;
+    linking.stands.send_replace(false);
+    assert_eq!(heard(read).await, status_of(NODE));
     release(&base, &opener);
 }
 
@@ -329,6 +512,10 @@ impl Opener for ServingLive {
             while let Some(Ok(_)) = session.next().await {}
         });
         Box::pin(async move { Ok(Box::new(near) as Box<dyn Carried>) })
+    }
+
+    fn links(&self, _: bool) -> Links {
+        untold()
     }
 }
 

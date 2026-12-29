@@ -100,7 +100,7 @@ impl Process {
         rt::task::spawn(async move {
             let opened = tokio::select! {
                 () = follow.closed() => return,
-                opened = rpc.heads_kept() => opened,
+                opened = rpc.heads_of_one_process() => opened,
             };
             let mut heads = match opened {
                 Ok(heads) => heads,
@@ -1777,10 +1777,10 @@ impl Link {
             #[cfg(not(feature = "browser"))]
             Link::Ws {
                 socket,
-                route,
+                mut route,
                 queue,
                 controls,
-            } => run_ws(*socket, route, queue, controls, conn),
+            } => run_ws(*socket, route.leaves(), route, queue, controls, conn),
             #[cfg(feature = "browser")]
             Link::Ws {
                 socket,
@@ -1795,11 +1795,14 @@ impl Link {
 /// and a ping every [`KEEP_ALIVE`], so no proxy on the way sees the socket
 /// idle (Cloudflare's tunnel closes one after about two minutes). In:
 /// frames, and the session ends after [`IDLE`] with nothing heard, the
-/// node's pongs included: the QUIC path's keep-alive and idle limit. The
-/// close ends the writer at once, with the socket's close frame.
+/// node's pongs included: the QUIC path's keep-alive and idle limit. It ends
+/// too once the socket `leaves`, another way leading to its node now, and the
+/// next request opens it there. The close ends the writer at once, with the
+/// socket's close frame.
 #[cfg(not(feature = "browser"))]
 fn run_ws<S, Route>(
     socket: tokio_tungstenite::WebSocketStream<S>,
+    mut leaves: rt::BoxStream<'static, ()>,
     route: Route,
     mut queue: WsQueue,
     mut controls: mpsc::UnboundedReceiver<Control>,
@@ -1834,7 +1837,11 @@ fn run_ws<S, Route>(
         let _held = route;
         let conn = reader;
         let why = loop {
-            let bytes = match tokio::time::timeout(IDLE, stream.next()).await {
+            let heard = tokio::select! {
+                heard = tokio::time::timeout(IDLE, stream.next()) => heard,
+                Some(()) = leaves.next() => break Close::ConnectionChanged,
+            };
+            let bytes = match heard {
                 Ok(Some(Ok(Message::Binary(bytes)))) => bytes,
                 Ok(Some(Ok(Message::Close(Some(close))))) => {
                     tracing::info!(target: "ducktape::app", event = "live_session", reason = %close.reason, "the node closes a live session");

@@ -969,6 +969,10 @@ impl ways::Opener for Unopened {
     fn open(&self) -> ways::Opened {
         Box::pin(async { Err(std::io::Error::other("no stream opens")) })
     }
+
+    fn links(&self, _: bool) -> ways::Links {
+        Box::pin(std::future::pending())
+    }
 }
 
 #[gpui_kit::test]

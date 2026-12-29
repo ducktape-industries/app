@@ -31,6 +31,7 @@
     "phone": "phone",
     "program_on_network_answered_in": "{program} on {network} answered in a shape this app does not read.",
     "sent_but_there_was_no": "Sent, but there was no word on whether it went through.",
+    "session_goes_on_elsewhere": "the session goes on over another way to the node",
     "something_answered_at_host_but": "Something answered at {host}, but not a ducktape node. Check the address.",
     "this_device_is_offline": "this device is offline",
     "this_names_account_network_does": "This names an account {network} does not have.",

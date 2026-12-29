@@ -1,14 +1,16 @@
-//! What a base leads to beside the address it names: a stream the shell opens to its node in this process,
-//! and where that node answers now, for one of this computer, as its home says. Which of the two it takes is
-//! settled by racing one status read, anew with each socket: the address wins only as the way's own node.
+//! The ways this process has to nodes beside their addresses: one a base, opened by the shell over this device's
+//! link to that node. Which of the two carries a base is its [`Route`]: a way does from when its link stands and the
+//! node has answered over it until that link falls (`crate::net::takes_over`), and until then whichever answers
+//! first.
 use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::watch;
 
-use crate::endpoint::is_on_this_computer;
+use crate::endpoint::{has_address, is_on_this_computer};
 
 pub trait Carried: AsyncRead + AsyncWrite + Send + Unpin {}
 
@@ -16,8 +18,13 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Carried for T {}
 
 pub type Opened = Pin<Box<dyn Future<Output = io::Result<Box<dyn Carried>>> + Send>>;
 
+pub type Links = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 pub trait Opener: Send + Sync {
     fn open(&self) -> Opened;
+
+    /// Resolves once the link its streams open over stands, or once none does.
+    fn links(&self, stands: bool) -> Links;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,20 +38,32 @@ pub(crate) enum Route {
 pub(crate) struct Held {
     pub(crate) opener: Arc<dyn Opener>,
     pub(crate) node: [u8; 32],
-    route: Arc<Mutex<Route>>,
+    route: Arc<watch::Sender<Route>>,
 }
 
 impl Held {
     pub(crate) fn route(&self) -> Route {
-        *self.route.lock().expect("a route lock is never poisoned")
+        *self.route.borrow()
     }
 
     pub(crate) fn took(&self, route: Route) {
-        *self.route.lock().expect("a route lock is never poisoned") = route;
+        self.route.send_replace(route);
     }
 
-    pub(crate) fn unsettle(&self) {
-        self.took(Route::Undecided);
+    /// Has the next request settle the route anew, unless another than `route` was taken since.
+    pub(crate) fn doubts(&self, route: Route) {
+        self.route.send_if_modified(|taken| {
+            let is_doubted = *taken == route;
+            if is_doubted {
+                *taken = Route::Undecided;
+            }
+            is_doubted
+        });
+    }
+
+    pub(crate) async fn taken(&self, route: Route) {
+        let mut taken = self.route.subscribe();
+        let _ = taken.wait_for(|taken| *taken == route).await;
     }
 
     pub(crate) fn same(&self, other: &Held) -> bool {
@@ -52,47 +71,83 @@ impl Held {
     }
 }
 
-fn held() -> &'static Mutex<HashMap<String, Held>> {
-    static HELD: OnceLock<Mutex<HashMap<String, Held>>> = OnceLock::new();
-    HELD.get_or_init(Mutex::default)
+type Ways = watch::Sender<HashMap<String, Held>>;
+
+fn held() -> &'static Ways {
+    static HELD: OnceLock<Ways> = OnceLock::new();
+    HELD.get_or_init(Ways::default)
 }
 
+/// A node of this computer stays at its address, which nothing stands before.
 pub fn hold(base: &str, opener: Arc<dyn Opener>, node: [u8; 32]) {
+    let base = base.trim_end_matches('/').to_owned();
     let way = Held {
         opener,
         node,
-        route: Arc::new(Mutex::new(Route::Undecided)),
+        route: Arc::new(watch::Sender::new(Route::Undecided)),
     };
-    held()
-        .lock()
-        .expect("the ways lock is never poisoned")
-        .insert(base.trim_end_matches('/').to_owned(), way);
-}
-
-pub fn release(base: &str, opener: &Arc<dyn Opener>) {
-    let mut held = held().lock().expect("the ways lock is never poisoned");
-    let base = base.trim_end_matches('/');
-    let held_by_this_opener = held
-        .get(base)
-        .is_some_and(|way| Arc::ptr_eq(&way.opener, opener));
-    if held_by_this_opener {
-        held.remove(base);
+    held().send_modify(|ways| {
+        ways.insert(base.clone(), way.clone());
+    });
+    let takes_over = has_address(&base) && !is_on_this_computer(&base);
+    if takes_over {
+        drop(rt::task::spawn(crate::net::takes_over(base, way)));
     }
 }
 
+pub fn release(base: &str, opener: &Arc<dyn Opener>) {
+    held().send_if_modified(|ways| {
+        let base = base.trim_end_matches('/');
+        let held_by_this_opener = ways
+            .get(base)
+            .is_some_and(|way| Arc::ptr_eq(&way.opener, opener));
+        held_by_this_opener && ways.remove(base).is_some()
+    });
+}
+
 pub fn let_go(base: &str) {
-    held()
-        .lock()
-        .expect("the ways lock is never poisoned")
-        .remove(base.trim_end_matches('/'));
+    held().send_if_modified(|ways| ways.remove(base.trim_end_matches('/')).is_some());
 }
 
 pub(crate) fn of(base: &str) -> Option<Held> {
-    held()
-        .lock()
-        .expect("the ways lock is never poisoned")
-        .get(base.trim_end_matches('/'))
-        .cloned()
+    held().borrow().get(base.trim_end_matches('/')).cloned()
+}
+
+/// What answers at the address of `base` may be another by now. A way is its node's by key, and its link says when
+/// it falls.
+pub(crate) fn doubts_address(base: &str) {
+    if let Some(way) = of(base) {
+        way.doubts(Route::Address);
+    }
+}
+
+/// Resolves once `way` is no longer the one held for `base`.
+pub(crate) async fn followed(base: &str, way: &Held) {
+    let mut ways = held().subscribe();
+    let is_followed =
+        |ways: &HashMap<String, Held>| !ways.get(base).is_some_and(|held| held.same(way));
+    let _ = ways.wait_for(is_followed).await;
+}
+
+/// The way that carries `base`, once one does, whether it is held already or not.
+pub(crate) async fn carrying(base: &str) -> Held {
+    let mut ways = held().subscribe();
+    loop {
+        let way = ways.borrow_and_update().get(base).cloned();
+        let carries = async {
+            match &way {
+                Some(way) => way.taken(Route::Way).await,
+                None => std::future::pending().await,
+            }
+        };
+        let is_carried = tokio::select! {
+            () = carries => true,
+            _ = ways.changed() => false,
+        };
+        if let Some(way) = way.filter(|_| is_carried) {
+            return way;
+        }
+    }
 }
 
 type Homes = Mutex<HashMap<[u8; 32], String>>;

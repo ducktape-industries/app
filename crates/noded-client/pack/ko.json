@@ -171,6 +171,10 @@
     "Sent, but there was no word on whether it went through.",
     "보냈지만 반영됐는지 확인하지 못했습니다."
   ],
+  "session_goes_on_elsewhere": [
+    "the session goes on over another way to the node",
+    "노드로 가는 다른 길로 옮겨 갔습니다"
+  ],
   "something_answered_at_host_but": [
     "Something answered at {host}, but not a ducktape node. Check the address.",
     "{host}에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요."

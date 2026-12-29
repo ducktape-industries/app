@@ -75,12 +75,15 @@ enum Asked {
 
 type Opening = oneshot::Sender<io::Result<DuplexStream>>;
 
-struct Ways(mpsc::UnboundedSender<Opening>);
+struct Ways {
+    opens: mpsc::UnboundedSender<Opening>,
+    reported: watch::Receiver<Reaching>,
+}
 
 impl ways::Opener for Ways {
     /// Asked again of the next halo where the one asked ends before it answers.
     fn open(&self) -> ways::Opened {
-        let opens = self.0.clone();
+        let opens = self.opens.clone();
         Box::pin(async move {
             loop {
                 let (answer, answered) = oneshot::channel();
@@ -89,6 +92,18 @@ impl ways::Opener for Ways {
                 if let Ok(opened) = answered.await {
                     return Ok(Box::new(opened?) as Box<dyn ways::Carried>);
                 }
+            }
+        })
+    }
+
+    /// A reach that is over has no link again.
+    fn links(&self, stands: bool) -> ways::Links {
+        let mut reported = self.reported.clone();
+        Box::pin(async move {
+            let is_so = |now: &Reaching| (*now == Reaching::Linked) == stands;
+            let is_over = reported.wait_for(is_so).await.is_err();
+            if is_over && stands {
+                std::future::pending::<()>().await;
             }
         })
     }
@@ -121,7 +136,10 @@ impl Reach {
         let (report, reported) = watch::channel(Reaching::Seeking);
         let named = self.named.fetch_add(1, Ordering::Relaxed) + 1;
         let (opens, opened) = mpsc::unbounded_channel();
-        let opener: Arc<dyn ways::Opener> = Arc::new(Ways(opens));
+        let opener: Arc<dyn ways::Opener> = Arc::new(Ways {
+            opens,
+            reported: reported.clone(),
+        });
         ways::hold(&node.base, opener.clone(), node.access.node);
         let base = node.base.clone();
         let (learned, known) = watch::channel(node);

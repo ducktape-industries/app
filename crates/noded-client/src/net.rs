@@ -4,7 +4,7 @@
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use native::{Answer, Lost, Net, SOCKET_TAKES_HEADERS};
+pub(crate) use native::{Answer, Lost, Net, SOCKET_TAKES_HEADERS, takes_over};
 #[cfg(not(target_family = "wasm"))]
 pub use native::{Settled, Socket};
 
@@ -27,3 +27,6 @@ pub(crate) type Duplex = (
     futures::channel::mpsc::UnboundedSender<Vec<u8>>,
     rt::BoxStream<'static, crate::Result<Vec<u8>>>,
 );
+
+/// An item each time a socket is to be opened again, since another way leads to its node now.
+pub(crate) type Leaves = rt::BoxStream<'static, ()>;

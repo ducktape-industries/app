@@ -1788,15 +1788,7 @@ fn the_newest_unread_object_replaces_the_one_before_and_is_counted() {
     assert_eq!(latest.dropped(), 0);
 }
 
-/// Over the websocket the app pings every `KEEP_ALIVE`, so no proxy on the
-/// way sees the socket idle; a node that answers the pings keeps the
-/// session past `IDLE`, and one that falls silent ends it at `IDLE`.
-#[tokio::test(start_paused = true)]
-async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
-    use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
-    let (app, node) = tokio::io::duplex(1 << 16);
-    let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
-    let mut node = WebSocketStream::from_raw_socket(node, Role::Server, None).await;
+fn over_a_websocket() -> (Arc<Conn>, WsQueue, mpsc::UnboundedReceiver<Control>) {
     let (control, controls) = mpsc::unbounded_channel();
     let (frames, queue) = ws_queue();
     let conn = Arc::new(Conn {
@@ -1811,7 +1803,24 @@ async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
         process: Mutex::new(None),
         client: Weak::new(),
     });
-    run_ws(app, (), queue, controls, conn.clone());
+    (conn, queue, controls)
+}
+
+fn stays() -> rt::BoxStream<'static, ()> {
+    Box::pin(futures::stream::pending())
+}
+
+/// Over the websocket the app pings every `KEEP_ALIVE`, so no proxy on the
+/// way sees the socket idle; a node that answers the pings keeps the
+/// session past `IDLE`, and one that falls silent ends it at `IDLE`.
+#[tokio::test(start_paused = true)]
+async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
+    use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+    let (app, node) = tokio::io::duplex(1 << 16);
+    let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
+    let mut node = WebSocketStream::from_raw_socket(node, Role::Server, None).await;
+    let (conn, queue, controls) = over_a_websocket();
+    run_ws(app, stays(), (), queue, controls, conn.clone());
     // the node reads, and reading answers each ping
     for _ in 0..4 {
         let heard = tokio::time::timeout(KEEP_ALIVE * 2, node.next()).await;
@@ -1823,6 +1832,24 @@ async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
     assert!(conn.closed());
 }
 
+/// A session closes once another way leads to its node, and as no lost path:
+/// what else already stands there is not torn down with it.
+#[tokio::test]
+async fn a_websocket_session_that_is_to_leave_closes_for_the_next_to_open() {
+    use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+    let (app, _node) = tokio::io::duplex(1 << 16);
+    let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
+    let (conn, queue, controls) = over_a_websocket();
+    let (leave, mut told) = mpsc::unbounded_channel();
+    let leaves = futures::stream::poll_fn(move |cx| told.poll_recv(cx));
+    run_ws(app, Box::pin(leaves), (), queue, controls, conn.clone());
+    assert!(!conn.closed());
+    leave.send(()).unwrap();
+    conn.closing().await;
+    assert_eq!(*conn.closed.borrow(), Some(Close::ConnectionChanged));
+    assert!(!conn.broke());
+}
+
 /// Closing a websocket session ends its writer at once, with the socket's
 /// close frame: not at the writer's next ping tick.
 #[tokio::test(start_paused = true)]
@@ -1831,21 +1858,8 @@ async fn a_closed_websocket_session_sends_its_close_frame_at_once() {
     let (app, node) = tokio::io::duplex(1 << 16);
     let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
     let mut node = WebSocketStream::from_raw_socket(node, Role::Server, None).await;
-    let (control, controls) = mpsc::unbounded_channel();
-    let (frames, queue) = ws_queue();
-    let conn = Arc::new(Conn {
-        path: Path::Ws(frames),
-        udp: None,
-        control,
-        table: Mutex::new(Table::default()),
-        next: AtomicU64::new(1),
-        closed: watch::Sender::new(None),
-        aliased: Notify::new(),
-        tasks: Mutex::new(Vec::new()),
-        process: Mutex::new(None),
-        client: Weak::new(),
-    });
-    run_ws(app, (), queue, controls, conn.clone());
+    let (conn, queue, controls) = over_a_websocket();
+    run_ws(app, stays(), (), queue, controls, conn.clone());
     let first = tokio::time::timeout(KEEP_ALIVE * 2, node.next()).await;
     assert!(matches!(first, Ok(Some(Ok(Message::Ping(_))))));
     let closed_at = tokio::time::Instant::now();

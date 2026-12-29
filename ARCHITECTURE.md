@@ -396,7 +396,21 @@ programs and then moves the pin here.
   process one session (`crates/noded-client/src/session.rs`, over
   `node_wire::follows`): every follow, every lane listened on and every reader
   of the heads is on it, whoever finds none waits for the one opening of it,
-  and at a quiet block it hears one head. A connection nothing answers on says
+  and at a quiet block it hears one head. Where this device also has a link of
+  its own to the node (`crates/reach`), the node is asked over that from when the
+  link stands and the node has answered over it (`takes_over`,
+  `crates/noded-client/src/net/native.rs`), since what stands before a node's
+  address can hang and still take connections. Once the link falls, whichever
+  answers first is asked, as before it stood. The session goes along each time:
+  another opens there first, the heads go on without a break, and each follow and
+  lane is asked again (`goes_on`, in the session's file). What can be asked twice
+  goes along too: a read still unanswered and a socket still opening are asked
+  again where the node is reached then (`Net::read`, `Net::socket`), so nobody
+  waits on an address that hangs beside a link that stands. What may have been
+  done already ends where it began: a frame sent, an upload, a call on a lane. So
+  does the follow that waits for one write (`Client::changes`), which would miss
+  it between the two. A page has no link and
+  asks the address alone. A connection nothing answers on says
   nothing, so that the way to the node is gone is learned in two ways. A call that was sending
   learns it, and tells it for the whole process (`Client::way_lost`), so every
   client of that node asks over new connections and what it followed is opened

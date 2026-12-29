@@ -141,8 +141,22 @@ impl Net {
     }
 
     pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
-        self.sent(url, |client, url| carrying(client.get(url), headers))
+        self.read(url, |client, url| carrying(client.get(url), headers))
             .await
+    }
+
+    /// A read whose ask is a body, asked again as every read is ([`Net::read`]).
+    pub(crate) async fn read_with(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) -> Result<Answer> {
+        let body = Bytes::from(body);
+        self.read(url, |client, url| {
+            carrying(client.post(url), headers).body(body.clone())
+        })
+        .await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
@@ -177,14 +191,42 @@ impl Net {
         url: &str,
         pass: Option<&str>,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-        self.kept(url, pass, futures::stream::pending::<Message>())
-            .await
+        let sends_nothing = futures::stream::pending::<Message>();
+        let (socket, _) = self.kept(url, pass, sends_nothing).await?;
+        Ok(socket)
     }
 
     pub(crate) async fn duplex(&self, url: &str, pass: Option<&str>) -> Result<super::Duplex> {
         let (sender, sending) = mpsc::unbounded::<Vec<u8>>();
-        let socket = self.kept(url, pass, sending.map(Message::Binary)).await?;
+        let (socket, _) = self.kept(url, pass, sending.map(Message::Binary)).await?;
         Ok((sender, socket))
+    }
+
+    pub(crate) async fn duplex_that_leaves(
+        &self,
+        url: &str,
+    ) -> Result<(super::Duplex, super::Leaves)> {
+        let (sender, sending) = mpsc::unbounded::<Vec<u8>>();
+        let (socket, leaves) = self.kept(url, None, sending.map(Message::Binary)).await?;
+        Ok(((sender, socket), leaves))
+    }
+
+    /// Sends what changes nothing at the node, and so may be sent twice: still unanswered where it went once that is
+    /// to be left ([`Went::leaves`]), it is sent again where the node is reached now.
+    async fn read(
+        &self,
+        url: &str,
+        request: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
+    ) -> Result<Answer> {
+        loop {
+            let way = self.over(url).await?;
+            let mut leaves = leaves(self.went(url, way.as_ref()).as_ref());
+            tokio::select! {
+                biased;
+                Some(()) = leaves.next() => {}
+                answer = self.sent_over(way, url, &request) => return answer,
+            }
+        }
     }
 
     async fn sent(
@@ -193,6 +235,15 @@ impl Net {
         request: impl FnOnce(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
         let way = self.over(url).await?;
+        self.sent_over(way, url, request).await
+    }
+
+    async fn sent_over(
+        &self,
+        way: Option<Way>,
+        url: &str,
+        request: impl FnOnce(&reqwest::Client, &str) -> reqwest::RequestBuilder,
+    ) -> Result<Answer> {
         let asked = |url: &str| request(&self.address(), url).header(ACCEPT_ENCODING, CODING);
         let sent = match &way {
             Some(way) => way.send(asked(&plain_scheme(url))).await,
@@ -210,15 +261,17 @@ impl Net {
                     error => error,
                 };
                 let unconnected = matches!(error, Error::Offline(_) | Error::Unreachable(_));
-                let route_unsettled = unconnected || way.is_some();
-                if route_unsettled {
-                    self.lost(url);
+                match &way {
+                    Some(way) => way.held.doubts(Route::Way),
+                    None if unconnected => self.doubts_address(url),
+                    None => {}
                 }
                 Err(error)
             }
         }
     }
 
+    /// A socket leaves where it goes while it opens as it does once it stands ([`Settled::leaves`]).
     pub(crate) async fn socket(
         &self,
         url: &str,
@@ -226,9 +279,27 @@ impl Net {
         config: Option<WebSocketConfig>,
         unsent: Option<usize>,
     ) -> Result<(Socket, Settled)> {
-        self.lost(url);
-        let settled = Settled(self.held(url));
-        let (socket, _) = match self.over(url).await? {
+        self.doubts_address(url);
+        loop {
+            let way = self.over(url).await?;
+            let mut settled = Settled::by(self.went(url, way.as_ref()));
+            tokio::select! {
+                biased;
+                Some(()) = settled.leaves.next() => {}
+                socket = self.opened(way, url, pass, config, unsent) => return Ok((socket?, settled)),
+            }
+        }
+    }
+
+    async fn opened(
+        &self,
+        way: Option<Way>,
+        url: &str,
+        pass: Option<&str>,
+        config: Option<WebSocketConfig>,
+        unsent: Option<usize>,
+    ) -> Result<Socket> {
+        let (socket, _) = match way {
             Some(way) => {
                 let request = opening(&plain_scheme(url), pass)?;
                 let stream = way.held.opener.open().await;
@@ -249,7 +320,7 @@ impl Net {
             }
         }
         .map_err(not_opened)?;
-        Ok((socket, settled))
+        Ok(socket)
     }
 
     async fn kept(
@@ -257,18 +328,20 @@ impl Net {
         url: &str,
         pass: Option<&str>,
         outgoing: impl Stream<Item = Message> + Send + 'static,
-    ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
+    ) -> Result<(rt::BoxStream<'static, Result<Vec<u8>>>, super::Leaves)> {
         let gone = Box::pin(self.lost.next());
         let (socket, mut settled) = self.socket(url, pass, Some(unbounded()), None).await?;
+        let leaves = settled.leaves();
         let (sink, read) = socket.split();
         let mut socket = kept(Box::pin(sink), read.boxed(), outgoing).take_until(gone);
-        Ok(Box::pin(futures::stream::poll_fn(move |cx| {
+        let socket = futures::stream::poll_fn(move |cx| {
             let heard = socket.poll_next_unpin(cx);
             if matches!(heard, Poll::Ready(None | Some(Err(_)))) {
                 settled.unsettle();
             }
             heard
-        })))
+        });
+        Ok((Box::pin(socket), leaves))
     }
 
     async fn over(&self, url: &str) -> Result<Option<Way>> {
@@ -284,8 +357,12 @@ impl Net {
         if !has_address(base) {
             return Ok(Some(way));
         }
+        let address = self.address();
         let route = match way.held.route() {
-            Route::Undecided => raced(&self.address(), base, &way).await?,
+            Route::Undecided => tokio::select! {
+                route = raced(&address, base, &way) => route?,
+                () = way.held.taken(Route::Way) => Route::Way,
+            },
             settled => settled,
         };
         Ok((route == Route::Way).then_some(way))
@@ -301,21 +378,17 @@ impl Net {
         if let Some(way) = kept.as_ref().filter(|way| way.held.same(&held)) {
             return Some(way.clone());
         }
-        let opening = Opening {
-            opener: held.opener.clone(),
-            deadlines: self.routed.deadlines,
-        };
-        let way = Way {
-            client: WayClient::builder(TokioExecutor::new()).build(opening),
-            held,
-        };
+        let way = Way::over(held, self.routed.deadlines);
         *kept = Some(way.clone());
         Some(way)
     }
 
-    fn held(&self, url: &str) -> Option<Held> {
+    fn went(&self, url: &str, way: Option<&Way>) -> Option<Went> {
         let base = self.routed.base.as_deref().filter(|base| under(base, url));
-        base.and_then(crate::ways::of)
+        match way {
+            Some(way) => Some(Went::Over(way.held.clone())),
+            None => base.map(|base| Went::ToTheAddress(base.to_owned())),
+        }
     }
 
     /// `url` where its node answers now ([`address_now`]).
@@ -328,23 +401,107 @@ impl Net {
         moved.unwrap_or_else(|| url.to_owned())
     }
 
-    pub(crate) fn lost(&self, url: &str) {
-        if let Some(held) = self.held(url) {
-            held.unsettle();
+    pub(crate) fn doubts_address(&self, url: &str) {
+        if let Some(base) = self.routed.base.as_deref().filter(|base| under(base, url)) {
+            crate::ways::doubts_address(base);
         }
+    }
+}
+
+/// Has the way `held` for `base` carry it from each time its link stands and the node answers over it, however
+/// much sooner the address answers: what stands before a node can go on taking connections there and hang.
+pub(crate) async fn takes_over(base: String, held: Held) {
+    let way = Way::over(held.clone(), None);
+    let taking = async {
+        loop {
+            held.opener.links(true).await;
+            let answers = tokio::select! {
+                answers = way.answers(&base) => answers,
+                () = held.opener.links(false) => continue,
+            };
+            if !answers {
+                held.opener.links(false).await;
+                continue;
+            }
+            held.took(Route::Way);
+            tokio::select! {
+                () = held.opener.links(false) => held.doubts(Route::Way),
+                () = held.taken(Route::Address) => {}
+            }
+        }
+    };
+    tokio::select! {
+        () = crate::ways::followed(&base, &held) => {}
+        () = taking => {}
     }
 }
 
 pub type Socket = tokio_tungstenite::WebSocketStream<MaybeTlsStream<Box<dyn Carried>>>;
 
-/// The route a socket settled as it opened: raced anew once this is dropped.
-pub struct Settled(Option<Held>);
+/// The route a socket settled as it opened: raced anew once this is dropped, unless another was taken since.
+pub struct Settled {
+    went: Option<Went>,
+    leaves: super::Leaves,
+}
+
+/// What a request or a socket went to its node by.
+enum Went {
+    ToTheAddress(String),
+    Over(Held),
+}
+
+impl Went {
+    /// An item each time what went by it is to go again: at an address, once a way carries its node, and over a way,
+    /// once its link fell. Each is told once a link, so what goes nowhere else is left where it is until the next.
+    fn leaves(&self) -> super::Leaves {
+        match self {
+            Went::ToTheAddress(base) => {
+                let left_for = (base.clone(), None::<Held>);
+                Box::pin(futures::stream::unfold(
+                    left_for,
+                    |(base, before)| async move {
+                        if let Some(before) = before {
+                            before.opener.links(false).await;
+                        }
+                        let way = crate::ways::carrying(&base).await;
+                        Some(((), (base, Some(way))))
+                    },
+                ))
+            }
+            Went::Over(way) => Box::pin(futures::stream::unfold(way.clone(), |way| async move {
+                way.opener.links(true).await;
+                way.opener.links(false).await;
+                way.doubts(Route::Way);
+                Some(((), way))
+            })),
+        }
+    }
+}
+
+fn leaves(went: Option<&Went>) -> super::Leaves {
+    match went {
+        Some(went) => went.leaves(),
+        None => Box::pin(futures::stream::pending()),
+    }
+}
 
 impl Settled {
+    fn by(went: Option<Went>) -> Settled {
+        let leaves = leaves(went.as_ref());
+        Settled { went, leaves }
+    }
+
     fn unsettle(&mut self) {
-        if let Some(held) = self.0.take() {
-            held.unsettle();
+        match self.went.take() {
+            Some(Went::Over(held)) => held.doubts(Route::Way),
+            Some(Went::ToTheAddress(base)) => crate::ways::doubts_address(&base),
+            None => {}
         }
+    }
+
+    /// An item each time this socket is to be opened again ([`Went::leaves`]), told to whoever asks first.
+    pub fn leaves(&mut self) -> rt::BoxStream<'static, ()> {
+        std::mem::replace(&mut self.leaves, leaves(None))
     }
 }
 
@@ -428,11 +585,10 @@ async fn at_the_address(address: &reqwest::Client, status: &str, node: &[u8]) ->
 }
 
 async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route> {
-    let status = format!("{base}{}", crate::wire::route::STATUS);
     let there = address_now(base);
     let status_there = format!("{there}{}", crate::wire::route::STATUS);
     let by_address = Box::pin(at_the_address(address, &status_there, &way.held.node));
-    let by_way = Box::pin(async { way.send(address.get(plain_scheme(&status))).await.is_ok() });
+    let by_way = Box::pin(way.answers(base));
     let (at_the_address, way_answered) = match futures::future::select(by_address, by_way).await {
         futures::future::Either::Left((AtTheAddress::TheNode, _)) => (AtTheAddress::TheNode, false),
         futures::future::Either::Left((other, by_way)) => (other, by_way.await),
@@ -640,6 +796,26 @@ fn with_causes(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 impl Way {
+    fn over(held: Held, deadlines: Option<(Duration, Duration)>) -> Way {
+        let opening = Opening {
+            opener: held.opener.clone(),
+            deadlines,
+        };
+        Way {
+            client: WayClient::builder(TokioExecutor::new()).build(opening),
+            held,
+        }
+    }
+
+    /// Whether the node answers over it, whatever it says.
+    async fn answers(&self, base: &str) -> bool {
+        let status = plain_scheme(&format!("{base}{}", crate::wire::route::STATUS));
+        let Ok(asked) = http::Request::get(status).body(reqwest::Body::from("")) else {
+            return false;
+        };
+        self.client.request(asked).await.is_ok()
+    }
+
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let request = http::Request::<reqwest::Body>::try_from(request.build()?)?;
         let answer = self.client.request(request).await.map_err(way_failed)?;

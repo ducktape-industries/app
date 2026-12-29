@@ -84,6 +84,15 @@ impl Net {
         self.send(url, "POST", Some(body), headers).await
     }
 
+    pub(crate) async fn read_with(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) -> Result<Answer> {
+        self.post_with(url, headers, body).await
+    }
+
     pub(crate) async fn post_stream(
         &self,
         url: &str,
@@ -93,7 +102,7 @@ impl Net {
         self.send(url, "POST", Some(blob.into()), &[]).await
     }
 
-    pub(crate) fn lost(&self, _: &str) {}
+    pub(crate) fn doubts_address(&self, _: &str) {}
 
     pub(crate) async fn socket_kept(
         &self,
@@ -101,6 +110,15 @@ impl Net {
         pass: Option<&str>,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
         Ok(Box::pin(Self::open(url, pass).await?))
+    }
+
+    /// A page has no way beside the address, so its socket never leaves.
+    pub(crate) async fn duplex_that_leaves(
+        &self,
+        url: &str,
+    ) -> Result<(super::Duplex, super::Leaves)> {
+        let leaves: super::Leaves = Box::pin(futures::stream::pending());
+        Ok((self.duplex(url, None).await?, leaves))
     }
 
     pub(crate) async fn duplex(&self, url: &str, pass: Option<&str>) -> Result<super::Duplex> {

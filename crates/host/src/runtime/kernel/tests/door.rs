@@ -15,6 +15,10 @@ impl ways::Opener for At {
             Ok(Box::new(stream) as Box<dyn ways::Carried>)
         })
     }
+
+    fn links(&self, _: bool) -> ways::Links {
+        Box::pin(std::future::pending())
+    }
 }
 
 fn status(node: [u8; 32]) -> Mode {

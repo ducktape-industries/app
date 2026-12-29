@@ -20,7 +20,7 @@ impl Client {
         self.read(route, |url, pass| {
             let asked = asked.clone();
             async move {
-                let answer = self.http().post_with(&url, &carrying(pass), asked).await?;
+                let answer = self.http().read_with(&url, &carrying(pass), asked).await?;
                 Ok(accepted(answer).await?.bytes().await?.to_vec())
             }
         })

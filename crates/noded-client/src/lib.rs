@@ -508,7 +508,9 @@ impl Client {
 
     async fn signed_query(&self, layer: Layer, frame: Frame) -> Result<Vec<u8>> {
         let ask = Ask::Signed(frame.encode());
-        let answer = self.post(route::QUERY, &Query { layer, ask }).await;
+        let asked = abi::encode(&Query { layer, ask });
+        let url = self.url(route::QUERY);
+        let answer = answered(self.http().read_with(&url, &[], asked)).await;
         if let Err(Error::Refused(refusal)) = &answer {
             self.refused(&frame.body.signer, refusal);
         }
@@ -636,7 +638,8 @@ impl Client {
         self.read_post(route::TXS, range).await
     }
 
-    /// Each block's writes to `program`, values and all.
+    /// Each block's writes to `program`, values and all, heard out on the session they were asked on, though it goes
+    /// on as another: whoever waits here for one write would miss it between the two.
     pub async fn changes(&self, program: &str) -> Result<rt::BoxStream<'static, Result<Change>>> {
         self.writes(wire::Follow {
             keys: false,
@@ -684,7 +687,8 @@ impl Client {
         let follow = match self.on_session(named).await? {
             session::On::Session(following, loss) => {
                 let watching = Watching(Way::Session(following.watching()));
-                let pushed = session::pushes(self.session.clone(), following, loss);
+                let pushed = session::pushes(self.session.clone(), following, loss.clone());
+                let pushed = session::until_it_goes_on(Box::pin(pushed), loss);
                 return Ok((watching, Box::pin(pushed)));
             }
             session::On::Socket(serves) => named(&serves),
@@ -749,7 +753,7 @@ impl Client {
     }
 
     pub async fn heads_kept(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
-        let heads = self.heads_opened().await?;
+        let (heads, _) = self.heads_opened().await?;
         let heard = self.clone();
         Ok(Box::pin(heads.inspect(move |head| {
             if let Ok(head) = head {
@@ -761,18 +765,32 @@ impl Client {
         })))
     }
 
-    async fn heads_opened(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
+    /// The heads of one process of the node: they end with it, or before it where the session goes on as another,
+    /// which a later process may hold.
+    pub async fn heads_of_one_process(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
+        let (heads, on_a_session) = self.heads_opened().await?;
+        Ok(match on_a_session {
+            Some(loss) => Box::pin(session::until_it_goes_on(heads, loss)),
+            None => heads,
+        })
+    }
+
+    async fn heads_opened(
+        &self,
+    ) -> Result<(rt::BoxStream<'static, Result<Head>>, Option<session::Loss>)> {
         let on = self.session.on(self, |follows, _| follows.heads()).await?;
         if let session::On::Session(heads, loss) = on {
-            return Ok(Box::pin(session::heads(self.session.clone(), heads, loss)));
+            let heads = session::heads(self.session.clone(), heads, loss.clone());
+            return Ok((Box::pin(heads), Some(loss)));
         }
         let socket = self
             .http()
             .socket_kept(&ws(&self.url(route::HEADS)), None)
             .await?;
-        Ok(Box::pin(socket.map(|message| {
+        let heads = socket.map(|message| {
             message.and_then(|bytes| abi::decode::<Head>(&bytes).map_err(Error::Decode))
-        })))
+        });
+        Ok((Box::pin(heads), None))
     }
 
     pub async fn answering(&self, the_last_stream_opened: bool) -> Result<()> {
@@ -867,8 +885,14 @@ impl Client {
         self.post_raw(route::CATALOG_PUT, opening).await
     }
 
+    /// Sent once, unlike a read: what the far end of the lane does on it is not known here.
     pub async fn lane_call(&self, call: &wire::LaneCall) -> Result<Vec<u8>> {
-        self.read_post(route::LANE_CALL, call).await
+        let call = abi::encode(call);
+        self.read(route::LANE_CALL, |url, pass| {
+            let call = call.clone();
+            async move { answered(self.http().post_with(&url, &carrying(pass), call)).await }
+        })
+        .await
     }
 
     /// What the far end of `call`'s lane goes on saying, once the node opened a stream to it: `None` where the
@@ -896,8 +920,8 @@ impl Client {
             .await?;
         Ok(match on {
             session::On::Session(Some(listening), loss) => {
-                let said = session::said(self.session.clone(), listening, loss);
-                Some(Box::pin(said))
+                let said = session::said(self.session.clone(), listening, loss.clone());
+                Some(Box::pin(session::until_it_goes_on(Box::pin(said), loss)))
             }
             session::On::Session(None, _) | session::On::Socket(_) => None,
         })
@@ -940,7 +964,7 @@ impl Client {
         let body = abi::encode(body);
         self.read(route, |url, pass| {
             let body = body.clone();
-            async move { answered(self.http().post_with(&url, &carrying(pass), body)).await }
+            async move { answered(self.http().read_with(&url, &carrying(pass), body)).await }
         })
         .await
     }
@@ -948,7 +972,7 @@ impl Client {
     async fn read_stream(&self, route: &str, body: Vec<u8>) -> Result<net::Answer> {
         self.read(route, |url, pass| {
             let body = body.clone();
-            async move { accepted(self.reads().post_with(&url, &carrying(pass), body).await?).await }
+            async move { accepted(self.reads().read_with(&url, &carrying(pass), body).await?).await }
         })
         .await
     }

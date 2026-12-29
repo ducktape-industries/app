@@ -156,6 +156,51 @@ async fn a_way_told_lost_ends_what_every_client_of_its_node_keeps_open_over_it()
 }
 
 #[tokio::test]
+async fn a_socket_is_to_leave_the_address_once_a_link_carries_and_that_link_once_it_falls() {
+    use crate::ways::tests::{Linking, NODE};
+    let base = "https://leaves.invalid";
+    let linking = Linking::to(base);
+    let mut settled = Settled::by(Some(Went::ToTheAddress(base.to_owned())));
+    let mut leaves = settled.leaves();
+    assert!(futures::poll!(leaves.next()).is_pending(), "no way is held");
+    let opener: Arc<dyn Opener> = linking.clone();
+    crate::ways::hold(base, opener.clone(), NODE);
+    let way = crate::ways::of(base).unwrap();
+    way.took(Route::Address);
+    linking.stands.send_replace(true);
+    assert!(
+        futures::poll!(leaves.next()).is_pending(),
+        "it carries nothing"
+    );
+    way.took(Route::Way);
+    assert_eq!(leaves.next().await, Some(()));
+    assert!(futures::poll!(leaves.next()).is_pending(), "told once");
+    drop(settled);
+    assert_eq!(
+        way.route(),
+        Route::Way,
+        "the end of a socket at the address says nothing of the way"
+    );
+    way.took(Route::Undecided);
+    linking.stands.send_replace(false);
+    assert!(futures::poll!(leaves.next()).is_pending(), "no link stands");
+    linking.stands.send_replace(true);
+    way.took(Route::Way);
+    assert_eq!(leaves.next().await, Some(()));
+    let mut leaves = Settled::by(Some(Went::Over(way.clone()))).leaves();
+    way.took(Route::Way);
+    assert!(
+        futures::poll!(leaves.next()).is_pending(),
+        "its link stands"
+    );
+    linking.stands.send_replace(false);
+    assert_eq!(leaves.next().await, Some(()));
+    assert_eq!(way.route(), Route::Undecided);
+    assert!(futures::poll!(leaves.next()).is_pending(), "told once");
+    crate::ways::release(base, &opener);
+}
+
+#[tokio::test]
 async fn heads_end_as_lost_when_the_node_drops_the_connection() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

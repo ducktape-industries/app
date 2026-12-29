@@ -1,7 +1,8 @@
 //! What this process keeps to a node, whichever clients ask: the connections its requests go over, and the one
 //! session (`/v1/session`). Every follow, every lane listened on and every reader of the heads is on the session,
 //! it is opened once for all that wait, and it is open while any of them reads. A node that serves no follows on a
-//! session says so once to all that wait, each then on its own socket.
+//! session says so once to all that wait, each then on its own socket. Where another way leads to the node than the one
+//! it was opened by (`crate::ways`), it goes on as another opened there, and the first is let go once nobody reads it.
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::pin::pin;
@@ -15,7 +16,7 @@ use futures::{Stream, StreamExt as _};
 use tokio::sync::watch;
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
-use crate::net::{self, Duplex, Lost, Net};
+use crate::net::{self, Duplex, Leaves, Lost, Net};
 use crate::wire::follows::{Ended, Following, Follows, Heads, Listening};
 use crate::wire::{Head, Pushed, route};
 use crate::words::own;
@@ -133,6 +134,15 @@ impl Session {
         }
     }
 
+    /// Reads the heads on the session that stands now.
+    fn heads(&self) -> Option<(Heads, Loss)> {
+        let mut stands = self.stands();
+        let open = stands.open.as_mut()?;
+        let heads = open.follows.heads()?;
+        open.unasked = None;
+        Some((heads, open.loss.clone()))
+    }
+
     fn stands(&self) -> MutexGuard<'_, Stands> {
         self.stands.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -165,16 +175,16 @@ async fn opens(client: Client, mut tell: oneshot::Sender<Result<Opened>>) {
     drop(tell.send(told));
 }
 
-/// Which way leads to the node is settled anew before it is asked, as for any socket, so an address that
+/// Whether the address leads to the node is settled anew before it is asked, as for any socket, so one that
 /// moved to something else is not asked alone.
 async fn opened(client: &Client) -> Result<Opened> {
-    client.http().lost(client.endpoint());
+    client.http().doubts_address(client.endpoint());
     let capabilities = client.capabilities().await?;
     if !capabilities.serves(SESSION_FOLLOWS) {
         return Ok(Opened::ServesNone(capabilities));
     }
     let url = ws(&client.url(route::SESSION));
-    let node = client.http().duplex(&url, None).await?;
+    let (node, leaves) = client.http().duplex_that_leaves(&url).await?;
     let (follows, loss) = (Follows::default(), Loss::default());
     let open = Open {
         unasked: follows.heads(),
@@ -183,12 +193,42 @@ async fn opened(client: &Client) -> Result<Opened> {
         capabilities,
     };
     let session = Arc::downgrade(&client.session);
-    drop(rt::task::spawn(driven(session, node, follows, loss)));
+    let goes_on = goes_on(
+        session.clone(),
+        client.endpoint().to_owned(),
+        leaves,
+        loss.clone(),
+    );
+    drop(rt::task::spawn(driven(
+        session, node, goes_on, follows, loss,
+    )));
     client.session.stands().open = Some(open);
     Ok(Opened::Stands)
 }
 
-async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follows, loss: Loss) {
+/// Opens the session once more, as whoever finds none does, each time it is to leave the way it was opened by, and has
+/// what is read on this one go on there. One that does not open leaves this one as it stands.
+async fn goes_on(session: Weak<Session>, base: String, mut leaves: Leaves, loss: Loss) {
+    while leaves.next().await.is_some() {
+        let Some(session) = session.upgrade() else {
+            return;
+        };
+        let client = Client::on(base.clone(), session);
+        let opening = client.session.stands().opening(&client);
+        let stands_elsewhere = matches!(opening.await, Ok(Ok(Opened::Stands)));
+        if stands_elsewhere {
+            return loss.goes_on();
+        }
+    }
+}
+
+async fn driven(
+    session: Weak<Session>,
+    (node, mut told): Duplex,
+    goes_on: impl Future<Output = ()>,
+    follows: Follows,
+    loss: Loss,
+) {
     let asking = async {
         while let Some(ask) = poll_fn(|cx| follows.poll_ask(cx)).await {
             if node.unbounded_send(ask).is_err() {
@@ -210,13 +250,18 @@ async fn driven(session: Weak<Session>, (node, mut told): Duplex, follows: Follo
             }
         }
     };
-    match select(std::pin::pin!(asking), std::pin::pin!(hearing)).await {
-        Either::Left(((), _)) | Either::Right(((), _)) => {}
+    let goes_on = goes_on.then(|()| std::future::pending::<()>());
+    let asking = pin!(asking);
+    let hearing = pin!(hearing);
+    let goes_on = pin!(goes_on);
+    match select(select(asking, hearing), goes_on).await {
+        Either::Left(_) | Either::Right(_) => {}
     }
 }
 
 const CLOSED: Phrase = crate::sentences::node_closed_session;
 const FINISHED: Phrase = crate::sentences::node_ended_follow;
+const GOES_ON: Phrase = crate::sentences::session_goes_on_elsewhere;
 
 fn why(error: Error) -> Phrase {
     match error {
@@ -226,18 +271,38 @@ fn why(error: Error) -> Phrase {
 }
 
 /// Why this side says the session ended. `Follows` hands its readers one text, so what was said is kept here
-/// as a sentence, and a reader told that text gets it; what the node said stays in the node's words.
+/// as a sentence, and a reader told that text gets it; what the node said stays in the node's words. Its readers
+/// hear here too that the session goes on as another, which ends nothing on this one.
 #[derive(Clone, Default)]
-pub(crate) struct Loss(Arc<OnceLock<Phrase>>);
+pub(crate) struct Loss {
+    why: Arc<OnceLock<Phrase>>,
+    goes_on: Arc<watch::Sender<bool>>,
+}
 
 impl Loss {
     fn told(&self, follows: &Follows, why: Phrase) {
-        follows.lost(&self.0.get_or_init(|| why).english());
+        follows.lost(&self.why.get_or_init(|| why).english());
+    }
+
+    fn goes_on(&self) {
+        self.goes_on.send_replace(true);
+    }
+
+    /// What `told` comes to, or none once the session goes on as another.
+    async fn unless_it_goes_on<T>(&self, told: impl Future<Output = T>) -> Option<T> {
+        let mut goes_on = self.goes_on.subscribe();
+        let goes_on = async move {
+            let _ = goes_on.wait_for(|goes_on| *goes_on).await;
+        };
+        match select(pin!(told), pin!(goes_on)).await {
+            Either::Left((told, _)) => Some(told),
+            Either::Right(_) => None,
+        }
     }
 
     pub(crate) fn ended(&self, ended: Ended) -> Error {
         let said = |told: &str| {
-            let said = self.0.get()?;
+            let said = self.why.get()?;
             (said.english().as_str() == told).then(|| said.clone())
         };
         match ended {
@@ -247,6 +312,22 @@ impl Loss {
             Ended::Lost(why) => Error::Transport(said(&why).unwrap_or_else(|| own(why))),
         }
     }
+}
+
+/// `told` until its session goes on as another, which ends it as the session's loss does: whoever follows it
+/// asks again, and finds that one.
+pub(crate) fn until_it_goes_on<T>(
+    told: impl Stream<Item = Result<T>> + Unpin,
+    loss: Loss,
+) -> impl Stream<Item = Result<T>> {
+    futures::stream::unfold(Some((told, loss)), |told| async move {
+        let (mut told, loss) = told?;
+        let next = loss.unless_it_goes_on(told.next()).await;
+        match next {
+            Some(item) => Some((item?, Some((told, loss)))),
+            None => Some((Err(Error::Transport(GOES_ON)), None)),
+        }
+    })
 }
 
 /// What a follow is told. It holds the session, so a client made while it is read finds that one.
@@ -300,7 +381,7 @@ pub(crate) fn said(
     )
 }
 
-/// The heads, holding the session as [`pushes`] does.
+/// The heads, holding the session as [`pushes`] does, and going on with it: the newest is the same on either.
 pub(crate) fn heads(
     session: Arc<Session>,
     heads: Heads,
@@ -308,8 +389,15 @@ pub(crate) fn heads(
 ) -> impl Stream<Item = Result<Head>> {
     futures::stream::unfold(
         (session, heads, loss),
-        |(session, mut heads, loss)| async move {
-            let head = poll_fn(|cx| heads.poll_next(cx)).await?;
+        |(session, mut heads, mut loss)| async move {
+            let head = loop {
+                let next = poll_fn(|cx| heads.poll_next(cx));
+                let head = loss.unless_it_goes_on(next).await;
+                match head {
+                    Some(head) => break head?,
+                    None => (heads, loss) = session.heads()?,
+                }
+            };
             Some((
                 head.map_err(|ended| loss.ended(ended)),
                 (session, heads, loss),

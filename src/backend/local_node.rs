@@ -935,6 +935,10 @@ mod tests {
         fn open(&self) -> ways::Opened {
             Box::pin(async { Err(std::io::Error::other("no stream opens")) })
         }
+
+        fn links(&self, _: bool) -> ways::Links {
+            Box::pin(std::future::pending())
+        }
     }
 
     /// The address of what answers every request with `status` and `body`.
