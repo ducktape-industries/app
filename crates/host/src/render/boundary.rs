@@ -599,6 +599,7 @@ impl ViewTree {
         self.passing = false;
         self.land_the_page(cx);
         self.tell_title_row(cx);
+        self.tell_cover(cx);
         let left_behind = self.left_behind(None, cx.entity_id());
         self.catches_up = !self.catches_up && !left_behind.is_empty();
         if self.catches_up {

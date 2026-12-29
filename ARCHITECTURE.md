@@ -191,8 +191,10 @@ programs and then moves the pin here.
   panes and under the app's own menus and dialogs
   (`src/shell/layers/over_all.rs`), and nowhere without screens shared by many:
   the Headless layout, the launcher and a window of one program. The phone draws
-  it under its sheets and leaves it out while the person types on the screen
-  beneath, where the keyboard leaves room for one of the two. A press beside what
+  it under its sheets, and leaves it out while the screen beneath has a sheet or a
+  dialog of its view's up (`ViewTree::is_covered`), which a person can't tell from
+  the phone's own, and while they type there, where the keyboard leaves room for one
+  of the two. A press beside what
   the view draws is of the screen beneath. It may move the keys only while they
   are in it, or where the person's last press was in it (`KeysHome`): what is
   dragged takes no keys itself. As it lets go of them they go back to what had
@@ -201,7 +203,7 @@ programs and then moves the pin here.
   it, and the screen stays; a pane that shows that place already comes forward in
   its stead, and the program with no place named, or asked for in a pane or a
   window, opens as any other. A view that stopped is not drawn, and its links
-  open in a pane.
+  open in a pane, as they do on the phone where a sheet leaves it out.
   The key for asking an agent calls that view while it follows `host.over_all`, which
   is how the app knows that the view answers one, and opens Spotlight's Ask otherwise
   (`Windows::asks`). It does either only while a network the app holds takes questions

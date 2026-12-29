@@ -1,6 +1,7 @@
 //! The view the network keeps over every screen: drawn over each, with the presses on it and no other,
 //! sent the links to its own places, and out of the way while the person types beneath it.
 use super::*;
+use ducktape_host::backend::notices_view::NAME as LIST;
 use ducktape_host::contract::testing::insets_for_test;
 use ducktape_host::render::{test_style, view_id};
 use ducktape_host::runtime::{
@@ -90,8 +91,10 @@ fn on_a_network_with(
     seat_started_for_test(network, SIDEBAR, &lines);
     seat_drawing_for_test(network, CIRCLE, 320, drawn);
     declare_for_test(network, CIRCLE, &[Capability::Live]);
-    let on_the_page = one_button("write", div().left(px(16.)).top(px(16.)));
-    seat_drawing_for_test(network, PAGE, 320, on_the_page);
+    for beneath in [PAGE, LIST] {
+        let on_the_page = one_button("write", div().left(px(16.)).top(px(16.)));
+        seat_drawing_for_test(network, beneath, 280, on_the_page);
+    }
     let roles = abi::Roles::from_iter([(slot::ROLE, SIDEBAR)]);
     network.roster().bind(Some(roles));
     let roster = Roster::listing(&[SIDEBAR, CIRCLE, PAGE]);
@@ -253,4 +256,62 @@ fn a_call_in_it_is_said_while_it_makes_room_and_a_press_brings_it_back(cx: &mut 
     assert!(is_drawn("call", cx), "the keyboard still hides it");
     assert_eq!(cx.debug_bounds("going-on"), None);
     keyboard(0., &root, cx);
+
+    page_is_covered(true, &root, cx);
+    assert!(!is_drawn("call", cx));
+    let strip = cx.debug_bounds("going-on");
+    let strip = strip.expect("nothing says its call goes on");
+    cx.simulate_click(strip.center(), gpui_kit::Modifiers::none());
+    settles(cx);
+    assert!(is_drawn("call", cx), "the sheet still hides it");
+}
+
+fn page_is_covered(is_covered: bool, root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let tree = root.read_with(cx, |root, cx| root.seat_on_screen(cx)?.read(cx).tree());
+    let tree = tree.expect("the page's tree");
+    let mut page = one_button("write", div().left(px(16.)).top(px(16.)));
+    if let wire::Node::Container(page) = &mut page {
+        page.children.extend(is_covered.then(back_swipe::actions));
+    }
+    tree.update(cx, |tree, cx| tree.replace(page, &[], cx));
+    settles(cx);
+}
+
+#[gpui_kit::test]
+fn a_sheet_of_the_view_beneath_lies_over_it_as_one_of_the_shells_does(cx: &mut TestAppContext) {
+    let (root, stack, shared, cx) = on_a_network(cx);
+    let instance = seated(&stack, cx);
+    listen_for_routes_for_test(&shared.net.network, CIRCLE, instance);
+    let was_drawn = |cx: &mut VisualTestContext| {
+        shared.seats.read_with(cx, |seats, cx| {
+            let seat = seats.seat(instance).expect("its seat");
+            !seat.read(cx).placed().hidden
+        })
+    };
+    type Goes = fn(&mut Root, &mut Context<Root>);
+    let screens: [(&str, Goes); 2] = [
+        ("a tab's view", |root, cx| {
+            root.go_to(Tab::Notifications, cx)
+        }),
+        ("a program", |root, cx| _ = root.open(PAGE, cx)),
+    ];
+    for (screen, goes) in screens {
+        root.update(cx, goes);
+        settles(cx);
+        assert!(was_drawn(cx), "{screen}");
+        page_is_covered(true, &root, cx);
+        assert!(!was_drawn(cx), "{screen}: unheard of");
+        assert!(!is_drawn("circle", cx), "{screen}: over the sheet");
+        page_is_covered(false, &root, cx);
+        assert!(was_drawn(cx), "{screen}: unheard as it went");
+        assert!(is_drawn("circle", cx), "{screen}: gone with the sheet");
+    }
+
+    page_is_covered(true, &root, cx);
+    root.update(cx, |root, cx| root.open_at(CIRCLE, "7", cx));
+    settles(cx);
+    let nowhere: [&str; 0] = [];
+    let routes = routes_for_test(&shared.net.network, CIRCLE, instance);
+    assert_eq!(routes, nowhere, "a link that opens where nobody sees it");
+    assert_eq!(top(&stack, cx), Some(CIRCLE));
 }

@@ -28,6 +28,8 @@ struct Waiting {
     came: HashMap<(u64, Thing), u64>,
     drawn_in: Option<gpui_kit::EntityId>,
     is_over_window: bool,
+    /// The view that draws by whether anything here covers the screen (`cover.rs`).
+    told_of_cover: Option<gpui_kit::EntityId>,
 }
 
 impl PartialEq for Portal {
@@ -43,6 +45,14 @@ impl Portal {
 
     pub(super) fn lies_over_window(&self, is_over_window: bool) {
         self.0.borrow_mut().is_over_window = is_over_window;
+    }
+
+    pub(super) fn tells_of_cover(&self, view: gpui_kit::EntityId) {
+        self.0.borrow_mut().told_of_cover = Some(view);
+    }
+
+    pub(super) fn told_of_cover(&self) -> Option<gpui_kit::EntityId> {
+        self.0.borrow().told_of_cover
     }
 
     /// Says as something is laid out that it will be placed here.

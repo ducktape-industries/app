@@ -84,6 +84,20 @@ pub fn goes_by(seat: Option<&Entity<Seat>>, shell: gpui_kit::EntityId, cx: &App)
     }
 }
 
+/// `shell` draws by whether this seat [`is_covered`], and is drawn again as that changes.
+pub fn goes_by_the_cover(seat: &Entity<Seat>, shell: gpui_kit::EntityId, cx: &App) {
+    if let Some(tree) = seat.read(cx).tree() {
+        tree.read(cx).tell_of_cover(shell, cx);
+    }
+}
+
+/// Whether a sheet or a dialog of the view this seat shows lies over all of its screen.
+pub fn is_covered(seat: &Entity<Seat>, cx: &App) -> bool {
+    let seat = seat.read(cx);
+    let tree = seat.tree().filter(|_| seat.standin().is_none());
+    tree.is_some_and(|tree| tree.read(cx).is_covered(cx))
+}
+
 /// Whether the view on screen has a title row of its own, with the shell's controls in it.
 pub fn holds_the_controls(seat: &Entity<Seat>, cx: &App) -> bool {
     let tree = seat.read(cx).tree();

@@ -1871,8 +1871,7 @@ impl Root {
         if is_covered {
             return swipe::Shown::default();
         }
-        let seat = (self.seat_on_screen(cx)).filter(|_| self.pages_over(cx).is_empty());
-        let tree = seat.and_then(|seat| seat.read(cx).tree());
+        let tree = self.seat_in_sight(cx).and_then(|seat| seat.read(cx).tree());
         let over_all = self.seat_over_all(cx).and_then(|seat| seat.read(cx).tree());
         let lifted = self.swipe.is_none();
         swipe::Shown {
@@ -2048,21 +2047,32 @@ impl Root {
     }
 
     /// The view that stays over every screen, drawn: not while the person types on the screen
-    /// beneath, since the keyboard leaves room for one of the two.
+    /// beneath, since the keyboard leaves room for one of the two, nor while a sheet or a dialog of
+    /// that screen's view is up, which lies over all of it as the shell's own do.
     fn drawn_over_all(
         &self,
         keyboard_is_up: bool,
         window: &Window,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let makes_room = keyboard_is_up && self.types_on_the_page(window, cx);
+        if let Some(seat) = self.seat_in_sight(cx) {
+            running::goes_by_the_cover(&seat, cx.entity_id(), cx);
+        }
+        let types_beneath = keyboard_is_up && self.types_on_the_page(window, cx);
+        let makes_room = types_beneath || self.is_the_screen_covered(cx);
         let seat = self.seat_over_all(cx).filter(|_| !makes_room)?;
         running::over_all(&seat, self.over_all.home(), cx)
     }
 
+    /// Whether a sheet or a dialog of the view on screen is up.
+    fn is_the_screen_covered(&self, cx: &App) -> bool {
+        let seat = self.seat_in_sight(cx);
+        seat.is_some_and(|seat| running::is_covered(&seat, cx))
+    }
+
     /// `route` shown in the view of `program` that stays over every screen, which is left as it is:
-    /// the seat. None where that is another view, or none, or one that stopped, and where a screen
-    /// of `program` shows `route` already.
+    /// the seat. None where that is another view, or none, or one that stopped or makes room for a
+    /// sheet, and where a screen of `program` shows `route` already.
     fn opens_over_all(&self, program: &'static str, route: Option<&str>, cx: &App) -> Option<u64> {
         let route = route?;
         let stack = self.stack.read(cx);
@@ -2072,7 +2082,7 @@ impl Root {
             let standin = seat.read(cx).standin();
             standin.is_some_and(|standin| !standin.loading)
         });
-        if has_a_screen | stopped {
+        if has_a_screen | stopped | self.is_the_screen_covered(cx) {
             return None;
         }
         runtime::route_to(
@@ -2463,6 +2473,11 @@ impl Root {
         let of_the_tab = of_the_tab.map(|(_, instance)| instance);
         let instance = stack.top_instance().or(of_the_tab)?;
         self.shared.seats.read(cx).seat(instance)
+    }
+
+    /// [`Self::seat_on_screen`], where no page of the shell's own is over it.
+    fn seat_in_sight(&self, cx: &App) -> Option<Entity<runtime::Seat>> {
+        (self.seat_on_screen(cx)).filter(|_| self.pages_over(cx).is_empty())
     }
 
     fn back_goes_to(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {

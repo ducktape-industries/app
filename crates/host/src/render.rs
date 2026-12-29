@@ -48,6 +48,7 @@ mod canvas;
 mod code;
 mod commands;
 mod copies;
+mod cover;
 pub mod deferred;
 mod detent;
 pub use detent::detent;
@@ -508,6 +509,7 @@ pub struct ViewTree {
     trace_revision: u64,
     portal: Option<deferred::Portal>,
     layer: Option<deferred::Portal>,
+    was_covered: std::cell::Cell<bool>,
     lent: Option<deferred::Lent>,
     stands: screen::Standing,
     screen: Option<screen::Screen>,
@@ -678,6 +680,7 @@ impl ViewTree {
             trace_revision: 0,
             portal: None,
             layer: Some(Default::default()),
+            was_covered: Default::default(),
             lent: None,
             stands: Default::default(),
             screen: None,

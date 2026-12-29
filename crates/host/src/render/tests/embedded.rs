@@ -1377,3 +1377,54 @@ fn the_keys_and_a_reader_go_into_a_frame_and_out_of_it(cx: &mut gpui_kit::TestAp
     let back: Vec<_> = (0..3).map(|_| stops_at(Window::focus_prev)).collect();
     assert_eq!(back, ["Decline", "Approve", "Message"]);
 }
+
+#[gpui_kit::test]
+fn whoever_goes_by_what_covers_a_page_is_told_of_a_dialog_in_a_frame_that_shares_its_layer(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (name, shares) in [("frames-covers", true), ("frames-covers-itself", false)] {
+        let network = crate::runtime::Network::new();
+        let page = || match shares {
+            true => sharing_its_layer(page_with_frame(100., 0.)),
+            false => page_with_frame(100., 0.),
+        };
+        let (tree, inner, mut native) = framed_in(&network, cx, name, veiled(false), page());
+        let shell = native.update(|_, cx| cx.new(|_| ()));
+        let told = Rc::new(std::cell::Cell::new(0));
+        let hears = told.clone();
+        let _hears = native.update(|_, cx| {
+            tree.read(cx).tell_of_cover(shell.entity_id(), cx);
+            cx.observe(&shell, move |_, _| hears.set(hears.get() + 1))
+        });
+        let covered = |native: &mut VisualTestContext| {
+            native.update(crate::render::draw_frame);
+            native.run_until_parked();
+            let is_covered = native.update(|_, cx| {
+                let tree = tree.read(cx);
+                tree.tell_of_cover(shell.entity_id(), cx);
+                tree.is_covered(cx)
+            });
+            (is_covered, told.replace(0) > 0)
+        };
+        assert_eq!(covered(&mut native), (false, false), "{name}");
+        inner.update(&mut native, |tree, cx| tree.replace(veiled(true), &[], cx));
+        assert_eq!(covered(&mut native), (shares, shares), "{name} opens it");
+        inner.update(&mut native, |tree, cx| tree.replace(veiled(false), &[], cx));
+        assert_eq!(covered(&mut native), (false, shares), "{name} shuts it");
+
+        inner.update(&mut native, |tree, cx| tree.replace(veiled(true), &[], cx));
+        assert_eq!(
+            covered(&mut native),
+            (shares, shares),
+            "{name} opens it again"
+        );
+        tree.update(&mut native, |tree, cx| {
+            tree.replace(container("root", []), &[], cx)
+        });
+        assert_eq!(
+            covered(&mut native),
+            (false, shares),
+            "{name} goes with it up"
+        );
+    }
+}

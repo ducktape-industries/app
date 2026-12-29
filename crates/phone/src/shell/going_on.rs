@@ -175,6 +175,9 @@ impl Root {
         let stack = self.stack.read(cx);
         let is_it = |seat: Option<(&str, u64)>| seat.is_some_and(|(_, seated)| seated == instance);
         if is_it(stack.over_all()) {
+            if self.is_the_screen_covered(cx) {
+                return self.back(cx);
+            }
             window.blur(cx);
             return cx.notify();
         }
