@@ -279,7 +279,8 @@ programs and then moves the pin here.
   phone's own title row. Over a view on its way to a place it is unseen until the
   load is a wait, or until that view stands whole and named nothing, so what is
   named at once is read by its own name alone (`Pane::name_is_out`,
-  `Seat::names_while_it_loads`).
+  `Seat::names_while_it_loads`). Over the words that say why no view is there
+  nothing else can name the place, so it stands with them (`Layout::stopped`).
 - **A press waits for no view that is busy.** Which item of a program a link leads
   into only that program's views know (`host.item`), and the desk turns to the pane
   that shows the item. A link that names the item itself brings that pane up at

@@ -137,7 +137,7 @@ enum Name {
     OnItsWay,
     /// Its view names things, and the name of the one it is at has not come.
     Out,
-    /// Nothing else is coming: its view is at its home, or gives what it shows no name.
+    /// Nothing else is coming: its view is at its home, gives what it shows no name, or is not there.
     Settled,
 }
 
@@ -1274,6 +1274,13 @@ impl Layout {
             .iter_mut()
             .filter(|pane| pane.name == Name::OnItsWay);
         if let Some(pane) = on_their_way.find(|pane| pane.instance == instance) {
+            pane.name = Name::Settled;
+        }
+    }
+
+    pub(crate) fn stopped(&mut self, instance: u64) {
+        let pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        if let Some(pane) = pane {
             pane.name = Name::Settled;
         }
     }

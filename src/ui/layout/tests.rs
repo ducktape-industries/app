@@ -1395,6 +1395,41 @@ fn a_view_that_stands_whole_and_named_nothing_is_not_waited_for() {
 }
 
 #[test]
+fn a_pane_whose_view_stopped_goes_by_its_programs_name() {
+    let (mut layout, never_came) = just_opened(true);
+    layout.stopped(never_came);
+    assert!(!name_is_out(&layout, never_came));
+
+    let (mut layout, names) = just_opened(true);
+    layout.say_title(names, String::new());
+    assert!(name_is_out(&layout, names), "its name may still come");
+    layout.stopped(names);
+    assert!(!name_is_out(&layout, names), "none is there to say it");
+
+    let (mut layout, stood) = just_opened(true);
+    layout.say_title(stood, String::new());
+    layout.set_showing(stood, Some("general".into()));
+    layout.set_item(stood, Some("general".into()));
+    layout.say_title(stood, "#general".into());
+    layout.turned(stood);
+    layout.say_title(stood, String::new());
+    layout.set_showing(stood, Some("random".into()));
+    layout.set_item(stood, Some("random".into()));
+    layout.turned(stood);
+    assert!(name_is_out(&layout, stood), "gone to another");
+    layout.stopped(stood);
+    assert!(!name_is_out(&layout, stood), "stopped on its way there");
+
+    let (mut layout, empty) = just_opened(false);
+    layout.stopped(empty);
+    layout.handed_a_route(empty);
+    assert!(
+        !name_is_out(&layout, empty),
+        "a link into it leaves its words, and their name"
+    );
+}
+
+#[test]
 fn a_name_waits_unsaid_for_the_item_it_is_of_and_a_view_that_names_nothing_is_not_waited_for() {
     let (mut layout, names) = just_opened(true);
     layout.set_showing(names, Some("7".into()));

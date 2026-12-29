@@ -317,6 +317,11 @@ impl DeskSeats {
                     desk.update(cx, |desk, cx| desk.came(*instance, cx));
                 }
             }
+            SeatsEvent::Stopped(instance) => {
+                if let Some(desk) = holding(&windows, *instance, cx) {
+                    desk.update(cx, |desk, cx| desk.stopped(*instance, cx));
+                }
+            }
             SeatsEvent::CloseItem(instance, item) => {
                 windows.update(cx, |windows, cx| {
                     windows.close_item(*instance, &item.program, &item.item, cx)

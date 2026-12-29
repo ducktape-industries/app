@@ -70,6 +70,8 @@ pub enum SeatsEvent {
     Seated(&'static str),
     /// What the pane with this layout `instance` was opened for stands whole.
     Came(u64),
+    /// The pane with this layout `instance` says why no view is in it: none came, or the one there stopped.
+    Stopped(u64),
     /// From the pane (`program`, `instance`): a link to open.
     OpenLink(&'static str, u64, String),
     OpenLinkFrom(&'static str, u64, String, u64),
@@ -403,6 +405,7 @@ impl Seats {
                 .update(cx, |_, cx| cx.emit(SessionEvent::Failed(why))),
             Intent::Seated => cx.emit(SeatsEvent::Seated(program)),
             Intent::Came => cx.emit(SeatsEvent::Came(instance)),
+            Intent::Stopped(_) => cx.emit(SeatsEvent::Stopped(instance)),
             Intent::OpenLink(link) => cx.emit(SeatsEvent::OpenLink(program, instance, link)),
             Intent::OpenLinkFrom(link, origin) => {
                 cx.emit(SeatsEvent::OpenLinkFrom(program, instance, link, origin))
@@ -440,7 +443,6 @@ impl Seats {
             | Intent::FrameAnswer(..)
             | Intent::LaidOut(_)
             | Intent::MeasureText(..)
-            | Intent::Stopped(_)
             | Intent::Reveal(_) => {}
         }
     }

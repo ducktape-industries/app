@@ -450,6 +450,11 @@ impl Desk {
         self.edit(|layout| layout.came(instance), cx);
     }
 
+    pub(crate) fn stopped(&mut self, instance: u64, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.edit(|layout| layout.stopped(instance), cx);
+    }
+
     pub(crate) fn set_text_size(
         &mut self,
         instance: u64,

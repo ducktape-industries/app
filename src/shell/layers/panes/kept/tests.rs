@@ -1,5 +1,5 @@
 //! What a person sees in a pane's place from the press that opens another screen there to that screen whole.
-use crate::runtime::{Intent, Roster, intent_for_test, seat_drawing_for_test};
+use crate::runtime::{Intent, Roster, intent_for_test, seat_drawing_for_test, seat_empty_for_test};
 use crate::shell::entities::{Entities, Spot};
 use crate::shell::layers::tests::{self, frame, line, pane, pop_out, run_spot, tree_renders};
 use crate::shell::panes_tests::{bare_desk, console, key};
@@ -189,6 +189,55 @@ fn presses_that_follow_each_other_faster_than_a_wait_share_the_wait_of_the_first
         as_what_stood_goes, once_it_waited_alone,
         "it was left blank"
     );
+}
+
+fn opens_for_a_link(
+    program: &'static str,
+    view: &Entity<WindowRoot>,
+    native: &mut VisualTestContext,
+) {
+    native.update(|_, cx| {
+        let desk = view.read(cx).desk.clone();
+        desk.update(cx, |desk, cx| {
+            desk.open_for_link(program, layout::Seat::Any, cx)
+        });
+    });
+    frames(native);
+}
+
+#[gpui_kit::test]
+fn a_tab_a_link_opened_turns_with_its_name(cx: &mut TestAppContext) {
+    const FIRST: &str = "strip-named-from";
+    const LINKED: &str = "strip-named-to";
+    let (app, _, view, mut native) = console(cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    opens(FIRST, &view, &mut native);
+    opens_for_a_link(LINKED, &view, &mut native);
+    assert_eq!(in_front(&view, &mut native), Some(LINKED));
+    let tab = |native: &mut VisualTestContext| last_tab_seen(&[FIRST, LINKED], &app, native);
+    assert_eq!(tab(&mut native), Some(FIRST));
+    native.executor().advance_clock(LOADING_DELAY);
+    native.run_until_parked();
+    assert_eq!(tab(&mut native), Some(LINKED));
+}
+
+#[gpui_kit::test]
+fn a_tab_whose_view_never_comes_has_its_name_as_it_turns(cx: &mut TestAppContext) {
+    const FIRST: &str = "strip-before-nothing";
+    const LINKED: &str = "strip-over-nothing";
+    let (app, _, view, mut native) = console(cx);
+    seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    opens(FIRST, &view, &mut native);
+    seat_empty_for_test(&app.net.network, LINKED);
+    opens_for_a_link(LINKED, &view, &mut native);
+    assert_eq!(in_front(&view, &mut native), Some(LINKED));
+    assert!(
+        !keeps_something(&view, &mut native),
+        "it says why none comes"
+    );
+    let tab = last_tab_seen(&[FIRST, LINKED], &app, &mut native);
+    assert_eq!(tab, Some(LINKED));
 }
 
 #[gpui_kit::test]
