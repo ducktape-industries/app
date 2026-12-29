@@ -1842,6 +1842,18 @@ impl Windows {
             self.front_console(&net, cx);
         }
         self.set_front(key, cx);
+        if active {
+            self.came_back(key, cx);
+        }
+    }
+
+    /// The person is back at the app, in window `key`. Settings stands in windows of its own, whichever of the app's
+    /// windows they came back to, or over this one: both are told.
+    fn came_back(&self, key: WindowKey, cx: &mut Context<Self>) {
+        let over_this_one = self.own(key).map(|own| own.overlays.clone());
+        for overlays in over_this_one.into_iter().chain([self.settings.clone()]) {
+            overlays.update(cx, |overlays, cx| overlays.came_back(cx));
+        }
     }
 
     /// Tells the notification centre whether window `key` is in front and

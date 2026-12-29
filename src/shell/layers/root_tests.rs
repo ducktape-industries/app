@@ -526,6 +526,40 @@ fn search_pressed_in_the_settings_window_opens_over_settings(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn settings_left_open_reads_the_oss_own_settings_again_whichever_window_the_person_comes_back_to(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::entities::SettingsPage;
+    use ducktape_host::contract::testing::login_item_for_test;
+    use ducktape_host::session::LocalNodes;
+    login_item_for_test(true);
+    let (app, console, _, mut native) = console(cx);
+    settle(&mut native);
+    app.windows.update(&mut native, |windows, cx| {
+        windows.open_settings(Some(SettingsPage::Networks), cx)
+    });
+    native.run_until_parked();
+    let (_, handle, _) = popped(&app, console, &mut native);
+    let settings = in_front(handle, &native);
+    let nodes = native.update(|_, cx| LocalNodes::of(cx).expect("the app's own nodes"));
+    let login =
+        |window: &VisualTestContext| nodes.read_with(window, |nodes, _| nodes.login().cloned());
+    for (comes_back_to, mut window) in [("Settings", settings), ("the console", native)] {
+        window.update(|window, _| window.activate_window());
+        settle(&mut window);
+        nodes.update(&mut window, |nodes, cx| nodes.set_login(true, cx));
+        window.deactivate_window();
+        settle(&mut window);
+        assert_eq!(login(&window), Some(Ok(true)));
+        window.update(|window, _| window.activate_window());
+        settle(&mut window);
+        let said = "Settings still shows what the OS let before";
+        assert_eq!(login(&window), Some(Ok(false)), "{comes_back_to}: {said}");
+    }
+    login_item_for_test(false);
+}
+
+#[gpui_kit::test]
 fn spotlight_fits_every_size_a_pop_out_and_a_float_go_down_to(cx: &mut TestAppContext) {
     use crate::shell::windows::POPOUT_MIN;
     let (app, console, view, mut native) = console(cx);
