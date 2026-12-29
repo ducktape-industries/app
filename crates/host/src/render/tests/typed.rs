@@ -401,7 +401,6 @@ impl Render for DrawnAt {
             let field = crate::render::typed::Typed {
                 tree: self.tree.clone(),
                 path: self.path.clone(),
-                layer: 0,
                 pixels: div().w_full().h(px(26.)).into_any_element(),
             };
             div().absolute().w_full().top(top).child(field)

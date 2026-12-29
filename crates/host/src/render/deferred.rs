@@ -1,7 +1,9 @@
 //! A view's layer and a desk window's. A view's deferred draws are drawn by a
 //! portal by priority, its pane's (its embedder's, for a frame lent it) or a dialog's own inside the dialog: over the
 //! view, under the pane above it and every host layer. It stays in the node it was deferred in
-//! (`DeferredAt`): the keys in it go up through that one. Desk windows draw masked.
+//! (`DeferredAt`): the keys in it go up through that one. Out of sight with that node, it is drawn all the
+//! same while someone types in it, or they would type nowhere: a phone's keyboard covers the node the
+//! search was opened from. Desk windows draw masked.
 use super::*;
 use gpui_kit::AvailableSpace;
 use std::cell::{Cell, RefCell};
@@ -296,6 +298,7 @@ impl ViewTree {
         let priority = (*priority).min(VIEW_CEILING);
         self.put_in(&portal, drawn, priority, cx)
             .showing(content)
+            .floating_from(cx.entity().downgrade(), self.authored_path.clone())
             .into_any_element()
     }
 
@@ -398,6 +401,7 @@ fn slot(child: AnyElement, priority: usize, destination: Destination) -> SlotDef
         priority,
         shows: None,
         left: None,
+        floats_from: None,
         deferred_at,
         destination,
     }
@@ -409,6 +413,7 @@ pub(super) struct SlotDeferred {
     shows: Thing,
     /// Of what leaves, where it lay.
     left: Option<Rank>,
+    floats_from: Option<(gpui_kit::WeakEntity<ViewTree>, AuthoredPath)>,
     deferred_at: Told,
     destination: Destination,
 }
@@ -418,6 +423,18 @@ impl SlotDeferred {
     pub(super) fn showing(mut self, node: &wire::Node) -> Self {
         self.shows = shown_by(node);
         self
+    }
+
+    fn floating_from(mut self, tree: gpui_kit::WeakEntity<ViewTree>, node: AuthoredPath) -> Self {
+        self.floats_from = Some((tree, node));
+        self
+    }
+
+    fn is_typed_in(&self, window: &Window, cx: &App) -> bool {
+        self.floats_from.as_ref().is_some_and(|(tree, node)| {
+            let tree = tree.upgrade();
+            tree.is_some_and(|tree| tree.read(cx).is_typed_in_over(node, window))
+        })
     }
 }
 
@@ -474,7 +491,8 @@ impl Element for SlotDeferred {
         let element = self.child.take().expect("deferred child is drawn once");
         let (portal, bounds) = match &self.destination {
             Destination::Pane(portal) => {
-                if place_is_clipped_out(bounds, window.content_mask().bounds) {
+                let is_cut_off = place_is_clipped_out(bounds, window.content_mask().bounds);
+                if is_cut_off && !self.is_typed_in(window, cx) {
                     return;
                 }
                 (portal.clone(), Some(bounds))

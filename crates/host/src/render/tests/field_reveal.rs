@@ -247,6 +247,26 @@ fn a_focused_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppCo
     reveals_the_line_typed(cx, list_of(vec![field_row()]));
 }
 
+const FLOATS: u32 = 0xff00ff;
+
+/// A list opened from the node it is put in, which holds `held`.
+fn floating(held: wire::Node) -> wire::Node {
+    let choices = (div().w(px(200.)).h(px(120.)).bg(gpui_kit::rgb(FLOATS)))
+        .style()
+        .clone();
+    wire::Node::Deferred {
+        priority: 1,
+        content: Box::new(wire::Node::Anchored {
+            anchor: wire::Anchor::TopLeft,
+            fit: wire::AnchoredFitMode::SnapToWindow,
+            position: None,
+            position_mode: wire::AnchoredPositionMode::Window,
+            offset: None,
+            children: vec![container_with_style("choices", choices, [held])],
+        }),
+    }
+}
+
 struct Page {
     window: gpui_kit::AnyWindowHandle,
     native: VisualTestContext,
@@ -256,11 +276,21 @@ struct Page {
 
 impl Page {
     fn typed_in(at: usize, cx: &mut TestAppContext) -> Self {
+        Self::with([input("Line", false, false)], at, cx)
+    }
+
+    /// Thirty lines, the one `at` that place holding `held` and the only field, which is typed in.
+    fn with(
+        held: impl IntoIterator<Item = wire::Node>,
+        at: usize,
+        cx: &mut TestAppContext,
+    ) -> Self {
         cx.update(gpui_kit::init);
+        let mut held = Some(held);
         let line = |nth: usize| {
-            let field = (nth == at).then(|| input("Line", false, false));
+            let held = (held.take_if(|_| nth == at)).into_iter().flatten();
             let height = div().w_full().h(px(40.)).style().clone();
-            container_with_style(&format!("line {nth}"), height, field)
+            container_with_style(&format!("line {nth}"), height, held)
         };
         let lines = list_of((0..30).map(line).collect());
         let window = cx.open_window(size(px(400.), px(500.)), |_, cx| {
@@ -293,6 +323,14 @@ impl Page {
         draw(&mut self.native);
         let line = (self.field).read_with(&self.native, |field, _| field.input_bounds());
         line.top() >= px(0.) && line.bottom() <= px(height)
+    }
+
+    fn draws(&mut self, color: u32) -> bool {
+        let color: gpui_kit::Hsla = gpui_kit::rgb(color).into();
+        self.native.update(|window, _| {
+            let mut quads = window.painted_quads().into_iter();
+            quads.any(|quad| quad.background.as_solid() == Some(color))
+        })
     }
 
     fn takes(&mut self, letters: &str) -> bool {
@@ -342,6 +380,40 @@ fn what_is_typed_in_a_line_scrolled_out_of_sight_is_written(cx: &mut TestAppCont
         assert!(!page.is_seen_above(500.), "line {at} from {to}");
         assert!(page.takes("a"), "line {at} hears from {to}");
     }
+}
+
+#[gpui_kit::test]
+fn a_list_searched_in_stays_as_the_keyboard_covers_the_line_it_was_opened_from(
+    cx: &mut TestAppContext,
+) {
+    let search = floating(input("Search", false, false));
+    let mut page = Page::with([search], 11, cx);
+    assert!(page.is_seen_above(500.));
+    let above_the_keys = Bounds::new(Point::default(), size(px(400.), px(220.)));
+    (page.native).simulate_window_visual_viewport_change(page.window, above_the_keys);
+    draw(&mut page.native);
+    assert!(page.is_seen_above(220.));
+    assert!(page.takes("a"), "the search hears what is typed");
+    assert_eq!(
+        page.list.logical_scroll_top().item_ix,
+        0,
+        "the page under it stays"
+    );
+}
+
+#[gpui_kit::test]
+fn what_floats_beside_the_field_typed_in_goes_with_its_line(cx: &mut TestAppContext) {
+    let beside = floating(text("names", "Mina"));
+    let mut page = Page::with([input("Line", false, false), beside], 2, cx);
+    assert!(page.draws(FLOATS));
+    page.list.scroll_to(gpui_kit::ListOffset {
+        item_ix: 15,
+        offset_in_item: px(0.),
+    });
+    page.native.update(crate::render::refresh_and_draw);
+    draw(&mut page.native);
+    assert!(!page.draws(FLOATS));
+    assert!(page.takes("a"), "the line hears out of sight");
 }
 
 #[gpui_kit::test]

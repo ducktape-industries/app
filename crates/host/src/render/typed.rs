@@ -13,11 +13,10 @@
 use super::*;
 use crate::runtime::Reveal;
 
-/// The pixels of the field at `path`, drawn in the layer that begins at `layer`.
+/// The pixels of the field at `path`.
 pub(super) struct Typed {
     pub(super) tree: gpui_kit::WeakEntity<ViewTree>,
     pub(super) path: AuthoredPath,
-    pub(super) layer: usize,
     pub(super) pixels: AnyElement,
 }
 
@@ -52,11 +51,18 @@ impl ViewTree {
         self.tree.row(typed_in.get(..=list.len())?)
     }
 
+    /// Whether what is typed goes to a field in what floats from `node`, and not to one beside that.
+    pub(super) fn is_typed_in_over(&self, node: &AuthoredPath, window: &Window) -> bool {
+        self.fields.iter().any(|(path, field)| {
+            path.starts_with(node) && field.layer > node.len() && field.is_typed_in(window)
+        })
+    }
+
     fn scroller_around(
         &self,
         path: &AuthoredPath,
-        layer: usize,
     ) -> Option<(Vec<wire::ElementIdWire>, ScrollHandle)> {
+        let layer = self.fields.get(path)?.layer;
         let (key, _) = self.nearest_above(path, layer)?;
         Some((key.to_vec(), self.down_handle(key)?))
     }
@@ -64,13 +70,12 @@ impl ViewTree {
     fn field_drawn(
         &mut self,
         path: &AuthoredPath,
-        layer: usize,
         bounds: Bounds<Pixels>,
         line: Option<[Pixels; 2]>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let scroller = self.scroller_around(path, layer);
+        let scroller = self.scroller_around(path);
         let scrolled = scroller.map(|(_, handle)| handle.offset().y);
         let Some(field) = self.fields.get_mut(path) else {
             return;
@@ -90,26 +95,23 @@ impl ViewTree {
         if !will_be_answered {
             let (tree, path) = (cx.entity().downgrade(), path.clone());
             window.defer(cx, move |window, cx| {
-                let _ = tree.update(cx, |tree, cx| tree.field_shown(&path, layer, window, cx));
+                let _ = tree.update(cx, |tree, cx| tree.field_shown(&path, window, cx));
             });
         }
     }
 
     /// Answers what the last drawing of the field in this frame said: brings the line it asked for in
     /// sight, or has its scroller go along, if nothing moved that since.
-    fn field_shown(
-        &mut self,
-        path: &AuthoredPath,
-        layer: usize,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let said = (self.fields.get_mut(path)).and_then(|field| field.said.take());
+    fn field_shown(&mut self, path: &AuthoredPath, window: &Window, cx: &mut Context<Self>) {
+        let Some(field) = self.fields.get_mut(path) else {
+            return;
+        };
+        let layer = field.layer;
         let Some(Said {
             drawn,
             scrolled,
             line,
-        }) = said
+        }) = field.said.take()
         else {
             return;
         };
@@ -123,7 +125,7 @@ impl ViewTree {
             };
             self.reveal_around(path, layer, wanted, cx);
         }
-        let scroller = self.scroller_around(path, layer);
+        let scroller = self.scroller_around(path);
         let Some(field) = self.fields.get_mut(path) else {
             return;
         };
@@ -227,7 +229,7 @@ impl Element for Typed {
         }
         let line = row.map(|row| [row.top() - bounds.top(), row.bottom() - bounds.top()]);
         let _ = self.tree.update(cx, |tree, cx| {
-            tree.field_drawn(&self.path, self.layer, bounds, line, window, cx);
+            tree.field_drawn(&self.path, bounds, line, window, cx);
         });
     }
 

@@ -170,6 +170,8 @@ pub(super) struct Field {
     colouring: Option<gpui_kit::Task<()>>,
     drawn: Vec<(String, std::rc::Rc<wire::Node>)>,
     owned: std::rc::Weak<std::cell::RefCell<super::boundary::Owned>>,
+    /// Where the layer it is drawn in begins in its path.
+    pub(super) layer: usize,
     pub(super) stood: Option<typed::Stood>,
     /// What a drawing of a frame that is not whole yet said.
     pub(super) said: Option<typed::Said>,
@@ -496,6 +498,7 @@ impl ViewTree {
             colouring: None,
             drawn: Vec::new(),
             owned: Default::default(),
+            layer: 0,
             stood: None,
             said: None,
             _hears: hears,
@@ -605,8 +608,9 @@ impl ViewTree {
     /// A field's pixels, which its keys and its caret draw alone.
     fn field_part(&mut self, path: AuthoredPath, cx: &mut Context<Self>) -> gpui_kit::Part {
         let field = self.fields.get_mut(&path).expect("field inserted");
+        field.layer = self.layer_from;
         let mut owned = std::mem::take(&mut field.owned);
-        let (at, layer) = (path.clone(), self.layer_from);
+        let at = path.clone();
         let part = self.part(
             &mut owned,
             move |tree, window, cx| {
@@ -614,7 +618,6 @@ impl ViewTree {
                 let typed = typed::Typed {
                     tree: cx.entity().downgrade(),
                     path: at.clone(),
-                    layer,
                     pixels,
                 };
                 Some(typed.into_any_element())
@@ -969,6 +972,12 @@ impl Field {
 
     pub(super) fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
+    }
+
+    /// Whether what is typed goes here: a finger's press elsewhere takes the focus before its answer
+    /// may give it back.
+    pub(super) fn is_typed_in(&self, window: &Window) -> bool {
+        window.types_in(&self.focus)
     }
 
     fn is_editable(&self, cx: &App) -> bool {
