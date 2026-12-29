@@ -317,7 +317,8 @@ newest Linux archive of each channel.
   every view), named `<capability>.<op>`:
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
   query the node answers again with each block that moves it, until its end, which every view
-  still holding it hears, however late it joined), `program.changes <program>`,
+  still holding it hears, however late it joined; one that could not be put to the node is put
+  again at its next block), `program.changes <program>`,
   each of these follows beginning when its view is opened and ending when it is closed or a phone's
   app is behind another (a covered view goes on hearing and only its drawing rests, so it is current
   when it shows, and what it plays or sends starts, changes and ends as if it were seen,

@@ -2178,6 +2178,7 @@ struct WatchNode {
     node: Node,
     seen: std::sync::mpsc::Receiver<Seen>,
     push: tokio::sync::mpsc::UnboundedSender<noded::Pushed>,
+    head: tokio::sync::watch::Sender<Option<noded::Head>>,
     cut: std::sync::Arc<tokio::sync::Notify>,
     asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     _network: std::sync::Arc<super::super::super::roster::Network>,
@@ -2246,6 +2247,7 @@ fn watch_node_at(
     let (saw, seen) = std::sync::mpsc::channel();
     let (push, pushes) = tokio::sync::mpsc::unbounded_channel::<noded::Pushed>();
     let pushes = Arc::new(tokio::sync::Mutex::new(pushes));
+    let (head, heads) = tokio::sync::watch::channel(None);
     let cut = Arc::new(tokio::sync::Notify::new());
     let asked = Arc::new(AtomicUsize::new(0));
     let (cutting, counted) = (cut.clone(), asked.clone());
@@ -2258,6 +2260,7 @@ fn watch_node_at(
                 cutting.clone(),
                 counted.clone(),
             );
+            let heads = heads.clone();
             tokio::spawn(async move {
                 let line = request_line(&stream).await;
                 if line.contains(noded::route::STATUS) {
@@ -2266,6 +2269,9 @@ fn watch_node_at(
                 if line.contains(noded::route::CAPABILITIES) {
                     let named = vec![noded_client::capabilities::FLUSHED.to_owned()];
                     return answer(&mut stream, "200 OK", &abi::encode(&named)).await;
+                }
+                if line.contains(noded::route::HEADS) {
+                    return serve_heads(stream, heads).await;
                 }
                 let watching = line.contains(noded::route::WATCH);
                 let served = line.contains(noded::route::CHANGES) || (watching && routed);
@@ -2288,9 +2294,25 @@ fn watch_node_at(
         node,
         seen,
         push,
+        head,
         cut,
         asked,
         _network: network,
+    }
+}
+
+async fn serve_heads(
+    stream: tokio::net::TcpStream,
+    mut heads: tokio::sync::watch::Receiver<Option<noded::Head>>,
+) {
+    use futures::SinkExt as _;
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    while heads.changed().await.is_ok() {
+        let head = heads.borrow_and_update().unwrap();
+        let told = tokio_tungstenite::tungstenite::Message::Binary(abi::encode(&head));
+        if socket.send(told).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -2601,26 +2623,32 @@ fn a_refused_ask_ends_its_watch_and_the_socket_goes_on() {
 }
 
 #[test]
-fn a_passing_refusal_at_ask_keeps_the_question_held_and_the_next_block_asks_it_again() {
-    let fake = watch_node(true);
-    let mut view = view();
-    on(&mut view, &fake);
-    changes_of_probe(&mut view, 1);
-    watched(&mut view, 2, b"stale");
-    assert_eq!(seen(&fake), Seen::Opened);
-    let (id, _) = asked_of(&fake);
-    let (again, _) = asked_of(&fake);
-    assert_eq!(again, id, "a stale anchor is asked again at once");
-    fake.push
-        .send(pushed_block(8, &[b"b"], Vec::new()))
-        .unwrap();
-    assert_eq!(
-        one_drain(&view),
-        [change_at(1, 8, b"b")],
-        "the watch was neither ended nor told"
-    );
-    let (third, _) = asked_of(&fake);
-    assert_eq!(third, id, "still held: the next block asks it again");
+fn a_passing_refusal_at_ask_keeps_the_question_held_and_the_next_head_asks_it_again() {
+    for hears_keys in [true, false] {
+        let fake = watch_node(true);
+        let mut view = view();
+        on(&mut view, &fake);
+        if hears_keys {
+            changes_of_probe(&mut view, 1);
+        }
+        watched(&mut view, 2, b"stale");
+        assert_eq!(seen(&fake), Seen::Opened);
+        let (id, _) = asked_of(&fake);
+        let (again, _) = asked_of(&fake);
+        assert_eq!(again, id, "a stale anchor is asked again at once");
+        if hears_keys {
+            fake.push
+                .send(pushed_block(8, &[b"b"], Vec::new()))
+                .unwrap();
+            let told = one_drain(&view);
+            assert_eq!(told, [change_at(1, 8, b"b")], "neither ended nor told");
+        }
+        for height in [8, 9] {
+            fake.head.send_replace(Some(head_at(height)));
+            let (once_more, _) = asked_of(&fake);
+            assert_eq!(once_more, id, "still held: block {height} asks it again");
+        }
+    }
 }
 
 #[test]

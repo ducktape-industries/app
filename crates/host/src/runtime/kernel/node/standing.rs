@@ -350,13 +350,21 @@ impl Pushing<'_> {
     ) -> String {
         use futures::StreamExt as _;
         let (mut sent, mut parked) = (BTreeSet::new(), BTreeSet::new());
+        let mut heads = None;
         loop {
             if !self.asked(watching, &mut sent, &mut parked).await {
                 return "the socket closed".to_owned();
             }
+            if !parked.is_empty() {
+                heads.get_or_insert_with(|| heads_feed(self.client));
+            }
             let pushed = tokio::select! {
                 pushed = pushed.next() => pushed,
                 () = self.standings.moved.notified() => continue,
+                () = next_head(heads.as_ref()), if !parked.is_empty() => {
+                    parked.clear();
+                    continue;
+                }
             };
             match pushed {
                 Some(Ok(pushed)) => self.heard(pushed, &mut sent, &mut parked).await,
@@ -457,7 +465,6 @@ impl Pushing<'_> {
                 writes,
                 answers,
             } => {
-                parked.clear();
                 for (id, outcome) in &answers {
                     if let Outcome::Refused(refusal) = outcome {
                         self.refused(*id, refusal);
@@ -557,6 +564,15 @@ impl Pushing<'_> {
             change: Some(Err(refusal)),
             answers,
         });
+    }
+}
+
+/// A question that could not be put, its anchor refused or its frame unsigned, is put again once the node has a new
+/// block: from the heads, since a follow is told of a block only where it has something to say of it.
+async fn next_head(heads: Option<&Heads>) {
+    match heads {
+        Some((_, slot)) => drop(slot.take().await),
+        None => std::future::pending().await,
     }
 }
 
