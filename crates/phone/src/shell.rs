@@ -5027,7 +5027,7 @@ mod tests {
             // a pushed notice as the Wake extension left it in the OS's list
             let payload = serde_json::json!({
                 "aps": { "alert": { "loc-key": "NOTIFICATION" } }, "wake": "",
-                "kind": "notice", "chain": chain, "program": PROGRAM, "id": format!("{chain}/{at}"),
+                "kind": "notice", "chain": chain, "program": PROGRAM, "id": format!("{chain}/7"),
                 "tag": format!("{PROGRAM}/room"), "title": title, "body": "said", "link": "",
             });
             // opened from the OS: the one at 101

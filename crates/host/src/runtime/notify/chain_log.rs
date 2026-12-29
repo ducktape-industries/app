@@ -106,7 +106,7 @@ fn named(parts: &[&str], nth: u64) -> u64 {
 fn joined(kept: (u64, Arc<Entry>), more: (u64, Arc<Entry>)) -> (u64, Arc<Entry>) {
     let same = kept.1.count == more.1.count;
     let rank = |entry: &Entry| match same {
-        true => (!entry.pending_message, entry.change, entry.at, entry.count),
+        true => (!entry.pending, entry.change, entry.at, entry.count),
         false => (true, entry.change, entry.at, entry.count),
     };
     let ((arrival, mut entry), other) = match rank(&more.1) < rank(&kept.1) {
@@ -347,6 +347,34 @@ impl Rows {
         self.by_message
             .get(&(program.to_owned(), tag.to_owned(), link.to_owned()))
             .copied()
+    }
+
+    fn row_of_changes(&self, program: &str, tag: &str, link: &str) -> Option<&Arc<Entry>> {
+        match message_of(link) {
+            Some(_) => self.get(self.message(program, tag, link)?),
+            None => (self.under_tag(tag))
+                .filter(|row| row.program == program && row.filing() != Filing::Posted)
+                .last(),
+        }
+    }
+
+    pub(super) fn row_telling(&self, notice: &Notice, tag: &str) -> Option<u64> {
+        let program = notice.program.as_str();
+        let words = (&notice.title, &notice.body, &notice.link);
+        let same = |row: &Entry| {
+            let says = (&row.title, &row.body, &row.link) == words;
+            row.program == program && row.tag.is_empty() && row.change == notice.change && says
+        };
+        let newest = match (tag.is_empty(), notice.change) {
+            (true, _) => return self.last(same),
+            (false, None) => (self.under_tag(tag))
+                .filter(|row| row.posted_by(program))
+                .last(),
+            (false, Some(_)) => self.row_of_changes(program, tag, &notice.link),
+        };
+        let message = message_of(&notice.link).is_some();
+        let tells_it = newest.filter(|row| message || row.change >= notice.change);
+        tells_it.map(|row| row.id)
     }
 
     fn refile(&mut self, id: u64, amend: impl FnOnce(&mut Entry)) {
@@ -594,7 +622,8 @@ impl Rows {
             let ids = self.by_tag.entry(entry.tag.clone()).or_default();
             ids.insert(entry.id);
         }
-        self.newest = self.newest.max(entry.change);
+        let filed = entry.change.filter(|_| !entry.pending);
+        self.newest = self.newest.max(filed);
         if let Some(key) = message_key(&entry) {
             self.by_message.insert(key, entry.id);
         }
@@ -873,7 +902,7 @@ impl Log {
                     && message_of(&row.link).is_some()
             });
             if pending {
-                log.rows.refile(copy.id, |row| row.pending_message = true);
+                log.rows.refile(copy.id, |row| row.pending = true);
             }
         }
         log.rows.changed.clear();
@@ -1058,8 +1087,33 @@ impl Log {
         }
     }
 
-    pub(super) fn carry(&mut self, copy: Entry) {
-        self.carried.push(copy);
+    pub(super) fn carry(&mut self, notice: &Notice, tag: &str, at: i64) -> u64 {
+        self.expire(at);
+        let earlier = self.rows.row_of_changes(&notice.program, tag, &notice.link);
+        let earlier = earlier.map(|row| row.id);
+        let earlier = earlier.and_then(|id| self.rows.remove(id));
+        let earlier = earlier.map(Arc::unwrap_or_clone).unwrap_or_default();
+        let mut entry = Entry {
+            program: notice.program.clone(),
+            view: notice.program.clone(),
+            title: notice.title.clone(),
+            body: notice.body.clone(),
+            tag: tag.to_owned(),
+            link: notice.link.clone(),
+            at,
+            count: earlier.count + 1,
+            pending: true,
+            read: false,
+            rings: notice.kind == NoticeKind::Call,
+            until: notice.until,
+            change: notice.change,
+            ..earlier
+        };
+        entry.id = self.rows.id_of(&entry);
+        let id = entry.id;
+        self.carried.push(entry.clone());
+        self.rows.add(entry);
+        id
     }
 
     pub(super) fn start_display(&mut self, start: ReadStart) -> bool {
@@ -1276,70 +1330,62 @@ impl Log {
         let rings = rings(&post);
         let filing = about.filing();
         let message = message_of(&post.link).is_some();
-        let pending = match (message, filing) {
-            (true, Filing::Attributed) => {
-                self.rows
-                    .message(program, &post.tag, &post.link)
-                    .filter(|id| {
-                        self.rows
-                            .get(*id)
-                            .is_some_and(|row| row.filing() == Filing::Pending)
-                    })
-            }
-            _ => None,
-        };
-        let is_twin = |copy: &Entry| {
-            let same = copy.program == program && copy.tag == post.tag && copy.link == post.link;
-            let matches = match message {
-                true => filing == Filing::Attributed,
-                false => copy.title == post.title && copy.body == post.body,
-            };
-            same && matches
-        };
-        let carried = self.carried.take(is_twin);
-        let already_logged = carried || pending.is_some();
         let waiting = post.attention && !about.done;
-        if already_logged {
-            self.logged = match message {
-                true => pending,
-                false => self
-                    .rows
-                    .last(|row| row.filing() == Filing::Posted && is_twin(row)),
-            };
-            if let Some(id) = self.logged {
-                let opened = self.rows.get(id).is_some_and(|row| row.read);
-                if let (true, false, Some(seen)) = (opened, message, about.change) {
-                    self.read_here(&ReadMark::Notice {
-                        program: program.to_owned(),
-                        tag: post.tag.clone(),
-                        seen,
-                    });
-                }
-                self.rows.refile(id, |row| {
-                    row.pending_message = false;
-                    row.read |= about.read;
-                    row.attributed = about.change.is_some();
-                    row.change = about.change;
-                    row.at = about.at.unwrap_or(row.at);
-                    row.item = about.item;
-                    row.item_title = about.title;
-                    row.thread = about.thread;
-                    row.view = view.to_owned();
-                    row.body = post.body;
-                    row.title = post.title;
-                    row.rings = rings;
-                    row.until = post.until;
-                    row.waiting = waiting;
-                    row.attention = post.attention;
+        let of_a_change = filing == Filing::Attributed;
+        let shown = of_a_change && (self.carried).take(|copy| copy.change == about.change);
+        let standing = (self.rows.row_of_changes(program, &post.tag, &post.link))
+            .filter(|_| of_a_change)
+            .cloned();
+        let told = (standing.as_ref()).filter(|row| {
+            row.filing() == Filing::Pending && (message || row.change >= about.change)
+        });
+        let let_go_since = shown && standing.is_none();
+        if let_go_since {
+            self.logged = None;
+            return true;
+        }
+        if let Some(row) = told {
+            self.logged = Some(row.id);
+            let a_later_one_is_told = !message && row.change > about.change;
+            if a_later_one_is_told {
+                return true;
+            }
+            let (id, opened) = (row.id, row.read);
+            if let (true, false, Some(seen)) = (opened, message, about.change) {
+                self.read_here(&ReadMark::Notice {
+                    program: program.to_owned(),
+                    tag: post.tag.clone(),
+                    seen,
                 });
-                if let Some(row) = self.rows.get(id).filter(|_| opened).cloned() {
-                    self.read_by_hand(&row);
-                }
+            }
+            self.rows.refile(id, |row| {
+                row.pending = false;
+                row.read |= about.read;
+                row.attributed = true;
+                row.change = about.change;
+                row.at = about.at.unwrap_or(row.at);
+                row.item = about.item;
+                row.item_title = about.title;
+                row.thread = about.thread;
+                row.view = view.to_owned();
+                row.link = post.link;
+                row.body = post.body;
+                row.title = post.title;
+                row.rings = rings;
+                row.until = post.until;
+                row.waiting = waiting;
+                row.attention = post.attention;
+            });
+            if let Some(row) = self.rows.get(id).filter(|_| opened).cloned() {
+                self.read_by_hand(&row);
             }
             return true;
         }
         let folded = (self.rows.under_tag(&post.tag))
-            .find(|entry| entry.program == program && entry.filing() == filing)
+            .find(|entry| {
+                let posted = entry.filing() == Filing::Posted;
+                entry.program == program && posted != of_a_change
+            })
             .map(|entry| entry.id);
         let folded = folded.and_then(|id| self.rows.remove(id));
         let at = about.at.unwrap_or(wall);
@@ -1347,7 +1393,8 @@ impl Log {
             Some(mut entry) => {
                 entry.count += 1;
                 entry.read = about.read;
-                entry.pending_message = false;
+                entry.pending = false;
+                entry.attributed = of_a_change;
                 entry.thread = about.thread;
                 entry.title = post.title;
                 entry.body = post.body;
@@ -1376,8 +1423,8 @@ impl Log {
                 count: 1,
                 read: about.read,
                 thread: about.thread,
-                pending_message: false,
-                attributed: about.change.is_some(),
+                pending: false,
+                attributed: of_a_change,
                 change: about.change,
                 attention: post.attention,
                 waiting,
@@ -1390,7 +1437,7 @@ impl Log {
         entry.id = self.rows.id_of(&entry);
         self.logged = Some(entry.id);
         self.rows.add(entry);
-        false
+        shown
     }
 }
 

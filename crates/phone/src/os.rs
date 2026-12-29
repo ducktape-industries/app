@@ -315,7 +315,7 @@ pub(crate) fn sentences() -> async_channel::Receiver<Phrase> {
 
 /// A program's notice the OS showed (`App.swift`'s `Ring`), as its
 /// push said it (`wake::Woken`, every value a string). This phone's own
-/// banner carries the same ([`banner_payload`]), and `at`, its row's time.
+/// banner carries the same ([`banner_payload`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OsNotice {
     /// The notice the OS showed.
@@ -331,18 +331,18 @@ pub struct OsNotice {
 }
 
 impl OsNotice {
-    /// `payload` (JSON) as the OS kept it, shown at `at` unless it names
-    /// its own time (this phone's banner: its row's, which the OS's comes a
-    /// moment after); `None` for one that is no program's notice (a ring, an
-    /// end, a push whose words could not be read, a banner with no row).
+    /// `payload` (JSON) as the OS kept it, shown at `at`; `None` for one that
+    /// is no program's notice (a ring, an end, a push whose words could not be
+    /// read, a banner with no row). Which change it tells, a push says in its id
+    /// and this phone's banner by itself.
     pub fn of(payload: &str, at: i64, front: bool, opened: bool) -> Option<Self> {
         let payload: serde_json::Value = serde_json::from_str(payload).ok()?;
         let text = |key: &str| payload[key].as_str().unwrap_or_default().to_owned();
         if text("kind") != "notice" || text("chain").is_empty() || text("program").is_empty() {
             return None;
         }
-        let own = payload["at"].as_i64().or_else(|| text("at").parse().ok());
-        let at = own.unwrap_or(at);
+        let pushed = || text("id").rsplit_once('/')?.1.parse().ok();
+        let change = payload["change"].as_u64().or_else(pushed);
         Some(Self {
             notice: Notice {
                 chain: text("chain"),
@@ -351,6 +351,7 @@ impl OsNotice {
                 tag: text("tag"),
                 program: text("program"),
                 link: text("link"),
+                change,
                 ..Notice::default()
             },
             at,
@@ -794,12 +795,9 @@ const NO_DIALOGS: &str = "this build of the phone has no launcher to open a file
 #[cfg(not(target_arch = "wasm32"))]
 impl Banners for PhoneBanners {
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool {
-        let row = match click {
-            Some(Click::Row { chain, row, .. }) => Some(row_at(&chain, row)),
-            _ => None,
-        };
+        let has_a_row = matches!(click, Some(Click::Row { .. }));
         let front = IN_FRONT.load(Ordering::Relaxed);
-        let Some(payload) = banner_payload(notice, row, front) else {
+        let Some(payload) = banner_payload(notice, has_a_row, front) else {
             return false;
         };
         let show = || show_banner(&payload.to_string());
@@ -814,13 +812,6 @@ impl Banners for PhoneBanners {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn row_at(chain: &str, id: u64) -> i64 {
-    let center = ducktape_host::runtime::notify::center().lock();
-    let row = center.entries(chain).find(|entry| entry.id == id);
-    row.map_or_else(ducktape_host::runtime::notify::wall, |entry| entry.at)
-}
-
 /// The id a push names this call by (`wake::Woken::id`); none for what no push rings.
 #[cfg(not(target_arch = "wasm32"))]
 fn ring_of(notice: &Notice) -> Option<String> {
@@ -829,7 +820,7 @@ fn ring_of(notice: &Notice) -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn banner_payload(notice: &Notice, row: Option<i64>, front: bool) -> Option<serde_json::Value> {
+fn banner_payload(notice: &Notice, has_a_row: bool, front: bool) -> Option<serde_json::Value> {
     if !front {
         return None;
     }
@@ -844,11 +835,13 @@ fn banner_payload(notice: &Notice, row: Option<i64>, front: bool) -> Option<serd
         "id": notice.os_id(),
         "group": notice.group(),
     });
-    if let Some(at) = row {
+    if has_a_row {
         payload["kind"] = "notice".into();
         payload["link"] = notice.link.clone().into();
         payload["until"] = notice.until.into();
-        payload["at"] = at.into();
+        if let Some(change) = notice.change {
+            payload["change"] = change.into();
+        }
         if notice.attention {
             payload["attention"] = true.into();
         }
@@ -1512,10 +1505,10 @@ mod tests {
         );
     }
 
-    fn direct_message_push_payload(chain: &str, title: &str) -> String {
+    fn direct_message_push_payload(chain: &str, title: &str, change: u64) -> String {
         serde_json::json!({
             "kind": "notice", "chain": chain, "program": "chat", "tag": format!("chat/@{title}"),
-            "title": title, "body": "said", "link": "", "id": format!("{chain}/{title}"),
+            "title": title, "body": "said", "link": "", "id": format!("{chain}/{change}"),
         })
         .to_string()
     }
@@ -1557,7 +1550,7 @@ mod tests {
     }
 
     #[test]
-    fn this_phones_banner_is_the_pushs_payload_at_its_rows_time() {
+    fn this_phones_banner_says_which_change_it_tells_as_a_push_does() {
         let notice = Notice {
             title: "ada".into(),
             body: "said".into(),
@@ -1565,55 +1558,50 @@ mod tests {
             program: "chat".into(),
             link: "duck://garage/chat/room/7".into(),
             chain: "garage#1".into(),
+            change: Some(7),
             ..Notice::default()
         };
-        let payload = banner_payload(&notice, Some(100), true).expect("a banner");
+        let payload = banner_payload(&notice, true, true).expect("a banner");
         let opened = OsNotice::of(&payload.to_string(), 101, false, true).expect("a notice");
-        assert_eq!((&opened.notice, opened.at), (&notice, 100));
+        assert_eq!((&opened.notice, opened.at), (&notice, 101));
         assert_eq!(payload["id"], notice.os_id(), "not the push's id");
         let named = Notice {
             network: "garage".into(),
             ..notice.clone()
         };
-        let named = banner_payload(&named, Some(100), true).expect("a banner");
+        let named = banner_payload(&named, true, true).expect("a banner");
         assert_eq!(
             (&named["title"], &named["network"]),
             (&"ada".into(), &"garage".into())
         );
-        let strings = payload.as_object().unwrap().iter();
-        let strings: serde_json::Map<_, _> = strings
-            .map(|(key, value)| (key.clone(), value.to_string().trim_matches('"').into()))
-            .collect();
-        let shade = OsNotice::of(
-            &serde_json::Value::Object(strings).to_string(),
-            101,
-            false,
-            false,
-        );
-        assert_eq!(
-            shade.map(|it| it.at),
-            Some(100),
-            "the shade's copy at the OS's time"
-        );
-        assert_eq!(
-            OsNotice::of(
-                &direct_message_push_payload("garage#1", "ada"),
-                101,
-                false,
-                false
-            )
-            .map(|it| it.at),
-            Some(101)
-        );
+        let pushed = direct_message_push_payload("garage#1", "ada", 7);
+        let pushed = OsNotice::of(&pushed, 101, false, false).expect("a notice");
+        assert_eq!(pushed.notice.change, notice.change);
 
-        let rowless = banner_payload(&notice, None, true).expect("a banner");
+        let of_no_change = Notice {
+            change: None,
+            ..notice.clone()
+        };
+        let payload = banner_payload(&of_no_change, true, true).expect("a banner");
+        let nothing_ios_refuses = |value: &serde_json::Value| !value.is_null();
+        assert!(
+            payload
+                .as_object()
+                .unwrap()
+                .values()
+                .all(nothing_ios_refuses)
+        );
+        let opened = OsNotice::of(&payload.to_string(), 101, false, true).expect("a notice");
+        assert_eq!(opened.notice, of_no_change);
+
+        let rowless = banner_payload(&notice, false, true).expect("a banner");
         assert_eq!(
             OsNotice::of(&rowless.to_string(), 101, false, true),
             None,
             "a banner with no row opened a row"
         );
         assert_eq!(
-            banner_payload(&notice, Some(100), false),
+            banner_payload(&notice, true, false),
             None,
             "bannered behind"
         );
@@ -1657,7 +1645,7 @@ mod tests {
 
     #[test]
     fn in_front_each_notice_is_one_os_banner() {
-        use ducktape_host::runtime::notify::{CenterHandle, Permission, Settings};
+        use ducktape_host::runtime::notify::{About, Center, CenterHandle, Permission, Settings};
         assert!(PhoneOs::facts_of().os_asks_notices);
         let settings = Settings {
             banners: true,
@@ -1674,17 +1662,23 @@ mod tests {
             tag: format!("@{title}"),
             ..Default::default()
         };
+        let filed = |center: &mut Center, title: &str, change: u64| {
+            let about = About {
+                change: Some(change),
+                at: Some(90),
+                ..About::default()
+            };
+            let notice = post(title);
+            center.post_about("garage#1", &settings, "chat", "Sidebar", notice, about, 100)
+        };
         let mut banners = Vec::new();
 
         if shows_in_front("notice", "garage#1", "garage#1", true) {
             banners.push("ada, pushed");
         }
-        let (_, raised) = center.post("garage#1", &settings, "chat", "Chat", post("ada"), 100);
-        let row = center
-            .entries("garage#1")
-            .next()
-            .map(|row| (row.id, row.at));
-        let ours = raised.and_then(|notice| banner_payload(&notice, row.map(|row| row.1), true));
+        let (_, raised) = filed(&mut center, "ada", 7);
+        let row = center.logged("garage#1");
+        let ours = raised.and_then(|notice| banner_payload(&notice, row.is_some(), true));
         if ours.is_some() {
             banners.push("ada, this phone's");
         }
@@ -1692,14 +1686,14 @@ mod tests {
             banners.push("bob, pushed");
         }
         let shown = OsNotice::of(
-            &direct_message_push_payload("garage#1", "cy"),
+            &direct_message_push_payload("garage#1", "cy", 8),
             150,
             false,
             false,
         )
         .unwrap();
         center.carried(&settings, &shown.notice, shown.at, false);
-        let (_, raised) = center.post("garage#1", &settings, "chat", "Chat", post("cy"), 160);
+        let (_, raised) = filed(&mut center, "cy", 8);
         if raised.is_some() {
             banners.push("cy, this phone's");
         }
@@ -1709,7 +1703,7 @@ mod tests {
         center.carried(&settings, &tapped.notice, tapped.at, tapped.opened);
         let ada = center
             .entries("garage#1")
-            .find(|entry| Some(entry.id) == row.map(|row| row.0));
+            .find(|entry| Some(entry.id) == row);
         assert!(ada.is_some_and(|ada| ada.read), "tapped, and still unread");
         assert_eq!(
             center

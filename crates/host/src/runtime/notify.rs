@@ -19,6 +19,8 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use center::{About, Center};
 pub use center::{
     CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeKind, UNASKED, UnreadItem, UnreadTalk,
     center, wall,

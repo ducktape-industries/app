@@ -117,8 +117,8 @@ pub struct Entry {
     /// The thread a reply of a conversation sits in: its root's seq.
     #[serde(default)]
     pub thread: Option<u64>,
-    #[serde(default)]
-    pub pending_message: bool,
+    #[serde(default, rename = "pending_message")]
+    pub pending: bool,
     #[serde(default)]
     pub attributed: bool,
     /// The host's own title and body, kept in every language the app speaks.
@@ -209,8 +209,11 @@ pub(super) const WEEK: i64 = 7 * 86_400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Filing {
+    /// Of a change to what concerns the reader, shown by the OS and not filed by the notifier yet.
     Pending,
+    /// Posted by a program itself.
     Posted,
+    /// Of a change to what concerns the reader, filed by the notifier.
     Attributed,
 }
 
@@ -225,14 +228,14 @@ impl About {
 
 impl Entry {
     pub(super) fn filing(&self) -> Filing {
-        match (self.pending_message, self.attributed) {
+        match (self.pending, self.attributed) {
             (true, _) => Filing::Pending,
             (false, true) => Filing::Attributed,
             (false, false) => Filing::Posted,
         }
     }
 
-    fn posted_by(&self, program: &str) -> bool {
+    pub(super) fn posted_by(&self, program: &str) -> bool {
         self.program == program && self.filing() == Filing::Posted
     }
 
@@ -588,21 +591,6 @@ impl Center {
         }
     }
 
-    /// A notice its network's push carried to this
-    /// device, one of the OS's own notices: `notice` as the OS
-    /// showed it (its tag `<program>/<tag>`, as [`Center::post`] words
-    /// a banner, its chain the log it goes into), shown at `at` (Unix
-    /// seconds); `opened` when the person opened it there. Logged as a post
-    /// is, at `at`, unless the log has it already: the row it folds into is
-    /// as new or newer (an earlier read of the OS's notices, or this device's
-    /// own run of the notifier since) or is unread and says the same; opened,
-    /// that row is read. A blocked program's is dropped, as its post is; so
-    /// is one whose link is no `duck://` link, one under a tag that is
-    /// not the program's, and one not logged yet whose link is of another
-    /// network than its chain: a notice carried here goes in the log of the
-    /// network it came from alone, and the program's own post is what logs
-    /// one that links elsewhere. Written now: no view's redraw follows it.
-    /// Whether the log moved.
     pub fn carried(&mut self, settings: &Settings, notice: &Notice, at: i64, opened: bool) -> bool {
         let program = notice.program.as_str();
         let chain = notice.chain.as_str();
@@ -618,65 +606,25 @@ impl Center {
         let Some(tag) = tag else {
             return false;
         };
-        let words = (&notice.title, &notice.body, &notice.link);
-        let says = |entry: &Entry| (&entry.title, &entry.body, &entry.link) == words;
         let log = self.log_of(chain);
-        let message = message_of(&notice.link).is_some();
-        let row = match (message, tag.is_empty()) {
-            (true, _) => log.rows.message(program, tag, &notice.link),
-            (false, true) => (log.rows)
-                .last(|entry| entry.posted_by(program) && entry.tag.is_empty() && says(entry)),
-            (false, false) => (log.rows.under_tag(tag))
-                .filter(|entry| entry.posted_by(program))
-                .last()
-                .map(|entry| entry.id),
+        let told_already = log.rows.row_telling(notice, tag);
+        let another_networks = names_another(&notice.link, chain);
+        let (id, logged) = match (told_already, notice.change) {
+            (Some(id), _) => (id, false),
+            (None, Some(_)) if !another_networks => (log.carry(notice, tag, at), true),
+            (None, _) => return false,
         };
-        let logged = row.filter(|&id| {
-            let row = log.rows.get(id);
-            message || row.is_some_and(|entry| entry.at >= at || (!entry.read && says(entry)))
-        });
-        match logged {
-            Some(id) => {
-                let unopened = log.rows.get(id).is_some_and(|entry| !entry.read);
-                let opens = opened && unopened;
-                if !opens {
-                    return false;
-                }
-                if let Some(read) = log.rows.change(id, |entry| entry.read = true) {
-                    log.read_by_hand(&read);
-                }
-            }
-            None if names_another(&notice.link, chain) => return false,
-            None => {
-                log.expire(at);
-                let folded = row
-                    .filter(|_| !tag.is_empty())
-                    .and_then(|id| log.rows.remove(id));
-                let mut entry = Entry {
-                    program: program.to_owned(),
-                    view: program.to_owned(),
-                    title: notice.title.clone(),
-                    body: notice.body.clone(),
-                    tag: tag.to_owned(),
-                    link: notice.link.clone(),
-                    at,
-                    count: folded.map_or(1, |folded| folded.count + 1),
-                    pending_message: message,
-                    read: opened,
-                    attention: notice.attention,
-                    waiting: notice.attention,
-                    rings: notice.kind == NoticeKind::Call,
-                    until: notice.until,
-                    ..Entry::default()
-                };
-                entry.id = log.rows.id_of(&entry);
-                log.carry(entry.clone());
-                log.rows.add(entry);
-            }
+        let unread = log.rows.get(id).is_some_and(|row| !row.read);
+        let opens = opened && unread;
+        if opens {
+            self.read_row(chain, id);
         }
-        self.touch();
-        self.flush_chain(chain);
-        true
+        let moved = logged || opens;
+        if moved {
+            self.touch();
+            self.flush_chain(chain);
+        }
+        moved
     }
 
     /// The host's own notice: a row of the device's, under `tag`, where a
@@ -926,14 +874,12 @@ impl Center {
         changed
     }
 
-    /// A change under `tag` was taken back: every row filed about it, under whichever
-    /// program, is read. The programs those rows are under, and whether any changed.
     pub fn read_change(&mut self, chain: &str, tag: &str) -> (Vec<String>, bool) {
         let Some(log) = self.chains.get_mut(chain) else {
             return (Vec::new(), false);
         };
         let (programs, filed): (BTreeSet<String>, Vec<u64>) = (log.rows.under_tag(tag))
-            .filter(|entry| entry.filing() == Filing::Attributed)
+            .filter(|entry| entry.filing() != Filing::Posted)
             .map(|entry| (entry.program.clone(), entry.id))
             .unzip();
         for row in &filed {

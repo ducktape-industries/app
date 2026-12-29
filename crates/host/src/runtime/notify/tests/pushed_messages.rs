@@ -8,7 +8,7 @@ fn push(center: &mut Center, opened: bool) -> bool {
         &settings(Some(Permission::Allow)),
         &Notice {
             chain: POND.into(),
-            ..carried("message", "message/m", LINK)
+            ..pushed(61, "message", "message/m", LINK)
         },
         120,
         opened,
@@ -100,7 +100,7 @@ fn a_pushed_row_takes_the_time_its_notice_was_made_and_keeps_it_through_a_restar
     let allowed = settings(Some(Permission::Allow));
     let asked = Notice {
         chain: POND.into(),
-        ..carried("asked", "ask/1", "")
+        ..pushed(62, "asked", "ask/1", "")
     };
     assert!(center.carried(&allowed, &asked, 130, false));
     assert!(push(&mut center, false));

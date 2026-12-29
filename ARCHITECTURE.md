@@ -832,9 +832,16 @@ A notice is of one network, from the program that posts it to the row a person
 reads, and carries that network's chain (`Notice::chain`). Whatever raises, files,
 counts, withdraws or opens one asks the notice, never which network is on screen:
 a banner is still in its queue, and an OS still lists it, after the person went to
-another network. What an OS hands back of its list goes in the log of the chain it
-says, and nowhere where its link is of another network (`Center::carried`). A list
-hears the rows of the chain its own network is bound to, which never changes.
+another network. What an OS hands back of its list, a phone's at each return to the
+front and as a notice is tapped, goes in the log of the chain it says, and nowhere where
+its link is of another network (`Center::carried`). Whether the OS or the notifier told of
+a change first, it has one row, known by the change's number (`Notice::change`), which a
+push says and this device's own banner carries, never by its words or its time. A row the
+OS told first waits to be filed (`Entry::pending`): it takes in the row an earlier change to
+the same thing has, and is read as a filed one is, where it is opened, read on another device
+or taken back. A banner with no such number is of what a program posted here, whose row is
+there already. A list hears the rows of the chain its own network is bound to, which never
+changes.
 
 A view asks for a notice and the host decides (`crates/host/src/runtime/notify.rs`).
 What a view hands over (`notify.post`) goes in the centre, its chain's log on this

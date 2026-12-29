@@ -16,6 +16,7 @@ use view_wire::{
 };
 
 mod pushed_messages;
+mod pushed_notices;
 mod read_parts;
 mod reads;
 
@@ -907,7 +908,7 @@ fn a_calls_banner_is_withdrawn_at_its_until() {
     );
 }
 
-fn carried(title: &str, tag: &str, link: &str) -> Notice {
+fn pushed(change: u64, title: &str, tag: &str, link: &str) -> Notice {
     Notice {
         title: title.into(),
         body: "b".into(),
@@ -917,8 +918,23 @@ fn carried(title: &str, tag: &str, link: &str) -> Notice {
         },
         program: "chat".into(),
         link: link.into(),
+        change: Some(change),
         ..Notice::default()
     }
+}
+
+fn filed(
+    center: &mut Center,
+    chain: &str,
+    settings: &Settings,
+    change: u64,
+    notice: Notification,
+) -> (Delivery, Option<Notice>) {
+    let about = super::center::About {
+        change: Some(change),
+        ..super::center::About::default()
+    };
+    center.post_about(chain, settings, "chat", "Sidebar", notice, about, 160)
 }
 
 fn rows(center: &Center) -> Vec<(String, u32, bool, i64)> {
@@ -933,105 +949,100 @@ fn rows_in(center: &Center, chain: &str) -> Vec<(String, u32, bool, i64)> {
 }
 
 #[test]
-fn a_carried_notice_is_one_row_whoever_logs_it_again() {
+fn a_pushed_notice_is_one_row_whoever_logs_it_again() {
     let silent = settings(Some(Permission::Silent));
     let mut center = Center::default();
-    let notice = carried("ada mentioned you", "#room", "duck://c/chat/room/7");
+    let notice = pushed(7, "ada asks", "ask/1", "duck://c/chat/room/7");
     assert!(center.carried(&silent, &notice, 100, false));
     let entry = center.entries(CHAIN).next().unwrap().clone();
     assert_eq!(
         (entry.program.as_str(), entry.tag.as_str()),
-        ("chat", "#room"),
+        ("chat", "ask/1"),
         "the row is under the view's own tag"
     );
+    let asks = [("ada asks".into(), 1, false, 100)];
     assert!(
         !center.carried(&silent, &notice, 100, false),
         "read again, logged again"
     );
-    assert_eq!(rows(&center), [("ada mentioned you".into(), 1, false, 100)]);
+    assert_eq!(rows(&center), asks);
 
-    let same = Notification {
-        link: "duck://c/chat/room/7".into(),
-        ..post("ada mentioned you", "#room")
-    };
-    center.post(CHAIN, &silent, "chat", "Chat", same.clone(), 160);
-    assert_eq!(rows(&center), [("ada mentioned you".into(), 1, false, 100)]);
+    let words = || post("ada asks", "ask/1");
+    filed(&mut center, CHAIN, &silent, 7, words());
+    assert_eq!(rows(&center), asks);
+    assert!(
+        !center.carried(&silent, &notice, 100, false),
+        "read again once it was filed, logged again"
+    );
+    assert_eq!(rows(&center), asks);
     center.mark_all_read(CHAIN);
     assert!(
         !center.carried(&silent, &notice, 100, false),
         "read, then unread again"
     );
 
-    let opened = carried("bob mentioned you", "#other", "");
+    let opened = pushed(8, "bob asks", "ask/2", "");
     assert!(center.carried(&silent, &opened, 120, true));
-    center.post(
-        CHAIN,
-        &silent,
-        "chat",
-        "Chat",
-        post("bob mentioned you", "#other"),
-        170,
-    );
-    assert!(
-        center.entries(CHAIN).next().unwrap().read,
+    filed(&mut center, CHAIN, &silent, 8, post("bob asks", "ask/2"));
+    assert_eq!(
+        rows(&center)[0],
+        ("bob asks".into(), 1, true, 120),
         "opened, then unread again"
     );
 
-    center.post(CHAIN, &silent, "chat", "Chat", same, 200);
+    filed(&mut center, CHAIN, &silent, 9, words());
     assert_eq!(
         rows(&center)[0],
-        ("ada mentioned you".into(), 2, false, 200),
-        "a repeat of this device's own was taken for a copy"
+        ("ada asks".into(), 2, false, 160),
+        "a later notice in the same words was taken for the one before"
     );
 }
 
 #[test]
-fn a_carried_notice_raises_no_second_banner() {
+fn a_pushed_notice_raises_no_second_banner() {
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
-    assert!(center.carried(&allow, &carried("ada", "#room", ""), 100, false));
-    let (posted, banner) = center.post(CHAIN, &allow, "chat", "Chat", post("ada", "#room"), 160);
+    let words = || post("ada asks", "ask/1");
+    assert!(center.carried(&allow, &pushed(7, "ada asks", "ask/1", ""), 100, false));
+    let (posted, banner) = filed(&mut center, CHAIN, &allow, 7, words());
     assert_eq!((posted, banner), (Delivery::Logged, None), "bannered twice");
-    let (posted, banner) = center.post(CHAIN, &allow, "chat", "Chat", post("bob", "#room"), 170);
-    assert_eq!(posted, Delivery::Banner);
-    assert_eq!(banner.map(|banner| banner.title), Some("bob".to_owned()));
+    let (posted, banner) = filed(&mut center, CHAIN, &allow, 8, words());
+    assert_eq!((posted, banner.is_some()), (Delivery::Banner, true));
 }
 
 #[test]
-fn the_os_copy_of_a_posted_notice_is_not_logged_twice() {
-    let silent = settings(Some(Permission::Silent));
+fn a_banner_of_what_a_program_posted_opens_its_row_and_logs_none() {
+    let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
-    center.post(CHAIN, &silent, "chat", "Chat", post("first", "#room"), 100);
-    assert!(!center.carried(&silent, &carried("first", "#room", ""), 101, false));
+    let (_, banner) = center.post(CHAIN, &allow, "chat", "Chat", post("first", "#room"), 100);
+    let banner = banner.expect("bannered");
+    assert!(!center.carried(&allow, &banner, 101, false));
     assert_eq!(rows(&center), [("first".into(), 1, false, 100)]);
+    assert!(center.carried(&allow, &banner, 101, true));
+    assert_eq!(rows(&center), [("first".into(), 1, true, 100)]);
 
-    center.mark_all_read(CHAIN);
-    assert!(center.carried(&silent, &carried("second", "#room", ""), 102, false));
-    assert!(center.carried(&silent, &carried("early", "", ""), 50, false));
-    assert_eq!(
-        rows(&center),
-        [
-            ("second".into(), 2, false, 102),
-            ("early".into(), 1, false, 50)
-        ]
-    );
-    assert!(center.carried(&silent, &carried("second", "#room", ""), 102, true));
-    assert_eq!(
-        center.unread(CHAIN),
-        1,
-        "opening it from the OS left the row unread"
-    );
+    let row = center.logged(CHAIN).unwrap();
+    center.let_go(CHAIN, &[row]);
+    for opened in [false, true] {
+        assert!(!center.carried(&allow, &banner, 101, opened));
+    }
+    assert_eq!(rows(&center), []);
+}
 
+#[test]
+fn what_the_os_lists_and_no_program_told_is_not_logged() {
+    let silent = settings(Some(Permission::Silent));
     let blocked = settings(Some(Permission::Block));
-    assert!(!center.carried(&blocked, &carried("no", "#x", ""), 300, false));
-    let elsewhere = carried("no", "#y", "https://example.com");
+    let mut center = Center::default();
+    assert!(!center.carried(&blocked, &pushed(7, "no", "#x", ""), 300, false));
+    let elsewhere = pushed(8, "no", "#y", "https://example.com");
     assert!(!center.carried(&silent, &elsewhere, 300, false));
     let more = Notice {
         tag: "more/chat".into(),
-        ..carried("3 more from Chat", "", "")
+        ..pushed(9, "3 more from Chat", "", "")
     };
     assert!(!center.carried(&silent, &more, 300, false));
-    assert_eq!(center.entries(CHAIN).count(), 2);
+    assert_eq!(rows(&center), []);
 }
 
 #[test]
@@ -1065,7 +1076,7 @@ fn a_log_coming_in_and_another_chain_each_move_the_entries_rev() {
 }
 
 #[test]
-fn a_carried_notice_is_on_disk_for_the_next_launch() {
+fn a_pushed_notice_is_on_disk_for_the_next_launch() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
@@ -1074,14 +1085,14 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     let silent = settings(Some(Permission::Silent));
     let kept = Notice {
         chain: DEV.into(),
-        ..carried("kept", "#room", "")
+        ..pushed(7, "kept", "ask/1", "")
     };
     center.carried(&silent, &kept, 100, true);
     settled(&path);
     let mut relaunched = Center::default();
     relaunched.open_log(DEV, Some(path.clone()));
     assert_eq!(rows_in(&relaunched, DEV), [("kept".into(), 1, true, 100)]);
-    relaunched.post(DEV, &silent, "chat", "Chat", post("kept", "#room"), 160);
+    filed(&mut relaunched, DEV, &silent, 7, post("kept", "ask/1"));
     assert_eq!(
         rows_in(&relaunched, DEV),
         [("kept".into(), 1, true, 100)],
@@ -1090,8 +1101,8 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     flushed(&mut relaunched, &path);
     let mut again = Center::default();
     again.open_log(DEV, Some(path));
-    again.post(DEV, &silent, "chat", "Chat", post("kept", "#room"), 170);
-    assert_eq!(rows_in(&again, DEV), [("kept".into(), 2, false, 170)]);
+    filed(&mut again, DEV, &silent, 8, post("kept", "ask/1"));
+    assert_eq!(rows_in(&again, DEV), [("kept".into(), 2, false, 160)]);
 }
 
 #[test]
@@ -1103,7 +1114,7 @@ fn a_carried_notice_goes_in_the_log_of_its_links_network_alone() {
     }
     let mislabelled = Notice {
         chain: DEV.into(),
-        ..carried("ada mentioned you", "#room", POND_MESSAGE)
+        ..pushed(7, "ada mentioned you", "#room", POND_MESSAGE)
     };
     for opened in [false, true] {
         assert!(!center.carried(&silent, &mislabelled, 100, opened));
@@ -1137,10 +1148,10 @@ fn a_log_opens_without_another_networks_notices_an_older_build_carried_into_it()
     let silent = settings(Some(Permission::Silent));
     let mut older = Center::default();
     older.open_log(POND, Some(path.clone()));
-    for (title, link, at) in [("ada", POND_MESSAGE, 100), ("bob", "", 110)] {
+    for (change, title, link, at) in [(7, "ada", POND_MESSAGE, 100), (8, "bob", "", 110)] {
         let notice = Notice {
             chain: POND.into(),
-            ..carried(title, title, link)
+            ..pushed(change, title, title, link)
         };
         assert!(older.carried(&silent, &notice, at, false));
     }
@@ -1163,32 +1174,26 @@ fn a_log_opens_without_another_networks_notices_an_older_build_carried_into_it()
 }
 
 #[test]
-fn the_copies_waiting_for_this_devices_run_are_bounded() {
+fn the_pushes_remembered_until_they_are_filed_are_bounded() {
     let silent = settings(Some(Permission::Silent));
     let mut center = Center::default();
-    for nth in 0..=super::center::CARRIED_KEPT {
-        let notice = carried(&format!("n{nth}"), &format!("#{nth}"), "");
-        center.carried(&silent, &notice, 100, false);
+    let last = super::center::CARRIED_KEPT as u64;
+    let name = |nth: u64| (format!("n{nth}"), format!("ask/{nth}"));
+    for nth in 0..=last {
+        let (title, tag) = name(nth);
+        center.carried(&silent, &pushed(nth, &title, &tag, ""), 100, false);
     }
-    center.post(CHAIN, &silent, "chat", "Chat", post("n0", "#0"), 200);
-    let last = super::center::CARRIED_KEPT;
-    center.post(
-        CHAIN,
-        &silent,
-        "chat",
-        "Chat",
-        post(&format!("n{last}"), &format!("#{last}")),
-        200,
+    let every: Vec<u64> = center.entries(CHAIN).map(|row| row.id).collect();
+    center.let_go(CHAIN, &every);
+    for nth in [0, last] {
+        let (title, tag) = name(nth);
+        filed(&mut center, CHAIN, &silent, nth, post(&title, &tag));
+    }
+    assert_eq!(
+        rows(&center),
+        [("n0".into(), 1, true, 160)],
+        "the oldest outlived the bound, or one let go of came back"
     );
-    let count = |title: &str| {
-        let entry = center
-            .entries(CHAIN)
-            .find(|entry| entry.title == title)
-            .unwrap();
-        entry.count
-    };
-    assert_eq!(count("n0"), 2, "the oldest copy outlived the bound");
-    assert_eq!(count(&format!("n{last}")), 1);
 }
 
 #[test]
@@ -2043,7 +2048,7 @@ fn a_banners_row_is_the_one_its_post_wrote_whatever_came_later_from_other_clocks
     let silent = settings(Some(Permission::Silent));
     center.carried(
         &silent,
-        &carried("from the push host", "#ahead", ""),
+        &pushed(7, "from the push host", "#ahead", ""),
         500,
         false,
     );

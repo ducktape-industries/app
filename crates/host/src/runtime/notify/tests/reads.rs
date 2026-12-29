@@ -68,6 +68,17 @@ impl Device {
             .post_about(DEV, &allowed, program, "Sidebar", post, about, 100)
     }
 
+    fn pushed(&mut self, notice: &Filed, opened: bool) -> bool {
+        let (program, _, tag, link, _, change) = *notice;
+        let pushed = Notice {
+            tag: format!("{program}/{tag}"),
+            program: program.into(),
+            chain: DEV.into(),
+            ..pushed(change, "hi", "", link)
+        };
+        self.center.carried(&settings(None), &pushed, 90, opened)
+    }
+
     fn unread(&self) -> usize {
         self.center.unread(DEV)
     }
@@ -134,6 +145,15 @@ const RELEASE: Filed = (
     64,
 );
 const ALL: [Filed; 4] = [MESSAGE, REPLY, REVIEW, RELEASE];
+
+fn read_by_itself(notice: &Filed) -> ReadMark {
+    let (program, _, tag, _, _, change) = *notice;
+    ReadMark::Notice {
+        program: program.into(),
+        tag: tag.into(),
+        seen: change,
+    }
+}
 
 fn room(read_to: u64, threads: Vec<(u64, u64)>) -> ReadPlace {
     ReadPlace {
@@ -698,26 +718,30 @@ fn only_what_the_person_did_is_owed() {
 }
 
 #[test]
-fn a_pushed_notice_opened_before_its_change_was_filed_is_told_once_it_is() {
+fn a_pushed_notice_opened_before_its_change_was_filed_is_told_at_once() {
     let mut phone = Device::new();
-    let (program, _, tag, link, _, change) = RELEASE;
-    let pushed = Notice {
-        tag: format!("{program}/{tag}"),
-        program: program.into(),
-        chain: DEV.into(),
-        ..carried("hi", "", link)
-    };
-    assert!(phone.center.carried(&settings(None), &pushed, 90, true));
-    assert!(phone.owed().is_empty());
+    assert!(phone.pushed(&RELEASE, true));
+    let opened = [read_by_itself(&RELEASE)];
+    assert_eq!(phone.owed(), opened);
     phone.files(&[RELEASE]);
     assert_eq!(phone.unread(), 0);
-    assert_eq!(phone.alerts_seen(), [change]);
-    let opened = ReadMark::Notice {
-        program: program.into(),
-        tag: tag.into(),
-        seen: change,
-    };
-    assert_eq!(phone.owed(), [opened]);
+    assert_eq!(phone.alerts_seen(), [RELEASE.5]);
+    assert_eq!(phone.owed(), opened);
+}
+
+#[test]
+fn reading_all_says_nothing_of_what_came_between_the_filed_and_a_push() {
+    let mut phone = Device::new();
+    phone.files(&[MESSAGE]);
+    assert!(phone.pushed(&RELEASE, false));
+    phone.center.mark_all_read(DEV);
+    assert_eq!(phone.unread(), 0);
+    let filed = ReadMark::Everything { through: MESSAGE.5 };
+    assert_eq!(phone.owed(), std::slice::from_ref(&filed));
+
+    phone.files(&[REVIEW, RELEASE]);
+    assert_eq!(phone.unread(), 1, "nobody saw the one between");
+    assert_eq!(phone.owed(), [read_by_itself(&RELEASE), filed]);
 }
 
 #[test]
