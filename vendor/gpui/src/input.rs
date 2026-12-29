@@ -323,8 +323,8 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, FocusHandle, InteractiveElement as _, IntoElement,
-        ParentElement as _, Render, Styled as _, TestAppContext, TextInputAction,
-        TextInputStateChange, canvas, div,
+        MouseMoveEvent, ParentElement as _, PlatformInput, Render, Styled as _, TestAppContext,
+        TextInputAction, TextInputStateChange, TouchEvent, canvas, div,
     };
 
     #[gpui::test]
@@ -500,6 +500,73 @@ mod tests {
                 TextInputStateChange::FocusLost,
             ]
         );
+    }
+
+    /// What the platform is told of a field typed in once a press by a finger or a mouse gave the focus to a
+    /// control: before the press is answered, and after an answer that gives the field its focus back or not.
+    fn told_of_a_press(
+        is_a_finger: bool,
+        is_given_back: bool,
+        cx: &mut TestAppContext,
+    ) -> [Vec<TextInputStateChange>; 2] {
+        let window = cx.add_window(|_, cx| ConfigurationTestView {
+            focus_handle: cx.focus_handle(),
+            configuration: TextInputConfiguration::default(),
+            accepts_text_input: true,
+        });
+        let view = window.root(cx).unwrap();
+        let field = view.read_with(cx, |view, _| view.focus_handle.clone());
+        let mut test_window = cx.test_window(window.into());
+        let window = AnyWindowHandle::from(window);
+        let hold = cx
+            .update_window(window, |_, window, cx| {
+                window.focus(&field, cx);
+                window.draw(cx).clear(cx);
+                let pressed = match is_a_finger {
+                    true => PlatformInput::Touch(TouchEvent::default()),
+                    false => PlatformInput::MouseMove(MouseMoveEvent::default()),
+                };
+                window.dispatch_event(pressed, cx);
+                let hold = window.hold_keyboard(cx);
+                let control = cx.focus_handle();
+                window.focus(&control, cx);
+                window.draw(cx).clear(cx);
+                assert!(control.is_focused(window));
+                hold
+            })
+            .unwrap();
+        use crate::PlatformWindow as _;
+        let types = test_window.take_input_handler().map(|mut handler| {
+            let types = handler.query_accepts_focused_text_input();
+            test_window.set_input_handler(handler);
+            types
+        });
+        assert_eq!(types, is_a_finger.then_some(true));
+        let while_it_is_out = test_window.text_input_state_changes();
+        if is_given_back {
+            cx.update_window(window, |_, window, cx| window.focus(&field, cx))
+                .unwrap();
+        }
+        drop(hold);
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        assert_eq!(test_window.take_input_handler().is_some(), is_given_back);
+        [while_it_is_out, test_window.text_input_state_changes()]
+    }
+
+    #[gpui::test]
+    fn a_field_a_finger_presses_beside_is_typed_in_until_the_press_is_answered(
+        cx: &mut TestAppContext,
+    ) {
+        use TextInputStateChange::{FocusGained, FocusLost};
+        let told = told_of_a_press(true, true, cx);
+        assert_eq!(told, [vec![FocusGained], vec![FocusGained]]);
+        let told = told_of_a_press(true, false, cx);
+        assert_eq!(told, [vec![FocusGained], vec![FocusGained, FocusLost]]);
+        let told = told_of_a_press(false, true, cx);
+        let lost = vec![FocusGained, FocusLost];
+        assert_eq!(told, [lost.clone(), [lost, vec![FocusGained]].concat()]);
     }
 
     struct ConfigurationTestView {

@@ -1,9 +1,10 @@
 //! What is typed while the answer to a key is awaited. [`Window::hold_keyboard`] keeps every key, and
 //! the text an input method or a paste writes, in the order it came until the answer has landed. Each
 //! is then given to whatever has the focus by then, one update of the app each, as a platform gives it.
-//! What a key does that nothing takes is its platform's to say ([`KeptKey`]).
+//! What a key does that nothing takes is its platform's to say ([`KeptKey`]). A phone's keyboard stays up
+//! for the field a finger's press took the focus from until that press is answered ([`Window::still_types`]).
 
-use super::{DispatchEventResult, Window};
+use super::{DispatchEventResult, InputModality, Window};
 use crate::{
     AnyWindowHandle, App, AsyncApp, ClipboardItem, KeyDownEvent, Keystroke, Modifiers,
     PlatformInput, PlatformInputHandler, TouchPhase, UTF16Selection,
@@ -49,6 +50,8 @@ pub(crate) struct Keyboard {
     /// Something took the key given last.
     taken: bool,
     moves: Vec<oneshot::Sender<()>>,
+    /// The holds a finger's press took, each until it is dropped: a press after it ends only what it keeps.
+    pressed: Vec<u64>,
 }
 
 enum Waiting {
@@ -122,9 +125,12 @@ impl Keyboard {
         !self.giving && !(self.holds.is_empty() && self.waiting.is_empty())
     }
 
-    fn hold(&mut self) -> u64 {
+    fn hold(&mut self, is_a_finger: bool) -> u64 {
         self.last_hold += 1;
         self.holds.push(self.last_hold);
+        if is_a_finger {
+            self.pressed.push(self.last_hold);
+        }
         self.last_hold
     }
 
@@ -269,18 +275,39 @@ impl Window {
     /// going to the back, gives what waits at once.
     pub fn hold_keyboard(&mut self, cx: &App) -> KeyboardHold {
         let (ends, ended) = oneshot::channel();
-        let hold = self.keyboard.hold();
+        let is_a_finger = self.last_input_modality == InputModality::Touch;
+        let hold = self.keyboard.hold(is_a_finger);
         let handle = self.handle;
         self.spawn(cx, async move |cx| {
             ended.await.ok();
-            cx.update(|window, _| window.keyboard.holds.retain(|held| *held != hold))
-                .ok();
+            cx.update(|window, _| window.ends(hold)).ok();
             while give_next(handle, cx) {}
         })
         .detach();
         KeyboardHold {
             _ends: Rc::new(ends),
         }
+    }
+
+    fn ends(&mut self, hold: u64) {
+        self.keyboard.holds.retain(|held| *held != hold);
+        self.keyboard.pressed.retain(|held| *held != hold);
+        if self.keyboard.pressed.is_empty() && self.focus_left_the_field() {
+            self.ask_again();
+        }
+    }
+
+    /// Whether the focus is elsewhere than in the field the platform types in.
+    pub(super) fn focus_left_the_field(&self) -> bool {
+        (self.focused_text_input).is_some_and(|field| self.focus != Some(field))
+    }
+
+    /// Whether the platform goes on typing in the field a finger's press took the focus from, since the answer
+    /// to that press may give the field the focus back. A phone's keyboard goes down with its field, and a
+    /// browser brings it up again for a finger on a field alone. Whoever takes the keyboard down for a field
+    /// that lost the focus asks this first: where it is so, the platform is told once nothing is awaited.
+    pub fn still_types(&self) -> bool {
+        !self.keyboard.pressed.is_empty() && self.focus_left_the_field()
     }
 
     /// Hears the next hold that ends or key that is given; `None` where nothing typed waits.

@@ -1071,6 +1071,20 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
   `src/app/test_context.rs`.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`.
+- **A finger's press leaves the keyboard on the screen up until it is answered.** The published window gives what is
+  pressed the focus as the press lands, and once the frame after it is drawn it tells the platform that nothing is
+  typed in any more. A phone then puts its keyboard down, though the answer of a Send or a Bold gives the field its
+  focus back a moment later, and in a browser the keyboard stays down, since only a finger on a field brings it up.
+  Here the focus moves as published, and the platform goes on typing in the field while a `KeyboardHold` taken for a
+  finger's press lives (`Window::still_types`): it keeps the field's input handler and is told nothing. Once the last
+  one is dropped, the next frame says who has the focus. Where the field has it again, or another field has it,
+  nothing was ever told. Another press meanwhile ends what the hold keeps, not this. A pointer's press and a key are
+  as published.
+  Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/input.rs`.
+  Tests: `a_field_a_finger_presses_beside_is_typed_in_until_the_press_is_answered`;
+  `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
+  `a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up`,
+  `a_fingers_press_that_says_nothing_of_the_keys_ends_the_typing_once_it_is_answered`.
 - **Keys that nothing drawn has are heard where the window says.** The published window hears a key at its
   tree's own root while no element drawn has the focus (it was given to a handle the frame doesn't hold, or
   what had it is gone), above every element an app made, so none of the app's bindings answers there and a

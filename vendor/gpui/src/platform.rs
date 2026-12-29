@@ -2724,12 +2724,13 @@ impl PlatformInputHandler {
     ///
     /// Unlike the legacy acceptance query, this fails closed when the window cannot
     /// be updated and requires registration through `Window::handle_input`. While the window's
-    /// keyboard waits, the focus may already have left the field that opened it.
+    /// keyboard waits, or it still types in a field, the focus may already have left that field.
     pub fn query_accepts_focused_text_input(&mut self) -> bool {
         let focus_id = self.focus_id;
         self.cx
             .update(|window, cx| {
-                let is_focused = window.focus == focus_id || window.keyboard.waits();
+                let is_focused =
+                    window.focus == focus_id || window.keyboard.waits() || window.still_types();
                 focus_id.is_some() && is_focused && self.handler.accepts_text_input(window, cx)
             })
             .unwrap_or(false)

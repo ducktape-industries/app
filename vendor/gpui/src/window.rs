@@ -4822,8 +4822,13 @@ impl Window {
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that
         // cached paint_range indices in reuse_paint find the handler at the
-        // expected position.
-        if let Some(input_handler) = self.platform_window.take_input_handler() {
+        // expected position. One whose field the focus left is of no frame any
+        // more: it goes back to the platform while that still types in the field.
+        let mut left = None;
+        let input_handler = self.platform_window.take_input_handler();
+        if self.focus_left_the_field() {
+            left = input_handler.filter(|_| self.still_types());
+        } else if let Some(input_handler) = input_handler {
             if let Some(slot) = self
                 .rendered_frame
                 .input_handlers
@@ -4887,6 +4892,9 @@ impl Window {
             let accepts_text_input = input_handler.accepts_text_input(self, cx);
             self.platform_window.set_input_handler(input_handler);
             self.focus.filter(|_| accepts_text_input)
+        } else if let Some(input_handler) = left {
+            self.platform_window.set_input_handler(input_handler);
+            self.focused_text_input
         } else {
             None
         };

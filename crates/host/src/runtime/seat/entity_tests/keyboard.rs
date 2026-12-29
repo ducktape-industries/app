@@ -122,6 +122,16 @@ fn reads(seat: &Entity<Seat>, native: &mut VisualTestContext) -> [String; 2] {
     lines(seat, native, |line| line.value().to_string())
 }
 
+fn has_keys(seat: &Entity<Seat>, native: &mut VisualTestContext) -> [bool; 2] {
+    native.update(|window, cx| {
+        let tree = seat.read(cx).tree().expect("the page is drawn");
+        ["old", "new"].map(|name| {
+            let line = tree.read(cx).line_for_test(name).expect("a line");
+            gpui_kit::Focusable::focus_handle(line.read(cx), cx).is_focused(window)
+        })
+    })
+}
+
 fn is_waiting(native: &mut VisualTestContext) -> bool {
     native.update(|window, _| window.keyboard_moves().is_some())
 }
@@ -252,6 +262,62 @@ fn what_is_typed_straight_after_a_press_goes_to_the_line_the_press_opens(cx: &mu
     everything_lands(&pump, &mut native);
     assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
     assert!(!is_waiting(&mut native));
+}
+
+fn a_finger_presses(at: Point<Pixels>, native: &mut VisualTestContext) {
+    use gpui_kit::TouchPhase::{Ended, Started};
+    for phase in [Started, Ended] {
+        native.simulate_event(gpui_kit::TouchEvent {
+            id: gpui_kit::TouchId(1),
+            phase,
+            position: at,
+            ..Default::default()
+        });
+        draw_now(native);
+    }
+}
+
+fn has_the_keys_after_a_press(
+    program: &'static str,
+    answer: Option<&'static str>,
+    cx: &mut TestAppContext,
+) -> bool {
+    use crate::contract::testing::{soft_keyboard_asked_for_test, touch_first_for_test};
+    touch_first_for_test(true);
+    let (seat, mut native, pump, [old, new]) = page_of(program, "", cx);
+    a_finger_presses(old, &mut native);
+    assert!(soft_keyboard_asked_for_test().contains(&"show"));
+    pump.hold();
+    a_finger_presses(new + gpui_kit::point(px(0.), px(24.)), &mut native);
+    assert!(in_flight(&seat, &native), "the press's answer is still out");
+    assert_eq!(has_keys(&seat, &mut native), [false; 2]);
+    assert!(native.update(|window, _| window.still_types()));
+    if let Some(name) = answer {
+        moves_the_focus_to(name, &seat, &native);
+    }
+    everything_lands(&pump, &mut native);
+    touch_first_for_test(false);
+    assert!(!soft_keyboard_asked_for_test().contains(&"hide"));
+    assert!(!native.update(|window, _| window.still_types()));
+    has_keys(&seat, &mut native)[0]
+}
+
+#[gpui_kit::test]
+fn a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up(
+    cx: &mut TestAppContext,
+) {
+    assert!(has_the_keys_after_a_press(
+        "keyboard-kept-up",
+        Some("old"),
+        cx
+    ));
+}
+
+#[gpui_kit::test]
+fn a_fingers_press_that_says_nothing_of_the_keys_ends_the_typing_once_it_is_answered(
+    cx: &mut TestAppContext,
+) {
+    assert!(!has_the_keys_after_a_press("keyboard-put-down", None, cx));
 }
 
 #[gpui_kit::test]

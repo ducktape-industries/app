@@ -1,5 +1,6 @@
 //! The software keyboard: one for the whole app, up for the field that raised it last. Every field raises it and
-//! lets it go here, a view's and the shell's own alike, so none takes down what another has just raised.
+//! lets it go here, a view's and the shell's own alike, so none takes down what another has just raised. After a
+//! finger's press the window takes it down itself, once the answer left the keys elsewhere (`Window::still_types`).
 
 use crate::contract::{Keyboard, SoftKeyboard, os};
 use gpui_kit::{App, EntityId, Window};
@@ -18,7 +19,7 @@ pub fn raise(field: EntityId, keys: Keyboard, window: &Window) {
 pub fn let_go(field: EntityId, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, _| {
         let is_still_its = UP_FOR.get() == Some(field);
-        if is_still_its {
+        if is_still_its & !window.still_types() {
             lower(window);
         }
     });
