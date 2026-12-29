@@ -4655,6 +4655,12 @@ mod tests {
             cx.debug_bounds("account/face").is_none(),
             "a face with no account to wear it"
         );
+        let title = cx.debug_bounds("account/title").expect("the title");
+        assert_eq!(
+            title.left(),
+            px(look::GUTTER),
+            "something stands where the face of an account would"
+        );
         assert!(
             cx.debug_bounds("account/share-log").is_none(),
             "a build that keeps no log offers to share it"

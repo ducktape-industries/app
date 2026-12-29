@@ -95,29 +95,6 @@ pub fn initial(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// An avatar (Expo `Avatar`): `name`'s initial on `surface_raised`, round,
-/// at 32 (13 text) or 40 (16 text).
-pub fn avatar(name: &str, side: f32, palette: Palette) -> Div {
-    let text = if side >= 40. { 16. } else { 13. };
-    div()
-        .size(px(side))
-        .flex_none()
-        .rounded_full()
-        .bg(palette.surface_raised())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .font_family(ducktape_host::fonts::FAMILY_UI)
-                .text_size(px(text))
-                .line_height(px(text * 1.25))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.muted())
-                .child(initial(name)),
-        )
-}
-
 /// A person's round face at `side`, as every view draws it: their picture, the plain ground while it is on its
 /// way, or the pattern their name makes where they have none.
 pub fn person(name: &str, wears: &Worn, side: f32, palette: Palette) -> Div {

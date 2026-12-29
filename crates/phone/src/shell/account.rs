@@ -370,13 +370,15 @@ pub fn tab(
     let reads_only = shared.account.read(cx).get().reads_only;
     let (face, name, under) = match me.clone() {
         Some((number, name)) => (
-            home::person(&name, &heading.face, 40., palette)
-                .debug_selector(|| "account/face".into()),
+            Some(
+                home::person(&name, &heading.face, 40., palette)
+                    .debug_selector(|| "account/face".into()),
+            ),
             Words::as_is(name),
             say!(t, account_number_network, number, network = heading.network),
         ),
         None => (
-            home::avatar("", 40., palette),
+            None,
             match reads_only {
                 true => ducktape_host::session::READ_ONLY.said(t),
                 false => say!(t, no_account_yet),
@@ -390,13 +392,14 @@ pub fn tab(
         .flex_none()
         .flex()
         .items_center()
+        .gap(px(look::gap::SM))
         .px(px(look::GUTTER))
-        .child(div().flex_none().child(face))
+        .children(face)
         .child(
             div()
+                .debug_selector(|| "account/title".into())
                 .flex_1()
                 .min_w_0()
-                .px(px(look::gap::SM))
                 .flex()
                 .flex_col()
                 .justify_center()
