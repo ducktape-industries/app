@@ -110,6 +110,7 @@ fn access(value: &Value) -> Option<Access> {
     Some(Access {
         pass: value["pass"].as_str()?.to_owned(),
         proof: value["proof"].as_str().map(str::to_owned),
+        halo: None,
     })
 }
 

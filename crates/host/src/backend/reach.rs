@@ -192,11 +192,16 @@ async fn lists_the_computer(network: &Seat, computer: &[u8; 32]) -> Result<bool,
     Ok(!listed["node"].is_null())
 }
 
+/// The halo key of this device, which each node it reaches knows it by. None where its reach did not
+/// start.
+pub fn key() -> Option<[u8; 32]> {
+    Some(reach()?.key())
+}
+
 /// This device's proof for `node`'s halo: `signer`, the account key seated on its network, vouching
 /// for this device's halo key.
 pub async fn vouched(signer: &dyn noded_client::Signer, node: &[u8; 32]) -> Option<Vec<u8>> {
-    let halo = reach()?.key();
-    vouched_for(signer, node, &halo).await.ok()
+    vouched_for(signer, node, &key()?).await.ok()
 }
 
 pub async fn vouched_for(

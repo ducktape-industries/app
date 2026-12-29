@@ -232,9 +232,12 @@ fn each_node_of_the_network_in_hand_is_shown_the_word_of_the_key_seated_now(
         session.reach_moves(&Reaching::Seeking, cx);
     });
     cx.run_until_parked();
+    let halo = crate::backend::reach::key().unwrap();
     let shown_the_word_of = |key: &str| {
         let held = crate::backend::held_access();
-        held.iter().filter(|held| held.is_vouched_by(key)).count()
+        (held.iter())
+            .filter(|held| held.is_vouched_by(key, &halo))
+            .count()
     };
     let (_, account, _) = session.read_with(cx, |session, _| session.parts());
     let (first, seat) = account.read_with(cx, |account, _| {
@@ -258,6 +261,20 @@ fn each_node_of_the_network_in_hand_is_shown_the_word_of_the_key_seated_now(
         shown_the_word_of(&second),
         nodes.len(),
         "the word of the key this device left still stands"
+    );
+    for (url, held) in nodes.iter().zip(crate::backend::held_access()) {
+        crate::backend::note_proof(url, held.proof.unwrap(), [9; 32]);
+    }
+    session.update(cx, |session, cx| {
+        session.known().update(cx, |known, cx| known.reread(cx));
+    });
+    assert_eq!(shown_the_word_of(&second), 0);
+    account.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(
+        shown_the_word_of(&second),
+        nodes.len(),
+        "a word for a halo key this device no longer has is still said"
     );
 }
 

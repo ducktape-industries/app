@@ -1832,17 +1832,19 @@ impl Session {
         let signs = cx.spawn(async move |this, cx| {
             let signed = async move {
                 let signer = seat.seated_signer().ok()?;
+                let halo = backend::reach::key()?;
                 let mut words = Vec::new();
                 for (url, node) in asked {
                     words.push((url, backend::reach::vouched(&signer, &node).await?));
                 }
-                Some(words)
+                Some((words, halo))
             };
-            let words = on_runtime(signed).await;
+            let signed = on_runtime(signed).await;
             let _ = this.update(cx, |this, cx| {
                 this.vouching = None;
-                for (url, word) in words.into_iter().flatten() {
-                    backend::note_proof(&url, word);
+                let (words, halo) = signed.unwrap_or_default();
+                for (url, word) in words {
+                    backend::note_proof(&url, word, halo);
                 }
                 this.known.update(cx, |known, cx| known.reread(cx));
             });

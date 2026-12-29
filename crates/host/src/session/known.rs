@@ -174,8 +174,13 @@ impl KnownState {
     #[cfg(feature = "reach")]
     pub(super) fn unvouched(&self, chain: &str, key: &str) -> Vec<(String, [u8; 32])> {
         let record = self.of_chain(chain).map(std::slice::from_ref);
-        (backend::held_in(record.unwrap_or_default()).into_iter())
-            .filter(|held| !held.is_vouched_by(key))
+        let held = backend::held_in(record.unwrap_or_default());
+        let halo = (!held.is_empty()).then(backend::reach::key).flatten();
+        let Some(halo) = halo else {
+            return Vec::new();
+        };
+        held.into_iter()
+            .filter(|held| !held.is_vouched_by(key, &halo))
             .map(|held| (held.url, held.pass.signed.access.node))
             .collect()
     }

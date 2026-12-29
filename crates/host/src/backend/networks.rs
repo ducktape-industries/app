@@ -95,11 +95,13 @@ pub struct NodeRecord {
     pub door: Option<HeardDoor>,
 }
 
-/// A node's access info as text, and this device's proof for the node in hex.
+/// A node's access info as text, this device's proof for the node in hex, and the halo key of this
+/// device that proof was signed for: none beside one kept before that was written down.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Access {
     pub pass: String,
     pub proof: Option<String>,
+    pub halo: Option<String>,
 }
 
 /// A node URL this device connected to, and the network it is of.

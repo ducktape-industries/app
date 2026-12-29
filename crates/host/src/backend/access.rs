@@ -4,6 +4,7 @@
 
 use node_seal::reach::{Pass, Proof, Unread};
 use noded_client::endpoint::UNADDRESSED;
+use noded_client::hex::{hex_decode, hex_encode};
 
 use super::networks::{
     Access, NetworkRecord, access_of, add_unreached, edit_networks, keep_access, networks,
@@ -27,13 +28,17 @@ pub struct HeldAccess {
     pub url: String,
     pub pass: Pass,
     pub proof: Option<Vec<u8>>,
+    halo: Option<String>,
 }
 
 impl HeldAccess {
-    pub fn is_vouched_by(&self, key: &str) -> bool {
+    /// Whether the account key `key` signed its proof for the halo key `halo`: the node takes this
+    /// device by no other.
+    pub fn is_vouched_by(&self, key: &str, halo: &[u8; 32]) -> bool {
         let proof = self.proof.as_deref().and_then(Proof::read);
-        matches!(proof, Some(Proof::Account { key: signed, .. })
-            if noded_client::hex::hex_encode(&signed) == key)
+        let is_for_the_halo = self.halo == Some(hex_encode(halo));
+        is_for_the_halo
+            && matches!(proof, Some(Proof::Account { key: signed, .. }) if hex_encode(&signed) == key)
     }
 }
 
@@ -53,7 +58,8 @@ fn read(url: &str, held: &Access) -> Option<HeldAccess> {
     Some(HeldAccess {
         url: url.to_owned(),
         pass: Pass::read(&held.pass).ok()?,
-        proof: (held.proof.as_ref()).and_then(|proof| noded_client::hex::hex_decode(proof).ok()),
+        proof: (held.proof.as_ref()).and_then(|proof| hex_decode(proof).ok()),
+        halo: held.halo.clone(),
     })
 }
 
@@ -80,8 +86,7 @@ fn noted(records: &mut [NetworkRecord], url: &str, fresh: Pass) -> bool {
     let Some(pass) = kept(held.as_ref().map(|held| &held.pass), fresh) else {
         return false;
     };
-    let proof = held.and_then(|held| held.proof);
-    keep_access(records, url, Some(entry(&pass, proof.as_deref())));
+    edit_access(records, url, |access| access.pass = pass.write());
     true
 }
 
@@ -120,17 +125,21 @@ pub fn open_access(pass: Pass) -> String {
 }
 
 fn reached_only(node: &[u8; 32]) -> String {
-    let key = noded_client::hex::hex_encode(node);
+    let key = hex_encode(node);
     let (first, second) = key.split_at(key.len() / 2);
     format!("https://{first}.{second}{UNADDRESSED}")
 }
 
-/// This device's proof for the node at `url`, kept beside its access info.
-pub fn note_proof(url: &str, proof: Vec<u8>) {
+/// This device's proof for the node at `url`, signed for its halo key `halo`, kept beside the node's
+/// access info.
+pub fn note_proof(url: &str, proof: Vec<u8>, halo: [u8; 32]) {
     let url = url.to_owned();
     edit_networks(move |records| {
-        if let Some(held) = held_at(records, &url) {
-            keep_access(records, &url, Some(entry(&held.pass, Some(&proof))));
+        if held_at(records, &url).is_some() {
+            edit_access(records, &url, |access| {
+                access.proof = Some(hex_encode(&proof));
+                access.halo = Some(hex_encode(&halo));
+            });
         }
     });
 }
@@ -169,7 +178,7 @@ pub fn spend_invite(url: &str) {
                 invite: None,
                 ..held.pass
             };
-            keep_access(records, &url, Some(entry(&pass, held.proof.as_deref())));
+            edit_access(records, &url, |access| access.pass = pass.write());
         }
     });
 }
@@ -194,11 +203,10 @@ fn another_dropped(records: &mut [NetworkRecord], url: &str, node: &[u8]) -> boo
     another
 }
 
-fn entry(pass: &Pass, proof: Option<&[u8]>) -> Access {
-    Access {
-        pass: pass.write(),
-        proof: proof.map(noded_client::hex::hex_encode),
-    }
+fn edit_access(records: &mut [NetworkRecord], url: &str, edit: impl FnOnce(&mut Access)) {
+    let mut access = access_of(records, url).cloned().unwrap_or_default();
+    edit(&mut access);
+    keep_access(records, url, Some(access));
 }
 
 #[cfg(test)]
