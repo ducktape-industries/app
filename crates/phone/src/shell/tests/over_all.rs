@@ -193,6 +193,7 @@ fn a_finger_on_what_is_dragged_in_it_lets_it_take_the_keys(cx: &mut TestAppConte
     assert!(!may_take_the_keys(cx));
     touch("circle", cx);
     assert!(may_take_the_keys(cx));
+    assert!(stays_as_a_field_opens(&root, cx), "gone, its field with it");
     touch("write", cx);
     assert!(!may_take_the_keys(cx), "the touch on it was over");
 }
@@ -237,6 +238,32 @@ fn it_makes_room_while_the_person_types_on_the_screen_beneath(cx: &mut TestAppCo
     keyboard(300., &root, cx);
     assert!(is_drawn("circle", cx), "gone from under its own keyboard");
     keyboard(0., &root, cx);
+}
+
+/// Whether the circle is drawn, with the keyboard up, as a field that is drawn nowhere yet has the keys.
+fn stays_as_a_field_opens(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    keyboard(300., root, cx);
+    let is_drawn = cx.update(|window, cx| {
+        let field = cx.focus_handle();
+        field.focus(window, cx);
+        ducktape_host::render::refresh_and_draw(window, cx);
+        window.try_find(view_id("circle")).is_some()
+    });
+    keyboard(0., root, cx);
+    is_drawn
+}
+
+#[gpui_kit::test]
+fn it_makes_room_for_a_field_that_a_press_on_the_screen_opens_and_none_of_its_own(
+    cx: &mut TestAppContext,
+) {
+    let (root, _, _, cx) = on_a_network(cx);
+    root.update(cx, |root, cx| root.open(PAGE, cx));
+    settles(cx);
+    press("write", cx);
+    assert!(!stays_as_a_field_opens(&root, cx), "over the screen's");
+    press("circle", cx);
+    assert!(stays_as_a_field_opens(&root, cx), "gone, its own with it");
 }
 
 #[gpui_kit::test]

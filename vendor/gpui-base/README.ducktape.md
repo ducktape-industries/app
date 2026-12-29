@@ -28,6 +28,14 @@ Published sources and the Apache-2.0 license retained.
   Tests: `uikit_text_contract_on_a_single_line_field`, `platform_handlers_leave_nothing_for_the_frame_hook`,
   `an_app_edit_inside_a_platform_call_reaches_the_frame_hook`, `return_mid_composition_closes_its_undo_step`,
   `crates/host/src/render/tests/inputs.rs`: `return_from_a_software_keyboard_submits_a_one_line_field_once`.
+- **A field takes text while the window types in it.** The published field answers `accepts_text_input` by its
+  own focus. A finger's press on a Send or a Bold takes that focus until the press is answered, and iOS asks the
+  field after every frame, so its keyboard went down at each such press and came up again with the answer. The
+  field asks the window (`Window::types_in`, `vendor/gpui` README, A finger's press leaves the keyboard on the
+  screen up until it is answered).
+  Files: `src/input/base/state.rs`.
+  Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
+  `a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up`.
 - **Touch editing is left to the OS that has its own.** Under `leave_touch_editing_to_os` a long press only
   focuses the field and places the caret, and no selection or handle is drawn here: they are UIKit's
   (`vendor/gpui-ios` README, UIKit owns touch editing in the focused field). The caret is still the field's

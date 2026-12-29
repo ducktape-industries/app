@@ -144,12 +144,18 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether a control of the page has the keys.
+    /// Whether a control of the page has the keys. One that a press has just opened is drawn nowhere
+    /// yet: it is the page's, unless the view over every screen may have moved the keys to it, or
+    /// something stands over the page.
     pub(super) fn types_on_the_page(&self, window: &Window, cx: &App) -> bool {
         let ground = &self.covers.ground;
-        window
-            .focused(cx)
-            .is_some_and(|focused| focused != *ground && ground.contains(&focused, window))
+        let Some(held) = window.focused(cx).filter(|held| held != ground) else {
+            return false;
+        };
+        let over_all = &self.over_all;
+        let is_over_all = over_all.has_the_keys() || over_all.home.may_move_the_keys(window, cx);
+        let may_be_elsewhere = is_over_all || self.cover(cx).is_some();
+        ground.contains(&held, window) || !may_be_elsewhere
     }
 
     fn cover(&self, cx: &App) -> Option<Cover> {

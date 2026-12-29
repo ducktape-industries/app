@@ -6,7 +6,7 @@
 
 use super::{DispatchEventResult, InputModality, Window};
 use crate::{
-    AnyWindowHandle, App, AsyncApp, ClipboardItem, KeyDownEvent, Keystroke, Modifiers,
+    AnyWindowHandle, App, AsyncApp, ClipboardItem, FocusHandle, KeyDownEvent, Keystroke, Modifiers,
     PlatformInput, PlatformInputHandler, TouchPhase, UTF16Selection,
 };
 use futures::channel::oneshot;
@@ -318,6 +318,14 @@ impl Window {
     /// that lost the focus asks this first: where it is so, the platform is told once nothing is awaited.
     pub fn still_types(&self) -> bool {
         !self.keyboard.pressed.is_empty() && self.focus_left_the_field()
+    }
+
+    /// Whether what the platform types goes to the field of `focus`: the field has the focus, or a finger's press
+    /// that is not answered yet took it ([`Window::still_types`]). A field that tells the platform by its focus
+    /// alone whether it takes text has a phone put its keyboard down at each such press.
+    pub fn types_in(&self, focus: &FocusHandle) -> bool {
+        let is_typed_in_yet = self.focused_text_input == Some(focus.id) && self.still_types();
+        focus.is_focused(self) || is_typed_in_yet
     }
 
     /// Hears the next hold that ends or key that is given; `None` where nothing typed waits.

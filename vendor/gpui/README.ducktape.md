@@ -1076,7 +1076,8 @@ Published sources and the Apache-2.0 license retained.
   typed in any more. A phone then puts its keyboard down, though the answer of a Send or a Bold gives the field its
   focus back a moment later, and in a browser the keyboard stays down, since only a finger on a field brings it up.
   Here the focus moves as published, and the platform goes on typing in the field while a `KeyboardHold` taken for a
-  finger's press lives (`Window::still_types`): it keeps the field's input handler and is told nothing. Once the last
+  finger's press lives (`Window::still_types`): it keeps the field's input handler and is told nothing, and a field
+  that is asked whether it takes text answers by `Window::types_in`, not by its focus. Once the last
   one is dropped, the next frame says who has the focus. Where the field has it again, or another field has it,
   nothing was ever told. Another press meanwhile ends what the hold keeps, not this. A pointer's press and a key are
   as published. The hold is taken as the finger lifts, and the focus moved as it landed. Both are told in one go,

@@ -292,6 +292,8 @@ fn has_the_keys_after_a_press(
     assert!(in_flight(&seat, &native), "the press's answer is still out");
     assert_eq!(has_keys(&seat, &mut native), [false; 2]);
     assert!(native.update(|window, _| window.still_types()));
+    let takes_text = native.with_input_handler(|field| field.query_accepts_focused_text_input());
+    assert_eq!(takes_text, Some(true), "at a no iOS puts its keyboard down");
     if let Some(name) = answer {
         moves_the_focus_to(name, &seat, &native);
     }
