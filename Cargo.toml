@@ -363,10 +363,6 @@ codegen-units = 16
 [profile.dev.build-override]
 opt-level = 2
 
-# Keep native UI unit test code compact on the default test worker stack.
-[profile.test.package.ducktape-app]
-opt-level = 1
-
 # sha256 over a whole app binary (the self-update's install, and every
 # archive it stages): half a minute unoptimized, under a second optimized.
 [profile.dev.package.sha2]
