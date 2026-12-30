@@ -161,6 +161,14 @@ impl Mounted {
         self.retry = Some(Retry { code: None });
     }
 
+    /// Its network was connected again: the view drawn here asks there from now on. Which code it runs waits for the
+    /// list.
+    pub(super) fn goes_over(&mut self) {
+        if let Slot::Ready(view) = &mut self.slot {
+            view.goes_over();
+        }
+    }
+
     /// The network's programs could not be listed, so nothing says which code to load here.
     pub(super) fn list_unread(&mut self, failure: &Failure) {
         let shows_no_view = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
@@ -1440,7 +1448,6 @@ fn install(
     if locked.generation != generation {
         return false;
     }
-    let current = asked_of.current();
     let from_the_node = view_override(program).is_none();
     let node_since_left = asked_of.stale();
     if from_the_node && node_since_left {
@@ -1473,17 +1480,13 @@ fn install(
     match loaded {
         Loaded::Fresh(mut view) => {
             view.placed_in(*instance);
+            view.goes_over();
             view.installed_generation = Some(generation);
             view.report_display_truncation();
             *slot = Slot::Ready(view);
             *outdated = None;
         }
-        Loaded::Unchanged => {
-            if let Slot::Ready(view) = slot {
-                view.reconnect(&current);
-            }
-            *outdated = None;
-        }
+        Loaded::Unchanged => *outdated = None,
         Loaded::Empty => {
             *slot = Slot::Empty;
             *outdated = None;
@@ -1511,11 +1514,10 @@ fn install(
             }));
         }
         Loaded::Swap { code, shown } => {
-            if let Slot::Ready(view) = slot {
-                match view.runs(&code.hash) {
-                    true => view.reconnect(&current),
-                    false => view.stop(),
-                }
+            if let Slot::Ready(view) = slot
+                && !view.runs(&code.hash)
+            {
+                view.stop();
             }
             *swap = Some(Box::new(Parked {
                 code,
@@ -1944,6 +1946,7 @@ pub(super) fn swapped(
         fresh.pending.push(wire::Event::Resync);
     }
     fresh.pictures = pictures;
+    fresh.goes_over();
     Ok(fresh)
 }
 

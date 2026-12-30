@@ -21,9 +21,9 @@ pub struct Ambient {
 }
 
 impl View {
-    /// Reusing identical code over a new connection: the node subscriptions
-    /// go on, opened on it, and the rest of the work started on the old one
-    /// is retired (`kernel::reconnected`).
+    /// The same view over another connection: the node subscriptions go on,
+    /// opened on it, and the rest of the work started on the old one is
+    /// retired (`kernel::reconnected`).
     pub fn reconnect(&mut self, connection: &Connection) {
         if self.connection.rev == connection.rev {
             return;
@@ -32,6 +32,15 @@ impl View {
         self.connection = connection.clone();
         self.clipboard = Default::default();
         kernel::reconnected(self, connection);
+    }
+
+    /// It asks over the connection its network has now, which may have come while it was made. A network whose node was
+    /// let go has none, and the view's subscriptions wait on the old one for the next.
+    pub fn goes_over(&mut self) {
+        let now = self.connection.current();
+        if now.client.is_some() {
+            self.reconnect(&now);
+        }
     }
 
     pub async fn load(

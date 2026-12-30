@@ -2962,6 +2962,46 @@ fn a_view_started_on_another_networks_seat_is_on_that_network() {
     assert!(!view.connection.stale());
 }
 
+fn drawn_on(network: &Network) -> Box<View> {
+    let mut view = crate::runtime::kernel::tests::view();
+    view.connection = lock(&network.connection).clone();
+    Box::new(view)
+}
+
+fn seat_of_goes_over() -> crate::backend::NetworkSeat {
+    crate::backend::KeySeats::default().of("goes-over#1", "goes-over")
+}
+
+#[test]
+fn a_connect_puts_a_drawn_view_on_it_before_the_node_said_what_it_runs() {
+    let network = network_on_an_unasked_node();
+    let seat = Mounted::seat();
+    lock(&seat).slot = Slot::Ready(drawn_on(&network));
+    lock(&network.seats).insert(("seat-tests-goes-over", 7), seat.clone());
+    let answers_nothing = crate::backend::rpc_client("http://127.0.0.1:9");
+    network
+        .connected(&answers_nothing, &seat_of_goes_over(), false)
+        .unwrap();
+    let locked = lock(&seat);
+    let Slot::Ready(view) = &locked.slot else {
+        panic!("the view was taken off");
+    };
+    assert!(!view.connection.stale(), "all it asks is refused");
+    assert_eq!(view.connection.chain, "goes-over#1");
+}
+
+#[test]
+fn a_view_made_while_the_network_was_connected_again_takes_its_seat_on_the_new_connection() {
+    let network = network_on_an_unasked_node();
+    let (old, fresh) = (drawn_on(&network), drawn_on(&network));
+    let alive = old.alive.clone();
+    let mut slot = Slot::Ready(old);
+    let again = crate::backend::rpc_client("http://127.0.0.1:9");
+    network.take(&again, &seat_of_goes_over(), false);
+    let seated = swapped(&mut slot, fresh, &alive).ok().unwrap();
+    assert!(!seated.connection.stale(), "all it asks is refused");
+}
+
 #[test]
 fn compiled_seats_cannot_cross_their_node_or_verification_source() {
     let code = blob_id(b"compiled-source");

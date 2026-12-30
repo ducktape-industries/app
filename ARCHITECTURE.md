@@ -1477,7 +1477,10 @@ not the key (`src/shell/entities/waited.rs`).
 The state names the event that leaves it, and no clock is one:
 
 - **The network is reached again.** A connect, or the first head once a node
-  could not be asked. `On::asked` (`crates/host/src/runtime/roster.rs`) asks a
+  could not be asked. A connect puts every drawn view on the new connection at
+  once (`View::goes_over`, `crates/host/src/runtime/view/lifecycle.rs`), whatever
+  becomes of the list of programs and of the view's own code, which are read
+  after it. `On::asked` (`crates/host/src/runtime/roster.rs`) asks a
   read again there, so its caller hears what a node said or that the network
   went. A follower that keeps a feed of its own waits on the same watch
   (`Network::reached`): for another connection and, once a read reached no

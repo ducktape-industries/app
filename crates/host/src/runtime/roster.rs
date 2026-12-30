@@ -445,8 +445,9 @@ impl Network {
 
     /// A node of `chain` was connected: bound to `chain` at the first, its
     /// log held in the centre for whoever its session names, its notifiers
-    /// stopped and the roster read so every seat is asked again of it and its
-    /// notifiers start on it. `verified`: everything it answers is verified.
+    /// stopped, its drawn views on it from here on, and the roster read so
+    /// every seat's code is asked again of it and its notifiers start on it.
+    /// `verified`: everything it answers is verified.
     /// A node of another chain than it is bound to is refused, and nothing
     /// moves.
     pub fn connected(
@@ -465,6 +466,9 @@ impl Network {
         }
         self.notifiers.stop_all();
         let snapshot = self.take(client, seat, verified);
+        for seat in lock(&self.seats).values() {
+            lock(seat).goes_over();
+        }
         self.notifiers.reached();
         super::kernel::say_kept(self, &snapshot);
         spawn_roster_read(self.clone(), snapshot, || {});
