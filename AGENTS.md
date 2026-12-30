@@ -105,7 +105,9 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
   dependency-gate failure, native or for a page, shows on the change itself; its jobs are required
   too, and what it says on the head, passed or failed, stands for the squash. A push to `main` runs `lint.toml` again, `host.toml`
   (the host built with features no other job turns on) and `web.toml` (every test written for a browser), and
-  a red one is told in the conversation of the change that landed, for its author to fix. It also runs
+  a red one is told in the conversation of the change that landed, for its author to fix. `known-holes.toml` (the
+  libraries we lock) and `chromium.toml` (whether the Chromium we ship is the newest) run then too, and whenever
+  Feeds brings a new hole or a new Chromium. Their red is forge-ci's figure `red`, which wakes who mends it. It also runs
   `release-development.toml`, the development release: one build at a time, each to its end, then the newest
   commit that waited. The workflows invoke
   Cargo fmt, clippy and tests directly, including their named feature and platform checks, as jobs that run at
@@ -115,7 +117,7 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
   archive (`ops/testflight-archive.sh`).
   What starts Cargo there is the rust toolchain's own: `target-used`, which keeps a cache line to what a build
   used, and `beside`, which runs each test program as soon as it is built, leaves out one that could only pass
-  again and stops the build at the first that fails (core `ops/README.md`). No workflow clones tools.
+  again and stops the build at the first that fails (core `ops/README.md`). No workflow but `known-holes.toml` reads tools.
   A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.
   Everyone's change waits for every round of the merge line, so one that adds a step, a build or a crate's whole

@@ -1,0 +1,24 @@
+# Red while the Chromium the app ships (the `cef` crate) is older than the newest one published. Its holes are in no
+# database of libraries, and nearly every release closes some. Moving it: tools `docs/known-holes.md`, Chromium.
+name = "chromium"
+
+[on]
+push = ["main"]
+supersede = "waiting"
+trigger = false
+announced = ["@ducktape-industries/feeds/library-holes/chromium"]
+
+[[jobs]]
+id = "newest"
+runs-on = ["check"]
+image = "rust-1.96.1"
+steps = ["""
+ours=$(awk '/^name = "cef"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)
+newest=$(curl -fsS https://index.crates.io/3/c/cef | python3 -c '
+import json, sys
+versions = [r["vers"] for r in map(json.loads, sys.stdin) if not r["yanked"] and "-" not in r["vers"]]
+print(max(versions, key=lambda v: [int(n) for n in v.split("+")[0].split(".")]))
+')
+printf 'cef %s, newest %s\\n' "$ours" "$newest"
+[ -n "$ours" ] && [ "$ours" = "$newest" ]
+"""]

@@ -116,5 +116,5 @@ Published sources and the Apache-2.0 license retained.
   and the power profile stay heard. `accesskit_unix` is on zbus 5, at a release that holds the fix. The app's
   `Cargo.lock` holds these versions.
   Files: `Cargo.toml`, `src/linux/platform.rs`, `src/linux/power.rs`.
-  Tests: `monitors_profiles_and_service_restarts`, for the calls that changed. No check of the app's own
-  refuses an older zbus: the look at known holes that tools runs each morning names one.
+  Tests: `monitors_profiles_and_service_restarts`, for the calls that changed. No test
+  refuses an older zbus: `.forge/workflows/known-holes.toml` names one.
