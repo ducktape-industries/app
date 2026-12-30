@@ -588,9 +588,12 @@ programs and then moves the pin here.
   at a press of theirs: recovery words whose check was cut short wait for the
   next one. Where the device's own guard is gone and no other device is at hand,
   recovery words that are a guard name a new one, as they add a device or on a
-  page of the app's (`pages::APPROVE_HERE`) that a view sends its reader to. The frame is signed while the person is there
-  (`noded_client::landing::Landing::signed_by`) and held by the outbox like any
-  other write. Signed again, it is by the everyday key, which the program
+  page of the app's (`pages::APPROVE_HERE`) that a view sends its reader to. A
+  check that ends without the person, by their Cancel on it too, is `no_check`,
+  whose sentence a view shows (`guard::refused`): only their no on the card is
+  `consent_refused`, of which it says nothing. The frame is signed while the
+  person is there (`noded_client::landing::Landing::signed_by`) and held by the
+  outbox like any other write. Signed again, it is by the everyday key, which the program
   refuses, so nothing that counts goes out unasked however long it waited. A
   device that checks nobody asks on another where one op was asked for
   (`op.submit`): it sends the op as a request to whoever fills the role

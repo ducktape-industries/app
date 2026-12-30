@@ -264,8 +264,8 @@ fn nothing_is_signed_for_somebody_else() {
         stand.submits(id, COUNTS);
         let (ask, _) = asked();
         assert!(!consent::answer(ask, true));
-        let refused = Some(refusal::CONSENT_REFUSED.to_owned());
-        assert_eq!(outcome(&mut stand.view), (id, refused));
+        let told = Some(refusal::NO_CHECK.to_owned());
+        assert_eq!(outcome(&mut stand.view), (id, told));
         assert!(stand.holds_nothing());
     }
     stand.submits(4, COUNTS);
@@ -292,7 +292,7 @@ fn a_key_the_chip_gives_up_no_more_is_this_devices_guard_no_more() {
     assert_eq!(heard[0], (1, here(None)));
     let (id, refused) = &heard[1];
     let refused = refused.as_ref().map_err(|refused| &*refused.code);
-    assert_eq!((*id, refused.err()), (2, Some(refusal::CONSENT_REFUSED)));
+    assert_eq!((*id, refused.err()), (2, Some(refusal::NO_CHECK)));
     stand.person.ends(Ok(()));
     stand.submits(3, COUNTS);
     let elsewhere = Some(refusal::GUARD_ELSEWHERE.to_owned());
@@ -448,7 +448,7 @@ fn this_device_makes_its_guard_at_a_press_that_still_stands_for_the_op_that_name
     assert!(again.is_some_and(|press| press.fresh()));
     stand.person.ends(Err(Unchecked::Refused));
     stand.asks::<methods::NewGuard>(3, &beside);
-    let refused = Some(refusal::CONSENT_REFUSED.to_owned());
+    let refused = Some(refusal::NO_CHECK.to_owned());
     assert_eq!(outcome(&mut stand.view), (3, refused));
     let spent = stand.view.activation.as_ref();
     assert!(!spent.is_some_and(|press| press.fresh()));
@@ -461,11 +461,10 @@ fn a_kept_key_that_does_not_read_is_not_taken_for_none() {
     let unread = b"another app's".to_vec();
     waited(crate::secrets::keep(name, Some(unread.clone()))).unwrap();
     stand.submits(1, COUNTS);
-    let refused = Some(refusal::CONSENT_REFUSED.to_owned());
-    assert_eq!(outcome(&mut stand.view), (1, refused));
+    let refused = Some(refusal::NO_CHECK.to_owned());
+    assert_eq!(outcome(&mut stand.view), (1, refused.clone()));
     press(&mut stand.view);
     stand.asks::<methods::NewGuard>(2, &Vec::new());
-    let refused = Some(refusal::NO_CHECK.to_owned());
     assert_eq!(outcome(&mut stand.view), (2, refused));
     let kept = waited(crate::secrets::read(name)).unwrap();
     assert_eq!(kept, Some(unread), "a new key took its place");

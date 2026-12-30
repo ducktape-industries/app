@@ -260,9 +260,10 @@ impl Guard {
     }
 }
 
-/// What a view hears where the person was not checked.
+/// What a view hears, and tells, where the person said yes on the card and nothing signed for them. Their no on the card
+/// itself is `consent_refused`, of which a view says nothing.
 pub fn refused(why: &Phrase) -> Error {
-    said(refusal::CONSENT_REFUSED, why)
+    said(refusal::NO_CHECK, why)
 }
 
 /// Where a person who has no guard here goes instead.
@@ -384,7 +385,7 @@ pub async fn joining(
         .await;
     let signer = signer.map_err(|why| refused(&why.said()))?;
     let proof = signer.sign(CONSENT_NAMESPACE, &admission.preimage()).await;
-    let proof = proof.map_err(|refusal| said(refusal::CONSENT_REFUSED, &refusal.0))?;
+    let proof = proof.map_err(|refusal| refused(&refusal.0))?;
     Ok(Op::AddGuard {
         scheme: key.scheme,
         label: Some(label(check)),

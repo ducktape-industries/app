@@ -416,10 +416,7 @@ async fn signed_now(
     use noded_client::Asked;
     let signed = landing.signed_by(&node.client, checked).await;
     signed.map_err(|asked| match asked {
-        Asked::Unsigned(refusal) => {
-            let said = refusal.0.said(crate::contract::os().tongue());
-            wire::Error::new(refusal::CONSENT_REFUSED, said.to_string())
-        }
+        Asked::Unsigned(why) => backend::guard::refused(&why.0),
         Asked::Node(error) => refused(error),
     })
 }

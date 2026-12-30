@@ -268,7 +268,7 @@ pub async fn signer(keys: &[Vec<u8>]) -> Result<Arc<dyn noded_client::Signer>, P
                 keyscheme::webauthn_signer_candidates(&assertion(picked).await?.proof());
             (candidates.into_iter())
                 .find(|key| keys.contains(key))
-                .ok_or(phrase!(that_was_different_passkey_than))?
+                .ok_or(phrase!(that_passkey_doesnt_approve))?
         }
     };
     Ok(Arc::new(Checked {
@@ -313,7 +313,7 @@ impl noded_client::Signer for Checked {
             match KeyScheme::Secp256r1.verify(&self.key, namespace, message, &proof) {
                 true => Ok(proof),
                 false => Err(noded_client::SignError(phrase!(
-                    that_was_different_passkey_than
+                    that_passkey_doesnt_approve
                 ))),
             }
         })

@@ -1387,6 +1387,10 @@
     "That passkey belongs to another network. Choose one for {network}.",
     "다른 네트워크의 패스키입니다. {network}의 패스키를 고르세요."
   ],
+  "that_passkey_doesnt_approve": [
+    "That passkey isn’t one that approves as you. Choose the one you made for this account.",
+    "승인에 쓰는 패스키가 아닙니다. 이 계정에서 만든 패스키를 고르세요."
+  ],
   "that_passkey_isnt_on_its": [
     "That passkey isn't on its account on {network} any more. Use another way in.",
     "이 패스키는 이제 {network} 계정에 없습니다. 다른 방법으로 로그인하세요."

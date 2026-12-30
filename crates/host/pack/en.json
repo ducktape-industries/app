@@ -405,6 +405,7 @@
     "thank_you": "thank you",
     "that_authenticator_already_holds_passkey": "That authenticator already holds a passkey for this account.",
     "that_passkey_belongs_to_another": "That passkey belongs to another network. Choose one for {network}.",
+    "that_passkey_doesnt_approve": "That passkey isn’t one that approves as you. Choose the one you made for this account.",
     "that_passkey_isnt_on_its": "That passkey isn't on its account on {network} any more. Use another way in.",
     "that_passkey_wasnt_made_by": "That passkey wasn't made by Ducktape. Choose a Ducktape passkey.",
     "that_was_different_passkey_than": "That was a different passkey than the one just made. Choose the new one.",
