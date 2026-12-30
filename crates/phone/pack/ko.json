@@ -335,6 +335,14 @@
     "Duck",
     "오리"
   ],
+  "ducktape_is_locked": [
+    "Ducktape is locked",
+    "Ducktape가 잠겨 있습니다"
+  ],
+  "each_time_you_open_ducktape": [
+    "Each time you open Ducktape. Calls and replies from the lock screen still go through.",
+    "Ducktape를 열 때마다 묻습니다. 잠금 화면에서 받는 통화와 답장은 그대로 됩니다."
+  ],
   "emphasis": [
     "Emphasis",
     "강조"
@@ -803,6 +811,10 @@
     "phone",
     "휴대폰"
   ],
+  "phone_has_no_passcode": [
+    "This phone has no passcode, so anyone who holds it can open Ducktape. Set one in iOS Settings.",
+    "이 휴대폰에는 암호가 없어서 누구든 Ducktape를 열 수 있습니다. iOS 설정에서 암호를 정하세요."
+  ],
   "photo_library": [
     "Photo Library",
     "사진 보관함"
@@ -1115,6 +1127,10 @@
     "Turn it on in Settings to scan.",
     "설정에서 켜면 찍을 수 있습니다."
   ],
+  "turn_the_lock_off": [
+    "Turn off the lock on Ducktape",
+    "Ducktape 잠금 끄기"
+  ],
   "type_code_again": [
     "Type the code again",
     "코드 다시 입력"
@@ -1126,6 +1142,26 @@
   "type_them_once_so_quantum": [
     "Type them once, so a quantum computer can't forge their key.",
     "단어를 한 번 입력하면 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다."
+  ],
+  "unlock": [
+    "Unlock",
+    "잠금 해제"
+  ],
+  "unlock_ducktape": [
+    "Unlock Ducktape",
+    "Ducktape 잠금 해제"
+  ],
+  "unlock_with_face_id": [
+    "Unlock with Face ID",
+    "Face ID로 잠금 해제"
+  ],
+  "unlock_with_passcode": [
+    "Unlock with the passcode",
+    "암호로 잠금 해제"
+  ],
+  "unlock_with_touch_id": [
+    "Unlock with Touch ID",
+    "Touch ID로 잠금 해제"
   ],
   "use_passkey": [
     "Use a passkey",

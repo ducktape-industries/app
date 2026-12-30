@@ -18,10 +18,7 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
   private var dark = false
   private var zoom = 1.0
 
-  private static func host() -> UIView? {
-    let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-    return windows.first?.rootViewController?.view
-  }
+  private static func host() -> UIView? { UIWindow.ofTheApp?.rootViewController?.view }
 
   private static func loads(_ url: URL?) -> Bool {
     (url?.absoluteString ?? "").withCString { ducktape_pages_loads($0) } != 0

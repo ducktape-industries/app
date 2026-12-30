@@ -39,6 +39,13 @@ pub(super) const ICONS: &[AppIcon] = icons![
     "Badger" badger,
 ];
 
+/// The picture of the icon `set`, for what the launcher draws itself.
+#[cfg(target_os = "ios")]
+pub(crate) fn picture_of(set: &str) -> Option<&'static [u8]> {
+    let icon = ICONS.iter().find(|icon| icon.set == set)?;
+    Some(icon.picture)
+}
+
 static PICTURES: LazyLock<Vec<Arc<Image>>> = LazyLock::new(|| {
     let picture = |icon: &AppIcon| Image::from_bytes(ImageFormat::Png, icon.picture.to_vec());
     ICONS.iter().map(picture).map(Arc::new).collect()

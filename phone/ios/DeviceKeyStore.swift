@@ -201,6 +201,19 @@ enum DeviceKeyStore {
     }
   }
 
+  /// Whether this phone holds any device key. A Keychain that will not say holds one, as far as whoever guards it knows.
+  static func holdsAKey() -> Bool {
+    lock.withLock {
+      guard (try? claim()) != nil else { return true }
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecMatchLimit as String: kSecMatchLimitOne,
+      ]
+      return SecItemCopyMatching(query as CFDictionary, nil) != errSecItemNotFound
+    }
+  }
+
   private static func keepNewSeed(_ alias: String) throws -> [UInt8] {
     var seed = [UInt8](repeating: 0, count: 32)
     let status = SecRandomCopyBytes(kSecRandomDefault, seed.count, &seed)

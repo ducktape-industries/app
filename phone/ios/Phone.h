@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdint.h>
 
 // The Rust library's entries the launcher calls (`crates/phone/src/os/ios/ffi.rs`): runs the phone over the app
@@ -67,6 +68,15 @@ void ducktape_phone_cards_moved(uint8_t network);
 
 // CallKit's audio session up (1) or down (0), for the voice the host plays and records. Main thread.
 void ducktape_phone_call_audio(uint8_t active);
+
+// How the lock over the app stands (`Lock.swift`): 0 where the phone has no passcode, 1 on, 2 off; `asks_for` what iOS asks
+// for, 0 the passcode, 1 Touch ID, 2 Face ID; `closed` whether it covers the app now (1, else 0). At launch and each time one
+// of them changes. Main thread.
+void ducktape_phone_lock(uint8_t stands, uint8_t asks_for, uint8_t closed);
+
+// The picture of the icon `set` (NULL the one the app comes with) as a PNG of `length` bytes, alive for the process; NULL
+// where the app ships none of that name. Any thread.
+const uint8_t *ducktape_phone_app_icon(const char *set, size_t *length);
 
 // How full the battery is in hundredths, whether it is on a cable and whether the phone saves power (1, else 0): at
 // launch and each time one of them changes (`App.swift` `Battery`). Main thread.

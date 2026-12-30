@@ -29,6 +29,7 @@ targets:
       - Cards.swift
       - InlinePages.swift
       - DeviceKeyStore.swift
+      - Lock.swift
       - Pictured.swift
       - WakeStore.swift
       - Woken.swift

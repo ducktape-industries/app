@@ -55,6 +55,12 @@ into UIKit's frames.
   iPad's split or floating keyboard) keeps its room.
   Files: `src/ios/window.rs`.
   Tests: none, it needs a keyboard on a device's screen.
+- **A page opens over the app's own window.** The published crate presents a web page over the key window.
+  A window the app lays over its own, such as the phone's lock, takes the keys, and a page presented there
+  would stand on top of it. So it is presented over the key window among those at the normal level, or over
+  the first of them.
+  Files: `src/ios/platform.rs`.
+  Tests: none, it needs a scene on a device's screen.
 - **An idle display link pauses.** The published crate ticks every window on every refresh while the app is
   in front, about 120 main-thread wakeups a second on a still screen. `IosWindow` implements `frame_waker`
   and `schedule_frame`, `renderFrame:` pauses the link after a tick in which no window asked for another

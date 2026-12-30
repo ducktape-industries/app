@@ -67,6 +67,34 @@ the store make a key or delete one; anything else refuses that one ask, changes 
   both, and for good in a process started before that unlock: `true` there still counts, and `false` is settled by
   reading the preferences file itself.
 
+## The lock
+
+Once this phone holds a device key, Ducktape opens for the phone's owner alone (`ios/Lock.swift`). The lock closes as iOS
+starts the app and each time the app leaves the front, and iOS asks for a face, a finger or the phone's passcode
+(`deviceOwnerAuthentication`) as it comes back. It is on unless somebody turned it off in Settings, which asks the owner too.
+
+- **What it is.** A window of the launcher's own over all of the app, so whoever holds an unlocked phone sees nothing of
+  Ducktape, presses nothing in it and types nothing into it. It stands before iOS takes the picture the app switcher
+  shows. Opened from Ducktape itself, the switcher has no picture and shows the app as it stands, so the same window veils
+  an app that is only inactive: it takes no keys then, asks nothing and goes as the app is active again. It is no lock on
+  the device key: the app signs a reply on a notice, a press on a widget and an answered call with no screen, and those
+  would wait for the owner to open the app.
+- **What goes on beneath.** Everything: a link, a notice or a call that opens the app loads there and shows once it is
+  unlocked. Nobody sees it meanwhile, so no program counts as in front and a message that loads there stays unread. The key
+  window is the lock's while it is closed, so whatever the launcher, gpui or the views' page puts in a window goes in one at
+  the normal level (`UIWindow.ofTheApp`), and the launcher's swipes and pinch go on such a one alone (`isOfTheApp`).
+- **When it asks.** At a return to the front and at nothing else: a pulled-down notice, Control Center, the switcher, a
+  sheet of the phone's own and iOS's question itself only make the app inactive. Refused or cancelled, it asks again at a
+  press on Unlock.
+- **Who is never locked out.** A new face, or one Ducktape may not ask for, falls back to the passcode, which is iOS's
+  doing. A phone with no passcode has nobody to tell apart: it opens, and Settings says so.
+
+Rust draws the row in Settings (`crates/phone/src/shell/lock.rs`) from what the launcher tells it, and keeps nothing of it.
+iOS tells no app of its own Require Face ID, so whoever turns both on is asked twice.
+
+Verify it on a simulator with Face ID enrolled (Features › Face ID), whose Matching Face and Non-matching Face answer
+iOS's question. Walk it with a page, a sheet and the keyboard open, since those stand over gpui's own view.
+
 ## The launcher's own words
 
 What the launcher says itself, with no Rust screen up (a ring's notice and its buttons, a page's bar, a saved picture's

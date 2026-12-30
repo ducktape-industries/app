@@ -157,6 +157,19 @@ let cases: [(String, () throws -> Void)] = [
   ("a new install", {
     try expectCleared()
   }),
+  ("a new install holds no key until it makes one, and an earlier install's is none of its own", {
+    expect(!DeviceKeyStore.holdsAKey(), "nothing is held yet")
+    var seed = [UInt8](repeating: 0, count: 32)
+    try DeviceKeyStore.seed(movedAlias, into: &seed)
+    expect(DeviceKeyStore.holdsAKey(), "the key it made is held")
+  }),
+  ("whether a key is held is not known before the first unlock", {
+    try FileManager.default.createDirectory(at: markFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: markFile)
+    try open(markFile, false)
+    expect(DeviceKeyStore.holdsAKey(), "one that is not known counts as held")
+    try open(markFile, true)
+  }),
   ("a new install with other preferences", {
     try keepPreferences(["AppleLanguages": ["ko"]])
     try expectCleared()

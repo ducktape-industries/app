@@ -23,6 +23,7 @@ enum App {
     Pinch.shared.follow()
     Ring.shared.follow()
     Battery.shared.follow()
+    Lock.shared.follow()
     if #available(iOS 17.0, *) { PressIntent.sends = Ring.press }
     ducktape_phone_main(documents, caches)
   }
@@ -71,7 +72,7 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
     observer = NotificationCenter.default.addObserver(
       forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main
     ) { [weak self] note in
-      guard let self, let window = note.object as? UIWindow,
+      guard let self, let window = note.object as? UIWindow, window.isOfTheApp,
         !(window.gestureRecognizers ?? []).contains(where: { $0 is UIScreenEdgePanGestureRecognizer })
       else { return }
       let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.swiped(_:)))
@@ -161,7 +162,7 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
     observer = NotificationCenter.default.addObserver(
       forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main
     ) { [weak self] note in
-      guard let self, let window = note.object as? UIWindow,
+      guard let self, let window = note.object as? UIWindow, window.isOfTheApp,
         !(window.gestureRecognizers ?? []).contains(where: { $0 is UIPinchGestureRecognizer })
       else { return }
       let pinch = UIPinchGestureRecognizer(target: self, action: #selector(self.pinched(_:)))
@@ -813,10 +814,9 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   private var keeping: (ticket: UInt64, urls: [URL])?
   private var pendingKeeps: [() -> Void] = []
 
-  /// The controller on top of the key window: where a dialog is presented.
+  /// The controller on top of the app's own window: where a dialog is presented.
   static func top() -> UIViewController? {
-    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
-    var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+    var top = UIWindow.ofTheApp?.rootViewController
     while let shown = top?.presentedViewController { top = shown }
     return top
   }
@@ -1035,8 +1035,7 @@ enum Broadcast {
 
   static func pick() {
     picker?.removeFromSuperview()
-    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-    guard let window else { return }
+    guard let window = UIWindow.ofTheApp else { return }
     let shown = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     shown.preferredExtension = "industries.ducktape.mobile.Broadcast"
     shown.showsMicrophoneButton = false

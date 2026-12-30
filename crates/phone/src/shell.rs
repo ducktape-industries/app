@@ -33,7 +33,7 @@
 
 mod about;
 mod account;
-mod app_icon;
+pub(crate) mod app_icon;
 mod approve;
 mod covers;
 mod debug;
@@ -44,6 +44,7 @@ mod going_on;
 mod group;
 mod home;
 mod join;
+mod lock;
 mod look;
 mod network;
 mod networks;
@@ -1109,6 +1110,7 @@ impl Root {
         );
         subscriptions.extend(crate::os::follow(window, cx));
         subscriptions.extend(notifications::follow(&stack, cx));
+        lock::follow(cx);
         let (code, code_keys, typed) = approve::field(window, cx);
         subscriptions.push(typed);
         let (view_memory, view_memory_keys, typed_memory) =
@@ -3746,7 +3748,7 @@ impl Render for Root {
         let width = f32::from(viewport.width);
         self.frame = Some(Frame {
             handle: window.window_handle(),
-            active: window.is_window_active(),
+            active: window.is_window_active() && !lock::is_closed(),
             body,
             past: gpui_kit::Edges {
                 top: safe.top + strips_settled,
@@ -3918,6 +3920,7 @@ mod tests {
     mod leaving;
     mod letters;
     mod links_across_networks;
+    mod lock;
     mod moved;
     mod names;
     mod network_drawer;
@@ -6501,6 +6504,26 @@ mod tests {
             placed(cx),
             (true, true, false, false),
             "the keys and the pages back with the sheet gone"
+        );
+
+        let lock = |is_closed| crate::os::Lock {
+            stands: crate::os::LockStands::On,
+            asks_for: crate::os::LockAsksFor::Face,
+            is_closed,
+        };
+        crate::os::lock_stands(lock(true));
+        cx.run_until_parked();
+        assert_eq!(
+            placed(cx),
+            (false, true, false, false),
+            "nobody sees it under the closed lock, so it is not in front"
+        );
+        crate::os::lock_stands(lock(false));
+        cx.run_until_parked();
+        assert_eq!(
+            placed(cx),
+            (true, true, false, false),
+            "in front again as the lock opens"
         );
         root.update(cx, |root, cx| root.back(cx));
         cx.run_until_parked();

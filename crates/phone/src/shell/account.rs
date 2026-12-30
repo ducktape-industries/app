@@ -8,7 +8,7 @@ use super::field::{Field, Under};
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::row::{self, Line, Row};
 use super::steady::Steady;
-use super::{Root, about, app_icon, home, join, network, networks, notifications};
+use super::{Root, about, app_icon, home, join, lock, network, networks, notifications};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::app_log::Launches;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
@@ -526,6 +526,7 @@ pub fn tab(
         .children(notifications::refused(palette, cx))
         .child(phone)
         .children((!reads_only).then_some(storage))
+        .children(lock::row(palette, cx))
         .children(share_log);
     let networks = div().when(ducktape_host::session::keeps_networks(), |page| {
         page.child(Part::Networks.heading(palette, t))

@@ -42,7 +42,7 @@ use objc2_ui_kit::{
     UIAccessibilityIsReduceMotionEnabled, UIAccessibilityReduceMotionStatusDidChangeNotification,
     UIApplication, UIContentSizeCategoryDidChangeNotification, UIFont, UIFontTextStyleBody,
     UIPasteboard, UIScreenModeDidChangeNotification, UITraitEnvironment, UIUserInterfaceStyle,
-    UIViewController,
+    UIViewController, UIWindowLevelNormal,
 };
 #[allow(deprecated)]
 // Match UIScreen enumeration, including displays without a connected scene.
@@ -217,11 +217,13 @@ impl IosPlatform {
 
     fn root_view_controller(&self) -> Option<Retained<UIViewController>> {
         let window = if let Some(scene) = self.0.application.window_scene() {
-            let windows = scene.windows();
-            windows
-                .iter()
-                .find(|window| window.isKeyWindow())
-                .or_else(|| windows.firstObject())
+            // A window over the app's own takes the keys and none of its pages.
+            // SAFETY: a constant UIKit exports.
+            let normal = unsafe { UIWindowLevelNormal };
+            let mut own = scene.windows().to_vec();
+            own.retain(|window| window.windowLevel() == normal);
+            let with_the_keys = own.iter().find(|window| window.isKeyWindow());
+            with_the_keys.or(own.first()).cloned()
         } else {
             // Legacy hosts can create a GPUI window without supplying a scene.
             #[allow(deprecated)]

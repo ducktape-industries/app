@@ -39,7 +39,8 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSHTTPURLResponse, NSString, NSURL, NSURLRequest,
 };
 use objc2_ui_kit::{
-    NSObjectUIAccessibility as _, UIApplication, UIResponder, UIView, UIWindowScene,
+    NSObjectUIAccessibility as _, UIApplication, UIResponder, UIView, UIWindowLevelNormal,
+    UIWindowScene,
 };
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigationDelegate, WKURLSchemeHandler, WKURLSchemeTask,
@@ -187,9 +188,12 @@ impl Web {
             return;
         }
         let scenes = UIApplication::sharedApplication(mtm).connectedScenes();
+        // SAFETY: a constant UIKit exports
+        let normal = unsafe { UIWindowLevelNormal };
         let window = scenes.iter().find_map(|scene| {
-            let scene = scene.downcast::<UIWindowScene>().ok()?;
-            scene.keyWindow().or_else(|| scene.windows().firstObject())
+            let mut windows = (scene.downcast::<UIWindowScene>().ok()?.windows()).into_iter();
+            // never one laid over the app's own for a while, such as the phone's lock: the page would go with it
+            windows.find(|window| window.windowLevel() == normal)
         });
         if let Some(window) = window {
             window.addSubview(&self.view);

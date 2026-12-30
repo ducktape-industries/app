@@ -42,6 +42,9 @@
 	     (crates/phone/src/shell/scan.rs): the system's prompt shows these, and a capture without them ends the app -->
 	<key>NSCameraUsageDescription</key>
 	<string>Ducktape scans an invite's QR code with your camera, and shows your camera in the views you open that use it.</string>
+	<!-- the lock over the app (Lock.swift): iOS says it as it first asks for a face -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Ducktape asks for your face so that nobody else can open it on this phone.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ducktape connects to networks hosted on other devices on your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>

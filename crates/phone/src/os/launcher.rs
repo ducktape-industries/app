@@ -1,5 +1,6 @@
-//! What the iOS launcher says itself (`phone/ios/App.swift`, `Artifact.swift`: its pickers and its pages): each sentence
-//! by the name the Swift asks for it by (`Spoken.says`), all of them handed to it whenever the app's language is told.
+//! What the iOS launcher says itself (`phone/ios/App.swift`, `Artifact.swift`, `Lock.swift`: its pickers, its pages and
+//! its lock): each sentence by the name the Swift asks for it by (`Spoken.says`), all of them handed to it whenever the
+//! app's language is told.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,7 @@ macro_rules! asked {
 const ASKED: &[(&str, Phrase)] = asked![
     back,
     cancel,
+    ducktape_is_locked,
     files,
     ios_stopped_this_page,
     no_window_to_pick_files_in,
@@ -22,6 +24,9 @@ const ASKED: &[(&str, Phrase)] = asked![
     selected_preview_file_is_absent,
     send,
     this_pages_fence_did_not_compile,
+    turn_the_lock_off,
+    unlock,
+    unlock_ducktape,
 ];
 
 /// Every sentence it asks for, in one language, as a JSON object.
@@ -41,6 +46,7 @@ mod tests {
         let swift = [
             include_str!("../../../../phone/ios/App.swift"),
             include_str!("../../../../phone/ios/Artifact.swift"),
+            include_str!("../../../../phone/ios/Lock.swift"),
         ];
         let asks = |swift: &'static str| swift.split("Spoken.says(\"").skip(1);
         let asked: BTreeSet<&str> = swift

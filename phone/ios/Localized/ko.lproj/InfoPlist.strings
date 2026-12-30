@@ -1,4 +1,5 @@
 "NSCameraUsageDescription" = "초대 QR을 찍을 때 카메라를 씁니다. 열어 둔 뷰가 카메라를 쓸 때는 Ducktape가 그 뷰에 카메라를 보여 줍니다.";
 "NSMicrophoneUsageDescription" = "열어 둔 뷰가 마이크를 쓸 때, Ducktape가 그 뷰를 위해 마이크를 듣습니다.";
 "NSPhotoLibraryAddUsageDescription" = "저장하신 사진을 Ducktape가 사진 앱에 넣습니다.";
+"NSFaceIDUsageDescription" = "다른 사람이 이 휴대폰에서 Ducktape를 열지 못하도록 얼굴을 확인합니다.";
 "NSLocalNetworkUsageDescription" = "Ducktape가 로컬 네트워크에 있는 다른 기기의 네트워크에 연결합니다.";
