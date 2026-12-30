@@ -1,6 +1,7 @@
 //! The software keyboard: one for the whole app, up for the field that raised it last. Every field raises it and
 //! lets it go here, a view's and the shell's own alike, so none takes down what another has just raised. After a
-//! finger's press the window takes it down itself, once the answer left the keys elsewhere (`Window::still_types`).
+//! finger's press or a key the window takes it down itself, once the answer left the keys elsewhere
+//! (`Window::still_types`).
 
 use crate::contract::{Keyboard, SoftKeyboard, os};
 use gpui_kit::{App, EntityId, Window};

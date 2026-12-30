@@ -30,12 +30,14 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/inputs.rs`: `return_from_a_software_keyboard_submits_a_one_line_field_once`.
 - **A field takes text while the window types in it.** The published field answers `accepts_text_input` by its
   own focus. A finger's press on a Send or a Bold takes that focus until the press is answered, and iOS asks the
-  field after every frame, so its keyboard went down at each such press and came up again with the answer. The
-  field asks the window (`Window::types_in`, `vendor/gpui` README, A finger's press leaves the keyboard on the
-  screen up until it is answered).
+  field after every frame, so its keyboard went down at each such press and came up again with the answer. It asks
+  before each letter too, and one typed after a Return, as its answer had moved the focus to the new line, was thrown
+  away. The field asks the window (`Window::types_in`, `vendor/gpui` README, A finger's press or a key leaves the
+  keyboard on the screen up until it is answered).
   Files: `src/input/base/state.rs`.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
-  `a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up`.
+  `a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up`,
+  `the_line_enter_was_pressed_in_takes_letters_until_its_answer_is_drawn`.
 - **Touch editing is left to the OS that has its own.** Under `leave_touch_editing_to_os` a long press only
   focuses the field and places the caret, and no selection or handle is drawn here: they are UIKit's
   (`vendor/gpui-ios` README, UIKit owns touch editing in the focused field). The caret is still the field's

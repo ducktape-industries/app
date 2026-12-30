@@ -323,9 +323,9 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, FocusHandle, InteractiveElement as _, IntoElement,
-        KeyboardHold, MouseButton, MouseMoveEvent, ParentElement as _, PlatformInput, Render,
-        StatefulInteractiveElement as _, Styled as _, TestAppContext, TextInputAction,
-        TextInputStateChange, TouchEvent, TouchPhase, canvas, div, point, px,
+        KeyDownEvent, KeyboardHold, Keystroke, MouseButton, MouseMoveEvent, ParentElement as _,
+        PlatformInput, Render, StatefulInteractiveElement as _, Styled as _, TestAppContext,
+        TextInputAction, TextInputStateChange, TouchEvent, TouchPhase, canvas, div, point, px,
     };
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -505,10 +505,12 @@ mod tests {
         );
     }
 
-    /// What the platform is told of a field typed in once a press by a finger or a mouse gave the focus to a
-    /// control: before the press is answered, and after an answer that gives the field its focus back or not.
+    /// What the platform is told of a field typed in once `pressed` gave the focus to a control: before that is
+    /// answered, and after an answer that gives the field its focus back or not. Until it is answered the
+    /// platform `still_types` in the field, whether a frame was drawn since or not.
     fn told_of_a_press(
-        is_a_finger: bool,
+        pressed: PlatformInput,
+        still_types: bool,
         is_given_back: bool,
         cx: &mut TestAppContext,
     ) -> [Vec<TextInputStateChange>; 2] {
@@ -525,14 +527,11 @@ mod tests {
             .update_window(window, |_, window, cx| {
                 window.focus(&field, cx);
                 window.draw(cx).clear(cx);
-                let pressed = match is_a_finger {
-                    true => PlatformInput::Touch(TouchEvent::default()),
-                    false => PlatformInput::MouseMove(MouseMoveEvent::default()),
-                };
                 window.dispatch_event(pressed, cx);
                 let hold = window.hold_keyboard(cx);
                 let control = cx.focus_handle();
                 window.focus(&control, cx);
+                assert_eq!(window.types_in(&field), still_types, "before a frame");
                 window.draw(cx).clear(cx);
                 assert!(control.is_focused(window));
                 hold
@@ -544,7 +543,7 @@ mod tests {
             test_window.set_input_handler(handler);
             types
         });
-        assert_eq!(types, is_a_finger.then_some(true));
+        assert_eq!(types, still_types.then_some(true));
         let while_it_is_out = test_window.text_input_state_changes();
         if is_given_back {
             cx.update_window(window, |_, window, cx| window.focus(&field, cx))
@@ -559,15 +558,24 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_field_a_finger_presses_beside_is_typed_in_until_the_press_is_answered(
+    fn a_field_a_finger_or_a_key_takes_the_focus_from_is_typed_in_until_that_is_answered(
         cx: &mut TestAppContext,
     ) {
         use TextInputStateChange::{FocusGained, FocusLost};
-        let told = told_of_a_press(true, true, cx);
-        assert_eq!(told, [vec![FocusGained], vec![FocusGained]]);
-        let told = told_of_a_press(true, false, cx);
-        assert_eq!(told, [vec![FocusGained], vec![FocusGained, FocusLost]]);
-        let told = told_of_a_press(false, true, cx);
+        let finger = PlatformInput::Touch(TouchEvent::default());
+        let enter = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        for pressed in [finger, enter] {
+            let told = told_of_a_press(pressed.clone(), true, true, cx);
+            assert_eq!(told, [vec![FocusGained], vec![FocusGained]]);
+            let told = told_of_a_press(pressed, true, false, cx);
+            assert_eq!(told, [vec![FocusGained], vec![FocusGained, FocusLost]]);
+        }
+        let mouse = PlatformInput::MouseMove(MouseMoveEvent::default());
+        let told = told_of_a_press(mouse, false, true, cx);
         let lost = vec![FocusGained, FocusLost];
         assert_eq!(told, [lost.clone(), [lost, vec![FocusGained]].concat()]);
     }

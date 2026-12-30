@@ -176,6 +176,27 @@ fn what_is_typed_straight_after_enter_goes_to_the_line_enter_opens(cx: &mut Test
     assert!(!is_waiting(&mut native));
 }
 
+/// A phone writes a letter without a key, in the field of the last frame it was shown.
+#[gpui_kit::test]
+fn the_line_enter_was_pressed_in_takes_letters_until_its_answer_is_drawn(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-between", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    let takes_letters = native.update(|window, cx| {
+        let tree = seat.read(cx).tree().expect("the page is drawn");
+        let [old, new] =
+            ["old", "new"].map(|name| tree.read(cx).line_for_test(name).expect("a line"));
+        let keys = gpui_kit::Focusable::focus_handle(new.read(cx), cx);
+        window.focus(&keys, cx);
+        old.update(cx, |old, cx| {
+            gpui_kit::EntityInputHandler::accepts_text_input(old, window, cx)
+        })
+    });
+    assert!(takes_letters, "a letter is thrown away");
+    everything_lands(&pump, &mut native);
+}
+
 #[gpui_kit::test]
 fn a_line_that_comes_with_the_keys_has_them_in_the_draw_that_brings_it(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
@@ -406,10 +427,10 @@ fn a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus(
     native.simulate_keystrokes("enter");
     native.update(|window, cx| window.blur(cx));
     draw_now(&mut native);
-    let field = native.with_input_handler(|_| ());
+    let has_the_keys = native.update(|window, cx| window.focused(cx));
     assert!(
-        field.is_none(),
-        "no field has the keys while they are typed"
+        has_the_keys.is_none(),
+        "nothing has the keys while they are typed"
     );
     for key in ["´", "e"] {
         native.simulate_event(KeyDownEvent {

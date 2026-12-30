@@ -1077,22 +1077,25 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
   `src/app/test_context.rs`.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`.
-- **A finger's press leaves the keyboard on the screen up until it is answered.** The published window gives what is
+- **A finger's press or a key leaves the keyboard on the screen up until it is answered.** The published window gives what is
   pressed the focus as the press lands, and once the frame after it is drawn it tells the platform that nothing is
   typed in any more. A phone then puts its keyboard down, though the answer of a Send or a Bold gives the field its
   focus back a moment later, and in a browser the keyboard stays down, since only a finger on a field brings it up.
+  After a Return it is letters that go: a phone writes them without a key, through the input handler of the last
+  frame, whose field said no from the moment the answer moved the focus until the next frame was drawn.
   Here the focus moves as published, and the platform goes on typing in the field while a `KeyboardHold` taken for a
-  finger's press lives (`Window::still_types`): it keeps the field's input handler and is told nothing, and a field
+  finger's press or a key lives (`Window::still_types`): it keeps the field's input handler and is told nothing, and a field
   that is asked whether it takes text answers by `Window::types_in`, not by its focus. Once the last
   one is dropped, the next frame says who has the focus. Where the field has it again, or another field has it,
-  nothing was ever told. Another press meanwhile ends what the hold keeps, not this. A pointer's press and a key are
+  nothing was ever told. Another press meanwhile ends what the hold keeps, not this. A pointer's press is
   as published. The hold is taken as the finger lifts, and the focus moved as it landed. Both are told in one go,
   and a frame may be drawn between them, for a view that moved since it was drawn
   (`Window::draw_moved_at_pointer`). So the tap counts from the landing until all have heard the lift.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/input.rs`.
-  Tests: `a_field_a_finger_presses_beside_is_typed_in_until_the_press_is_answered`,
+  Tests: `a_field_a_finger_or_a_key_takes_the_focus_from_is_typed_in_until_that_is_answered`,
   `a_frame_drawn_between_a_taps_landing_and_its_lift_ends_no_typing`;
   `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
+  `the_line_enter_was_pressed_in_takes_letters_until_its_answer_is_drawn`,
   `a_fingers_press_that_gives_the_line_its_keys_back_leaves_the_keyboard_up`,
   `a_fingers_press_that_says_nothing_of_the_keys_ends_the_typing_once_it_is_answered`.
 - **Keys that nothing drawn has are heard where the window says.** The published window hears a key at its

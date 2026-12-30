@@ -975,7 +975,7 @@ impl Field {
     }
 
     /// Whether what is typed goes here: a finger's press elsewhere takes the focus before its answer
-    /// may give it back.
+    /// may give it back, and a key's answer moves it before that is drawn.
     pub(super) fn is_typed_in(&self, window: &Window) -> bool {
         window.types_in(&self.focus)
     }

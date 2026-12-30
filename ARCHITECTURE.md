@@ -38,11 +38,11 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   one it claims or consumes, and a press on what hears a click, by a key, a
   pointer, a finger or a reader, keep what is typed after them until the
   answer has landed (`ViewTree::keep_keys_waiting`,
-  `crates/host/src/runtime/seat/keys_wait.rs`). A finger's press
-  leaves a phone's keyboard up until then too, since its answer may give
-  the field that was typed in its keys back (`Window::still_types`,
-  `vendor/gpui/README.ducktape.md`). A key it only hears keeps
-  nothing. What one touch of the keyboard writes reaches the view in one
+  `crates/host/src/runtime/seat/keys_wait.rs`). A phone's keyboard stays up
+  and types on in the field it was typing in until then too: the answer to a
+  finger's press may give that field its keys back, and letters go on coming
+  after a key (`Window::still_types`, `vendor/gpui/README.ducktape.md`). A key
+  it only hears keeps nothing. What one touch of the keyboard writes reaches the view in one
   tick, however many edits the system makes of it: iOS takes a Hangul
   syllable out and puts a fuller one in, and a view told of each would draw
   an empty field between them (`Seat::turn_once_written`,
