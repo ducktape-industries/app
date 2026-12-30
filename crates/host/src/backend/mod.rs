@@ -257,6 +257,11 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
     }
 }
 
+pub(crate) fn not_shown_here(why: impl std::fmt::Display) -> view_wire::Error {
+    let said = crate::sentences::this_network_does_not_show;
+    unanswered(view_wire::code::UNAUTHORIZED, said, why)
+}
+
 pub(crate) fn unreached(why: impl std::fmt::Display) -> view_wire::Error {
     let said = crate::sentences::this_network_cant_be_reached;
     unanswered(refusal::RPC_CLIENT, said, why)

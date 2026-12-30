@@ -84,13 +84,16 @@ async fn offered_core(
 ) -> Result<noded::CoreOffer, wire::Error> {
     let asked = noded::CoreAsk { take };
     let offer = node.client.core(&asked).await;
-    offer.map_err(|error| unknown_to("This node offers no core.", error))
+    offer.map_err(|error| untold("This node offers no core.", error))
 }
 
-pub(super) fn unknown_to(words: &str, error: noded_client::Error) -> wire::Error {
+pub(super) fn untold(by_an_older_node: &str, error: noded_client::Error) -> wire::Error {
     match error {
         noded_client::Error::Failed { status: 404, .. } => {
-            wire::Error::new(refusal::UNKNOWN_REQUEST, words)
+            wire::Error::new(refusal::UNKNOWN_REQUEST, by_an_older_node)
+        }
+        kept_back @ noded_client::Error::Failed { status: 403, .. } => {
+            backend::not_shown_here(kept_back)
         }
         error => refused(error),
     }

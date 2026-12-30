@@ -799,8 +799,10 @@ the answers are core's (`node_wire::tells`; its README, "What a node tells by na
 links, so a view shows what a node learnt to tell after this app was built. A name leads to
 `/v1/tells/<name>` and to nothing else of the node. It goes with the reader's pass as every read of the
 chain does, since a network may answer only its own accounts: a reader it turns away is told why in the
-network's words. A name the node does not tell is `unknown_request`; its other refusals and a transport
-that fails stay errors, never an empty answer.
+network's words. A name the node does not tell is `unknown_request`, and one that a web server before the
+node keeps back, answering 403 in plain text, is `unauthorized`, the word a node has for a reader it does
+not tell, so a view asks for neither again by itself. A node's other refusals and a transport that fails
+stay errors, never an empty answer.
 
 A node from before the names, whose `/v1/capabilities` has no `tells`, is asked at the route it had for
 each of the eight things views read of it then (`crates/noded-client/src/tells/elder.rs`): its slow

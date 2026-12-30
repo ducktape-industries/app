@@ -162,6 +162,7 @@
     "this_network_cant_be_reached": "This network can't be reached right now.",
     "this_network_didnt_answer_properly": "This network didn't answer properly.",
     "this_network_does_not_list": "This network does not list this screen",
+    "this_network_does_not_show": "This network doesn't show that at this address.",
     "this_network_no_longer_runs": "This network no longer runs {name}.",
     "this_networks_answer_did_not": "This network's answer did not come back.",
     "this_networks_roster_does_not": "this network's roster does not list {program}",

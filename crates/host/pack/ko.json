@@ -1531,6 +1531,10 @@
     "This network does not list this screen",
     "이 네트워크의 목록에 없는 화면입니다"
   ],
+  "this_network_does_not_show": [
+    "This network doesn't show that at this address.",
+    "이 네트워크는 이 주소에서 그 내용을 보여 주지 않습니다."
+  ],
   "this_network_has_no_account": [
     "This network has no account for the founder’s key. Forget this founding to start over.",
     "이 네트워크에 창립자 키의 계정이 없습니다. 처음부터 다시 하려면 이 기록을 지우세요."

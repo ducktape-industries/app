@@ -53,6 +53,7 @@ async fn a_view_reads_what_its_node_learnt_to_tell_after_this_app_was_built() {
         vec![
             ("200 OK", told.clone()),
             ("404 Not Found", Vec::new()),
+            ("403 Forbidden", Vec::new()),
             ("503 Service Unavailable", Vec::new()),
         ],
     );
@@ -65,8 +66,11 @@ async fn a_view_reads_what_its_node_learnt_to_tell_after_this_app_was_built() {
     let without = ask().await.unwrap_err();
     assert_eq!(without.code, refusal::UNKNOWN_REQUEST);
     assert!(!node::transport_failed(&without), "the node's word");
+    let kept_back = ask().await.unwrap_err();
+    assert_eq!(kept_back.code, abi::reason::UNAUTHORIZED);
+    assert!(!node::transport_failed(&kept_back), "the address's word");
     assert_eq!(ask().await.unwrap_err().code, refusal::NODE_FAILED);
-    assert_eq!(server.join().unwrap(), vec![vec![3, 1]; 3]);
+    assert_eq!(server.join().unwrap(), vec![vec![3, 1]; 4]);
 }
 
 #[tokio::test]
