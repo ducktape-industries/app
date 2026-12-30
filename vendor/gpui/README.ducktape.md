@@ -10,6 +10,12 @@ Published sources and the Apache-2.0 license retained.
 
 ## Changes
 
+- **A part can repaint text where it stands now.** `TextLayout::paint_foreground_shifted` moves the
+  glyphs and decorations by the same distance as the part since prepaint, leaving the shared layout
+  where it was measured. The host uses it for the light passing over words.
+  Files: `src/elements/text.rs`.
+  Tests: `crates/host/src/render/text/light/tests.rs`:
+  `a_light_keeps_its_words_when_the_answer_above_grows_a_line`.
 - **Its own tests build and hold here.** The published archive leaves out the workspace its tests are
   built in and two fonts they read: IBM Plex Sans is the app's own, Lilex stands in `test_fonts/` with
   its license. Three of them held what ours does otherwise: `test_cached_reuse_keeps_entity_subscriptions`

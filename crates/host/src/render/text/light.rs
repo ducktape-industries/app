@@ -28,7 +28,14 @@ impl Lighting {
 }
 
 impl Lighting {
-    fn paints(&self, words: &TextLayout, over: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    fn paints(
+        &self,
+        words: &TextLayout,
+        over: Bounds<Pixels>,
+        moved: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let (t, moves) = along(&self.timing, false, window);
         window.moves(over, moves);
         let long = f32::from(over.size.width);
@@ -42,7 +49,7 @@ impl Lighting {
                 window.with_element_opacity(Some(shows), |window| {
                     let mask = ContentMask { bounds: slice };
                     window.with_content_mask(Some(mask), |window| {
-                        (words.paint_foreground(window, cx))
+                        (words.paint_foreground_shifted(moved, window, cx))
                             .expect("words are laid out before they are painted")
                     })
                 });
@@ -170,10 +177,11 @@ impl Element for Lit {
         self.words.prepaint(window, cx);
         let over = self.over(window).filter(|_| !cx.reduce_motion())?;
         let (words, lighting) = (self.layout.clone(), self.lighting.clone());
+        let laid_at = window.pixel_snap_point(over.origin);
         let mut lit = part(move |_, _| {
             let (words, lighting) = (words.clone(), lighting.clone());
             let paint = move |over: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
-                lighting.paints(&words, over, window, cx)
+                lighting.paints(&words, over, over.origin - laid_at, window, cx)
             };
             canvas(|_, _, _| (), paint).moving_along().size_full()
         })

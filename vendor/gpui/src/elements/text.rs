@@ -1072,7 +1072,7 @@ impl TextLayout {
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
-        self.paint_lines(TextPaintPass::All, window, cx)
+        self.paint_lines(TextPaintPass::All, Point::default(), window, cx)
             .with_context(|| format!("failed to paint {text}"))
             .unwrap();
         #[cfg(any(test, feature = "test-support"))]
@@ -1083,17 +1083,28 @@ impl TextLayout {
     /// content, such as highlights, between the backgrounds and the text. Follow it with
     /// [`Self::paint_foreground`] to paint the glyphs.
     pub fn paint_background(&self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
-        self.paint_lines(TextPaintPass::Background, window, cx)
+        self.paint_lines(TextPaintPass::Background, Point::default(), window, cx)
     }
 
     /// Paints the glyphs and decorations of the text without the run backgrounds.
     pub fn paint_foreground(&self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
-        self.paint_lines(TextPaintPass::Foreground, window, cx)
+        self.paint_foreground_shifted(Point::default(), window, cx)
+    }
+
+    /// Paints the foreground displaced from its prepainted position without moving the layout.
+    pub fn paint_foreground_shifted(
+        &self,
+        by: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> anyhow::Result<()> {
+        self.paint_lines(TextPaintPass::Foreground, by, window, cx)
     }
 
     fn paint_lines(
         &self,
         pass: TextPaintPass,
+        by: Point<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) -> anyhow::Result<()> {
@@ -1103,7 +1114,8 @@ impl TextLayout {
             .context("measurement has not been performed")?;
         let bounds = element_state
             .bounds
-            .context("prepaint has not been performed")?;
+            .context("prepaint has not been performed")?
+            + by;
 
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;

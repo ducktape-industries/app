@@ -40,10 +40,14 @@ fn boxed(key: &str, style: Div, motion: Option<wire::Motion>, child: wire::Node)
 }
 
 fn words() -> wire::Node {
+    text("Writing an answer")
+}
+
+fn text(content: &str) -> wire::Node {
     wire::Node::Text(view_wire::TextNode {
         id: None,
         style: crate::render::test_style(div().style().clone()),
-        content: "Writing an answer".into(),
+        content: content.into(),
         transform: None,
     })
 }
@@ -102,6 +106,50 @@ fn a_light_moves_thirty_times_a_second_in_place_of_the_repeat_and_wakes_nothing(
     let (woken, moved) = wakes_and_moves_in_a_second(said(lit_and_breathing(), words()), false);
     assert_eq!(woken, 0, "the pane woke");
     assert!((24..=31).contains(&moved), "{moved} moves in a second");
+}
+
+fn thread(answer: &str) -> wire::Node {
+    let writing = said(lit_and_breathing(), text("writing"));
+    let clip = boxed("line", div().flex().overflow_hidden(), None, writing);
+    let mut column = div().size_full().flex().flex_col();
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("thread".into())),
+        style: crate::render::test_style(column.style().clone()),
+        interactivity: None,
+        children: vec![text(answer), clip],
+    })
+}
+
+#[test]
+fn a_light_keeps_its_words_when_the_answer_above_grows_a_line() {
+    let mut cx = HeadlessAppContext::new(Arc::new(crate::fonts::font_fallback::text_system()));
+    cx.update(gpui_kit::init);
+    let first = thread("The harbor opens at six.");
+    let tree = cx.update(|cx| cx.new(|_| ViewTree::new(first)));
+    let shown = tree.clone();
+    let window = cx
+        .open_window(size(px(390.), px(844.)), move |_, _| shown)
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::render::draw_frame(window, cx);
+    })
+    .unwrap();
+    let next = thread("The harbor opens at six.\nBefore that, walk the quay.");
+    cx.update(|cx| tree.update(cx, |tree, cx| tree.replace(next, &[], cx)));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::render::draw_frame(window, cx);
+    })
+    .unwrap();
+    cx.advance_clock(Duration::from_millis(40));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.simulate_motion(cx));
+        let unlike = window.unlike_drawn_whole(cx);
+        assert!(unlike.is_empty(), "{unlike:?}");
+    })
+    .unwrap();
 }
 
 #[test]
