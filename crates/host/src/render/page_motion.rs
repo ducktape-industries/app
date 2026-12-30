@@ -501,7 +501,7 @@ impl ViewTree {
 
     /// Nothing of its last drawing is on the screen any more: what comes to it next is put in place,
     /// as what a tree draws first is, and no part of it goes there from where that drawing had it.
-    pub(crate) fn goes_out_of_sight(&mut self) {
+    pub(crate) fn goes_elsewhere(&mut self) {
         self.motions.starts_anew();
         for owned in self.holds() {
             owned.borrow_mut().played = Default::default();

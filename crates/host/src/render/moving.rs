@@ -5,6 +5,9 @@
 //! what it holds changes because of what it holds, so there a name still goes from place to place.
 //! What a node was drawn by last, and the ground it stood on, are asked as the last frame had them: its
 //! view may have been taken along since, or given another size, without a drawing of its own.
+//! A node is held from the press on it to the release, which the tree hears for it: a click taken by
+//! what the node holds keeps the release from the node, and the node may have left by then. A tree out
+//! of sight hears no release: the seat that takes it there has it let go.
 use super::boundary::{Holds, Lowering, Owned};
 use super::deferred::Mask;
 use super::*;
@@ -197,7 +200,7 @@ pub(super) struct Moving {
     drawn_before: bool,
     ghosts_made: u64,
     pub(super) draws_ghosts: bool,
-    pressed: Option<u64>,
+    pressed: Option<Pressed>,
     turned: Turned,
     turned_before: Turned,
     pub(super) gone_on: Weak<HashSet<String>>,
@@ -207,6 +210,12 @@ pub(super) struct Moving {
     pub(super) formers: HashMap<AuthoredPath, super::folding::Former>,
     pub(super) inks: Option<super::dust::Inks>,
     pub(super) wait: Option<crate::motion::Wait>,
+}
+
+/// The node held down, by its `motion_key` and its path.
+struct Pressed {
+    on: u64,
+    path: AuthoredPath,
 }
 
 /// The nodes with a name that a tree came to hold and those it lost, from one drawing to the next.
@@ -1195,6 +1204,7 @@ impl Moving {
     /// Forgets what was drawn: the next drawing is as the first one.
     pub(super) fn starts_anew(&mut self) {
         self.drawn = false;
+        self.pressed = None;
         self.places.borrow_mut().clear();
         self.stages.borrow_mut().clear();
         self.grounds.within.borrow_mut().clear();
@@ -1700,8 +1710,8 @@ impl ViewTree {
             self.motions.folds.heights.borrow_mut().remove(&path);
         }
         let came = self.motions.brought.remove(&of);
-        let pressed =
-            presses(motion).is_some() && self.motions.pressed == Some(motion_key(&path, native_id));
+        let held_down = self.motions.pressed.as_ref().map(|pressed| pressed.on);
+        let pressed = presses(motion).is_some() && held_down == Some(motion_key(&path, native_id));
         let look = match interactivity.active.filter(|_| pressed) {
             Some(style) => {
                 let lit = super::interactivity::drawn(&self.styles, style, self.text_scale);
@@ -2017,39 +2027,27 @@ impl ViewTree {
         native_id: &ElementId,
         cx: &mut Context<Self>,
     ) -> E {
-        let key = motion_key(&self.authored_path, native_id);
-        let left = gpui_kit::MouseButton::Left;
-        let (pressed, up, out) = (
-            self.authored_path.clone(),
-            self.authored_path.clone(),
-            self.authored_path.clone(),
-        );
-        element
-            .on_mouse_down(
-                left,
-                cx.listener(move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
-                    this.motions.pressed = Some(key);
-                    this.touch(&pressed, cx);
-                }),
-            )
-            .on_mouse_up(
-                left,
-                cx.listener(move |this, _: &gpui_kit::MouseUpEvent, _, cx| {
-                    this.released(key, &up, cx)
-                }),
-            )
-            .on_mouse_up_out(
-                left,
-                cx.listener(move |this, _: &gpui_kit::MouseUpEvent, _, cx| {
-                    this.released(key, &out, cx)
-                }),
-            )
+        let on = motion_key(&self.authored_path, native_id);
+        let path = self.authored_path.clone();
+        element.on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
+                let path = path.clone();
+                this.touch(&path, cx);
+                this.motions.pressed = Some(Pressed { on, path });
+            }),
+        )
     }
 
-    fn released(&mut self, key: u64, path: &AuthoredPath, cx: &mut Context<Self>) {
-        if self.motions.pressed == Some(key) {
-            self.motions.pressed = None;
-            self.touch(path, cx);
+    pub(super) fn released(&mut self, up: &gpui_kit::MouseUpEvent, cx: &mut Context<Self>) {
+        if up.button == gpui_kit::MouseButton::Left {
+            self.lets_go_of_what_is_held(cx);
+        }
+    }
+
+    pub(crate) fn lets_go_of_what_is_held(&mut self, cx: &mut Context<Self>) {
+        if let Some(let_go) = self.motions.pressed.take() {
+            self.touch(&let_go.path, cx);
         }
     }
 

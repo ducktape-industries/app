@@ -1,7 +1,8 @@
 //! A node's declared motion, read off gpui's scene: a changed look starts from the look it had, or
 //! was drawn in on its way, and lands on the new one in its own time however its place moves, Reduce
 //! Motion draws it at once, a node that leaves is drawn going out, a box entering turned lands
-//! unturned, a press eases into its look, a repeat is drawn without its pane, and
+//! unturned, a press eases into its look and out of it wherever it is let go, a repeat is drawn
+//! without its pane, and
 //! a node drawn under its own name in another row next slides and grows there, with what it holds,
 //! also where a sheet grew as it went.
 //! What leaves stands out its delay under Reduce Motion too, and so does the entrance of a node
@@ -1354,6 +1355,109 @@ fn pressable() -> wire::Node {
 fn press(native: &mut gpui_kit::VisualTestContext) {
     let at = gpui_kit::point(px(20.), px(20.));
     native.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+}
+
+fn let_go(native: &mut gpui_kit::VisualTestContext) {
+    let at = gpui_kit::point(px(20.), px(20.));
+    native.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+}
+
+/// A row that is blue while it is held, and in it a button that keeps its click to itself.
+fn row_with_a_button() -> wire::Node {
+    let mut button =
+        container_with_style("compare", div().w(px(40.)).h(px(40.)).style().clone(), []);
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut button {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.role = Some(gpui_kit::Role::Button);
+        interactivity.aria.label = Some("Compare".into());
+        interactivity.on_click = Some(31);
+        interactivity.consumes_click = true;
+    }
+    let mut row = pressable();
+    if let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut row {
+        children.push(button);
+    }
+    row
+}
+
+fn page(key: &str, depth: u32, child: Option<wire::Node>) -> wire::Node {
+    let mut page = container_with_style(key, div().size_full().style().clone(), child);
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut page {
+        interactivity.get_or_insert_default().page = Some(depth);
+    }
+    container_with_style("view", div().size_full().style().clone(), [page])
+}
+
+fn shows(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, root: wire::Node) {
+    tree.update(native, |tree, cx| tree.replace(root, &[], cx));
+    native.update(crate::render::draw_frame);
+    let page_has_moved = std::time::Duration::from_secs(1);
+    native.executor().advance_clock(page_has_moved);
+    native.update(crate::render::draw_frame);
+}
+
+#[gpui_kit::test]
+fn a_row_is_let_go_though_a_button_in_it_takes_the_click(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [row_with_a_button()]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert!(painted(&mut native, red()));
+    press(&mut native);
+    assert!(painted(&mut native, red()), "the press eases from red");
+    later(&mut native);
+    assert!(painted(&mut native, blue()), "the row is held");
+    let_go(&mut native);
+    assert!(painted(&mut native, blue()), "it eases back from blue");
+    later(&mut native);
+    assert!(painted(&mut native, red()), "the row is still held");
+}
+
+#[gpui_kit::test]
+fn a_row_whose_page_was_left_by_a_press_in_it_rests_after_back(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let refs = || page("refs", 0, Some(row_with_a_button()));
+    let change = || page("change", 1, None);
+    for leaves_while_held in [false, true] {
+        let window = cx.open_window(size(px(300.), px(200.)), |_, _| ViewTree::new(refs()));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        assert!(painted(&mut native, red()));
+        press(&mut native);
+        if leaves_while_held {
+            shows(&tree, &mut native, change());
+            let_go(&mut native);
+        } else {
+            let_go(&mut native);
+            shows(&tree, &mut native, change());
+        }
+        assert!(!painted(&mut native, red()), "another page covers the row");
+        shows(&tree, &mut native, refs());
+        assert!(
+            painted(&mut native, red()),
+            "the row is drawn held, left while held: {leaves_while_held}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_held_as_its_view_goes_elsewhere_rests_when_it_is_drawn_again(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [row_with_a_button()]))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert!(painted(&mut native, red()));
+    press(&mut native);
+    tree.update(&mut native, |tree, _| tree.goes_elsewhere());
+    assert!(
+        painted(&mut native, red()),
+        "no release was heard for the row"
+    );
 }
 
 #[gpui_kit::test]

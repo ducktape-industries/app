@@ -1110,7 +1110,14 @@ impl Render for ViewTree {
         let pane = whole()
             .on_scroll(cx.listener(|tree, _, _, _| tree.acts(false)))
             .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acts(false)))
-            .capture_any_mouse_up(cx.listener(|tree, _, _, _| tree.acted = true))
+            .capture_any_mouse_up(cx.listener(|tree, up, _, cx| {
+                tree.acted = true;
+                tree.released(up, cx);
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|tree, up, _, cx| tree.released(up, cx)),
+            )
             .capture_key_down(cx.listener(|tree, _, _, _| tree.acts(true)))
             .child(self.motions.pane_mark())
             .children(mask)

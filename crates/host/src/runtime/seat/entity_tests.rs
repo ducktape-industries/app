@@ -3896,6 +3896,76 @@ fn a_view_in_front_hears_its_window_stop_being_presented_and_come_back(cx: &mut 
     assert!(crate::runtime::visible_for_test(&network, PROGRAM));
 }
 
+/// The colour of [`pressable`] while it is held.
+const HELD: u32 = 0xff0000;
+
+/// [`row`], as large as its pane, that goes to another colour while it is held.
+fn pressable() -> wire::Node {
+    let timing = wire::Timing {
+        duration_ms: 200,
+        ..Default::default()
+    };
+    let motion = wire::Motion {
+        press: Some(wire::Press {
+            timing,
+            ripple: None,
+        }),
+        ..Default::default()
+    };
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("pressable".into())),
+        style: crate::render::test_style(div().size_full().bg(rgb(ROW)).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            active: Some(crate::render::test_style(
+                div().bg(rgb(HELD)).style().clone(),
+            )),
+            motion: Some(Box::new(motion)),
+            ..Default::default()
+        })),
+        children: vec![],
+    })
+}
+
+/// Whether the pane is drawn in `colour` once every look has come to where it goes.
+fn comes_to(colour: u32, native: &mut VisualTestContext) -> bool {
+    fills_after(0, native);
+    fills_after(300, native);
+    let colour = rgb(colour);
+    let is_it = |fill: gpui_kit::Rgba| {
+        let apart = [fill.r - colour.r, fill.g - colour.g, fill.b - colour.b];
+        apart.iter().all(|apart| apart.abs() < 0.05)
+    };
+    native.update(|window, _| {
+        let quads = window.painted_quads().into_iter();
+        let mut fills = quads.filter_map(|quad| quad.background.as_solid());
+        fills.any(|fill| is_it(fill.into()))
+    })
+}
+
+fn out_of_its_frame(seat: &Entity<Seat>, is_out: bool, native: &mut VisualTestContext) {
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.show_in_its_frame(!is_out, cx)));
+    native.run_until_parked();
+}
+
+/// A seat out of sight hears no release.
+#[gpui_kit::test]
+fn a_row_held_as_its_seat_goes_out_of_sight_rests_when_it_is_seen_again(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "held-out-of-sight";
+    cx.update(gpui_kit::init);
+    for goes_out_of_sight in [hidden, out_of_its_frame] {
+        let network = crate::runtime::Network::new();
+        crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, pressable());
+        let (seat, _, mut native) = another(&network, cx, PROGRAM, false);
+        assert!(comes_to(ROW, &mut native));
+        let at = gpui_kit::point(px(20.), px(20.));
+        native.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+        assert!(comes_to(HELD, &mut native));
+        goes_out_of_sight(&seat, true, &mut native);
+        goes_out_of_sight(&seat, false, &mut native);
+        assert!(comes_to(ROW, &mut native), "the row is still held");
+    }
+}
+
 /// A frame that lands in the background begins nothing after it: no kept
 /// snapshot, however due (SPEC §4.3); the turn in front again takes it.
 #[gpui_kit::test]

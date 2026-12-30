@@ -599,7 +599,7 @@ impl Seat {
         self.waits_anew(waits, cx);
         self.let_go_of_the_draw();
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, _| tree.goes_out_of_sight());
+            tree.update(cx, |tree, _| tree.goes_elsewhere());
         }
         self.standin
             .get_or_insert_with(|| Standin::from(&Slot::Loading));
@@ -1961,7 +1961,10 @@ impl Seat {
         self.let_go_of_the_draw();
         self.turns_again = false;
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, cx| tree.lets_go_of_its_pictures(cx));
+            tree.update(cx, |tree, cx| {
+                tree.lets_go_of_what_is_held(cx);
+                tree.lets_go_of_its_pictures(cx);
+            });
         }
     }
 

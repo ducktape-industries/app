@@ -460,7 +460,7 @@ fn a_page_that_comes_while_the_one_before_it_is_out_of_sight_is_put_in_place(
     crate::contract::testing::touch_first_for_test(true);
     let people = || held_at("people", 0, "row", 300., 40.);
     let (tree, mut native) = open(cx, people());
-    tree.update(&mut native, |tree, _| tree.goes_out_of_sight());
+    tree.update(&mut native, |tree, _| tree.goes_elsewhere());
     show(&tree, &mut native, held_at("person", 1, "head", 60., 80.));
     assert!(!moving(&tree, &native), "it moves once more by itself");
     assert_eq!(left(&mut native, "person"), 0.);
