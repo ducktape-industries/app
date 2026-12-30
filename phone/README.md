@@ -385,8 +385,13 @@ Apple has processed it (Apple sends a signer no event; a minute spends 60 of the
 the build to the group and sends it to beta review when its external state is `READY_FOR_BETA_SUBMISSION`. It fails on a build
 that failed processing, and on an external state other than waiting, in or past review.
 
-Apple reviews one build of a version at a time, and ours is always `0.1.0`. While it reviews another, `beta` gives this
-build to nobody outside, and the job passes with `outcome` `waits` in its `outside.json`, `in_review` naming the other
+Apple's approval alone lets nobody install a build. It is held until testers are told of it, which Apple does by itself
+only for a build with `autoNotifyEnabled`. So `beta` turns that on for each build that is not approved yet, and one
+approved without it `beta` releases by telling the testers itself (`buildBetaNotifications`; `outcome` `released`). Either
+way Apple mails everyone in the group about that build: there is no release without that mail.
+
+Apple reviews one build of a version at a time, and ours is always `0.1.0`. While it reviews another, `beta` gives a
+build that has yet to be sent there to nobody outside, and the job passes with `outcome` `waits` in its `outside.json`, `in_review` naming the other
 build. Outside testers get it from a rerun of that job (forge-ci `rerun`) once Apple has answered, or they get the next upload in its
 place. Nothing asks again by itself, and nothing takes a build out of its review.
 

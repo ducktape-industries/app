@@ -1,6 +1,6 @@
 // The App Store Connect API as the signer's tools use it, through the notary key (DUCKTAPE_NOTARY_KEY, the .p8's path, DUCKTAPE_NOTARY_KEY_ID, DUCKTAPE_NOTARY_ISSUER).
 // `profile <bundle id> <certificate serial> <out>` writes the Developer ID provisioning profile developer-id.sh embeds (TN3137).
-// `beta <bundle id> <build> <external.json>` gives testflight.sh's uploaded build to the external testers, sends it to beta review unless Apple is reviewing another build of its version, and prints what became of it as JSON (phone/README.md, External testers).
+// `beta <bundle id> <build> <external.json>` gives testflight.sh's uploaded build to the external testers: it sends it to beta review unless Apple is reviewing another build of its version, has it reach them once approved, and prints what became of it as JSON (phone/README.md, External testers).
 import CryptoKit
 import Foundation
 
@@ -80,6 +80,7 @@ struct Resource: Decodable {
         let publicLink: String?
         let processingState: String?
         let externalBuildState: String?
+        let autoNotifyEnabled: Bool?
     }
     struct Link: Decodable { let id: String }
     struct ToOne: Decodable { let data: Link? }
@@ -269,6 +270,7 @@ struct External: Decodable {
 
 enum Outside {
     case submitted
+    case released
     case waits(behind: String)
     case stands(state: String)
 
@@ -276,6 +278,7 @@ enum Outside {
         let said: [String: String]
         switch self {
         case .submitted: said = ["build": build, "outcome": "submitted"]
+        case .released: said = ["build": build, "outcome": "released"]
         case .waits(let other): said = ["build": build, "outcome": "waits", "in_review": other]
         case .stands(let state): said = ["build": build, "outcome": "stands", "state": state]
         }
@@ -341,14 +344,19 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
         fail("build \(build) of \(bundleIdentifier) ended its processing \(processing)")
     }
     let uploaded = await api.get("builds", thisBuild)[0]
-    let version = await api.one("builds/\(uploaded.id)/preReleaseVersion")
-    let inReview = await api.get("builds", [
-        "filter[app]": app.id, "filter[preReleaseVersion]": version.id,
-        "filter[betaAppReviewSubmission.betaReviewState]": "WAITING_FOR_REVIEW,IN_REVIEW",
-    ])
-    if let other = inReview.first(where: { $0.id != uploaded.id }) {
-        Outside.waits(behind: other.attributes?.version ?? other.id).say(of: build)
-        return
+    let externalState = await settled {
+        await api.one("builds/\(uploaded.id)/buildBetaDetail").attributes?.externalBuildState
+    }
+    if externalState == "READY_FOR_BETA_SUBMISSION" {
+        let version = await api.one("builds/\(uploaded.id)/preReleaseVersion")
+        let inReview = await api.get("builds", [
+            "filter[app]": app.id, "filter[preReleaseVersion]": version.id,
+            "filter[betaAppReviewSubmission.betaReviewState]": "WAITING_FOR_REVIEW,IN_REVIEW",
+        ])
+        if let other = inReview.first(where: { $0.id != uploaded.id }) {
+            Outside.waits(behind: other.attributes?.version ?? other.id).say(of: build)
+            return
+        }
     }
     let whatToTest: [String: Any] = ["whatsNew": external.whatToTest]
     if let localization = await api.get("builds/\(uploaded.id)/betaBuildLocalizations", ["limit": "200"])
@@ -365,15 +373,32 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
     await api.relate("betaGroups/\(group.id)/relationships/builds", [["type": "builds", "id": uploaded.id]])
     note("build \(build) is in \"\(external.group.name)\" (\(group.attributes?.publicLink ?? "no public link"))")
 
-    let externalState = await settled {
-        await api.one("builds/\(uploaded.id)/buildBetaDetail").attributes?.externalBuildState
+    let detail = await api.one("builds/\(uploaded.id)/buildBetaDetail")
+    let approvalReleasesIt = detail.attributes?.autoNotifyEnabled == true
+    let releaseOnceApproved = {
+        if !approvalReleasesIt {
+            _ = await api.patch("buildBetaDetails/\(detail.id)",
+                ["type": "buildBetaDetails", "id": detail.id, "attributes": ["autoNotifyEnabled": true]])
+        }
     }
     switch externalState {
     case "READY_FOR_BETA_SUBMISSION":
+        await releaseOnceApproved()
         _ = await api.post("betaAppReviewSubmissions",
             ["type": "betaAppReviewSubmissions", "relationships": toBuild(uploaded.id)])
         Outside.submitted.say(of: build)
-    case "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING":
+    case "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW":
+        await releaseOnceApproved()
+        Outside.stands(state: externalState).say(of: build)
+    case "BETA_APPROVED", "READY_FOR_BETA_TESTING":
+        if approvalReleasesIt {
+            Outside.stands(state: externalState).say(of: build)
+        } else {
+            _ = await api.post("buildBetaNotifications",
+                ["type": "buildBetaNotifications", "relationships": toBuild(uploaded.id)])
+            Outside.released.say(of: build)
+        }
+    case "IN_BETA_TESTING":
         Outside.stands(state: externalState).say(of: build)
     default:
         fail("build \(build) is \(externalState) for external testing: not sent to beta review")
