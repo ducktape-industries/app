@@ -742,9 +742,10 @@ put beside the app, `sample`, `heap` and `malloc_history` name the frames by the
 Every release build (`ops/release-linux.sh`, `ops/release-macos.sh` and the
 TestFlight `ops/testflight-archive.sh`) sources `ops/neutral-paths.sh`, so the
 compilers write the cargo home, the checkout, the target dir and `$HOME` as
-`/cargo`, `/app`, `/target` and `/home`, and fails when a built binary still
-holds one of the build machine's own paths: a panic location or backtrace
-names no one's home folder.
+`/cargo`, `/app`, `/target` and `/home`, and the crates a build machine's
+toolchain holds for every cargo home (`CRATES`) as `/cargo/registry/src`. It
+fails when a built binary still holds one of the build machine's own paths: a
+panic location or backtrace names no one's home folder.
 The phone's build goes to TestFlight by a `phone` dispatch of its own, at most one a day
 (`.forge/workflows/release-phone.toml`, `phone/README.md`), on the same Mac release slot and through the same signer.
 

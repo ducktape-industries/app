@@ -101,8 +101,12 @@ def c_flags(listed):
 
 
 def neutral_paths():
-    cargo = os.environ.get("CARGO_HOME", os.path.join(os.path.expanduser("~"), ".cargo"))
-    return f"--remap-path-prefix={cargo}=/cargo --remap-path-prefix={HERE}=/grammars"
+    named = {
+        os.environ.get("CARGO_HOME", os.path.join(os.path.expanduser("~"), ".cargo")): "/cargo",
+        HERE: "/grammars",
+        os.environ.get("CRATES"): "/cargo/registry/src",
+    }
+    return " ".join(f"--remap-path-prefix={path}={name}" for path, name in named.items() if path)
 
 
 def build(language, flags, targets):

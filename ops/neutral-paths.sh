@@ -1,4 +1,4 @@
-# Sourced by each release build before it compiles: rustc and the C compilers write $HOME, the cargo home, this checkout and the cargo target dir as /home, /cargo, /app and /target,
+# Sourced by each release build before it compiles: rustc and the C compilers write $HOME, the cargo home, this checkout and the cargo target dir as /home, /cargo, /app and /target, and the crates a toolchain holds in the cargo home's place (its env's CRATES) as the cargo home's own,
 # so no panic location, backtrace or debug line in a shipped binary names the build machine's paths (a later, more specific prefix wins over $HOME).
 # `neutral_paths_check <binary>...` fails the build when a binary still holds one of those paths.
 neutral_paths_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -33,4 +33,7 @@ fi
 neutral_paths_map "${CARGO_HOME:-${HOME:-}/.cargo}" /cargo
 neutral_paths_map "$neutral_paths_root" /app
 neutral_paths_map "${CARGO_TARGET_DIR:-$neutral_paths_root/target}" /target
+if [[ -n "${CRATES:-}" ]]; then
+  neutral_paths_map "$CRATES" /cargo/registry/src
+fi
 export RUSTFLAGS CFLAGS CXXFLAGS
