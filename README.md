@@ -434,10 +434,12 @@ newest Linux archive of each channel.
   told, since that paper opens nothing. The notice
   about an only key stands until then (`crates/host/src/session/account.rs`,
   `crates/host/src/backend/recovery.rs`). The words also open the account's old
-  messages, so on a network this device knows by an introducer's word alone each
-  archive key they open is used only if the note its own devices sealed under it
-  names the computers that run the network. Where no key has such a note the
-  person is asked to open an invite link first
+  messages, and the account's own encryption key, which its devices left for them
+  with the program in the role `mls`
+  (`crates/host/src/backend/recovery/account_key.rs`). So on a network this device
+  knows by an introducer's word alone, each key they open is used only if the note
+  its own devices sealed with it names the computers that run the network. Where no
+  key has such a note the person is asked to open an invite link first
   (`crates/host/src/backend/recovery/noted.rs`).
 
 ## Updating from the terminal

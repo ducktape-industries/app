@@ -935,11 +935,12 @@ person types and presses in the app itself. One whose code could not be read is 
 by the next read of the roster, which the next block brings where no node could be asked.
 One that ended by itself, its code not loading or trapping, is started again only by other
 code, another connection or the views starting over, since the same code would end again.
-Since nobody looks, it may declare nothing a press admits (`UNATTENDED`), and one thing alone is
-signed for it, by `key.keep`: what keeps the person's own devices together for its program, as
+Since nobody looks, it may declare nothing a press admits (`UNATTENDED`), and two things alone are
+signed for it. By `key.keep`, what keeps the person's own devices together for its program, as
 identity's ops on the device's entry, the group of the account's devices and the secrets they share
-(`Signing::keeps_devices_together`). An older device so lets a new one in while the program is open on
-neither. The person's word on a program is about
+(`Signing::keeps_devices_together`): an older device so lets a new one in while the program is open on
+neither. By `device.sign`, its program's own ops, where that program is in the network's `mls` or
+`encryption` role (below). The person's word on a program is about
 its notices alone, so a blocked program's notifier runs on for whatever else it does, and
 the centre drops what it posts.
 

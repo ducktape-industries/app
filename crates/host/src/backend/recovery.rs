@@ -21,11 +21,35 @@ use super::{NetworkSeat, RecoveryWords, Retype, RpcClient, ShownWords};
 use crate::contract::KeyRefusal;
 use crate::secrets::{self, Owner};
 
+mod account_key;
 #[cfg(feature = "reach")]
 mod noted;
 pub mod typed;
 
 const LABEL: &str = "Recovery key";
+
+/// All that the words unsealed: the archive keys of each program's device group, and the account's own key.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Unsealed {
+    archives: BTreeMap<String, Vec<Opened>>,
+    account_key: Option<account_key::Left>,
+}
+
+impl Unsealed {
+    /// What is kept of it on this device for `signer`, each under the name its program's view reads.
+    fn kept(&self, chain: &str, signer: &str) -> Vec<(String, Vec<u8>)> {
+        let archives = self.archives.iter().map(|(program, archives)| {
+            let owner = Owner {
+                chain,
+                signer,
+                program,
+            };
+            (owner.named(SECRET), abi::encode(archives))
+        });
+        let account_key = self.account_key.iter().map(|left| left.kept(chain, signer));
+        archives.chain(account_key).collect()
+    }
+}
 
 pub fn new_recovery_phrase() -> String {
     keystore::userkey::new_words()
@@ -399,12 +423,16 @@ pub async fn join_with_recovery_key(
     if on.is_some_and(|on| on != account) {
         return Err(phrase!(this_device_is_on_another, network));
     }
+    let whose = (account, recovery);
     let seals = recovery_seals(client, network, recovery.public_key(), recovery).await?;
-    let opened = words.opens.open(seat.chain(), account, &seals);
+    let unsealed = Unsealed {
+        archives: words.opens.open(seat.chain(), account, &seals),
+        account_key: account_key::left(client, seat, whose, &words.opens).await?,
+    };
     #[cfg(feature = "reach")]
-    let opened = noted::borne_out(client, seat, (account, recovery), opened).await?;
-    let signer = hex_encode(&device);
-    keep_opened(seat.chain(), &signer, &opened).await?;
+    let unsealed = noted::borne_out(client, seat, whose, unsealed).await?;
+    let kept = unsealed.kept(seat.chain(), &hex_encode(&device));
+    keep(&kept).await?;
     if on.is_none()
         && let Err(unlanded) = add_device(client, seat, device.clone(), account, recovery).await
     {
@@ -412,7 +440,7 @@ pub async fn join_with_recovery_key(
         match ended(&unlanded, &on, account) {
             Ended::Joined => {}
             Ended::Refused => {
-                forget_opened(seat.chain(), &signer, &opened).await;
+                forget(&kept).await;
                 return Err(unlanded.said());
             }
             Ended::Unknown => return Err(unlanded.said()),
@@ -477,22 +505,9 @@ fn ended(unlanded: &Unlanded, on: &Result<Option<u64>, Phrase>, account: u64) ->
     }
 }
 
-fn slot(chain: &str, signer: &str, program: &str) -> String {
-    Owner {
-        chain,
-        signer,
-        program,
-    }
-    .named(SECRET)
-}
-
-async fn keep_opened(
-    chain: &str,
-    signer: &str,
-    opened: &BTreeMap<String, Vec<Opened>>,
-) -> Result<(), Phrase> {
-    for (program, keys) in opened {
-        match secrets::keep(&slot(chain, signer, program), Some(abi::encode(keys))).await {
+async fn keep(unsealed: &[(String, Vec<u8>)]) -> Result<(), Phrase> {
+    for (name, secret) in unsealed {
+        match secrets::keep(name, Some(secret.clone())).await {
             Ok(()) => {}
             Err(KeyRefusal::NoStore(why)) => {
                 let why = why.english();
@@ -505,9 +520,9 @@ async fn keep_opened(
     Ok(())
 }
 
-async fn forget_opened(chain: &str, signer: &str, opened: &BTreeMap<String, Vec<Opened>>) {
-    for program in opened.keys() {
-        if let Err(refused) = secrets::keep(&slot(chain, signer, program), None).await {
+async fn forget(unsealed: &[(String, Vec<u8>)]) {
+    for (name, _) in unsealed {
+        if let Err(refused) = secrets::keep(name, None).await {
             let why = refused.sentence();
             let why = why.english();
             tracing::info!(target: "ducktape::app", %why, "opened keys of a refused join stay");
@@ -610,22 +625,49 @@ mod tests {
             epoch: 4,
             key: [9; 32],
         };
-        let opened = BTreeMap::from([("chat".to_owned(), vec![archive])]);
+        let secret = [4; 32];
+        let left = mls_contract::ForWords {
+            secret,
+            computers: vec![vec![1; 32]],
+        };
+        let unsealed = Unsealed {
+            archives: BTreeMap::from([("chat".to_owned(), vec![archive])]),
+            account_key: account_key::Left::of("mls".into(), vec![(3, left)]),
+        };
+        let named = |chain, program, key| {
+            let signer = "aa01";
+            let owner = Owner {
+                chain,
+                signer,
+                program,
+            };
+            owner.named(key)
+        };
         let (keeps, refuses) = ("words-keep-725bcad1", "words-refuse-725bcad1");
-        let named = slot(keeps, "aa01", "chat");
-        assert_eq!(block_on(keep_opened(keeps, "aa01", &opened)), Ok(()));
+        let in_chat = named(keeps, "chat", SECRET);
+        let in_mls = named(keeps, "mls", mls_contract::BY_WORDS);
+        let kept = unsealed.kept(keeps, "aa01");
+        assert_eq!(block_on(keep(&kept)), Ok(()));
         assert_eq!(
-            secrets_kept().get(&named),
-            Some(&abi::encode(&opened["chat"]))
+            secrets_kept().get(&in_chat),
+            Some(&abi::encode(&vec![archive]))
         );
-        block_on(forget_opened(keeps, "aa01", &opened));
-        assert_eq!(secrets_kept().get(&named), None);
+        let by_words = mls_contract::ByWords { version: 3, secret };
+        assert_eq!(
+            secrets_kept().get(&in_mls),
+            Some(&abi::encode(&vec![by_words])),
+            "as the program's view reads it"
+        );
+        block_on(forget(&kept));
+        for name in [&in_chat, &in_mls] {
+            assert_eq!(secrets_kept().get(name), None);
+        }
         let full = Phrase::as_is("This browser has no room left.");
         refuse_secrets(
-            &slot(refuses, "aa01", "chat"),
+            &named(refuses, "mls", mls_contract::BY_WORDS),
             KeyRefusal::Denied(full.clone()),
         );
-        assert_eq!(block_on(keep_opened(refuses, "aa01", &opened)), Err(full));
+        assert_eq!(block_on(keep(&unsealed.kept(refuses, "aa01"))), Err(full));
     }
 
     #[test]

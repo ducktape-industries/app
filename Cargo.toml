@@ -77,6 +77,8 @@ sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "43
 access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "access-contract" }
 blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "blobs-contract" }
 resource-path = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "resource-path" }
+mls-client = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "mls-client" }
+mls-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "mls-contract" }
 mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "mls-keys" }
 # how a sealed file stands on the network, in segments under its own key
 seal = { git = "duck://duckpond-725bcad1/forge/programs", rev = "435f7603a9dd4fa176918e4022cf58229a102429", package = "seal" }

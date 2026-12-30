@@ -4049,6 +4049,8 @@ dependencies = [
  "live-wire",
  "memmap2",
  "mldsa",
+ "mls-client",
+ "mls-contract",
  "mls-keys",
  "node-seal",
  "noded-client",
@@ -9102,6 +9104,37 @@ version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=435f7603a9dd4fa176918e4022cf58229a102429#435f7603a9dd4fa176918e4022cf58229a102429"
 
 [[package]]
+name = "mls-client"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=435f7603a9dd4fa176918e4022cf58229a102429#435f7603a9dd4fa176918e4022cf58229a102429"
+dependencies = [
+ "borsh",
+ "error",
+ "futures",
+ "identity-contract",
+ "mls-contract",
+ "mls-groups",
+ "mls-keys",
+ "mls-member",
+ "mls-view",
+ "program",
+ "programs-contract",
+ "seal",
+ "store",
+ "valset-contract",
+]
+
+[[package]]
+name = "mls-contract"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=435f7603a9dd4fa176918e4022cf58229a102429#435f7603a9dd4fa176918e4022cf58229a102429"
+dependencies = [
+ "borsh",
+ "program",
+ "store",
+]
+
+[[package]]
 name = "mls-groups"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=435f7603a9dd4fa176918e4022cf58229a102429#435f7603a9dd4fa176918e4022cf58229a102429"
@@ -9150,6 +9183,20 @@ dependencies = [
  "rand_core 0.10.1",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mls-view"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=435f7603a9dd4fa176918e4022cf58229a102429#435f7603a9dd4fa176918e4022cf58229a102429"
+dependencies = [
+ "error",
+ "futures",
+ "identity-contract",
+ "mls-groups",
+ "mls-keys",
+ "mls-member",
+ "program",
 ]
 
 [[package]]

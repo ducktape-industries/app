@@ -1,4 +1,5 @@
-//! Which computers run the network, as an account's devices noted it beside each key they sealed to its recovery words.
+//! Which computers run the network, as an account's devices noted it beside each key they sealed to its recovery words
+//! (the account's own key and its note are sealed as one).
 //! A network others run can show copies of those seals, or a key and a note of its own, so where only an introducer's
 //! word says who runs it, a key the words open counts by its own note alone.
 
@@ -8,12 +9,13 @@ use noded_client::Signer;
 use noded_client::identity::shared_secret;
 use std::collections::BTreeMap;
 
-use super::Opened;
+use super::account_key::Left;
+use super::{Opened, Unsealed};
 use crate::backend::by_link::{follow_on, is_on_an_introducers_word};
 use crate::backend::{NetworkSeat, RpcClient};
 
 type Whose<'a> = (u64, &'a dyn Signer);
-type Computers = Vec<Vec<u8>>;
+pub(super) type Computers = Vec<Vec<u8>>;
 
 struct Noted {
     program: String,
@@ -25,22 +27,32 @@ pub(super) async fn borne_out(
     client: &RpcClient,
     seat: &NetworkSeat,
     whose: Whose<'_>,
-    opened: BTreeMap<String, Vec<Opened>>,
-) -> Result<BTreeMap<String, Vec<Opened>>, Phrase> {
-    let takes_a_word = !opened.is_empty() && is_on_an_introducers_word(seat.chain());
+    unsealed: Unsealed,
+) -> Result<Unsealed, Phrase> {
+    let none = Unsealed::default();
+    let takes_a_word = unsealed != none && is_on_an_introducers_word(seat.chain());
     if !takes_a_word {
-        return Ok(opened);
+        return Ok(unsealed);
     }
-    let noted = noted(client, seat, whose, opened).await?;
+    let Unsealed {
+        archives,
+        account_key,
+    } = unsealed;
+    let noted = noted(client, seat, whose, archives).await?;
+    let with_archives = noted.iter().filter_map(|noted| noted.computers.as_ref());
+    let with_the_key = account_key.iter().flat_map(Left::computers);
     let mut leads_here = BTreeMap::new();
-    for computers in noted.iter().filter_map(|noted| noted.computers.as_ref()) {
+    for computers in with_archives.chain(with_the_key) {
         if !leads_here.contains_key(computers) {
             let follows = follow_on(seat.chain(), computers.clone()).await;
             leads_here.insert(computers.clone(), follows);
         }
     }
-    let kept = by_its_own_note(noted, &leads_here);
-    if !kept.is_empty() {
+    let kept = Unsealed {
+        archives: by_its_own_note(noted, &leads_here),
+        account_key: account_key.and_then(|left| left.led_here(&leads_here)),
+    };
+    if kept != none {
         return Ok(kept);
     }
     let network = seat.network();

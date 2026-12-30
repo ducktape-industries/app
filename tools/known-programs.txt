@@ -8,6 +8,7 @@ identity crates/host/src/backend/identity.rs The same flows for the key in hand.
 identity crates/host/src/backend/by_link.rs The key this device links to the network's computers with, put on the account so that they let it in.
 identity crates/host/src/backend/join.rs A device let onto the person's account by one that is on it already.
 identity crates/host/src/backend/recovery.rs A key kept as words on paper, which lets a new device in when none is left.
+mls crates/host/src/backend/recovery/account_key.rs What the account's devices left of its key for those words, opened as they are typed, since the app alone ever has them.
 identity crates/host/src/backend/upgrade.rs An older build's key replaced on the account by the one kept now.
 identity crates/host/src/backend/passkey.rs Signing in with a passkey, which the system hands to the app alone.
 identity crates/host/src/session/node.rs Whose key is seated is read again as identity writes.
