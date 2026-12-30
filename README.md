@@ -788,6 +788,10 @@ finds every place of one:
   (`ops/signer/README.md`).
 - **Where core and the programs are read from**: the `duck://` sources in `Cargo.toml` and
   `deny.toml`.
+- **Where a network's people get Ducktape from until its owners name another site**, to which the line that adds a
+  computer, the links to a guide and the help with `git clone` lead: `UNLESS_NAMED` in programs' `crates/traits/profile`,
+  in the programs you build. What has to answer under that site is in programs' `crates/app/profile/README.md`, "Say
+  where people here get Ducktape".
 
 Both ids name where an install keeps its device key, so they change only for an app nobody has yet.
 
