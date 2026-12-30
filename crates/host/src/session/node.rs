@@ -129,6 +129,8 @@ pub enum Link {
     Away(Silence),
     /// It refuses this app, or nothing reaches for it until Retry: why.
     Disconnected(Phrase),
+    /// This device finds no way into a network opened by its link, and seeks none until Retry: why, as a person reads it.
+    Unled(Phrase),
     /// This computer runs it, and it is down: how.
     Down(Down),
 }
@@ -155,7 +157,7 @@ impl Link {
         match self {
             Self::Away(Silence::Offline) => Some(OFFLINE),
             Self::Connected | Self::Unheard | Self::Away(_) => None,
-            Self::Disconnected(why) => Some(why.clone()),
+            Self::Disconnected(why) | Self::Unled(why) => Some(why.clone()),
             Self::Down(down) => down.waits_for_a_press().then_some(NOT_RUNNING),
         }
     }
@@ -163,7 +165,7 @@ impl Link {
     /// Nothing reaches for the node until a person asks for it.
     pub fn given_up(&self) -> bool {
         match self {
-            Self::Disconnected(_) => true,
+            Self::Disconnected(_) | Self::Unled(_) => true,
             Self::Down(down) => down.waits_for_a_press(),
             Self::Connected | Self::Unheard | Self::Away(_) => false,
         }
@@ -172,7 +174,7 @@ impl Link {
     /// It was asked and does not answer.
     pub fn is_away(&self) -> bool {
         match self {
-            Self::Away(_) | Self::Disconnected(_) | Self::Down(_) => true,
+            Self::Away(_) | Self::Disconnected(_) | Self::Unled(_) | Self::Down(_) => true,
             Self::Connected | Self::Unheard => false,
         }
     }
@@ -194,6 +196,7 @@ impl Link {
                 say!(t, cant_connect_to_network_right, network),
                 say!(t, its_node_refused_connection),
             ),
+            Self::Unled(why) => (say!(t, cant_connect_to_network_right, network), why.said(t)),
         }
     }
 
@@ -201,7 +204,11 @@ impl Link {
     pub fn silence(&self) -> Option<&Silence> {
         match self {
             Self::Away(silence) => Some(silence),
-            Self::Connected | Self::Unheard | Self::Disconnected(_) | Self::Down(_) => None,
+            Self::Connected
+            | Self::Unheard
+            | Self::Disconnected(_)
+            | Self::Unled(_)
+            | Self::Down(_) => None,
         }
     }
 
@@ -1146,6 +1153,13 @@ impl Session {
     /// Whether no account let this device into the network in hand yet, whose node answers it only what coming in takes.
     pub(super) fn is_outside(&self, cx: &gpui_kit::App) -> bool {
         self.account.read(cx).get().coming_in != ComingIn::Done
+    }
+
+    /// Whether its node is what a person's Try again reads the programs from: one that is down is started for it, and one
+    /// this device is outside of is sought.
+    pub fn reads_from_its_node(&self, cx: &gpui_kit::App) -> bool {
+        let is_down = matches!(self.state.link, Link::Down(_));
+        !(is_down || self.is_outside(cx))
     }
 
     fn verifies_as_chosen(&mut self, origin: &str, kept: bool, cx: &mut Context<Self>) -> bool {
@@ -2382,7 +2396,7 @@ impl Session {
         let is_told = match &self.state.link {
             Link::Connected => false,
             Link::Unheard => !matches!(own_node, Some(Down::Starting(_))),
-            Link::Away(_) | Link::Disconnected(_) | Link::Down(_) => true,
+            Link::Away(_) | Link::Disconnected(_) | Link::Unled(_) | Link::Down(_) => true,
         };
         if !(self.state.connected && is_told) {
             return;
@@ -2534,7 +2548,7 @@ impl Session {
         match self.state.link {
             Link::Down(_) => self.bring_back_its_node(cx),
             Link::Connected | Link::Unheard => self.start_follow(true, cx),
-            Link::Away(_) | Link::Disconnected(_) => self.reach_again(cx),
+            Link::Away(_) | Link::Disconnected(_) | Link::Unled(_) => self.reach_again(cx),
         }
     }
 

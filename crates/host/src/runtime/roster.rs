@@ -532,7 +532,15 @@ impl Network {
     /// The person asked for the programs again: why they were not read is over until this read ends.
     pub fn ask_again(self: &Arc<Self>) {
         self.roster.asked_again();
+        rail_moved();
         self.deployments_checked();
+    }
+
+    /// No computer of the network can be asked for its programs, for `why`: what waits for them says so until they start
+    /// over or the person asks again.
+    pub fn out_of_reach(&self, why: Phrase) {
+        let unreached = Failure::Unreachable(why);
+        self.roster.read_failed(&self.seats, unreached);
     }
 
     fn recall_opened(&self, chain: &str) {

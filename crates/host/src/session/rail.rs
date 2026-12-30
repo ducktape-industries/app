@@ -584,6 +584,11 @@ mod tests {
                 Some("Can't connect to testpond right now. Its node refused the connection."),
             );
         }
+        let unled = Link::Unled(Phrase::as_is("This device found no way there."));
+        assert_eq!(
+            said(ProgramList::Unreached, &unled).as_deref(),
+            Some("Can't connect to testpond right now. This device found no way there."),
+        );
         for said_by_the_mark_or_the_programs in [
             ProgramList::Coming,
             ProgramList::AskedAgain,

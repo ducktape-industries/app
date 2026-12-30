@@ -1414,7 +1414,9 @@ the middle of the desk or of the phone's Home
 while the app waits for the first read, or for the one a person asked for with
 Try again (`ProgramList::Coming`, `ProgramList::AskedAgain`), and over why and
 Try again where a read failed; the app's own later reads change nothing there.
-From that failure until a read lists the programs (`Rail::unread`), the
+A device that a network opened by its link let in, and that finds no way there
+of its own, can ask nobody for them, so each end of its way there is such a
+failure (`Network::out_of_reach`), and Try again looks for that way. From that failure until a read lists the programs (`Rail::unread`), the
 network's place on the rail or in the phone's header is an empty outline, the
 bar says nothing, nothing stands over the page, and the panes that show a
 program are off the desk (`Layout::on_the_desk`, `src/ui/layout.rs`, which
@@ -1441,8 +1443,10 @@ bar's dot, over the sidebar's search and in the phone's header, and a view asks
 for them as `host.network_away`, none while the node answers: an empty pane says
 them in place of its program, and a room beside the messages that wait
 (`methods::Held`), so no program words a reason. One rule tells that from a node only a
-person's press brings back (`Link::given_up`), one that refused the app or one
-this computer runs that stopped or failed: the network's mark breathes while the
+person's press brings back (`Link::given_up`), one that refused the app, one of
+a network opened by its link that this device finds no way into (`Link::Unled`,
+which carries its reason) or one this computer runs that stopped or failed: the
+network's mark breathes while the
 app reaches for the node, and is still, over why and that press (`Link::away`,
 `Link::press`), where it does not. In the sidebar the mark
 steps out of its tile to say so over the rows, and goes home at the press

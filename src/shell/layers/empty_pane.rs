@@ -348,12 +348,12 @@ impl EmptyPane {
             }
             _ => Vec::new(),
         };
-        let its_node_is_down = matches!(link, Link::Down(_));
         let again = link.press(t).map(|label| {
             let (session, rail) = (self.session.clone(), self.rail.clone());
             let press = move |cx: &mut App| {
+                let reads_from_its_node = session.read(cx).reads_from_its_node(cx);
                 session.update(cx, |session, cx| session.poll_now(cx));
-                if !its_node_is_down {
+                if reads_from_its_node {
                     rail.update(cx, |rail, cx| rail.ask_again(cx));
                 }
             };

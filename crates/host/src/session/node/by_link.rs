@@ -155,7 +155,7 @@ impl Session {
         let why = reach::unreached(now, &self.network_at(&url, cx));
         let link = match why.is_empty() {
             true => Link::Connected,
-            false => Link::Disconnected(why),
+            false => Link::Unled(why),
         };
         self.stands(link, None, cx);
     }
@@ -168,7 +168,8 @@ impl Session {
         }
         let network = self.network_at(&self.state.connected_rpc, cx);
         if let Some(why) = ended(now, &network) {
-            return self.stands(Link::Disconnected(why), None, cx);
+            self.stands(Link::Unled(why.clone()), None, cx);
+            return self.network.out_of_reach(why);
         }
         let direct = Direct::of(now, &network);
         let link = match &direct {
@@ -176,7 +177,11 @@ impl Session {
             Direct::Offline => Link::Away(Silence::Offline),
             direct => Link::Away(self.silence(Some(direct), cx)),
         };
+        let is_under_way = direct == Direct::Opening;
         self.stands(link, Some(direct), cx);
+        if !is_under_way {
+            self.network.out_of_reach(reach::unreached(now, &network));
+        }
     }
 
     /// How the network this device is outside of answers it from here on, and how far its own link there has come.
@@ -210,6 +215,7 @@ impl Session {
             account.comes_in(ComingIn::Done, cx);
             account.client()
         });
+        self.network.views_start_over();
         if !self.hand_runtime(&client, &seat, cx) {
             return;
         }
@@ -320,7 +326,7 @@ impl Session {
                     unreached if unreached.is_empty() => why,
                     unreached => unreached,
                 };
-                self.stands(Link::Disconnected(why), None, cx);
+                self.stands(Link::Unled(why), None, cx);
             }
             Err(why) => {
                 let why = why.english();
@@ -366,6 +372,7 @@ impl Session {
     /// The network this device is outside of, tried again as a person asked.
     pub(super) fn tries_again_from_outside(&mut self, cx: &mut Context<Self>) {
         self.letting_in = None;
+        self.network.ask_again();
         reach::renew(&self.state.connected_rpc);
         self.follow_direct(cx);
         self.account

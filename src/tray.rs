@@ -214,7 +214,7 @@ impl Snapshot {
                 let known = silence.caption(&session.network, t);
                 Some(known.unwrap_or_else(|| say!(t, reconnecting_dots)))
             }
-            (false, true, Link::Disconnected(_)) => Some(say!(t, disconnected)),
+            (false, true, Link::Disconnected(_) | Link::Unled(_)) => Some(say!(t, disconnected)),
             (false, true, Link::Down(down)) => Some(down.state(t)),
             (false, true, Link::Connected) => None,
         };

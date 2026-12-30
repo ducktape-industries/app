@@ -450,7 +450,7 @@ fn how_the_node_is(states: &NodeStates, t: Tongue) -> Words {
         (None, Link::Away(silence)) => {
             (silence.caption(&states.network, t)).unwrap_or_else(|| say!(t, reconnecting))
         }
-        (None, Link::Disconnected(_) | Link::Down(_)) => say!(t, disconnected),
+        (None, Link::Disconnected(_) | Link::Unled(_) | Link::Down(_)) => say!(t, disconnected),
     }
 }
 

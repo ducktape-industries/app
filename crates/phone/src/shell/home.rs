@@ -158,7 +158,9 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
             Link::Unheard => connecting(network, t),
             Link::Away(silence) => (silence.caption(network, t))
                 .unwrap_or_else(|| say!(t, network_reconnecting, network)),
-            Link::Disconnected(_) | Link::Down(_) => say!(t, network_disconnected, network),
+            Link::Disconnected(_) | Link::Unled(_) | Link::Down(_) => {
+                say!(t, network_disconnected, network)
+            }
         }
     } else if session.connecting {
         connecting(&session.reaching.said(t), t)
@@ -514,8 +516,12 @@ pub(super) fn try_again(id: &'static str, palette: Palette, cx: &Context<Root>) 
         palette,
     )
     .on_press(cx.listener(|root, _, _, cx| {
-        (root.shared.session).update(cx, |session, cx| session.poll_now(cx));
-        (root.shared.rail).update(cx, |rail, cx| rail.ask_again(cx));
+        let session = &root.shared.session;
+        let reads_from_its_node = session.read(cx).reads_from_its_node(cx);
+        session.update(cx, |session, cx| session.poll_now(cx));
+        if reads_from_its_node {
+            (root.shared.rail).update(cx, |rail, cx| rail.ask_again(cx));
+        }
     }))
 }
 

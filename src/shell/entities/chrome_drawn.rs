@@ -219,7 +219,7 @@ impl ChromeSources {
         }
         match rail.link_shown(&session.link) {
             Link::Away(_) => Some(Away::ReachedFor),
-            Link::Disconnected(_) => Some(Away::Refused),
+            Link::Disconnected(_) | Link::Unled(_) => Some(Away::Refused),
             Link::Down(down) => Some(match down.waits_for_a_press() {
                 true => Away::Refused,
                 false => Away::ReachedFor,

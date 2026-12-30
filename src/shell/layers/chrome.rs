@@ -850,7 +850,7 @@ impl Chrome {
                     |state| say!(t, node_is, state),
                 )
             }
-            (false, Link::Disconnected(_)) => {
+            (false, Link::Disconnected(_) | Link::Unled(_)) => {
                 say!(Tongue::of(cx), node_disconnected)
             }
             (false, Link::Down(down)) => {

@@ -56,10 +56,14 @@ struct Led {
     finding: Finding,
 }
 
-/// Whether an introducer led this device's reach to a computer of the network.
-fn leads(now: &watch::Receiver<Reaching>) -> bool {
-    let now = now.borrow();
-    matches!(*now, Reaching::Linked | Reaching::Named | Reaching::Carried)
+/// Whether this device's reach has a computer of the network to ask, so that nothing has to set out anew. One that is named
+/// is asked so by a device no account let in yet, and turned down one that an account did.
+fn leads(led: &Led) -> bool {
+    match *led.finding.reaching.borrow() {
+        Reaching::Linked | Reaching::Carried => true,
+        Reaching::Named => !led.network.let_in,
+        _ => false,
+    }
 }
 
 /// Each node by its base, and each network opened by its link by what it is known as.
@@ -210,13 +214,17 @@ fn known(reach: &Reach, held: &HeldAccess) -> Node {
 /// Reaches the node at `url` from the start, as each attempt does, unless its link is open: what the
 /// last attempt learned may be of another network, or of a permission not given yet.
 pub fn renew(url: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    if tended().played.contains_key(url) {
+        return;
+    }
     let Some(reach) = reach() else {
         return;
     };
     let mut tended = tended();
     let of_a_network = tended
         .led_from(url)
-        .map(|(name, led)| (name.clone(), leads(&led.finding.reaching)));
+        .map(|(name, led)| (name.clone(), leads(led)));
     if let Some((name, leads_there)) = of_a_network {
         if !leads_there {
             find_again(reach, &mut tended.networks, &name);

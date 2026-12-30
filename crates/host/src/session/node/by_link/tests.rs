@@ -1,7 +1,7 @@
 //! A network opened by its link, whose introducer and computers are played by how far this device's reach says it came.
 
 use std::cell::Cell;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use abi::role::halo::Coordinator;
 use ducklink::{Lets, NetworkLink};
@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use super::*;
 use crate::backend::by_link::{link_into, note_found, note_let_in, open_link, told};
 use crate::backend::{Holder, RecentEndpoint, networks, note_account, note_endpoint};
+use crate::runtime::{Network, ProgramList};
 use crate::session::node_tests::{watched, written};
 use crate::session::tests::{session, source, status};
 use crate::session::{AccountState, AccountStep};
@@ -98,6 +99,20 @@ impl Device {
             .read_with(cx, |session, _| session.get().clone())
     }
 
+    /// The person's Try again, which this device's reach, played here, answers only as the test moves it.
+    fn tries_again(&self, cx: &mut TestAppContext) {
+        self.session.update(cx, |session, cx| {
+            assert!(!session.reads_from_its_node(cx), "it is outside");
+            session.poll_now(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn network(&self, cx: &mut TestAppContext) -> Arc<Network> {
+        self.session
+            .read_with(cx, |session, _| session.network().clone())
+    }
+
     fn account(&self, cx: &mut TestAppContext) -> (AccountState, Screen) {
         let (_, account, screen) = self.session.read_with(cx, |session, _| session.parts());
         let account = account.read_with(cx, |account, _| account.get().clone());
@@ -168,7 +183,7 @@ fn a_link_is_looked_up_first_and_says_what_became_of_that(cx: &mut TestAppContex
     let asleep = device.comes_to(Reaching::Nowhere(Nowhere::Away), cx);
     let said = asleep.unreached.english().to_string();
     assert!(said.contains("computer is asleep"), "{said}");
-    assert_eq!(asleep.link, Link::Disconnected(asleep.unreached));
+    assert_eq!(asleep.link, Link::Unled(asleep.unreached));
     let back = device.comes_to(Reaching::Named, cx);
     assert_eq!(
         (back.link, back.unreached),
@@ -250,30 +265,52 @@ fn a_device_is_inside_once_it_is_let_in_and_linked_and_asks_from_outside_once_it
     note_account(&url, Some((18, holder)));
     note_let_in(&device.state(cx).chain, &key);
     device.session.update(cx, |session, cx| {
+        session.apart_from_runtime();
         session.status_through(answers);
         session.known().update(cx, |known, cx| known.reread(cx));
     });
+    let network = device.network(cx);
+    let programs = || network.roster().list();
     let on_its_way = device.comes_to(Reaching::Seeking, cx);
     assert_eq!(on_its_way.link, Link::Unheard, "nothing links with it yet");
+    assert_eq!(programs(), ProgramList::Coming);
     let barred = vec![(introducer().at, Unmet::Undialed { inside: false })];
     let barred = device.comes_to(Reaching::Unmet(barred), cx);
     assert_eq!(barred.link, Link::Away(Silence::Barred));
     assert_eq!(barred.direct, Some(Direct::Barred));
+    assert_eq!(programs(), ProgramList::Unreached, "its why is said there");
     let tried_again = device.comes_to(Reaching::Seeking, cx);
     assert_eq!(tried_again.link, Link::Away(Silence::Barred), "why stands");
+    assert_eq!(programs(), ProgramList::Unreached);
+    device.tries_again(cx);
+    assert_eq!(programs(), ProgramList::AskedAgain, "a person asked");
     let offline = device.comes_to(Reaching::Offline, cx);
     assert_eq!(offline.link, Link::Away(Silence::Offline));
-    let turned_down = Link::Disconnected(phrase!(node_turned_this_device_down));
+    assert_eq!(programs(), ProgramList::Unreached);
+    let turned_down = Link::Unled(phrase!(node_turned_this_device_down));
     let declined = Reaching::Unmet(vec![(introducer().at, Unmet::Declined)]);
-    for now in [Reaching::Named, declined] {
-        assert_eq!(device.comes_to(now, cx).link, turned_down);
+    let why = Phrase::as_is("no socket");
+    let never_began = Reaching::Unstarted(why.clone());
+    let no_socket = phrase!(this_device_could_not_start, why);
+    for (now, why) in [
+        (Reaching::Named, turned_down.clone()),
+        (declined, turned_down),
+        (never_began, Link::Unled(no_socket)),
+    ] {
+        device.comes_to(Reaching::Seeking, cx);
+        device.tries_again(cx);
+        assert_eq!(programs(), ProgramList::AskedAgain);
+        assert_eq!(device.comes_to(now, cx).link, why);
+        assert_eq!(programs(), ProgramList::Unreached, "its why is said there");
+        device.tries_again(cx);
+        assert_eq!(programs(), ProgramList::Unreached, "nothing sets out anew");
     }
-    let never_began = device.comes_to(Reaching::Unstarted(Phrase::as_is("no socket")), cx);
-    assert!(never_began.link.given_up(), "{:?}", never_began.link);
+    device.comes_to(Reaching::Seeking, cx);
     assert_eq!(polled.get(), 0);
     let inside = device.comes_to(Reaching::Linked, cx);
     assert_eq!(device.account(cx).0.coming_in, ComingIn::Done);
     assert_eq!(inside.direct, Some(Direct::Open));
+    assert_eq!(programs(), ProgramList::Coming);
     assert!(polled.get() > 0, "its node is followed");
 
     let out = device.comes_to(Reaching::Named, cx);

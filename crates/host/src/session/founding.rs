@@ -1538,7 +1538,7 @@ fn unreached(session: &SessionState) -> Option<Phrase> {
         return Some(phrase!(your_node_cant_be_reached, why));
     }
     match &session.link {
-        Link::Away(_) | Link::Disconnected(_) | Link::Down(_) => {
+        Link::Away(_) | Link::Disconnected(_) | Link::Unled(_) | Link::Down(_) => {
             Some(phrase!(your_node_stopped_answering_ducktape))
         }
         Link::Connected | Link::Unheard if given_up & !session.error.is_empty() => {

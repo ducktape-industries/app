@@ -15,7 +15,7 @@ fn said_by_the_dot(link: &Link, ink: &Ink) -> (Hsla, Option<Breath>) {
     match link {
         Link::Connected => (ink.ok, None),
         Link::Unheard | Link::Away(_) => reached_for,
-        Link::Disconnected(_) => lost,
+        Link::Disconnected(_) | Link::Unled(_) => lost,
         Link::Down(down) => match down.waits_for_a_press() {
             true => lost,
             false => reached_for,

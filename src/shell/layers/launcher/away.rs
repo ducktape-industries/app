@@ -5,7 +5,7 @@ use super::super::super::entities::{Account, Progress, Session, Waited, WayBack}
 use super::super::super::ink::{self, *};
 use super::{Footer, LauncherLayer, LauncherScreen, Step, progress, row, step_rows};
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Down, Failure, Link, Outside};
+use ducktape_host::session::{Down, Failure, Outside};
 use gpui_kit::*;
 
 impl LauncherLayer {
@@ -20,12 +20,6 @@ impl LauncherLayer {
             Waited::OwnNode(down) => self.own_node_down(&network, &down, &ink, cx),
             Waited::Network(link) => {
                 self.not_answering(link.away(&network, t), link.press(t), &ink, cx)
-            }
-            Waited::Unled(why) => {
-                let lead = why.said(t);
-                let link = Link::Disconnected(why);
-                let (headline, _) = link.away(&network, t);
-                self.not_answering((headline, lead), link.press(t), &ink, cx)
             }
             Waited::Unsaid(why) => self.unsaid(&network, &why, &ink, cx),
         };
