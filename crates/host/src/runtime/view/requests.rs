@@ -523,7 +523,7 @@ impl View {
         #[cfg(any(test, feature = "test-support"))]
         self.ticked_with.push(events.clone());
         self.older.answered(&mut events);
-        let bytes = match self.notifier {
+        let bytes = match self.runs_alone() {
             true => notifier::answers(events, level),
             false => wire::encode(&events),
         };
@@ -562,7 +562,7 @@ impl View {
         }
         tracing::debug!(target: "ducktape::perf", program = self.program,
             used = self.fuel_used());
-        let headless = self.notifier;
+        let headless = self.runs_alone();
         let level = super::level(&self.listing.wire);
         let outcome = answer.and_then(|frame| {
             perf::record(key, "frame_bytes", frame.bytes.len() as u64);

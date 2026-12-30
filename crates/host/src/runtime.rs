@@ -19,9 +19,10 @@
 //! `Instant`, `wire`, the wasmtime types...) and every constant is theirs
 //! too. A name a child uses without importing it comes from here. `kernel`,
 //! `clipboard`, `picker`, `notify` and `store` import what they need by
-//! name. Each program's notifier (`notifier`) is a view with no tree, run
-//! off the window thread.
+//! name. Each program's notifier (`notifier`), and what of it answers other
+//! programs (`answers`), is a view with no tree, run off the window thread.
 
+mod answers;
 mod by_hand;
 mod clipboard;
 pub mod code;

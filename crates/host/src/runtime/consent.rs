@@ -44,7 +44,7 @@ mod words;
 pub use card::{Hand, card, counts};
 pub use words::{
     Card, Fact, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
-    filled_field, identity_of, names_of, outside_grant,
+    filled_field, identity_of, names_of, opening, outside_grant,
 };
 
 /// The request's end of its ask: what its task waits on for the person's
@@ -254,7 +254,6 @@ pub(super) fn queue_in(
     Some(last_in(waiting, asks, true, program, view, words))
 }
 
-/// The card of a device, behind every ask that waits.
 pub(super) fn queue_device_in(
     waiting: &'static Queue,
     program: &'static str,

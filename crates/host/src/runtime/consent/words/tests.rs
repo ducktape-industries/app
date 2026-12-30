@@ -630,6 +630,24 @@ fn a_view_is_let_into_one_role_program_and_never_the_account_or_the_vote() {
 }
 
 #[test]
+fn what_another_program_keeps_is_asked_for_by_whom_and_what() {
+    let named = opening("contracts", "mail-room", "the letter from Ada");
+    let card = named.said(Tongue::ENGLISH);
+    assert_eq!(card.head, "Contracts wants to open the letter from Ada");
+    assert_eq!(card.verb, "Open");
+    assert!(!card.danger);
+    assert_eq!(facts(card), [("Program", "contracts")]);
+    let unnamed = opening("contracts", "mail-room", " ");
+    let head = &unnamed.said(Tongue::ENGLISH).head;
+    assert_eq!(
+        head,
+        "Contracts wants to open something of yours in Mail room"
+    );
+    let korean = named.said(Tongue::brought("ko"));
+    assert!(korean.head.contains("the letter from Ada"));
+}
+
+#[test]
 fn a_card_is_in_one_language() {
     let hangul = |text: &str| text.chars().any(|it| ('가'..='힣').contains(&it));
     let roles = bound_roles();

@@ -17,6 +17,10 @@ identity crates/host/src/runtime/consent/words.rs What a signature does to the p
 identity crates/push/ A key that only reads notices is put on the account for this device and taken off with it.
 identity crates/wake/ Whose picture a notice shows with the app closed.
 
+# A person's keys handed from one of their devices to another while they look elsewhere.
+mls crates/host/src/runtime/kernel/node/asking.rs What is encrypted among a person's own devices: its own ops are signed with no press.
+encryption crates/host/src/runtime/kernel/node/asking.rs What hands the keys of encrypted things to whoever may open them: the same.
+
 # What can be opened: which programs run and the code of their views.
 programs crates/host/src/backend/views.rs The programs a network runs, and the sections of their code a view is started from.
 programs crates/host/src/backend/views/ The same sections, kept on this device.

@@ -231,7 +231,7 @@ pub(super) async fn reconnected(
 
 /// One network the app holds: bound to its chain at its first connect and
 /// to no other after, with its node connection, roster, seats, the session
-/// its views get, the notifiers running on it, and the writes it holds until
+/// its views get, the notifiers and the answering parts running on it, and the writes it holds until
 /// a block carries them.
 pub struct Network {
     pub(super) id: u64,
@@ -252,6 +252,7 @@ pub struct Network {
     pub(crate) away: tokio::sync::watch::Sender<Option<SaysAway>>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
+    pub(super) answerers: super::answers::Answerers,
     pub(super) outbox: super::kernel::WriteQueue,
     given: Mutex<std::collections::HashMap<&'static str, crate::backend::blobs::Blob>>,
     pub(super) unsealing: super::unseal::ByProgram,
@@ -321,6 +322,7 @@ impl Network {
             away: Default::default(),
             said: Mutex::new(None),
             notifiers: Default::default(),
+            answerers: Default::default(),
             outbox: Default::default(),
             given: Default::default(),
             unsealing: Default::default(),
@@ -465,6 +467,7 @@ impl Network {
             super::notify::session_moved(chain, &session);
         }
         self.notifiers.stop_all();
+        self.answerers.stop_all();
         let snapshot = self.take(client, seat, verified);
         for seat in lock(&self.seats).values() {
             lock(seat).goes_over();
@@ -488,6 +491,7 @@ impl Network {
                 .send_modify(|reached| reached.rev = connection.rev);
             drop(connection);
             self.notifiers.stop_all();
+            self.answerers.leave();
         }
     }
 
@@ -1831,11 +1835,13 @@ fn spawn_roster_read(
             let read = read_roster(asked_of.clone(), &network.roster, &network.seats).await;
             if let Some(programs) = read {
                 network.notifiers.reconcile(&asked_of, &programs);
+                network.answerers.reconcile(&asked_of, &programs);
             }
         });
         if read.catch_unwind().await.is_err() {
             let stopped = Failure::Refused(phrase!(read_of_networks_programs_stopped));
             network.notifiers.unlisted(&asked_of, &stopped);
+            network.answerers.unlisted(&stopped);
             network.roster.read_failed(&network.seats, stopped);
         }
         then();
@@ -1843,6 +1849,7 @@ fn spawn_roster_read(
     if let Err(error) = &spawned {
         let failure = Failure::Refused(phrase!(no_thread_to_read_programs, error));
         on.notifiers.unlisted(&left, &failure);
+        on.answerers.unlisted(&failure);
         on.roster.read_failed(&on.seats, failure);
         tracing::warn!(
             target: "ducktape::app",
@@ -1922,6 +1929,7 @@ pub(super) async fn read_roster(
             let failure = Failure::of(error);
             if let Some(network) = left.on.get() {
                 network.notifiers.unlisted(&left, &failure);
+                network.answerers.unlisted(&failure);
             }
             roster.read_failed(registry, failure);
             None

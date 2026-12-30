@@ -114,11 +114,12 @@ pub struct SeatId(pub &'static str, pub u64);
 pub enum Entries {
     View,
     Notifier,
+    Answers,
     Grammar,
 }
 
 pub mod testing {
-    pub const VIEW_CARRYING_ITS_NOTIFIER: &str = r#"(module
+    pub const VIEW_CARRYING_ITS_PARTS: &str = r#"(module
         (import "ducktape_view" "panicked" (func $panicked (param i32 i32)))
         (memory (export "memory") 1)
         (func (export "alloc") (param i32) (result i32) i32.const 64)
@@ -129,7 +130,10 @@ pub mod testing {
         (func (export "restore") (param i32 i32) (result i64) unreachable)
         (func (export "notify_init") (i32.store8 (i32.const 0) (i32.const 110)))
         (func (export "notify_tick") (param i32 i32) (result i64)
-            (i32.store8 (i32.const 1) (i32.const 110)) (i64.const 2)))"#;
+            (i32.store8 (i32.const 1) (i32.const 110)) (i64.const 2))
+        (func (export "answers_init") (i32.store8 (i32.const 0) (i32.const 97)))
+        (func (export "answers_tick") (param i32 i32) (result i64)
+            (i32.store8 (i32.const 1) (i32.const 97)) (i64.const 2)))"#;
 }
 
 impl Entries {
@@ -137,6 +141,7 @@ impl Entries {
         match self {
             Self::View | Self::Grammar => "init",
             Self::Notifier => "notify_init",
+            Self::Answers => "answers_init",
         }
     }
 
@@ -144,6 +149,7 @@ impl Entries {
         match self {
             Self::View => "tick",
             Self::Notifier => "notify_tick",
+            Self::Answers => "answers_tick",
             Self::Grammar => "highlight",
         }
     }

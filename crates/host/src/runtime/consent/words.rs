@@ -480,6 +480,26 @@ pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
     })
 }
 
+pub fn opening(asking: &str, kept_by: &str, what: &str) -> InEach<Card> {
+    let name = crate::runtime::name_as_read;
+    let (program, keeper, what) = (name(asking), name(kept_by), clip(what));
+    InEach::made(|t| {
+        let head = match what.trim().is_empty() {
+            true => say!(t, program_wants_to_open_something, program, keeper),
+            false => say!(t, program_wants_to_open, program, what),
+        };
+        Card {
+            head,
+            body: say!(t, program_gets_what_is_in_it, program),
+            source: None,
+            facts: vec![identifier(say!(t, program), asking.to_owned())],
+            refuse: None,
+            verb: say!(t, open),
+            danger: false,
+        }
+    })
+}
+
 /// The devices in one phrase, as a sentence names them.
 pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> Words {
     let named = devices.iter().map(|device| device.said().said(t));

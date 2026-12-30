@@ -78,8 +78,7 @@ const NOT_TAKING: Phrase = crate::sentences::screen_that_offered_this_act;
 const NO_PANE: &str = "only the view of a pane on a screen offers and runs acts";
 
 fn pane(chain: &str, instance: u64) -> Option<Pane> {
-    let notifier = instance == crate::runtime::notifier::INSTANCE;
-    (!notifier).then(|| (chain.to_owned(), instance))
+    crate::runtime::notifier::is_a_panes(instance).then(|| (chain.to_owned(), instance))
 }
 
 fn offer_of<'a>(acts: &'a Acts, pane: &Pane, key: u64) -> Option<&'a methods::ActOffer> {

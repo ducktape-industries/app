@@ -1118,7 +1118,7 @@ impl wasmtime::ResourceLimiter for ViewLimits {
 
 /// The view's exports and the memory their bytes cross in (`wire::abi`).
 /// `snapshot` and `restore` are optional (`ViewInstance`): a program's
-/// notifier hands no state over, nor does a grammar, and one entered by
+/// notifier hands no state over, nor what answers or a grammar, and one entered by
 /// anything but `Entries::View` binds neither.
 struct Exports {
     memory: Memory,
@@ -1927,20 +1927,20 @@ mod tests {
         );
     }
 
-    /// A view's module carrying its notifier, seated as either: each seat
-    /// runs the entries it was seated by, and a notifier's never the view's
-    /// `init` or `tick` (each entry marks what it ran into the frame).
     #[test]
-    fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
+    fn a_module_carrying_its_parts_runs_the_entries_its_seat_names() {
         let runner = WasmtimeRunner::new(RunnerConfig {
             cache_dir: None,
             compile_apart: None,
         });
-        let code =
-            wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
+        let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_PARTS).expect("parses");
         let hash = [10; 32];
         let _held = prepared(&runner, hash, &code, 4 * PAGE).expect("compiles");
-        for (entries, ran) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
+        for (entries, ran) in [
+            (Entries::View, b"vv"),
+            (Entries::Notifier, b"nn"),
+            (Entries::Answers, b"aa"),
+        ] {
             let (land, landing) = Landing::channel();
             runner.instantiate(hash, SeatId("carrying", 0), entries, land);
             let Ok(Landed::Seated(mut instance)) = landing.try_recv() else {

@@ -337,7 +337,7 @@ impl View {
             view.listing.clone(),
             shown,
             connection.clone(),
-            false,
+            Entries::View,
         )
         .await
         .map_err(Failure::Refused)?;
@@ -761,7 +761,7 @@ impl View {
             past_memory: _,
             alive: _,
             staged: _,
-            notifier,
+            entries,
             showing: _,
             asked_items: _,
             framed: _,
@@ -772,11 +772,11 @@ impl View {
         let (program, instance, runner) = (*program, *instance, runner.clone());
         let (code_hash, connection) = (running.code_hash(), connection.clone());
         let (listing, code, hash) = (listing.clone(), code.clone(), *hash);
-        let notifier = *notifier;
+        let entries = *entries;
         async move {
             let seat = SeatId(program, instance);
             let mut sibling = Self::seated(
-                seat, &runner, code_hash, listing, shown, connection, notifier,
+                seat, &runner, code_hash, listing, shown, connection, entries,
             )
             .await?;
             sibling.code = code;
@@ -1151,7 +1151,13 @@ impl View {
         };
         let seat = SeatId(program, 0);
         now(Self::seated(
-            seat, runner, code, listing, shown, connection, false,
+            seat,
+            runner,
+            code,
+            listing,
+            shown,
+            connection,
+            Entries::View,
         ))
     }
 
@@ -1171,11 +1177,11 @@ impl View {
         listing: Listing,
         shown: &str,
         connection: Connection,
-        notifier: bool,
+        entries: Entries,
     ) -> Result<Self, Phrase> {
-        let (entries, (land, landing)) = match notifier {
-            true => (Entries::Notifier, Landing::channel()),
-            false => (Entries::View, Landing::reading_frames()),
+        let (land, landing) = match entries {
+            Entries::View => Landing::reading_frames(),
+            Entries::Notifier | Entries::Answers | Entries::Grammar => Landing::channel(),
         };
         #[cfg(feature = "ui")]
         let call = crate::runtime::seat::past_a_slice::Call::of(instance);
@@ -1290,7 +1296,7 @@ impl View {
             starts_over: false,
             alive: Arc::new(()),
             staged: false,
-            notifier,
+            entries,
             showing: None,
             asked_items: Default::default(),
             framed: Default::default(),

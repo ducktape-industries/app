@@ -342,6 +342,9 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "host.reads_owed"
                 | "host.reads_taken"
                 | "host.reads_told"
+                | "device.asks"
+                | "device.answer"
+                | "device.confirm"
                 | "slot.typed"
                 | "slot.found"
                 | "slot.askable"
@@ -353,7 +356,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
                 Some(refusal::UNKNOWN_REQUEST),
-                "{kind} to a view that is no notifier and lists no notices"
+                "{kind} to a view that is no notifier, lists no notices and answers no program"
             );
             continue;
         }
@@ -2058,7 +2061,7 @@ fn a_notifier_has_only_what_keeps_its_programs_devices_together_signed() {
         let (mut view, heads, node) = seated_view(&network, &seat);
         view.program = "sealed-now";
         view.instance = crate::runtime::notifier::INSTANCE;
-        view.notifier = true;
+        view.entries = crate::contract::Entries::Notifier;
         (view, heads, (node, roles))
     };
     let shares = |program: &str| identity::Op::ShareSecret {
@@ -2098,6 +2101,58 @@ fn a_notifier_has_only_what_keeps_its_programs_devices_together_signed() {
         heads.recv().unwrap();
         assert!(consent::front().is_none(), "{name}");
     }
+}
+
+fn goes_on_to_be_signed(view: &mut View, heads: std::sync::mpsc::Receiver<()>) {
+    let mut changes = view.replies.changes();
+    view.replies.drain_into(&mut view.pending);
+    assert!(view.pending.is_empty(), "{:?}", view.pending);
+    let asked = handle().spawn_blocking(move || heads.recv());
+    waited(async {
+        tokio::select! {
+            biased;
+            asked = asked => asked.unwrap().unwrap(),
+            _ = changes.changed() => {
+                view.replies.drain_into(&mut view.pending);
+                panic!("{:?}", view.pending);
+            }
+        }
+    });
+}
+
+#[test]
+fn only_what_hands_keys_out_has_its_own_ops_signed_with_nobody_looking() {
+    use super::super::consent;
+    use super::describe::tests::{HI, NOTHING, list_marking};
+    let _serial = roles_serial();
+    let signs = |role: &str| {
+        let network = crate::runtime::Network::new();
+        let roles = acl_roles(&network);
+        list_marking(&network, "hands-keys", 0xa9, false, Some(HI), Some(NOTHING));
+        network.roster.seat(role, "hands-keys");
+        let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+        handle().block_on(seat.seat_key(device_key()));
+        let (mut view, heads, node) = seated_view(&network, &seat);
+        view.program = "hands-keys";
+        view.instance = crate::runtime::notifier::INSTANCE;
+        view.entries = crate::contract::Entries::Notifier;
+        let request = wire::Request {
+            id: 1,
+            kind: methods::SignForProgram::KIND.into(),
+            payload: methods::SignForProgram::encode_request(&vec![1, 2, 3]),
+        };
+        view.answer(request, &None);
+        (view, heads, (node, roles))
+    };
+    for role in ["mls", "encryption"] {
+        let (mut view, heads, _network) = signs(role);
+        goes_on_to_be_signed(&mut view, heads);
+        assert!(consent::front().is_none(), "{role}");
+    }
+    let (mut view, heads, _network) = signs("sealed-notes");
+    let refused = refusal_code(&mut view);
+    assert_eq!(refused.as_deref(), Some(abi::reason::UNAUTHORIZED));
+    assert!(heads.try_recv().is_err(), "nothing was signed");
 }
 
 /// The kernel takes an op to a name a program had before to the program that has it now, so the card is that program's,

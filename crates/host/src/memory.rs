@@ -49,6 +49,7 @@ pub enum Group {
     View,
     Pictures,
     Notifier,
+    Answers,
     Code,
     PreparedCode,
     Rasters,

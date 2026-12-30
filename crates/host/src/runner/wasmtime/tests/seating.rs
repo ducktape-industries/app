@@ -37,9 +37,13 @@ fn the_caller_can_keep_working_while_the_view_thread_instantiates() {
 #[test]
 fn the_thread_keeps_the_module_and_answers_on_the_same_landing() {
     let runner = threaded();
-    let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).unwrap();
+    let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_PARTS).unwrap();
     let hash = [1; 32];
-    for (entries, expected) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
+    for (entries, expected) in [
+        (Entries::View, b"vv"),
+        (Entries::Notifier, b"nn"),
+        (Entries::Answers, b"aa"),
+    ] {
         let hold = prepared(&runner, hash, &code, 4 * PAGE).unwrap();
         let (land, landing) = Landing::channel();
         runner.instantiate(hash, SeatId("threaded", 0), entries, land);

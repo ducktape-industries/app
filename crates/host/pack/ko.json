@@ -919,6 +919,10 @@
     "{one} and {other}",
     "{one, particle, 과/와} {other}"
   ],
+  "open": [
+    "Open",
+    "열기"
+  ],
   "open_in_new_window": [
     "Open in a new window",
     "새 창으로 열기"
@@ -1003,6 +1007,10 @@
     "{program} can't open that part of the link.",
     "{program}에서 링크의 그 부분을 열 수 없습니다."
   ],
+  "program_gets_what_is_in_it": [
+    "{program} gets what is in it, this once. It asks again the next time.",
+    "{program, particle, 이/가} 이번 한 번만 내용을 받습니다. 다음에는 다시 묻습니다."
+  ],
   "program_list_could_not_be": [
     "The program list could not be read",
     "프로그램 목록을 읽지 못했습니다"
@@ -1018,6 +1026,14 @@
   "program_takes_no_such_op": [
     "{program} takes no such op: {fault}",
     "{program, particle, 이/가} 받지 않는 요청입니다: {fault}"
+  ],
+  "program_wants_to_open": [
+    "{program} wants to open {what}",
+    "{program, particle, 이/가} {what, particle, 을/를} 열려고 합니다"
+  ],
+  "program_wants_to_open_something": [
+    "{program} wants to open something of yours in {keeper}",
+    "{program, particle, 이/가} {keeper}에 있는 내 것을 열려고 합니다"
   ],
   "read_bringing_blob_stopped_before": [
     "the read bringing the blob stopped before it came",

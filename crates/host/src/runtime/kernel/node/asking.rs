@@ -10,6 +10,8 @@ use crate::runtime::view::Press;
 const KEEPS_NOTHING: &str =
     "`key.keep` signs only what keeps the person's own devices together for this program";
 
+const SIGNS_NOT: &str = "`device.sign` signs only for the programs that hand keys out on this network: send this by `op.submit`";
+
 /// Who asks, and the queue the request came in on ([`consent::queue_in`]).
 pub(super) struct Asker {
     waiting: &'static consent::Queue,
@@ -22,7 +24,7 @@ impl Asker {
         Self {
             waiting: consent::waiting(),
             program: view.program,
-            view: (view.instance != crate::runtime::notifier::INSTANCE).then_some(view.instance),
+            view: crate::runtime::notifier::is_a_panes(view.instance).then_some(view.instance),
         }
     }
 
@@ -189,6 +191,26 @@ pub(in crate::runtime::kernel) fn keep_device(
         return view.refuse(id, abi::reason::UNAUTHORIZED, KEEPS_NOTHING);
     }
     spawn_submit(view, id, call, own);
+}
+
+pub(in crate::runtime::kernel) fn sign_for_program(
+    view: &mut View,
+    id: u64,
+    payload: &[u8],
+    own: Option<u64>,
+) {
+    let body = match methods::SignForProgram::decode_request(payload) {
+        Ok(body) => body,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let roles = view.connection.on.roster().roles().unwrap_or_default();
+    let hand_keys = [roles.bound("mls"), roles.bound("encryption")];
+    let is_one = (hand_keys.into_iter().flatten()).any(|program| program == view.program);
+    if !is_one {
+        return view.refuse(id, abi::reason::UNAUTHORIZED, SIGNS_NOT);
+    }
+    let target = view.program.to_owned();
+    spawn_submit(view, id, methods::Call { target, body }, own);
 }
 
 /// [`spawn_submit`] of an op the person pressed for in the app itself and `view` answers for: judged on

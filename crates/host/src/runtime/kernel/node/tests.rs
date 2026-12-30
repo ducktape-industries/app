@@ -1813,7 +1813,7 @@ fn an_app_behind_another_holds_no_socket() {
     let watched = counted_changes_node(&[5], None);
     let (front, in_front) = tokio::sync::watch::channel(true);
     let mut notifier = unseen();
-    notifier.notifier = true;
+    notifier.entries = crate::contract::Entries::Notifier;
     notifier.in_front = in_front;
     follow_changes(&mut notifier, 1, watched.node.clone(), "chat".into());
     assert_eq!(

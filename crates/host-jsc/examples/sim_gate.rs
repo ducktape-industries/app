@@ -133,7 +133,7 @@ mod app {
                 Err(why) => failures.push(format!("{}: {why}", session.view)),
             }
         }
-        let carrying = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER);
+        let carrying = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_PARTS);
         match carrying
             .map_err(|error| error.to_string())
             .and_then(|code| gate::entries(runner, &code))

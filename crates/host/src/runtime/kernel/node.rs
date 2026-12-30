@@ -35,7 +35,7 @@ pub use standing::{StandingAnswer, standing_answer};
 mod asking;
 mod bulk;
 use asking::{Admitted, Asker, Asking};
-pub(super) use asking::{allow, keep_device, spawn_submit, spawn_submit_on};
+pub(super) use asking::{allow, keep_device, sign_for_program, spawn_submit, spawn_submit_on};
 pub(super) use bulk::spawn_bulk;
 
 pub type Answered = rt::Fut<'static, Answer>;
@@ -254,7 +254,7 @@ impl Items {
         self.end(Err(refusal));
     }
 
-    pub(super) fn end(&self, last: Answer) {
+    pub(in crate::runtime) fn end(&self, last: Answer) {
         self.replies.answer(&self.claim, self.id, last, true);
     }
 }
@@ -572,7 +572,7 @@ struct Wanted {
 
 impl Wanted {
     fn of(view: &View) -> Self {
-        let waits = crate::contract::os().facts().feeds_wait_for_screen && !view.notifier;
+        let waits = crate::contract::os().facts().feeds_wait_for_screen && !view.runs_alone();
         Self {
             front: view.in_front.clone(),
             was_on_screen: waits.then(|| view.was_on_screen.subscribe()),

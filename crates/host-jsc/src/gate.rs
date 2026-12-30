@@ -340,13 +340,17 @@ pub fn revive(
     })
 }
 
-/// `code` (`view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER`, built) on
-/// `runner`, seated as a view and as a notifier: each seat's first frame
-/// names the entries it ran, `vv` and `nn`.
+/// `code` (`view_runner::testing::VIEW_CARRYING_ITS_PARTS`, built) on
+/// `runner`, seated as each of its parts: each seat's first frame
+/// names the entries it ran, `vv`, `nn` and `aa`.
 pub fn entries(runner: &dyn ViewRunner, code: &[u8]) -> Result<(), String> {
     let hash = hash_of(code);
     let _held = prepared(runner, hash, code)?;
-    for (instance, entries, ran) in [(1, Entries::View, b"vv"), (2, Entries::Notifier, b"nn")] {
+    for (instance, entries, ran) in [
+        (1, Entries::View, b"vv"),
+        (2, Entries::Notifier, b"nn"),
+        (3, Entries::Answers, b"aa"),
+    ] {
         let mut seat = seat_as(runner, hash, instance, entries)?;
         seat.init()?;
         let frame = seat.frame(&[])?;
@@ -372,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names_on_wasmtime() {
-        let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).unwrap();
+        let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_PARTS).unwrap();
         entries(&wasmtime(), &code).unwrap();
     }
 

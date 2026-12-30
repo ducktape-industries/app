@@ -96,15 +96,19 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
 }
 
 #[wasm_bindgen_test]
-async fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
+async fn a_module_carrying_its_parts_runs_the_entries_its_seat_names() {
     let runner = web_runner();
     let hash = [9; 32];
-    let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
+    let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_PARTS).expect("parses");
     let _held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
         .await
         .expect("prepares");
-    for (entries, ran) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
+    for (entries, ran) in [
+        (Entries::View, b"vv"),
+        (Entries::Notifier, b"nn"),
+        (Entries::Answers, b"aa"),
+    ] {
         let (Landed::Seated(mut instance), landing) = seat_as(&runner, hash, entries).await else {
             panic!("not seated as {entries:?}");
         };

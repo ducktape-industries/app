@@ -264,7 +264,7 @@ newest Linux archive of each channel.
   and the contract it speaks; the app reads a node on any contract.
 - **Roster → views.** The programs role supplies the roster and `Sections`
   metadata. By default the app trusts the selected node and requests only
-  `ducktape.view` body ranges (which carry a program's notifier beside its view) in
+  `ducktape.view` body ranges (which carry a program's notifier, and what answers other programs, beside its view) in
   one streaming request, resuming a cut at its received offset: one zstd stream from a node
   that serves it, since views repeat one another, else plain bytes a proxy may code. What a view asks of a
   program by `blob.manifest` and `blob.section` is read in those parts too where the section index places
@@ -374,7 +374,10 @@ newest Linux archive of each channel.
   there, what they ask and report, the one op each takes, and how it ended), `notify.filed` and
   `notify.unfiled` (a finished notice, and one taken back), all of them that network's `sidebar`
   program's notifier alone, `host.locale` (the reader's languages, for a notifier), `host.pages` (the app's own pages by name, for `host.show` to bring up at a
-  press), and `voice.open`/
+  press), `device.ask` and `device.wait` (what the code of another program answers on this device, by its
+  name or the role it fills), `device.asks`, `device.answer` and `device.confirm` (whoever is asked: the
+  part of a view's module that answers alone), `device.sign` (a program's own ops with nobody looking, for the
+  programs that hand a person's keys out; ARCHITECTURE.md), and `voice.open`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
   offer and answer relayed by the view's program; a call that names no device leaves the app's
@@ -398,8 +401,8 @@ newest Linux archive of each channel.
   `no_secret_store`). A view
   reaches only the capabilities its manifest declares. A view instance
   belongs to the key it was seated with: when the seated key moves to
-  another, or the session locks, every view and notifier on that network
-  starts again fresh, with nothing carried, so no socket, request or
+  another, or the session locks, every view, notifier and part that answers
+  other programs on that network starts again fresh, with nothing carried, so no socket, request or
   memory of one key's runs on under the next (`seat.rs` `Mounted::rekey`). The app forwards the
   bytes to the program the view names and signs writes with the seated key;
   it never reads a payload.

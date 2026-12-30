@@ -300,10 +300,7 @@ pub(super) struct View {
     /// A replacement's first tree is in `frame` with its requests still
     /// to dispatch — the first redraw does that, without another tick.
     pub staged: bool,
-    /// A program's notifier, not a pane's view (`runtime::notifier`): no
-    /// tree, ticked with answers and answering a turn (`wire::notifier`),
-    /// never on the window thread.
-    pub(crate) notifier: bool,
+    pub(crate) entries: crate::contract::Entries,
     /// The route this view last named as the one it shows (`host.showing`).
     pub(crate) showing: Option<String>,
     pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
@@ -314,6 +311,10 @@ pub(super) struct View {
 }
 
 impl View {
+    pub(super) fn runs_alone(&self) -> bool {
+        self.entries != crate::contract::Entries::View
+    }
+
     /// The program `id` names as this view asks for it: its own where that was written as `id`.
     pub(super) fn program_named(&self, id: &str) -> String {
         self.connection.on.roster().asked_by(self.program, id)

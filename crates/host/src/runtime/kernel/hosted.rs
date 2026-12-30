@@ -2,6 +2,7 @@
 //! answers, by the names older views ask by too, the nodes it draws, the commands its web pages
 //! carry out, whether it keeps a take and that it puts what the node offers.
 use super::slot;
+use crate::contract::Entries;
 use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
 use crate::runtime::{View, notify};
@@ -17,6 +18,7 @@ pub(super) struct Standing {
     pub(super) finds: bool,
     pub(super) lists_notices: bool,
     pub(super) picks_the_menu: bool,
+    pub(super) answers: bool,
 }
 
 impl Standing {
@@ -27,6 +29,7 @@ impl Standing {
             finds: slot::finds(view),
             lists_notices: notify::tells(view),
             picks_the_menu: notify::picks(view),
+            answers: view.entries == Entries::Answers,
         }
     }
 }
@@ -38,6 +41,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
         finds,
         lists_notices,
         picks_the_menu,
+        answers,
     } = standing;
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let carded = ["host.card", "host.card_lower", "host.cards"];
@@ -66,6 +70,11 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
         methods::NotifyTold::KIND,
         methods::NotifyChange::KIND,
     ];
+    let answering = [
+        methods::WatchDeviceAsks::KIND,
+        methods::AnswerDevice::KIND,
+        methods::ConfirmDevice::KIND,
+    ];
     let held = [
         methods::WatchNotifyHeld::KIND,
         methods::NotifyOpen::KIND,
@@ -89,6 +98,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
         .filter(|kind| lists_notices || !held.contains(kind))
         .filter(|kind| picks_the_menu || **kind != methods::SetNotifyMenu::KIND)
         .filter(|kind| slotted || !kind.starts_with("slot."))
+        .filter(|kind| answers || !answering.contains(kind))
         .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
         .filter(|kind| READS_PAGES || **kind != methods::LinkPage::KIND)
         .map(|kind| (*kind).to_owned())

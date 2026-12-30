@@ -3,14 +3,34 @@
 //! becomes a notice, and what it asks the window thread reaches its network's `Seats`.
 use super::*;
 use crate::backend::views::Program;
+use crate::contract::Entries;
 use roster::Network;
 
 /// The instance a notifier's requests and perf samples go under: no pane's.
 pub(crate) const INSTANCE: u64 = u64::MAX;
 
-/// What a notifier may not declare: it runs with no one in front of it, so
-/// nothing a person's press or yes admits (`link.visit`, the clipboard, an
-/// op, an invite), and it draws nothing (`web`, `artifact`) and opens no page (`browse`).
+pub(crate) fn is_a_panes(instance: u64) -> bool {
+    ![INSTANCE, super::answers::INSTANCE].contains(&instance)
+}
+
+/// A part of a view's module that runs alone: how it is entered, the instance it goes under, the section its own
+/// manifest is in, the memory it is counted as and what the log calls it.
+pub(super) struct Part {
+    pub(super) entries: Entries,
+    pub(super) instance: u64,
+    pub(super) manifest: &'static str,
+    pub(super) memory: crate::memory::Group,
+    pub(super) called: &'static str,
+}
+
+pub(super) const NOTIFIER: &Part = &Part {
+    entries: Entries::Notifier,
+    instance: INSTANCE,
+    manifest: view_wire::manifest::NOTIFIER_MANIFEST_SECTION,
+    memory: crate::memory::Group::Notifier,
+    called: "notifier",
+};
+
 const UNATTENDED: [Capability; 7] = [
     Capability::Op,
     Capability::Invite,
@@ -21,15 +41,27 @@ const UNATTENDED: [Capability; 7] = [
     Capability::Artifact,
 ];
 
-/// One notifier started: the code it is of, the connection it was started on, and
+/// One part started: the code it is of, the connection it was started on, and
 /// its stop, whose receiver its run holds for as long as it goes on.
-struct Running {
+pub(super) struct Running {
     code: abi::BlobId,
     rev: u64,
     stop: tokio::sync::watch::Sender<bool>,
 }
 
 impl Running {
+    pub(super) fn started(
+        code: abi::BlobId,
+        rev: u64,
+    ) -> (Self, tokio::sync::watch::Receiver<bool>) {
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        (Self { code, rev, stop }, stopped)
+    }
+
+    pub(super) fn goes_on(&self, listed: Option<&(abi::BlobId, bool)>, rev: u64) -> bool {
+        self.rev == rev && listed.map(|(code, _)| code) == Some(&self.code)
+    }
+
     /// Its run is over: the code carries none, did not load, or trapped.
     fn ended(&self) -> bool {
         self.stop.is_closed()
@@ -55,7 +87,7 @@ pub(super) struct Notifiers {
 }
 
 /// Held by whoever brings the one that finds, one start's beside the next one's.
-struct ToCome(tokio::sync::watch::Sender<usize>);
+pub(super) struct ToCome(tokio::sync::watch::Sender<usize>);
 
 impl ToCome {
     fn new(held: &tokio::sync::watch::Sender<usize>) -> Self {
@@ -184,16 +216,12 @@ impl Notifiers {
         let wanted = wanted(programs);
         let finds = asked_of.on.roster().slotted();
         let mut running = lock(&self.running);
-        running.retain(|program, run| {
-            let listed = wanted.get(program).map(|(code, _)| code);
-            run.rev == asked_of.rev && listed == Some(&run.code)
-        });
+        running.retain(|program, run| run.goes_on(wanted.get(program), asked_of.rev));
         let mut starting = Vec::new();
         for (program, (code, bare)) in wanted {
             if !running.contains_key(program) {
-                let (stop, stopped) = tokio::sync::watch::channel(false);
-                let rev = asked_of.rev;
-                running.insert(program, Running { code, rev, stop });
+                let (run, stopped) = Running::started(code, asked_of.rev);
+                running.insert(program, run);
                 let to_come = (finds == Some(program)).then(|| ToCome::new(&self.to_come));
                 starting.push(Starting {
                     program,
@@ -247,7 +275,7 @@ impl Notifiers {
     }
 }
 
-fn wanted(programs: &[Program]) -> HashMap<&'static str, (abi::BlobId, bool)> {
+pub(super) fn wanted(programs: &[Program]) -> HashMap<&'static str, (abi::BlobId, bool)> {
     programs
         .iter()
         .map(|program| (intern(&program.name), (program.code, program.bare)))
@@ -256,7 +284,7 @@ fn wanted(programs: &[Program]) -> HashMap<&'static str, (abi::BlobId, bool)> {
 
 /// A test's prefs are its own thread's (`backend::prefs`): `run`, polled on another, reads the same.
 #[cfg(any(test, feature = "test-support"))]
-fn with_this_threads_prefs<R: Future>(run: R) -> impl Future<Output = R::Output> {
+pub(super) fn with_this_threads_prefs<R: Future>(run: R) -> impl Future<Output = R::Output> {
     let prefs = crate::backend::read_prefs().unwrap_or_default();
     async move {
         crate::backend::edit_prefs(move |kept| *kept = prefs.clone());
@@ -298,7 +326,7 @@ async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
         if *stopped.borrow() {
             continue;
         }
-        let loaded = load(program, &code, bare, ahead.as_ref(), asked_of);
+        let loaded = NOTIFIER.load(program, &code, bare, ahead.as_ref(), asked_of);
         let Some(loaded) = until_stopped(stopped.clone(), loaded).await else {
             continue;
         };
@@ -306,10 +334,14 @@ async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
             continue;
         };
         let notifier = match loaded {
-            Ok(Some(notifier)) => notifier,
+            Ok(Some(Ok(notifier))) => notifier,
+            Ok(Some(Err(reason))) => {
+                NOTIFIER.refused(program, &reason);
+                continue;
+            }
             Ok(None) => continue,
             Err(error) => {
-                refused(program, &error.to_string());
+                NOTIFIER.refused(program, &error.to_string());
                 let is_asked_again = super::seat::Failure::of(error).asks_again_by_itself();
                 let to_come = to_come.filter(|_| is_asked_again);
                 network.notifiers.unread(program, &stopped, to_come);
@@ -321,7 +353,8 @@ async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
         };
         let (session, key) = (network.props.subscribe(), network.key.subscribe());
         let run = async move {
-            let _stopped = until_stopped(stopped, drive(notifier, session, key, to_come)).await;
+            let _stopped =
+                until_stopped(stopped, NOTIFIER.drive(notifier, session, key, to_come)).await;
         };
         #[cfg(any(test, feature = "test-support"))]
         let run = with_this_threads_prefs(run);
@@ -344,90 +377,81 @@ async fn read_ahead(codes: Vec<(abi::BlobId, bool)>, asked_of: &Connection) -> O
     Some(components.prefetch(&may_notify, view).await)
 }
 
-/// The notifier `code` carries ([`carried`]), seated, nothing run in it: none when
-/// it carries none, or it does not load, which app.log says; why its code could not be
-/// read otherwise.
-async fn load(
-    program: &'static str,
-    code: &abi::BlobId,
-    bare: bool,
-    ahead: Option<&ReadAhead>,
-    asked_of: &Connection,
-) -> Result<Option<View>, crate::backend::blobs::Fetch> {
-    let Some(view) = carried(code, bare, ahead, asked_of).await? else {
-        return Ok(None);
-    };
-    if let Some(components) = &asked_of.components {
-        use sha2::Digest as _;
-        components.prepares(code, &sha2::Sha256::digest(&*view).into());
-    }
-    let notifier = View::notifier(program, view.code(), asked_of).await;
-    if let Err(reason) = &notifier {
-        refused(program, reason);
-    }
-    Ok(notifier.ok())
-}
-
-fn refused(program: &str, reason: &str) {
-    tracing::warn!(target: "ducktape::app", program, reason, "notifier not started");
-}
-
-/// The view's module of `code` that carries its notifier, by the notifier's manifest in it; none when
-/// `code` holds no view, or one with none.
-async fn carried(
-    code: &abi::BlobId,
-    bare: bool,
-    ahead: Option<&ReadAhead>,
-    asked_of: &Connection,
-) -> Result<Option<crate::backend::blobs::Blob>, crate::backend::blobs::Fetch> {
-    use crate::backend::views::{section, view_of};
-    let read = match (ahead, &asked_of.client) {
-        (Some(ahead), _) => (ahead.get(&(*code, bare)).cloned()).transpose()?.flatten(),
-        (None, Some(client)) => view_of(client, code, bare, || {}).await?,
-        (None, None) => None,
-    };
-    Ok(read
-        .map(|(view, _)| view)
-        .filter(|view| section(view, view_wire::manifest::NOTIFIER_MANIFEST_SECTION).is_some()))
-}
-
 fn view_may_notify(components: &crate::backend::views::Components, code: &abi::BlobId) -> bool {
     components.lifted(code).is_none_or(|lifted| lifted.notifies)
 }
 
-/// What the notifier's own manifest in a view's module says
-/// (`ducktape.notify.manifest`), and the capabilities it names that this
-/// app does not know: refused when it cannot be read.
-fn listing(bytes: &[u8], shown: &str) -> Result<(Listing, Vec<String>), String> {
-    let (manifest, unknown) =
-        crate::backend::views::section(bytes, view_wire::manifest::NOTIFIER_MANIFEST_SECTION)
+impl Part {
+    pub(super) async fn load(
+        &self,
+        program: &'static str,
+        code: &abi::BlobId,
+        bare: bool,
+        ahead: Option<&ReadAhead>,
+        asked_of: &Connection,
+    ) -> Result<Option<Result<View, String>>, crate::backend::blobs::Fetch> {
+        let Some(view) = self.carried(code, bare, ahead, asked_of).await? else {
+            return Ok(None);
+        };
+        if let Some(components) = &asked_of.components {
+            use sha2::Digest as _;
+            components.prepares(code, &sha2::Sha256::digest(&*view).into());
+        }
+        Ok(Some(self.seated(program, view.code(), asked_of).await))
+    }
+
+    pub(super) fn refused(&self, program: &str, reason: &str) {
+        let part = self.called;
+        tracing::warn!(target: "ducktape::app", program, part, reason, "part of a view not started");
+    }
+
+    fn shown(&self, program: &str) -> String {
+        format!("{program} {}", self.called)
+    }
+
+    async fn carried(
+        &self,
+        code: &abi::BlobId,
+        bare: bool,
+        ahead: Option<&ReadAhead>,
+        asked_of: &Connection,
+    ) -> Result<Option<crate::backend::blobs::Blob>, crate::backend::blobs::Fetch> {
+        use crate::backend::views::{section, view_of};
+        let read = match (ahead, &asked_of.client) {
+            (Some(ahead), _) => (ahead.get(&(*code, bare)).cloned()).transpose()?.flatten(),
+            (None, Some(client)) => view_of(client, code, bare, || {}).await?,
+            (None, None) => None,
+        };
+        Ok(read
+            .map(|(view, _)| view)
+            .filter(|view| section(view, self.manifest).is_some()))
+    }
+
+    fn listing(&self, bytes: &[u8], shown: &str) -> Result<(Listing, Vec<String>), String> {
+        let (manifest, unknown) = crate::backend::views::section(bytes, self.manifest)
             .and_then(|text| std::str::from_utf8(text).ok())
             .and_then(view_wire::manifest::Manifest::parse_noting)
-            .ok_or_else(|| format!("{shown}: the notifier's manifest cannot be read"))?;
-    let listing = Listing {
-        name: Phrase::as_is(manifest.name),
-        capabilities: manifest.capabilities,
-        wire: manifest.wire_id,
-        ..Listing::default()
-    };
-    Ok((listing, unknown))
-}
+            .ok_or_else(|| format!("{shown}: its manifest cannot be read"))?;
+        let listing = Listing {
+            name: Phrase::as_is(manifest.name),
+            capabilities: manifest.capabilities,
+            wire: manifest.wire_id,
+            ..Listing::default()
+        };
+        Ok((listing, unknown))
+    }
 
-impl View {
-    /// A notifier refused when its manifest declares what needs a person in
-    /// front of it ([`UNATTENDED`]), else checked and prepared as a view's
-    /// is (its manifest, its wire), seated by the shell's runner on
-    /// `connection`; its own worker starts it ([`drive`]).
-    pub(super) async fn notifier(
+    pub(super) async fn seated(
+        &self,
         program: &'static str,
         code: Code<'_>,
         connection: &Connection,
-    ) -> Result<Self, String> {
-        let shown = format!("{program} notifier");
-        let (listing, unknown) = listing(code.bytes, &shown)?;
+    ) -> Result<View, String> {
+        let shown = self.shown(program);
+        let (listing, unknown) = self.listing(code.bytes, &shown)?;
         if !unknown.is_empty() {
             tracing::warn!(target: "ducktape::app", reason = "capability_unknown",
-                "{shown}: the notifier declares {unknown:?}, which this app does not know");
+                "{shown}: it declares {unknown:?}, which this app does not know");
         }
         if let Some(capability) = listing
             .capabilities
@@ -435,34 +459,97 @@ impl View {
             .find(|capability| UNATTENDED.contains(capability))
         {
             return Err(format!(
-                "{shown}: a notifier runs with no one in front of it, and declares `{}`",
+                "{shown}: it runs with no one in front of it, and declares `{}`",
                 capability.as_str()
             ));
         }
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
-        let (code, _held) = Self::prepare(&**runner, code, &shown)
+        let (code, _held) = View::prepare(&**runner, code, &shown)
             .await
             .map_err(|failure| failure.to_string())?;
-        let mut notifier = Self::seated(
-            crate::contract::SeatId(program, INSTANCE),
+        let mut part = View::seated(
+            crate::contract::SeatId(program, self.instance),
             runner,
             code,
             listing,
             &shown,
             connection.clone(),
-            true,
+            self.entries,
         )
         .await
         .map_err(|why| why.english().to_string())?;
-        // nothing snapshots a notifier: no replay is kept for it
-        notifier.kept = None;
-        Ok(notifier)
+        part.kept = None;
+        Ok(part)
+    }
+
+    pub(super) async fn drive(
+        &self,
+        mut running: View,
+        mut session: tokio::sync::watch::Receiver<Option<Props>>,
+        mut key: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
+        mut to_come: Option<ToCome>,
+    ) {
+        let program = running.program;
+        let shown = self.shown(program);
+        if let Err(reason) = running.inited(&shown).await {
+            return self.refused(program, &reason.english());
+        }
+        let mut answered = running.replies.changes();
+        let mut seated = session.borrow().clone();
+        let gauge = crate::memory::track(self.memory, program.to_owned(), running.hash);
+        loop {
+            answered.borrow_and_update();
+            let key_now = key.borrow_and_update().clone();
+            let current = session.borrow_and_update().clone();
+            if super::seat::rekeyed(seated.as_ref(), current.as_ref()) {
+                match running.restarted(&shown).await {
+                    Ok(fresh) => {
+                        running = fresh;
+                        answered = running.replies.changes();
+                    }
+                    Err(reason) => {
+                        let reason = format!("not again under the new key: {}", reason.english());
+                        return self.refused(program, &reason);
+                    }
+                }
+            }
+            seated.clone_from(&current);
+            running.set_key(key_now);
+            let again = redrawn(&mut running, &current).await;
+            drop(to_come.take());
+            gauge.set(running.memory_bytes() as u64, running.memory_resident());
+            let network = running.connection.on.get();
+            for intent in std::mem::take(&mut running.intents) {
+                if let Some(network) = &network {
+                    network.said(program, intent);
+                }
+            }
+            if let Some(fault) = &running.fault {
+                let part = self.called;
+                tracing::warn!(target: "ducktape::app", program, part,
+                    reason = "notifier_trapped", error = %fault, "part of a view ended");
+                return;
+            }
+            let busy = running.frame.busy;
+            let due = kernel::next_tick(&running.clocks);
+            if again {
+                if busy {
+                    tokio::task::yield_now().await;
+                }
+                continue;
+            }
+            tokio::select! {
+                _ = answered.changed() => {}
+                _ = session.changed() => {}
+                _ = key_moved(&mut key) => {}
+                _ = sleep_until(due) => {}
+            }
+        }
     }
 }
 
-/// `run`, or `None` at the notifier's stop, wherever `run` waits: dropping it drops the view, which ends a call that never returns.
-async fn until_stopped<T>(
+pub(super) async fn until_stopped<T>(
     mut stopped: tokio::sync::watch::Receiver<bool>,
     run: impl Future<Output = T>,
 ) -> Option<T> {
@@ -470,77 +557,6 @@ async fn until_stopped<T>(
         biased;
         _ = stopped.wait_for(|stopped| *stopped) => None,
         ran = run => Some(ran),
-    }
-}
-
-/// Starts `notifier` (`init`) and turns it: on its first turn, each answer, each
-/// session move, each clock item due, and again soon while it says busy.
-/// A trap ends it, as one ends a view. Its first turn asks for all it follows, so one that finds
-/// listens from then on, and one that does not follow what is typed is not waited for (`to_come`).
-async fn drive(
-    mut notifier: View,
-    mut session: tokio::sync::watch::Receiver<Option<Props>>,
-    mut key: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
-    mut to_come: Option<ToCome>,
-) {
-    if let Err(reason) = notifier
-        .inited(&format!("{} notifier", notifier.program))
-        .await
-    {
-        return refused(notifier.program, &reason.english());
-    }
-    let mut answered = notifier.replies.changes();
-    let mut seated = session.borrow().clone();
-    let name = notifier.program.to_owned();
-    let gauge = crate::memory::track(crate::memory::Group::Notifier, name, notifier.hash);
-    loop {
-        answered.borrow_and_update();
-        let key_now = key.borrow_and_update().clone();
-        let current = session.borrow_and_update().clone();
-        if super::seat::rekeyed(seated.as_ref(), current.as_ref()) {
-            let shown = format!("{} notifier", notifier.program);
-            match notifier.restarted(&shown).await {
-                Ok(fresh) => {
-                    notifier = fresh;
-                    answered = notifier.replies.changes();
-                }
-                Err(reason) => {
-                    tracing::warn!(target: "ducktape::app", program = notifier.program,
-                        reason = %reason.english(), "notifier not started again under the new key");
-                    return;
-                }
-            }
-        }
-        seated.clone_from(&current);
-        notifier.set_key(key_now);
-        let again = redrawn(&mut notifier, &current).await;
-        drop(to_come.take());
-        gauge.set(notifier.memory_bytes() as u64, notifier.memory_resident());
-        let network = notifier.connection.on.get();
-        for intent in std::mem::take(&mut notifier.intents) {
-            if let Some(network) = &network {
-                network.said(notifier.program, intent);
-            }
-        }
-        if let Some(fault) = &notifier.fault {
-            tracing::warn!(target: "ducktape::app", program = notifier.program,
-                reason = "notifier_trapped", error = %fault, "notifier ended");
-            return;
-        }
-        let busy = notifier.frame.busy;
-        let due = kernel::next_tick(&notifier.clocks);
-        if again {
-            if busy {
-                tokio::task::yield_now().await;
-            }
-            continue;
-        }
-        tokio::select! {
-            _ = answered.changed() => {}
-            _ = session.changed() => {}
-            _ = key_moved(&mut key) => {}
-            _ = sleep_until(due) => {}
-        }
     }
 }
 

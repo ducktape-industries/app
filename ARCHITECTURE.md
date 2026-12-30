@@ -943,6 +943,21 @@ neither. The person's word on a program is about
 its notices alone, so a blocked program's notifier runs on for whatever else it does, and
 the centre drops what it posts.
 
+The same module may carry one more part with no tree, which answers the code of other programs on
+this device (`crates/host/src/runtime/answers.rs`). A view or a notifier asks a program by its name or
+by the role it fills: `device.ask`, or `device.wait` where the answer may be long in coming, which a new
+connection does not end. The first ask starts that part, and it runs until its code or the connection
+moves; the one that follows it hears whatever is unanswered. One that ended by itself refuses what it was
+asked, and the next ask starts it again. The app reads neither an ask nor an answer. It says which program
+asks, and it puts the answering program's question to the person (`device.confirm`) in a card of its own
+over the pane that asks, on the press the ask came with. Without a press or a pane that is a no. The part is
+held to what a notifier is (`UNATTENDED`).
+
+A program that hands a person's keys from one of their devices to another does its part while the person is
+elsewhere, so its own ops are signed with no press and no card (`device.sign`, `sign_for_program` in
+`crates/host/src/runtime/kernel/node/asking.rs`): those of the programs in the network's `mls` and
+`encryption` roles, and of no other.
+
 A notice about a change to what concerns the reader is no view's: the notifier of the
 program in the network's `sidebar` role files it finished (`notify.filed`), its words, the
 link it opens and the program and item it is filed under, and the host reads nothing of
@@ -1492,7 +1507,9 @@ The state names the event that leaves it, and no clock is one:
   view whose code could not be asked for has the next block read the list
   again, which asks for it again (`Roster::asks_at_the_next_block`), and so
   does a program's notifier (`Notifiers`,
-  `crates/host/src/runtime/notifier.rs`), which nobody would see missing.
+  `crates/host/src/runtime/notifier.rs`), which nobody would see missing. What
+  a program was asked by another's code (`Answerers`) is refused then, for its
+  asker to ask again.
 - **The node answers.** A feed of a program's writes, of what a view watches or
   of the heads ends only where the node itself refuses it. One that did not
   open or was lost asks the node's status and is opened again once that is

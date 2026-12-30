@@ -51,7 +51,7 @@ fn a_view_is_read_for_a_notifier_only_where_its_lifted_manifest_names_one() {
     let views = codes.map(|code| (code, false)).to_vec();
     let ahead = handle().block_on(read_ahead(views, &node.asked_of));
     for code in &codes {
-        let found = carried(code, false, ahead.as_ref(), &node.asked_of);
+        let found = NOTIFIER.carried(code, false, ahead.as_ref(), &node.asked_of);
         let found = handle().block_on(found);
         assert!(found.unwrap().is_none());
     }
@@ -167,7 +167,7 @@ pub(in crate::runtime) fn mention() -> Notification {
 }
 
 /// `program` listed with `blob` as its code, as a roster read lists it.
-fn listed(program: &str, blob: &[u8]) -> Program {
+pub(in crate::runtime) fn listed(program: &str, blob: &[u8]) -> Program {
     Program {
         name: program.into(),
         code: blob_id(blob),
@@ -455,11 +455,8 @@ fn a_notifier_that_opens_a_socket_starts() {
     let network = crate::runtime::Network::new();
     let connection = lock(&network.connection).clone();
     let bytes = notifier_posting("Sockets", "notify,socket,", &mention());
-    let started = handle().block_on(View::notifier(
-        "notifier-tests-socket",
-        Code::of(&bytes),
-        &connection,
-    ));
+    let started =
+        handle().block_on(NOTIFIER.seated("notifier-tests-socket", Code::of(&bytes), &connection));
     assert!(started.is_ok(), "{:?}", started.err());
 }
 
@@ -473,24 +470,17 @@ fn a_notifier_declaring_what_needs_a_person_is_refused() {
     for capability in ["link,", "op,", "clipboard,", "invite,"] {
         let bytes = notifier_posting("Pushy", &format!("notify,{capability}"), &mention());
         let refused = handle()
-            .block_on(View::notifier(
-                "notifier-tests-pushy",
-                Code::of(&bytes),
-                &connection,
-            ))
+            .block_on(NOTIFIER.seated("notifier-tests-pushy", Code::of(&bytes), &connection))
             .err()
             .unwrap_or_else(|| panic!("{capability} started"));
         assert!(refused.contains("no one in front of it"), "{refused}");
     }
     let bytes = notifier_posting("Quiet", "notify,store,", &mention());
-    let quiet = handle().block_on(View::notifier(
-        "notifier-tests-quiet",
-        Code::of(&bytes),
-        &connection,
-    ));
+    let quiet =
+        handle().block_on(NOTIFIER.seated("notifier-tests-quiet", Code::of(&bytes), &connection));
     let quiet = quiet.expect("starts beside a view that declares what needs a person");
     assert_eq!(quiet.listing.name, Phrase::as_is("Quiet"));
-    assert!(quiet.notifier);
+    assert!(quiet.entries == Entries::Notifier);
 }
 
 #[test]
@@ -499,7 +489,7 @@ fn a_notifier_whose_own_manifest_cannot_be_read_is_not_started() {
     let connection = lock(&network.connection).clone();
     let broken = notifier_asking("Broken", "notify", Vec::new());
     let refused = handle()
-        .block_on(View::notifier(
+        .block_on(NOTIFIER.seated(
             "notifier-tests-broken-in-view",
             Code::of(&broken),
             &connection,
@@ -601,11 +591,12 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     };
     let (props, key) = (node.network.props.subscribe(), node.network.key.subscribe());
     handle().block_on(async {
-        let notifier = View::notifier(program, Code::of(&code), &node.asked_of)
+        let notifier = NOTIFIER
+            .seated(program, Code::of(&code), &node.asked_of)
             .await
             .unwrap();
         tokio::select! {
-            () = drive(notifier, props, key, None) => panic!("the notifier ended"),
+            () = NOTIFIER.drive(notifier, props, key, None) => panic!("the notifier ended"),
             () = moved => {}
         }
     });

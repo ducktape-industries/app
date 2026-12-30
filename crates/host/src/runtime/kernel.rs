@@ -204,6 +204,10 @@ pub(super) fn is_for_its_pane(capability: Capability, operation: &str) -> bool {
     )
 }
 
+pub(super) fn is_connected(view: &mut View, id: u64) -> bool {
+    node::connected(view, id).is_some()
+}
+
 /// Whether the program `view` is of fills one of the network's offices.
 fn is_of_an_office(view: &View) -> bool {
     let offices = view.connection.on.roster().offices();
@@ -225,7 +229,8 @@ pub(super) fn answer(
         || super::notify::answer(view, capability, operation, id, payload)
         || super::store::answer(view, capability, operation, id, payload, props)
         || super::secret::answer(view, capability, operation, id, payload, props)
-        || super::keys::answer(view, capability, operation, id, payload, props);
+        || super::keys::answer(view, capability, operation, id, payload, props)
+        || super::answers::answer(view, capability, operation, id, payload);
     if answered_by_its_module {
         return true;
     }
@@ -300,6 +305,9 @@ pub(super) fn answer(
         (Capability::Key, "mls_turn") => return false,
         (Capability::Key, "sign") => key_sign(view, id, payload),
         (Capability::Key, "keep") => node::keep_device(view, id, payload, seated_account(props)),
+        (Capability::Device, "sign") => {
+            node::sign_for_program(view, id, payload, seated_account(props));
+        }
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
