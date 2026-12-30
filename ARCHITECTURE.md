@@ -1437,7 +1437,8 @@ them, and the mark goes to where the mark stands in that screen (`MarkStands`,
 `crates/host/src/render/opening.rs`): the network's tile on the rail or in the
 phone's header where programs are listed, or the middle of a screen that has
 nothing to show yet: one that waits for the node, or the phone's Home until its
-first program's tile is there. From the middle it goes to that place then. What
+first program's tile is there or it shows how the network's main view comes
+(below). From the middle it goes to that place then. What
 wears the mark says where (`Landing`). It is one mark all the way: a logo that lands
 while it is on its way shows where it comes to rest. Only the drawing takes
 time: the screen takes presses from the frame it is there, whether the node
@@ -1461,6 +1462,12 @@ the middle of the desk or of the phone's Home
 while the app waits for the first read, or for the one a person asked for with
 Try again (`ProgramList::Coming`, `ProgramList::AskedAgain`), and over why and
 Try again where a read failed; the app's own later reads change nothing there.
+On the phone it gives way as soon as the network says which view is its main one
+(the role `sidebar`), but for a list that failed or is asked for again: that
+view's tab is there once its code was read, and until then Home draws what the
+tab will, the mark in the header and the view's download over its shapes
+(`Root::home_gives_way`, `crates/phone/src/shell.rs`), so nothing moves as the
+tab takes its place.
 A device that a network opened by its link let in, and that finds no way there
 of its own, can ask nobody for them, so each end of its way there is such a
 failure (`Network::out_of_reach`), and Try again looks for that way. From that failure until a read lists the programs (`Rail::unread`), the

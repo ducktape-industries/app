@@ -632,7 +632,7 @@ pub fn home(
     let query = sought.to_lowercase();
     let counting = run.caption(&shown.rows, t);
     let all = listed(&shown.rows);
-    let (loading, connected) = (waits(&shown.rows), shown.heading.connected);
+    let loading = waits(&shown.rows);
     let count = all.len();
     let rows: Vec<RailRow> = all
         .into_iter()
@@ -730,30 +730,32 @@ pub fn home(
         .child(header.child(filter))
         .children(refusal)
         .child(body)
-        .child({
-            let root = cx.weak_entity();
-            gpui_kit::canvas(
-                |_, _, _| (),
-                move |_, _, _, cx| {
-                    if let Some(root) = root.upgrade() {
-                        root.update(cx, |root, cx| {
-                        if root.page(cx) != super::Page::Root(Tab::Home) {
-                            return;
-                        }
-                        if !connected {
-                            return;
-                        }
-                        if let (Some(first), Some(elapsed)) = (
-                            root.home_drawn.frame(!loading),
-                            ducktape_host::perf::startup_elapsed(),
-                        ) {
-                            tracing::info!(target: "ducktape::perf", first, ready = !loading, since_start_ms = elapsed.as_secs_f64() * 1000.0, "home_drawn");
-                        }
-                        });
-                    }
-                },
-            ).absolute().size_0()
-        })
+}
+
+/// Says once that the Home tab was painted, and once that its programs were there, for the first paint of a network to
+/// be timed: drawn over whatever stands in that tab.
+pub(super) fn painted(shown: &Shown, cx: &mut Context<Root>) -> AnyElement {
+    let (ready, connected) = (!waits(&shown.rows), shown.heading.connected);
+    let root = cx.weak_entity();
+    let says = move |_: gpui_kit::Bounds<Pixels>, (), _: &mut Window, cx: &mut App| {
+        let Some(root) = root.upgrade().filter(|_| connected) else {
+            return;
+        };
+        root.update(cx, |root, cx| {
+            if root.page(cx) != super::Page::Root(Tab::Home) {
+                return;
+            }
+            let Some(first) = root.home_drawn.frame(ready) else {
+                return;
+            };
+            if let Some(elapsed) = ducktape_host::perf::startup_elapsed() {
+                let since_start_ms = elapsed.as_secs_f64() * 1000.0;
+                tracing::info!(target: "ducktape::perf", first, ready, since_start_ms, "home_drawn");
+            }
+        });
+    };
+    let mark = gpui_kit::canvas(|_, _, _| (), says).absolute().size_0();
+    mark.into_any_element()
 }
 
 /// The Notifications tab's heading until its view draws one of its own.

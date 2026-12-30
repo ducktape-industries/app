@@ -65,6 +65,7 @@ mod steady;
 mod strip;
 pub mod swipe;
 
+pub use drawn::opens_bare;
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::Launches;
@@ -2022,6 +2023,18 @@ impl Root {
         slot_feed::publish_unread(self.shared.notifications.read(cx));
     }
 
+    /// Whether Home shows how the main view comes, as that view's own tab will, in place of the mark: that tab is there
+    /// only once the view was read and named its places. Not where the programs could not be read, which the mark's
+    /// place says, nor once Home has a tile.
+    fn home_gives_way(&self, cx: &App) -> bool {
+        let Some((main, _)) = self.stack.read(cx).main() else {
+            return false;
+        };
+        let is_on_its_way = runtime::listing(&self.shared.net.network, main).is_none();
+        let waits = home::waits_for_its_first_tile(self.drawn.rows(cx));
+        is_on_its_way && waits && !self.drawn.list(cx).unread()
+    }
+
     fn publish_rail(&self, cx: &App) {
         slot_feed::publish_rail(&self.chain(cx), self.shared.rail.read(cx), Tongue::of(cx));
     }
@@ -3620,7 +3633,9 @@ impl Root {
             list: self.drawn.list(cx),
             scroll: self.home_scroll.clone(),
         };
-        match tab {
+        let painted = (tab == Tab::Home).then(|| home::painted(&shown, cx));
+        let gives_way = tab == Tab::Home && self.home_gives_way(cx);
+        let screen = match if gives_way { Tab::Main } else { tab } {
             Tab::Main => {
                 let main = self.stack.read(cx).main();
                 let seat = main.and_then(|(_, instance)| self.shared.seats.read(cx).seat(instance));
@@ -3704,7 +3719,8 @@ impl Root {
                 account::tab(&self.shared, shown, storage, memory, palette, cx)
                     .child(TextInput::element(&self.view_memory_keys))
             }
-        }
+        };
+        screen.children(painted)
     }
 }
 
@@ -3884,7 +3900,9 @@ impl Render for Root {
         let rail = self.shared.rail.read(cx);
         let mark = match page {
             _ if rail.recalls() => MarkStands::OverTheWindow,
-            Page::Root(Tab::Home) if home::waits_for_its_first_tile(rail.rows()) => {
+            Page::Root(Tab::Home)
+                if home::waits_for_its_first_tile(rail.rows()) && !self.home_gives_way(cx) =>
+            {
                 MarkStands::InTheMiddle
             }
             Page::Root(Tab::Home | Tab::Main) => MarkStands::InItsPlace,
@@ -3932,6 +3950,7 @@ mod tests {
     mod app_icon;
     mod back_swipe;
     mod face;
+    mod first_visit;
     mod followed;
     mod going_on;
     #[path = "https.rs"]

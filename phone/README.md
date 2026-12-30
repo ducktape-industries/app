@@ -273,8 +273,10 @@ bodies, HTTP headers and TLS overhead are outside this decoder metric.
 `join_start` and `home_drawn` use `since_start_ms` from the same monotonic startup clock, independently of
 the debug counters. For one cold connection attempt, subtract its `join_start` value from the first
 `home_drawn` value. `first=true` is the first painted network Home in that shell, not the offline browser
-Home. `ready=false` means its programs were still on their way, with the network's logo or the app's mark in their place; the
-first subsequent ready paint records `first=false ready=true`. If the first paint is already ready, one
+Home. `ready=false` means its programs were still on their way, with the network's logo, the app's mark or the
+download of its main view (the sidebar) in their place; the
+first subsequent ready paint records `first=false ready=true`. Where the network has a main view, that view's tab
+takes Home's place as soon as it was read, and that second record doesn't come. If the first paint is already ready, one
 record has both flags true. This makes first paint and loading completion distinguishable without an AX
 poll or a render-function timestamp. The marker runs in GPUI paint after Home's children; it does not
 measure the compositor's scanout.

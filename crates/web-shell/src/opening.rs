@@ -1,6 +1,7 @@
 //! The page's own words over the canvas while Ducktape opens (`www/index.html`, `#loading`): the document names the
 //! steps up to this script's start, and from then on each is the app's (`FirstStep`), until the first screen a person is
 //! on is drawn under them. A step's right slot turns until the next, since nobody knows how long one takes.
+use crate::shell::Shell;
 use ducktape_host::locale::Words;
 use ducktape_host::session::{Derived, FirstStep, Shared, Slice};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -27,33 +28,42 @@ pub(crate) fn says(words: &Words) {
     }
 }
 
-/// Whether the app's window stands, which it does some turns after it is asked for.
+/// Whether the app's window shows its first picture, which the browser takes a while to draw once the window opened.
+/// What is asked for at the next frame comes before that one is drawn, so the second is the first with a picture up.
 pub(crate) fn window(cx: &mut App) -> Entity<Slice<bool>> {
-    let stands = cx.new(|_| Slice::new(false));
-    let opened = stands.clone();
-    cx.observe_new(move |_: &mut gpui_kit::component::Root, _, cx| {
-        opened.update(cx, |stands, cx| stands.set(true, cx));
+    let shows = cx.new(|_| Slice::new(false));
+    let opened = shows.clone();
+    cx.observe_new(move |_: &mut gpui_kit::component::Root, window, _| {
+        let Some(window) = window else { return };
+        let shows = opened.clone();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, cx| {
+                shows.update(cx, |shows, cx| shows.set(true, cx));
+            });
+        });
     })
     .detach();
-    stands
+    shows
 }
 
 #[derive(PartialEq)]
 enum Now {
-    /// Before the app's first step is known, what the document said last goes on.
+    /// Before the app's first step is known, and until its window has something to show, what was said last goes on.
     Starts,
     At(FirstStep),
     Over,
 }
 
-/// Says each step of `app` until its first screen stands in `window`. `app` is none where the node it goes to may never
+/// Says each step of `app` until its first screen shows in `window`. `app` is none where the node it goes to may never
 /// answer: the way to another is in the screens, so they stand from the window on.
-pub(crate) fn follow(window: Entity<Slice<bool>>, app: Option<Shared>, cx: &mut App) {
+pub(crate) fn follow(window: Entity<Slice<bool>>, app: Option<Shared>, shell: Shell, cx: &mut App) {
     let now = cx.new(|cx| {
         Derived::new(
             move |reads| {
                 let step = app.as_ref().and_then(|app| FirstStep::of(app, reads));
-                match (step, *reads.read(&window).get()) {
+                let opens_bare = |app| ducktape_phone::shell::opens_bare(app, reads);
+                let is_bare = shell == Shell::Phone && app.as_ref().is_some_and(opens_bare);
+                match (step, *reads.read(&window).get() && !is_bare) {
                     (Some(step), _) => Now::At(step),
                     (None, false) => Now::Starts,
                     (None, true) => Now::Over,
