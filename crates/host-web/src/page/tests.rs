@@ -95,6 +95,34 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
     assert_eq!(instance.memory_bytes(), PAGE);
 }
 
+/// The scripts the page starts workers on from here to the next [`web_runner`].
+fn scripts_started() -> Array {
+    let hears = "const scripts = [];
+        const construct = (own, [script, as]) => (scripts.push(String(script)), new own(script, as));
+        globalThis.Worker = new Proxy(Worker, { construct });
+        return scripts;";
+    let scripts = js_sys::Function::new_no_args(hears).call0(&JsValue::NULL);
+    scripts.expect("the page has workers").unchecked_into()
+}
+
+#[wasm_bindgen_test]
+async fn a_view_opens_with_no_file_asked_of_the_node() {
+    let runner = web_runner();
+    let hash = [10; 32];
+    let _held = runner
+        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .await
+        .expect("prepares");
+    let scripts = scripts_started();
+    let _one = seated(&runner, hash).await;
+    let _another = seated(&runner, hash).await;
+    let scripts: Vec<String> = (scripts.iter())
+        .filter_map(|script| script.as_string())
+        .collect();
+    let at_hand = scripts.iter().filter(|script| script.starts_with("blob:"));
+    assert_eq!((at_hand.count(), scripts.len()), (2, 2), "{scripts:?}");
+}
+
 #[wasm_bindgen_test]
 async fn a_module_carrying_its_parts_runs_the_entries_its_seat_names() {
     let runner = web_runner();

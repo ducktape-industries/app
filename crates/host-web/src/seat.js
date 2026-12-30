@@ -1,12 +1,18 @@
-// One seated view in a worker of its own: `openSeat` is the page's side of it, and the worker it starts on this same file holds the view.
+// One seated view in a worker of its own: `openSeat` is the page's side of it, and the worker it starts runs `serve`, which holds the view.
+// Its script is this same file, which the iOS app's page has at hand. A page a node serves asks the node each time a worker starts on a file, so it hands `carriedScript` instead: no view waits for a round trip there before it runs.
 // The metered code calls `pause` each time a slice of fuel is used (crates/view-meter/README.md). That tells the page the call is still running, so a stopped one ends once it has gone on for a whole slice more; and it is where a terminated worker dies, since WebKit never ends a loop inside wasm.
 
 const SEAT = 'ducktape-seat';
 const PAUSED = 'paused';
 const STOPPED = { kind: 'runner', words: 'the view was stopped' };
 
-export function openSeat(pastASlice = () => {}) {
-    const worker = new Worker(import.meta.url, { type: 'module', name: SEAT });
+export function carriedScript() {
+    const text = `(${serve})('${PAUSED}');`;
+    return URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+}
+
+export function openSeat(pastASlice = () => {}, script = import.meta.url) {
+    const worker = new Worker(script, { type: 'module', name: SEAT });
     let settle = null;
     let stopping = false;
     let lastSlice = false;
@@ -45,7 +51,8 @@ export function openSeat(pastASlice = () => {}) {
     };
 }
 
-function serve() {
+// Runs from its text alone: it names nothing of this file.
+function serve(paused) {
     let view = null;
     let holds = false;
     let panic = null;
@@ -54,7 +61,7 @@ function serve() {
 
     const pause = () => {
         pauses += 1n;
-        self.postMessage(PAUSED);
+        self.postMessage(paused);
         return slice;
     };
     const panicked = (ptr, len) => {
@@ -150,4 +157,4 @@ function serve() {
 }
 
 // by name: the meter's worker loads the page's bindings, which import this file too
-if (typeof WorkerGlobalScope !== 'undefined' && self.name === SEAT) serve();
+if (typeof WorkerGlobalScope !== 'undefined' && self.name === SEAT) serve(PAUSED);

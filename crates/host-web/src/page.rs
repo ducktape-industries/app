@@ -25,6 +25,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 thread_local! {
     static METERING: RefCell<HashMap<([u8; 32], u64), Promise>> = RefCell::default();
     static COMPILES: RefCell<HashMap<u64, Promise>> = RefCell::default();
+    static SEAT_SCRIPT: String = carried_script();
     static SEATS: RefCell<HashMap<u64, Seat>> = RefCell::default();
     static DESCRIBED: RefCell<HashMap<u64, WebAssembly::Module>> = RefCell::default();
     static KEPT: RefCell<HashMap<u64, Kept>> = RefCell::default();
@@ -158,7 +159,9 @@ pub fn meter_view(code: &[u8], view_bytes: u64) -> Result<Vec<u8>, JsValue> {
 extern "C" {
     type WebSeat;
     #[wasm_bindgen(js_name = openSeat)]
-    fn open_seat(past_a_slice: &Closure<dyn FnMut()>) -> WebSeat;
+    fn open_seat(past_a_slice: &Closure<dyn FnMut()>, script: &str) -> WebSeat;
+    #[wasm_bindgen(js_name = carriedScript)]
+    fn carried_script() -> String;
     #[wasm_bindgen(method)]
     fn call(this: &WebSeat, message: &Object) -> Promise;
     #[wasm_bindgen(method)]
@@ -506,7 +509,7 @@ async fn seated(code: &Prepare, entries: Entries, land: Landing) -> Result<Seat,
     ];
     let past_a_slice = Closure::new(move || land.past_a_slice());
     let seat = Seat {
-        page: open_seat(&past_a_slice),
+        page: SEAT_SCRIPT.with(|script| open_seat(&past_a_slice, script)),
         _past_a_slice: past_a_slice,
         stats: Arc::default(),
     };
