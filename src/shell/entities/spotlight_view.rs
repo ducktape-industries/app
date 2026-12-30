@@ -158,7 +158,7 @@ struct Running {
 impl Running {
     fn stopped(&self, cx: &App) -> bool {
         let standin = self.seat.read(cx).standin();
-        standin.is_some_and(|standin| !standin.loading)
+        standin.is_some_and(|standin| !standin.loads())
     }
 
     /// Whether it lays asking out: nothing to say of one that has yet to open.

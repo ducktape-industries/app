@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::blobs::Arrived;
 use crate::contract::Entries;
 use ducktape_locale::Phrase;
 use noded_client::words;
@@ -134,20 +135,21 @@ impl View {
         let key = crate::perf::Key::View { program, instance };
         let show = |stage: Slot| lock(mounted).show(generation, stage);
         let fetched = Instant::now();
-        let fetching = || {
-            show(Slot::Fetching {
-                received: 0,
-                total: None,
-            })
+        let arriving = {
+            let mounted = mounted.clone();
+            move |now: Arrived| lock(&mounted).show(generation, now.into())
         };
         let bytes = match (listed, &asked_of.components) {
             (None, _) => Ok(given.map(|bytes| (bytes, "app"))),
             (Some((_, blob, bare)), Some(components)) => {
                 let view = crate::backend::views::Component::View;
-                components.one(blob, bare, view, |_| fetching()).await
+                components
+                    .one(blob, bare, view, move |_, now| arriving(now))
+                    .await
             }
             (Some((client, blob, bare)), None) => {
-                crate::backend::views::view_of(client, &blob, bare, fetching).await
+                let asked = || arriving(Arrived::default());
+                crate::backend::views::view_of(client, &blob, bare, asked).await
             }
         };
         timing.fetch = fetched.elapsed();

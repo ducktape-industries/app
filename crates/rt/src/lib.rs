@@ -20,6 +20,12 @@ pub type BoxStream<'a, T> = futures::stream::BoxStream<'a, T>;
 #[cfg(target_family = "wasm")]
 pub type BoxStream<'a, T> = futures::stream::LocalBoxStream<'a, T>;
 
+/// What is told each of a run of values, held by whatever makes them.
+#[cfg(not(target_family = "wasm"))]
+pub type Hears<T> = Box<dyn Fn(T) + Send>;
+#[cfg(target_family = "wasm")]
+pub type Hears<T> = Box<dyn Fn(T)>;
+
 #[cfg(not(target_family = "wasm"))]
 pub trait MaybeSend: Send {}
 #[cfg(not(target_family = "wasm"))]

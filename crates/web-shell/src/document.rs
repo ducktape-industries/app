@@ -1,4 +1,4 @@
-//! The page document's own words and look, for the time no shell draws: the loading's name and a stop's frame in each
+//! The page document's own words and look, for the time no shell draws: its steps to the shell and a stop's frame in each
 //! language the shell speaks, the design tokens as the page's CSS and the picture a pasted link to the page shows, filled into
 //! `www/index.html` as it is packed; and the policy an artifact is served under, filled into its worker and packed as a file of its own.
 
@@ -70,7 +70,9 @@ fn tokens() -> String {
         ("title", design::type_scale::touch::BIG_TITLE),
         ("text", design::type_scale::touch::BODY),
         ("note", design::type_scale::touch::SECONDARY),
+        ("gap", design::spacing::SM),
         ("inset", design::spacing::LG),
+        ("circle", design::spacing::BLOCK),
         ("ring", design::spacing::XL),
         ("ring-width", design::focus_mark::CONTROL_RING),
         ("pill", design::radius::PILL),
@@ -97,11 +99,15 @@ fn colours(palette: &design::Palette) -> String {
     .join(" ")
 }
 
+/// The words the page's script picks a language of. `{percent}` and `{size}` stay as they are for it to fill in.
 fn words() -> String {
+    let (percent, size) = ("{percent}", "{size}");
     let said = |tag: &str| {
         let t = Tongue::brought(tag);
         let said = serde_json::json!({
-            "loading": say!(t, loading_ducktape),
+            "starting": say!(t, starting_ducktape),
+            "downloading": say!(t, downloading_ducktape),
+            "of": say!(t, percent_of_size_here, percent, size),
             "stopped": say!(t, page_stopped),
             "reload": say!(t, reload_to_start_again),
         });
@@ -132,7 +138,8 @@ mod tests {
                 "{background} is not on the page"
             );
         }
-        assert!(page.contains(r#""ko":{"loading":"Ducktape를 불러오는 중""#));
+        assert!(page.contains(r#""downloading":"Ducktape를 내려받는 중""#));
+        assert!(page.contains(r#""of":"{percent}% of {size} MB""#));
         assert!(page.contains(r#""reload":"Reload to start again.""#));
     }
 

@@ -1287,6 +1287,11 @@ impl BlobsStream {
         }
     }
 
+    /// How many bytes of the blob under way are still to come: all of them, as [`Self::next_blob`] answers.
+    pub fn left(&self) -> usize {
+        self.left
+    }
+
     pub async fn piece(&mut self) -> Result<Option<Bytes>> {
         if self.left == 0 {
             return Ok(None);

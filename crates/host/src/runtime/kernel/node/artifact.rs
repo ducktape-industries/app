@@ -370,7 +370,7 @@ async fn kept(node: &Node, ids: Vec<abi::BlobId>) -> Vec<(abi::BlobId, Kept)> {
     crate::backend::blobs::kept_bytes_each(
         &node.client,
         &ids,
-        |_| {},
+        |_, _| {},
         |id, got| read.push((id, got.map(|(blob, _)| blob))),
     )
     .await;

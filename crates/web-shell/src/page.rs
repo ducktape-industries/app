@@ -65,7 +65,7 @@ fn draw_panics_on_the_page() {
 }
 
 fn show_stopped(said: &str) {
-    end_the_loading();
+    crate::opening::is_over();
     let Some(document) = crate::node::page().document() else {
         return;
     };
@@ -85,7 +85,7 @@ fn show_stopped(said: &str) {
 /// The page in place of the app where what this browser keeps can't be read: that it is still there, what happened, and a
 /// button that reloads.
 fn show_unread(error: &JsValue) {
-    end_the_loading();
+    crate::opening::is_over();
     let tongue = ducktape_host::locale::Tongue::among(browser_languages());
     if let Err(undrawn) = draw_unread(&crate::os::said(error).said(tongue)) {
         web_sys::console::error_2(&"the unread files' page is not drawn".into(), &undrawn);
@@ -122,7 +122,7 @@ fn draw_unread(why: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn tongue() -> Tongue {
+pub(crate) fn tongue() -> Tongue {
     Tongue::among(browser_languages())
 }
 
@@ -130,24 +130,10 @@ fn browser_languages() -> Vec<String> {
     ducktape_host::locale::of_reader(None)
 }
 
-fn loading() -> Option<web_sys::Element> {
-    crate::node::page().document()?.get_element_by_id("loading")
-}
-
-fn end_the_loading() {
-    if let Some(loading) = loading() {
-        loading.remove();
-    }
-}
-
 /// A newer Ducktape moves the database's schema in this tab or another, which the person hears.
 fn hear_of_an_update(update: Update) {
     match update {
-        Update::Waits => {
-            if let Some(loading) = loading() {
-                loading.set_text_content(Some(&say!(tongue(), ducktape_is_updating)));
-            }
-        }
+        Update::Waits => crate::opening::says(&say!(tongue(), ducktape_is_updating)),
         Update::Taken(database) => ducktape_host::disk::refused(
             std::path::Path::new(database),
             ducktape_host::disk::Why::Said(crate::os::said(&idb::outdated())),
@@ -272,8 +258,7 @@ fn launch(
     cx: &mut App,
 ) {
     gpui_kit::init(cx);
-    cx.observe_new(|_: &mut gpui_kit::component::Root, _, _| end_the_loading())
-        .detach();
+    let window = crate::opening::window(cx);
     let faces = ducktape_host::fonts::BUNDLED_FACES
         .iter()
         .copied()
@@ -287,6 +272,7 @@ fn launch(
     }
     ducktape_host::theme::configure_native_theme(cx);
     let reads_only = os.reads_only();
+    let has_answered = node.is_some();
     let os: Arc<dyn OsServices> = Arc::new(os);
     ducktape_host::contract::install(os.clone());
     crate::reader::offer(reader);
@@ -318,6 +304,7 @@ fn launch(
             opened
         }
     };
+    crate::opening::follow(window, has_answered.then(|| shared.clone()), cx);
     crate::os::hear(inbound.clone());
     crate::tab_history::hear(inbound.clone());
     if !reads_only {

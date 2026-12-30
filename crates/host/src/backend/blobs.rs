@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use abi::BlobId;
 use futures::FutureExt as _;
@@ -66,20 +67,47 @@ impl std::fmt::Display for Fetch {
     }
 }
 
+/// How much of a blob the node was asked for, or of a part of one, is here, of its whole size once the answer said it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arrived {
+    pub received: u64,
+    pub total: Option<u64>,
+}
+
+/// How far one fetch has come, heard by every read that waits for it: whoever joins it late hears at once where it is.
+#[derive(Default)]
+pub(in crate::backend) struct Coming(Mutex<(Arrived, Vec<rt::Hears<Arrived>>)>);
+
+impl Coming {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Arrived, Vec<rt::Hears<Arrived>>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn heard_by(&self, hears: rt::Hears<Arrived>) {
+        let mut held = self.lock();
+        hears(held.0);
+        held.1.push(hears);
+    }
+
+    pub(in crate::backend) fn is_at(&self, now: Arrived) {
+        let mut held = self.lock();
+        held.0 = now;
+        held.1.iter().for_each(|hears| hears(now));
+    }
+}
+
+/// Each of `codes`, from the store or else the node; `arriving` hears of those the node is asked for, as they come.
 pub async fn kept_bytes_each(
     client: &RpcClient,
     codes: &[BlobId],
-    mut asking: impl FnMut(BlobId),
+    arriving: impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static,
     mut each: impl FnMut(BlobId, Result<(Blob, &'static str), Fetch>),
 ) {
     let mut asked = Vec::new();
     for code in codes {
         match kept(kept_path(code), code).await {
             Ok(Some(body)) => each(*code, Ok((body, "disk"))),
-            Ok(None) => {
-                asking(*code);
-                asked.push(*code)
-            }
+            Ok(None) => asked.push(*code),
             Err(error) => each(*code, Err(error)),
         }
     }
@@ -95,9 +123,10 @@ pub async fn kept_bytes_each(
                 ))))
             }) as Pending
         });
+        fetch.heard_by(code, &arriving);
         match told {
             Some(tell) => streamed.push((code, tell, fetch)),
-            None => sharing.push(async move { (code, fetch.await) }),
+            None => sharing.push(async move { (code, fetch.landed().await) }),
         }
     }
     let ((), shared) = futures::join!(
@@ -111,11 +140,7 @@ pub async fn kept_bytes_each(
 
 async fn stream_into(
     client: &RpcClient,
-    streamed: Vec<(
-        BlobId,
-        futures::channel::oneshot::Sender<Outcome>,
-        Shared<Pending>,
-    )>,
+    streamed: Vec<(BlobId, futures::channel::oneshot::Sender<Outcome>, Joined)>,
     each: &mut impl FnMut(BlobId, Result<(Blob, &'static str), Fetch>),
 ) {
     if streamed.is_empty() {
@@ -123,9 +148,9 @@ async fn stream_into(
     }
     let codes: Vec<BlobId> = streamed.iter().map(|(code, ..)| *code).collect();
     let mut blobs = client.blobs_stream(&codes).await.map_err(fetch_error);
-    for (code, tell, _joined) in streamed {
+    for (code, tell, joined) in streamed {
         let arrived = match &mut blobs {
-            Ok(stream) => arrived(stream, &code).await,
+            Ok(stream) => arrived(stream, &code, &joined.coming).await,
             Err(cut) => Err(cut.clone()),
         };
         let body = arrived.unwrap_or_else(|cut| {
@@ -138,7 +163,11 @@ async fn stream_into(
 }
 
 /// The next blob of `blobs`, or why it is none; an error where the answer was cut, and nothing after it comes.
-async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result<Outcome, Fetch> {
+async fn arrived(
+    blobs: &mut noded_client::BlobsStream,
+    code: &BlobId,
+    coming: &Coming,
+) -> Result<Outcome, Fetch> {
     match blobs.next_blob().await.map_err(fetch_error)? {
         Some(true) => {}
         Some(false) => return Ok(Err(Fetch::NotHeld)),
@@ -148,21 +177,25 @@ async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result
             ));
         }
     }
-    let mut coming = Coming::begun(code).await;
+    let total = Some(blobs.left() as u64);
+    let mut received = 0;
+    let mut landing = Landing::begun(code).await;
     while let Some(piece) = blobs.piece().await.map_err(fetch_error)? {
-        coming = coming.took(piece).await;
+        received += piece.len() as u64;
+        landing = landing.took(piece).await;
+        coming.is_at(Arrived { received, total });
     }
-    Ok(coming.landed().await)
+    Ok(landing.landed().await)
 }
 
 /// A blob on its way to the store, from the node or from where this device put it, hashed as it goes.
-struct Coming {
+struct Landing {
     code: BlobId,
     hasher: blob::Hasher,
     landing: std::io::Result<Box<dyn Incoming>>,
 }
 
-impl Coming {
+impl Landing {
     async fn begun(code: &BlobId) -> Self {
         Self {
             code: *code,
@@ -210,7 +243,7 @@ impl Coming {
 /// it goes.
 #[derive(Clone)]
 pub struct Blob {
-    held: std::sync::Arc<Held>,
+    held: Arc<Held>,
     range: std::ops::Range<usize>,
 }
 
@@ -236,7 +269,7 @@ impl Blob {
         let map = unsafe { memmap2::Mmap::map(file) }?;
         Ok(Self {
             range: 0..map.len(),
-            held: std::sync::Arc::new(Held::Mapped(map, path.to_owned())),
+            held: Arc::new(Held::Mapped(map, path.to_owned())),
         })
     }
 
@@ -285,7 +318,7 @@ impl From<Vec<u8>> for Blob {
     fn from(bytes: Vec<u8>) -> Self {
         Self {
             range: 0..bytes.len(),
-            held: std::sync::Arc::new(Held::Read(bytes)),
+            held: Arc::new(Held::Read(bytes)),
         }
     }
 }
@@ -320,23 +353,62 @@ pub(crate) async fn read_kept(
 pub(in crate::backend) type Outcome = Result<Blob, Fetch>;
 pub(in crate::backend) type Pending = rt::Fut<'static, Outcome>;
 
+/// The one fetch of a file under way, whichever reads wait for it. Each holds it whole until the bytes are here
+/// ([`Self::landed`]): a read that let go of a part would leave the next one nothing to join.
+pub(in crate::backend) struct Joined {
+    bytes: Shared<Pending>,
+    pub(in crate::backend) coming: Arc<Coming>,
+}
+
+impl Joined {
+    pub(in crate::backend) async fn landed(self) -> Outcome {
+        self.bytes.await
+    }
+
+    pub(in crate::backend) fn heard_by(
+        &self,
+        code: BlobId,
+        arriving: &(impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static),
+    ) {
+        let arriving = arriving.clone();
+        self.coming
+            .heard_by(Box::new(move |now| arriving(code, now)));
+    }
+}
+
+struct UnderWay {
+    bytes: WeakShared<Pending>,
+    coming: Weak<Coming>,
+}
+
+impl UnderWay {
+    fn joined(&self) -> Option<Joined> {
+        Some(Joined {
+            bytes: self.bytes.upgrade()?,
+            coming: self.coming.upgrade()?,
+        })
+    }
+}
+
 rt::process_wide!(
-    fn fetches() -> std::collections::BTreeMap<PathBuf, WeakShared<Pending>> =
+    fn fetches() -> std::collections::BTreeMap<PathBuf, UnderWay> =
         std::collections::BTreeMap::new();
 );
 
-pub(in crate::backend) fn joined(path: &Path, start: impl FnOnce() -> Pending) -> Shared<Pending> {
+pub(in crate::backend) fn joined(path: &Path, start: impl FnOnce() -> Pending) -> Joined {
     fetches(|fetches| {
-        fetches.retain(|_, fetch| fetch.upgrade().is_some());
-        if let Some(fetch) = fetches.get(path).and_then(WeakShared::upgrade) {
+        fetches.retain(|_, fetch| fetch.joined().is_some());
+        if let Some(fetch) = fetches.get(path).and_then(UnderWay::joined) {
             return fetch;
         }
-        let fetch = start().shared();
-        fetches.insert(
-            path.to_owned(),
-            fetch.downgrade().expect("an unpolled fetch"),
-        );
-        fetch
+        let bytes = start().shared();
+        let coming = Arc::<Coming>::default();
+        let under_way = UnderWay {
+            bytes: bytes.downgrade().expect("an unpolled fetch"),
+            coming: Arc::downgrade(&coming),
+        };
+        fetches.insert(path.to_owned(), under_way);
+        Joined { bytes, coming }
     })
 }
 
@@ -354,7 +426,7 @@ async fn cached_at<F: Future<Output = Outcome> + rt::MaybeSend + 'static>(
         return Ok((body, "disk"));
     }
     asking();
-    fetch.await.map(|body| (body, "node"))
+    fetch.landed().await.map(|body| (body, "node"))
 }
 
 /// Keeps a blob this device put, once the network holds it: `framed` is its bytes, read again from where they are. Bytes
@@ -365,14 +437,14 @@ pub(crate) async fn keep_put(
 ) -> Result<(), Fetch> {
     use futures::StreamExt as _;
     let mut framed = std::pin::pin!(framed);
-    let mut coming = Coming::begun(code).await;
+    let mut landing = Landing::begun(code).await;
     while let Some(piece) = framed.next().await {
-        coming = coming.took(piece?.into()).await;
-        if !coming.is_kept() {
+        landing = landing.took(piece?.into()).await;
+        if !landing.is_kept() {
             return Ok(());
         }
     }
-    coming.landed().await.map(drop)
+    landing.landed().await.map(drop)
 }
 
 pub(crate) async fn is_kept(code: &BlobId) -> bool {
@@ -407,13 +479,13 @@ fn headless() -> Fetch {
 }
 
 async fn fetched(client: &RpcClient, code: &BlobId) -> Outcome {
-    let mut coming = Coming::begun(code).await;
+    let mut landing = Landing::begun(code).await;
     let answer = client.blob_stream(*code).await.map_err(fetch_error)?;
     let mut blob = answer.ok_or(Fetch::NotHeld)?;
     while let Some(piece) = blob.next().await.map_err(fetch_error)? {
-        coming = coming.took(piece).await;
+        landing = landing.took(piece).await;
     }
-    coming.landed().await
+    landing.landed().await
 }
 
 pub(in crate::backend) async fn programs_kept() -> Vec<PathBuf> {
@@ -429,7 +501,7 @@ pub(in crate::backend) fn let_go_of_programs(
     unused
         .filter(|path| {
             fetches(|fetches| {
-                let in_hand = (fetches.get(path)).is_some_and(|fetch| fetch.upgrade().is_some());
+                let in_hand = (fetches.get(path)).is_some_and(|fetch| fetch.joined().is_some());
                 !in_hand && store().remove(path)
             })
         })
@@ -649,7 +721,7 @@ pub(in crate::backend) mod tests {
         cut: bool,
         holding: tokio::sync::Notify,
         streamed: tokio::sync::Notify,
-        release: tokio::sync::Semaphore,
+        pub(in crate::backend) release: tokio::sync::Semaphore,
         pub(in crate::backend) asked: std::sync::Mutex<Vec<(&'static str, Vec<BlobId>)>>,
         pub(in crate::backend) ranges: std::sync::Mutex<Vec<Vec<(BlobId, u64, u64)>>>,
     }
@@ -783,7 +855,7 @@ pub(in crate::backend) mod tests {
         kept_bytes_each(
             client,
             codes,
-            |_| {},
+            |_, _| {},
             |code, bytes| {
                 read.push((code, bytes.map(|(blob, _)| blob.to_vec())));
             },
@@ -792,18 +864,21 @@ pub(in crate::backend) mod tests {
         read
     }
 
-    async fn told(client: &RpcClient, codes: &[BlobId]) -> (Vec<BlobId>, Vec<&'static str>) {
-        let (mut asked, mut from) = (Vec::new(), Vec::new());
+    type Told = (Vec<(BlobId, Arrived)>, Vec<&'static str>);
+
+    async fn told(client: &RpcClient, codes: &[BlobId]) -> Told {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hears = heard.clone();
+        let mut from = Vec::new();
         kept_bytes_each(
             client,
             codes,
-            |code| asked.push(code),
-            |_, bytes| {
-                from.push(bytes.unwrap().1);
-            },
+            move |code, now| hears.lock().unwrap().push((code, now)),
+            |_, bytes| from.push(bytes.unwrap().1),
         )
         .await;
-        (asked, from)
+        let heard = std::mem::take(&mut *heard.lock().unwrap());
+        (heard, from)
     }
 
     #[tokio::test]
@@ -875,11 +950,73 @@ pub(in crate::backend) mod tests {
         let first = told(&client, &[code.0]).await;
         let again = told(&client, &[code.0]).await;
         let _ = std::fs::remove_file(kept_path(&code.0));
-        assert_eq!(first, (vec![code.0], vec!["node"]));
+        let size = code.1.len() as u64;
+        let all_of_it = Arrived {
+            received: size,
+            total: Some(size),
+        };
+        let heard = [Arrived::default(), all_of_it].map(|now| (code.0, now));
+        assert_eq!(first, (heard.to_vec(), vec!["node"]));
         assert_eq!(
             again,
             (Vec::new(), vec!["disk"]),
             "a disk read was told as a fetch"
+        );
+    }
+
+    #[test]
+    fn a_read_that_joins_a_fetch_hears_how_far_it_is_and_then_the_rest() {
+        let path = Path::new("a-fetch-joined-half-way");
+        let code = BlobId::Sha256([3; 32]);
+        let fetch = joined(path, || Box::pin(futures::future::pending()));
+        let half = Arrived {
+            received: 5,
+            total: Some(10),
+        };
+        fetch.coming.is_at(half);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hears = heard.clone();
+        let late = joined(path, || unreachable!("one is under way"));
+        late.heard_by(code, &move |_, now| hears.lock().unwrap().push(now));
+        let whole = Arrived {
+            received: 10,
+            ..half
+        };
+        fetch.coming.is_at(whole);
+        assert_eq!(*heard.lock().unwrap(), [half, whole]);
+    }
+
+    #[tokio::test]
+    async fn a_read_joins_a_fetch_that_only_a_sharer_waits_for_by_now() {
+        use noded_client::wire::route;
+        let code = framed("shared past the read that began it\n");
+        let served = std::slice::from_ref(&code);
+        let (node, client) = Served::serving(served, (route::BLOB_GET, code.0), false).await;
+        let mut began = Box::pin(kept_bytes(&client, &code.0));
+        tokio::select! {
+            _ = &mut began => panic!("the fake node holds the blob"),
+            () = node.holding.notified() => {}
+        }
+        let shares = Arc::new(tokio::sync::Notify::new());
+        let told = shares.clone();
+        let codes = [code.0];
+        let mut sharing = Box::pin(kept_bytes_each(
+            &client,
+            &codes,
+            move |_, _| told.notify_one(),
+            |_, read| assert!(read.is_ok()),
+        ));
+        tokio::select! {
+            () = &mut sharing => panic!("the fake node holds the blob"),
+            () = shares.notified() => {}
+        }
+        drop(began);
+        node.release.add_permits(2);
+        let ((), late) = tokio::join!(sharing, kept_bytes(&client, &code.0));
+        assert_eq!(&*late.unwrap().0, b"shared past the read that began it\n");
+        assert_eq!(
+            *node.asked.lock().unwrap(),
+            [(route::BLOB_GET, vec![code.0])]
         );
     }
 

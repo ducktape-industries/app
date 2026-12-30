@@ -411,6 +411,14 @@
     "Downloading ducktape",
     "ducktape를 내려받는 중"
   ],
+  "downloading_screen": [
+    "Downloading the screen…",
+    "화면을 내려받는 중…"
+  ],
+  "downloading_view": [
+    "Downloading {view}",
+    "{view} 내려받는 중"
+  ],
   "draft_is_up": [
     "draft is up",
     "초안 올렸어요"
@@ -467,10 +475,6 @@
     "Feb",
     "2월"
   ],
-  "fetching_screen": [
-    "Fetching the screen…",
-    "화면을 받는 중…"
-  ],
   "fingerprint": [
     "Fingerprint",
     "지문"
@@ -494,10 +498,6 @@
   "getting_newest_node_percent": [
     "Getting the newest node: {percent}%.",
     "최신 노드를 받는 중: {percent}%."
-  ],
-  "getting_screen_ready": [
-    "Getting the screen ready…",
-    "화면을 준비하는 중…"
   ],
   "grab_it_and_turn_it": [
     "(grab it and turn it)",
@@ -762,10 +762,6 @@
   "loading": [
     "Loading",
     "불러오는 중"
-  ],
-  "loading_screen": [
-    "Loading the screen…",
-    "화면을 불러오는 중…"
   ],
   "logo": [
     "Logo",
@@ -1038,6 +1034,10 @@
   "opening_screen": [
     "Opening the screen…",
     "화면을 여는 중…"
+  ],
+  "opening_view": [
+    "Opening {view}",
+    "{view} 여는 중"
   ],
   "operation": [
     "Operation",

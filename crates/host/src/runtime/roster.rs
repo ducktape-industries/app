@@ -621,6 +621,14 @@ impl Network {
         }
     }
 
+    /// What a reader calls `program`, whether its view is here yet or not.
+    pub(crate) fn label(&self, program: &str) -> Phrase {
+        match self.faces.of(program) {
+            Some(Face::View { listing, .. }) => label_of(program, Some(&listing)),
+            Some(Face::NoView) | None => label_of(program, None),
+        }
+    }
+
     /// The program whose view stays over every screen here: the one the view in `roster`'s
     /// `sidebar` role names, where the network lists it and its code knows the place. One built
     /// before there was such a place would draw its whole page over the window, and the person could
@@ -737,7 +745,7 @@ impl Network {
         };
         let view = crate::backend::views::Component::View;
         match (components, client) {
-            (Some(components), _) => components.one(code, bare, view, |_| {}).await,
+            (Some(components), _) => components.one(code, bare, view, |_, _| {}).await,
             (None, Some(client)) => {
                 crate::backend::views::view_of(&client, &code, bare, || {}).await
             }
@@ -1537,6 +1545,14 @@ pub fn named(program: &str) -> &str {
     program.rsplit_once('/').map_or(program, |(_, name)| name)
 }
 
+/// What a reader calls `program`: the name its view goes by, as `listing` has it.
+fn label_of(program: &str, listing: Option<&Listing>) -> Phrase {
+    let named = listing.map(|listing| listing.name.clone());
+    named
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| Phrase::as_is(name_as_read(program)))
+}
+
 /// The name a program goes by wherever no view of its own names it.
 pub fn name_as_read(program: &str) -> String {
     let spaced = named(program).replace('-', " ");
@@ -1797,10 +1813,7 @@ impl Roster {
                 None => (Ships::Unknown, None),
             };
             let listing = listing.as_deref();
-            let label = listing
-                .map(|listing| listing.name.clone())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| Phrase::as_is(name_as_read(program)));
+            let label = label_of(program, listing);
             let (icon, tint, description) = listing.map_or_else(Default::default, |listing| {
                 let description = listing.description.clone();
                 (listing.icon.clone(), listing.tint, description)
@@ -1903,7 +1916,7 @@ async fn judge_contents(
         .read(
             &codes,
             crate::backend::views::Component::Schema,
-            |_| {},
+            |_, _| {},
             |(code, _), read| match read {
                 Ok(Some((section, _))) => {
                     judged.push((code, crate::runtime::artifact::gives_contents(&section)))
@@ -1930,7 +1943,7 @@ async fn read_ids(
         .read(
             &codes,
             crate::backend::views::Component::Requires,
-            |_| {},
+            |_, _| {},
             |(code, _), section| {
                 if let Ok(section) = section {
                     read.push((code, section.and_then(|(section, _)| stated(&section))));

@@ -22,7 +22,7 @@ impl Node {
         };
         let signer = self.signer();
         components.indexed(&code, &self.network, &*signer).await?;
-        let read = components.one(code, false, Component::Schema, |_| {});
+        let read = components.one(code, false, Component::Schema, |_, _| {});
         let Some((section, _)) = read.await? else {
             return Ok(None);
         };

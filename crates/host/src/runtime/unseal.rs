@@ -105,7 +105,7 @@ impl Unsealing {
         let opened = |id, read: Result<(Blob, &'static str), Fetch>| {
             each(id, read.and_then(|(body, _)| self.opened(&id, body)));
         };
-        kept_bytes_each(client, ids, |_| {}, opened).await;
+        kept_bytes_each(client, ids, |_, _| {}, opened).await;
     }
 }
 

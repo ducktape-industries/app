@@ -561,7 +561,7 @@ impl Seat {
         let draws_its_view = self.tree.is_some() & self.on_its_way.is_none();
         let has_nothing_to_draw = !draws_its_view & self.why_it_stopped.is_none();
         let says_it = has_nothing_to_draw & !self.nesting.is_in_content();
-        self.standin().filter(|standin| says_it & standin.loading)
+        self.standin().filter(|standin| says_it & standin.loads())
     }
 
     pub(crate) fn stop_in_its_frame(&self) -> Option<Stop> {
@@ -574,7 +574,7 @@ impl Seat {
     }
 
     pub(super) fn asks_again(&self) -> bool {
-        let loads = self.standin().is_some_and(|standin| standin.loading);
+        let loads = self.standin().is_some_and(Standin::loads);
         loads & self.why_it_stopped.is_some()
     }
 
@@ -662,7 +662,7 @@ impl Seat {
     /// Whether its view is still to come: one that loads, or that runs and has drawn nothing yet.
     fn is_awaited(&self) -> bool {
         match &self.standin {
-            Some(standin) => standin.loading,
+            Some(standin) => standin.loads(),
             None => self.tree.is_none(),
         }
     }
@@ -672,7 +672,7 @@ impl Seat {
     /// Or, where none comes, why. Until then whoever draws it may keep what stood in its place.
     pub fn has_come(&self) -> bool {
         match &self.standin {
-            Some(standin) => !standin.loading,
+            Some(standin) => !standin.loads(),
             None => self.has_come,
         }
     }
@@ -902,7 +902,7 @@ impl Seat {
     }
 
     fn finds_what_goes_on(&self, cx: &App) -> Option<OnNow> {
-        let has_stopped = (self.standin.as_ref()).is_some_and(|standin| !standin.loading);
+        let has_stopped = (self.standin.as_ref()).is_some_and(|standin| !standin.loads());
         if has_stopped {
             return None;
         }
@@ -2645,7 +2645,7 @@ impl Seat {
         // a view that stopped (a fault, a failed load, none to show) keeps
         // no camera or microphone open under its standin, and no page held
         // for a Back it will not answer; a load's leaves the tree as it is
-        if !standin.loading
+        if !standin.loads()
             && let Some(tree) = &self.tree
         {
             tree.update(cx, |tree, cx| {
@@ -2653,11 +2653,11 @@ impl Seat {
                 tree.back_answered(cx);
             });
         }
-        if standin.loading && !self.is_awaited() {
+        if standin.loads() && !self.is_awaited() {
             self.waits_anew(Default::default(), cx);
         }
         if self.standin.as_ref() != Some(&standin) {
-            let stop = (!standin.loading).then(|| standin.clone());
+            let stop = (!standin.loads()).then(|| standin.clone());
             self.standin = Some(standin);
             cx.notify();
             if let Some(stop) = stop {

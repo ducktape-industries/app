@@ -557,7 +557,7 @@ pub(in crate::shell) fn fitted_seat_element(entity: &Entity<Seat>, cx: &App) -> 
     let seat = entity.read(cx);
     counts_a_draw(seat);
     match (seat.standin(), seat.tree()) {
-        (Some(standin), _) if standin.loading => standin.in_its_frame(FrameLayout::Fit, seat, cx),
+        (Some(standin), _) if standin.loads() => standin.in_its_frame(FrameLayout::Fit, seat, cx),
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
             let program = seat.program();
@@ -619,7 +619,7 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
                 .child(drawn)
                 .into_any_element()
         }
-        (None, None) => Standin::before_it_draws(Some(seat), cx),
+        (None, None) => Standin::before_it_draws(seat, cx),
     }
 }
 

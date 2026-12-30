@@ -113,11 +113,20 @@ impl Mounted {
         }
         let far = Prep::of(&stage);
         if self.slot.loading() {
-            if far < Prep::of(&self.slot) {
+            let was = Prep::of(&self.slot);
+            if far < was {
                 return;
             }
+            let goes_on = matches!(
+                (&self.slot, &stage),
+                (Slot::Fetching { .. }, Slot::Fetching { .. })
+            );
+            let moves_the_rail = !goes_on | (far != was);
             self.slot = stage;
             self.wake.send_replace(());
+            if !moves_the_rail {
+                return;
+            }
         } else if let Some((replacing, prep)) = &mut self.replacing
             && *replacing == generation
             && far > *prep
@@ -467,6 +476,15 @@ pub(super) enum Slot {
     Ready(Box<View>),
     Empty,
     Failed(Failure),
+}
+
+impl From<crate::backend::blobs::Arrived> for Slot {
+    fn from(now: crate::backend::blobs::Arrived) -> Self {
+        Slot::Fetching {
+            received: now.received,
+            total: now.total,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1092,7 +1110,7 @@ type ViewBytes =
     Result<Option<(crate::backend::blobs::Blob, &'static str)>, crate::backend::blobs::Fetch>;
 
 async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTiming)) {
-    use crate::backend::blobs::kept_bytes_each;
+    use crate::backend::blobs::{Arrived, kept_bytes_each};
     use crate::backend::views::{Component, view_in, view_of};
     let mut asked = Vec::new();
     for load in loads {
@@ -1108,16 +1126,12 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
     let Some(client) = asked.first().map(|asked| asked.4.clone()) else {
         return;
     };
-    let seats: Vec<_> = (asked.iter())
+    let seats: Arc<[_]> = (asked.iter())
         .map(|(load, _, code, ..)| (*code, load.seat.clone(), load.generation))
         .collect();
-    let fetching = |code: abi::BlobId| {
+    let arriving = move |code: abi::BlobId, now: Arrived| {
         for (_, seat, generation) in seats.iter().filter(|seat| seat.0 == code) {
-            let fetching = Slot::Fetching {
-                received: 0,
-                total: None,
-            };
-            lock(seat).show(*generation, fetching);
+            lock(seat).show(*generation, now.into());
         }
     };
     if let Some(components) = asked
@@ -1135,7 +1149,7 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
                 .map(|entry| (entry.2, entry.3))
                 .collect::<Vec<_>>();
             components
-                .read(&codes, kind, &fetching, |(code, bare), read| {
+                .read(&codes, kind, arriving.clone(), |(code, bare), read| {
                     let theirs = asked
                         .extract_if(.., |entry| entry.2 == code && entry.3 == bare)
                         .collect::<Vec<_>>();
@@ -1159,7 +1173,7 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
         }
     }
     let mut again = Vec::new();
-    kept_bytes_each(&client, &codes, &fetching, |code, bytes| {
+    kept_bytes_each(&client, &codes, arriving.clone(), |code, bytes| {
         let mut bytes = Some(bytes);
         let theirs: Vec<_> = asked.extract_if(.., |asked| asked.2 == code).collect();
         for (load, mut timing, _, bare, _) in theirs {
@@ -1176,7 +1190,7 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
     })
     .await;
     for (load, mut timing, code, bare) in again {
-        let view = view_of(&client, &code, bare, || fetching(code)).await;
+        let view = view_of(&client, &code, bare, || arriving(code, Arrived::default())).await;
         let done = caught(&load, &mut timing, |load, timing| {
             read_listing(load, timing, view)
         });

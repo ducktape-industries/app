@@ -4191,7 +4191,7 @@ impl Windows {
         };
         let stopped = self.seat_over_all(own, cx).is_some_and(|seat| {
             let standin = seat.read(cx).standin();
-            standin.is_some_and(|standin| !standin.loading)
+            standin.is_some_and(|standin| !standin.loads())
         });
         if stopped {
             return false;

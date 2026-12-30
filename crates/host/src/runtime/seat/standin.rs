@@ -1,16 +1,15 @@
-//! What a seat draws where its view is not: the shapes of a view on its way once that is a wait, whose
-//! stage is told and never drawn, or why there is none, with Try again where nothing else brings it. What
-//! a view marks busy goes on with that `Wait`, so shapes stand from the press until what was asked for.
+//! What a seat draws where its view is not: of a view on its way, once that is a wait, the step that brings
+//! it in its first row, by name and with how much of it is here, over the shapes of what comes; or why there
+//! is none, with Try again where nothing else brings it. What a view marks busy goes on with that `Wait`, so
+//! shapes stand from the press until what was asked for.
 use super::*;
 use crate::motion::Wait;
 use ducktape_locale::{Phrase, Tongue, Words};
-use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px};
+use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px, relative};
 use view_wire::methods::FrameLayout;
 
 pub(super) const TRY_AGAIN: Phrase = crate::sentences::try_again;
 const TRYING_AGAIN: Phrase = crate::sentences::trying_again;
-
-const OPENING: Phrase = crate::sentences::opening_screen;
 
 /// How many rows stand for a view on its way: more than a phone shows.
 pub(super) const ROWS: usize = 14;
@@ -54,21 +53,77 @@ fn down_the_pane() -> Div {
     div().size_full().overflow_hidden().flex().flex_col()
 }
 
-/// A view on its way, whatever it is, laid out as the views lay themselves out: its title, where the
-/// shell draws none over it, then a list's rows.
-fn a_view_to_come(cx: &App) -> Div {
+fn a_list_to_come(cx: &App) -> Div {
     use gpui_kit::ParentElement as _;
-    let is_titled_here = !crate::contract::os().facts().touch_first;
-    let heading = is_titled_here.then(|| ruled(48., cx).child(bar(TITLE, 16., cx)));
-    let shapes = down_the_pane().children(heading);
-    shapes.children(rows_to_come(cx))
+    down_the_pane().children(rows_to_come(cx))
 }
 
-fn a_frame_to_come(layout: FrameLayout) -> fn(&App) -> Div {
+fn a_frame_to_come(layout: FrameLayout) -> Div {
     use gpui_kit::ParentElement as _;
-    match layout {
-        FrameLayout::Fill => |cx| down_the_pane().children(rows_to_come(cx)),
+    let shapes: fn(&App) -> Div = match layout {
+        FrameLayout::Fill => a_list_to_come,
         FrameLayout::Flow | FrameLayout::Fit => |cx| div().p_2().child(bar(TITLE, 12., cx)),
+    };
+    div().size_full().child(crate::motion::pulses(shapes))
+}
+
+/// What brings a view on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Its code comes from the network: how much of it is here, in percent, once the network said its size.
+    Downloading(Option<u8>),
+    /// Its code is on this device.
+    Opening,
+}
+
+impl From<&Slot> for Step {
+    fn from(stage: &Slot) -> Self {
+        let &Slot::Fetching { received, total } = stage else {
+            return Step::Opening;
+        };
+        match total {
+            Some(total) if total <= received => Step::Opening,
+            total => Step::Downloading(total.map(|total| (received * 100 / total) as u8)),
+        }
+    }
+}
+
+impl Step {
+    fn of_a_screen(self) -> Phrase {
+        match self {
+            Step::Downloading(_) => phrase!(downloading_screen),
+            Step::Opening => phrase!(opening_screen),
+        }
+    }
+
+    fn of(self, view: Words, t: Tongue) -> Words {
+        match self {
+            Step::Downloading(_) => say!(t, downloading_view, view),
+            Step::Opening => say!(t, opening_view, view),
+        }
+    }
+
+    /// The first row of a view on its way: `said`, what of it is here, and the row's own rule filled as far.
+    fn row(self, said: Words, cx: &App) -> Div {
+        use gpui_kit::ParentElement as _;
+        use gpui_kit::component::ActiveTheme as _;
+        let theme = cx.theme();
+        let (tall, size) = match crate::contract::os().facts().touch_first {
+            true => (56., design::type_scale::touch::BODY),
+            false => (48., design::type_scale::BODY),
+        };
+        let line = div().flex().items_baseline().gap(px(12.));
+        let line = line.text_size(px(size as f32));
+        let line = line.child(div().flex_1().min_w_0().truncate().child(said));
+        let row = |line: Div| ruled(tall, cx).relative().child(line);
+        let Step::Downloading(Some(percent)) = self else {
+            return row(line);
+        };
+        let here = div().flex_none().text_color(theme.muted_foreground);
+        let filled = div().absolute().left_0().bottom(px(-1.)).h(px(2.));
+        let filled = filled.w(relative(f32::from(percent) / 100.));
+        row(line.child(here.child(Words::as_is(format!("{percent}%")))))
+            .child(filled.bg(theme.foreground))
     }
 }
 
@@ -78,9 +133,9 @@ fn a_frame_to_come(layout: FrameLayout) -> fn(&App) -> Div {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standin {
     pub title: Option<Phrase>,
-    /// Why there is no view; of a load its stage, which a screen reader is told and nobody sees.
+    /// Why there is no view; of a load, the step that brings it.
     pub words: Phrase,
-    pub loading: bool,
+    pub loading: Option<Step>,
     pub retry: bool,
     pub report: Option<String>,
 }
@@ -105,7 +160,7 @@ impl From<Phrase> for Standin {
         Standin {
             title: None,
             words,
-            loading: false,
+            loading: None,
             retry: false,
             report: None,
         }
@@ -128,45 +183,36 @@ impl From<&Failure> for Standin {
 
 impl From<&Slot> for Standin {
     fn from(stage: &Slot) -> Self {
-        Standin::on_its_way(match stage {
-            Slot::Fetching { .. } => phrase!(fetching_screen),
-            Slot::Compiling => phrase!(getting_screen_ready),
-            Slot::Listed => OPENING,
-            _ => phrase!(loading_screen),
-        })
+        Standin::on_its_way(stage.into())
     }
 }
 
 impl Standin {
-    fn on_its_way(stage: Phrase) -> Self {
+    fn on_its_way(step: Step) -> Self {
         Standin {
-            loading: true,
-            ..Standin::from(stage)
+            loading: Some(step),
+            ..Standin::from(step.of_a_screen())
         }
     }
 
-    /// `shapes`, which stand for a view on its way: unseen until that is a wait, and the load's stage
-    /// said in their place to a screen reader. No `seat` is there before the first draw of its page.
-    fn told_by(
-        &self,
-        shapes: impl Fn(&App) -> Div + 'static,
-        seat: Option<&Seat>,
-        wait: Option<&Wait>,
-        cx: &App,
-    ) -> AnyElement {
+    pub fn loads(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// `drawn`, which stands for a view on its way: unseen until that is a wait, and `said` in its place
+    /// to a screen reader, under `program`'s name where whoever draws it knows one.
+    fn told_by(said: Words, drawn: Div, program: Option<&str>, wait: Option<&Wait>) -> AnyElement {
         use gpui_kit::StatefulInteractiveElement as _;
         use gpui_kit::accesskit::Live;
         use gpui_kit::prelude::FluentBuilder as _;
         use gpui_kit::{InteractiveElement as _, ParentElement as _, Role};
         const STAGE: &str = "view-loading-stage";
-        let said = self.words.said(Tongue::of(cx));
         let stage = crate::a11y::live(div().id(STAGE), Role::Status, Live::Polite, said)
-            .when_some(seat, |stage, seat| {
-                let program = seat.program();
+            .when_some(program, |stage, program| {
                 stage.accessibility_id(crate::render::in_view(program, STAGE.to_owned()))
             })
             .size_full()
-            .child(crate::motion::pulses(shapes));
+            .child(drawn);
         #[cfg(test)]
         let stage = {
             use gpui_kit::test::TestSupportExt as _;
@@ -175,33 +221,85 @@ impl Standin {
         crate::motion::once_it_is_a_wait(div().size_full().child(stage), wait)
     }
 
-    fn in_its_pane(&self, seat: Option<&Seat>, cx: &App) -> AnyElement {
-        use gpui_kit::{InteractiveElement as _, ParentElement as _};
-        let pane = seat.map_or_else(|| "on-its-way".into(), Seat::ax_mark);
-        let shapes = self.told_by(a_view_to_come, seat, seat.map(Seat::waits), cx);
-        div().id(pane).size_full().child(shapes).into_any_element()
+    /// `step` in the first row, by the name of the program whose `view` it is, and under it the shapes of
+    /// a list, which is what most views open on.
+    fn down_from_the_step(
+        step: Step,
+        view: Option<(&crate::runtime::Network, &str)>,
+        wait: Option<&Wait>,
+        cx: &App,
+    ) -> AnyElement {
+        use gpui_kit::ParentElement as _;
+        let t = Tongue::of(cx);
+        let said = match view {
+            Some((network, program)) => step.of(network.label(program).said(t), t),
+            None => step.of_a_screen().said(t),
+        };
+        let shapes = div().flex_1().min_h(px(0.));
+        let shapes = shapes.child(crate::motion::pulses(a_list_to_come));
+        let drawn = down_the_pane().child(step.row(said.clone(), cx));
+        Self::told_by(
+            said,
+            drawn.child(shapes),
+            view.map(|(_, program)| program),
+            wait,
+        )
     }
 
-    /// What a pane draws of a view that runs and has drawn nothing yet, or whose `seat` is to come.
-    pub fn before_it_draws(seat: Option<&Seat>, cx: &App) -> AnyElement {
-        Standin::on_its_way(OPENING).in_its_pane(seat, cx)
+    fn named(step: Step, seat: &Seat, cx: &App) -> AnyElement {
+        let network = seat.network();
+        let view = Some((&*network, seat.program()));
+        Self::down_from_the_step(step, view, Some(seat.waits()), cx)
+    }
+
+    fn in_its_pane(step: Step, seat: &Seat, cx: &App) -> AnyElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _};
+        let pane = div().id(seat.ax_mark()).size_full();
+        pane.child(Self::named(step, seat, cx)).into_any_element()
+    }
+
+    /// What a pane draws of a view that runs and has drawn nothing yet.
+    pub fn before_it_draws(seat: &Seat, cx: &App) -> AnyElement {
+        Self::in_its_pane(Step::Opening, seat, cx)
+    }
+
+    /// What a page draws until its seat is there: the rows it draws of the seat's load, so nothing moves
+    /// as that comes. No `view` is known while the network has yet to say which one the page shows.
+    pub fn before_its_seat(view: Option<(&crate::runtime::Network, &str)>, cx: &App) -> AnyElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _};
+        let rows = Self::down_from_the_step(Step::Opening, view, None, cx);
+        div()
+            .id("on-its-way")
+            .size_full()
+            .child(rows)
+            .into_any_element()
     }
 
     /// What a frame draws where `seat`'s view is on its way: a list's rows down the box it fills, under
     /// the title its embedder draws, or one line where it stands as tall as its view, which may be no
-    /// taller.
+    /// taller. A download is named where a row of words fits, since that wait is the long one.
     pub fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
-        self.told_by(a_frame_to_come(layout), Some(seat), Some(seat.waits()), cx)
+        if let (Some(step @ Step::Downloading(_)), FrameLayout::Fill) = (self.loading, layout) {
+            return Self::named(step, seat, cx);
+        }
+        let said = self.words.said(Tongue::of(cx));
+        Self::told_by(
+            said,
+            a_frame_to_come(layout),
+            Some(seat.program()),
+            Some(seat.waits()),
+        )
     }
 
     pub(crate) fn before_its_frame_wakes(layout: FrameLayout, wait: &Wait, cx: &App) -> AnyElement {
-        Standin::on_its_way(OPENING).told_by(a_frame_to_come(layout), None, Some(wait), cx)
+        let said = Step::Opening.of_a_screen().said(Tongue::of(cx));
+        Self::told_by(said, a_frame_to_come(layout), None, Some(wait))
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so
-    /// it draws before any wasm exists: a view on its way stands as its
-    /// shapes, from the top of the full pane it will take, so nothing
-    /// moves when it seats, and a failed one
+    /// it draws before any wasm exists: a view on its way says its step
+    /// over its shapes, from the top of the full pane it will take, so
+    /// nothing moves when it seats, and a failed one
     /// says what failed and why in the pane's middle, as the design crate's
     /// empty state does. Try again asks
     /// the seat's view for again (`retry`) and so turns the seat; a failure
@@ -222,8 +320,8 @@ impl Standin {
             StatefulInteractiveElement as _,
         };
         let seat = entity.read(cx);
-        if self.loading {
-            return self.in_its_pane(Some(seat), cx);
+        if let Some(step) = self.loading {
+            return Self::in_its_pane(step, seat, cx);
         }
         let Standin {
             title,

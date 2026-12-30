@@ -1621,7 +1621,7 @@ fn a_frame_that_stops_tells_its_embedders_on_stopped_once(cx: &mut TestAppContex
     use super::super::standin::Standin;
     let (parent, child) = stopping_frame("frames-stops", Some(4), cx);
     let loading = Standin {
-        loading: true,
+        loading: Some(super::super::standin::Step::Opening),
         ..Standin::from(ducktape_locale::Phrase::as_is("loading"))
     };
     stand_in(&child, loading, cx);
@@ -1676,13 +1676,22 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
     let (parent, mut native) = opened(cx, &network, PARENT);
     assert_eq!(
         load_said(&mut native).as_deref(),
-        Some("Loading the screen…")
+        Some("Opening the screen…")
     );
     let child = seated(&shown(&parent, &native), &the_first_frame());
+    let half = Slot::Fetching {
+        received: 2,
+        total: Some(4),
+    };
+    stand_in(&child, Standin::from(&half), &mut native);
+    assert_eq!(
+        load_said(&mut native).as_deref(),
+        Some("Downloading Frames loads child")
+    );
     stand_in(&child, Standin::from(&Slot::Compiling), &mut native);
     assert_eq!(
         load_said(&mut native).as_deref(),
-        Some("Getting the screen ready…")
+        Some("Opening the screen…")
     );
     let failed = Standin::from(ducktape_locale::Phrase::as_is("out of fuel"));
     stand_in(&child, failed, &mut native);
@@ -1781,7 +1790,7 @@ fn a_frame_within_a_link_in_the_content_says_no_load(cx: &mut TestAppContext) {
     };
     let links = || filled_by("test:frames-links-child");
     let said = within(cx, composed_of(links()));
-    assert_eq!(said.as_deref(), Some("Loading the screen…"));
+    assert_eq!(said.as_deref(), Some("Opening the screen…"));
     assert_eq!(within(cx, links()), None);
 }
 

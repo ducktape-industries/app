@@ -51,6 +51,14 @@
     "Close",
     "닫기"
   ],
+  "connecting_to_host": [
+    "Connecting to {host}",
+    "{host}에 연결하는 중"
+  ],
+  "downloading_ducktape": [
+    "Downloading Ducktape",
+    "Ducktape를 내려받는 중"
+  ],
   "ducktape_is_updating": [
     "Ducktape is updating. Close its other tabs to go on.",
     "Ducktape를 업데이트하고 있습니다. 열려 있는 다른 Ducktape 탭을 닫으면 이어집니다."
@@ -82,10 +90,6 @@
   "key_has_no_public_half": [
     "This browser's key has no public half it can read: {why}",
     "이 브라우저의 키에서 공개 키를 읽지 못했습니다: {why}"
-  ],
-  "loading_ducktape": [
-    "Loading Ducktape",
-    "Ducktape를 불러오는 중"
   ],
   "name_could_not_be_opened": [
     "{name} could not be opened. Add it again.",
@@ -123,6 +127,10 @@
     "Passkeys don't work at this address. They do in the desktop app.",
     "이 주소에서는 패스키를 쓸 수 없습니다. 데스크톱 앱에서는 쓸 수 있습니다."
   ],
+  "percent_of_size_here": [
+    "{percent}% of {size} MB",
+    "{size} MB 중 {percent}%"
+  ],
   "reload": [
     "Reload",
     "새로 고침"
@@ -146,6 +154,14 @@
   "screen_reader_support_is_on": [
     "Screen reader support is on",
     "스크린 리더 지원을 켰습니다"
+  ],
+  "signing_in": [
+    "Signing in",
+    "로그인하는 중"
+  ],
+  "starting_ducktape": [
+    "Starting Ducktape",
+    "Ducktape를 시작하는 중"
   ],
   "this_browser_cant_tell_which": [
     "This browser can't tell which network its key is for: {error}",

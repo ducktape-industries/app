@@ -21,10 +21,15 @@ use gpui_kit::{
 use std::rc::Rc;
 
 /// What the seat shows: its standin (a load, a failure, a stopped view)
-/// over any tree it keeps, else its tree, else the shapes a load stands as.
-pub fn body(seat: Option<&Entity<Seat>>, cx: &App) -> AnyElement {
+/// over any tree it keeps, else its tree, else what a load stands as. `view` says whose it is to be
+/// while no seat is there to say it.
+pub fn body(
+    seat: Option<&Entity<Seat>>,
+    view: Option<(&Network, &'static str)>,
+    cx: &App,
+) -> AnyElement {
     let Some(entity) = seat else {
-        return Standin::before_it_draws(None, cx);
+        return Standin::before_its_seat(view, cx);
     };
     let seat = entity.read(cx);
     match (seat.standin(), seat.tree()) {
@@ -39,7 +44,7 @@ pub fn body(seat: Option<&Entity<Seat>>, cx: &App) -> AnyElement {
                 .children(seat.notice().element(entity.clone(), cx))
                 .into_any_element()
         }
-        (None, None) => Standin::before_it_draws(Some(seat), cx),
+        (None, None) => Standin::before_it_draws(seat, cx),
     }
 }
 

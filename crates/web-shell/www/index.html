@@ -21,9 +21,13 @@
       /* tokens */
       body { overflow: hidden; width: 100vw; height: 100vh; background: var(--background); }
       body > canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
-      #loading { position: fixed; inset: 0; display: flex; flex-direction: column; gap: var(--inset); align-items: center; justify-content: center; padding: var(--inset); text-align: center; color: var(--muted); font: var(--body) system-ui, sans-serif; }
-      #loading::before { content: ""; width: var(--ring); height: var(--ring); border: var(--ring-width) solid var(--border); border-top-color: var(--muted); border-radius: var(--pill); animation: turning 1s linear infinite; }
-      @media (prefers-reduced-motion: reduce) { #loading::before { animation: none; } }
+      #loading { position: fixed; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding: var(--ring); background: var(--background); color: var(--foreground); font: var(--body)/1.5 system-ui, sans-serif; }
+      #now { display: flex; gap: var(--inset); align-items: baseline; width: 100%; max-width: 320px; padding-bottom: var(--gap); font-weight: 500; background: linear-gradient(var(--foreground) 0 0) 0 100% / var(--here, 0%) 2px no-repeat, linear-gradient(var(--border) 0 0) 0 100% / 100% 1px no-repeat; }
+      #step { flex: 1; min-width: 0; }
+      #much { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+      #much:empty { align-self: center; width: var(--circle); height: var(--circle); border: var(--ring-width) solid var(--border); border-top-color: var(--muted); border-radius: var(--pill); animation: turning 1s linear infinite; }
+      @media (pointer: coarse) { #loading { font-size: var(--text); } }
+      @media (prefers-reduced-motion: reduce) { #much:empty { animation: none; } }
       @keyframes turning { to { transform: rotate(1turn); } }
       #unread { position: fixed; inset: 0; display: flex; flex-direction: column; gap: var(--inset); align-items: center; justify-content: center; padding: var(--ring); text-align: center; background: var(--background); color: var(--foreground); font: var(--text)/1.5 system-ui, sans-serif; }
       #unread h1 { font-size: var(--title); font-weight: 600; }
@@ -36,14 +40,47 @@
     </style>
   </head>
   <body>
-    <div id="loading" role="status"></div>
-    <script type="module">
+    <div id="loading"><div id="now"><span id="step" role="status"></span><span id="much" aria-hidden="true"></span></div></div>
+    <script>
       const words = /* words */;
       const wanted = (navigator.languages ?? [navigator.language]).map((tag) => tag.split(/[-_]/)[0].toLowerCase());
       const said = wanted.find((language) => language === "en" || language === "ko") === "ko" ? words.ko : words.en;
-      document.getElementById("loading").setAttribute("aria-label", said.loading);
-      import("/app/ducktape_web_shell.js")
-        .then(({ default: init }) => init())
+      const step = (words) => {
+        document.getElementById("step").textContent = words;
+        document.getElementById("much").textContent = "";
+        document.getElementById("now").removeAttribute("style");
+      };
+      step(said.starting);
+    </script>
+    <script type="module">
+      const code = "/app/ducktape_web_shell_bg.wasm";
+      const whole = 0;
+      const kept = () => fetch(code, { cache: "only-if-cached", mode: "same-origin" }).then((answer) => (answer.ok ? answer : null), () => null);
+      const downloaded = async () => {
+        step(said.downloading);
+        const answer = await fetch(code);
+        if (answer.ok) count(answer.clone()).catch(() => {});
+        return answer;
+      };
+      // How much of it is here is counted unpacked, as it comes, and its size is what crosses the network, as its server says it.
+      const count = async (answer) => {
+        const size = Number(answer.headers.get("content-length"));
+        const much = size ? said.of.replace("{size}", Math.round(size / 1e6)) : "{percent}%";
+        const pieces = answer.body.getReader();
+        for (let here = 0, shown; ; ) {
+          const percent = Math.floor((100 * here) / whole);
+          if (percent !== shown) {
+            document.getElementById("much").textContent = much.replace("{percent}", percent);
+            document.getElementById("now").style.setProperty("--here", `${percent}%`);
+            shown = percent;
+          }
+          const { done, value } = await pieces.read();
+          if (done) return step(said.starting);
+          here += value.length;
+        }
+      };
+      Promise.all([import("/app/ducktape_web_shell.js"), kept().then((answer) => answer ?? downloaded())])
+        .then(([{ default: init }, module_or_path]) => init({ module_or_path }))
         .catch((error) => {
           document.getElementById("loading")?.remove();
           if (document.getElementById("stopped")) return;

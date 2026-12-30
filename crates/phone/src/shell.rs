@@ -2095,7 +2095,7 @@ impl Root {
         let has_a_screen = !self.panes.showing(program, route, stack).is_empty();
         let stopped = self.seat_over_all(cx).is_some_and(|seat| {
             let standin = seat.read(cx).standin();
-            standin.is_some_and(|standin| !standin.loading)
+            standin.is_some_and(|standin| !standin.loads())
         });
         if has_a_screen | stopped | self.is_the_screen_covered(cx) {
             return None;
@@ -3532,12 +3532,13 @@ impl Root {
                 let seat = self.shared.seats.read(cx).seat(instance);
                 running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let row = home::row_of(self.drawn.rows(cx), program);
-                let body = running::body(seat.as_ref(), cx);
+                let network = &*self.shared.net.network;
+                let body = running::body(seat.as_ref(), Some((network, program)), cx);
                 let drawn = (seat.as_ref()).filter(|seat| seat.read(cx).standin().is_none());
                 let held = drawn.is_some_and(|seat| running::holds_the_controls(seat, cx));
                 let title = (!held).then(|| {
                     let name = home::name_in(row.as_ref(), program).said(Tongue::of(cx));
-                    let view = (&*self.shared.net.network, program, instance);
+                    let view = (network, program, instance);
                     running::title_row(name, seat.as_ref(), view, &self.controls, palette, cx)
                 });
                 let body = safe()
@@ -3617,7 +3618,8 @@ impl Root {
                 let risen = seat.as_ref().and_then(|seat| running::risen(seat, cx));
                 running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let header = networks::header(&shown, under, false, risen, palette, window, cx);
-                let body = running::body(seat.as_ref(), cx);
+                let view = main.map(|(program, _)| (&*self.shared.net.network, program));
+                let body = running::body(seat.as_ref(), view, cx);
                 let body = div().flex_1().min_h_0().child(body);
                 let tab = div().flex_1().min_h_0().flex().flex_col();
                 let refusal = (shown.heading.refused())
@@ -3652,7 +3654,8 @@ impl Root {
                     .is_some_and(|seat| running::is_drawn(seat, cx));
                 let header =
                     (!is_drawn).then(|| home::notices_on_their_way(&shown.heading, palette, cx));
-                let body = running::body(seat.as_ref(), cx);
+                let view = notices.map(|(program, _)| (&*self.shared.net.network, program));
+                let body = running::body(seat.as_ref(), view, cx);
                 div()
                     .flex_1()
                     .min_h_0()

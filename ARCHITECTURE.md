@@ -331,7 +331,10 @@ programs and then moves the pin here.
   the pane. A pane that went to another window is drawn there alone.
 - **One wait.** What stands for a thing on its way is unseen for a moment, since
   one that comes sooner needs no sign. A screen's is seen whole from then on, since
-  what stood there goes with that frame; a part's fades in. A screen has several in
+  what stood there goes with that frame; a part's fades in. Of a screen whose code is
+  on its way it says so in words, in the first row over the shapes of what comes:
+  whose code is downloaded and how much of it is here, then that it opens
+  (`Standin`, `crates/host/src/runtime/seat/standin.rs`). A screen has several in
   turn: its view's load, what the view reads, a view framed in it as a part that
   loads or is sent on (`Parent::has_it_wait_too`). A person waits for them once, so
   they share one `Wait` (`crates/host/src/motion.rs`) from the press until the

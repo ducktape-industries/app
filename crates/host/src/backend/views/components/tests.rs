@@ -30,7 +30,7 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     let reader = Components::new(client.clone(), "trusted-cache-test", false);
     index(&reader, code, offset, 4);
     let bytes = reader
-        .one(code, false, Component::View, |_| {})
+        .one(code, false, Component::View, |_, _| {})
         .await
         .unwrap()
         .unwrap()
@@ -43,13 +43,13 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     assert!(node.asked.lock().unwrap().is_empty());
     assert!(
         reader
-            .one(code, true, Component::Face, |_| {})
+            .one(code, true, Component::Face, |_, _| {})
             .await
             .unwrap()
             .is_none()
     );
     reader
-        .one(code, false, Component::View, |_| {})
+        .one(code, false, Component::View, |_, _| {})
         .await
         .unwrap();
     assert_eq!(node.ranges.lock().unwrap().len(), 1);
@@ -60,7 +60,7 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     std::fs::write(path, b"EVIL").unwrap();
     let checked = Components::new(client.clone(), "trusted-cache-test", true);
     let bytes = checked
-        .one(code, false, Component::View, |_| {})
+        .one(code, false, Component::View, |_, _| {})
         .await
         .unwrap()
         .unwrap()
@@ -90,12 +90,12 @@ async fn a_cut_keeps_received_bytes_and_retries_only_the_missing_suffix() {
     index(&reader, code, offset, 4);
     assert!(
         reader
-            .one(code, false, Component::View, |_| {})
+            .one(code, false, Component::View, |_, _| {})
             .await
             .is_err()
     );
     let bytes = reader
-        .one(code, false, Component::View, |_| {})
+        .one(code, false, Component::View, |_, _| {})
         .await
         .unwrap()
         .unwrap()
@@ -119,14 +119,14 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
         .insert(code, SectionLayout::NoModule);
     assert!(
         reader
-            .one(code, false, Component::View, |_| {})
+            .one(code, false, Component::View, |_, _| {})
             .await
             .unwrap()
             .is_none()
     );
     assert!(
         reader
-            .one(code, true, Component::Face, |_| {})
+            .one(code, true, Component::Face, |_, _| {})
             .await
             .unwrap()
             .is_none()
@@ -134,7 +134,7 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
     index(&reader, code, u64::MAX, 4);
     assert!(
         reader
-            .one(code, false, Component::View, |_| {})
+            .one(code, false, Component::View, |_, _| {})
             .await
             .is_err()
     );
@@ -143,7 +143,7 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
     index(&reader, code, offset, 0);
     assert!(
         reader
-            .one(code, false, Component::View, |_| {})
+            .one(code, false, Component::View, |_, _| {})
             .await
             .unwrap()
             .unwrap()
@@ -187,7 +187,7 @@ async fn a_codes_layout_outlives_an_index_without_it_and_goes_with_a_list_withou
     index(&reader, code, offset, 4);
     let newer = BlobId::Sha256([9; 32]);
     reader.take_layouts([(newer, SectionLayout::NoModule)]);
-    let read = reader.one(code, false, Component::View, |_| {}).await;
+    let read = reader.one(code, false, Component::View, |_, _| {}).await;
     assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
     let listed = crate::backend::views::Kept {
         programs: vec![crate::backend::views::Program {
@@ -201,7 +201,7 @@ async fn a_codes_layout_outlives_an_index_without_it_and_goes_with_a_list_withou
     reader.keep(listed, Default::default()).await;
     assert_eq!(
         reader
-            .one(code, false, Component::Schema, |_| {})
+            .one(code, false, Component::Schema, |_, _| {})
             .await
             .err(),
         Some(Fetch::NotHeld),
@@ -226,7 +226,7 @@ async fn what_a_read_ahead_did_not_bring_is_asked_of_the_node_by_the_next_read()
 
     let (holds_it, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
     reader.client = client;
-    let read = reader.one(code, false, Component::View, |_| {}).await;
+    let read = reader.one(code, false, Component::View, |_, _| {}).await;
     assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
     let ahead = reader.prefetch(&twice, Component::View).await;
     assert!(ahead[&(code, false)].is_ok());
@@ -235,6 +235,41 @@ async fn what_a_read_ahead_did_not_bring_is_asked_of_the_node_by_the_next_read()
         &asked,
         "what came is kept"
     );
+}
+
+#[tokio::test]
+async fn a_part_tells_how_much_of_it_is_here_and_waits_for_no_whole_blob_beside_it() {
+    use noded_client::wire::route;
+    use std::sync::Arc;
+    let (code, bytes, offset) = program();
+    let (alone, whole) = framed("a view whose blob holds nothing else");
+    let _ = std::fs::remove_file(blobs::kept_path(&alone));
+    let served = [(code, bytes), (alone, whole)];
+    let (node, client) = Served::serving(&served, (route::BLOBS, alone), false).await;
+    let reader = Components::new(client, "side-by-side", false);
+    index(&reader, code, offset, 4);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hears = heard.clone();
+    let mut came = Vec::new();
+    let codes = [(alone, true), (code, false)];
+    let read = reader.read(
+        &codes,
+        Component::View,
+        move |of, now| hears.lock().unwrap().push((of, now)),
+        |(read, _), _| {
+            came.push(read);
+            node.release.add_permits(1);
+        },
+    );
+    read.await;
+    assert_eq!(came, [code, alone]);
+    let whole = Arrived {
+        received: 4,
+        total: Some(4),
+    };
+    let mut heard = heard.lock().unwrap().clone();
+    heard.retain(|(of, _)| *of == code);
+    assert_eq!(heard, [Arrived::default(), whole].map(|now| (code, now)));
 }
 
 struct LostHere;
@@ -269,10 +304,17 @@ async fn a_section_this_device_lost_takes_none_that_comes_after_it_along() {
     let range = reader.range(code, &section);
     let both = [(code, offset, 4); 2];
     let mut stream = reader.client.blob_ranges_stream(&both).await.unwrap();
-    let lost = arrived(&mut stream, &range, 0, Box::new(LostHere)).await;
+    let lost = arrived(
+        &mut stream,
+        &range,
+        0,
+        Box::new(LostHere),
+        &Default::default(),
+    )
+    .await;
     assert!(matches!(lost, Ok(Err(Fetch::Unreadable(_)))));
     let (so_far, landing) = blobs::store().resume(&range.path, range.len).await;
-    let next = arrived(&mut stream, &range, so_far, landing).await;
+    let next = arrived(&mut stream, &range, so_far, landing, &Default::default()).await;
     assert_eq!(&*next.unwrap().unwrap(), b"VIEW");
 }
 
@@ -288,8 +330,8 @@ async fn sections_survive_an_unavailable_cache_and_share_the_received_bytes() {
     index(&reader, code, offset, 4);
     reader.prefetch(&[(code, false)], Component::View).await;
     let (left, right) = futures::join!(
-        reader.one(code, false, Component::View, |_| {}),
-        reader.one(code, false, Component::View, |_| {})
+        reader.one(code, false, Component::View, |_, _| {}),
+        reader.one(code, false, Component::View, |_, _| {})
     );
     for read in [left, right] {
         assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
@@ -303,8 +345,8 @@ async fn sections_survive_an_unavailable_cache_and_share_the_received_bytes() {
         index(source, code, offset, 4);
     }
     let (left, right) = futures::join!(
-        other.one(code, false, Component::View, |_| {}),
-        another.one(code, false, Component::View, |_| {})
+        other.one(code, false, Component::View, |_, _| {}),
+        another.one(code, false, Component::View, |_, _| {})
     );
     for read in [left, right] {
         assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
@@ -325,7 +367,7 @@ async fn a_section_survives_failure_to_publish_its_cache_file() {
         .join(format!("{}-{offset}-4", VIEW_SECTION));
     std::fs::create_dir_all(&path).unwrap();
     let read = reader
-        .one(code, false, Component::View, |_| {})
+        .one(code, false, Component::View, |_, _| {})
         .await
         .unwrap()
         .unwrap()
@@ -340,15 +382,22 @@ async fn a_section_survives_failure_to_publish_its_cache_file() {
 }
 
 async fn told(reader: &Components, code: BlobId) -> (Vec<BlobId>, Vec<&'static str>) {
-    let (mut asked, mut from) = (Vec::new(), Vec::new());
+    let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let asks = asked.clone();
+    let mut from = Vec::new();
     reader
         .read(
             &[(code, false)],
             Component::View,
-            |code| asked.push(code),
+            move |code, now| {
+                if now == Arrived::default() {
+                    asks.lock().unwrap().push(code);
+                }
+            },
             |_, read| from.push(read.unwrap().unwrap().1),
         )
         .await;
+    let asked = std::mem::take(&mut *asked.lock().unwrap());
     (asked, from)
 }
 
@@ -359,15 +408,13 @@ async fn only_a_section_the_disk_lacks_is_told_as_asked_of_the_node() {
     let first = Components::new(client.clone(), "told-sections-test", false);
     let _ = std::fs::remove_dir_all(&first.root);
     index(&first, code, offset, 4);
-    let mut asked = Vec::new();
-    let read = first.one(code, false, Component::View, |code| asked.push(code));
-    assert!(read.await.unwrap().is_some());
-    assert_eq!(asked, vec![code]);
-    assert_eq!(
-        told(&first, code).await.0,
-        Vec::<BlobId>::new(),
-        "a read kept in memory was told as a fetch"
-    );
+    assert_eq!(told(&first, code).await, (vec![code], vec!["node"]));
+    let view = Component::View;
+    let read = first.one(code, false, view, |_, _| {}).await;
+    assert!(read.unwrap().is_some());
+    let told_as_a_fetch = "a read kept in memory was told as a fetch";
+    let kept = first.one(code, false, view, move |_, _| panic!("{told_as_a_fetch}"));
+    assert!(kept.await.unwrap().is_some());
     let again = Components::new(client, "told-sections-test", false);
     index(&again, code, offset, 4);
     let read = told(&again, code).await;

@@ -15,6 +15,7 @@ mod account;
 mod chain;
 mod down;
 mod endings;
+mod first_step;
 mod founding;
 mod halo;
 mod known;
@@ -43,6 +44,7 @@ pub use account::{
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};
 pub use endings::Endings;
+pub use first_step::FirstStep;
 pub use founding::{
     Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingState, Heard,
     Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, code_kept_for,

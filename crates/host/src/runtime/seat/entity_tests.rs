@@ -707,7 +707,7 @@ fn a_load_landing_replaces_the_standin_without_a_frame_loop(cx: &mut TestAppCont
     };
     draw(&mut native);
     assert!(
-        seat.read_with(&native, |seat, _| seat.standin().is_some_and(|s| s.loading)),
+        seat.read_with(&native, |seat, _| seat.standin().is_some_and(|s| s.loads())),
         "a seat with nothing in it shows the load"
     );
     assert_eq!(
@@ -790,14 +790,58 @@ fn a_load_is_seen_once_it_is_a_wait_and_no_stage_starts_it_again(cx: &mut TestAp
     mounted.lock().unwrap().show(0, stage);
     native.run_until_parked();
     fills_after(60, &mut native);
-    let bars = 1 + 2 * standin::ROWS;
+    let bars = 2 * standin::ROWS;
     let rules = 1 + standin::ROWS;
     let seen = fills_after(100, &mut native);
     assert_eq!(
         seen,
         bars + rules,
-        "a title, then the rows' names and captions, each over its rule"
+        "the step's row, then the rows' names and captions, each over its rule"
     );
+}
+
+/// A page whose seat is to come.
+struct Page(Arc<crate::runtime::Network>, Option<&'static str>);
+
+impl Render for Page {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        let view = self.1.map(|program| (&*self.0, program));
+        standin::Standin::before_its_seat(view, cx)
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_draws_its_views_load_before_the_seat_is_there(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    const PROGRAM: &str = "before-its-seat-test";
+    let network = crate::runtime::Network::new();
+    let (_seat, _, mut seated) = open(&network, cx, PROGRAM, false);
+    let tall_enough_for_every_row = size(px(400.), px(800.));
+    let mut page = |program| {
+        let page = Page(network.clone(), program);
+        let window = cx.open_window(tall_enough_for_every_row, |_, _| page);
+        VisualTestContext::from_window(window.into(), cx)
+    };
+    let (mut named, mut unnamed) = (page(Some(PROGRAM)), page(None));
+    let drawn = |native: &mut VisualTestContext| {
+        native.simulate_resize(tall_enough_for_every_row);
+        fills_after(0, native);
+        fills_after(400, native);
+        let fills = fills_after(400, native);
+        let said = native.update(|window, _| {
+            let stage = window.try_find("view-loading-stage");
+            stage.and_then(|stage| stage.label().map(str::to_owned))
+        });
+        (fills, said.expect("a load is told"))
+    };
+    let of_its_seat = drawn(&mut seated);
+    assert_eq!(drawn(&mut named), of_its_seat);
+    let before_it_is_known = (of_its_seat.0, "Opening the screen…".to_owned());
+    assert_eq!(drawn(&mut unnamed), before_it_is_known);
 }
 
 #[gpui_kit::test]
@@ -868,7 +912,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     let words = |native: &TestAppContext| {
         seat.read_with(native, |seat, _| seat.standin().map(|s| s.words.english()))
     };
-    assert_eq!(words(&native).as_deref(), Some("Loading the screen…"));
+    assert_eq!(words(&native).as_deref(), Some("Opening the screen…"));
 
     mounted.lock().unwrap().show(
         0,
@@ -880,7 +924,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 1);
     assert_eq!(notifies.get(), 1);
-    assert_eq!(words(&native).as_deref(), Some("Fetching the screen…"));
+    assert_eq!(words(&native).as_deref(), Some("Downloading the screen…"));
 
     mounted.lock().unwrap().show(0, Slot::Listed);
     native.run_until_parked();
@@ -891,8 +935,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     mounted.lock().unwrap().show(0, Slot::Compiling);
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 3);
-    assert_eq!(notifies.get(), 3);
-    assert_eq!(words(&native).as_deref(), Some("Getting the screen ready…"));
+    assert_eq!(notifies.get(), 2, "it opens still");
 
     // Retry: the load it starts fails at once (no node), so its signal and
     // the install's coalesce into the one turn the retry is
@@ -3725,7 +3768,7 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
     native.run_until_parked();
     let loading = |native: &VisualTestContext| {
-        seat.read_with(native, |s, _| s.standin().is_some_and(|s| s.loading))
+        seat.read_with(native, |s, _| s.standin().is_some_and(|s| s.loads()))
     };
     assert_eq!(pump.held_kinds(), ["Seated"]);
     assert!(loading(&native), "no stand-in while the seating is out");
@@ -3741,7 +3784,7 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
     assert!(matches!(lock(&mounted).slot, Slot::Failed(..)));
     let standin = seat.read_with(&native, |s, _| s.standin().cloned());
     assert!(
-        standin.as_ref().is_some_and(|s| s.retry && !s.loading),
+        standin.as_ref().is_some_and(|s| s.retry && !s.loads()),
         "{standin:?}"
     );
 }

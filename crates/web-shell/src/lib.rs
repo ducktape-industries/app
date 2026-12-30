@@ -11,6 +11,8 @@ mod icons;
 #[cfg(target_family = "wasm")]
 mod node;
 #[cfg(target_family = "wasm")]
+mod opening;
+#[cfg(target_family = "wasm")]
 mod os;
 #[cfg(target_family = "wasm")]
 mod page;

@@ -413,16 +413,18 @@ fn why_a_view_is_not_there_is_said_in_both_languages() {
     }
 }
 
-/// Its bytes come in their hundreds and move nothing: a reader is told the stage once.
+/// Its bytes come in their hundreds, and what stands moves by the percent alone.
 #[test]
-fn a_screen_on_its_way_is_told_by_its_stage_alone() {
-    let on_its_way = |received| {
-        let total = Some(4_000_000);
-        standin::Standin::from(&Slot::Fetching { received, total })
-    };
-    let [early, late] = [12_000, 3_000_000].map(on_its_way);
-    assert_eq!(early, late);
-    assert_eq!(early.words.english(), "Fetching the screen…");
+fn a_download_moves_what_stands_once_a_percent() {
+    use standin::Step;
+    let on_its_way = |received, total| standin::Standin::from(&Slot::Fetching { received, total });
+    let of_four_million = |received| on_its_way(received, Some(4_000_000));
+    assert_eq!(of_four_million(12_000), of_four_million(30_000));
+    let step = |standin: standin::Standin| standin.loading;
+    assert_eq!(step(on_its_way(0, None)), Some(Step::Downloading(None)));
+    let most_of_it = step(of_four_million(3_000_000));
+    assert_eq!(most_of_it, Some(Step::Downloading(Some(75))));
+    assert_eq!(step(of_four_million(4_000_000)), Some(Step::Opening));
 }
 
 /// A view that fails to load is held off under the blob the roster names,

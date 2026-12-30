@@ -127,7 +127,7 @@ impl Screen {
     }
 
     fn is_on_its_way(&self) -> bool {
-        let loads = |seat: &Seat| seat.standin().is_some_and(|standin| standin.loading);
+        let loads = |seat: &Seat| seat.standin().is_some_and(|standin| standin.loads());
         self.seat.read_with(&self.native, |seat, _| loads(seat))
     }
 

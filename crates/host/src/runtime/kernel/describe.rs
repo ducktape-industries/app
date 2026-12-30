@@ -230,7 +230,7 @@ pub(super) async fn weighed(node: &Node, signing: &Signing) -> Result<Weighed, w
 /// sent while no node is reached by it.
 pub(in crate::runtime) async fn read_ahead(components: Arc<Components>, code: abi::BlobId) {
     let read = components
-        .one(code, false, Component::Warning, |_| {})
+        .one(code, false, Component::Warning, |_, _| {})
         .await;
     if let Err(error) = read {
         tracing::info!(
@@ -261,7 +261,7 @@ async fn module(
         components
             .indexed(&code, &node.network, &*node.signer())
             .await?;
-        let Some((section, _)) = components.one(code, false, kind, |_| {}).await? else {
+        let Some((section, _)) = components.one(code, false, kind, |_, _| {}).await? else {
             return Ok(None);
         };
         let read = rt::task::blocking(move || {

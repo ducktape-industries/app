@@ -39,7 +39,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
         .read_with(&native, |seats, _| seats.seat(pane.instance))
         .expect("the pane's seat is placed");
     assert!(
-        seat.read_with(&native, |seat, _| seat.standin().is_some_and(|s| s.loading)),
+        seat.read_with(&native, |seat, _| seat.standin().is_some_and(|s| s.loads())),
         "the pane shows the load"
     );
 

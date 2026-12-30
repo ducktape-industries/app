@@ -2,7 +2,7 @@
 # Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
 # shell and, built apart so it stays small, what the push worker reads a push with (crates/wake-web), each with the `web`
 # profile for wasm32, wasm-bindgen's glue (the lock's version, installed when missing), wasm-opt -Oz, the page (its index
-# printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service workers, manifest and
+# printed by the crate's ducktape-web-page, the design tokens and its words filled in, and here the module's name and size), its service workers, manifest and
 # icons, the artifact origin's loader, worker and policy (artifact/, the last two printed the same way; the node sends the
 # policy with every answer of that origin), the sentences a network may word (sentences.json), and a brotli and a gzip copy beside each file. grammars/ holds the packed
 # grammars the page fetches one by one (assets/grammars), with no smaller copy to make. commit.txt names the commit it
@@ -47,8 +47,9 @@ packed ducktape-web-shell ducktape_web_shell web
 grep -q "$wasm" "$out/$script"
 grep -q "\./$snippets/" "$out/$script"
 written() { cargo run --locked --quiet -p ducktape-web-shell --bin ducktape-web-page "$1"; }
-written index.html | sed "s#/ducktape_web_shell\.js#/$script#" > "$out/index.html"
-grep -q "/$script" "$out/index.html"
+whole="const whole = $(wc -c < "$out/$wasm");"
+written index.html | sed "s#/ducktape_web_shell\.js#/$script#; s#/ducktape_web_shell_bg\.wasm#/$wasm#; s#const whole = 0;#$whole#" > "$out/index.html"
+for named in "/$script" "/$wasm" "$whole"; do grep -qF "$named" "$out/index.html"; done
 packed ducktape-wake-web ducktape_wake_web no-modules
 sed "s#ducktape_wake_web\.js#$script#; s#ducktape_wake_web_bg\.wasm#$wasm#" crates/web-shell/www/push.js > "$out/push.js"
 grep -q "\"$script\"" "$out/push.js"

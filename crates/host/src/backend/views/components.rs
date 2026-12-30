@@ -1,7 +1,7 @@
 //! Connection-owned program-section sources and their separately namespaced raw section cache. An
 //! answer is kept in hand until the list is read again; a failure is its caller's alone, and the next read asks the node.
 use super::{RpcClient, VIEW_SECTION};
-use crate::backend::blobs::{self, Blob, Fetch, Incoming};
+use crate::backend::blobs::{self, Arrived, Blob, Fetch, Incoming};
 use abi::BlobId;
 use programs::{CodeSection, PageRequest, Query, Reply, SectionLayout};
 use std::collections::{BTreeMap, BTreeSet};
@@ -232,10 +232,7 @@ impl Components {
     async fn placed(&self, code: BlobId, section: &CodeSection) -> Result<Blob, Fetch> {
         let mut read = Err(Fetch::NotHeld);
         let range = self.range(code, section);
-        read_ranges(&self.client, vec![range], &mut |_| {}, &mut |_, came| {
-            read = came
-        })
-        .await;
+        read_ranges(&self.client, vec![range], |_, _| {}, |_, came| read = came).await;
         let (section, _) = read?.ok_or(Fetch::NotHeld)?;
         Ok(section)
     }
@@ -304,7 +301,7 @@ impl Components {
         self.read(
             codes,
             kind,
-            |_| {},
+            |_, _| {},
             |code, read| {
                 if let Ok(answer) = &read {
                     self.keep_answer((code.0, code.1, kind), answer.clone());
@@ -331,13 +328,13 @@ impl Components {
         code: BlobId,
         bare: bool,
         kind: Component,
-        asking: impl FnMut(BlobId),
+        arriving: impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static,
     ) -> Read {
         if let Some(answer) = self.kept_answer(&(code, bare, kind)) {
             return Ok(answer);
         }
         let mut read = Err(Fetch::NotHeld);
-        self.read(&[(code, bare)], kind, asking, |_, result| read = result)
+        self.read(&[(code, bare)], kind, arriving, |_, result| read = result)
             .await;
         if let Ok(Some(part)) = &read {
             self.keep_answer((code, bare, kind), Some(part.clone()));
@@ -345,16 +342,19 @@ impl Components {
         read
     }
 
+    /// `kind`'s part of each of `codes`, in the order they come: the whole blobs and the parts of others are read side
+    /// by side, so none waits for one it has nothing to do with. `arriving` hears of what the node is asked for.
     pub async fn read(
         &self,
         codes: &[(BlobId, bool)],
         kind: Component,
-        mut asking: impl FnMut(BlobId),
-        mut each: impl FnMut((BlobId, bool), Read),
+        arriving: impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static,
+        each: impl FnMut((BlobId, bool), Read),
     ) {
         let mut whole = Vec::new();
         let mut ranges = Vec::new();
-        let mut done = |code, result| each(code, result);
+        let each = Mutex::new(each);
+        let done = |code, result| (each.lock().unwrap_or_else(|p| p.into_inner()))(code, result);
         for &(code, bare) in codes {
             if let Some(answer) = self.kept_answer(&(code, bare, kind)) {
                 done((code, bare), Ok(answer));
@@ -396,21 +396,21 @@ impl Components {
                 ids.push(*code);
             }
         }
-        blobs::kept_bytes_each(&self.client, &ids, &mut asking, |code, result| {
-            for (_, bare) in whole.iter().filter(|(id, _)| *id == code) {
-                done(
-                    (code, *bare),
-                    result
-                        .clone()
-                        .map(|(blob, from)| kind.of(blob, *bare).map(|blob| (blob, from))),
-                );
-            }
-        })
-        .await;
-        read_ranges(&self.client, ranges, &mut asking, &mut |code, read| {
+        let whole_blobs =
+            blobs::kept_bytes_each(&self.client, &ids, arriving.clone(), |code, result| {
+                for (_, bare) in whole.iter().filter(|(id, _)| *id == code) {
+                    done(
+                        (code, *bare),
+                        result
+                            .clone()
+                            .map(|(blob, from)| kind.of(blob, *bare).map(|blob| (blob, from))),
+                    );
+                }
+            });
+        let parts = read_ranges(&self.client, ranges, arriving, |code, read| {
             done((code, false), read)
-        })
-        .await;
+        });
+        futures::join!(whole_blobs, parts);
     }
 }
 
@@ -433,8 +433,8 @@ async fn cached(range: &Range) -> Option<Blob> {
 async fn read_ranges(
     client: &RpcClient,
     ranges: Vec<Range>,
-    asking: &mut impl FnMut(BlobId),
-    each: &mut impl FnMut(BlobId, Read),
+    arriving: impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static,
+    mut each: impl FnMut(BlobId, Read),
 ) {
     let mut streamed = Vec::new();
     let mut sharing = Vec::new();
@@ -456,7 +456,7 @@ async fn read_ranges(
             each(range.code, Ok(Some((blob, "disk"))));
             continue;
         }
-        asking(range.code);
+        fetch.heard_by(range.code, &arriving);
         match told {
             Some(tell) => streamed.push((range, tell, fetch)),
             None => sharing.push((range, fetch)),
@@ -482,9 +482,9 @@ async fn read_ranges(
             .blob_ranges_stream(&requests)
             .await
             .map_err(blobs::fetch_error);
-        for (range, so_far, landing, tell, _fetch) in planned {
+        for (range, so_far, landing, tell, fetch) in planned {
             let arrived = match &mut answer {
-                Ok(stream) => arrived(stream, &range, so_far, landing).await,
+                Ok(stream) => arrived(stream, &range, so_far, landing, &fetch.coming).await,
                 Err(cut) => Err(cut.clone()),
             };
             let read = arrived.unwrap_or_else(|cut| {
@@ -496,7 +496,7 @@ async fn read_ranges(
         }
     }
     for (range, fetch) in sharing {
-        let read = fetch.await;
+        let read = fetch.landed().await;
         each(range.code, read.map(|blob| Some((blob, "node"))));
     }
 }
@@ -506,6 +506,7 @@ async fn arrived(
     range: &Range,
     so_far: u64,
     mut landing: Box<dyn Incoming>,
+    coming: &blobs::Coming,
 ) -> Result<blobs::Outcome, Fetch> {
     match stream.next_blob().await.map_err(blobs::fetch_error)? {
         Some(true) => {}
@@ -517,12 +518,14 @@ async fn arrived(
         }
     }
     let mut received = so_far;
+    let total = Some(range.len);
     while let Some(piece) = stream.piece().await.map_err(blobs::fetch_error)? {
         received += piece.len() as u64;
         landing = match landing.write(piece).await {
             Ok(landing) => landing,
             Err(lost) => return Ok(Err(unread(lost))),
         };
+        coming.is_at(Arrived { received, total });
     }
     if received != range.len {
         return Ok(Err(Fetch::Unreadable(
