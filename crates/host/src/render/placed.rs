@@ -1,6 +1,7 @@
-//! The pieces the tree now shown places that open a device, a track, a file or a page. What is heard
-//! or sent opens, changes and closes as a tree arrives, drawn or not (`run_placed`); a film or a page
-//! opens as it is drawn. A copy of the tree (a page moving away, a node fading out) places none.
+//! The pieces the tree now shown places that open a device, a track, a file or a page, and the
+//! pictures it steers. What is heard or sent opens, changes and closes as a tree arrives, drawn or not
+//! (`run_placed`); a film or a page opens as it is drawn. A copy of the tree (a page moving away, a node
+//! fading out) places none.
 use super::*;
 
 /// What a piece opens.
@@ -12,6 +13,8 @@ pub(super) enum Opens {
     /// a live room, for every voice in it
     Room,
     Video,
+    /// a picture whose view steers and hears it, which every tree draws from one cache and opens nothing
+    Picture,
     Sound,
     /// a web page, or the artifact it shows
     Page(Option<String>),
@@ -56,6 +59,7 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
         wire::Node::Remote { .. } => Some(Opens::Remote),
         wire::Node::Voices { .. } => Some(Opens::Room),
         wire::Node::Video { .. } => Some(Opens::Video),
+        wire::Node::Image { plays: Some(_), .. } => Some(Opens::Picture),
         wire::Node::Sound { .. } => Some(Opens::Sound),
         wire::Node::Web { .. } => Some(Opens::Page(None)),
         wire::Node::Artifact { link, .. } => Some(Opens::Page(Some(link.clone()))),
@@ -73,7 +77,7 @@ fn sends_or_plays_a_track(node: &wire::Node) -> bool {
     }
 }
 
-/// Each piece that opens something, by its path; empty in a copy. Those heard or sent stand in the
+/// Each piece that opens or steers something, by its path; empty in a copy. Those heard or sent stand in the
 /// order of the document.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Placed {
@@ -146,8 +150,8 @@ impl Placed {
         moves.collect()
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.opens.is_empty()
+    fn opens_anything(&self) -> bool {
+        self.opens.values().any(|opens| *opens != Opens::Picture)
     }
 
     pub(super) fn has(&self, path: &AuthoredPath, opens: &Opens) -> bool {
@@ -165,13 +169,13 @@ impl ViewTree {
                 }
                 Opens::Remote => self.calls.carries_who_is_heard(from, to),
                 Opens::Room => self.calls.carries_a_room(from, to),
-                Opens::Video | Opens::Sound | Opens::Page(_) => {}
+                Opens::Video | Opens::Picture | Opens::Sound | Opens::Page(_) => {}
             }
         }
     }
 
     pub(crate) fn holds_a_device(&self) -> bool {
-        !self.placed.is_empty()
+        self.placed.opens_anything()
     }
 
     pub(crate) fn shows_a_call(&self) -> bool {

@@ -87,6 +87,7 @@ mod page_motion;
 mod picture_resources;
 mod pictures;
 mod placed;
+mod plays;
 pub mod pointer;
 mod reached;
 mod rerenders;
@@ -414,6 +415,8 @@ pub struct ViewTree {
     media: av::Media,
     /// The video pieces' players (`video.rs`).
     videos: video::Videos,
+    /// The pictures its view steers, and what is asked of them and of its videos (`plays.rs`).
+    plays: plays::Plays,
     sounds: sound::Sounds,
     frames: embedded::Frames,
     /// The pieces that publish or play a live track (`call.rs`).
@@ -662,6 +665,7 @@ impl ViewTree {
             webs: Default::default(),
             media: Default::default(),
             videos: Default::default(),
+            plays: Default::default(),
             sounds: Default::default(),
             frames: Default::default(),
             calls: Default::default(),
@@ -706,7 +710,10 @@ impl ViewTree {
         };
         tree.lists_begin(&given);
         tree.motions.begins_with(&held);
-        held.each(&mut |place, node| tree.webs.hold(node, &place.path, &given));
+        held.each(&mut |place, node| {
+            tree.webs.hold(node, &place.path, &given);
+            tree.plays.hears(node, &place.path, &given);
+        });
         tree
     }
 

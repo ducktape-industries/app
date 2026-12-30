@@ -1,6 +1,7 @@
 //! The pointer-shaped nodes: ResizeHandle (a divider with a `grip` and a
 //! drag) and Sensor (tells its child's bounds when it comes into view and
 //! when they change).
+use super::gpui_of::view::ToWire as _;
 use super::sideways::TakesDrags;
 use super::*;
 use crate::render::native_id;
@@ -42,6 +43,7 @@ pub(super) struct Grasp {
 #[derive(Clone)]
 struct Handle {
     path: AuthoredPath,
+    on_mouse_down: Option<u32>,
     on_press: Option<u32>,
     on_drag: Option<u32>,
     on_release: Option<u32>,
@@ -78,9 +80,7 @@ fn grip(
                 }
                 cx.stop_propagation();
                 window.capture_pointer(hitbox.id);
-                let _ = grasped.update(cx, |this, cx| {
-                    this.handle_grasped(&taken, hand, event.position, cx)
-                });
+                let _ = grasped.update(cx, |this, cx| this.handle_grasped(&taken, hand, event, cx));
             });
             let (moving, pulled) = (view.clone(), handle.clone());
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -141,7 +141,16 @@ fn finger(
                 }
                 let (hand, at) = (Hand::Finger, event.position);
                 let _ = view.update(cx, |this, cx| match event.phase {
-                    TouchPhase::Started => this.handle_grasped(&handle, hand, at, cx),
+                    TouchPhase::Started => {
+                        let taken = MouseDownEvent {
+                            button: MouseButton::Left,
+                            position: at,
+                            modifiers: Default::default(),
+                            click_count: 1,
+                            first_mouse: false,
+                        };
+                        this.handle_grasped(&handle, hand, &taken, cx)
+                    }
                     TouchPhase::Moved => this.handle_pulled(&handle, hand, at, cx),
                     TouchPhase::Ended => {
                         this.handle_pulled(&handle, hand, at, cx);
@@ -157,19 +166,28 @@ fn finger(
 }
 
 impl ViewTree {
+    /// Takes hold of a handle. Its view hears where: the press goes no further than its grip.
     fn handle_grasped(
         &mut self,
         handle: &Handle,
         hand: Hand,
-        at: Point<Pixels>,
+        event: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
+        let at = event.position;
         self.drags.insert(handle.path.clone(), Grasp { hand, at });
         if handle.holds {
             self.holding = Some(Holding::at(handle.path.clone()));
         }
         if let Some(message) = handle.on_press {
             cx.emit(wire::Event::Message(message));
+        }
+        if let Some(handler) = handle.on_mouse_down {
+            cx.emit(wire::Event::MouseDown {
+                handler,
+                phase: wire::DispatchPhase::Bubble,
+                event: event.to_wire(),
+            });
         }
     }
 
@@ -235,8 +253,12 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        let interactivity = interactivity
+            .as_deref()
+            .unwrap_or(wire::Interactivity::none());
         let handle = Handle {
             path: self.authored_path.clone(),
+            on_mouse_down: interactivity.on_mouse_down,
             on_press: *on_press,
             on_drag: *on_drag,
             on_release: *on_release,
@@ -257,9 +279,6 @@ impl ViewTree {
             .child(self.node(content, window, cx))
             .child(grip)
             .child(finger);
-        let interactivity = interactivity
-            .as_deref()
-            .unwrap_or(wire::Interactivity::none());
         self.composite(node, interactivity, cx);
         let mut element = self.view_aria(element, node, interactivity, window, cx);
         if let Some((_, handle)) = self.focus_targets.get(&self.authored_path) {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ducktape_locale::Phrase;
 
-use super::{MovieBytes, unread};
+use super::{MovieBytes, Reached, unread};
 use crate::Picture;
 use crate::feed::theirs;
 use crate::speaker::{self, Queued, Told};
@@ -39,7 +39,8 @@ enum News {
     Length(Result<u64, Phrase>),
     Landed(u64, Vec<u8>),
     Read(u64, Result<(), Phrase>),
-    Sound(Told),
+    /// What the speaker says of a film's sound, by its number.
+    Sound(u64, Told),
     Look,
     Stop,
 }
@@ -191,7 +192,8 @@ impl File {
                     let news = inbox.next_within(left)?;
                     play.hear(Instant::now(), news)?;
                 }
-                Next::Over => return Ok(()),
+                Next::Over if lock(seen).ends() => return Ok(()),
+                Next::Over => {}
             }
         }
     }
@@ -245,7 +247,7 @@ impl Player {
         self.drawing = None;
         let playing = match self.playing.take() {
             Some(playing) => playing,
-            None => self.begun()?,
+            None => self.begun(Seen::default())?,
         };
         lock(&playing.seen).hold(Instant::now(), false);
         let _ = playing.worker.0.send(News::Look);
@@ -253,12 +255,31 @@ impl Player {
         Ok(())
     }
 
-    fn begun(&self) -> Result<Playing, Phrase> {
-        let seen = Arc::new(Mutex::new(Seen::default()));
+    /// Goes on from there, or stands there: a film that is not played, or no longer is, is held.
+    pub(super) fn go_to(&mut self, at_ms: u64) -> Result<(), Phrase> {
+        self.drawing = None;
+        let at = i64::try_from(at_ms.saturating_mul(1000)).unwrap_or(i64::MAX);
+        if let Some(playing) = &self.playing {
+            let mut seen = lock(&playing.seen);
+            if !seen.ended {
+                seen.go_to(at);
+                let _ = playing.worker.0.send(News::Look);
+                return Ok(());
+            }
+        }
+        let mut seen = Seen::default();
+        seen.hold(Instant::now(), true);
+        seen.go_to(at);
+        self.playing = Some(self.begun(seen)?);
+        Ok(())
+    }
+
+    fn begun(&self, seen: Seen) -> Result<Playing, Phrase> {
+        let seen = Arc::new(Mutex::new(seen));
         let (file, told, heard) = (self.file.clone(), seen.clone(), self.heard.clone());
         let worker = Worker::new(move |inbox| {
             match file.played(&told, inbox) {
-                Ok(()) => lock(&told).ended = true,
+                Ok(()) => {}
                 Err(Halt::Failed(why)) => lock(&told).failure = Some(unread(&why)),
                 Err(Halt::Stopped) => return,
             }
@@ -287,6 +308,22 @@ impl Player {
         let picture = lock(&playing.seen).due(Instant::now())?;
         let _ = playing.worker.0.send(News::Look);
         Some(picture)
+    }
+
+    /// Whether it gave the picture of where it was sent last.
+    pub(super) fn is_there(&self) -> bool {
+        (self.playing.as_ref()).is_some_and(|playing| lock(&playing.seen).is_there())
+    }
+
+    pub(super) fn reached(&self) -> Reached {
+        let milliseconds = |micros: i64| u64::try_from(micros / 1000).unwrap_or_default();
+        let lasts = self.file.film.get().map_or(0, |film| film.lasts());
+        let at = self.playing.as_ref();
+        let at = at.map_or(0, |playing| lock(&playing.seen).at(Instant::now()));
+        Reached {
+            at_ms: milliseconds(at),
+            length_ms: milliseconds(lasts),
+        }
     }
 
     pub(super) fn failure(&self) -> Option<Phrase> {

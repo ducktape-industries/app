@@ -1,5 +1,5 @@
-//! The commands a view gives a node once, under the node's `revision` (a list, a uniform list, a web piece, a microphone): heard as the
-//! frame that brings them arrives, and held by the node's authored path until whatever carries them out takes them, so a
+//! The commands a view gives a node once, under the node's `revision` (a list, a uniform list, a web piece, a microphone, a film, a
+//! picture that moves): heard as the frame that brings them arrives, and held by the node's authored path until whatever carries them out takes them, so a
 //! frame nobody drew loses none and a frame sent again repeats none.
 
 use super::{AuthoredPath, wire};
@@ -32,7 +32,6 @@ impl<C: Clone> Revised<C> {
         }
     }
 
-    #[cfg(any(feature = "web", feature = "av"))]
     pub(crate) fn take(&mut self, path: &AuthoredPath) -> Vec<C> {
         self.waiting.remove(path).unwrap_or_default()
     }
@@ -47,7 +46,6 @@ impl<C: Clone> Revised<C> {
         }
     }
 
-    #[cfg(any(feature = "web", feature = "av"))]
     pub(crate) fn retain(&mut self, keeps: impl Fn(&AuthoredPath) -> bool) {
         self.heard.retain(|path, _| keeps(path));
         self.waiting.retain(|path, _| keeps(path));
@@ -58,11 +56,25 @@ impl<C: Clone> Revised<C> {
     }
 }
 
+/// What a view asks of a node that plays along a line of time, under its revision.
+pub(crate) fn asked_of_what_plays(node: &wire::Node) -> Option<(u64, &[wire::PlayCommand])> {
+    match node {
+        wire::Node::Video {
+            revision, commands, ..
+        } => Some((*revision, commands)),
+        wire::Node::Image {
+            plays: Some(plays), ..
+        } => Some((plays.revision, &plays.commands)),
+        _ => None,
+    }
+}
+
 /// The commands of the frames a view merged into its tree since a seat last took that tree.
 #[derive(Default)]
 pub struct NodeCommands {
     lists: Revised<wire::ListCommand>,
     scrolls: Revised<wire::list::UniformListScrollRequest>,
+    plays: Revised<wire::PlayCommand>,
     #[cfg(any(test, feature = "web"))]
     webs: Revised<wire::WebCommand>,
     #[cfg(any(test, feature = "av"))]
@@ -75,6 +87,7 @@ pub struct NodeCommands {
 pub struct Given {
     lists: HashMap<AuthoredPath, Vec<wire::ListCommand>>,
     scrolls: HashMap<AuthoredPath, Vec<wire::list::UniformListScrollRequest>>,
+    plays: HashMap<AuthoredPath, Vec<wire::PlayCommand>>,
     #[cfg(any(test, feature = "web"))]
     webs: HashMap<AuthoredPath, Vec<wire::WebCommand>>,
     #[cfg(any(test, feature = "av"))]
@@ -83,6 +96,9 @@ pub struct Given {
 
 impl NodeCommands {
     pub(super) fn heard(&mut self, node: &wire::Node, path: &AuthoredPath) {
+        if let Some((revision, commands)) = asked_of_what_plays(node) {
+            self.plays.heard(path, revision, commands);
+        }
         match node {
             wire::Node::List {
                 revision, commands, ..
@@ -108,6 +124,7 @@ impl NodeCommands {
         Given {
             lists: self.lists.take_all(),
             scrolls: self.scrolls.take_all(),
+            plays: self.plays.take_all(),
             #[cfg(any(test, feature = "web"))]
             webs: self.webs.take_all(),
             #[cfg(any(test, feature = "av"))]
@@ -130,6 +147,14 @@ impl Given {
         path: &AuthoredPath,
     ) -> Option<&wire::list::UniformListScrollRequest> {
         self.scrolls.get(path)?.last()
+    }
+
+    pub(crate) fn to_what_plays<'a>(
+        &'a self,
+        path: &AuthoredPath,
+        newest: &'a [wire::PlayCommand],
+    ) -> &'a [wire::PlayCommand] {
+        self.plays.get(path).map_or(newest, Vec::as_slice)
     }
 
     #[cfg(any(test, feature = "web"))]

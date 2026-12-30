@@ -854,6 +854,7 @@ fn tooltip_responses_hold_the_trees_routes(cx: &mut gpui_kit::TestAppContext) {
             state_children: Vec::new(),
             style: crate::render::plain_style(),
             interactivity: tip(1),
+            plays: None,
         },
         wire::Node::Svg {
             id: Some(name("svg")),

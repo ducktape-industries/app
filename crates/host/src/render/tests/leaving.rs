@@ -193,6 +193,7 @@ fn a_picture_that_goes_is_drawn_as_it_was_decoded(cx: &mut gpui_kit::TestAppCont
         state_children: Vec::new(),
         style: crate::render::test_style(div().size_full().style().clone()),
         interactivity: Default::default(),
+        plays: None,
     };
     let mut face = goes("face");
     let wire::Node::Container(holder) = &mut face else {

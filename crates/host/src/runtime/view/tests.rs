@@ -317,6 +317,7 @@ fn image(hash: u64, bytes: Option<usize>) -> wire::Node {
         state_children: Vec::new(),
         style: crate::render::plain_style(),
         interactivity: Default::default(),
+        plays: None,
     }
 }
 
@@ -1112,6 +1113,7 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
     };
     let accept = wire::WebCommand::SocketAccept;
     let record = |seconds| wire::MicCommand::Record { seconds };
+    let goes = |at_ms| wire::PlayCommand::GoTo { at_ms };
     let scroll = |index| wire::list::UniformListScrollRequest {
         index,
         strategy: wire::list::UniformListScrollStrategy::Top,
@@ -1176,11 +1178,46 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
             muted: false,
             on_level: None,
         };
+        let commands: Vec<_> = given.map(|n| goes(n.into())).into_iter().collect();
+        let film = wire::Node::Video {
+            id: name("film"),
+            style: wire::StyleId(0),
+            file: wire::VideoFile {
+                name: "film.mp4".into(),
+                blobs: Vec::new(),
+                lengths: Vec::new(),
+            },
+            object_fit: wire::ImageObjectFit::Contain,
+            paused: false,
+            on_state: None,
+            revision,
+            commands: commands.clone(),
+        };
+        let picture = wire::Node::Image {
+            id: Some(name("picture")),
+            hash: 0,
+            data: None,
+            label: None,
+            image_style: wire::ImageStyle {
+                grayscale: false,
+                object_fit: wire::ImageObjectFit::Contain,
+            },
+            loading: false,
+            fallback: false,
+            state_children: Vec::new(),
+            style: wire::StyleId(0),
+            interactivity: None,
+            plays: Some(Box::new(wire::Plays {
+                revision,
+                commands,
+                ..Default::default()
+            })),
+        };
         wire::Node::Container(view_wire::ContainerNode {
             id: Some(name("root")),
             style: wire::StyleId(0),
             interactivity: None,
-            children: vec![list, uniform, web, microphone],
+            children: vec![list, uniform, web, microphone, film, picture],
         })
     };
     let mut held = revised::NodeCommands::default();
@@ -1195,6 +1232,9 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
     assert_eq!(given.to_uniform_list(&at("lines")), Some(&scroll(2)));
     assert_eq!(given.to_web(&at("page"), &[]), [accept(1), accept(2)]);
     assert_eq!(given.to_microphone(&at("mic"), &[]), [record(1), record(2)]);
+    for id in ["film", "picture"] {
+        assert_eq!(given.to_what_plays(&at(id), &[]), [goes(1), goes(2)]);
+    }
     let later = held.take();
     let newest = [splice(3)];
     assert_eq!(
@@ -1205,6 +1245,7 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
     assert!(later.to_uniform_list(&at("lines")).is_none());
     assert!(later.to_web(&at("page"), &[]).is_empty());
     assert!(later.to_microphone(&at("mic"), &[]).is_empty());
+    assert!(later.to_what_plays(&at("film"), &[]).is_empty());
 }
 
 #[test]

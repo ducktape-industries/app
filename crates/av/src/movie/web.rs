@@ -13,7 +13,7 @@ use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{MovieBytes, unread};
+use super::{MovieBytes, Reached, unread};
 use crate::backend::Picture;
 use crate::feed::in_english;
 
@@ -28,6 +28,14 @@ extern "C" {
     fn pause(this: &Film);
     #[wasm_bindgen(method)]
     fn finish(this: &Film);
+    #[wasm_bindgen(method)]
+    fn go_to(this: &Film, at: f64);
+    #[wasm_bindgen(method, getter)]
+    fn there(this: &Film) -> bool;
+    #[wasm_bindgen(method, getter)]
+    fn at(this: &Film) -> f64;
+    #[wasm_bindgen(method, getter)]
+    fn lasts(this: &Film) -> f64;
     #[wasm_bindgen(method, getter)]
     fn ended(this: &Film) -> bool;
     #[wasm_bindgen(method, getter)]
@@ -118,6 +126,25 @@ impl Player {
 
     pub(super) fn pause(&self) {
         self.with(Film::pause);
+    }
+
+    pub(super) fn go_to(&mut self, at_ms: u64) -> Result<(), Phrase> {
+        self.with(|film| film.go_to(at_ms as f64 / 1000.));
+        Ok(())
+    }
+
+    /// Whether it gave the picture of where it was sent last.
+    pub(super) fn is_there(&self) -> bool {
+        self.with(Film::there).unwrap_or(true)
+    }
+
+    pub(super) fn reached(&self) -> Reached {
+        let milliseconds = |seconds: f64| (seconds * 1000.) as u64;
+        let reached = self.with(|film| Reached {
+            at_ms: milliseconds(film.at()),
+            length_ms: milliseconds(film.lasts()),
+        });
+        reached.unwrap_or_default()
     }
 
     pub(super) fn poster(&self) -> Option<Picture> {

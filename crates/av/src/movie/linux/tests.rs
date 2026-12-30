@@ -8,6 +8,7 @@ use ducktape_locale::Phrase;
 
 use super::bytes::Blocks;
 use super::film::{Film, Track, UNDECODED};
+use super::heard::Heard;
 use super::play::{Next, Play, Seen};
 use super::{News, Player, lock};
 use crate::Picture;
@@ -333,6 +334,107 @@ fn a_held_film_goes_on_where_it_was_held() {
     let after = playing.shown(100);
     assert!(playing.holds_speaker());
     on_time(&after, last + 1..last + 1 + after.len(), 24, 20);
+}
+
+#[test]
+fn a_film_sent_elsewhere_goes_on_from_the_picture_there_with_its_sound() {
+    assert_eq!(film(FLAT).unwrap().lasts(), 1_000_000);
+    let mut playing = Playing::of(SOUND);
+    playing.shown(60);
+    for (at, first) in [(1_500, 36), (500, 12), (1_020, 24)] {
+        lock(&playing.seen).go_to(at * 1000);
+        let shown = playing.shown(40);
+        assert!(playing.holds_speaker());
+        assert!(shown.len() >= 9, "{shown:?}");
+        for (place, (picture, came)) in shown.into_iter().enumerate() {
+            assert_eq!(picture, first + place);
+            let due = (picture as u64 * 1000 / 24).saturating_sub(at as u64);
+            assert!(
+                (due..=due + 20).contains(&came),
+                "picture {picture} {came} ms after {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_held_film_sent_elsewhere_shows_the_one_picture_there() {
+    let mut playing = Playing::of(SOUND);
+    playing.shown(20);
+    lock(&playing.seen).hold(playing.now, true);
+    for (at, picture) in [(1_700, 40), (1_700, 40), (250, 6), (1_950, 46)] {
+        lock(&playing.seen).go_to(at * 1000);
+        assert!(!lock(&playing.seen).is_there());
+        assert_eq!(playing.shown(30), [(picture, 0)]);
+        assert!(lock(&playing.seen).is_there());
+        assert_eq!(lock(&playing.seen).at(playing.now), at * 1000);
+        assert!(!playing.holds_speaker());
+    }
+    lock(&playing.seen).hold(playing.now, false);
+    let shown = playing.shown(30);
+    assert_eq!(shown.first().map(|(picture, _)| *picture), Some(47));
+    assert_eq!(shown.len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_film_sent_somewhere_before_it_is_open_opens_there(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    crate::codec::tests::ready();
+    let movie = cx.new(|cx| {
+        let fit = gpui_kit::ObjectFit::Contain;
+        crate::Movie::new(kept(SOUND), "ducks.mp4", false, fit, cx)
+    });
+    movie.update(cx, |movie, cx| {
+        movie.set_paused(true, cx);
+        movie.go_to(700, cx);
+        assert!(movie.player.is_none(), "it opens in the background");
+    });
+    cx.run_until_parked();
+    movie.update(cx, |movie, _| {
+        let player = movie.player.as_ref().expect("it is open");
+        assert_eq!(player.reached().at_ms, 700);
+    });
+}
+
+#[test]
+fn a_film_sent_elsewhere_as_it_ends_goes_on() {
+    let mut playing = Playing::of(FLAT);
+    playing.shown(100);
+    assert_eq!(playing.step().unwrap(), Next::Over);
+    lock(&playing.seen).go_to(300_000);
+    assert!(!lock(&playing.seen).ends());
+    let shown = playing.shown(69);
+    on_time(&shown, 3..10, 10, 10);
+    playing.pass(10);
+    assert_eq!(playing.step().unwrap(), Next::Over);
+    assert!(lock(&playing.seen).ends());
+}
+
+#[test]
+fn the_sound_from_a_moment_on_is_the_films_own() {
+    const RATE: usize = 44_100;
+    let film = Arc::new(film(SOUND).unwrap());
+    let from = |at: i64, seconds: usize| {
+        let (tell, news) = mpsc::channel();
+        let mut blocks = Blocks::new(kept(SOUND), SOUND.len() as u64, tell);
+        let mut heard = Heard::new(film.clone(), at, |_| {}).unwrap().unwrap();
+        let mut samples = vec![0.; RATE * seconds / 2];
+        for half in samples.chunks_mut(RATE / 4) {
+            heard.fill(&mut blocks).unwrap();
+            for news in news.try_iter() {
+                super::came(&mut blocks, news).unwrap();
+            }
+            heard.fill(&mut blocks).unwrap();
+            heard.queued().play(half, RATE as u32);
+        }
+        samples
+    };
+    let energy = |samples: &mut dyn Iterator<Item = f32>| samples.map(|s| s * s).sum::<f32>();
+    let (whole, part) = (from(0, 3), from(1_000_000, 1));
+    let whole = &whole[RATE..];
+    let apart = energy(&mut whole.iter().zip(&part).map(|(one, other)| one - other));
+    let said = energy(&mut whole.iter().copied());
+    assert!(said > 0. && apart < said / 20., "{apart} of {said}");
 }
 
 #[test]

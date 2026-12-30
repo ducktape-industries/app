@@ -1,4 +1,5 @@
-use crate::{DevicePixels, Pixels, Result, SharedString, Size, reel::Reel, size};
+use crate::reel::{self, HeldFrames, MovingFrames, PlayedTo, Reel};
+use crate::{App, DevicePixels, Pixels, Result, SharedString, Size, size};
 use parking_lot::Mutex;
 use smallvec::SmallVec;
 
@@ -7,10 +8,7 @@ use std::{
     borrow::Cow,
     fmt,
     hash::Hash,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering::SeqCst},
-    },
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
     time::Duration,
 };
 
@@ -88,28 +86,57 @@ impl RenderImage {
             return Self::still(data.into_iter().next());
         }
         let holds = data.iter().map(frame_bytes).sum();
-        let held: Arc<[Frame]> = data.into_vec().into();
-        let rounds = (0..held.len()).cycle().map(move |at| held[at].clone());
-        Self::moving(rounds, holds).unwrap_or_else(|| Self::still(None))
+        let held = HeldFrames::new(data.into_vec());
+        Self::moving(held, holds).unwrap_or_else(|| Self::still(None))
     }
 
     /// An image that shows `frames` one after another, each for its delay, and stays at the last
     /// one if they end; none when there is not one. Each is asked for off the UI thread while the
     /// one before it shows, so the image holds two of them however many there are, beside the
     /// `holds` bytes that `frames` keeps for itself.
-    pub fn moving(
-        mut frames: impl Iterator<Item = Frame> + Send + 'static,
-        holds: usize,
-    ) -> Option<Self> {
+    pub fn moving(mut frames: impl MovingFrames, holds: usize) -> Option<Self> {
         let first = frames.next()?;
         let Some(second) = frames.next() else {
-            return Some(Self::still(Some(first)));
+            return Some(Self::still(Some(first.1)));
         };
         Some(Self::of(
-            frame_size(&first),
-            holds + frame_bytes(&first) + frame_bytes(&second),
+            frame_size(&first.1),
+            holds + frame_bytes(&first.1) + frame_bytes(&second.1),
             Frames::Moving(Mutex::new(Reel::new(first, second, Box::new(frames)))),
         ))
+    }
+
+    /// The same image, begun `at` so far into its round. It decodes on the way there, so it is asked
+    /// off the UI thread.
+    pub fn begun_at(mut self, at: Duration) -> Self {
+        if let Frames::Moving(reel) = &mut self.frames {
+            reel.get_mut().begins_at(at);
+        }
+        self
+    }
+
+    /// Where an image that moves is at `clock` ([`crate::Window::draw_clock`]); none for one that
+    /// stands still.
+    pub fn played_to(&self, clock: Duration) -> Option<PlayedTo> {
+        Some(self.reel()?.lock().played_to(clock))
+    }
+
+    /// Has an image that moves go on from `at` in its round, or stand there while it is held,
+    /// wherever it is drawn. It is there at once by [`Self::played_to`], and is drawn as it was until
+    /// the frame there is decoded.
+    pub fn go_to(&self, at: Duration, cx: &mut App) {
+        if let Some(reel) = self.reel() {
+            let awaiting = reel.lock().go_to(at);
+            reel::draws_again(awaiting, cx);
+        }
+    }
+
+    /// Has an image that moves stand where it is at `clock`, wherever it is drawn, or go on.
+    pub fn holds(&self, is_held: bool, clock: Duration, cx: &mut App) {
+        if let Some(reel) = self.reel() {
+            let awaiting = reel.lock().holds(is_held, clock);
+            reel::draws_again(awaiting, cx);
+        }
     }
 
     /// An image that stands still at `frame`, laid out and fitted as one of `size` however many

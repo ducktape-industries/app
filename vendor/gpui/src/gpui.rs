@@ -138,6 +138,7 @@ pub use path_builder::*;
 pub(crate) use path_winding::*;
 pub use platform::*;
 pub use profiler::*;
+pub use reel::{FrameTimes, MovingFrames, MovingImage, PlayedTo};
 pub use refineable::*;
 pub use scene::*;
 pub use scroll_gesture::{PanWay, ScrollOffer, ScrollTake, ScrollTargetId};

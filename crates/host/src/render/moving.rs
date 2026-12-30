@@ -439,8 +439,9 @@ struct Swing {
     waits: bool,
 }
 
-/// Where in the round of a repeat, or how far with a voice, a node stands in this drawing of it. It
-/// goes on for as long as what it tells of, so the node is an owner, which is drawn again alone.
+/// Where in the round of a repeat, or how far with a voice or with what plays, a node stands in this
+/// drawing of it. It goes on for as long as what it tells of, so the node is an owner, which is drawn
+/// again alone.
 /// What moves and what rests is `view-wire`'s contract (its README, Movement): opacity, a solid
 /// colour the node itself sets, wherever the node and what it holds paint that colour, translate,
 /// scale, turn, and an inset in fractions of a side in fractions.
@@ -453,7 +454,15 @@ pub(super) struct Round {
     turn: [f32; 2],
     t: f32,
     reach: [f32; 2],
-    moves: Moves,
+    /// None while what it goes with stands.
+    moves: Option<Moves>,
+}
+
+/// What a node goes with on and on, other than its own round.
+enum With<'a> {
+    Voice(&'a wire::methods::LiveTrack),
+    /// A video or a picture, by its id.
+    Playing(&'a wire::ElementIdWire),
 }
 
 impl Turned {
@@ -931,9 +940,11 @@ fn slides_there(motion: &wire::Motion) -> Option<&wire::Timing> {
     goes(motion).filter(|_| slides)
 }
 
-fn voiced(motion: &wire::Motion) -> Option<(&wire::Follows, &wire::methods::LiveTrack)> {
+fn goes_with(motion: &wire::Motion) -> Option<(&wire::Follows, With<'_>)> {
     let follows = motion.follows.as_ref()?;
-    Some((follows, follows.voice.as_ref()?))
+    let voice = follows.voice.as_ref().map(With::Voice);
+    let playing = || follows.plays.as_ref().map(With::Playing);
+    Some((follows, voice.or_else(playing)?))
 }
 
 fn repeats(motion: &wire::Motion) -> Option<&wire::Repeat> {
@@ -948,7 +959,7 @@ pub(super) fn goes_on(node: &wire::Node) -> bool {
     let motion = interactivity
         .as_deref()
         .and_then(|held| held.motion.as_deref());
-    motion.is_some_and(|motion| voiced(motion).is_some() || repeats(motion).is_some())
+    motion.is_some_and(|motion| goes_with(motion).is_some() || repeats(motion).is_some())
 }
 
 pub(super) fn presses(motion: &wire::Motion) -> Option<&wire::Timing> {
@@ -1599,22 +1610,33 @@ impl ViewTree {
         cx: &App,
     ) -> Option<Round> {
         let motion = interactivity.motion.as_deref()?;
-        let is_still =
-            self.lowering == Lowering::Measured || self.motions.draws_ghosts || cx.reduce_motion();
-        if is_still {
+        let is_no_drawing = self.lowering == Lowering::Measured || self.motions.draws_ghosts;
+        if is_no_drawing {
             return None;
         }
-        if let Some((follows, track)) = voiced(motion) {
+        let with = goes_with(motion);
+        if let Some((follows, With::Playing(piece))) = with {
+            self.owned().follows_what_plays = true;
+            let reached = self.reached(piece, window, cx)?;
+            let to = self.posed(look, &follows.pose);
+            let now = (reached.share(), reached.moves(window, cx));
+            return Round::of(look, to, &follows.pose, now, [0., 1.]);
+        }
+        if cx.reduce_motion() {
+            return None;
+        }
+        if let Some((follows, With::Voice(track))) = with {
             let voice = self.voice(track, cx);
             self.owned().voices.push((track.clone(), voice.is_some()));
             let to = self.posed(look, &follows.pose);
-            let now = (voice?(), Moves::Smoothly);
+            let now = (voice?(), Some(Moves::Smoothly));
             return Round::of(look, to, &follows.pose, now, [0., 1.]);
         }
         let repeat = repeats(motion)?;
         let to = self.posed(look, &repeat.pose);
-        let now = along(&repeat.timing, repeat.alternate, window);
-        Round::of(look, to, &repeat.pose, now, reach(&repeat.timing.curve))
+        let (t, moves) = along(&repeat.timing, repeat.alternate, window);
+        let reach = reach(&repeat.timing.curve);
+        Round::of(look, to, &repeat.pose, (t, Some(moves)), reach)
     }
 
     fn fold(
@@ -1692,7 +1714,7 @@ impl ViewTree {
         };
         let follows = motion.follows.as_ref();
         let scroll = follows.and_then(|follows| Some((follows, follows.scroll.as_ref()?)));
-        let scroll = scroll.filter(|_| identified && voiced(motion).is_none());
+        let scroll = scroll.filter(|_| identified && goes_with(motion).is_none());
         let (look, scrolled) = match scroll {
             Some((follows, scroll)) => {
                 let t = self.scrolled_as_drawn(scroll, &path);
@@ -1723,7 +1745,7 @@ impl ViewTree {
         }
         let is_busy = interactivity.aria.busy;
         let enters = (self.motions).enters(&self.tree, motion, &path, identified, is_busy);
-        let plays_on = voiced(motion).is_some() || repeats(motion).is_some();
+        let plays_on = goes_with(motion).is_some() || repeats(motion).is_some();
         let place = identified.then(|| Place {
             path: path.clone(),
             from: came.as_ref().and_then(|came| came.from.clone()),
@@ -2049,7 +2071,7 @@ impl Round {
         from: &Arc<StyleRefinement>,
         mut to: StyleRefinement,
         pose: &wire::Pose,
-        (t, moves): (f32, Moves),
+        (t, moves): (f32, Option<Moves>),
         reach: [f32; 2],
     ) -> Option<Self> {
         let by_own = [
@@ -2589,8 +2611,9 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
         cx: &mut App,
     ) {
         self.is_painted(bounds, window);
-        if let Some(round) = &self.round {
-            window.moves(round.within(bounds), round.moves);
+        let round = self.round.as_ref();
+        if let Some((round, moves)) = round.and_then(|round| Some((round, round.moves?))) {
+            window.moves(round.within(bounds), moves);
         }
         if let Some(posed) = &mut self.posed {
             posed.paint(None, None, bounds, &mut (), &mut (), window, cx);

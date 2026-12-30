@@ -82,6 +82,7 @@ export class Film {
     this.failure = null;
     this.drawnAt = null;
     this.wanted = false;
+    this.sought = null;
     this.closed = false;
     this.video = document.createElement("video");
     const workers = navigator.serviceWorker;
@@ -129,9 +130,37 @@ export class Film {
 
   finish() {
     this.wanted = false;
+    this.sought = null;
     this.video.pause();
     this.video.currentTime = 0;
     this.drawnAt = null;
+  }
+
+  go_to(at) {
+    this.sought = at;
+    this.seek();
+  }
+
+  // To one place at a time: a film sent on from where it has not come yet shows nothing on the way, and a hand that
+  // drags is to see the pictures it passes.
+  seek() {
+    if (this.sought === null || this.video.seeking) return;
+    this.drawnAt = null;
+    this.video.currentTime = this.sought;
+    this.sought = null;
+  }
+
+  get there() {
+    return this.sought === null && !this.video.seeking && this.drawnAt !== null;
+  }
+
+  get at() {
+    return this.video.currentTime;
+  }
+
+  get lasts() {
+    const { duration } = this.video;
+    return Number.isFinite(duration) ? duration : 0;
   }
 
   get ended() {
@@ -147,6 +176,12 @@ export class Film {
   }
 
   picture(fresh) {
+    const drawn = this.video.seeking ? null : this.drawn(fresh);
+    this.seek();
+    return drawn;
+  }
+
+  drawn(fresh) {
     const { videoWidth: width, videoHeight: height, currentTime } = this.video;
     if (this.video.readyState < 2 || !width || !height) return null;
     if (fresh && this.drawnAt === currentTime) return null;

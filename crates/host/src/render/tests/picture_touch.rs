@@ -24,6 +24,7 @@ fn row_with_picture() -> wire::Node {
         state_children: Vec::new(),
         style: crate::render::test_style(div().size(px(SIDE as f32)).style().clone()),
         interactivity: Default::default(),
+        plays: None,
     };
     let mut row = container_with_style("row", div().size_full().style().clone(), [picture]);
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut row {

@@ -590,6 +590,7 @@ fn ring(name: &str) -> wire::Node {
                     },
                     scroll: None,
                     voice: Some(track(name)),
+                    plays: None,
                 }),
                 ..Default::default()
             })),

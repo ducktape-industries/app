@@ -79,6 +79,7 @@ impl Posted {
             state_children: vec![state("loading"), state("fallback")],
             style: crate::render::test_style({ style }.style().clone()),
             interactivity: Default::default(),
+            plays: None,
         }
     }
 }

@@ -954,8 +954,9 @@ Published sources and the Apache-2.0 license retained.
   whatever its frames' delays, and `RenderImage` holds every frame decoded, so what a picture costs in
   memory grows with how long it runs. Here a picture that moves is a `part` that says when its frame
   ends (`Moves::After`), so no view around it renders and the window sleeps while a frame stands.
-  `RenderImage::moving` takes the frames as an iterator and holds the one it shows and the next
-  (`src/reel.rs`), which the background executor decodes while the one before it stands;
+  `RenderImage::moving` takes the frames as `MovingFrames`, which makes each as it is asked for, and holds
+  the one it shows and the next (`src/reel.rs`), which the background executor decodes while the one before
+  it stands;
   `RenderImage::new` plays frames that are held anyway the same way. A frame that is late leaves the one
   before it standing and shows as it lands, so a slow machine plays slower and never skips. Late by less
   than its own delay it still ends when it was to, so the rate a display draws at does not stretch the
@@ -964,7 +965,8 @@ Published sources and the Apache-2.0 license retained.
   everything that paints it shows that one and one decoder serves them all, and no method takes a frame's
   index. A frame enters the sprite atlas as it shows, through the window's own image cache, which lets it
   go as soon as another shows, since no round shows it under the same index again. In an inactive window,
-  under Reduce Motion or out of sight it stands where it is, decodes nothing, and goes on from there. A
+  under Reduce Motion or out of sight it stands where it is, decodes nothing, and goes on from there; with
+  `StyledImage::was_asked_to_move` it moves under Reduce Motion too, since the person asked for it. A
   picture's loading delay reads the executor's clock, which a test moves itself.
   Files: `src/elements/img.rs`, `src/assets.rs`, `src/reel.rs`, `src/window.rs`, `src/platform.rs`, and
   in `src/svg_renderer.rs` its tests, for the index no method takes.
@@ -977,7 +979,24 @@ Published sources and the Apache-2.0 license retained.
   `a_frame_not_decoded_in_time_shows_as_it_lands`,
   `a_frame_shown_long_after_its_time_stands_its_whole_delay`,
   `a_moving_picture_opens_on_its_first_frame_however_long_the_draw_takes`,
-  `a_picture_the_atlas_was_told_to_let_go_is_put_back_as_it_plays_on`.
+  `a_picture_the_atlas_was_told_to_let_go_is_put_back_as_it_plays_on`;
+  `crates/host/src/render/tests/plays.rs`:
+  `a_picture_moves_under_reduce_motion_where_the_person_asked_for_it`.
+- **A moving picture is held, sent elsewhere and asked where it is.** The published `img` keeps the frame it is
+  at to itself, so nothing can show how far a GIF has played or take it to another moment. Here a
+  `RenderImage` answers it at the time of a draw (`played_to`, `moves`), with how long a round is, which
+  `MovingFrames` says; `holds` has it stand and `go_to` sends it elsewhere, wherever it is painted. It is there
+  at once by `played_to`, and the frame there shows as soon as the background has decoded it, or at once and with
+  nothing decoded where it is one of the two it holds. One sent on meanwhile shows each frame that lands, so it
+  goes along with a hand that drags it. Where a picture does not play, one that was sent elsewhere is still
+  painted there. `RenderImage::begun_at` has a picture nobody painted yet begin elsewhere.
+  Files: `src/reel.rs`, `src/assets.rs`, `src/elements/img.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/plays.rs`:
+  `a_picture_goes_once_to_where_it_is_sent_and_is_there_at_every_size`,
+  `a_picture_opened_large_goes_on_from_where_it_is`,
+  `the_last_word_on_a_picture_counts_wherever_it_is_drawn`;
+  `crates/host/src/render/tests/moving_pictures.rs`:
+  `a_picture_sent_into_a_frame_it_holds_is_there_with_none_decoded_anew`.
 - **A picture may be held in fewer pixels than it has.** `RenderImage::of_fewer_pixels` takes a frame and
   the size of the picture it stands for. `RenderImage::size` answers that size, so layout and every
   `ObjectFit` put the picture where all its pixels would be, and the atlas holds the frame's own. The

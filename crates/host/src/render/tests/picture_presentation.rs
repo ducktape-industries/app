@@ -49,6 +49,7 @@ fn pictures(with_bytes: bool) -> wire::Node {
                 state_children: Vec::new(),
                 style: crate::render::test_style(image_style.style().clone()),
                 interactivity: Default::default(),
+                plays: None,
             },
             wire::Node::Svg {
                 id: Some(wire::ElementIdWire::Name("vector".into())),
@@ -202,6 +203,7 @@ fn image_with_states(hash: u64) -> wire::Node {
         state_children: vec![state("loading"), state("fallback")],
         style: crate::render::test_style(div().size(px(30.)).style().clone()),
         interactivity: Default::default(),
+        plays: None,
     }
 }
 

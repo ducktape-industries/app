@@ -390,6 +390,7 @@ mod picture_memory;
 pub(super) mod picture_pixels;
 mod picture_presentation;
 mod picture_touch;
+mod plays;
 mod pointer;
 mod press_release;
 mod primitives;

@@ -36,6 +36,18 @@ fn share(scroll: &wire::Scroll, rolled: Option<Rolled>) -> f32 {
     }
 }
 
+/// The one of `paths` under `id` that stands nearest to `near`.
+pub(super) fn nearest<'a>(
+    id: &wire::ElementIdWire,
+    near: &[wire::ElementIdWire],
+    paths: impl Iterator<Item = &'a AuthoredPath>,
+) -> Option<&'a AuthoredPath> {
+    let shares = |path: &&AuthoredPath| path.iter().zip(near).take_while(|(a, b)| a == b).count();
+    paths
+        .filter(|path| path.last() == Some(id))
+        .max_by_key(shares)
+}
+
 impl ViewTree {
     pub(super) fn container(
         &mut self,
@@ -569,13 +581,10 @@ impl ViewTree {
         id: &wire::ElementIdWire,
         near: &[wire::ElementIdWire],
     ) -> Option<(&[wire::ElementIdWire], &dyn gpui_base::ScrollbarHandle)> {
-        let shares = |key: &AuthoredPath| key.iter().zip(near).take_while(|(a, b)| a == b).count();
         let scrollers = (self.variable_lists.keys())
             .chain(self.uniform_lists.keys())
             .chain(self.scrolls.keys());
-        let nearest = scrollers
-            .filter(|key| key.last() == Some(id))
-            .max_by_key(|key| shares(key))?;
+        let nearest = nearest(id, near, scrollers)?;
         Some((nearest, self.vertical_scroll(nearest)?))
     }
 

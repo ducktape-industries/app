@@ -1,9 +1,9 @@
 use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Corners, DefiniteLength, Element,
     ElementId, Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId,
-    InteractiveElement, Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels,
-    RenderImage, Resource, SharedString, SharedUri, StyleRefinement, Styled, Task, Window, canvas,
-    decode_gif_image, decode_static_image, decode_webp_image, part, px,
+    InteractiveElement, Interactivity, IntoElement, LayoutId, Length, MovingImage, ObjectFit,
+    Pixels, RenderImage, Resource, SharedString, SharedUri, StyleRefinement, Styled, Task, Window,
+    canvas, decode_gif_image, decode_static_image, decode_webp_image, part, px,
 };
 use anyhow::{Result, anyhow};
 
@@ -139,6 +139,7 @@ where
 /// The style of an image element.
 pub struct ImageStyle {
     grayscale: bool,
+    was_asked_to_move: bool,
     object_fit: ObjectFit,
     loading: Option<Box<dyn Fn() -> AnyElement>>,
     fallback: Option<Box<dyn Fn() -> AnyElement>>,
@@ -148,6 +149,7 @@ impl Default for ImageStyle {
     fn default() -> Self {
         Self {
             grayscale: false,
+            was_asked_to_move: false,
             object_fit: ObjectFit::Contain,
             loading: None,
             fallback: None,
@@ -163,6 +165,12 @@ pub trait StyledImage: Sized {
     /// Set the image to be displayed in grayscale.
     fn grayscale(mut self, grayscale: bool) -> Self {
         self.image_style().grayscale = grayscale;
+        self
+    }
+
+    /// Whether the person asked an image that moves to do so, which it then does under Reduce Motion too.
+    fn was_asked_to_move(mut self, asked: bool) -> Self {
+        self.image_style().was_asked_to_move = asked;
         self
     }
 
@@ -267,23 +275,21 @@ struct ImgState {
 
 impl ImageStyle {
     /// An image that moves, as a part of its own: a frame of it draws nothing around it. It stands
-    /// still in a window that is not the active one, and under Reduce Motion.
+    /// still in a window that is not the active one, and under Reduce Motion unless it was asked to move.
     fn playing(&self, data: Arc<RenderImage>, corner_radii: Corners<Pixels>) -> impl IntoElement {
         let (object_fit, grayscale) = (self.object_fit, self.grayscale);
+        let was_asked = self.was_asked_to_move;
         part(move |_, _| {
             let data = data.clone();
             canvas(
                 |_, _, _| {},
                 move |bounds, (), window, cx| {
                     let at = object_fit.get_bounds(bounds, data.size());
-                    let plays = window.is_window_active() && !cx.reduce_motion();
-                    let painted = match plays {
-                        true => {
-                            window.paint_moving_image(bounds, at, corner_radii, data, grayscale, cx)
-                        }
-                        false => window.paint_image(bounds, at, corner_radii, data, grayscale),
-                    };
-                    painted.log_err();
+                    let plays = window.is_window_active() && (was_asked || !cx.reduce_motion());
+                    let moving = MovingImage { image: data, plays };
+                    window
+                        .paint_moving_image(bounds, at, corner_radii, moving, grayscale, cx)
+                        .log_err();
                 },
             )
             .size_full()

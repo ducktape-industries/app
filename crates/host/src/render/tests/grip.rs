@@ -498,6 +498,47 @@ fn a_cancelled_drag_lets_go_and_a_second_finger_holds_nothing(cx: &mut gpui_kit:
     assert_eq!(phone.told(), [Told::Dragged(20., 0.), Told::Released]);
 }
 
+const TAKEN: u32 = 8;
+
+/// A handle a finger wide that tells its view where it is taken hold of.
+fn taken_split() -> wire::Node {
+    let mut split = split_by(A_FINGER_WIDE, Some(RELEASED), None);
+    if let wire::Node::Container(row) = &mut split
+        && let wire::Node::ResizeHandle { interactivity, .. } = &mut row.children[1]
+    {
+        interactivity.get_or_insert_default().on_mouse_down = Some(TAKEN);
+    }
+    split
+}
+
+fn taken_at(events: &RefCell<Vec<wire::Event>>) -> Vec<(f32, f32)> {
+    let taken = |event: &wire::Event| match event {
+        wire::Event::MouseDown {
+            handler: TAKEN,
+            event,
+            ..
+        } => Some((event.position.x.into(), event.position.y.into())),
+        _ => None,
+    };
+    events.borrow().iter().filter_map(taken).collect()
+}
+
+#[gpui_kit::test]
+fn a_view_hears_once_where_its_handle_is_taken_hold_of(cx: &mut gpui_kit::TestAppContext) {
+    let mut phone = Phone::draws(taken_split(), cx);
+    phone.touches(1, &[(Started, 110.), (Moved, 130.), (Ended, 130.)]);
+    assert_eq!(taken_at(&phone.events), [(110., 40.)], "by a finger");
+    phone.events.borrow_mut().clear();
+    let at = |x: f32| point(px(x), px(40.));
+    let (held, native) = (Some(MouseButton::Left), &mut phone.native);
+    native.simulate_mouse_move(at(120.), None, Default::default());
+    native.simulate_mouse_down(at(120.), MouseButton::Left, Default::default());
+    native.simulate_mouse_move(at(140.), held, Default::default());
+    native.simulate_mouse_up(at(140.), MouseButton::Left, Default::default());
+    assert_eq!(taken_at(&phone.events), [(120., 40.)], "by a pointer");
+    assert_eq!(phone.told(), [Told::Dragged(20., 0.), Told::Released]);
+}
+
 #[gpui_kit::test]
 fn a_pointer_that_lost_its_release_lets_go(cx: &mut gpui_kit::TestAppContext) {
     let mut phone = Phone::draws(split_by(A_FINGER_WIDE, Some(RELEASED), None), cx);

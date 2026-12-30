@@ -141,6 +141,7 @@ impl ViewTree {
         self.hide_framed(cx);
         self.media.retain(&self.placed);
         self.videos.retain(&self.placed);
+        self.plays_what_is_placed();
         self.sounds.retain(&self.placed);
         self.calls.retain(&self.placed);
         self.unfolds_arrive(&was, cx);
@@ -233,6 +234,7 @@ impl ViewTree {
             self.index.comes(&now, place, node, &mut turning);
             self.placed.found(node, &place.path);
             self.webs.heard(node, &place.path, given, cx);
+            self.plays.hears(node, &place.path, given);
             self.motions.comes(was, place, node, &mut said);
             let is_a_list = variable_list::is_a_list(node);
             lists.extend(is_a_list.then(|| place.clone()));

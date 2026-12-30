@@ -710,6 +710,7 @@ pub(super) fn following(scroller: &str, distance: Option<f32>, from_pose: bool) 
                 from_pose,
             }),
             voice: None,
+            plays: None,
         }),
         ..Default::default()
     }

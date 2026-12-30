@@ -652,6 +652,7 @@ mod tests {
             state_children: vec![],
             style: crate::render::plain_style(),
             interactivity: Default::default(),
+            plays: None,
         };
         adopt(&mut pictures, &mut image);
         assert!(matches!(image, wire::Node::Image { data: None, .. }));

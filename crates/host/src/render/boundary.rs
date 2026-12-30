@@ -79,6 +79,8 @@ pub(super) struct Owned {
     pub(super) follows: Vec<Follows>,
     /// Each voice it follows, and whether that one spoke as it was drawn.
     pub(super) voices: Vec<(wire::methods::LiveTrack, bool)>,
+    /// Whether a node in it goes along with what plays (`wire::Follows::plays`).
+    pub(super) follows_what_plays: bool,
 }
 
 pub(super) type Holds = Rc<RefCell<Owned>>;
@@ -534,6 +536,11 @@ impl ViewTree {
                 follows.any(|(track, _)| turned.contains(track))
             });
         }
+    }
+
+    /// Has what goes along with a video or a picture drawn as that is now.
+    pub(super) fn touch_followers(&mut self, cx: &mut Context<Self>) {
+        self.touch_owners(cx, |owned| owned.follows_what_plays);
     }
 
     pub(super) fn touch_down_to(&self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {

@@ -45,7 +45,7 @@ pub(super) struct Frames {
     next: usize,
     /// How many of the film's keys are due.
     keys: usize,
-    /// The newest of them, until its bytes say whether a decoder can begin there.
+    /// Which of them is tried next, the newest first: its bytes say whether a decoder can begin there.
     jump: Option<usize>,
     /// Where it began, or jumped to: a picture held back from before is not shown any more.
     from: usize,
@@ -91,17 +91,22 @@ impl Frames {
         let film = &*self.film;
         let packets = &film.pictures.packets;
         let keys = film.keys[self.keys..].iter();
-        for key in keys.take_while(|key| packets[**key].shown <= at) {
+        for _ in keys.take_while(|key| packets[**key].shown <= at) {
+            self.jump = Some(self.keys);
             self.keys += 1;
-            self.jump = Some(*key).filter(|key| *key > self.next);
         }
-        if let Some(key) = self.jump {
+        while let Some(tried) = self.jump {
+            let key = film.keys[tried];
+            if key <= self.next {
+                self.jump = None;
+                break;
+            }
             let Some(bytes) = blocks.take(packets[key].at()) else {
                 return Ok(Moved::Starved);
             };
-            self.jump = None;
+            self.jump = tried.checked_sub(1);
             if self.decoder.begins(&bytes) {
-                (self.next, self.from) = (key, key);
+                (self.next, self.from, self.jump) = (key, key, None);
             }
         }
         let from = self.from;

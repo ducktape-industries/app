@@ -33,7 +33,7 @@ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecogni
 use crate::interactive::TouchEvent;
 use crate::key_dispatch::TakingNodes;
 use crate::numbered::{Number, Numbered};
-use crate::reel;
+use crate::reel::{self, MovingImage};
 use crate::scene::Placed;
 use anyhow::{Context as _, Result, anyhow};
 use derive_more::{Deref, DerefMut};
@@ -6670,27 +6670,28 @@ impl Window {
         Ok(())
     }
 
-    /// Paints an image that moves as [`Self::paint_image`] does, and has it go on: the view it is in
-    /// is drawn again once the frame it shows has stood its time. An image is at one frame wherever
-    /// it is played, and goes on from there when it is played again. One out of sight is not
-    /// played. This method should only be called during the paint phase.
+    /// Paints an image that moves as [`Self::paint_image`] does, and has it go on where it plays: the
+    /// view it is in is drawn again once the frame it shows has stood its time, or once the one it was
+    /// sent to is there. An image is at one frame wherever it is played, and goes on from there when it
+    /// is played again. One out of sight is not played. This method should only be called during the
+    /// paint phase.
     pub fn paint_moving_image(
         &mut self,
         bounds: Bounds<Pixels>,
         image_bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
-        data: Arc<RenderImage>,
+        moving: MovingImage,
         grayscale: bool,
         cx: &mut App,
     ) -> Result<()> {
         let seen = bounds.intersect(&image_bounds);
-        if data.reel().is_some() && seen.intersects(&self.content_mask().bounds) {
+        if seen.intersects(&self.content_mask().bounds) {
             let shown_by = (self.handle, self.current_view());
-            if let Some(stands) = reel::go_to(&data, self.draw_clock, shown_by, cx) {
+            if let Some(stands) = reel::go_on(&moving, self.draw_clock, shown_by, cx) {
                 self.moves(seen, Moves::After(stands));
             }
         }
-        self.paint_image(bounds, image_bounds, corner_radii, data, grayscale)
+        self.paint_image(bounds, image_bounds, corner_radii, moving.image, grayscale)
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.

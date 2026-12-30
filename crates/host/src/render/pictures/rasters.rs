@@ -3,18 +3,36 @@
 //! says how fine each is held, never whether it is drawn. Rasters no tree draws stay in what is left.
 //! A picture is held at each size it is drawn at: in a box of another size it is drawn from what is
 //! held of it until its own raster lands, and one held raster is drawn in every box it is right for.
+//! One that moves is at one moment at every size: a raster nobody drew yet goes on from the one drawn
+//! last, and all of them go elsewhere and stand together.
 use crate::render::ViewTree;
 use crate::render::picture_resources::RasterFit;
-use gpui_kit::{App, EntityId, Global, RenderImage, Task, WeakEntity};
+use gpui_kit::{App, Context, EntityId, Global, PlayedTo, RenderImage, Task, WeakEntity};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A raster by the picture it is of and the box it is decoded for; those of one picture stand together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::render) struct RasterKey {
     picture: u64,
     drawn_for: u64,
+}
+
+impl RasterKey {
+    pub(in crate::render) fn is_of_the_same_picture(self, other: Self) -> bool {
+        self.picture == other.picture
+    }
+}
+
+/// What the person asked last of a picture that moves, wherever it is drawn. It counts for as long as the
+/// app runs, though the picture is let go meanwhile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    ToStand,
+    /// Though the device has pictures stand still.
+    ToMove,
 }
 
 /// A raster before its halvings.
@@ -86,6 +104,14 @@ impl Entry {
         match self {
             Self::Drawn(held) => Some(held),
             Self::Pending { before, .. } => before.as_ref(),
+            Self::Failed { .. } => None,
+        }
+    }
+
+    fn held_mut(&mut self) -> Option<&mut Held> {
+        match self {
+            Self::Drawn(held) => Some(held),
+            Self::Pending { before, .. } => before.as_mut(),
             Self::Failed { .. } => None,
         }
     }
@@ -185,7 +211,7 @@ fn halvings_to_fit(whole_bytes: usize, share: usize) -> u32 {
 }
 
 /// The cache, a gpui global: each entry by key, the bytes the held ones take, what each tree drew
-/// last, and how the budget is shared out among those.
+/// last, how the budget is shared out among those, and what was asked of a picture that moves.
 #[derive(Default)]
 pub(crate) struct Rasters {
     entries: BTreeMap<RasterKey, Entry>,
@@ -194,6 +220,7 @@ pub(crate) struct Rasters {
     drawings: HashMap<EntityId, Drawing>,
     in_sight: HashMap<RasterKey, bool>,
     shares: Shares,
+    asked: HashMap<u64, Asked>,
     keys: RandomState,
     #[cfg(test)]
     decodes: u64,
@@ -241,11 +268,57 @@ impl Rasters {
         self.entries.range(at(u64::MIN)..=at(u64::MAX))
     }
 
+    fn held_of(&self, picture: u64) -> impl Iterator<Item = (RasterKey, &Held)> {
+        (self.sizes_of(picture)).filter_map(|(key, entry)| Some((*key, entry.held()?)))
+    }
+
+    fn finest_of(&self, picture: u64) -> Option<RasterKey> {
+        let finest = (self.held_of(picture)).max_by_key(|(_, held)| held.image.bytes());
+        finest.map(|(key, _)| key)
+    }
+
     /// The finest raster held of the picture at any size, to draw while there is none under `key`.
-    pub(super) fn at_another_size(&self, key: RasterKey) -> Option<Arc<RenderImage>> {
-        let held = (self.sizes_of(key.picture)).filter_map(|(_, entry)| entry.held());
-        let finest = held.max_by_key(|held| held.image.bytes())?;
-        Some(finest.image.clone())
+    pub(super) fn at_another_size(&mut self, key: RasterKey) -> Option<Arc<RenderImage>> {
+        let finest = self.finest_of(key.picture)?;
+        let held = self.entries.get_mut(&finest)?.held_mut()?;
+        self.uses += 1;
+        held.used = self.uses;
+        Some(held.image.clone())
+    }
+
+    fn image(&self, key: RasterKey) -> Option<&Arc<RenderImage>> {
+        Some(&self.entries.get(&key)?.held()?.image)
+    }
+
+    /// The raster a picture that moves was drawn from last, one that is in sight before any other.
+    fn drawn_last(&self, picture: u64) -> Option<RasterKey> {
+        let moving = (self.held_of(picture)).filter(|(_, held)| held.image.moves());
+        let last = moving.max_by_key(|(key, held)| (self.in_sight.get(key).copied(), held.used));
+        last.map(|(key, _)| key)
+    }
+
+    fn reached(&self, picture: u64, clock: Duration) -> Option<PlayedTo> {
+        self.image(self.drawn_last(picture)?)?.played_to(clock)
+    }
+
+    /// What is held to draw `key` from, where no tree draws that yet, and where the picture is by now in
+    /// the raster it was drawn from last.
+    fn to_go_along(&self, key: RasterKey, clock: Duration) -> Option<(Arc<RenderImage>, Duration)> {
+        let comes = match self.image(key) {
+            Some(_) => key,
+            None => self.finest_of(key.picture)?,
+        };
+        let is_drawn_already =
+            self.in_sight.contains_key(&comes) || self.drawn_last(key.picture) == Some(comes);
+        let there = self.reached(key.picture, clock)?;
+        let image = self.image(comes).filter(|_| !is_drawn_already)?;
+        Some((image.clone(), there.at))
+    }
+
+    fn images_of(&self, picture: u64) -> Vec<Arc<RenderImage>> {
+        self.held_of(picture)
+            .map(|(_, held)| held.image.clone())
+            .collect()
     }
 
     /// Whether a tree draws the raster, as its own or while there is none at the size it asks for.
@@ -437,6 +510,11 @@ impl Rasters {
             .collect()
     }
 
+    fn trees_with(&self, picture: u64) -> Told {
+        let drawn = self.in_sight.keys().copied();
+        self.trees_that_draw(&drawn.filter(|key| key.picture == picture).collect())
+    }
+
     fn held(&self) -> impl Iterator<Item = (RasterKey, &Held)> {
         (self.entries.iter()).filter_map(|(key, entry)| Some((*key, entry.held()?)))
     }
@@ -486,14 +564,93 @@ fn budget() -> u64 {
 }
 
 fn tell(told: Told, cx: &mut App) {
+    touch(told, ViewTree::touch_picture, cx);
+}
+
+fn touch(
+    told: Told,
+    touches: impl Fn(&mut ViewTree, RasterKey, &mut Context<ViewTree>) + 'static,
+    cx: &mut App,
+) {
     if told.is_empty() {
         return;
     }
     cx.defer(move |cx| {
         for (tree, key) in told {
-            let _ = tree.update(cx, |tree, cx| tree.touch_picture(key, cx));
+            let _ = tree.update(cx, |tree, cx| touches(tree, key, cx));
         }
     });
+}
+
+/// Has what `key` is to be drawn from go on from where its picture is, if no tree draws it yet.
+pub(super) fn goes_along(key: RasterKey, cx: &mut App) {
+    let clock = cx.motion_clock();
+    let rasters = cx.default_global::<Rasters>();
+    if let Some((image, at)) = rasters.to_go_along(key, clock) {
+        image.go_to(at, cx);
+    }
+}
+
+/// Where the picture of `key` is, if it moves and is held at any size.
+pub(super) fn reached(key: RasterKey, cx: &mut App) -> Option<Duration> {
+    let clock = cx.motion_clock();
+    let rasters = cx.default_global::<Rasters>();
+    Some(rasters.reached(key.picture, clock)?.at)
+}
+
+/// Has the picture of `key` stand wherever it is drawn, or go on: the last word counts, whoever said it.
+/// One that is to go on while the device has pictures stand still is asked to move there too.
+pub(in crate::render) fn asks(key: RasterKey, stands: bool, cx: &mut App) {
+    let (clock, pictures_stand) = (cx.motion_clock(), cx.reduce_motion());
+    let rasters = cx.default_global::<Rasters>();
+    let asked = match (stands, pictures_stand) {
+        (true, _) => Some(Asked::ToStand),
+        (false, true) => Some(Asked::ToMove),
+        (false, false) => None,
+    };
+    match asked {
+        Some(asked) => rasters.asked.insert(key.picture, asked),
+        None => rasters.asked.remove(&key.picture),
+    };
+    let (images, told) = (
+        rasters.images_of(key.picture),
+        rasters.trees_with(key.picture),
+    );
+    for image in images {
+        image.holds(stands, clock, cx);
+    }
+    is_drawn_as_it_is_now(told, cx);
+}
+
+pub(in crate::render) fn was_asked_to_move(key: RasterKey, cx: &App) -> bool {
+    let rasters = cx.try_global::<Rasters>();
+    rasters.is_some_and(|rasters| rasters.asked.get(&key.picture) == Some(&Asked::ToMove))
+}
+
+/// Each place that shows a picture is drawn again, one that does not play it too, with what goes along
+/// with it, and its view hears where the picture is.
+fn is_drawn_as_it_is_now(told: Told, cx: &mut App) {
+    touch(
+        told,
+        |tree, key, cx| {
+            tree.touch_picture(key, cx);
+            tree.touch_followers(cx);
+        },
+        cx,
+    );
+}
+
+/// Has the picture of `key` go on from there, or stand there while it is held, at every size of it.
+pub(in crate::render) fn go_to(key: RasterKey, at: Duration, cx: &mut App) {
+    let rasters = cx.default_global::<Rasters>();
+    let (images, told) = (
+        rasters.images_of(key.picture),
+        rasters.trees_with(key.picture),
+    );
+    for image in images {
+        image.go_to(at, cx);
+    }
+    is_drawn_as_it_is_now(told, cx);
 }
 
 pub(in crate::render) fn pin(
@@ -524,8 +681,20 @@ pub(super) fn halvings_of(key: RasterKey, decoded: Whole, cx: &mut App) -> u32 {
 }
 
 pub(super) fn land(key: RasterKey, landed: Result<RenderImage, String>, cx: &mut App) {
+    let clock = cx.motion_clock();
     let rasters = cx.default_global::<Rasters>();
+    let there = rasters.reached(key.picture, clock);
+    let stands = rasters.asked.get(&key.picture) == Some(&Asked::ToStand);
     let Landed { told, let_go } = rasters.landed(key, landed, budget());
+    let image = rasters.image(key).cloned();
+    if let Some(image) = image {
+        let begun = image.played_to(clock);
+        let elsewhere = there.filter(|there| begun.is_some_and(|begun| begun.at != there.at));
+        if let Some(there) = elsewhere {
+            image.go_to(there.at, cx);
+        }
+        image.holds(stands, clock, cx);
+    }
     for image in let_go {
         cx.drop_image(image, None);
     }

@@ -85,6 +85,12 @@ impl Room {
 }
 
 impl Film {
+    /// How long it plays: until its pictures are over and its sound is.
+    pub(super) fn lasts(&self) -> i64 {
+        let sound = self.sound.as_ref().map_or(0, |(sound, _)| sound.ends);
+        self.pictures.ends.max(sound)
+    }
+
     /// The film of a file `length` bytes long, whose bytes `read` gives.
     pub(super) fn read<E: From<Phrase>>(
         length: u64,
@@ -224,6 +230,13 @@ impl Line {
 }
 
 impl Track {
+    /// When what is seen at `at` was shown: the newest picture by then.
+    pub(super) fn showing(&self, at: i64) -> i64 {
+        let shown = self.packets.iter().map(|packet| packet.shown);
+        let newest = shown.filter(|shown| *shown <= at).max();
+        newest.unwrap_or_default().max(0)
+    }
+
     /// A track with the packets the `moov` lists of it.
     fn of(listed: &Listed, film_scale: u64, file: u64, room: &mut Room) -> Option<Self> {
         let waits = match listed.empty_duration.map_or(0, |empty| empty.0) {

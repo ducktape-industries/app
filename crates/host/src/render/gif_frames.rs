@@ -1,12 +1,15 @@
 //! The frames of a GIF one after another, round after round, each decoded as it is asked for and
-//! made as small as the box it is drawn in.
+//! made as small as the box it is drawn in. A frame is what the ones before it left, so to go back is to
+//! decode the round anew up to there.
 use super::picture_resources::{RasterFit, bgra, rgba_bytes, rgba_fits};
 use gif::DisposalMethod;
+use gpui_kit::{FrameTimes, MovingFrames};
 use image::RgbaImage;
 use image::imageops::{crop_imm, overlay, replace};
 use std::io::Cursor;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 type Decoder = gif::Decoder<Cursor<Arc<[u8]>>>;
 
@@ -16,6 +19,18 @@ fn at_its_start(file: &Arc<[u8]>) -> Option<Decoder> {
     options.read_info(Cursor::new(file.clone())).ok()
 }
 
+/// When each frame of the round shows, read without decoding one.
+fn frame_times(file: &Arc<[u8]>) -> Option<FrameTimes> {
+    let mut options = gif::DecodeOptions::new();
+    options.skip_frame_decoding(true);
+    let mut decoder = options.read_info(Cursor::new(file.clone())).ok()?;
+    let delays = std::iter::from_fn(|| {
+        let frame = decoder.next_frame_info().ok()??;
+        Some(Duration::from(played_delay(frame.delay)))
+    });
+    Some(FrameTimes::of(delays))
+}
+
 pub(super) struct GifFrames {
     file: Arc<[u8]>,
     decoder: Decoder,
@@ -23,7 +38,9 @@ pub(super) struct GifFrames {
     changed: Area,
     smaller: Option<Smaller>,
     budget: u64,
-    shown_this_round: usize,
+    times: FrameTimes,
+    /// Which frame of the round comes next, counted from 0.
+    next: usize,
 }
 
 impl GifFrames {
@@ -37,13 +54,14 @@ impl GifFrames {
         let sides = sides_within(asked, room / 3)?;
         let canvas = RgbaImage::new(own.0, own.1);
         Some(Self {
+            times: frame_times(&file)?,
             smaller: (sides != own).then(|| Smaller::of(&canvas, sides)),
             changed: Area::default(),
             canvas,
             file,
             decoder,
             budget,
-            shown_this_round: 0,
+            next: 0,
         })
     }
 
@@ -54,15 +72,22 @@ impl GifFrames {
     }
 
     fn drawn(&mut self, area: &Area) -> RgbaImage {
+        let changed = std::mem::take(&mut self.changed);
         let Some(smaller) = &mut self.smaller else {
             return self.canvas.clone();
         };
-        smaller.draw(&self.canvas, &self.changed);
+        smaller.draw(&self.canvas, &changed);
         smaller.draw(&self.canvas, area);
         smaller.drawn.clone()
     }
 
-    fn next_in_round(&mut self) -> Option<image::Frame> {
+    fn whole(&self) -> Area {
+        Area::of(&self.canvas, (0, 0), self.canvas.dimensions())
+    }
+
+    /// Puts the next frame of the round on the canvas, where `shown` finds it, and takes off again what
+    /// the one after it is not to find there.
+    fn puts<R>(&mut self, shown: impl FnOnce(&mut Self, &Area) -> R) -> Option<(R, image::Delay)> {
         let frame = self.decoder.next_frame_info().ok()??;
         let (width, height) = (u32::from(frame.width), u32::from(frame.height));
         let (left, top) = (u32::from(frame.left), u32::from(frame.top));
@@ -82,33 +107,59 @@ impl GifFrames {
             }
         };
         overlay(&mut self.canvas, &pixels, left.into(), top.into());
-        let shown = self.drawn(&area);
-        self.changed = Area::default();
+        let shown = shown(self, &area);
         if let Some(before) = goes_back_to {
             replace(&mut self.canvas, &before, left.into(), top.into());
             self.changed = area;
         }
-        Some(image::Frame::from_parts(shown, 0, 0, delay))
+        self.next += 1;
+        Some((shown, delay))
+    }
+
+    fn next_in_round(&mut self) -> Option<(Duration, image::Frame)> {
+        let begins = self.times.begins(self.next)?;
+        let (shown, delay) = self.puts(Self::drawn)?;
+        Some((begins, image::Frame::from_parts(shown, 0, 0, delay)))
+    }
+
+    fn starts_over(&mut self) -> Option<()> {
+        self.decoder = at_its_start(&self.file)?;
+        self.canvas.fill(0);
+        self.changed = self.whole();
+        self.next = 0;
+        Some(())
     }
 }
 
-impl Iterator for GifFrames {
-    type Item = image::Frame;
+impl MovingFrames for GifFrames {
+    fn lasts(&self) -> Duration {
+        self.times.lasts()
+    }
 
-    fn next(&mut self) -> Option<image::Frame> {
+    fn next(&mut self) -> Option<(Duration, image::Frame)> {
         if let Some(frame) = self.next_in_round() {
-            self.shown_this_round += 1;
             return Some(frame);
         }
-        let moves = self.shown_this_round > 1;
+        let moves = self.next > 1;
+        self.times = std::mem::take(&mut self.times).first(self.next);
         if !moves {
             return None;
         }
-        self.decoder = at_its_start(&self.file)?;
-        self.canvas.fill(0);
-        self.changed = Area::of(&self.canvas, (0, 0), self.canvas.dimensions());
-        self.shown_this_round = 1;
+        self.starts_over()?;
         self.next_in_round()
+    }
+
+    fn go_to(&mut self, at: Duration) {
+        let there = self.times.showing(at);
+        if there < self.next && self.starts_over().is_none() {
+            return;
+        }
+        while self.next < there {
+            if self.puts(|_, _| ()).is_none() {
+                break;
+            }
+        }
+        self.changed = self.whole();
     }
 }
 
@@ -272,8 +323,13 @@ mod tests {
         frames.map(|frame| bgra(frame.into_buffer())).collect()
     }
 
+    fn one_after_another(mut frames: GifFrames) -> impl Iterator<Item = image::Frame> {
+        std::iter::from_fn(move || frames.next().map(|(_, frame)| frame))
+    }
+
     fn played(file: &[u8], fit: Option<RasterFit>, frames: usize) -> Vec<RgbaImage> {
-        let played = GifFrames::new(file, fit, AMPLE).unwrap().take(frames);
+        let played = one_after_another(GifFrames::new(file, fit, AMPLE).unwrap());
+        let played = played.take(frames);
         played.map(image::Frame::into_buffer).collect()
     }
 
@@ -325,7 +381,8 @@ mod tests {
                 ..frame_with_every_third_pixel_clear(shade, (0, 0), (8, 6))
             });
             let mut frames = GifFrames::new(&file(frames), None, AMPLE).unwrap();
-            let delay = frames.next().unwrap().delay();
+            let (_, frame) = frames.next().unwrap();
+            let delay = frame.delay();
             assert_eq!(delay, image::Delay::from_numer_denom_ms(played, 1));
         }
     }
@@ -333,13 +390,46 @@ mod tests {
     #[test]
     fn a_gif_of_one_frame_ends_and_one_broken_off_plays_what_it_has() {
         let one = file([frame_with_every_third_pixel_clear(1, (0, 0), (8, 6))]);
-        assert_eq!(GifFrames::new(&one, None, AMPLE).unwrap().count(), 1);
+        let frames = GifFrames::new(&one, None, AMPLE).unwrap();
+        assert_eq!(one_after_another(frames).count(), 1);
 
         let mut broken = file(parts([DisposalMethod::Keep; 2]));
         let whole = as_the_image_crate_reads_it(&broken);
         broken.truncate(broken.len() - 8);
         let two_rounds = [&whole[..2], &whole[..2]].concat();
         assert_eq!(played(&broken, None, 4), two_rounds);
+    }
+
+    #[test]
+    fn sent_anywhere_in_its_round_it_shows_the_frame_of_that_moment_and_goes_on_from_it() {
+        let file = file(parts([
+            DisposalMethod::Previous,
+            DisposalMethod::Background,
+        ]));
+        for fit in [None, Some(inside(5))] {
+            let round = played(&file, fit, 3);
+            let mut frames = GifFrames::new(&file, fit, AMPLE).unwrap();
+            assert_eq!(frames.lasts(), Duration::from_millis(210));
+            for (at_ms, there) in [(140, 2), (0, 0), (139, 1), (70, 1), (210, 2), (69, 0)] {
+                frames.go_to(Duration::from_millis(at_ms));
+                for (after, begins_ms) in [(0, 70 * there), (1, 70 * ((there + 1) % 3))] {
+                    let (begins, frame) = frames.next().unwrap();
+                    assert_eq!(begins, Duration::from_millis(begins_ms as u64), "{at_ms}");
+                    let shown = &round[(there + after) % 3];
+                    assert_eq!(frame.into_buffer(), *shown, "{at_ms}, {after} after it");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_round_broken_off_lasts_as_long_as_what_it_shows() {
+        let mut broken = file(parts([DisposalMethod::Keep; 2]));
+        broken.truncate(broken.len() - 8);
+        let mut frames = GifFrames::new(&broken, None, AMPLE).unwrap();
+        let begun: Vec<_> = (0..3).map(|_| frames.next().unwrap().0).collect();
+        assert_eq!(begun, [0, 70, 0].map(Duration::from_millis));
+        assert_eq!(frames.lasts(), Duration::from_millis(140));
     }
 
     #[test]
@@ -368,7 +458,8 @@ mod tests {
         let beside = file.len() as u64 + 8 * 6 * 4;
         let sides = |budget| {
             let mut frames = GifFrames::new(&file, None, budget)?;
-            Some(frames.next().unwrap().into_buffer().dimensions())
+            let (_, frame) = frames.next().unwrap();
+            Some(frame.into_buffer().dimensions())
         };
         assert_eq!(sides(beside + 3 * 8 * 6 * 4), Some((8, 6)));
         assert_eq!(sides(beside + 3 * 4 * 3 * 4), Some((4, 3)));

@@ -27,6 +27,32 @@ impl Videos {
         self.unplayed.retain(kept);
     }
 
+    /// Where the videos are that a player plays.
+    pub(super) fn playing(&self) -> impl Iterator<Item = &AuthoredPath> {
+        #[cfg(feature = "av")]
+        let playing = self.pieces.keys();
+        #[cfg(not(feature = "av"))]
+        let playing = std::iter::empty();
+        playing
+    }
+
+    pub(super) fn reached(&self, path: &AuthoredPath, cx: &App) -> Option<plays::Reached> {
+        #[cfg(feature = "av")]
+        let reached = self.pieces.get(path).map(|playing| {
+            let movie = playing.movie.read(cx);
+            let ducktape_av::Reached { at_ms, length_ms } = movie.reached();
+            plays::Reached {
+                at: std::time::Duration::from_millis(at_ms),
+                lasts: std::time::Duration::from_millis(length_ms),
+                goes: movie.runs(),
+            }
+        });
+        #[cfg(not(feature = "av"))]
+        let reached = None;
+        let _ = (path, cx);
+        reached
+    }
+
     #[cfg(test)]
     pub(super) fn opened(&self) -> usize {
         #[cfg(feature = "av")]
@@ -117,10 +143,13 @@ impl ViewTree {
             let movie = videos.open(&file.name, std::sync::Arc::new(chunks), paused, opened, cx);
             let on_state = std::rc::Rc::new(std::cell::Cell::new(*on_state));
             let heard = on_state.clone();
-            let _state = cx.subscribe(&movie, move |_, _, state, cx| {
+            let _state = cx.subscribe(&movie, move |this, _, now: &ducktape_av::Watched, cx| {
+                this.touch_followers(cx);
                 if let Some(handler) = heard.get() {
                     let t = ducktape_locale::Tongue::of(cx);
-                    let state = super::av::told(state, ducktape_av::Kind::Camera, t);
+                    let mut state = super::av::told(&now.state, ducktape_av::Kind::Camera, t);
+                    state.at_ms = now.reached.at_ms;
+                    state.length_ms = now.reached.length_ms;
                     cx.emit(wire::Event::Media { handler, state });
                 }
             });
@@ -132,10 +161,18 @@ impl ViewTree {
             };
             self.videos.pieces.insert(path.clone(), playing);
         }
-        let playing = self.videos.pieces.get(&path)?;
+        let playing = self.videos.pieces.get_mut(&path)?;
         playing.on_state.set(*on_state);
         let movie = playing.movie.clone();
+        let asked = self.plays.take(&path);
         movie.update(cx, |movie, cx| {
+            for command in asked {
+                match command {
+                    wire::PlayCommand::GoTo { at_ms } => movie.go_to(at_ms, cx),
+                    // a film stands by `paused` alone
+                    wire::PlayCommand::Hold | wire::PlayCommand::GoOn => {}
+                }
+            }
             movie.set_paused(*paused, cx);
             movie.set_fit(fit(), cx);
         });
@@ -219,6 +256,8 @@ mod tests {
             object_fit: wire::ImageObjectFit::Contain,
             paused: false,
             on_state: Some(5),
+            revision: 0,
+            commands: Vec::new(),
         }
     }
 

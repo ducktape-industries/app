@@ -2665,6 +2665,7 @@ fn a_closed_panes_pictures_stay_drawn_for_the_next_view(cx: &mut TestAppContext)
             state_children: Vec::new(),
             style: crate::render::test_style(gpui_kit::div().size(px(30.)).style().clone()),
             interactivity: Default::default(),
+            plays: None,
         },
     );
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);

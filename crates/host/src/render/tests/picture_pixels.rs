@@ -121,6 +121,7 @@ fn a_round_picture_paints_round() {
         state_children: Vec::new(),
         style: crate::render::test_style(div().size(px(60.)).rounded_full().style().clone()),
         interactivity: Default::default(),
+        plays: None,
     };
     let [middle, corner] = painted_at(div(), picture, [(30, 30), (3, 3)]);
     assert_near(middle, RED, "the picture's middle");
@@ -181,6 +182,7 @@ fn a_finely_printed_picture_that_fills_a_small_box_is_drawn_in_its_tones() {
         state_children: Vec::new(),
         style: filled(),
         interactivity: Default::default(),
+        plays: None,
     };
     let boxed = |id: Option<&str>, style, child| {
         wire::Node::Container(view_wire::ContainerNode {
@@ -827,6 +829,7 @@ fn a_picture_given_only_its_width_takes_its_height_from_its_own_shape() {
         state_children: Vec::new(),
         style: crate::render::test_style(div().w(px(30.)).style().clone()),
         interactivity: Default::default(),
+        plays: None,
     };
     let [low, under, beside] = painted_at(div(), picture, [(15, 37), (15, 47), (45, 20)]);
     let painted = format!("low in it {low:?}, under it {under:?}, beside it {beside:?}");
@@ -854,6 +857,7 @@ fn portrait_in_a_square(object_fit: wire::ImageObjectFit) -> [[u8; 4]; 3] {
         state_children: Vec::new(),
         style: crate::render::test_style(div().size_full().style().clone()),
         interactivity: Default::default(),
+        plays: None,
     };
     let face = wire::Node::Container(view_wire::ContainerNode {
         id: Some(named_id("face")),

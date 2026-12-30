@@ -110,7 +110,7 @@ pub use feed::Loudest;
 pub use meter::{Loudness, Meter};
 #[cfg(target_family = "wasm")]
 pub use movie::movies_fed_by;
-pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO};
+pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO, Reached, Watched};
 #[cfg(all(feature = "scan", not(target_family = "wasm")))]
 pub use scan::{Scanned, Scanner};
 pub use sound::Sound;

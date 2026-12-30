@@ -232,6 +232,7 @@ fn parts() -> Vec<wire::Node> {
         state_children: Vec::new(),
         style: style(),
         interactivity: Default::default(),
+        plays: None,
     };
     let timing = || wire::Timing {
         duration_ms: 200,

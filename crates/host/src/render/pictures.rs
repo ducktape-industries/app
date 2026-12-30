@@ -12,7 +12,7 @@ pub use crate::runtime::pictures::PictureBytes;
 
 mod rasters;
 pub(crate) use rasters::Rasters;
-pub(super) use rasters::{RasterKey, pin, unpin};
+pub(super) use rasters::{RasterKey, asks, go_to, pin, unpin, was_asked_to_move};
 use rasters::{Shown, Whole};
 
 /// The bytes a raster decodes from.
@@ -42,10 +42,18 @@ fn start_decode(key: RasterKey, keys: usize, decode: Decode, fit: RasterFit, cx:
     let landing = cx.spawn(async move |cx| {
         let landed = match background.spawn(decoded(decode, fit)).await {
             Ok((image, whole)) => {
-                let halvings = cx.update(|cx| rasters::halvings_of(key, whole, cx));
-                Ok(background
-                    .spawn(async move { halved(image, halvings) })
-                    .await)
+                let (halvings, there) = cx.update(|cx| {
+                    let halvings = rasters::halvings_of(key, whole, cx);
+                    (halvings, rasters::reached(key, cx))
+                });
+                let begun = async move {
+                    let image = match there {
+                        Some(there) => image.begun_at(there),
+                        None => image,
+                    };
+                    halved(image, halvings)
+                };
+                Ok(background.spawn(begun).await)
             }
             Err(reason) => Err(reason),
         };
@@ -58,11 +66,13 @@ fn with_raster(
     mut element: Div,
     image: Arc<RenderImage>,
     style: &wire::ImageStyle,
+    was_asked_to_move: bool,
     arrives: Option<super::moving::Shown>,
 ) -> Div {
     let picture = img(image)
         .size_full()
         .grayscale(style.grayscale)
+        .was_asked_to_move(was_asked_to_move)
         .object_fit(primitive_object_fit(style.object_fit));
     let given = element.style().size.clone();
     let box_is_the_views = side_given(given.width) && side_given(given.height);
@@ -204,6 +214,7 @@ impl ViewTree {
     }
 
     pub(crate) fn lets_go_of_its_pictures(&mut self, cx: &mut Context<Self>) {
+        self.plays.pictures_go();
         unpin(cx.entity_id(), cx);
     }
 
@@ -226,6 +237,7 @@ impl ViewTree {
             fallback,
             state_children,
             style,
+            plays,
             ..
         } = node
         else {
@@ -250,7 +262,10 @@ impl ViewTree {
             }
             _ => {
                 let fit = raster_fit(self.extent, image_style.object_fit, window);
-                let (key, shown) = self.raster(*hash, data, fit, cx);
+                let named = self.names_raster(*hash, data, fit, cx);
+                let (key, _) = named;
+                rasters::goes_along(key, cx);
+                let shown = self.raster(named, *hash, data, fit, cx);
                 self.owned().pictures.entry(key).or_default();
                 element = element.child(self.tells_where_it_is(key));
                 match shown {
@@ -265,7 +280,10 @@ impl ViewTree {
                             let style = element.style().clone();
                             element = element.child(stands_under(stood, &style, shown));
                         }
-                        element = with_raster(element, image, image_style, arrives);
+                        let tells = self.steers(node, key, &image, cx);
+                        let was_asked = plays.is_some() && was_asked_to_move(key, cx);
+                        element = with_raster(element, image, image_style, was_asked, arrives)
+                            .children(tells);
                         None
                     }
                     Shown::Pending | Shown::Undecoded => {
@@ -310,7 +328,8 @@ impl ViewTree {
             );
             if is_readable {
                 let fit = raster_fit(self.extent, image_style.object_fit, window);
-                self.raster(*hash, data, fit, cx);
+                let named = self.names_raster(*hash, data, fit, cx);
+                self.raster(named, *hash, data, fit, cx);
             }
         }
         for child in node.children() {
@@ -319,13 +338,15 @@ impl ViewTree {
         self.extent = around;
     }
 
-    fn raster(
-        &mut self,
+    /// The raster a picture is drawn from where it is decoded for `fit`, and how many keys its blobs are
+    /// named with by now.
+    fn names_raster(
+        &self,
         hash: u64,
         data: Option<&wire::ImageData>,
         fit: RasterFit,
         cx: &mut Context<Self>,
-    ) -> (RasterKey, Shown) {
+    ) -> (RasterKey, usize) {
         let origin =
             (self.supplies.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
         let rasters = cx.default_global::<Rasters>();
@@ -339,7 +360,18 @@ impl ViewTree {
             }
             _ => (rasters.named(("held", origin, hash)), 0),
         };
-        let key = rasters.key(picture, fit);
+        (rasters.key(picture, fit), keys)
+    }
+
+    fn raster(
+        &mut self,
+        (key, keys): (RasterKey, usize),
+        hash: u64,
+        data: Option<&wire::ImageData>,
+        fit: RasterFit,
+        cx: &mut Context<Self>,
+    ) -> Shown {
+        let rasters = cx.default_global::<Rasters>();
         let (is_to_decode, its_own) = match rasters.show(key, keys) {
             Shown::Undecoded => (true, Shown::Pending),
             Shown::AtAnotherShare(image) => (true, Shown::Drawn(image)),
@@ -352,10 +384,10 @@ impl ViewTree {
             _ => its_own,
         };
         if !is_to_decode {
-            return (key, shown);
+            return shown;
         }
         let decode = match data {
-            None => return (key, shown),
+            None => return shown,
             Some(wire::ImageData::Blobs(ids)) => {
                 let named: Option<Vec<abi::BlobId>> = (ids.iter())
                     .map(String::as_str)
@@ -366,10 +398,10 @@ impl ViewTree {
                     .map(|(reader, named)| reader.read(named));
                 let Some(read) = read else {
                     let Shown::Pending = shown else {
-                        return (key, shown);
+                        return shown;
                     };
                     cx.default_global::<Rasters>().failed(key, keys);
-                    return (key, Shown::Failed);
+                    return Shown::Failed;
                 };
                 Decode::Read(read)
             }
@@ -379,7 +411,7 @@ impl ViewTree {
             ),
         };
         start_decode(key, keys, decode, fit, cx);
-        (key, shown)
+        shown
     }
 
     fn tells_where_it_is(&self, key: RasterKey) -> impl IntoElement + use<> {

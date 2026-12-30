@@ -1326,6 +1326,7 @@ pub(super) fn told(
         taken: None,
         at_ms: 0,
         picture: state.picture,
+        length_ms: 0,
     }
 }
 

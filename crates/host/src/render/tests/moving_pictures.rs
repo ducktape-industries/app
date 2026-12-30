@@ -61,6 +61,7 @@ fn picture_of(gif: Vec<u8>, (width, height): (f32, f32)) -> wire::Node {
             div().w(px(width)).h(px(height)).flex_none().style().clone(),
         ),
         interactivity: Default::default(),
+        plays: None,
     }
 }
 
@@ -223,13 +224,63 @@ fn a_moving_picture_out_of_sight_takes_no_frame(cx: &mut gpui_kit::TestAppContex
     assert_eq!(shown, 0, "it went on out of sight");
 }
 
-fn endless(delay: std::time::Duration) -> std::sync::Arc<gpui_kit::RenderImage> {
-    let frames = (0..=u8::MAX).cycle().map(move |shade| {
+/// A frame of each shade, so long each, made as it is asked for.
+struct Shades {
+    delay: std::time::Duration,
+    next: u8,
+}
+
+impl gpui_kit::MovingFrames for Shades {
+    fn lasts(&self) -> std::time::Duration {
+        self.delay * 256
+    }
+
+    fn next(&mut self) -> Option<(std::time::Duration, image::Frame)> {
+        let shade = self.next;
+        self.next = shade.wrapping_add(1);
         let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade; 4]));
-        let delay = image::Delay::from_saturating_duration(delay);
-        image::Frame::from_parts(pixels, 0, 0, delay)
-    });
+        let delay = image::Delay::from_saturating_duration(self.delay);
+        let frame = image::Frame::from_parts(pixels, 0, 0, delay);
+        Some((self.delay * u32::from(shade), frame))
+    }
+
+    fn go_to(&mut self, _: std::time::Duration) {
+        unreachable!("it was sent anywhere else")
+    }
+}
+
+fn endless(delay: std::time::Duration) -> std::sync::Arc<gpui_kit::RenderImage> {
+    let frames = Shades { delay, next: 0 };
     std::sync::Arc::new(gpui_kit::RenderImage::moving(frames, 0).unwrap())
+}
+
+/// `Shades` has nowhere to be sent, so a picture that asked it would end the test.
+#[gpui_kit::test]
+fn a_picture_sent_into_a_frame_it_holds_is_there_with_none_decoded_anew(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::time::Duration;
+    fn is_at(picture: &gpui_kit::RenderImage, at_ms: u64, shown: usize) {
+        assert_eq!(shown_of(picture), shown, "{at_ms}");
+        let played_to = picture.played_to(Duration::ZERO).expect("it moves");
+        assert_eq!(played_to.at, Duration::from_millis(at_ms));
+    }
+    let milliseconds = Duration::from_millis;
+    let picture = endless(milliseconds(100));
+    cx.update(|cx| {
+        for (at_ms, shown) in [(40, 0), (0, 0), (99, 0), (160, 1), (110, 1)] {
+            picture.go_to(milliseconds(at_ms), cx);
+            is_at(&picture, at_ms, shown);
+        }
+    });
+    for (at_ms, shown) in [(40, 0), (160, 1)] {
+        let frames = Shades {
+            delay: milliseconds(100),
+            next: 0,
+        };
+        let picture = gpui_kit::RenderImage::moving(frames, 0).unwrap();
+        is_at(&picture.begun_at(milliseconds(at_ms)), at_ms, shown);
+    }
 }
 
 fn shown_of(picture: &gpui_kit::RenderImage) -> usize {

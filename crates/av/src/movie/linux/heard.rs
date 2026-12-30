@@ -18,34 +18,42 @@ pub(super) struct Heard {
     queued: Arc<Queued>,
     rate: i64,
     next: usize,
+    /// The first sample that is heard.
+    from: i64,
     laid: i64,
     held: Option<(i64, Vec<f32>)>,
 }
 
 impl Heard {
-    /// The film's sound, where it has one.
+    /// The film's sound from `at` on, where it has one. A packet is decoded onto the one before it, so that one is too.
     pub(super) fn new(
         film: Arc<Film>,
+        at: i64,
         tell: impl Fn(Told) + Send + Sync + 'static,
     ) -> Result<Option<Self>, Phrase> {
-        let Some((_, config)) = &film.sound else {
+        let Some((track, config)) = &film.sound else {
             return Ok(None);
         };
+        let begun = (track.packets).partition_point(|packet| packet.shown <= at);
         let mut coded = CodecParameters::new();
         coded
             .for_codec(CODEC_TYPE_AAC)
             .with_extra_data(config.clone().into_boxed_slice());
         let decoder = Decodes::of("mp4", &coded)?;
         let rate = decoder.rate();
-        Ok(Some(Self {
+        let mut heard = Self {
             film,
             decoder,
             queued: Queued::new(rate, rate as usize, tell),
             rate: rate.into(),
-            next: 0,
+            next: begun.saturating_sub(2),
+            from: 0,
             laid: 0,
             held: None,
-        }))
+        };
+        heard.from = heard.samples(at);
+        heard.laid = heard.from;
+        Ok(Some(heard))
     }
 
     pub(super) fn queued(&self) -> Arc<Queued> {
@@ -89,7 +97,7 @@ impl Heard {
     /// a sample left out or added is heard.
     fn lay(&mut self, starts: i64, mut samples: Vec<f32>, room: i64) {
         let apart = starts.saturating_sub(self.laid);
-        let follows = self.laid > 0 && apart.saturating_abs() <= self.rate / 20;
+        let follows = self.laid > self.from && apart.saturating_abs() <= self.rate / 20;
         let apart = if follows { 0 } else { apart };
         if apart > 0 {
             let silent = apart.min(self.rate / 10).min(room);

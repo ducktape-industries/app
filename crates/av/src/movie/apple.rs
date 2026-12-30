@@ -2,6 +2,7 @@
 //! loader keeps why the last read failed, since an `NSError` hands back one language. The system's VP9 decoder is asked for
 //! by a function looked up as the app runs: iOS has it from 26.2 on, and an app linked to it starts on none before.
 use ducktape_locale::Phrase;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
@@ -23,7 +24,7 @@ use objc2_foundation::{
     NSSize, NSString,
 };
 
-use super::{MovieBytes, unread};
+use super::{MovieBytes, Reached, unread};
 use crate::backend::Picture;
 use crate::feed::in_english;
 
@@ -101,6 +102,7 @@ struct Rect {
 
 const ENDED: &str = "AVPlayerItemDidPlayToEndTimeNotification";
 const FAILED: &str = "AVPlayerItemFailedToPlayToEndTimeNotification";
+const READY: isize = 1;
 const ITEM_FAILED: isize = 2;
 const ADDRESS: &str = "ducktape-movie://file";
 const PREMULTIPLIED_FIRST: u32 = 2;
@@ -122,6 +124,14 @@ struct Playing {
     item: Retained<AnyObject>,
     output: Retained<AnyObject>,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    plays: Cell<bool>,
+    /// Where it goes next, once it has come where it is going.
+    waits: Cell<Option<u64>>,
+    /// Which moment it gave a picture of last: its output has no new one for that very moment.
+    given: Cell<Option<CMTime>>,
+    /// Whether that is where it was sent last.
+    is_given: Cell<bool>,
+    going: Arc<AtomicBool>,
     stopped: Arc<Mutex<Option<Phrase>>>,
     #[cfg(target_os = "ios")]
     _sound: crate::ios::Active,
@@ -214,10 +224,37 @@ impl Player {
             self.playing = Some(self.playing()?);
         }
         if let Some(playing) = &self.playing {
-            // SAFETY: AVPlayer's documented `play`
-            unsafe { msg_send![&*playing.player, play] }
+            playing.plays.set(true);
+            if playing.waits.get().is_none() {
+                playing.play();
+            }
         }
         Ok(())
+    }
+
+    /// Goes on from there, or stands there: a film that is not played, or no longer is, is held.
+    pub(super) fn go_to(&mut self, at_ms: u64) -> Result<(), Phrase> {
+        self.ended.store(false, Ordering::Relaxed);
+        if self.playing.is_none() {
+            self.playing = Some(self.playing()?);
+        }
+        if let Some(playing) = &self.playing {
+            playing.waits.set(Some(at_ms));
+            playing.goes(&self.heard);
+        }
+        Ok(())
+    }
+
+    /// Whether it gave the picture of where it was sent last.
+    pub(super) fn is_there(&self) -> bool {
+        self.playing.as_ref().is_none_or(Playing::is_there)
+    }
+
+    pub(super) fn reached(&self) -> Reached {
+        self.playing
+            .as_ref()
+            .map(Playing::reached)
+            .unwrap_or_default()
     }
 
     pub(super) fn finish(&mut self) {
@@ -226,6 +263,7 @@ impl Player {
 
     pub(super) fn pause(&self) {
         if let Some(playing) = &self.playing {
+            playing.plays.set(false);
             // SAFETY: AVPlayer's documented `pause`
             unsafe { msg_send![&*playing.player, pause] }
         }
@@ -237,24 +275,9 @@ impl Player {
 
     pub(super) fn picture(&self) -> Option<Picture> {
         let playing = self.playing.as_ref()?;
-        // SAFETY: the item's clock and its output's documented copy of the picture for that time,
-        // a buffer the caller owns and releases below
-        unsafe {
-            let now: CMTime = msg_send![&*playing.item, currentTime];
-            let fresh: Bool = msg_send![&*playing.output, hasNewPixelBufferForItemTime: now];
-            if !fresh.as_bool() {
-                return None;
-            }
-            let copied: *mut CVPixelBuffer = msg_send![
-                &*playing.output,
-                copyPixelBufferForItemTime: now,
-                itemTimeForDisplay: std::ptr::null_mut::<CMTime>()
-            ];
-            let copied = NonNull::new(copied)?;
-            let picture = crate::apple::picture(copied.as_ref(), false);
-            CFRelease(copied.as_ptr().cast());
-            picture
-        }
+        let picture = playing.picture();
+        playing.goes(&self.heard);
+        picture
     }
 
     pub(super) fn failure(&self) -> Option<Phrase> {
@@ -340,6 +363,11 @@ impl Player {
             item,
             output,
             observers,
+            plays: Cell::new(false),
+            waits: Cell::new(None),
+            given: Cell::new(None),
+            is_given: Cell::new(false),
+            going: Arc::default(),
             stopped,
             #[cfg(target_os = "ios")]
             _sound,
@@ -360,6 +388,107 @@ impl Drop for Player {
 }
 
 impl Playing {
+    fn play(&self) {
+        // SAFETY: AVPlayer's documented `play`
+        unsafe { msg_send![&*self.player, play] }
+    }
+
+    /// The system raises an exception where one that is not ready is sent anywhere.
+    fn is_ready(&self) -> bool {
+        // SAFETY: AVPlayer's and AVPlayerItem's documented `status`
+        let status: [isize; 2] = unsafe {
+            [
+                msg_send![&*self.player, status],
+                msg_send![&*self.item, status],
+            ]
+        };
+        status == [READY; 2]
+    }
+
+    /// Starts for where it was sent last. It goes to one place at a time, since a player sent on
+    /// from where it has not come yet shows nothing on the way, and a hand that drags is to see
+    /// the pictures it passes.
+    fn goes(&self, heard: &Arc<dyn Fn() + Send + Sync>) {
+        let waits = self.waits.get();
+        let next = waits.filter(|_| !self.going.load(Ordering::Acquire) && self.is_ready());
+        let Some(at_ms) = next else {
+            return;
+        };
+        self.waits.set(None);
+        self.is_given.set(false);
+        self.going.store(true, Ordering::Release);
+        let (going, heard) = (self.going.clone(), heard.clone());
+        let came = RcBlock::new(move |_: Bool| {
+            going.store(false, Ordering::Release);
+            heard();
+        });
+        let at_ms = i64::try_from(self.reached().taken_to(at_ms)).unwrap_or(i64::MAX);
+        // SAFETY: AVPlayer's documented seek to that very picture; it copies the block and calls
+        // it once, as it came or was sent elsewhere
+        unsafe {
+            let () = msg_send![
+                &*self.player,
+                seekToTime: CMTime::new(at_ms, 1000),
+                toleranceBefore: kCMTimeZero,
+                toleranceAfter: kCMTimeZero,
+                completionHandler: &*came
+            ];
+        }
+        if self.plays.get() {
+            self.play();
+        }
+    }
+
+    fn is_there(&self) -> bool {
+        let is_on_its_way = self.waits.get().is_some() | self.going.load(Ordering::Acquire);
+        self.is_given.get() & !is_on_its_way
+    }
+
+    fn reached(&self) -> Reached {
+        // SAFETY: AVPlayerItem's documented times
+        let (at, length): (CMTime, CMTime) = unsafe {
+            (
+                msg_send![&*self.item, currentTime],
+                msg_send![&*self.item, duration],
+            )
+        };
+        Reached {
+            at_ms: milliseconds(at),
+            length_ms: milliseconds(length),
+        }
+    }
+
+    fn picture(&self) -> Option<Picture> {
+        if self.going.load(Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: the item's clock and its output's documented copy of the picture for that time,
+        // a buffer the caller owns and releases below
+        unsafe {
+            let now: CMTime = msg_send![&*self.item, currentTime];
+            let fresh: Bool = msg_send![&*self.output, hasNewPixelBufferForItemTime: now];
+            if !fresh.as_bool() {
+                let is_given = self
+                    .given
+                    .get()
+                    .is_some_and(|given| now.compare(given) == 0);
+                self.is_given.set(self.is_given.get() | is_given);
+                return None;
+            }
+            let copied: *mut CVPixelBuffer = msg_send![
+                &*self.output,
+                copyPixelBufferForItemTime: now,
+                itemTimeForDisplay: std::ptr::null_mut::<CMTime>()
+            ];
+            let copied = NonNull::new(copied)?;
+            self.given.set(Some(now));
+            self.is_given.set(true);
+            let picture = crate::apple::picture(copied.as_ref(), false);
+            CFRelease(copied.as_ptr().cast());
+            picture
+        }
+    }
+
     fn refused(&self) -> Option<Phrase> {
         // SAFETY: AVPlayerItem's documented `status` and `error`
         unsafe {
@@ -390,6 +519,16 @@ impl Drop for Playing {
             let _: () =
                 msg_send![&*self.player, replaceCurrentItemWithPlayerItem: None::<&AnyObject>];
         }
+    }
+}
+
+/// None where it says none, as the length of a film whose file was not read yet.
+fn milliseconds(time: CMTime) -> u64 {
+    // SAFETY: CoreMedia's documented reading, no number or an endless one for a time that says none
+    let seconds = unsafe { time.seconds() };
+    match seconds.is_finite() {
+        true => (seconds * 1000.) as u64,
+        false => 0,
     }
 }
 
