@@ -6,6 +6,7 @@ use super::super::{Entities, Overlay, Screen, SettingsPage};
 use super::{tell, walk};
 use crate::runtime::WindowKey;
 use crate::ui::layout::Side;
+use ducktape_host::backend::Typed;
 use ducktape_host::contract::testing::TestTab;
 use ducktape_host::history::Steps;
 use gpui_kit::TestAppContext;
@@ -129,7 +130,13 @@ fn a_tabs_back_presses_the_launchers_and_hears_nothing_while_the_app_connects(
     cx: &mut TestAppContext,
 ) {
     let tab = Tab::on_chat("tab-launcher#44444444", cx);
-    show(&tab.app, Screen::Recover { retype: None }, cx);
+    show(
+        &tab.app,
+        Screen::Recover {
+            typed: Typed::ToJoin,
+        },
+        cx,
+    );
     assert_eq!(tab.stands(), Some(steps(1, 0)));
     assert_eq!(tab.walks(-1, cx), steps(0, 0));
     let screen = tab.app.screen.read_with(cx, |screen, _| *screen.get());

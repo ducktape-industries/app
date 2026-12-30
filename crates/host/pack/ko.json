@@ -1499,6 +1499,10 @@
     "This device already knows another network as {chain}. It can't tell the two apart, so it won't connect to this one.",
     "이 기기에 {chain}(이)라는 다른 네트워크가 이미 있습니다. 둘을 구별할 수 없어 이 네트워크에는 연결하지 않습니다."
   ],
+  "this_device_approves_as_you_now": [
+    "This device approves as you now.",
+    "이제 이 기기에서도 내 이름으로 승인할 수 있습니다."
+  ],
   "this_device_cant_check_approve_with": [
     "This device can’t check that it’s you. Approve it with one of these: {keys}.",
     "이 기기는 본인인지 확인할 수 없습니다. 다음 중 하나로 승인하세요: {keys}."
@@ -1711,6 +1715,10 @@
     "Those aren't this account's recovery words.",
     "이 계정의 복구 단어가 아닙니다."
   ],
+  "those_words_do_not_approve": [
+    "Those words are this account's, but they don't approve as you. Type the ones you had when you turned approving on.",
+    "이 계정의 복구 단어지만, 이 단어로는 승인할 수 없습니다. 얼굴이나 지문으로 승인하기를 켤 때 갖고 있던 단어를 입력하세요."
+  ],
   "those_words_make_no_key": [
     "Those words make no key.",
     "이 단어로는 키를 만들 수 없습니다."
@@ -1778,6 +1786,10 @@
   "type_your_words_words_once_more": [
     "Type your {words, number} words once more. They stay the same words; only the account key they make changes, to one a quantum computer can't forge.",
     "적어 둔 단어 {words}개를 한 번 더 입력하세요. 단어는 그대로 쓰고, 단어로 만드는 계정 키만 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다."
+  ],
+  "type_your_words_words_to_approve": [
+    "Type your {words, number} words once, and this device approves as you from then on.",
+    "적어 둔 단어 {words}개를 한 번 입력하면, 앞으로 이 기기에서도 내 이름으로 승인할 수 있습니다."
   ],
   "unlock_this_devices_key_first": [
     "Unlock this device's key first.",

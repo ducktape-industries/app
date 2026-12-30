@@ -3,7 +3,7 @@
 //! address, a key's label (`AS_IS`), a path, this build's version, the codec's credit line and the
 //! manual a person hands an agent for the app's gateway (`gateway::guide`) are the same in either language.
 use super::*;
-use ducktape_host::backend::{KeySeat, Retype};
+use ducktape_host::backend::{KeySeat, Retype, Typed};
 use ducktape_host::session::Linking;
 
 const AS_IS: [&str; 25] = [
@@ -101,7 +101,7 @@ mod every_launcher_screen_speaks_korean {
 
     const fn retyped(retype: Retype) -> Screen {
         Screen::Recover {
-            retype: Some(retype),
+            typed: Typed::Again(retype),
         }
     }
 
@@ -110,7 +110,8 @@ mod every_launcher_screen_speaks_korean {
         unlock => Screen::Unlock { awaiting: false },
         unlock_awaiting => Screen::Unlock { awaiting: true },
         phrase => Screen::Phrase,
-        recover => Screen::Recover { retype: None },
+        recover => Screen::Recover { typed: Typed::ToJoin },
+        recover_to_approve => Screen::Recover { typed: Typed::ToApprove },
         recover_to_open_messages => retyped(Retype::OpenMessages),
         recover_to_move => retyped(Retype::Move),
         account_name => account(AccountStep::Name),

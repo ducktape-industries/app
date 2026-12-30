@@ -928,7 +928,7 @@ impl Render for LauncherLayer {
             Screen::Connect => self.connect(window, cx),
             Screen::Unlock { .. } => self.unlock(window, cx),
             Screen::Phrase => self.phrase(window, cx),
-            Screen::Recover { retype } => self.recover(retype, window, cx),
+            Screen::Recover { typed } => self.recover(typed, window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
             Screen::Founding => self.founding_screen(window, cx),
             Screen::Layout => self.layout_step(window, cx),

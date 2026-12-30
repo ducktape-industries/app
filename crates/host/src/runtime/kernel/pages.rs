@@ -18,6 +18,10 @@ pub const RECOVERY_WORDS: Named = Named {
     beside: crate::sentences::recovery_key_for_when_no,
 };
 
+/// Where recovery words are typed that let this device approve as its person (`backend::recovery::approve_here`). No
+/// list names it, since it is for a device that could and doesn't yet, which the view that shows it knows.
+pub const APPROVE_HERE: &str = "approve-here";
+
 /// [`RECOVERY_WORDS`], which no app that only reads has: it opens no key.
 pub fn recovery_words() -> Option<Named> {
     let opens_a_key = !crate::contract::os().reads_only();
@@ -49,7 +53,8 @@ pub fn publish(named: impl IntoIterator<Item = Named>, t: Tongue) {
 
 pub(super) fn has(key: &str) -> bool {
     let told = pages().borrow();
-    told.pages.iter().any(|page| page.key == key)
+    let checks_its_person = crate::contract::os().person_keys().is_some();
+    (key == APPROVE_HERE && checks_its_person) || told.pages.iter().any(|page| page.key == key)
 }
 
 pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {

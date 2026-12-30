@@ -2,10 +2,10 @@
 //! as a word is done, one for every shell, which draws them its own way. What letters come to and what is said of them
 //! is `backend::recovery::typed`'s.
 
-use crate::backend::Retype;
 use crate::backend::recovery::typed::{
     self, Before, Change, LENGTH, LENGTH_OF_AN_OLDER_PAPER, Sheet,
 };
+use crate::backend::{Retype, Typed};
 use crate::contract::Keyboard;
 use crate::haptics;
 use crate::locale::{Phrase, Tongue, Words};
@@ -144,12 +144,13 @@ impl WordPlaces {
         phrase!(type_words_words, words)
     }
 
-    pub fn asks(&self, retype: Option<Retype>) -> Phrase {
+    pub fn asks(&self, typed: Typed) -> Phrase {
         let words = self.length;
-        match retype {
-            None => phrase!(type_words_words_on_your, words),
-            Some(Retype::OpenMessages) => phrase!(type_your_words_words_once, words),
-            Some(Retype::Move) => phrase!(type_your_words_words_once_more, words),
+        match typed {
+            Typed::ToJoin => phrase!(type_words_words_on_your, words),
+            Typed::Again(Retype::OpenMessages) => phrase!(type_your_words_words_once, words),
+            Typed::Again(Retype::Move) => phrase!(type_your_words_words_once_more, words),
+            Typed::ToApprove => phrase!(type_your_words_words_to_approve, words),
         }
     }
 

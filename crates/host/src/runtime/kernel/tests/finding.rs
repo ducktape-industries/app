@@ -210,4 +210,10 @@ fn a_view_lists_the_apps_own_pages_and_a_press_shows_one_the_app_has() {
     assert_eq!(refusal_code(&mut view), None);
     let shown = Place::Page("recovery-words".into());
     assert_eq!(view.intents, [Intent::Show(shown)]);
+
+    view.activation = Some(crate::runtime::view::Press::now());
+    view.answer(shows(5, pages::APPROVE_HERE), &None);
+    assert_eq!(refusal_code(&mut view), None, "a page no list names");
+    let shown = Place::Page("approve-here".into());
+    assert_eq!(view.intents.last(), Some(&Intent::Show(shown)));
 }

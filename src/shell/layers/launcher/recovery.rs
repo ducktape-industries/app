@@ -6,8 +6,8 @@ use super::super::super::ink::{self, *};
 use super::super::fields::{TextField, typed_in};
 use super::{Footer, LauncherLayer, LauncherScreen, narrow, row, step_rows};
 use crate::a11y::Control as _;
-use ducktape_host::backend::Retype;
 use ducktape_host::backend::recovery::typed::Sheet;
+use ducktape_host::backend::{Retype, Typed};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::word_places::{self, PLACE_IDS, PlacesEvent, WordPlaces};
 use gpui_kit::base::input::Backspace;
@@ -45,12 +45,7 @@ impl LauncherLayer {
         }
     }
 
-    pub(super) fn recover(
-        &self,
-        retype: Option<Retype>,
-        window: &mut Window,
-        cx: &App,
-    ) -> AnyElement {
+    pub(super) fn recover(&self, typed: Typed, window: &mut Window, cx: &App) -> AnyElement {
         let t = Tongue::of(cx);
         let account = self.account.read(cx).get();
         let ink = Ink::of(
@@ -62,10 +57,13 @@ impl LauncherLayer {
         let unsent = (!account.error.is_empty()).then(|| account.error.clone());
         let problem = sheet.problem().or(unsent).map(|said| said.said(t));
         let network = self.session.read(cx).get().network.clone();
-        let doing = match retype {
-            Some(Retype::OpenMessages) => say!(t, letting_your_recovery_words_open, network),
-            Some(Retype::Move) => say!(t, registering_your_recovery_words_again, network),
-            None => say!(t, adding_this_device_to_network, network),
+        let doing = match typed {
+            Typed::Again(Retype::OpenMessages) => {
+                say!(t, letting_your_recovery_words_open, network)
+            }
+            Typed::Again(Retype::Move) => say!(t, registering_your_recovery_words_again, network),
+            Typed::ToApprove => say!(t, letting_this_device_approve, network),
+            Typed::ToJoin => say!(t, adding_this_device_to_network, network),
         };
         let adding = Vec::from_iter(account.busy.then(|| {
             row(
@@ -97,15 +95,18 @@ impl LauncherLayer {
         );
         let add = ink::button_in_window(
             "recover-submit",
-            match (retype, account.busy) {
-                (Some(Retype::OpenMessages), true) => say!(t, setting_up),
-                (Some(Retype::OpenMessages), false) => {
+            match (typed, account.busy) {
+                (Typed::Again(Retype::OpenMessages) | Typed::ToApprove, true) => {
+                    say!(t, setting_up)
+                }
+                (Typed::Again(Retype::OpenMessages), false) => {
                     say!(t, open_messages_too)
                 }
-                (Some(Retype::Move), true) => say!(t, registering),
-                (Some(Retype::Move), false) => say!(t, register_again),
-                (None, true) => say!(t, adding),
-                (None, false) => say!(t, add_this_device),
+                (Typed::Again(Retype::Move), true) => say!(t, registering),
+                (Typed::Again(Retype::Move), false) => say!(t, register_again),
+                (Typed::ToApprove, false) => say!(t, approve_on_this_device),
+                (Typed::ToJoin, true) => say!(t, adding),
+                (Typed::ToJoin, false) => say!(t, add_this_device),
             },
             Kind::Primary,
             self.recover_with_the_places(),
@@ -129,7 +130,7 @@ impl LauncherLayer {
                 },
                 label: say!(t, account_recovery_words),
                 headline: word_places::TITLE.said(t),
-                lead: Some(places.asks(retype).said(t)),
+                lead: Some(places.asks(typed).said(t)),
                 body: vec![form.into_any_element()],
             },
             window,

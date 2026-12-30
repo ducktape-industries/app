@@ -95,6 +95,10 @@
     "Approve a new device by the code it shows.",
     "새 기기에 나온 코드로 그 기기를 승인합니다."
   ],
+  "approve_on_this_device": [
+    "Approve on this device",
+    "이 기기에서 승인하기"
+  ],
   "approve_only_if_new_device": [
     "Approve only if the new device shows these same characters. It can then write as your account.",
     "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다."

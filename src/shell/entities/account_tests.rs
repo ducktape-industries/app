@@ -598,6 +598,33 @@ fn recovery_words_made_earlier_are_typed_once_more_from_the_desk(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn words_are_typed_from_the_desk_to_let_this_device_approve(cx: &mut TestAppContext) {
+    layout_picked();
+    let (account, screen) = desk(cx);
+    account.update(cx, |account, cx| account.approve_here_show(cx));
+    let typing = screen.read_with(cx, |screen, _| *screen.get());
+    let typed = backend::Typed::ToApprove;
+    assert_eq!(typing, Screen::Recover { typed });
+    account.update(cx, |account, cx| account.recover_cancel(cx));
+    assert_eq!(
+        shown(&screen, cx),
+        "Desk",
+        "Back returns where it was asked"
+    );
+    let ends = |result: Result<(), &'static str>, cx: &mut TestAppContext| {
+        let said = ducktape_host::locale::Phrase::as_is("done");
+        let result = result.map_err(ducktape_host::locale::Phrase::as_is);
+        account.update(cx, |account, cx| {
+            account.approve_here_show(cx);
+            account.words_typed_on_the_desk(said, result, cx);
+        });
+        shown(&screen, cx)
+    };
+    assert_eq!(ends(Err("no"), cx), "Recover", "refused, it is still asked");
+    assert_eq!(ends(Ok(()), cx), "Desk");
+}
+
+#[gpui_kit::test]
 fn what_the_recovery_words_do_outlives_identitys_writes_and_not_the_account(
     cx: &mut TestAppContext,
 ) {
@@ -629,10 +656,10 @@ fn what_the_recovery_words_do_outlives_identitys_writes_and_not_the_account(
         account.recovery_words_read(7, Ok(backend::RecoveryWords::default()), cx);
     });
     let typing = screen.read_with(cx, |screen, _| *screen.get());
-    let retype = Some(backend::Retype::OpenMessages);
+    let typed = backend::Typed::Again(backend::Retype::OpenMessages);
     assert_eq!(
         typing,
-        Screen::Recover { retype },
+        Screen::Recover { typed },
         "what is being typed stays"
     );
     account.update(cx, |account, cx| account.recover_cancel(cx));

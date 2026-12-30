@@ -140,7 +140,7 @@ impl Whose<'_> {
 }
 
 /// How this device's security chip checks its person now.
-async fn check() -> Option<PersonCheck> {
+pub async fn check() -> Option<PersonCheck> {
     match os().person_keys() {
         Some(keys) => keys.check().await,
         None => None,
@@ -299,20 +299,25 @@ pub async fn of_the_person(
     }
 }
 
+/// Whether `key` is one of the guards of `account`.
+pub async fn is_one(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
+    key: &[u8],
+) -> Result<bool, Phrase> {
+    let guards = of(client, seat, account).await?;
+    Ok(guards.iter().any(|guard| guard.key == key))
+}
+
 /// Names this device's own guard beside the others of `account`, `by` one of which is at hand: a device that recovery
-/// words let in approves from then on without them. Nothing where the account has none, or this device can't check.
+/// words speak for approves from then on without them.
 pub async fn join_by(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
     by: &dyn Signer,
 ) -> Result<(), Phrase> {
-    let guards = of(client, seat, account).await?;
-    let signs = guards.iter().any(|guard| guard.key == by.public_key());
-    let joins = signs && check().await.is_some();
-    if !joins {
-        return Ok(());
-    }
     let whose = Whose {
         chain: seat.chain(),
         account,

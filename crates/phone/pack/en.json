@@ -187,6 +187,7 @@
     "another_router_stands_before_nodes": "Another router stands before the node's",
     "approve": "Approve",
     "approve_new_device_by_code": "Approve a new device by the code it shows.",
+    "approve_on_this_device": "Approve on this device",
     "approve_only_if_new_device": "Approve only if the new device shows these same characters. It can then write as your account.",
     "approve_this_phone_from_another": "Approve this phone from another device",
     "approved_new_device_joins_by": "Approved. The new device joins by itself. If it says the code does not match, type the code again.",

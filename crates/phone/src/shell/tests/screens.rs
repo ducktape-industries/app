@@ -1,7 +1,7 @@
 //! Every screen of the phone's own, one after another as a test walks them: the tabs, the sheets, a
 //! network's page, a program's title row and the steps of joining.
 use super::*;
-use ducktape_host::backend::{RecentEndpoint, Retype};
+use ducktape_host::backend::{RecentEndpoint, Retype, Typed};
 use ducktape_host::session::{AccountStep, KnownState, Link, SessionState, Silence, networks_of};
 
 /// Told where the phone stands, once everything there is drawn and at rest.
@@ -111,12 +111,17 @@ pub(super) fn the_steps_of_joining(
         Screen::Unlock { awaiting: false },
         Screen::Unlock { awaiting: true },
         Screen::Phrase,
-        Screen::Recover { retype: None },
         Screen::Recover {
-            retype: Some(Retype::OpenMessages),
+            typed: Typed::ToJoin,
         },
         Screen::Recover {
-            retype: Some(Retype::Move),
+            typed: Typed::Again(Retype::OpenMessages),
+        },
+        Screen::Recover {
+            typed: Typed::Again(Retype::Move),
+        },
+        Screen::Recover {
+            typed: Typed::ToApprove,
         },
         Screen::Account {
             step: AccountStep::Name,

@@ -2760,6 +2760,10 @@ impl Root {
             None if key == ducktape_host::runtime::pages::RECOVERY_WORDS.key => {
                 self.show_recovery_words(cx)
             }
+            None if key == ducktape_host::runtime::pages::APPROVE_HERE => {
+                let shows = ducktape_host::session::Account::approve_here_show;
+                self.shared.account.update(cx, shows)
+            }
             None => {}
         }
     }

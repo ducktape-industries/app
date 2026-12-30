@@ -1,6 +1,6 @@
 //! A recovery key: an extra key on the account whose only copy is its words on paper. They are made from a device on
 //! the account, typed on a new device to consent to its key and open the account's old messages, or typed once more
-//! on a device of the account for what words made earlier do not do yet (`Retype`).
+//! on a device of the account for what words made earlier do not do yet (`Retype`), or to let that device approve.
 
 use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::ed25519;
@@ -314,6 +314,28 @@ pub async fn retype_recovery_key(
         .map_err(Unadded::said)
 }
 
+/// Lets this device, on the account already, approve as its person, which the words say as one of its guards.
+pub async fn approve_here(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    phrase: &str,
+) -> Result<(), Phrase> {
+    let words = words_of_phrase(phrase)?;
+    let (_, account) = device_account(client, seat).await?;
+    let seated = Seated::read(client, seat, &words).await?;
+    let recovery: &dyn Signer = match seated.moved == Some(account) {
+        true => &words.moved,
+        false => &words.classical,
+    };
+    if !seated.on(account) {
+        return Err(phrase!(those_arent_this_accounts_recovery));
+    }
+    if !guard::is_one(client, seat, account, &recovery.public_key()).await? {
+        return Err(phrase!(those_words_do_not_approve));
+    }
+    guard::join_by(client, seat, account, recovery).await
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Steps {
     adds: Option<abi::Scheme>,
@@ -576,7 +598,14 @@ pub async fn join_with_recovery_key(
             Ended::Unknown => return Err(unlanded.said()),
         }
     }
-    if let Err(error) = guard::join_by(client, seat, account, recovery).await {
+    let approves = async {
+        let signs = guard::is_one(client, seat, account, &recovery.public_key()).await?;
+        match signs && guard::check().await.is_some() {
+            true => guard::join_by(client, seat, account, recovery).await,
+            false => Ok(()),
+        }
+    };
+    if let Err(error) = approves.await {
         let error = error.english();
         tracing::info!(target: "ducktape::app", %error, "this device approves nothing as its person yet");
     }

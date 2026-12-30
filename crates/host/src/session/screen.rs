@@ -1,7 +1,7 @@
 //! Which screen the console shows: a launcher step, or the desk. Written
 //! by `Session`'s and `Account`'s methods.
 
-use crate::backend::Retype;
+use crate::backend::Typed;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Screen {
@@ -14,7 +14,7 @@ pub enum Screen {
     /// Backing the account up: why, then a new recovery key's words, once.
     Phrase,
     Recover {
-        retype: Option<Retype>,
+        typed: Typed,
     },
     /// A new network founded from this app: each of its screens drawn from the founding's stage.
     Founding,

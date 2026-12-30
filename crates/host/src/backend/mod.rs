@@ -49,10 +49,21 @@ pub mod upgrade;
 pub mod views;
 mod words;
 
+/// What recovery words made earlier do not do yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Retype {
     OpenMessages,
     Move,
+}
+
+/// What recovery words are typed for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Typed {
+    /// To add this device to the account they are of.
+    ToJoin,
+    Again(Retype),
+    /// To let this device, on the account already, approve as its person.
+    ToApprove,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

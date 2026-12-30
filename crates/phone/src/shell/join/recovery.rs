@@ -3,8 +3,8 @@
 //! why, then a new key's words, once.
 
 use super::*;
-use ducktape_host::backend::Retype;
 use ducktape_host::backend::recovery::typed::Sheet;
+use ducktape_host::backend::{Retype, Typed};
 use ducktape_host::word_places::{self, PLACE_IDS, PlacesEvent, WordPlaces};
 use gpui_kit::base::input::Backspace;
 
@@ -108,9 +108,9 @@ impl Join {
         let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
-        let retype = match *self.shared.screen.read(cx).get() {
-            Screen::Recover { retype } => retype,
-            _ => None,
+        let typed = match *self.shared.screen.read(cx).get() {
+            Screen::Recover { typed } => typed,
+            _ => Typed::ToJoin,
         };
         let places = self.recovery.places.read(cx);
         let sheet = places.sheet(window, cx);
@@ -123,15 +123,18 @@ impl Join {
         let header = header(session, palette, cx);
         let mut add = button(
             "join/recover-submit",
-            match (retype, busy) {
-                (Some(Retype::OpenMessages), true) => say!(t, setting_up),
-                (Some(Retype::OpenMessages), false) => {
+            match (typed, busy) {
+                (Typed::Again(Retype::OpenMessages) | Typed::ToApprove, true) => {
+                    say!(t, setting_up)
+                }
+                (Typed::Again(Retype::OpenMessages), false) => {
                     say!(t, open_messages_too)
                 }
-                (Some(Retype::Move), true) => say!(t, registering),
-                (Some(Retype::Move), false) => say!(t, register_again),
-                (None, true) => say!(t, adding),
-                (None, false) => say!(t, add_this_device),
+                (Typed::Again(Retype::Move), true) => say!(t, registering),
+                (Typed::Again(Retype::Move), false) => say!(t, register_again),
+                (Typed::ToApprove, false) => say!(t, approve_on_this_device),
+                (Typed::ToJoin, true) => say!(t, adding),
+                (Typed::ToJoin, false) => say!(t, add_this_device),
             },
             Kind::Primary,
             None,
@@ -166,7 +169,7 @@ impl Join {
             .child(
                 palette
                     .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                    .says("join/how", places.asks(retype).said(t)),
+                    .says("join/how", places.asks(typed).said(t)),
             );
         let form = div()
             .p(px(look::GUTTER))

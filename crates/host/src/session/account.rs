@@ -1585,24 +1585,34 @@ impl Account {
     pub fn recover_show(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         let shows = match self.screen(cx) {
-            Screen::Account { .. } => Some(None),
-            Screen::Desk => self.state.retypes_words().map(Some),
+            Screen::Account { .. } => Some(backend::Typed::ToJoin),
+            Screen::Desk => self.state.retypes_words().map(backend::Typed::Again),
             _ => None,
         };
-        if let Some(retype) = shows {
-            self.show(Screen::Recover { retype }, cx);
+        if let Some(typed) = shows {
+            self.show(Screen::Recover { typed }, cx);
+        }
+        self.clear_error(cx);
+    }
+
+    /// Where the words are typed that let this device, on the account already, approve as its person.
+    pub fn approve_here_show(&mut self, cx: &mut Context<Self>) {
+        let _timed = timed();
+        if self.screen(cx) == Screen::Desk && self.state.number().is_some() {
+            let typed = backend::Typed::ToApprove;
+            self.show(Screen::Recover { typed }, cx);
         }
         self.clear_error(cx);
     }
 
     pub fn recover_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if let Screen::Recover { retype } = self.screen(cx) {
+        if let Screen::Recover { typed } = self.screen(cx) {
             self.drop_call(cx);
             self.show(
-                match retype {
-                    Some(_) => Screen::Desk,
-                    None => Screen::Account {
+                match typed {
+                    backend::Typed::Again(_) | backend::Typed::ToApprove => Screen::Desk,
+                    backend::Typed::ToJoin => Screen::Account {
                         step: AccountStep::Name,
                     },
                 },
@@ -1659,7 +1669,7 @@ impl Account {
 
     #[cfg(feature = "recovery")]
     pub fn recover_with(&mut self, phrase: String, cx: &mut Context<Self>) {
-        let Screen::Recover { retype } = self.screen(cx) else {
+        let Screen::Recover { typed } = self.screen(cx) else {
             return;
         };
         let Some(phrase) = self.recover_submit(phrase, cx) else {
@@ -1670,8 +1680,8 @@ impl Account {
         }
         self.asks_its_computers(cx);
         let (client, network) = (self.client(), self.seat.clone());
-        let call = match retype {
-            Some(retype) => {
+        let call = match typed {
+            backend::Typed::Again(retype) => {
                 let work = async move {
                     backend::recovery::retype_recovery_key(&client, &network, &phrase).await
                 };
@@ -1679,7 +1689,16 @@ impl Account {
                     this.recovery_key_retyped(retype, retyped, cx)
                 })
             }
-            None => {
+            backend::Typed::ToApprove => {
+                let work = async move {
+                    backend::recovery::approve_here(&client, &network, &phrase).await
+                };
+                spawn_on_runtime(cx, work, |this, approves, cx| {
+                    let said = phrase!(this_device_approves_as_you_now);
+                    this.words_typed_on_the_desk(said, approves, cx)
+                })
+            }
+            backend::Typed::ToJoin => {
                 let work = async move {
                     backend::recovery::join_with_recovery_key(&client, &network, &phrase).await
                 };
@@ -1695,15 +1714,25 @@ impl Account {
         retyped: Result<(), Phrase>,
         cx: &mut Context<Self>,
     ) {
+        let said = match retype {
+            backend::Retype::OpenMessages => phrase!(your_recovery_words_open_your),
+            backend::Retype::Move => phrase!(recovery_words_registered_again_same),
+        };
+        self.words_typed_on_the_desk(said, retyped, cx);
+    }
+
+    /// Back to the desk with `said`, or the reason in place: the words are still asked for then.
+    pub fn words_typed_on_the_desk(
+        &mut self,
+        said: Phrase,
+        done: Result<(), Phrase>,
+        cx: &mut Context<Self>,
+    ) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
-        match retyped {
+        match done {
             Ok(()) => {
-                let said = match retype {
-                    backend::Retype::OpenMessages => phrase!(your_recovery_words_open_your),
-                    backend::Retype::Move => phrase!(recovery_words_registered_again_same),
-                };
                 self.read_recovery_words(cx);
                 if matches!(self.screen(cx), Screen::Recover { .. }) {
                     self.show(Screen::Desk, cx);

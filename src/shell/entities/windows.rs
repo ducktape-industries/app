@@ -3940,6 +3940,11 @@ impl Windows {
         match SettingsPage::of_slug(key) {
             Some(page) => self.open_settings(Some(page), cx),
             None if key == pages::RECOVERY_WORDS.key => self.show_recovery_words(on, cx),
+            None if key == pages::APPROVE_HERE => {
+                self.front_console(on, cx);
+                let shows = ducktape_host::session::Account::approve_here_show;
+                on.account.update(cx, shows)
+            }
             None => {}
         }
     }

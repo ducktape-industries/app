@@ -586,7 +586,9 @@ programs and then moves the pin here.
   (`OsServices::person_keys`), or a passkey of the account. The device's own is
   forgotten only where the chip shows that it ended, and nobody is checked but
   at a press of theirs: recovery words whose check was cut short wait for the
-  next one. The frame is signed while the person is there
+  next one. Where the device's own guard is gone and no other device is at hand,
+  recovery words that are a guard name a new one, as they add a device or on a
+  page of the app's (`pages::APPROVE_HERE`) that a view sends its reader to. The frame is signed while the person is there
   (`noded_client::landing::Landing::signed_by`) and held by the outbox like any
   other write. Signed again, it is by the everyday key, which the program
   refuses, so nothing that counts goes out unasked however long it waited. A

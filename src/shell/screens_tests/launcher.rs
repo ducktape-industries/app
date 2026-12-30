@@ -80,7 +80,7 @@ mod the_launcher_size_agrees_with_the_screen_drawn {
         unlock => (Screen::Unlock { awaiting: false }, "sign-in"),
         unlock_awaiting => (Screen::Unlock { awaiting: true }, "sign-in"),
         phrase => (Screen::Phrase, "recovery"),
-        recover => (Screen::Recover { retype: None }, "recover"),
+        recover => (Screen::Recover { typed: Typed::ToJoin }, "recover"),
         account_name => (Screen::Account { step: AccountStep::Name }, "account-step"),
         account_link => (Screen::Account { step: AccountStep::Link }, "link-waiting"),
         layout => (Screen::Layout, "layout-step"),

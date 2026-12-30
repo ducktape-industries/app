@@ -25,6 +25,7 @@ pub(in crate::shell) mod told;
 use super::entities::{Account, AccountStep, Entities, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};
 use super::layouts::DrawnLayout;
+use ducktape_host::backend::Typed;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
@@ -207,7 +208,13 @@ fn recovery_words_are_typed_from_the_first_place_and_a_gap_is_said_under_them(
 ) {
     let (view, mut native) = open(Seed::boot(), cx);
     activate(&mut native);
-    set_screen(&view, Screen::Recover { retype: None }, &mut native);
+    set_screen(
+        &view,
+        Screen::Recover {
+            typed: Typed::ToJoin,
+        },
+        &mut native,
+    );
     let nodes = native.update(draw);
     let first = "shell:recovery-word-1/field";
     assert_eq!(node(&nodes, first)["keys"], true, "ready to type into");
@@ -256,7 +263,13 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
             account.seed(state, None, None, cx);
         });
     });
-    set_screen(&view, Screen::Recover { retype: None }, &mut native);
+    set_screen(
+        &view,
+        Screen::Recover {
+            typed: Typed::ToJoin,
+        },
+        &mut native,
+    );
     native.update(|window, cx| {
         type_into(
             "recovery-word-1/field",
