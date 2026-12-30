@@ -250,7 +250,7 @@ async fn what_a_lost_push_said_is_drawn_as_the_app_looks_again() {
     played.settled().await.unwrap();
     let (up, shown) = played.shelf().up.lock().unwrap()[0].clone();
     assert_eq!(shown.at, 1);
-    let words = push_contract::uncarried(&shown.words).unwrap();
+    let words = push_role::uncarried(&shown.words).unwrap();
     let opened = delivery::Pending::from_seed(up.card.seed().unwrap()).accept(&words);
     let read: Open<Progress> = abi::decode(&opened.unwrap()).unwrap();
     assert_eq!(read.read(), Some(progress(1)));

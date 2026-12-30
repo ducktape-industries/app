@@ -3,8 +3,10 @@
 //! something away, or as one that counts, is known once that program has been asked, so the task holds the press that
 //! came with the request and spends it only if a card goes up. What counts is signed after the yes by a key of the
 //! account that checks who is there (`backend::guard`), and where only other devices have one, the yes asks for it there.
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use identity_contract::RemovalAgreement;
 use program::within::Sealed;
 
 use super::super::super::consent;
@@ -217,8 +219,10 @@ impl Elsewhere {
         };
         let why = read.title(crate::contract::os().tongue());
         let asked = approvals_trait::ToSign {
-            program: signing.target.clone(),
-            op: signing.body.clone(),
+            target: approvals_trait::Target::Op {
+                program: signing.target.clone(),
+                op: signing.body.clone(),
+            },
             why: why.unwrap_or_else(|| signing.target.clone()),
             signers: vec![own],
             from,
@@ -469,7 +473,7 @@ pub(super) async fn names<'a>(
     let signing: Vec<_> = signing.into_iter().collect();
     let identity = signing
         .first()
-        .map_or(identity::PROGRAM, |first| first.identity());
+        .map_or(consent::identity_of(None), |first| first.identity());
     let apps =
         (signing.iter()).flat_map(|signing| [signing.program.as_str(), signing.target.as_str()]);
     let apps = node
@@ -482,13 +486,12 @@ pub(super) async fn names<'a>(
         items,
     } = consent::Spoken::of(reads);
     accounts.extend(own);
-    let ask = |ask| async move { asked(node, identity, &ask).await };
     let kept = items.into_iter().map(|(program, paths)| async move {
         let called = labels(node, &program, paths).await;
         (program, called)
     });
     let (accounts, items) = futures::future::join(
-        backend::identity::names(&accounts, ask),
+        people(node, identity, accounts),
         futures::future::join_all(kept),
     )
     .await;
@@ -499,32 +502,67 @@ pub(super) async fn names<'a>(
     }
 }
 
+/// The names `accounts` have: what identity calls its own links to them.
+async fn people(node: &Node, identity: &str, accounts: BTreeSet<u64>) -> BTreeMap<u64, String> {
+    let paths = accounts
+        .into_iter()
+        .map(|account| vec![account.to_string()]);
+    let called = labels(node, identity, paths.collect()).await;
+    (called.into_iter())
+        .filter_map(|(path, name)| Some((path.first()?.parse().ok()?, name)))
+        .collect()
+}
+
+/// The keys of an account, and which of them agreed to a removal where the program in the identity role has such a rule.
+type Keys = (Vec<identity::Key>, Option<Vec<RemovalAgreement>>);
+
+/// None where any of it could not be read: the card then says what the op's own words say.
 async fn account(node: &Node, target: &str, account: u64) -> Option<consent::Held> {
-    use identity::{Query, Reply};
-    let (held, agreed) = (
-        Query::Get { number: account },
-        Query::RemovalAgreements { account },
-    );
+    let held = identity::Query::Get { number: account };
+    let agreed = identity_contract::Query::RemovalAgreements { account };
     let seat = node.seat().ok()?;
     let (held, agreed, guards) = futures::join!(
         asked(node, target, &held),
         asked(node, target, &agreed),
         guard::of_account(&node.client, &seat, target, account),
     );
-    match (held?, agreed?) {
-        (Reply::Account(Some(account)), Reply::RemovalAgreements(agreements)) => {
-            Some(consent::Held {
-                keys: account.keys().to_vec(),
-                guards: guards.ok()?,
-                agreements,
-                device: node.signer().public_key(),
-            })
-        }
-        _ => None,
-    }
+    let (keys, agreements) = told(held, agreed)?;
+    Some(consent::Held {
+        keys,
+        guards: guards.ok()?,
+        agreements,
+        device: node.signer().public_key(),
+    })
 }
 
-async fn asked(node: &Node, program: &str, ask: &identity::Query) -> Option<identity::Reply> {
+/// `held` is the role's to answer. `agreed` is today's identity's alone, and another one refuses it as unknown.
+pub(super) fn told(
+    held: Told<identity::Reply>,
+    agreed: Told<identity_contract::Reply>,
+) -> Option<Keys> {
+    let Ok(Some(identity::Reply::Account(Some(account)))) = held else {
+        return None;
+    };
+    let agreements = match agreed {
+        Ok(Some(identity_contract::Reply::RemovalAgreements(agreements))) => Some(agreements),
+        Err(refusal) if is_unknown(&refusal) => None,
+        _ => return None,
+    };
+    Some((account.keys().to_vec(), agreements))
+}
+
+fn is_unknown(refusal: &wire::Error) -> bool {
+    [abi::reason::INVALID_INPUT, abi::reason::UNSUPPORTED].contains(&refusal.code.as_str())
+}
+
+/// None is an answer that did not read.
+type Told<R> = Result<Option<R>, wire::Error>;
+
+async fn asked<Q: borsh::BorshSerialize, R: borsh::BorshDeserialize>(
+    node: &Node,
+    program: &str,
+    ask: &Q,
+) -> Told<R> {
     let answer = backend::signed_query(
         &node.client,
         backend::Layer::Confirmed,
@@ -534,5 +572,5 @@ async fn asked(node: &Node, program: &str, ask: &identity::Query) -> Option<iden
         abi::encode(ask),
     )
     .await;
-    abi::decode(&answer.ok()?).ok()
+    Ok(abi::decode(&answer?).ok())
 }

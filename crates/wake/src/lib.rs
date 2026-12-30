@@ -42,7 +42,7 @@ use std::path::Path;
 use ducktape_locale::Tongue;
 use kept::{arrived, called, read_later, words_read};
 use noded_client::Client;
-use push_contract::{Letter, Opened, Says, What};
+use push_role::{Letter, Opened, Says, What};
 use read::Who;
 use said::Voice;
 use serde::Serialize;
@@ -73,7 +73,7 @@ impl Heard {
 }
 
 async fn heard(items: &dyn Items, carried: &str, tongue: Tongue) -> Option<Heard> {
-    let letter = push_contract::uncarried(carried)?;
+    let letter = push_role::uncarried(carried)?;
     let networks = enrolled(items).await.ok()?;
     let (network, opened) = networks.into_iter().find_map(|network| {
         let pending = delivery::Pending::from_seed(network.letters);

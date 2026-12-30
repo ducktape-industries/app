@@ -18,8 +18,8 @@ ducktape-host = { path = "../host", default-features = false, features = ["ui"] 
 identity.workspace = true
 mls-keys.workspace = true
 noded-client = { path = "../noded-client" }
-notifications-contract.workspace = true
-push-contract.workspace = true
+notifications-role.workspace = true
+push-role.workspace = true
 rand.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 sha2.workspace = true

@@ -101,11 +101,13 @@ programs and then moves the pin here.
   and the types a view takes are read by it; and `Session::runs_as` tells a
   view the ids that differ, for what it writes where the app reads nothing.
   Any code may state any id, so what a person has of a program follows a
-  rename alone. The app links no program, only the contract
-  crates that hold a program's ops, queries and replies; `tools/dep-gate.sh`
-  refuses a program's own crate anywhere outside tests. A program that this
-  repository's code does name, by its contract, its role or its id, stands in
-  `tools/known-programs.txt` with the file and what for.
+  rename alone. The app links no program, only the crates of
+  the roles it asks, which hold what every program in a role is asked
+  (programs `docs/roles.md`), so a network may put a different program there;
+  `tools/dep-gate.sh` refuses a program's own crate anywhere outside tests. A
+  program that this repository's code does name, by its role or its id, stands
+  in `tools/known-programs.txt` with the file and what for, and one program's
+  own contract, which no other in its role answers, stands there by itself.
   `tools/programs-gate.py` refuses any other it can read in the text, and its
   preamble says which it can't. What takes knowing a feature's program is done
   by a program of that network, the one in its `sidebar` role (below).

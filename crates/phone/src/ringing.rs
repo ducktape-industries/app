@@ -247,17 +247,17 @@ mod tests {
             nonce: [3; delivery::PAYLOAD_NONCE],
         };
         let to = delivery::Pending::from_seed([19; 32]).recipient();
-        push_contract::carried(&delivery::seal(to, &random, plain).unwrap())
+        push_role::carried(&delivery::seal(to, &random, plain).unwrap())
     }
 
-    fn letter(change: u64, what: push_contract::What) -> String {
-        let holder = push_contract::Holder {
+    fn letter(change: u64, what: push_role::What) -> String {
+        let holder = push_role::Holder {
             network: b"net".to_vec(),
             account: 18,
             key: vec![3; 32],
             generation: 7,
         };
-        let letter = push_contract::Letter::Told(push_contract::Told::new(holder, change, what));
+        let letter = push_role::Letter::Told(push_role::Told::new(holder, change, what));
         carried(&letter.written())
     }
 
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_launcher_hears_a_ring_its_end_and_a_push_that_does_not_read() {
-        use push_contract::What;
+        use push_role::What;
         let items = enrolled();
         let ring = handed(opened(
             &items,
@@ -330,7 +330,7 @@ mod tests {
             why.english().to_string()
         };
         let unknown = "this device cannot tell which notice it was";
-        let known = letter(43, push_contract::What::Notice);
+        let known = letter(43, push_role::What::Notice);
         for (id, letter) in [("net#00000001/43", ""), ("", known.as_str())] {
             assert_ne!(why(id, letter), unknown, "its network was not asked");
         }
@@ -364,10 +364,10 @@ mod tests {
     fn the_end_of_a_notice_bannered_here_names_the_banner() {
         let items = enrolled();
         crate::os::leave_to_our_banner("net#00000001/61", "org/talk/message/7");
-        let end = letter(62, push_contract::What::Over { added: 61 });
+        let end = letter(62, push_role::What::Over { added: 61 });
         assert_eq!(ended(&items, &end).unwrap().tag, "org/talk/message/7");
         assert_eq!(opened(&items, &end, "en").tag, "");
-        for ends_nothing in [carried(&[250, 1]), letter(63, push_contract::What::Notice)] {
+        for ends_nothing in [carried(&[250, 1]), letter(63, push_role::What::Notice)] {
             assert_eq!(ended(&items, &ends_nothing), None);
         }
     }

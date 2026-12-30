@@ -1,6 +1,6 @@
 //! What stands at a glance, as the widgets show it: each network's panels and the looks their programs give
 //! them, what several have for one use as one, what is unread here, and one thing followed on its own.
-use notifications_contract::{
+use notifications_role::{
     DEEPEST, MOST, PanelAbout, PanelDrawn, PanelFrame, PanelGroup, PanelInk, PanelMark, PanelPiece,
     PanelPress, PanelRoom, PanelRow, PanelStyle, PanelTongue, PanelWay,
 };

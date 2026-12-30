@@ -5,6 +5,7 @@ use super::faces::{Face, Faces};
 use super::names::Names;
 use super::*;
 use crate::shortcuts::Hears;
+use abi::carrier::crosspond::{self, LinkId};
 use ducktape_locale::{Phrase, Tongue, Words};
 
 /// What every view is handed: its session, whether a node has said which account its key holds, which
@@ -129,8 +130,8 @@ pub(super) struct Connection {
 pub struct Guest {
     pub home_seat: crate::backend::NetworkSeat,
     pub to: abi::NetworkId,
-    pub link: crosspond_contract::LinkId,
-    pub peer: crosspond_contract::LinkId,
+    pub link: LinkId,
+    pub peer: LinkId,
     pub account: u64,
 }
 
@@ -899,8 +900,8 @@ async fn open_link(
     home: &crate::backend::RpcClient,
     seat: &crate::backend::NetworkSeat,
     to: abi::NetworkId,
-) -> Result<Option<(crosspond_contract::LinkId, crosspond_contract::LinkId)>, Phrase> {
-    use crosspond_contract::{Query, Reply};
+) -> Result<Option<(LinkId, LinkId)>, Phrase> {
+    use crosspond_role::{Query, Reply};
     let (network, layer) = (seat.network(), noded_client::wire::Layer::Preconfirmed);
     let mut after = None;
     loop {
@@ -928,7 +929,7 @@ async fn open_link(
     }
 }
 
-fn confirmed_peer(link: &crosspond_contract::Link) -> Option<crosspond_contract::LinkId> {
+fn confirmed_peer(link: &crosspond::Link) -> Option<LinkId> {
     link.peer.filter(|_| !link.closed)
 }
 
@@ -936,8 +937,8 @@ pub(super) async fn crosspond(
     home: &crate::backend::RpcClient,
     seat: &crate::backend::NetworkSeat,
     layer: noded_client::wire::Layer,
-    query: &crosspond_contract::Query,
-) -> Result<crosspond_contract::Reply, Phrase> {
+    query: &crosspond_role::Query,
+) -> Result<crosspond_role::Reply, Phrase> {
     let (network, signer) = (seat.network(), seat.query_signer());
     let answer = home
         .role_query(
@@ -3034,8 +3035,8 @@ mod rail_tests {
 mod visit_tests {
     use super::*;
 
-    fn link(peer: Option<u64>, closed: bool) -> crosspond_contract::Link {
-        crosspond_contract::Link {
+    fn link(peer: Option<u64>, closed: bool) -> crosspond::Link {
+        crosspond::Link {
             network: [7; 32],
             peer,
             name: "there".into(),

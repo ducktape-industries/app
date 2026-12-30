@@ -721,7 +721,7 @@ pub(super) mod tests {
             ("takes-nothing", 0xe2, false, Some(NOTHING)),
             ("takes-loops", 0xe3, false, Some(LOOPS)),
             ("takes-unmarked", 0xe4, false, None),
-            (identity::PROGRAM, 0xe6, false, None),
+            (identity_contract::PROGRAM, 0xe6, false, None),
             ("takes-view", 0xe5, true, Some(HI)),
         ] {
             list_marking(&network, program, seed, bare, None, warning);
@@ -731,7 +731,7 @@ pub(super) mod tests {
             ("takes-nothing", Takes::Nothing),
             ("takes-loops", Takes::Unread),
             ("takes-unmarked", Takes::Nothing),
-            (identity::PROGRAM, Takes::Unread),
+            (identity_contract::PROGRAM, Takes::Unread),
             ("takes-view", Takes::Nothing),
             ("takes-unlisted", Takes::Nothing),
         ] {
@@ -767,10 +767,10 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_views_own_device_entry_asks_what_identity_says_of_it() {
-        let own = identity::Op::RetireDeviceEntry {
+        let own = identity_contract::Op::RetireDeviceEntry {
             program: "asks".into(),
         };
-        let own = signing(identity::PROGRAM, abi::encode(&own));
+        let own = signing(identity_contract::PROGRAM, abi::encode(&own));
         let warns = warns();
         for (seed, warning, expected) in [
             (0xe7, None, Takes::Nothing),
@@ -779,7 +779,14 @@ pub(super) mod tests {
             (0xea, Some(LOOPS), Takes::Unread),
         ] {
             let network = Network::new();
-            list_marking(&network, identity::PROGRAM, seed, false, None, warning);
+            list_marking(
+                &network,
+                identity_contract::PROGRAM,
+                seed,
+                false,
+                None,
+                warning,
+            );
             let read = takes(&node(&network), &own).await;
             assert_eq!(read, Ok(expected), "{seed:x}");
         }

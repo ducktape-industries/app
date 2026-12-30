@@ -11,7 +11,7 @@ use ducktape_locale::{Phrase, Tongue, Words};
 use futures::future::join_all;
 use noded_client::Client;
 use noded_client::hex::hex_encode;
-use notifications_contract::{Panel, PanelAbout, PanelMark, PanelPress, PanelRoom, PanelRow};
+use notifications_role::{Panel, PanelAbout, PanelMark, PanelPress, PanelRoom, PanelRow};
 use serde::{Deserialize, Serialize};
 
 use crate::pieces::{Drawer, Look, Sketches, drawn, in_tongue, seconds, sketched};

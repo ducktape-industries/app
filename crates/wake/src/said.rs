@@ -3,8 +3,8 @@
 //! could not open or read, and that a notice was taken back.
 use abi::ProgramId;
 use ducktape_locale::{Tongue, Words};
-use notifications_contract::{Object, Said, Sealed, Source};
-use push_contract::Says;
+use notifications_role::{Object, Said, Sealed, Source};
+use push_role::Says;
 use sealed_notice::Opened;
 use serde::Serialize;
 
@@ -171,12 +171,7 @@ impl Woken {
         }
     }
 
-    fn with(
-        self,
-        network: &Network,
-        source: &Source,
-        words: &notifications_contract::Words,
-    ) -> Self {
+    fn with(self, network: &Network, source: &Source, words: &notifications_role::Words) -> Self {
         let program = program(source, words);
         let filed = words.filed.as_ref();
         let place = filed.and_then(|filed| filed.conversation.as_deref());
@@ -201,7 +196,7 @@ pub(crate) fn sealed(says: &Says) -> Option<(Sealed, Option<u64>, String)> {
 }
 
 /// The program a notice is filed under, and with none said the one it came from.
-fn program<'a>(source: &'a Source, words: &'a notifications_contract::Words) -> &'a ProgramId {
+fn program<'a>(source: &'a Source, words: &'a notifications_role::Words) -> &'a ProgramId {
     let filed = words.filed.as_ref();
     filed.map_or(&source.program, |filed| &filed.program)
 }
@@ -210,7 +205,7 @@ fn program<'a>(source: &'a Source, words: &'a notifications_contract::Words) -> 
 pub(crate) fn leads(
     network: &Network,
     source: &Source,
-    words: &notifications_contract::Words,
+    words: &notifications_role::Words,
 ) -> String {
     let own = linked(&network.chain, words.link.as_deref());
     if !own.is_empty() {

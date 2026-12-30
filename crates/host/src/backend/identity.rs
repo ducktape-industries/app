@@ -5,8 +5,6 @@
 //! call it directly. A device that came to the node by an invite (`access`)
 //! binds its key with the invited op, which uses the invite up.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use ducktape_locale::Phrase;
 use identity::Op;
 use noded_client::hex::hex_encode;
@@ -98,39 +96,6 @@ pub async fn foreign(
         identity::Reply::Number(number) => Ok(number),
         _ => Err(noded_client::words::misanswered("identity", network)),
     }
-}
-
-/// The names `accounts` have, by number, as far as `ask` is answered. One identity names nothing for
-/// is left out.
-pub async fn names<F: Future<Output = Option<identity::Reply>>>(
-    accounts: &BTreeSet<u64>,
-    ask: impl Fn(identity::Query) -> F,
-) -> BTreeMap<u64, String> {
-    let paths: Vec<Vec<String>> = (accounts.iter())
-        .map(|account| vec![account.to_string()])
-        .collect();
-    let limit = paths.len() as u64;
-    let mut names = BTreeMap::new();
-    let mut next = None;
-    while names.len() < accounts.len() {
-        let asked = identity::Query::LinkPreviews(store::labels::LinkPreviews {
-            paths: paths.clone(),
-            page: store::PageRequest::resume(next, limit),
-        });
-        let Some(identity::Reply::LinkPreviews(page)) = ask(asked).await else {
-            break;
-        };
-        let named = page.items.into_iter().filter_map(|(path, name)| {
-            let account = path.first()?.parse().ok()?;
-            Some((account, name?))
-        });
-        names.extend(named);
-        next = page.next;
-        if next.is_none() {
-            break;
-        }
-    }
-    names
 }
 
 pub async fn submit_seated(
@@ -255,57 +220,6 @@ pub(super) async fn landed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-
-    /// The numbers one ask names, and the page it goes on from.
-    type Asked = (Vec<String>, Option<Vec<u8>>);
-
-    /// The names of 15, 21 and 99 where identity's answers are `pages`, and what it was asked.
-    fn named(pages: Vec<Option<store::labels::Labels>>) -> (BTreeMap<u64, String>, Vec<Asked>) {
-        let pages = RefCell::new(pages.into_iter());
-        let asked = RefCell::new(Vec::new());
-        let ask = |ask| {
-            let identity::Query::LinkPreviews(ask) = ask else {
-                panic!("the accounts' own links")
-            };
-            (asked.borrow_mut()).push((ask.paths.concat(), ask.page.after));
-            let page = pages.borrow_mut().next().flatten();
-            std::future::ready(page.map(identity::Reply::LinkPreviews))
-        };
-        let accounts = BTreeSet::from([15, 21, 99]);
-        let names = futures::executor::block_on(names(&accounts, ask));
-        (names, asked.into_inner())
-    }
-
-    fn page(items: &[(u64, Option<&str>)], next: Option<&[u8]>) -> Option<store::labels::Labels> {
-        let label = |(account, name): &(u64, Option<&str>)| {
-            (vec![account.to_string()], name.map(str::to_owned))
-        };
-        Some(store::PageResponse {
-            height: 1,
-            items: items.iter().map(label).collect(),
-            next: next.map(<[u8]>::to_vec),
-        })
-    }
-
-    #[test]
-    fn names_are_read_a_page_at_a_time_and_one_there_is_none_for_is_left_out() {
-        let first = page(&[(15, Some("orthory"))], Some(b"on"));
-        let last = page(&[(21, Some("tech")), (99, None)], None);
-        let (names, asked) = named(vec![first, last]);
-        let read = [(15, "orthory".to_owned()), (21, "tech".to_owned())];
-        assert_eq!(names, BTreeMap::from(read));
-        let accounts = ["15", "21", "99"].map(str::to_owned).to_vec();
-        let asks = [(accounts.clone(), None), (accounts, Some(b"on".to_vec()))];
-        assert_eq!(asked, asks);
-    }
-
-    #[test]
-    fn names_read_before_an_ask_fails_are_kept() {
-        let (names, asked) = named(vec![page(&[(15, Some("orthory"))], Some(b"on")), None]);
-        assert_eq!(names, BTreeMap::from([(15, "orthory".to_owned())]));
-        assert_eq!(asked.len(), 2);
-    }
 
     #[test]
     fn a_key_that_moves_on_this_device_is_no_key_elsewhere() {

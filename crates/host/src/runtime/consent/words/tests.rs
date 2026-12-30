@@ -141,7 +141,7 @@ fn bound_roles() -> abi::Roles {
     abi::Roles::from_iter([
         (abi::role::PROGRAMS, "programs"),
         (abi::role::VALIDATORS, "valset"),
-        (abi::role::IDENTITY, identity::PROGRAM),
+        (abi::role::IDENTITY, identity_contract::PROGRAM),
         (abi::role::BLOBS, "blobs"),
         (abi::role::EGRESS, "egress"),
     ])
@@ -328,7 +328,7 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
             "chat asks to change this network in your name",
         ),
         (
-            identity::PROGRAM,
+            identity_contract::PROGRAM,
             RoleAsk::Account,
             "chat asks to change your account",
         ),
@@ -375,49 +375,49 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
 
 #[test]
 fn a_views_device_entry_to_identity_asks_no_card() {
-    let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity::PROGRAM)]);
+    let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity_contract::PROGRAM)]);
     let ops = [
-        identity::Op::PublishDeviceEntry {
-            kind: identity::DeviceKind::Person,
+        identity_contract::Op::PublishDeviceEntry {
+            kind: identity_contract::DeviceKind::Person,
             program: "chat".into(),
             agreement_key: [1; 32],
             mls_signature_key: [2; 32],
             signature: vec![3; 64],
         },
-        identity::Op::RetireDeviceEntry {
+        identity_contract::Op::RetireDeviceEntry {
             program: "chat".into(),
         },
-        identity::Op::FoundDeviceGroup {
+        identity_contract::Op::FoundDeviceGroup {
             program: "chat".into(),
             generation: 1,
             chain: vec![],
         },
-        identity::Op::CommitDeviceGroup {
+        identity_contract::Op::CommitDeviceGroup {
             program: "chat".into(),
             commit: vec![4],
             welcome: None,
             chain: vec![5],
         },
-        identity::Op::PublishDeviceKeyPackages {
+        identity_contract::Op::PublishDeviceKeyPackages {
             program: "chat".into(),
             key_packages: vec![vec![6]],
             last_resort: None,
         },
-        identity::Op::SetAccountMlsKey {
+        identity_contract::Op::SetAccountMlsKey {
             program: "chat".into(),
             generation: 1,
             epoch: 2,
             mls_signature_key: [7; 32],
             sealed: vec![8],
         },
-        identity::Op::ShareSecret {
+        identity_contract::Op::ShareSecret {
             program: "chat".into(),
             name: [9; 32],
             generation: 1,
             epoch: 2,
             sealed: vec![10],
         },
-        identity::Op::SealToRecoveryKey {
+        identity_contract::Op::SealToRecoveryKey {
             key: vec![11],
             program: "chat".into(),
             generation: 1,
@@ -426,12 +426,19 @@ fn a_views_device_entry_to_identity_asks_no_card() {
         },
     ];
     for body in ops.map(|op| abi::encode(&op)) {
-        let role = |program: &str| signing(program, Some(&roles), identity::PROGRAM, &body).role();
+        let role = |program: &str| {
+            signing(program, Some(&roles), identity_contract::PROGRAM, &body).role()
+        };
         assert_eq!(role("chat"), None);
         assert!(role("other").is_some());
         let renamed = Signing {
             formerly: vec!["chat".into()],
-            ..signing("owner/chat", Some(&roles), identity::PROGRAM, &body)
+            ..signing(
+                "owner/chat",
+                Some(&roles),
+                identity_contract::PROGRAM,
+                &body,
+            )
         };
         assert_eq!(
             renamed.role(),
@@ -443,16 +450,22 @@ fn a_views_device_entry_to_identity_asks_no_card() {
 
 #[test]
 fn a_block_asks_no_card_and_hearing_someone_again_or_a_suspension_does() {
-    let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity::PROGRAM)]);
-    let role = |op: identity::Op| {
-        signing("chat", Some(&roles), identity::PROGRAM, &abi::encode(&op)).role()
+    let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity_contract::PROGRAM)]);
+    let role = |op: identity_contract::Op| {
+        signing(
+            "chat",
+            Some(&roles),
+            identity_contract::PROGRAM,
+            &abi::encode(&op),
+        )
+        .role()
     };
-    let block = |blocked| identity::Op::Block {
+    let block = |blocked| identity_contract::Op::Block {
         account: 7,
         blocked,
     };
     assert_eq!(role(block(true)), None);
-    for op in [block(false), identity::Op::Suspend { account: 7 }] {
+    for op in [block(false), identity_contract::Op::Suspend { account: 7 }] {
         assert_eq!(role(op), Some(RoleAsk::Account));
     }
 }
@@ -577,23 +590,28 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
             account,
             key: removed.to_vec(),
         };
-        signing("chat", None, identity::PROGRAM, &abi::encode(&remove))
+        signing(
+            "chat",
+            None,
+            identity_contract::PROGRAM,
+            &abi::encode(&remove),
+        )
+    };
+    let held = |keys: &[identity::Key], agreements| Read {
+        account: Held {
+            keys: keys.to_vec(),
+            guards: Vec::new(),
+            agreements,
+            device: vec![3],
+        },
+        ..read(stops(7))
     };
     let once_agreed = |by: &[&[u8]], removed: &[u8], keys: &[identity::Key]| {
-        let agreed = |agreeing: &&[u8]| identity::RemovalAgreement {
+        let agreed = |agreeing: &&[u8]| identity_contract::RemovalAgreement {
             removed: removed.to_vec(),
             agreeing: agreeing.to_vec(),
         };
-        let account = Held {
-            keys: keys.to_vec(),
-            guards: Vec::new(),
-            agreements: by.iter().map(agreed).collect(),
-            device: vec![3],
-        };
-        let held = Read {
-            account,
-            ..read(stops(7))
-        };
+        let held = held(keys, Some(by.iter().map(agreed).collect()));
         removing(7, removed).words(None, &held, &names())
     };
     let asked = |removed: &[u8], keys: &[identity::Key]| once_agreed(&[], removed, keys);
@@ -633,6 +651,17 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
     assert_eq!(own.verb, "제거");
     assert_eq!(own.head, "내 계정에서 이 기기의 키가 빠집니다");
     assert_eq!(own.body, "이 기기는 로그아웃됩니다.");
+
+    let with_no_such_rule = |removed: &[u8]| {
+        let card = removing(7, removed).words(None, &held(&three, None), &names());
+        card.said(Tongue::ENGLISH).clone()
+    };
+    let senior = with_no_such_rule(&[1]);
+    assert_eq!(senior.verb, "Remove");
+    assert_eq!(senior.head, "The key Old laptop leaves your account");
+    let labels: Vec<&str> = (senior.facts.iter()).map(|f| f.label.as_str()).collect();
+    assert_eq!(labels, ["Fingerprint", "Added", "Asked by", "Account"]);
+    assert_eq!(with_no_such_rule(&[3]).body, before_it_happens);
 
     let unheld = asked(&[1], &[]).said(Tongue::ENGLISH).clone();
     assert_eq!(unheld.head, "ada stops for good", "identity's own words");
@@ -859,7 +888,7 @@ fn a_guard_takes_an_older_everyday_key_off_at_once() {
     let account = Held {
         keys: vec![key(1, "Old laptop", 1), key(3, "Phone", 3), guard.clone()],
         guards: vec![guard],
-        agreements: Vec::new(),
+        agreements: Some(Vec::new()),
         device: vec![3],
     };
     let remove = identity::Op::RemoveKey {
@@ -870,7 +899,12 @@ fn a_guard_takes_an_older_everyday_key_off_at_once() {
         account,
         ..guarded(PersonCheck::Face, read(stops(7)))
     };
-    let removing = signing("settings", None, identity::PROGRAM, &abi::encode(&remove));
+    let removing = signing(
+        "settings",
+        None,
+        identity_contract::PROGRAM,
+        &abi::encode(&remove),
+    );
     let card = removing.words(None, &asked, &names());
     let card = card.said(Tongue::ENGLISH);
     assert_eq!(card.head, "The key Old laptop leaves your account");

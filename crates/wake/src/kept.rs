@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ducktape_locale::{Phrase, Tongue};
 use noded_client::hex::{hex_decode, hex_encode};
-use push_contract::Holder;
+use push_role::Holder;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 

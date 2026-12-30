@@ -65,7 +65,7 @@ fn write(
     (write, answered)
 }
 
-const LINK: crosspond_contract::LinkId = 3;
+const LINK: LinkId = 3;
 
 fn guest_write(
     home: &backend::NetworkSeat,
@@ -136,7 +136,7 @@ struct Chain {
     answering: std::sync::Arc<std::sync::Mutex<Answering>>,
     lookup_waits: std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
     covers: noded::Covers,
-    packet: std::sync::Arc<std::sync::Mutex<Option<crosspond_contract::Status>>>,
+    packet: std::sync::Arc<std::sync::Mutex<Option<crosspond_role::Status>>>,
     sent: std::sync::Arc<std::sync::Mutex<Vec<noded::Frame>>>,
     carried: Carried,
 }
@@ -182,10 +182,10 @@ impl Chain {
                     panic!("asked signed")
                 };
                 let frame: noded::Frame = abi::decode(&frame).unwrap();
-                let asked = crosspond_contract::Query::Status { to: LINK, seq: 9 };
+                let asked = crosspond_role::Query::Status { to: LINK, seq: 9 };
                 assert_eq!(frame.body.payload, abi::encode(&asked));
                 let status = self.packet.lock().unwrap().clone();
-                let reply = abi::encode(&crosspond_contract::Reply::Status(status));
+                let reply = abi::encode(&crosspond_role::Reply::Status(status));
                 ("200 OK", abi::encode(&reply))
             }
             noded::route::SUBMIT => {
@@ -653,7 +653,7 @@ async fn the_heads_feed_ending_leaves_a_write_already_sent_in_doubt() {
     );
 }
 
-async fn guest_answer(status: crosspond_contract::Status) -> methods::Submitted {
+async fn guest_answer(status: crosspond_role::Status) -> methods::Submitted {
     let network = network("guest");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -664,7 +664,7 @@ async fn guest_answer(status: crosspond_contract::Status) -> methods::Submitted 
     chain.carry(&chain.sent()[0], applied(abi::encode(&9u64)));
     pass(&mut outbox, &client, 8).await;
     let behind_the_block_that_sent_it = None;
-    let sent_with_no_result = Some(crosspond_contract::Status::Pending);
+    let sent_with_no_result = Some(crosspond_role::Status::Pending);
     for no_outcome in [behind_the_block_that_sent_it, sent_with_no_result] {
         *chain.packet.lock().unwrap() = no_outcome;
         pass(&mut outbox, &client, 9).await;
@@ -681,7 +681,7 @@ async fn guest_answer(status: crosspond_contract::Status) -> methods::Submitted 
 
 #[tokio::test]
 async fn a_guests_write_ends_as_the_linked_networks_program_ended_it() {
-    use crosspond_contract::Status;
+    use crosspond_role::Status;
     let applied = guest_answer(Status::Done(Ok(vec![5]))).await;
     assert!(
         matches!(&applied, methods::Submitted::Applied { output, until: 0, .. } if output == &[5]),
@@ -745,7 +745,7 @@ async fn a_guests_write_is_the_packet_its_home_network_sends() {
             .await
             .map_err(|refusal| refusal.message)
             .unwrap();
-    let send = crosspond_contract::Op::Send {
+    let send = crosspond_role::Op::Send {
         to: LINK,
         port: "talk".into(),
         op: vec![1],
@@ -821,7 +821,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
     drop(there);
     home.take(&moved_to, &seat, false);
     outbox.take(asked.recv().await.unwrap()).await;
-    *after.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(vec![5])));
+    *after.packet.lock().unwrap() = Some(crosspond_role::Status::Done(Ok(vec![5])));
     hears(&mut outbox, 10).await;
     assert_eq!(
         submitted(answered.await.unwrap()),
@@ -1185,7 +1185,7 @@ async fn a_guests_write_ends_no_custody_at_home() {
     outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     chain.carry(&chain.sent()[0], applied(abi::encode(&9u64)));
-    *chain.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(Vec::new())));
+    *chain.packet.lock().unwrap() = Some(crosspond_role::Status::Done(Ok(Vec::new())));
     pass(&mut outbox, &client, 8).await;
     pass(&mut outbox, &client, 9).await;
     assert!(outbox.writes.is_empty());

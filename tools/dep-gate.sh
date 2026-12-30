@@ -168,9 +168,9 @@ else
     skip "cargo-deny is not installed (row 7)"
 fi
 
-# Row 8: the app speaks to a program through its contract crate alone. A program's own crate is one
-# whose folder holds its program/ and describe/ crates, as founding in the programs repository finds
-# it; only tests may link one, so the tree read here leaves dev-dependencies out.
+# Row 8: the app speaks to a program through the crate of its role, or its contract crate, alone. A
+# program's own crate is one whose folder holds its program/ and describe/ crates, as founding in the
+# programs repository finds it; only tests may link one, so the tree read here leaves dev-dependencies out.
 program_crates() {
     local packages home
     packages=$(cargo metadata --locked --all-features --format-version 1 --filter-platform "$1" 2>/dev/null) || return 1
@@ -188,7 +188,7 @@ for target in "${targets[@]}"; do
     if [ -z "$found" ]; then
         pass "no crate on $target links a program's own crate outside its tests"
     else
-        fail "a crate on $target links a program's own crate outside its tests, not its contract crate: $found"
+        fail "a crate on $target links a program's own crate outside its tests, not its role's or its contract crate: $found"
     fi
 done
 

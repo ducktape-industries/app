@@ -102,7 +102,7 @@ impl Chain {
     fn receipt(&mut self, body: &wire::Body) -> Receipt {
         let ran = self.ran(body.signer.clone(), abi::decode(&body.payload).unwrap());
         Receipt {
-            program: identity::PROGRAM.into(),
+            program: identity_contract::PROGRAM.into(),
             outcome: match ran {
                 Ok(output) => abi::Outcome::Applied { output },
                 Err(refusal) => abi::Outcome::Rejected(refusal),
@@ -282,7 +282,7 @@ impl Node {
                 identity: vec![8],
                 contract: wire::NODE_CONTRACT,
                 genesis: [9; 32],
-                roles: abi::Roles::from_iter([(abi::role::IDENTITY, identity::PROGRAM)]),
+                roles: abi::Roles::from_iter([(abi::role::IDENTITY, identity_contract::PROGRAM)]),
             })),
             route::CAPABILITIES => Ok(abi::encode(&vec![TX_FIND.to_owned()])),
             route::SUBMIT => Ok(abi::encode(&chain.submitted(abi::decode(body).unwrap()))),

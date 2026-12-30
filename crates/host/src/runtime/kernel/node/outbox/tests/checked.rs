@@ -3,12 +3,16 @@ use super::*;
 use crate::backend::guard::Whose;
 use crate::contract::Unchecked;
 use crate::contract::testing::TestPerson;
-use crate::runtime::kernel::describe::tests::{HI, NOTHING, list_marking, saying};
+use crate::runtime::kernel::describe::tests::{
+    HI, NOTHING, asking, list_marking, saying, serving_sections,
+};
 use crate::runtime::kernel::tests::{
     asked, awaited, outcome, own_network, press, refusal_code, view, waited,
 };
 use crate::runtime::{consent, props};
+use abi::section::schema;
 use identity::{Key, PageResponse};
+use identity_contract::{Query, Reply};
 use view_wire::methods::PersonCheck;
 
 const ACCOUNT: u64 = 7;
@@ -22,6 +26,13 @@ struct Stand {
     everyday: Vec<u8>,
     asks: mpsc::UnboundedReceiver<Ask>,
     person: TestPerson,
+    cached: std::path::PathBuf,
+}
+
+impl Drop for Stand {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.cached);
+    }
 }
 
 /// What the program an op goes to says of it, as the card asks it for the account the op would go as.
@@ -50,26 +61,24 @@ fn knowing(everyday: Vec<u8>, guards: Vec<Key>) -> Mode {
             return abi::encode(&abi::encode(&worded(&called)));
         }
         let reply = match abi::decode(&frame.body.payload).unwrap() {
-            identity::Query::Guards { account, .. } => {
+            Query::Guards { account, .. } => {
                 assert_eq!(account, ACCOUNT);
-                identity::Reply::Guards(PageResponse {
+                Reply::Guards(PageResponse {
                     height: 7,
                     items: guards.clone(),
                     next: None,
                 })
             }
-            identity::Query::Generation { .. } => identity::Reply::Generation(3),
-            identity::Query::OfKey { key } => {
-                identity::Reply::Number((key == everyday).then_some(ACCOUNT))
-            }
-            identity::Query::RecoveryKeys { .. } => identity::Reply::RecoveryKeys(PageResponse {
+            Query::Generation { .. } => Reply::Generation(3),
+            Query::OfKey { key } => Reply::Number((key == everyday).then_some(ACCOUNT)),
+            Query::RecoveryKeys { .. } => Reply::RecoveryKeys(PageResponse {
                 height: 7,
                 items: Vec::new(),
                 next: None,
             }),
-            identity::Query::LinkPreviews(asked) => {
+            Query::LinkPreviews(asked) => {
                 let named = |path| (path, Some("ada".to_owned()));
-                identity::Reply::LinkPreviews(PageResponse {
+                Reply::LinkPreviews(PageResponse {
                     height: 7,
                     items: asked.paths.into_iter().map(named).collect(),
                     next: None,
@@ -113,12 +122,20 @@ impl Stand {
         list_marking(&network, PLAIN, 0xc3, false, Some(HI), Some(NOTHING));
         let (sender, asks) = mpsc::unbounded_channel();
         *network.outbox.0.lock().unwrap() = Some(Asks(sender));
-        let client = fake_node(vec![(
-            noded::route::QUERY,
-            knowing(everyday.clone(), guards),
-        )])
-        .node
-        .client;
+        let interface = schema::interface::<u8, Query, Reply>(&chain, &[], &[]);
+        let knowing = knowing(everyday.clone(), guards);
+        let (served, code, cached) = serving_sections(
+            &[(schema::SECTION, &abi::encode(&interface)[..])],
+            vec![(noded::route::QUERY, knowing)],
+        );
+        network
+            .roster
+            .list_for_test(crate::backend::views::Program {
+                name: "identity".into(),
+                code,
+                bare: false,
+            });
+        let client = asking(&served, &network).client;
         client.heard(tip(7));
         client.heard_roles(&abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]));
         let mut view = view();
@@ -135,6 +152,7 @@ impl Stand {
             everyday,
             asks,
             person,
+            cached,
         }
     }
 
@@ -325,8 +343,11 @@ fn where_only_another_device_checks_the_person_the_yes_asks_for_it_there() {
         let Some(approvals_trait::Op::AskToSign(asked)) = read(&write.call.body) else {
             panic!("not asked to sign by the trait")
         };
-        assert_eq!(asked.program, COUNTS);
-        assert_eq!((asked.op, asked.signers), (vec![1], vec![ACCOUNT]));
+        let presses = approvals_trait::Target::Op {
+            program: COUNTS.into(),
+            op: vec![1],
+        };
+        assert_eq!((asked.target, asked.signers), (presses, vec![ACCOUNT]));
         assert_eq!(asked.why, "Op 1 counts");
         let from = ducklink::Link::parse(&asked.from).unwrap();
         assert_eq!(from.tail, tail, "{showing:?} is where it came from");

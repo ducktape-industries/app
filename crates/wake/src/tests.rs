@@ -12,15 +12,15 @@ use abi::{BlobId, HashKind, ProgramId};
 use conversations::{Block as Paragraph, SealedPost, group_id};
 use ducktape_locale::{Phrase, Words as Spoken};
 use email_contract::{Envelope, Keyring, Noted, Person, Sender};
-use encryption_contract::Noted as Entered;
-use futures::SinkExt as _;
+use encryption_role::Noted as Entered;
+use futures::{SinkExt as _, StreamExt as _};
 use mls_keys::mls_member::Member;
-use noded_client::wire::{self, Ask, Change as Block, Status};
-use notifications_contract::{
+use noded_client::wire::{self, Ask, Outcome, Pushed, Status, Watch};
+use notifications_role::{
     Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Panel, Picture, Query, ROLE, Reason,
-    Reply, Said as Drawn, Sealed, Source, Strength, Told as Answered, Words, tables::ENDS,
+    Reply, Said as Drawn, Sealed, Source, Strength, Told as Answered, Words,
 };
-use push_contract::{Enrolled, Reads, SaidBy};
+use push_role::{Enrolled, Reads, SaidBy};
 use store::PageResponse;
 use store::progress::{LinkProgress, Progress, ProgressAsk};
 use thing_keys::{At, Lent, ThingKey, notice_of};
@@ -90,7 +90,7 @@ struct Node {
 
 #[derive(Clone, Debug)]
 enum Said {
-    Wrote(Vec<u8>),
+    Moved,
     Cut,
 }
 
@@ -185,14 +185,23 @@ impl Node {
             .fetch_max(change, std::sync::atomic::Ordering::SeqCst);
     }
 
-    async fn followed(&self) {
-        self.follows.acquire().await.unwrap().forget();
+    fn moves(&self) {
+        self.says.send(Said::Moved).map(drop).unwrap();
+    }
+
+    /// Once the question `follow` asks was answered, or answered again. A node that fails at it drops the
+    /// connection, which ends the follow, and this wait with it.
+    async fn followed(&self, follow: &mut tokio::task::JoinHandle<bool>) {
+        tokio::select! {
+            answered = self.follows.acquire() => answered.unwrap().forget(),
+            ended = follow => panic!("the follow ended with no answer: {ended:?}"),
+        }
     }
 
     async fn answer(&self, mut stream: TcpStream) {
         let mut opening = [0; 32];
         let read = stream.peek(&mut opening).await.unwrap_or_default();
-        if opening[..read].starts_with(b"GET /v1/changes") {
+        if opening[..read].starts_with(b"GET /v1/watch") {
             return self.follow(stream).await;
         }
         while let Some((path, pass, body)) = request(&mut stream).await {
@@ -264,37 +273,59 @@ impl Node {
         }
     }
 
-    fn identity(&self, query: identity::Query) -> identity::Reply {
+    fn identity(&self, query: identity_contract::Query) -> identity_contract::Reply {
+        use identity_contract::{Query, Reply};
         match query {
-            identity::Query::Get { number } => {
-                identity::Reply::Account(self.accounts.lock().unwrap().get(&number).cloned())
+            Query::Get { number } => {
+                Reply::Account(self.accounts.lock().unwrap().get(&number).cloned())
             }
-            identity::Query::Faces { accounts } => {
+            Query::Faces { accounts } => {
                 let known = self.accounts.lock().unwrap();
                 let shown = |number: &u64| {
-                    let face = known.get(number)?.face();
-                    let lent = self.holds(b"lent");
-                    let avatar = face.avatar.or(Some(lent));
-                    Some(Open::from(identity::Face { avatar, ..face }))
+                    let mut known = identity::Known::of(known.get(number)?);
+                    known.avatar.get_or_insert(self.holds(b"lent"));
+                    identity_contract::Face::of(known).map(Open::from)
                 };
-                identity::Reply::Faces(accounts.iter().map(shown).collect())
+                Reply::Faces(accounts.iter().map(shown).collect())
             }
             _ => panic!("identity is asked something else"),
         }
     }
 
+    /// Answers the one question asked on a follow, and answers it again each time its answer moves.
     async fn follow(&self, stream: TcpStream) {
-        let mut told = self.says.subscribe();
+        let mut said = self.says.subscribe();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        self.follows.add_permits(1);
-        while let Ok(Said::Wrote(key)) = told.recv().await {
-            let block = Block {
+        let Some(Ok(Message::Binary(stood))) = socket.next().await else {
+            panic!("a follow that asks nothing");
+        };
+        let Watch::Ask { id, frame } = abi::decode(&stood).unwrap() else {
+            panic!("a follow that drops what it never asked");
+        };
+        let frame: wire::Frame = abi::decode(&frame).unwrap();
+        assert_eq!(frame.body.target, PROGRAM);
+        let answer = || {
+            let query = abi::decode(&frame.body.payload).unwrap();
+            Outcome::Answered(abi::encode(&self.notices(query)))
+        };
+        let mut pushed = Pushed::Answer {
+            id,
+            height: 8,
+            outcome: answer(),
+        };
+        loop {
+            let said_of_it = Message::Binary(abi::encode(&pushed));
+            socket.send(said_of_it).await.unwrap();
+            self.follows.add_permits(1);
+            let Ok(Said::Moved) = said.recv().await else {
+                return;
+            };
+            pushed = Pushed::Block {
                 height: 9,
                 root: abi::Root([0; 32]),
-                writes: vec![(key, None)],
+                writes: Vec::new(),
+                answers: vec![(id, answer())],
             };
-            let said = Message::Binary(abi::encode(&block));
-            socket.send(said).await.unwrap();
         }
     }
 }
@@ -387,16 +418,16 @@ fn carried_to(letters: [u8; 32], plain: &[u8]) -> String {
         nonce: [3; delivery::PAYLOAD_NONCE],
     };
     let to = delivery::Pending::from_seed(letters).recipient();
-    push_contract::carried(&delivery::seal(to, &random, plain).unwrap())
+    push_role::carried(&delivery::seal(to, &random, plain).unwrap())
 }
 
-fn letter(change: u64, what: What) -> push_contract::Told {
+fn letter(change: u64, what: What) -> push_role::Told {
     let phone = row("");
     let enrolled = Enrolled {
         holder: phone.holder().unwrap(),
         sender: [1; 32],
         letters: Reads::new(delivery::Pending::from_seed(phone.letters).recipient()),
-        token: push_contract::Sealed::new(Vec::new()),
+        token: push_role::Sealed::new(Vec::new()),
         by_digest: Grown(true),
     };
     enrolled.told(change, what)
@@ -785,36 +816,25 @@ async fn a_letter_this_app_does_not_read_is_still_shown() {
 }
 
 #[tokio::test]
-async fn a_ring_ends_with_the_write_that_ends_it_and_not_with_another() {
+async fn a_ring_ends_as_the_one_question_its_node_holds_is_answered_otherwise() {
     let node = Node::started().await;
     node.says(43, told(true, Some(words())));
     let network = row(&node.url);
-    let following = tokio::spawn(async move { ended(&network, 43).await });
-    node.followed().await;
-    let ends = |change: u64| {
-        let key = ENDS.key(&change);
-        node.says.send(Said::Wrote(key)).map(drop).unwrap();
-    };
-    let asked = |node: &Node| node.readers.lock().unwrap().len();
-    while asked(&node) == 0 {
-        tokio::task::yield_now().await;
-    }
-    node.says
-        .send(Said::Wrote(b"change/51".to_vec()))
-        .map(drop)
-        .unwrap();
-    ends(52);
-    while asked(&node) == 1 {
-        tokio::task::yield_now().await;
-    }
-    assert!(
-        !following.is_finished(),
-        "another ring's end ended this one"
-    );
+    let mut following = tokio::spawn(async move { ended(&network, 43).await });
+    node.followed(&mut following).await;
+    node.says(43, told(true, None));
+    node.moves();
+    node.followed(&mut following).await;
+    assert!(!following.is_finished(), "a ring that stands was ended");
     node.says(43, told(false, None));
-    ends(53);
-    assert!(following.await.unwrap());
-    assert_eq!(asked(&node), 3, "a write that ends nothing was asked about");
+    node.moves();
+    node.goes_down();
+    assert!(
+        following.await.unwrap(),
+        "the answer that ended it was passed over"
+    );
+    let asked = node.readers.lock().unwrap().len();
+    assert_eq!(asked, 0, "what the node had just answered was asked again");
 }
 
 #[tokio::test]
@@ -822,12 +842,12 @@ async fn a_ring_rings_on_while_its_node_is_behind_and_once_its_network_is_lost()
     let node = Node::started().await;
     node.comes_to(42);
     let network = row(&node.url);
-    let following = tokio::spawn(async move { ended(&network, 43).await });
-    node.followed().await;
+    let mut following = tokio::spawn(async move { ended(&network, 43).await });
+    node.followed(&mut following).await;
     while node.readers.lock().unwrap().len() < 2 {
+        assert!(!following.is_finished(), "a node behind the ring ended it");
         tokio::task::yield_now().await;
     }
-    assert!(!following.is_finished(), "a node behind the ring ended it");
     node.says(43, told(true, Some(words())));
     node.goes_down();
     assert!(!following.await.unwrap(), "a lost network ended the ring");
@@ -1332,7 +1352,7 @@ fn entered(text: &str) -> Open<Answered> {
         kind: "book".into(),
         id: "7".into(),
         item: "entry/12".into(),
-        sealed: encryption_contract::Sealed {
+        sealed: encryption_role::Sealed {
             version: 2,
             bytes: bytes.unwrap(),
         },

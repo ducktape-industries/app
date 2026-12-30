@@ -7,7 +7,7 @@ use abi::session::{
 };
 use commonware_cryptography::{Signer as _, ed25519};
 use noded_client::wire as noded;
-use sessions_contract::{Query, Reply};
+use sessions_role::{Query, Reply};
 use tokio::sync::watch;
 use wire::methods::refusal;
 
@@ -486,7 +486,6 @@ fn of_the_role(told: &Told, frame: &[u8]) -> Vec<u8> {
     let reply = match abi::decode::<Query>(&frame.body.payload).expect("the role's query") {
         Query::Session(_) => Reply::Session(told.0.clone()),
         Query::Failure(_) => Reply::Failure(told.1.clone()),
-        other => panic!("the watch asks {other:?}"),
     };
     abi::encode(&reply)
 }

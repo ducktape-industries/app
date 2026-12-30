@@ -119,7 +119,7 @@ ducktape-host = { path = "../host", default-features = false, features = ["ui"] 
 [dev-dependencies]
 # a sealed letter as a network sends it (`ringing`)
 delivery.workspace = true
-push-contract.workspace = true
+push-role.workspace = true
 ducktape-host = { path = "../host", features = ["reach", "test-support"] }
 # a camera that stopped, for the scan over it (`shell/tests/invites.rs`)
 ducktape-av = { path = "../av", features = ["scan", "test-support"] }

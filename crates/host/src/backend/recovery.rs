@@ -765,7 +765,7 @@ mod tests {
             &archive,
             random,
         );
-        let seals = [identity::RecoverySeal {
+        let seals = [identity_contract::RecoverySeal {
             program: "chat".into(),
             generation: 1,
             epoch: 4,
@@ -789,7 +789,7 @@ mod tests {
             key: [9; 32],
         };
         let secret = [4; 32];
-        let left = mls_contract::ForWords {
+        let left = mls_role::ForWords {
             secret,
             computers: vec![vec![1; 32]],
         };
@@ -808,14 +808,14 @@ mod tests {
         };
         let (keeps, refuses) = ("words-keep-725bcad1", "words-refuse-725bcad1");
         let in_chat = named(keeps, "chat", SECRET);
-        let in_mls = named(keeps, "mls", mls_contract::BY_WORDS);
+        let in_mls = named(keeps, "mls", mls_role::BY_WORDS);
         let kept = unsealed.kept(keeps, "aa01");
         assert_eq!(block_on(keep(&kept)), Ok(()));
         assert_eq!(
             secrets_kept().get(&in_chat),
             Some(&abi::encode(&vec![archive]))
         );
-        let by_words = mls_contract::ByWords { version: 3, secret };
+        let by_words = mls_role::ByWords { version: 3, secret };
         assert_eq!(
             secrets_kept().get(&in_mls),
             Some(&abi::encode(&vec![by_words])),
@@ -827,7 +827,7 @@ mod tests {
         }
         let full = Phrase::as_is("This browser has no room left.");
         refuse_secrets(
-            &named(refuses, "mls", mls_contract::BY_WORDS),
+            &named(refuses, "mls", mls_role::BY_WORDS),
             KeyRefusal::Denied(full.clone()),
         );
         assert_eq!(block_on(keep(&unsealed.kept(refuses, "aa01"))), Err(full));

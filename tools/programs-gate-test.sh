@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs tools/programs-gate.py in a scratch repository: a program named with its reason passes; one nobody listed, one
-# listed and gone, one with no reason and a contract nobody uses fail; and tests are not read. `tools/programs-gate-test.sh`
+# listed and gone, one with no reason and a role's crate nobody uses fail; and tests are not read. `tools/programs-gate-test.sh`
 set -euo pipefail
 gate=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/programs-gate.py
 scratch=$(mktemp -d)
@@ -9,7 +9,7 @@ cd "$scratch"
 git init -q
 mkdir -p tools crates/host/src
 cp "$gate" tools/programs-gate.py
-printf '[workspace]\nmembers = ["crates/host"]\n\n[workspace.dependencies]\nidentity = { git = "x", package = "identity-contract" }\nchat = { git = "x", package = "chat-contract" }\n' >Cargo.toml
+printf '[workspace]\nmembers = ["crates/host"]\n\n[workspace.dependencies]\nidentity = { git = "x", package = "identity-role" }\nidentity-contract = { git = "x", package = "identity-contract" }\nchat = { git = "x", package = "chat-contract" }\n' >Cargo.toml
 failures=0
 
 expect() {
@@ -37,7 +37,11 @@ expect fail 'a program nobody listed' "$links" "$uses" ''
 expect fail 'a program listed for another file' "$links" "$uses" 'identity crates/host/src/other.rs Whose key it is.\n'
 expect fail 'a program with no reason' "$links" "$uses" 'identity crates/host/src/lib.rs\n'
 expect fail 'a program listed and gone' '' 'fn none() {}' "$known"
-expect fail 'a contract nobody uses' "$links" 'fn none() {}' ''
+expect fail 'a crate nobody uses' "$links" 'fn none() {}' ''
+own_link='[dependencies]\nidentity-contract.workspace = true\n'
+own_use='use identity_contract::Op;'
+expect fail 'a contract listed as its role' "$own_link" "$own_use" "$known"
+expect pass 'a contract with its own reason' "$own_link" "$own_use" 'identity-contract crates/host/src/lib.rs What only it keeps.\n'
 expect fail 'a second program in a listed file' "$links" "$uses\nfn ask() { roles.bound(abi::role::HALO); }" "$known"
 expect fail 'a role asked for by a literal' '' 'fn ask() { roles.bound("profile"); }' ''
 expect fail 'a role asked for beside a roster' '' 'fn ask() { view_in(roster, rail, "profile"); }' ''
@@ -59,7 +63,7 @@ expect fail 'a role of core in a constant' '' "const HALO: &'static str = \"halo
 expect fail 'a namespaced program' '' 'const CHAT: &str = "@ducktape-industries/chat";' ''
 expect pass 'a word that names no program' '' 'const TAB: &str = "profile";' ''
 expect pass 'a module of the same name' "" 'mod identity;\nuse identity::seat;' ''
-expect fail 'a contract beside a module of the same name' "$links" 'use crate::identity::told;\nuse identity::Op;' ''
+expect fail 'a role beside a module of the same name' "$links" 'use crate::identity::told;\nuse identity::Op;' ''
 expect pass 'a comment' '' '// roles.bound("profile")\nfn none() {}' ''
 expect pass 'a test' "$tests_link" '#[cfg(test)]\nmod tests {\n    use chat::Op;\n    const CHAT: &str = "ducktape-industries/chat";\n}' ''
 expect pass 'the kind of a blob' '' 'const PROGRAM: &str = "program";' ''

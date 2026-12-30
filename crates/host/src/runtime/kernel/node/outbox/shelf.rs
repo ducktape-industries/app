@@ -42,7 +42,7 @@ pub(super) enum KeptBy {
 
 #[derive(Clone, Debug, PartialEq, BorshSerialize, BorshDeserialize)]
 pub(super) struct KeptPacket {
-    pub(super) link: crosspond_contract::LinkId,
+    pub(super) link: LinkId,
     pub(super) sent: Option<SentPacket>,
 }
 

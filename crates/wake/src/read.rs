@@ -7,10 +7,10 @@ use abi::open::Open;
 use ducktape_locale::Phrase;
 use ed25519_dalek::{Signer as _, SigningKey};
 use futures::StreamExt as _;
-use noded_client::wire::Layer;
-use noded_client::{Asked, Client, SignError, Signer};
-use notifications_contract::{Panel, PanelsFor, Query, ROLE, Reply, Told, tables::ENDS};
-use push_contract::{SaidBy, Says};
+use noded_client::wire::{Layer, Outcome, Pushed, Watch, Writes};
+use noded_client::{Asked, Client, SignError, Signer, Watching};
+use notifications_role::{Panel, PanelsFor, Query, ROLE, Reply, Told};
+use push_role::{SaidBy, Says};
 use store::progress::{Progress, ProgressAsk};
 
 use crate::said::{self, linked};
@@ -77,7 +77,11 @@ async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, 
 }
 
 async fn told(client: &Client, network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
-    match ask(client, network, Query::Told { seq: change }).await? {
+    finished(ask(client, network, Query::Told { seq: change }).await?)
+}
+
+fn finished(answer: Reply) -> Result<Option<Told>, Phrase> {
+    match answer {
         Reply::Told(None) => Ok(None),
         Reply::Told(Some(told)) => told.read().map(Some).ok_or(UNREAD),
         _ => Err(UNREAD),
@@ -228,22 +232,35 @@ pub async fn leads(items: &dyn Items, id: &str) -> Result<String, Phrase> {
     }
 }
 
-/// Follows ring `ring` until its network says it is over: true then. False once the network cannot be
-/// followed, or no longer, for that ends no ring: its end comes as a push.
+/// Follows ring `ring` until its network says it is over: true then. The node holds the one question
+/// and answers it again as its answer moves. False once the network cannot be followed, or no longer,
+/// for that ends no ring: its end comes as a push.
 pub async fn ended(network: &Network, ring: u64) -> bool {
     let client = client(network);
     let Ok(program) = client.bound(ROLE).await else {
         return false;
     };
-    while let Ok(mut writes) = client.changed_keys(&program).await {
-        if over(asked(&client, network, ring).await) {
-            return true;
+    let told = Query::Told { seq: ring };
+    while let Ok((watching, mut pushed)) = client.watch(&program, Writes::Under(Vec::new())).await {
+        if !stand(&client, &watching, network, &program, &told).await {
+            return false;
         }
         let mut heard = false;
-        while let Some(Ok(block)) = writes.next().await {
+        while let Some(Ok(pushed)) = pushed.next().await {
+            let said = match answered(pushed) {
+                None => continue,
+                Some(Outcome::Refused(_)) => return false,
+                Some(Outcome::Moved) => Ok(None),
+                Some(Outcome::Answered(answer)) => {
+                    abi::decode(&answer).map_err(|_| UNREAD).and_then(finished)
+                }
+            };
             heard = true;
-            let ends = block.writes.iter().any(|(key, _)| ENDS.owns(key));
-            if ends && over(asked(&client, network, ring).await) {
+            let said = match said {
+                Ok(None) => asked(&client, network, ring).await,
+                said => said,
+            };
+            if over(said) {
                 return true;
             }
         }
@@ -252,6 +269,34 @@ pub async fn ended(network: &Network, ring: u64) -> bool {
         }
     }
     false
+}
+
+/// Whether `watching` took `query` to answer from now on.
+async fn stand(
+    client: &Client,
+    watching: &Watching,
+    network: &Network,
+    program: &str,
+    query: &Query,
+) -> bool {
+    let reader = Reader::of(&network.reader);
+    let chain = network.network.as_bytes();
+    let asked = client.ask_frame(&reader, chain, program, abi::encode(query));
+    asked.await.is_ok_and(|frame| {
+        let frame = frame.encode();
+        watching.send(Watch::Ask { id: 0, frame })
+    })
+}
+
+/// What a follow of one question says of it, if anything.
+fn answered(pushed: Pushed) -> Option<Outcome> {
+    match pushed {
+        Pushed::Answer { outcome, .. } => Some(outcome),
+        Pushed::Block { answers, .. } | Pushed::Flushed { answers, .. } => {
+            answers.into_iter().next().map(|(_, outcome)| outcome)
+        }
+        Pushed::Seed { .. } | Pushed::Seeded { .. } => None,
+    }
 }
 
 /// Whether its network said that a ring is over; a network that gave no answer did not.

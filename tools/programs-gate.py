@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The programs gate: the app names a program only where tools/known-programs.txt says what for.
 
-A file names a program when it uses the program's contract crate, names its role (`role::IDENTITY`, a
-literal asked for as one, a constant that holds one), writes a program's namespaced id, or gives a program a
-bare id or holds it against one (`link.program == "blobs"`, a `match` on it). Fails on a name not listed, on
-a line whose name is gone, on a line with no reason and on a contract a crate links and never uses. Tests,
-examples and vendor/ are not read, and what is not Rust is read for namespaced ids alone.
+A file names a program when it uses the crate of its role, names that role (`role::IDENTITY`, a literal
+asked for as one, a constant that holds one), writes a program's namespaced id, or gives a program a bare id
+or holds it against one (`link.program == "blobs"`, a `match` on it). A program's own contract crate asks
+what no other program in its role has to answer, so it is listed by itself, as `identity-contract`. Fails on
+a name not listed, on a line whose name is gone, on a line with no reason and on such a crate a manifest
+links and never uses. Tests, examples and vendor/ are not read, and what is not Rust is read for namespaced
+ids alone.
 
 It reads text, so three things pass that a review has to find: a role that travels under another name, a
 bare id with no `program` beside it (one handed to a function, or compared under another name), and a method
@@ -113,15 +115,15 @@ def tables(manifest):
 
 
 def contracts(manifest, shared):
-    """What each contract crate a manifest links is called in its code, and the program it is of."""
+    """What each role crate and contract crate a manifest links is called in its code, and the name it is listed by."""
     known = {}
     for table in tables(manifest):
         for alias, entry in table.items():
             entry = entry if isinstance(entry, dict) else {}
             entry = shared.get(alias, {}) if entry.get("workspace") else entry
             package = entry.get("package", alias) if isinstance(entry, dict) else alias
-            if package.endswith("-contract"):
-                known[alias.replace("-", "_")] = package.removesuffix("-contract")
+            if package.endswith(("-role", "-contract")):
+                known[alias.replace("-", "_")] = package.removesuffix("-role")
             elif package in FEATURE_LIBRARIES:
                 known[alias.replace("-", "_")] = FEATURE_LIBRARIES[package]
     return known
@@ -136,7 +138,7 @@ def uses(text, alias):
 
 
 def named():
-    """Every (program, file) the sources name, and every contract linked and never used."""
+    """Every (program, file) the sources name, and every such crate linked and never used."""
     files = subprocess.run(["git", "ls-files", "-z"], check=True, capture_output=True, text=True).stdout.split("\0")
     paths = [path for path in map(Path, files) if path.is_file() and path.parts[0] != "vendor"]
     shared = tomllib.loads(Path("Cargo.toml").read_text())["workspace"].get("dependencies", {})
@@ -175,7 +177,7 @@ def main():
     if "--list" in sys.argv:
         print("\n".join(f"{program} {file}" for program, file in sorted(found)))
         return 0
-    known, wrong = listed(), [f"linked and never used: the contract of {what}" for what in sorted(unused)]
+    known, wrong = listed(), [f"linked and never used: {what}" for what in sorted(unused)]
     for program, file in sorted(found):
         if not any(program == name and covers(place, file) for name, place, _ in known):
             wrong.append(f"not listed: {file} names {program}")

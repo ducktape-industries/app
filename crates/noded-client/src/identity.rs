@@ -6,6 +6,7 @@ use abi::carrier::{self, valset};
 use ducktape_locale::Phrase;
 use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
+use identity_contract as own;
 
 use crate::landing::{Landed, Landing, land};
 use crate::wire::Layer;
@@ -163,10 +164,10 @@ pub async fn picture(
         return Ok(card.avatar);
     }
     let accounts = vec![number];
-    let said = ask_if_known(client, network, Query::Faces { accounts }, signer).await?;
+    let said = ask_if_known(client, network, own::Query::Faces { accounts }, signer).await?;
     let shown = match said {
         None => return Ok(None),
-        Some(Reply::Faces(faces)) => faces.into_iter().next().flatten(),
+        Some(own::Reply::Faces(faces)) => faces.into_iter().next().flatten(),
         Some(_) => None,
     };
     match shown.and_then(|face| face.read()) {
@@ -242,12 +243,14 @@ pub async fn holds(
     }
 }
 
-async fn ask_if_known(
+/// What not every program in the role is asked, and None where the one that fills it does not know the question or
+/// leaves out what it is about.
+async fn ask_if_known<Q: borsh::BorshSerialize, R: borsh::BorshDeserialize>(
     client: &Client,
     network: &str,
-    query: Query,
+    query: Q,
     signer: &dyn Signer,
-) -> Result<Option<Reply>, Phrase> {
+) -> Result<Option<R>, Phrase> {
     let asked = client
         .role_query(
             Layer::Confirmed,
@@ -259,7 +262,8 @@ async fn ask_if_known(
         .await;
     let reply = match asked {
         Err(Asked::Node(Error::Refused(refusal)))
-            if refusal.reason == abi::reason::INVALID_INPUT =>
+            if [abi::reason::INVALID_INPUT, abi::reason::UNSUPPORTED]
+                .contains(&refusal.reason.as_str()) =>
         {
             return Ok(None);
         }
@@ -297,20 +301,20 @@ pub async fn recovery_seals(
     network: &str,
     key: Vec<u8>,
     signer: &dyn Signer,
-) -> Result<Vec<identity::RecoverySeal>, Phrase> {
+) -> Result<Vec<own::RecoverySeal>, Phrase> {
     let mut kept = Vec::new();
-    let mut page = identity::PageRequest::first(RECOVERY_PAGE);
+    let mut page = own::PageRequest::first(RECOVERY_PAGE);
     loop {
         let key = key.clone();
-        let asked = Query::RecoverySeals { key, page };
+        let asked = own::Query::RecoverySeals { key, page };
         let answered = match ask_if_known(client, network, asked, signer).await? {
-            Some(Reply::RecoverySeals(answered)) => answered,
+            Some(own::Reply::RecoverySeals(answered)) => answered,
             Some(_) => return Err(words::misanswered("identity", network)),
             None => return Ok(kept),
         };
         kept.extend(answered.items);
         match answered.next {
-            Some(next) => page = identity::PageRequest::resume(Some(next), RECOVERY_PAGE),
+            Some(next) => page = own::PageRequest::resume(Some(next), RECOVERY_PAGE),
             None => return Ok(kept),
         }
     }
@@ -324,13 +328,13 @@ pub async fn shared_secret(
     (program, name): (&str, [u8; 32]),
     signer: &dyn Signer,
 ) -> Result<Option<Vec<u8>>, Phrase> {
-    let asked = Query::SharedSecret {
+    let asked = own::Query::SharedSecret {
         program: program.to_owned(),
         account,
         name,
     };
     match ask_if_known(client, network, asked, signer).await? {
-        Some(Reply::SharedSecret(secret)) => Ok(secret.map(|secret| secret.sealed)),
+        Some(own::Reply::SharedSecret(secret)) => Ok(secret.map(|secret| secret.sealed)),
         Some(_) => Err(words::misanswered("identity", network)),
         None => Ok(None),
     }
@@ -579,7 +583,7 @@ pub async fn settled(
     client: &Client,
     network: &str,
     signer: &dyn Signer,
-    op: &Op,
+    op: &impl borsh::BorshSerialize,
 ) -> Result<Vec<u8>, Unlanded> {
     let target = client
         .bound(abi::role::IDENTITY)
@@ -688,7 +692,7 @@ mod tests {
         });
         client.heard_roles(&abi::Roles::from_iter([(
             abi::role::IDENTITY,
-            identity::PROGRAM,
+            own::PROGRAM,
         )]));
         client
     }
@@ -791,7 +795,7 @@ mod tests {
         });
         client.heard_roles(&abi::Roles::from_iter([(
             abi::role::IDENTITY,
-            identity::PROGRAM,
+            own::PROGRAM,
         )]));
         (client, asked)
     }
@@ -801,25 +805,22 @@ mod tests {
         let (client, asked) = node_binding_identity("owner/identity", "owner/identity").await;
         let answered = generation(&client, "testkit", &[1], &FixedSigner).await;
         assert_eq!(answered, Ok(3));
-        assert_eq!(
-            *asked.lock().unwrap(),
-            [identity::PROGRAM, "owner/identity"]
-        );
+        assert_eq!(*asked.lock().unwrap(), [own::PROGRAM, "owner/identity"]);
         let again = generation(&client, "testkit", &[1], &FixedSigner).await;
         assert_eq!(again, Ok(3));
         assert_eq!(
             *asked.lock().unwrap(),
-            [identity::PROGRAM, "owner/identity", "owner/identity"],
+            [own::PROGRAM, "owner/identity", "owner/identity"],
             "the moved binding is kept"
         );
     }
 
     #[tokio::test]
     async fn an_unknown_identity_the_status_still_binds_is_refused_as_it_came() {
-        let (client, asked) = node_binding_identity(identity::PROGRAM, "nobody").await;
+        let (client, asked) = node_binding_identity(own::PROGRAM, "nobody").await;
         let answered = generation(&client, "testkit", &[1], &FixedSigner).await;
-        assert_eq!(answered, Err(words::refused(identity::PROGRAM)));
-        assert_eq!(*asked.lock().unwrap(), [identity::PROGRAM]);
+        assert_eq!(answered, Err(words::refused(own::PROGRAM)));
+        assert_eq!(*asked.lock().unwrap(), [own::PROGRAM]);
     }
 
     #[tokio::test]
@@ -856,7 +857,7 @@ mod tests {
             Query::Get { number: 9 } => Ok(Reply::Account(Some(account(9, vec![vec![9]])))),
             query => panic!("{query:?}"),
         };
-        let (client, _) = node_serving(identity::PROGRAM, identity::PROGRAM, answers).await;
+        let (client, _) = node_serving(own::PROGRAM, own::PROGRAM, answers).await;
         let holds =
             async |key, last| holds(&client, "testkit", vec![key], last, &FixedSigner).await;
         let mina = Holds::Account(9, "mina".into(), Ok(own));
@@ -873,6 +874,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_with_no_picture_is_told_of_the_one_its_network_lends_and_whether_it_said() {
+        use identity_contract::{Query, Reply};
         let lent = abi::BlobId::Sha256([4; 32]);
         let mina = identity::Account {
             number: 9,
@@ -891,15 +893,16 @@ mod tests {
                 Query::Get { number: 9 } => Ok(Reply::Account(Some(mina.clone()))),
                 Query::Faces { accounts } if accounts == [9] => {
                     let avatar = lends.map_err(|reason| abi::Refusal::new(reason, "not told"))?;
-                    let face = identity::Face {
+                    let known = identity::Known {
                         avatar,
-                        ..mina.face()
+                        ..identity::Known::of(&mina)
                     };
-                    Ok(Reply::Faces(vec![Some(abi::open::Open::from(face))]))
+                    let face = own::Face::of(known).map(abi::open::Open::from);
+                    Ok(Reply::Faces(vec![face]))
                 }
                 query => panic!("{query:?}"),
             };
-            let (client, _) = node_serving(identity::PROGRAM, identity::PROGRAM, answers).await;
+            let (client, _) = node_serving(own::PROGRAM, own::PROGRAM, answers).await;
             match holds(&client, "testkit", vec![9], None, &FixedSigner).await {
                 Ok(Holds::Account(9, _, picture)) => picture.ok(),
                 other => panic!("the key is let in all the same: {other:?}"),
@@ -926,7 +929,7 @@ mod tests {
                 said.map(|policy| carrier::Answer::Valset(valset::Answer::QueryPolicy(policy)))
                     .map_err(|reason| abi::Refusal::new(reason, "no such read"))
             };
-            let (client, _) = node_serving(identity::PROGRAM, carrier::PROGRAM, answers).await;
+            let (client, _) = node_serving(own::PROGRAM, carrier::PROGRAM, answers).await;
             by_invite_alone(&client, "testkit", &FixedSigner).await
         };
         assert_eq!(told(Ok(QueryPolicy::Closed)).await, Ok(true));
@@ -944,7 +947,7 @@ mod tests {
                 let validators = valset::Answer::Validators(validators.clone());
                 Ok(carrier::Answer::Valset(validators))
             };
-            let (client, _) = node_serving(identity::PROGRAM, carrier::PROGRAM, answers).await;
+            let (client, _) = node_serving(own::PROGRAM, carrier::PROGRAM, answers).await;
             validates(&client, "testkit", &FixedSigner).await
         };
         let another = vec![0; 32];
@@ -969,7 +972,7 @@ mod tests {
                 };
                 Ok(carrier::Answer::Valset(answer))
             };
-            let (client, _) = node_serving(identity::PROGRAM, carrier::PROGRAM, answers).await;
+            let (client, _) = node_serving(own::PROGRAM, carrier::PROGRAM, answers).await;
             is_found_by_link(&client, "testkit", &FixedSigner).await
         };
         let other = || vec!["stated".to_owned()];
@@ -1048,7 +1051,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_identity_from_before_recovery_keys_opened_messages_is_told_from_one_that_failed() {
+    async fn an_identity_that_keeps_no_recovery_keys_is_told_from_one_that_failed() {
         let answering = |status, body: Vec<u8>| {
             node_answering_with_status_and_content_type(status, BYTES, body)
         };
@@ -1058,11 +1061,13 @@ mod tests {
                 abi::encode(&abi::Refusal::new(reason, "no such query")),
             )
         };
-        let older = refusing(abi::reason::INVALID_INPUT).await;
-        let keys = recovery_keys(&older, "testkit", 7, &FixedSigner).await;
-        assert_eq!(keys, Ok(None));
-        let seals = recovery_seals(&older, "testkit", vec![1], &FixedSigner).await;
-        assert_eq!(seals, Ok(Vec::new()));
+        for without in [abi::reason::INVALID_INPUT, abi::reason::UNSUPPORTED] {
+            let without = refusing(without).await;
+            let keys = recovery_keys(&without, "testkit", 7, &FixedSigner).await;
+            assert_eq!(keys, Ok(None));
+            let seals = recovery_seals(&without, "testkit", vec![1], &FixedSigner).await;
+            assert_eq!(seals, Ok(Vec::new()));
+        }
         let failed = refusing(abi::reason::TRAP).await;
         let keys = recovery_keys(&failed, "testkit", 7, &FixedSigner).await;
         assert!(keys.is_err());

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::runtime::roster::{Guest, Network};
+use abi::carrier::crosspond::LinkId;
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use noded_client::Signer as _;
@@ -137,7 +138,7 @@ struct Stepped {
 /// The packet a guest's write is, followed at its home network's crosspond.
 struct Packet {
     home: backend::NetworkSeat,
-    link: crosspond_contract::LinkId,
+    link: LinkId,
     sent: Option<SentPacket>,
 }
 
@@ -447,7 +448,7 @@ async fn packet_from_the_home_network(
             wire::Error::new(abi::reason::UNAUTHORIZED, said)
         })?;
     let crosspond = home.bound(abi::role::CROSSPOND).await;
-    let send = crosspond_contract::Op::Send {
+    let send = crosspond_role::Op::Send {
         to: guest.link,
         port,
         op: call.body.clone(),
@@ -1160,7 +1161,7 @@ impl Going {
 }
 
 async fn delivered(packet: &Packet, sent: SentPacket, home: &RpcClient) -> Option<End> {
-    use crosspond_contract::{Query, Reply, Status};
+    use crosspond_role::{Query, Reply, Status};
     let SentPacket { frame, until, seq } = sent;
     let asked = Query::Status {
         to: packet.link,

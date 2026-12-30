@@ -5,7 +5,7 @@
 //! longer that account.
 use ducktape_locale::Phrase;
 use noded_client::hex::hex_encode;
-use notifications_contract::Sealed;
+use notifications_role::Sealed;
 use sealed_notice::Opened;
 use serde::{Deserialize, Serialize};
 

@@ -19,8 +19,8 @@ rt = { package = "ducktape-rt", path = "../rt" }
 ed25519-dalek = "2"
 commonware-utils = "2026.11.0"
 identity.workspace = true
-notifications-contract.workspace = true
-push-contract.workspace = true
+notifications-role.workspace = true
+push-role.workspace = true
 sealed-notice.workspace = true
 delivery.workspace = true
 ducklink.workspace = true
@@ -33,9 +33,10 @@ tracing.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 borsh.workspace = true
+identity-contract.workspace = true
 conversations.workspace = true
 email-contract.workspace = true
-encryption-contract.workspace = true
+encryption-role.workspace = true
 mail.workspace = true
 mldsa.workspace = true
 mls-keys.workspace = true

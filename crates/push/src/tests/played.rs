@@ -2,9 +2,9 @@
 //! and each op it took.
 use abi::open::{Later, Open};
 use noded_client::wire::{self, Ask, Status, Submitted};
-use notifications_contract as notifications;
-use push_contract::cards::Card;
-use push_contract::{Authority, Op, Path, Query, ROLE, Registration, RelayAt, Reply, Routed};
+use notifications_role as notifications;
+use push_role::Card;
+use push_role::{Authority, Op, Path, Query, ROLE, Registration, RelayAt, Reply, Routed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -139,15 +139,14 @@ pub(super) fn told(answer: Option<Vec<u8>>) -> notifications::Told {
         answer,
         sealed: Later(None),
     };
-    let worded = notifications::Worded {
-        notice,
+    notifications::Told {
+        notice: Open::from(notice),
         stands: true,
         ends: None,
         words: None,
-    };
-    notifications::Told {
         said: Later(Some((TALK.into(), Open::from(said)))),
-        ..notifications::Told::from(worded)
+        thread: Later(None),
+        at: Later(None),
     }
 }
 

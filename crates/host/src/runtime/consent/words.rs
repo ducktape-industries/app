@@ -132,7 +132,8 @@ impl Read {
 pub struct Held {
     pub keys: Vec<identity::Key>,
     pub guards: Vec<identity::Key>,
-    pub agreements: Vec<identity::RemovalAgreement>,
+    /// Which of them agreed to a removal, or none where the program in the identity role has no such rule.
+    pub agreements: Option<Vec<identity_contract::RemovalAgreement>>,
     /// This device's key.
     pub device: Vec<u8>,
 }
@@ -211,7 +212,7 @@ fn named(name: Option<&String>) -> Option<String> {
 pub fn identity_of(offices: Option<&abi::Roles>) -> &str {
     offices
         .and_then(|offices| offices.bound(abi::role::IDENTITY).ok())
-        .map_or(identity::PROGRAM, String::as_str)
+        .map_or(identity_contract::PROGRAM, String::as_str)
 }
 
 impl Signing {
@@ -238,7 +239,7 @@ impl Signing {
 
     /// The key an op takes off the person's own account.
     pub fn removes(&self) -> Option<Vec<u8>> {
-        match self.identity_op()? {
+        match self.identity_op::<identity::Op>()? {
             identity::Op::RemoveKey { account, key } if self.own == Some(account) => Some(key),
             _ => None,
         }
@@ -379,7 +380,7 @@ impl Signing {
         full
     }
 
-    fn identity_op(&self) -> Option<identity::Op> {
+    fn identity_op<Op: borsh::BorshDeserialize>(&self) -> Option<Op> {
         match self.target == self.identity() {
             true => abi::decode(&self.body).ok(),
             false => None,
@@ -388,7 +389,7 @@ impl Signing {
 
     fn blocks_someone(&self) -> bool {
         matches!(
-            self.identity_op(),
+            self.identity_op::<identity::Op>(),
             Some(identity::Op::Block { blocked: true, .. })
         )
     }
@@ -396,8 +397,9 @@ impl Signing {
     /// Identity's ops on the view's own device entry, device group, shared secret and recovery seals, which it sends
     /// with no press: no role card, and none for an identity that ships no warning module.
     pub fn keeps_its_own_device(&self) -> bool {
-        let retires = match self.identity_op() {
-            Some(identity::Op::RetireDeviceEntry { program }) => Some(program),
+        use identity_contract::Op;
+        let retires = match self.identity_op::<Op>() {
+            Some(Op::RetireDeviceEntry { program }) => Some(program),
             _ => None,
         };
         self.is_own(retires) || self.keeps_devices_together()
@@ -405,8 +407,8 @@ impl Signing {
 
     /// Those of them that take no device out, which are signed for a program open nowhere too (`key.keep`).
     pub fn keeps_devices_together(&self) -> bool {
-        use identity::Op;
-        self.is_own(match self.identity_op() {
+        use identity_contract::Op;
+        self.is_own(match self.identity_op::<Op>() {
             Some(
                 Op::PublishDeviceEntry { program, .. }
                 | Op::FoundDeviceGroup { program, .. }
@@ -584,7 +586,7 @@ enum Standing {
 
 impl Removed {
     fn of(signing: &Signing, read: &Read) -> Option<Self> {
-        use identity::view::Removal;
+        use identity_contract::Removal;
         let key = signing.removes()?;
         let Held {
             keys,
@@ -597,13 +599,15 @@ impl Removed {
             By::Here(guard) => guard.key().unwrap_or_default(),
             By::TheSeat | By::Elsewhere(_) => device,
         };
-        let does = identity::view::removal(keys, guards, agreements, signer, removed);
-        let standing = match does {
+        let by_agreement = (agreements.as_ref()).map(|agreements| {
+            identity_contract::removal(keys, guards, agreements, signer, removed)
+        });
+        let standing = match by_agreement {
             _ if removed.key == *device => Standing::SignsThisDeviceOut,
-            Removal::Agrees { needed, .. } | Removal::Agreed { needed, .. } => {
+            Some(Removal::Agrees { needed, .. } | Removal::Agreed { needed, .. }) => {
                 Standing::WaitsForDevices(needed)
             }
-            Removal::Now | Removal::Kept => Standing::Goes,
+            Some(Removal::Now | Removal::Kept) | None => Standing::Goes,
         };
         let label = removed.label.as_deref().map(clip);
         Some(Self {

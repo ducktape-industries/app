@@ -21,7 +21,7 @@ mod tests;
 
 pub use cards::{Cards, Last, Shown, Up, lower, raise};
 pub use notices::{Kind, Notices, Off, Refusal};
-pub use push_contract::{Address, RelayAt};
+pub use push_role::{Address, RelayAt};
 pub use wake::{Change, Items, Woken};
 
 use ducktape_host::contract::{Lending, Lent};
@@ -34,8 +34,8 @@ use ducktape_host::session::{
 use enroll::{Enrolled, Failed, Rows, Settled, Want};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use noded_client::hex::hex_decode;
-use notifications_contract::Sealed;
-use push_contract::{Query, ROLE};
+use notifications_role::Sealed;
+use push_role::{Query, ROLE};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

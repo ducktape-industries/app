@@ -88,7 +88,7 @@ check contract 'the program crate row passes' printed contract "PASS  no crate o
 fixture program-linked
 run_gate program-linked "$scratch/program-linked/stubs:$PATH" 'ducktape-host identity identity-contract'
 check program-linked 'the gate exits 1' [ "$gate_exit" -eq 1 ]
-check program-linked 'the program crate row names identity' printed program-linked "FAIL  a crate on wasm32-unknown-unknown links a program's own crate outside its tests, not its contract crate: identity "
+check program-linked 'the program crate row names identity' printed program-linked "FAIL  a crate on wasm32-unknown-unknown links a program's own crate outside its tests, not its role's or its contract crate: identity "
 
 fixture metadata-errors
 rm -r "$scratch/metadata-errors/checkout"

@@ -13,7 +13,7 @@ use futures::executor::block_on;
 use gpui_kit::TestAppContext;
 use mls_keys::mls_member::Member;
 use noded_client::hex::hex_encode;
-use push_contract::{Registration, Routed};
+use push_role::{Registration, Routed};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

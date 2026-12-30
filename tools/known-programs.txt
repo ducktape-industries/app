@@ -1,4 +1,5 @@
-# Every program this repository's own code names: the program (or the role it fills), the file or folder, and what for.
+# Every program this repository's own code names: the role it fills, or its own contract (`identity-contract`), the file
+# or folder, and what for.
 # tools/programs-gate.py reads this and fails when a name comes or goes. The rule: ARCHITECTURE.md, What the app does not know.
 
 # Who is at this device: its key, the account the key acts for, and signing in before any view can run.
@@ -19,6 +20,12 @@ approvals crates/host/src/runtime/kernel/node/asking.rs What this device may not
 identity crates/host/src/runtime/consent/words.rs What a signature does to the person's own keys and account, said by the app because a view could say it wrong.
 identity crates/push/ A key that only reads notices is put on the account for this device and taken off with it.
 identity crates/wake/ Whose picture a notice shows with the app closed.
+
+# What this identity alone keeps, which no other program in its role has to answer. All but the picture and the count of
+# devices goes to a program of its own, `encryption` (task 2886), and the lines with it.
+identity-contract crates/noded-client/src/identity.rs What the person's devices share and what their recovery words open, and the picture a network lends who set none.
+identity-contract crates/host/src/runtime/consent/words.rs Its ops that keep a person's devices together are signed with no press, and how many devices a key's removal waits for.
+identity-contract crates/host/src/runtime/kernel/node/asking.rs Which devices agreed already to a key's removal.
 
 # A person's keys handed from one of their devices to another while they look elsewhere.
 mls crates/host/src/runtime/kernel/node/asking.rs What is encrypted among a person's own devices: its own ops are signed with no press.
@@ -48,7 +55,6 @@ notifications crates/host/src/runtime/kernel/reads.rs How far the person read he
 # Ways to a network.
 crosspond crates/host/src/runtime/roster.rs Which linked network a link opens on, and that both sides confirm it.
 crosspond crates/host/src/runtime/kernel/node/outbox.rs A write of a guest goes out through their own network.
-crosspond crates/host/src/runtime/kernel/node/outbox/shelf.rs That write, kept on the device with the link it goes over.
 crosspond crates/host/src/teardown/chain.rs A network that ends with this computer closes its links and tells the others.
 identity crates/host/src/teardown/chain.rs The same: whether this key is its account's last.
 validators crates/host/src/session/node.rs Whether the network is found by its link is read again as it writes: what each link and this computer's halo go by.

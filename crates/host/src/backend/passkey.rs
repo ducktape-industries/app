@@ -734,7 +734,7 @@ mod tests {
                 height: 0,
                 id: [0; 32],
             },
-            identity::PROGRAM,
+            identity_contract::PROGRAM,
             vec![1],
         );
         let stranger = page_answer(&testkit::passkey(4), FRAME_NAMESPACE, &body.preimage(), &[]);

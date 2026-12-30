@@ -16,7 +16,7 @@ use abi::view_sign::VIEW_SIGN;
 use futures::FutureExt as _;
 use futures::future::Fuse;
 use live_wire::MAX_GROUP_BYTES;
-use sessions_contract::{Query, Reply};
+use sessions_role::{Query, Reply};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use wire::methods::{

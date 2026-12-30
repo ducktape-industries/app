@@ -1,6 +1,6 @@
 //! The alerts the person saw here, told to the node their network's push role sends from, so it wakes
 //! no other device of theirs for one. Only that node opens what it is told.
-use push_contract::{Key, Op, Query, ROLE, Reply, Saw};
+use push_role::{Key, Op, Query, ROLE, Reply, Saw};
 
 use super::node::{Node, land_unasked, node_of, query, transport_failed};
 use super::*;

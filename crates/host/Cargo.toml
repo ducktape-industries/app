@@ -101,7 +101,7 @@ known-by = ["dep:finding", "noded-client/known-by"]
 # a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
 # the ML-DSA-65 key they hold, or the ed25519 key they held before): every shell. Off by default, so
 # the host stays key-blind (tools/dep-gate.sh row 1)
-recovery = ["dep:keystore", "dep:bip39", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/keyscheme", "dep:mldsa", "dep:mls-client", "dep:mls-contract"]
+recovery = ["dep:keystore", "dep:bip39", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/keyscheme", "dep:mldsa", "dep:mls-role"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
@@ -134,6 +134,7 @@ sha2.workspace = true
 # the grammars the app carries, unpacked (`code.rs`)
 zstd = { version = "0.13", default-features = false }
 identity.workspace = true
+identity-contract.workspace = true
 # feature `passkey`: a passkey's answer read and checked, and the frame it signs (`backend/passkey.rs`).
 # Feature `person-keys`: a chip's P-256 key signs as a passkey does
 keyscheme = { workspace = true, optional = true }
@@ -145,8 +146,7 @@ bip39 = { version = "2", optional = true }
 keystore = { workspace = true, optional = true }
 mldsa = { workspace = true, optional = true }
 # feature `recovery` only: what an account's devices left the words with the program in the role `mls`
-mls-client = { workspace = true, optional = true }
-mls-contract = { workspace = true, optional = true }
+mls-role = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
 commonware-codec = { workspace = true, optional = true }
 base64.workspace = true
@@ -159,13 +159,13 @@ mls-keys.workspace = true
 seal.workspace = true
 # how a link under one program names a resource of another (`session/rail.rs`)
 resource-path.workspace = true
-notifications-contract.workspace = true
+notifications-role.workspace = true
 # `json`: the questions every program may be asked of its links, whose shapes the app does not hold
 # (`runtime/kernel/labels.rs`, `runtime/kernel/node/artifact/contents.rs`)
 store = { workspace = true, features = ["json"] }
 words.workspace = true
-crosspond-contract.workspace = true
-sessions-contract.workspace = true
+crosspond-role.workspace = true
+sessions-role.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -220,7 +220,7 @@ ed25519-dalek = "2.2"
 node-seal.workspace = true
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
 delivery.workspace = true
-push-contract.workspace = true
+push-role.workspace = true
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 view-runner = { path = "../view-runner" }

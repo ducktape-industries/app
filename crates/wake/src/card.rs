@@ -85,7 +85,7 @@ impl Card {
     }
 
     fn said(&self, words: &str) -> Option<Progress> {
-        push_contract::words(self.seed()?, &push_contract::uncarried(words)?)
+        push_role::words(self.seed()?, &push_role::uncarried(words)?)
     }
 
     fn first(&self, at: u32) -> Progress {
@@ -216,7 +216,7 @@ mod tests {
             nonce: [3; 16],
         };
         let own = delivery::Pending::from_seed(seed).recipient();
-        push_contract::carried(&delivery::seal(own, &seeds, words).unwrap())
+        push_role::carried(&delivery::seal(own, &seeds, words).unwrap())
     }
 
     fn said(progress: &Progress) -> String {

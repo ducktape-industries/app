@@ -3,9 +3,8 @@
 //! it as the words are typed and leaves it to that program's view, as it leaves each other program its archive keys.
 
 use ducktape_locale::Phrase;
-use mls_client::opened_by;
-use mls_contract::{BY_WORDS, ByWords, ForWords, PageRequest, Query, ROLE, Reply};
 use mls_keys::recovery::Words;
+use mls_role::{BY_WORDS, ByWords, ForWords, PageRequest, Query, ROLE, Reply};
 use noded_client::wire::Layer;
 use noded_client::{Asked, Signer, words};
 #[cfg(feature = "reach")]
@@ -104,7 +103,9 @@ pub(super) async fn left(
             None => break,
         }
     }
-    let secrets = opened_by(typed, seat.chain(), account, &copies);
+    let network = mls_keys::network(seat.chain());
+    let open = |sealed: &[u8], bound_to: &[u8]| typed.open_bound(sealed, bound_to);
+    let secrets = mls_role::opened_by(open, network.as_bytes(), account, &copies);
     Ok(Left::of(program, secrets))
 }
 
@@ -112,7 +113,7 @@ pub(super) async fn left(
 mod tests {
     use super::*;
     use crate::session::tests::a_query_answered_by;
-    use mls_contract::{PageResponse, SealedSecret, words_bound_to};
+    use mls_role::{PageResponse, SealedSecret, words_bound_to};
     use noded_client::wire::Tip;
 
     const CHAIN: &str = "words-left-725bcad1";

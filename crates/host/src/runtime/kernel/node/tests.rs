@@ -3019,7 +3019,8 @@ enum Tells {
 }
 
 /// The app holds none of that program's shapes: its own code says how it is asked and how it answers. An item names it
-/// by the id its code was written as, whatever this network runs it under.
+/// by the id its code was written as, whatever this network runs it under. An account is asked of whatever program is in
+/// the role `identity` the same way.
 #[tokio::test]
 async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     use super::super::super::consent;
@@ -3035,6 +3036,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
         items: vec![
             (path("1"), Some("anyone may write".to_owned())),
             (path("2"), None),
+            (vec!["15".to_owned()], Some("orthory".to_owned())),
         ],
         next: None,
     });
@@ -3076,13 +3078,62 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     };
     let node = asking_of(&served, &network);
     node.client.heard(TIP);
-    let names = asking::names(&node, None, [], [&read]).await;
+    let office = consent::Signing {
+        program: "chat".into(),
+        formerly: Vec::new(),
+        offices: Some(abi::Roles::from_iter([(abi::role::IDENTITY, KEEPER)])),
+        target: KEEPER.into(),
+        body: Vec::new(),
+        own: Some(15),
+    };
+    let names = asking::names(&node, Some(15), [&office], [&read]).await;
     let _ = std::fs::remove_file(&cached);
-    let called = BTreeMap::from([(path("1"), "anyone may write".to_owned())]);
+    let called = BTreeMap::from([
+        (path("1"), "anyone may write".to_owned()),
+        (vec!["15".to_owned()], "orthory".to_owned()),
+    ]);
+    let people = BTreeMap::from([(15, "orthory".to_owned())]);
+    assert_eq!(names.accounts, people);
     assert_eq!(names.items[KEEPER], called);
     assert_eq!(names.items[WRITTEN_AS], called);
     assert!(
         names.items["gone"].is_empty(),
         "no program of that name runs"
     );
+}
+
+/// Which keys an account holds is asked of the role, how many of them agree to a removal of today's identity alone.
+#[test]
+fn an_accounts_keys_are_read_also_where_identity_knows_no_agreements() {
+    let key = identity::Key {
+        scheme: abi::Scheme::Ed25519,
+        key: vec![1],
+        label: None,
+        added_at: 1,
+    };
+    let held = || {
+        let account = identity::Account {
+            number: 7,
+            card: identity::Card {
+                name: "ada".into(),
+                avatar: None,
+                bio: None,
+                updated_at: 1,
+            },
+            control: identity::Control::User {
+                keys: vec![key.clone()],
+            },
+        };
+        Ok(Some(identity::Reply::Account(Some(account))))
+    };
+    let agreed = identity_contract::Reply::RemovalAgreements(Vec::new());
+    let read = asking::told(held(), Ok(Some(agreed)));
+    assert_eq!(read, Some((vec![key.clone()], Some(Vec::new()))));
+    for unknown in [abi::reason::INVALID_INPUT, abi::reason::UNSUPPORTED] {
+        let read = asking::told(held(), Err(wire::Error::new(unknown, "no such query")));
+        assert_eq!(read, Some((vec![key.clone()], None)), "{unknown}");
+    }
+    let unreached = wire::Error::new(refusal::NODE_FAILED, "the node went away");
+    let read = asking::told(held(), Err(unreached));
+    assert_eq!(read, None, "whether others have to agree isn't known");
 }

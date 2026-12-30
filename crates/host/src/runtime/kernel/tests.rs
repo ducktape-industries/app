@@ -2022,7 +2022,7 @@ fn an_identity_that_marks_nothing_never_loses_the_question() {
     handle().block_on(seat.seat_key(device_key()));
     let (mut view, heads, _node) = seated_view(&network, &seat);
     view.program = "acl-identity";
-    let revoke = abi::encode(&identity::Op::Revoke { account: 12 });
+    let revoke = abi::encode(&identity_contract::Op::Revoke { account: 12 });
     sent(&mut view, 1, "acl-identity", revoke.clone());
     assert_eq!(outcome(&mut view), (1, Some(refusal::NEEDS_GESTURE.into())));
     press(&mut view);
@@ -2037,7 +2037,7 @@ fn an_identity_that_marks_nothing_never_loses_the_question() {
     );
     assert!(heads.try_recv().is_err(), "nothing was signed");
     view.activation = None;
-    let own = identity::Op::RetireDeviceEntry {
+    let own = identity_contract::Op::RetireDeviceEntry {
         program: "acl-identity".into(),
     };
     sent(&mut view, 3, "acl-identity", abi::encode(&own));
@@ -2067,7 +2067,7 @@ fn a_notifier_has_only_what_keeps_its_programs_devices_together_signed() {
         view.entries = crate::contract::Entries::Notifier;
         (view, heads, (node, roles))
     };
-    let shares = |program: &str| identity::Op::ShareSecret {
+    let shares = |program: &str| identity_contract::Op::ShareSecret {
         program: program.into(),
         name: [9; 32],
         generation: 1,
@@ -2083,8 +2083,8 @@ fn a_notifier_has_only_what_keeps_its_programs_devices_together_signed() {
         view.answer(request, &None);
     };
     let others = [
-        abi::encode(&identity::Op::Revoke { account: 12 }),
-        abi::encode(&identity::Op::RetireDeviceEntry {
+        abi::encode(&identity_contract::Op::Revoke { account: 12 }),
+        abi::encode(&identity_contract::Op::RetireDeviceEntry {
             program: "sealed-now".into(),
         }),
         abi::encode(&shares("chat")),

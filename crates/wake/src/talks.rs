@@ -10,7 +10,7 @@ use std::path::Path;
 use ducktape_locale::{Phrase, Tongue};
 use futures::future::join_all;
 use noded_client::Client;
-use push_contract::{Opened, Says, What};
+use push_role::{Opened, Says, What};
 use rt::time::{SystemTime, UNIX_EPOCH};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

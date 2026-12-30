@@ -9,10 +9,8 @@ use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::identity;
 use noded_client::wire::{Layer, Status, salt, sign};
 use noded_client::{Asked, Client, Signer, words};
-use notifications_contract as notifications;
-use push_contract::{
-    Enrollment, Holder, Op, Query, ROLE, Reads, Registration, Reply, Routed, Token,
-};
+use notifications_role as notifications;
+use push_role::{Enrollment, Holder, Op, Query, ROLE, Reads, Registration, Reply, Routed, Token};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -541,12 +539,12 @@ fn sealed(
     (route, sending): &Route,
     address: Address,
     row: &Network,
-) -> Result<push_contract::Sealed<Open<Enrollment>>, delivery::Refused> {
+) -> Result<push_role::Sealed<Open<Enrollment>>, delivery::Refused> {
     let token = Token {
         network: sending.clone(),
         address,
     };
-    let enrollment = Enrollment::Device(push_contract::Enrolled {
+    let enrollment = Enrollment::Device(push_role::Enrolled {
         holder: asking.holder(row),
         sender: route.key,
         letters: Reads::new(delivery::Pending::from_seed(row.letters).recipient()),
