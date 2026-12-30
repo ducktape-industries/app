@@ -164,7 +164,13 @@ pub async fn picture(
         return Ok(card.avatar);
     }
     let accounts = vec![number];
-    let said = ask_if_known(client, network, own::Query::Faces { accounts }, signer).await?;
+    let said = ask_if_known(
+        client,
+        (network, abi::role::IDENTITY),
+        own::Query::Faces { accounts },
+        signer,
+    )
+    .await?;
     let shown = match said {
         None => return Ok(None),
         Some(own::Reply::Faces(faces)) => faces.into_iter().next().flatten(),
@@ -247,7 +253,7 @@ pub async fn holds(
 /// leaves out what it is about.
 async fn ask_if_known<Q: borsh::BorshSerialize, R: borsh::BorshDeserialize>(
     client: &Client,
-    network: &str,
+    (network, role): (&str, &str),
     query: Q,
     signer: &dyn Signer,
 ) -> Result<Option<R>, Phrase> {
@@ -256,7 +262,7 @@ async fn ask_if_known<Q: borsh::BorshSerialize, R: borsh::BorshDeserialize>(
             Layer::Confirmed,
             signer,
             network.as_bytes(),
-            abi::role::IDENTITY,
+            role,
             abi::encode(&query),
         )
         .await;
@@ -283,11 +289,12 @@ pub async fn recovery_keys(
     let mut page = identity::PageRequest::first(RECOVERY_PAGE);
     loop {
         let asked = Query::RecoveryKeys { account, page };
-        let answered = match ask_if_known(client, network, asked, signer).await? {
-            Some(Reply::RecoveryKeys(answered)) => answered,
-            Some(_) => return Err(words::misanswered("identity", network)),
-            None => return Ok(None),
-        };
+        let answered =
+            match ask_if_known(client, (network, abi::role::IDENTITY), asked, signer).await? {
+                Some(Reply::RecoveryKeys(answered)) => answered,
+                Some(_) => return Err(words::misanswered("identity", network)),
+                None => return Ok(None),
+            };
         kept.extend(answered.items);
         match answered.next {
             Some(next) => page = identity::PageRequest::resume(Some(next), RECOVERY_PAGE),
@@ -307,11 +314,12 @@ pub async fn recovery_seals(
     loop {
         let key = key.clone();
         let asked = own::Query::RecoverySeals { key, page };
-        let answered = match ask_if_known(client, network, asked, signer).await? {
-            Some(own::Reply::RecoverySeals(answered)) => answered,
-            Some(_) => return Err(words::misanswered("identity", network)),
-            None => return Ok(kept),
-        };
+        let answered =
+            match ask_if_known(client, (network, abi::role::IDENTITY), asked, signer).await? {
+                Some(own::Reply::RecoverySeals(answered)) => answered,
+                Some(_) => return Err(words::misanswered("identity", network)),
+                None => return Ok(kept),
+            };
         kept.extend(answered.items);
         match answered.next {
             Some(next) => page = own::PageRequest::resume(Some(next), RECOVERY_PAGE),
@@ -333,7 +341,7 @@ pub async fn shared_secret(
         account,
         name,
     };
-    match ask_if_known(client, network, asked, signer).await? {
+    match ask_if_known(client, (network, abi::role::IDENTITY), asked, signer).await? {
         Some(own::Reply::SharedSecret(secret)) => Ok(secret.map(|secret| secret.sealed)),
         Some(_) => Err(words::misanswered("identity", network)),
         None => Ok(None),
@@ -439,21 +447,64 @@ pub async fn validates(client: &Client, network: &str, key: &dyn Signer) -> Resu
     Ok(validators.contains(&key.public_key()))
 }
 
-/// Whether the network's link leads to it: a computer that runs it says so for as long as an introducer the network chose
-/// takes its card.
-pub async fn is_found_by_link(
+/// How any device gets to a network, as the computers that run it say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WaysThere {
+    /// By the network's link: a computer says so for as long as an introducer the network chose takes its card.
+    pub by_link: bool,
+    /// The keys of the introducers it chose to be found through. None where nobody says which those are.
+    pub through: Option<Vec<Vec<u8>>>,
+    /// At the web address that one of them registered, as a browser opens it.
+    pub on_the_web: Option<String>,
+}
+
+pub async fn ways_there(
     client: &Client,
     network: &str,
     signer: &dyn Signer,
-) -> Result<bool, Phrase> {
+) -> Result<WaysThere, Phrase> {
     let validators = validators(client, network, signer).await?;
     let said = ask_valset(client, network, valset::Read::Speaking, signer).await?;
     let valset::Answer::Speaking(speaking) = said else {
         return Err(words::misanswered("valset", network));
     };
-    let runs = (speaking.iter()).filter(|(key, _)| validators.contains(key));
-    let mut names = runs.flat_map(|(_, names)| names);
-    Ok(names.any(|name| name == valset::FOUND_BY_LINK))
+    let said = ask_valset(client, network, valset::Read::Members, signer).await?;
+    let valset::Answer::Members(members) = said else {
+        return Err(words::misanswered("valset", network));
+    };
+    let say = (speaking.iter()).filter(|(key, _)| validators.contains(key));
+    let mut names = say.flat_map(|(_, names)| names);
+    let mut run_it = (members.iter()).filter(|member| validators.contains(&member.key));
+    let by_link = names.any(|name| name == valset::FOUND_BY_LINK);
+    let through = match by_link {
+        true => found_through(client, network, signer).await?,
+        false => Some(Vec::new()),
+    };
+    Ok(WaysThere {
+        by_link,
+        through,
+        on_the_web: run_it.find_map(|member| on_the_web(member.address.as_deref()?)),
+    })
+}
+
+/// The introducers that the network chose to be found through, of those it lists. None where its halo does not say.
+async fn found_through(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<Option<Vec<Vec<u8>>>, Phrase> {
+    let asked = halo_role::Query::OpensByLink;
+    match ask_if_known(client, (network, abi::role::HALO), asked, signer).await? {
+        Some(halo_role::Reply::OpensByLink(through)) => Ok(Some(through)),
+        Some(_) => Err(words::misanswered("halo", network)),
+        None => Ok(None),
+    }
+}
+
+/// The web address of the node that registered `address`, where it takes sessions over TLS.
+fn on_the_web(address: &str) -> Option<String> {
+    let host = address.strip_prefix("wss://")?;
+    crate::endpoint::endpoint_origin(&format!("https://{host}"))
 }
 
 /// An admission of `key` (of `scheme`) onto `account`, at the generation
@@ -730,6 +781,22 @@ mod tests {
         Q: borsh::BorshDeserialize + 'static,
         R: borsh::BorshSerialize + 'static,
     {
+        let served = move |target: &str, query: &[u8]| match target == serves {
+            true => answers(abi::decode(query).unwrap()).map(|reply| abi::encode(&reply)),
+            false => Err(runs_nowhere(target)),
+        };
+        node_answering(binds, served).await
+    }
+
+    fn runs_nowhere(program: &str) -> abi::Refusal {
+        abi::Refusal::new(abi::reason::UNKNOWN_PROGRAM, program)
+    }
+
+    /// Answers each query by the program it goes to and its bytes.
+    async fn node_answering(
+        binds: &'static str,
+        answers: impl Fn(&str, &[u8]) -> Result<Vec<u8>, abi::Refusal> + Send + 'static,
+    ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -762,21 +829,9 @@ mod tests {
                         let frame: crate::wire::Frame = abi::decode(&frame).unwrap();
                         let target = frame.body.target.clone();
                         seen.lock().unwrap().push(target.clone());
-                        match target == serves {
-                            true => {
-                                let query = abi::decode(&frame.body.payload).unwrap();
-                                match answers(query) {
-                                    Ok(reply) => ("200 OK", abi::encode(&abi::encode(&reply))),
-                                    Err(refused) => ("400 Bad Request", abi::encode(&refused)),
-                                }
-                            }
-                            false => (
-                                "400 Bad Request",
-                                abi::encode(&abi::Refusal::new(
-                                    abi::reason::UNKNOWN_PROGRAM,
-                                    target,
-                                )),
-                            ),
+                        match answers(&target, &frame.body.payload) {
+                            Ok(reply) => ("200 OK", abi::encode(&reply)),
+                            Err(refused) => ("400 Bad Request", abi::encode(&refused)),
                         }
                     }
                 };
@@ -958,32 +1013,109 @@ mod tests {
         );
     }
 
+    /// The ways to a network that the computer `[1; 32]` alone runs, where each key speaks and registered so.
+    async fn told_by(
+        speaking: Vec<(Vec<u8>, Vec<String>)>,
+        registered: Vec<(Vec<u8>, Option<&str>)>,
+    ) -> Result<WaysThere, Phrase> {
+        told_by_its_halo(Ok(Vec::new()), speaking, registered).await
+    }
+
+    /// The same, where its halo answers `through` when asked which introducers it is found through.
+    async fn told_by_its_halo(
+        through: Result<Vec<Vec<u8>>, abi::Refusal>,
+        speaking: Vec<(Vec<u8>, Vec<String>)>,
+        registered: Vec<(Vec<u8>, Option<&str>)>,
+    ) -> Result<WaysThere, Phrase> {
+        const HALO: &str = "halo-of-a-test";
+        let member = |(key, address): (Vec<u8>, Option<&str>)| abi::kernel::validators::Member {
+            key,
+            address: address.map(str::to_owned),
+            halo: String::new(),
+        };
+        let members: Vec<_> = registered.into_iter().map(member).collect();
+        let reads = move |read| match read {
+            carrier::Read::Valset(valset::Read::Validators) => {
+                valset::Answer::Validators(vec![vec![1; 32]])
+            }
+            carrier::Read::Valset(valset::Read::Members) => {
+                valset::Answer::Members(members.clone())
+            }
+            _ => valset::Answer::Speaking(speaking.clone()),
+        };
+        let answers = move |target: &str, query: &[u8]| match target {
+            carrier::PROGRAM => {
+                let read = abi::decode(query).unwrap();
+                Ok(abi::encode(&carrier::Answer::Valset(reads(read))))
+            }
+            HALO => {
+                assert_eq!(abi::decode(query), Ok(halo_role::Query::OpensByLink));
+                let through = through.clone()?;
+                Ok(abi::encode(&halo_role::Reply::OpensByLink(through)))
+            }
+            other => Err(runs_nowhere(other)),
+        };
+        let (client, _) = node_answering(own::PROGRAM, answers).await;
+        client.heard_roles(&abi::Roles::from_iter([(abi::role::HALO, HALO)]));
+        ways_there(&client, "testkit", &FixedSigner).await
+    }
+
     #[tokio::test]
     async fn a_network_is_found_by_its_link_where_a_computer_that_runs_it_says_so() {
         let (runs, left) = (vec![1; 32], vec![2; 32]);
-        let where_they_say = async |speaking: Vec<(Vec<u8>, Vec<String>)>| {
-            let validators = vec![runs.clone()];
-            let answers = move |read: carrier::Read| {
-                let answer = match read {
-                    carrier::Read::Valset(valset::Read::Validators) => {
-                        valset::Answer::Validators(validators.clone())
-                    }
-                    _ => valset::Answer::Speaking(speaking.clone()),
-                };
-                Ok(carrier::Answer::Valset(answer))
-            };
-            let (client, _) = node_serving(own::PROGRAM, carrier::PROGRAM, answers).await;
-            is_found_by_link(&client, "testkit", &FixedSigner).await
-        };
+        let is_found =
+            async |speaking| told_by(speaking, Vec::new()).await.map(|ways| ways.by_link);
         let other = || vec!["stated".to_owned()];
         let found = || vec!["stated".to_owned(), valset::FOUND_BY_LINK.to_owned()];
-        assert_eq!(
-            where_they_say(vec![(runs.clone(), found())]).await,
-            Ok(true)
-        );
-        let one_that_left = vec![(runs.clone(), other()), (left, found())];
-        assert_eq!(where_they_say(one_that_left).await, Ok(false));
-        assert_eq!(where_they_say(Vec::new()).await, Ok(false));
+        assert_eq!(is_found(vec![(runs.clone(), found())]).await, Ok(true));
+        let one_that_left = vec![(runs, other()), (left, found())];
+        assert_eq!(is_found(one_that_left).await, Ok(false));
+        assert_eq!(is_found(Vec::new()).await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn the_introducers_a_network_is_found_through_are_those_its_halo_says() {
+        let chosen = vec![vec![7; 32]];
+        let through = async |says, is_found| {
+            let names = match is_found {
+                true => vec![valset::FOUND_BY_LINK.to_owned()],
+                false => Vec::new(),
+            };
+            let ways = told_by_its_halo(says, vec![(vec![1; 32], names)], Vec::new()).await;
+            ways.map(|ways| (ways.by_link, ways.through))
+        };
+        let refuses = |reason| Err(abi::Refusal::new(reason, "no"));
+        let said = through(Ok(chosen.clone()), true).await;
+        assert_eq!(said, Ok((true, Some(chosen.clone()))));
+        let said = through(Ok(chosen), false).await;
+        assert_eq!(said, Ok((false, Some(Vec::new()))), "none finds it yet");
+        let said = through(refuses(abi::reason::UNSUPPORTED), true).await;
+        assert_eq!(said, Ok((true, None)), "a halo that knows no such question");
+        let said = through(refuses(abi::reason::UNAUTHORIZED), true).await;
+        assert!(said.is_err(), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn a_network_is_on_the_web_where_a_computer_that_runs_it_registered_an_address_there() {
+        let (runs, left) = (vec![1; 32], vec![2; 32]);
+        let on_the_web = async |registered| {
+            let ways = told_by(Vec::new(), registered).await.unwrap();
+            ways.on_the_web
+        };
+        let garage = "wss://garage.example.org:443";
+        for (address, opens) in [
+            (Some(garage), Some("https://garage.example.org")),
+            (
+                Some("wss://garage.example.org:8443"),
+                Some("https://garage.example.org:8443"),
+            ),
+            (Some("ws://192.168.0.7:8080"), None),
+            (None, None),
+        ] {
+            let told = on_the_web(vec![(runs.clone(), address)]).await;
+            assert_eq!(told.as_deref(), opens, "{address:?}");
+        }
+        assert_eq!(on_the_web(vec![(left, Some(garage))]).await, None);
     }
 
     #[tokio::test]

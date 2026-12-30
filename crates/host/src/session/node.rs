@@ -20,6 +20,7 @@ use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
 use noded_client::endpoint::{address_now, host_of};
+use noded_client::identity::WaysThere;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -402,11 +403,9 @@ pub type AccessSource =
 /// What a node says of its network (`/v1/card`): none where it says nothing of it, or did not answer.
 pub type CardAnswer = LocalBoxFuture<'static, Option<backend::Card>>;
 
-/// Whether the network's computers say that an introducer finds it by its link: none where they did not answer.
-#[cfg(feature = "reach")]
-pub type FoundAnswer = LocalBoxFuture<'static, Option<bool>>;
-#[cfg(feature = "reach")]
-pub type FoundSource = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat) -> FoundAnswer>;
+/// How any device gets to the network, as its computers say: none where they did not answer.
+pub type WaysAnswer = LocalBoxFuture<'static, Option<WaysThere>>;
+pub type WaysSource = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat) -> WaysAnswer>;
 
 /// Where the computer of a node says it is: none where it did not.
 #[cfg(feature = "reach")]
@@ -440,8 +439,7 @@ pub struct Reach {
     pub door: Rc<dyn Fn(&str) -> DoorAnswer>,
     pub client: ClientSource,
     pub links_may_have_ended: Rc<dyn Fn()>,
-    #[cfg(feature = "reach")]
-    pub found: FoundSource,
+    pub ways: WaysSource,
     #[cfg(feature = "reach")]
     pub whereabouts: Rc<dyn Fn(&backend::RpcClient) -> WhereaboutsAnswer>,
     #[cfg(feature = "reach")]
@@ -473,8 +471,7 @@ impl Reach {
                 #[cfg(feature = "reach")]
                 backend::reach::links_may_have_ended();
             }),
-            #[cfg(feature = "reach")]
-            found: Rc::new(Session::found_answer),
+            ways: Rc::new(Session::ways_answer),
             #[cfg(feature = "reach")]
             whereabouts: Rc::new(Session::whereabouts_answer),
             #[cfg(feature = "reach")]
@@ -578,9 +575,8 @@ pub struct Session {
     vouching: Option<Vouching>,
     #[cfg(feature = "reach")]
     letting_in: Option<by_link::LettingIn>,
-    /// Whether an introducer finds the network in hand by its link, as it is asked.
-    #[cfg(feature = "reach")]
-    asks_found: Option<Task<()>>,
+    /// How any device gets to the network in hand, as it is asked.
+    asks_ways: Option<Task<()>>,
     /// Where the node in hand is was asked over the link that stands.
     #[cfg(feature = "reach")]
     asks_where: Option<Task<()>>,
@@ -674,8 +670,7 @@ impl Session {
             vouching: None,
             #[cfg(feature = "reach")]
             letting_in: None,
-            #[cfg(feature = "reach")]
-            asks_found: None,
+            asks_ways: None,
             #[cfg(feature = "reach")]
             asks_where: None,
             #[cfg(feature = "reach")]
@@ -749,9 +744,9 @@ impl Session {
     }
 
     #[cfg(all(test, feature = "reach"))]
-    pub(super) fn found_through(&mut self, found: impl Fn() -> FoundAnswer + 'static) {
-        let says = move |_: &backend::RpcClient, _: &backend::NetworkSeat| found();
-        self.reach.found = Rc::new(says);
+    pub(super) fn ways_through(&mut self, ways: impl Fn() -> WaysAnswer + 'static) {
+        let says = move |_: &backend::RpcClient, _: &backend::NetworkSeat| ways();
+        self.reach.ways = Rc::new(says);
     }
 
     #[cfg(all(test, feature = "reach"))]
@@ -880,15 +875,37 @@ impl Session {
             };
             Self::hear(heard, cx, asks_whose_the_key_is, refused)
         });
-        self.heard = programs.into_iter().chain(identity).collect();
-        #[cfg(feature = "reach")]
-        {
-            let validators = writes(abi::role::VALIDATORS);
-            let says_anew =
-                |heard| Self::hear(heard, cx, Self::asks_whether_it_is_found, |_, _| {});
-            self.heard.extend(validators.map(says_anew));
-            self.asks_whether_it_is_found(cx);
-        }
+        let who_comes_in = writes(abi::role::VALIDATORS).map(|heard| {
+            let says_anew = |this: &mut Self, cx: &mut Context<Self>| {
+                this.hear_card(cx);
+                this.asks_the_ways_there(cx);
+            };
+            Self::hear(heard, cx, says_anew, |_, _| {})
+        });
+        let found_through = writes(abi::role::HALO)
+            .map(|heard| Self::hear(heard, cx, Self::asks_the_ways_there, |_, _| {}));
+        let heard = programs.into_iter().chain(identity).chain(who_comes_in);
+        let heard = heard.chain(found_through);
+        self.heard = heard.collect();
+        self.asks_the_ways_there(cx);
+    }
+
+    /// Asks the computers of the network in hand how any device gets there. From when an introducer finds it by its link,
+    /// the account of this device lets it in by that link.
+    pub(super) fn asks_the_ways_there(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = &self.client else {
+            return;
+        };
+        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        let asked = (self.reach.ways)(client, &seat);
+        let chain = seat.chain().to_owned();
+        self.asks_ways = Some(spawn_on_runtime(cx, asked, move |this, ways, cx| {
+            let Some(ways) = ways else {
+                return;
+            };
+            (this.known).update(cx, |known, cx| known.note_ways_there(&chain, &ways, cx));
+            this.vouch(cx);
+        }));
     }
 
     /// The key that reads and the account it holds, taken down as it begins to read.
@@ -1022,13 +1039,12 @@ impl Session {
         std::future::ready(None).boxed_local()
     }
 
-    #[cfg(feature = "reach")]
-    fn found_answer(client: &backend::RpcClient, seat: &backend::NetworkSeat) -> FoundAnswer {
+    fn ways_answer(client: &backend::RpcClient, seat: &backend::NetworkSeat) -> WaysAnswer {
         let (client, seat) = (client.clone(), seat.clone());
         async move {
             let (network, signer) = (seat.network(), seat.query_signer());
-            let found = noded_client::identity::is_found_by_link(&client, network, &*signer);
-            found.await.ok()
+            let ways = noded_client::identity::ways_there(&client, network, &*signer);
+            ways.await.ok()
         }
         .boxed_local()
     }
@@ -2024,6 +2040,23 @@ impl Session {
         }));
     }
 
+    /// What brings another device of this account's person here: the link that has it show its code at once, where one
+    /// leads into the network, else an address that opens on another device too, else where the node says it is.
+    pub fn brings_a_device(&self) -> Option<String> {
+        let url = &self.state.connected_rpc;
+        let is_an_address = !url.is_empty() && backend::has_address(url);
+        let opens_elsewhere = is_an_address && !noded_client::endpoint::is_on_this_computer(url);
+        let says = || self.access_to_scan();
+        let link = backend::link_of_a_device(url);
+        link.or_else(|| self.is_open_directly().then(says).flatten())
+            .or_else(|| opens_elsewhere.then(|| address_now(url)))
+            .or_else(says)
+    }
+
+    fn is_open_directly(&self) -> bool {
+        self.state.direct == Some(Direct::Open)
+    }
+
     pub fn joined_by(&self) -> Option<String> {
         let url = &self.state.connected_rpc;
         let is_told = self.state.direct != Some(Direct::Opening);
@@ -2039,18 +2072,41 @@ impl Session {
 
     #[cfg(feature = "reach")]
     fn access_reached(&self) -> Option<String> {
-        if self.state.direct != Some(Direct::Open) {
+        if !self.is_open_directly() {
             return None;
         }
-        let url = &self.state.connected_rpc;
-        let link = backend::by_link::link_of_a_device(url);
+        let link = backend::link_of_a_device(&self.state.connected_rpc);
+        link.or_else(|| Some(self.access_known()?.write()))
+    }
+
+    #[cfg(not(feature = "reach"))]
+    fn access_to_scan(&self) -> Option<String> {
+        None
+    }
+
+    /// The access info as the text another device's camera reads. An invite this device holds unspent stays here: it would
+    /// have the other make an account of its own.
+    #[cfg(feature = "reach")]
+    fn access_to_scan(&self) -> Option<String> {
+        let known = self.access_known()?;
+        Some(
+            Pass {
+                invite: None,
+                ..known
+            }
+            .linked(),
+        )
+    }
+
+    /// The access info that this device reached the node in hand by, else what that node says of itself.
+    #[cfg(feature = "reach")]
+    fn access_known(&self) -> Option<Pass> {
         let held = || {
             let mut held = backend::held_access().into_iter();
-            let reached = held.find(|held| held.url == *url)?;
-            Some(reached.pass.write())
+            let reached = held.find(|held| held.url == self.state.connected_rpc)?;
+            Some(reached.pass)
         };
-        let said = || Some(self.pass.as_ref()?.write());
-        link.or_else(held).or_else(said)
+        held().or_else(|| self.pass.clone())
     }
 
     #[cfg(not(feature = "reach"))]
@@ -2601,11 +2657,11 @@ impl Session {
         self.follow = None;
         self.access = None;
         self.card = None;
+        self.asks_ways = None;
         #[cfg(feature = "reach")]
         {
             self.vouching = None;
             self.letting_in = None;
-            self.asks_found = None;
             self.asks_where = None;
             self.pass = None;
             self.direct = None;

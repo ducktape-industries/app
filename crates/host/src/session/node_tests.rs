@@ -89,7 +89,7 @@ fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &m
 }
 
 #[cfg(feature = "reach")]
-fn access_to(seed: u64) -> node_seal::reach::Pass {
+pub(super) fn access_to(seed: u64) -> node_seal::reach::Pass {
     use commonware_cryptography::{Signer as _, ed25519::PrivateKey};
     use node_seal::reach::{Access, Coordinator, Pass};
     let key = PrivateKey::from_seed(seed);
@@ -2360,7 +2360,7 @@ fn on_no_account_where_people_come_by_invite(asked: &[u8]) -> Vec<u8> {
     }
 }
 
-async fn a_key_opened_at(
+pub(super) async fn a_key_opened_at(
     origin: &str,
     holds: Option<(u64, String)>,
     account: &Entity<super::Account>,

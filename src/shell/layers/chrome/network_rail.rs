@@ -1,6 +1,7 @@
 //! The network rail beside the sidebar and under the bar: a tile for each network this device knows, in the person's
 //! order, then Add a network… and Manage networks…. A tile switches, its menu opens a new window on it, and one dropped
-//! on another takes its place. The mark in use breathes while reached for, hops as it is back, and may stand elsewhere.
+//! on another takes its place. The tile in use opens what leads to its network; its mark breathes while that is reached
+//! for, hops as it is back, and may stand elsewhere.
 
 use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
@@ -144,17 +145,7 @@ impl Chrome {
                 let keys = (self.tiles.entry(tile.network.node().to_owned()))
                     .or_insert_with(|| cx.focus_handle().tab_stop(true))
                     .clone();
-                let place = [at, drawn.tiles.len()];
-                self.network_tile(
-                    place,
-                    tile,
-                    face,
-                    keys,
-                    drawn.open == Some(at),
-                    ink,
-                    window,
-                    cx,
-                )
+                self.network_tile(at, &drawn, face, keys, ink, window, cx)
             })
             .collect();
         let (windows, from, last, outline) = (
@@ -279,18 +270,20 @@ impl Chrome {
     #[allow(clippy::too_many_arguments, reason = "one tile and where it stands")]
     fn network_tile(
         &self,
-        [at, count]: [usize; 2],
-        tile: &NetworkTile,
+        at: usize,
+        drawn: &NetworksDrawn,
         face: AnyElement,
         keys: FocusHandle,
-        open: bool,
         ink: &Ink,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
+        let (tile, count) = (&drawn.tiles[at], drawn.tiles.len());
         let network = &tile.network;
         let current = network.current();
+        let open = drawn.open == Some(at);
+        let leads_in = drawn.leads_in.as_ref().filter(|_| current);
         let menu = Overlay::Menu(Popover::NetworkTile(at));
         let label = network.label();
         let node = network.node().to_owned();
@@ -310,6 +303,7 @@ impl Chrome {
         let group = tile_group(at);
         let switch = (network.offers(Surface::Switcher, false).into_iter().next())
             .map(|action| self.on_network(action));
+        let says_where_it_is = self.toggle(Overlay::Menu(Popover::LeadsIn));
         let (toggle, toggle_by_key, toggle_as_asked) =
             (self.toggle(menu), self.toggle(menu), self.toggle(menu));
         let moves = self.moves(network, [at, count], t);
@@ -375,28 +369,31 @@ impl Chrome {
                 })
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    if let Some(switch) = &switch {
-                        switch(cx);
+                    match &switch {
+                        Some(switch) => switch(cx),
+                        None if current => says_where_it_is(cx),
+                        None => {}
                     }
                 })
+                .cursor_pointer()
+                .when(current, |face| face.aria_expanded(leads_in.is_some()))
                 .when(!current, |face| {
-                    face.cursor_pointer()
-                        .group_hover(group.clone(), move |style| {
-                            style.border_1().border_color(strong)
-                        })
-                        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                    face.group_hover(group.clone(), move |style| {
+                        style.border_1().border_color(strong)
+                    })
+                    .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                        cx.stop_propagation();
+                        toggle(cx);
+                    })
+                    .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                        let keystroke = &event.keystroke;
+                        let menu_key = keystroke.key == "menu";
+                        let shift_f10 = keystroke.key == "f10" && keystroke.modifiers.shift;
+                        if menu_key | shift_f10 {
                             cx.stop_propagation();
-                            toggle(cx);
-                        })
-                        .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                            let keystroke = &event.keystroke;
-                            let menu_key = keystroke.key == "menu";
-                            let shift_f10 = keystroke.key == "f10" && keystroke.modifiers.shift;
-                            if menu_key | shift_f10 {
-                                cx.stop_propagation();
-                                toggle_by_key(cx);
-                            }
-                        })
+                            toggle_by_key(cx);
+                        }
+                    })
                 })
                 .on_drag(dragged, |dragged: &DraggedTile, _, _, cx| {
                     cx.new(|_| dragged.clone())
@@ -414,6 +411,7 @@ impl Chrome {
         let face = crate::a11y::Patch {
             custom_actions: offered,
             busy: tile.connecting,
+            has_popup: current.then_some(accesskit::HasPopup::Dialog),
             ..Default::default()
         }
         .on(face);
@@ -481,7 +479,10 @@ impl Chrome {
                 ),
         )
         .with_priority(crate::render::deferred::HOST_BAND + 1);
-        let tile_menu = open.then(|| self.tile_menu(at, tile, ink, window, cx));
+        let hangs = match leads_in {
+            Some(shown) => Some(self.leads_in_card(shown, ink, window, cx)),
+            None => open.then(|| self.tile_menu(at, tile, ink, window, cx)),
+        };
         div()
             .group(group)
             .relative()
@@ -493,8 +494,8 @@ impl Chrome {
             .child(mark)
             .child(face)
             .children(badge)
-            .when(!open, |row| row.child(tip))
-            .children(tile_menu)
+            .when(hangs.is_none(), |row| row.child(tip))
+            .children(hangs)
             .into_any_element()
     }
 

@@ -29,6 +29,8 @@ pub mod identity;
 pub mod join;
 #[cfg(feature = "known-by")]
 pub mod known_by;
+#[cfg(feature = "known-by")]
+mod leads_in;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
 mod networks;
@@ -92,23 +94,52 @@ pub use access::{
     open_access, spend_invite,
 };
 #[cfg(feature = "reach")]
-pub use by_link::{adds_a_device, bare_link, is_led_by_the_link, short_link};
+pub use by_link::{adds_a_device, bare_link, is_led_by_access, is_led_by_the_link};
 #[cfg(feature = "known-by")]
 pub use finding::Card;
 #[cfg(feature = "known-by")]
 pub(crate) use known_by::note_card;
+#[cfg(feature = "known-by")]
+pub use leads_in::{lead_to, link_of_a_device, note_ways_there};
 #[cfg(feature = "reach")]
 pub(crate) use networks::note_node;
 #[cfg(feature = "reach")]
-pub use opening::{Brought, brought, opens_a_network};
+pub use opening::{Brought, brought, leads_to_a_network, opens_a_network};
 #[cfg(feature = "reach")]
 pub use reach::why_unreached;
 
-/// A network's link, which leads any device there and lets none in, and whether anyone may join there.
+/// What this device heard of what leads any other to a network.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShortLink {
-    pub link: String,
-    pub anyone_joins: bool,
+pub enum WayThere {
+    Unheard,
+    Nothing,
+    By(Lead),
+}
+
+impl WayThere {
+    pub fn lead(&self) -> Option<&Lead> {
+        match self {
+            Self::By(lead) => Some(lead),
+            Self::Unheard | Self::Nothing => None,
+        }
+    }
+}
+
+/// What leads any device to a network and lets nobody in, for a person to show, copy or read out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lead {
+    pub by: LeadBy,
+    pub to: String,
+    /// Whether whoever gets there may make an account. None where the network did not say.
+    pub anyone_joins: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadBy {
+    /// The network's own link, which an app opens wherever it is.
+    Link,
+    /// A node of it on the web, which a browser opens too.
+    Address,
 }
 
 /// The link of a network with nothing else in it, and the URL its node opens at here.
@@ -137,13 +168,28 @@ pub fn adds_a_device(_: &str) -> bool {
 }
 
 #[cfg(not(feature = "reach"))]
-pub fn is_led_by_the_link(_: &[NetworkRecord], _: &str) -> bool {
+pub fn is_led_by_access(_: &str) -> bool {
     false
 }
 
 #[cfg(not(feature = "reach"))]
-pub fn short_link(_: &[NetworkRecord], _: &str) -> Option<ShortLink> {
+pub fn is_led_by_the_link(_: &[NetworkRecord], _: &str) -> bool {
+    false
+}
+
+#[cfg(not(feature = "known-by"))]
+pub fn lead_to(_: &[NetworkRecord], _: &str) -> WayThere {
+    WayThere::Unheard
+}
+
+#[cfg(not(feature = "known-by"))]
+pub fn link_of_a_device(_: &str) -> Option<String> {
     None
+}
+
+#[cfg(not(feature = "known-by"))]
+pub fn note_ways_there(_: &str, _: &noded_client::identity::WaysThere) -> bool {
+    false
 }
 
 #[cfg(not(feature = "reach"))]

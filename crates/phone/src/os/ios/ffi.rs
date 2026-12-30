@@ -83,7 +83,8 @@
 //!   turned on, or off once the phone's owner says so. Any thread.
 //! - `ducktape_phone_pick(multiple, ticket)`: the sheet of Photo Library and
 //!   Files to pick from (`Files.pick`); `ducktape_phone_keep(path, ticket)`:
-//!   a file to keep, in the share sheet (`Files.keep`). Any thread (they hand on to the main queue).
+//!   a file to keep, in the share sheet (`Files.keep`); `ducktape_phone_share(link)`: a link to send, in the same one
+//!   (`Files.share`), which answers nothing. Any thread (they hand on to the main queue).
 //!
 //! The regular remote-notification token (kind `apns`, the one notices and
 //! ends are pushed to) comes through gpui_platform_ios's delegate hooks, set on the
@@ -124,6 +125,7 @@ unsafe extern "C" {
     fn ducktape_phone_preview(paths: *const c_char, selected: u32, ticket: u64);
     fn ducktape_phone_pick(multiple: u8, ticket: u64);
     fn ducktape_phone_keep(path: *const c_char, ticket: u64);
+    fn ducktape_phone_share(link: *const c_char);
 }
 
 static PICKS: Mutex<BTreeMap<u64, CopiesDone>> = Mutex::new(BTreeMap::new());
@@ -151,6 +153,14 @@ pub(crate) fn preview(paths: &[PathBuf], selected: u32, done: KeepDone) -> Unkee
     let ticket = KEEPS.hand(done);
     unsafe { ducktape_phone_preview(paths.as_ptr(), selected, ticket) }
     Box::new(move || KEEPS.unkeep(ticket))
+}
+
+pub(crate) fn share(link: &str) {
+    let Ok(link) = CString::new(link) else {
+        return;
+    };
+    // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the call (it copies it), any thread.
+    unsafe { ducktape_phone_share(link.as_ptr()) }
 }
 
 pub(crate) fn keep(path: &Path, done: KeepDone) -> Unkeep {

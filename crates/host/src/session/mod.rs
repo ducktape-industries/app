@@ -19,6 +19,7 @@ mod first_step;
 mod founding;
 mod halo;
 mod known;
+mod leads_in;
 mod local_nodes;
 mod networks;
 mod node;
@@ -54,6 +55,7 @@ pub use halo::{
     Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun, WaitsFor as HaloWaitsFor,
 };
 pub use known::{Known, KnownState, Wearer};
+pub use leads_in::{Adding, LeadsIn};
 pub use local_nodes::{
     KeySettled, LocalNodes, LocalNodesShown, NodeHere, NodeRun, Why as StopWhy,
     forgotten as node_forgotten, removed as node_removed,
@@ -268,7 +270,7 @@ impl Net {
             let prefs = &common.prefs;
             cx.new(|cx| {
                 Seats::new(
-                    &session,
+                    (&session, &common.known),
                     (&account, &screen),
                     &halo,
                     feeds,
@@ -512,8 +514,7 @@ pub mod tests {
         let client = |seat: &crate::backend::NetworkSeat, origin: &str| {
             seat.client(origin).unanswered(|_| ())
         };
-        #[cfg(feature = "reach")]
-        let found = |_: &crate::backend::RpcClient, _: &crate::backend::NetworkSeat| {
+        let ways = |_: &crate::backend::RpcClient, _: &crate::backend::NetworkSeat| {
             futures::future::pending().boxed_local()
         };
         #[cfg(feature = "reach")]
@@ -532,8 +533,7 @@ pub mod tests {
             door: std::rc::Rc::new(|_: &str| futures::future::pending().boxed_local()),
             client: std::rc::Rc::new(client),
             links_may_have_ended: std::rc::Rc::new(|| ()),
-            #[cfg(feature = "reach")]
-            found: std::rc::Rc::new(found),
+            ways: std::rc::Rc::new(ways),
             #[cfg(feature = "reach")]
             whereabouts: std::rc::Rc::new(whereabouts),
             #[cfg(feature = "reach")]

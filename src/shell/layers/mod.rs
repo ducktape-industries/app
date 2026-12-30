@@ -26,6 +26,7 @@ mod teardown;
 #[cfg(test)]
 pub(super) mod tests;
 mod toast;
+mod way_in;
 
 pub(super) use carried::CarriedLayer;
 pub(super) use chrome::{

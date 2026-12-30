@@ -12,11 +12,11 @@ use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::shortcuts::Listed;
-use ducktape_host::backend::ShortLink;
+use ducktape_host::backend::Lead;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
-    AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
+    Adding, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 use std::rc::Rc;
@@ -42,7 +42,7 @@ pub(crate) struct DialogStates {
 pub(crate) enum DialogShown {
     Itself,
     Spotlight(Box<SpotlightState>),
-    Approve(Box<AccountState>),
+    Approve(Box<Adding>),
     /// Each view, its notices this week, and the person's word on them.
     Notifications(Vec<(RailRow, u32, Option<Permission>)>),
     /// The views Spotlight can be laid out by.
@@ -74,8 +74,8 @@ pub(crate) struct NetworksShown {
     pub(crate) halo_on: bool,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
     pub(crate) network: Option<super::NetworkShown>,
-    /// The link that leads to that network.
-    pub(crate) link: Option<ShortLink>,
+    /// What leads any device to that network.
+    pub(crate) lead: Option<Lead>,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -189,14 +189,21 @@ impl OverlaySources {
         }
     }
 
+    fn adding(&self, reads: &Reads) -> Adding {
+        reads.read(&self.known);
+        Adding::of(
+            reads.read(&self.session),
+            reads.read(&self.account),
+            reads.read(&self.rail).placed(),
+        )
+    }
+
     fn shown(&self, open: Overlay, prefs: &Prefs, reads: &Reads) -> DialogShown {
         match open {
             Overlay::Spotlight => {
                 DialogShown::Spotlight(Box::new(reads.read(&self.spotlight).get().clone()))
             }
-            Overlay::Approve => {
-                DialogShown::Approve(Box::new(reads.read(&self.account).get().clone()))
-            }
+            Overlay::Approve => DialogShown::Approve(Box::new(self.adding(reads))),
             Overlay::Settings(SettingsPage::Notifications) => {
                 let now = crate::runtime::notify::wall();
                 let notifications = reads.read(&self.notifications);
@@ -228,7 +235,8 @@ impl OverlaySources {
                     let mut networks = networks.iter();
                     networks.find(|network| network.place().is(&shown.place))
                 });
-                let link = open.and_then(|network| known.link_of(network.node()));
+                let way_there = open.map(|network| known.lead_to(network.node()));
+                let lead = way_there.as_ref().and_then(|way| way.lead().cloned());
                 DialogShown::Networks(Box::new(NetworksShown {
                     networks,
                     name: session.network.clone(),
@@ -239,7 +247,7 @@ impl OverlaySources {
                     halo_on: known.halo_on(&session.chain),
                     nodes: reads.read(&self.nodes).shown(),
                     network,
-                    link,
+                    lead,
                 }))
             }
             #[cfg(not(target_arch = "wasm32"))]

@@ -1415,8 +1415,8 @@ fn the_bar_follows_focus_and_not_the_line_between_windows(cx: &mut TestAppContex
     assert_eq!(active(&app, cx), Some("chat"));
 }
 
-/// What opens over a window's desk is heard here: a device approved closes
-/// "Add a device…", and its closing forgets what it found.
+/// What opens over a window's desk is heard here: "Add a device…" stays up over a device that came in, to say so, and
+/// its closing forgets what it found.
 #[gpui_kit::test]
 fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
@@ -1432,17 +1432,21 @@ fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
     app.account
         .update(cx, |account, cx| account.approve_done(Ok(()), cx));
     cx.run_until_parked();
-    assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
-    let found = app
-        .account
-        .read_with(cx, |account, _| account.get().approve.clone());
+    let step = |cx: &TestAppContext| {
+        (app.account).read_with(cx, |account, _| account.get().approve.clone())
+    };
     assert_eq!(
-        found,
+        overlays.read_with(cx, |it, _| *it.get()),
+        Some(Overlay::Approve)
+    );
+    assert_eq!(step(cx), Approving::Added);
+    overlays.update(cx, |it, cx| it.close(Overlay::Approve, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        step(cx),
         Approving::default(),
         "Approve closed and kept what it found"
     );
-    let toast = app.toast.read_with(cx, |toast, _| english(toast.passing()));
-    assert_eq!(toast, "The new device is on your account.");
 }
 
 /// A view's ask waits behind what the person has open: with "Add a
@@ -3492,12 +3496,17 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_each_menu_in_the_contro
     });
     cx.run_until_parked();
     assert!(shown(cx).contains(&Some(Overlay::Approve)));
-    app.account
-        .update(cx, |_, cx| cx.emit(super::AccountEvent::Approved));
+    let dialogs: Vec<_> = app.windows.read_with(cx, |windows, _| {
+        let held = windows.by_window().values();
+        held.map(|own| own.overlays.clone()).collect()
+    });
+    for dialog in dialogs {
+        dialog.update(cx, |it, cx| it.close(Overlay::Approve, cx));
+    }
     cx.run_until_parked();
     assert!(
         !shown(cx).contains(&Some(Overlay::Approve)),
-        "the approved device's window stayed"
+        "a closed Add a device's window stayed"
     );
     assert_eq!(menu(cx), None, "a dialog opened over the column too");
     app.prefs.update(cx, |prefs, cx| {

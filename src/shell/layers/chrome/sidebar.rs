@@ -3,12 +3,12 @@
 //! slot, and a footer: each but the slot a cached part, so the program's view waking draws none of them.
 
 use super::{
-    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, SIDEBAR_FOOTER_HEIGHT,
-    away_in_words, sidebar_fitted, sidebar_width,
+    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, Overlay, Popover,
+    SIDEBAR_FOOTER_HEIGHT, away_in_words, item, sidebar_fitted, sidebar_width,
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
-use crate::shell::ink::{self, Ink, sans, words};
+use crate::shell::ink::{self, Ink, sans};
 use crate::shell::{layout, theme};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
@@ -17,6 +17,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const TURNING: f32 = 12.;
+/// The room the network's name has around it as a button, so that its letters stand where a word alone would.
+const NAME_INSET: f32 = 8.;
+const NAME_TALL: f32 = 26.;
+/// What the longest name leaves of a head that is the window's title bar, to move the window by.
+const HOLD: f32 = 40.;
 
 /// Why `network`'s node does not answer, over the rows and across them, once that is known.
 fn why_it_is_away(network: &str, silence: &Silence, ink: &Ink, t: Tongue) -> Option<Stateful<Div>> {
@@ -126,14 +131,9 @@ impl Chrome {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(lights.unwrap_or(14.)))
-            .child(
-                sans(500, 13.)
-                    .min_w_0()
-                    .text_color(ink.ink)
-                    .truncate()
-                    .child(words("sidebar/network", Words::as_is(drawn.network))),
-            )
+            .pl(px(lights.unwrap_or(14.) - NAME_INSET))
+            .when(lights.is_some(), |head| head.pr(px(HOLD)))
+            .child(self.name(&drawn, &ink, window, cx))
             .children(drawn.away.map(|link| {
                 let circle = loading_circle(px(TURNING), ink.muted);
                 let said = match &link {
@@ -146,6 +146,36 @@ impl Chrome {
                     .children(said)
             }))
             .into_any_element()
+    }
+
+    /// The network's name, and what leads there under it while it is pressed.
+    fn name(&self, drawn: &HeadDrawn, ink: &Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+        let (t, open) = (Tongue::of(cx), drawn.open.is_some());
+        let network = Words::as_is(drawn.network.clone());
+        let button = item(
+            "sidebar/network",
+            say!(t, network_network, network = drawn.network),
+            open,
+            Some(accesskit::HasPopup::Dialog),
+            self.toggle(Overlay::Menu(Popover::LeadsIn)),
+            ink,
+        )
+        .aria_expanded(open)
+        .h(px(NAME_TALL))
+        .px(px(NAME_INSET))
+        .gap(px(6.))
+        .flex_shrink(1.)
+        .min_w_0()
+        .child(sans(500, 13.).min_w_0().truncate().child(network))
+        .child(ink::icon("icons/chevron-down.svg", ink.muted).size(px(12.)));
+        let card = (drawn.open.as_ref()).map(|shown| self.leads_in_card(shown, ink, window, cx));
+        div()
+            .relative()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .child(button)
+            .children(card)
     }
 
     pub(super) fn sidebar_search(

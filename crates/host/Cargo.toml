@@ -37,6 +37,7 @@ ui = [
     "dep:usvg",
     "dep:resvg",
     "dep:gif",
+    "dep:qrcodegen",
     "dep:ducktape-a11y-platform",
 ]
 # the first opening (`intro.rs`), on in every shell people install; a browser's has none
@@ -173,6 +174,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 usvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts"], optional = true }
 resvg = { version = "0.46.0", default-features = false, features = ["text", "raster-images"], optional = true }
 gif = { version = "0.14", optional = true }
+# a link another device's camera reads off this screen (`qr.rs`)
+qrcodegen = { version = "1.8", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 # the live lane's wire (`backend/live/client.rs`): its types from core's leaf crate
 live-wire.workspace = true

@@ -989,6 +989,16 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     top.present(share, animated: true)
   }
 
+  /// A link for the person to send where they choose; nothing waits on what came of it. As a URL, since AirDrop opens
+  /// one on the device it lands on.
+  func share(link: String) {
+    guard let top = Files.top() else { return }
+    let item: Any = URL(string: link).map { $0 as Any } ?? link
+    let share = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+    Files.centred(share, over: top)
+    top.present(share, animated: true)
+  }
+
   /// The keep out answered: kept, cancelled, or what went wrong.
   private func kept(_ done: Bool, _ error: Error?) {
     guard let ticket = keeping?.ticket else { return }
@@ -1063,6 +1073,13 @@ public func ducktapePhonePick(_ multiple: UInt8, _ ticket: UInt64) {
 public func ducktapePhoneKeep(_ path: UnsafePointer<CChar>, _ ticket: UInt64) {
   let path = String(cString: path)
   DispatchQueue.main.async { Files.shared.keep(path: path, ticket: ticket) }
+}
+
+/// Rust's `link` to send (`ffi.rs` `share`). Any thread.
+@_cdecl("ducktape_phone_share")
+public func ducktapePhoneShare(_ link: UnsafePointer<CChar>) {
+  let link = String(cString: link)
+  DispatchQueue.main.async { Files.shared.share(link: link) }
 }
 
 @_cdecl("ducktape_phone_preview")

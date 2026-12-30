@@ -282,6 +282,7 @@ fn the_title_opens_by_key_and_escape_restores_it_without_choosing(cx: &mut TestA
     run_out(cx);
     press("tab", cx);
     press("tab", cx);
+    press("tab", cx);
     press("enter", cx);
     run_out(cx);
     assert_eq!(

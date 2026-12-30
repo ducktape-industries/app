@@ -16,6 +16,7 @@ macro_rules! each {
 mod intro;
 mod korean;
 mod launcher;
+mod leads_in;
 mod overlays;
 pub(in crate::shell) mod roving;
 mod seeds;
@@ -792,9 +793,8 @@ fn an_approved_device_is_waited_for_and_its_code_may_be_typed_again(cx: &mut Tes
     assert_eq!(find(&nodes, "TextInput", "Code")["value"], "");
 }
 
-#[gpui_kit::test]
-fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext) {
-    let mut seed = two_testkits();
+/// The list of networks `seed` opens as a window of its own, where each program has one.
+fn networks_in_their_own_window(mut seed: Seed, cx: &mut TestAppContext) -> VisualTestContext {
     seed.prefs.layout = Some(crate::backend::Layout::Headless);
     let (view, mut native) = open((seed, Overlay::Network), cx);
     native.run_until_parked();
@@ -808,8 +808,12 @@ fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext
                 .expect("the menu's window");
             windows.handles()[key]
         });
-    let mut native = VisualTestContext::from_window(menu, &native);
-    let nodes = native.update(draw);
+    VisualTestContext::from_window(menu, &native)
+}
+
+#[gpui_kit::test]
+fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext) {
+    let nodes = networks_in_their_own_window(two_testkits(), cx).update(draw);
     find(&nodes, "Menu", "Networks");
     find(&nodes, "MenuItemRadio", "testkit#01010101 (current)");
     find(&nodes, "MenuItemRadio", "testkit#02020202");
@@ -830,16 +834,9 @@ fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppCont
     seed.prefs.layout = Some(crate::backend::Layout::Sidebar);
     let (_view, mut native) = open(seed, cx);
     let nodes = native.update(draw);
-    let named = |role: &str| -> Vec<String> {
-        (nodes.as_array().unwrap().iter())
-            .filter(|node| node["role"] == role)
-            .filter_map(|node| node["name"].as_str().map(str::to_owned))
-            .collect()
-    };
+    let is_the_switcher = |node: &serde_json::Value| node["id"] == "shell:network-switcher";
     assert!(
-        !named("Button")
-            .iter()
-            .any(|name| name.starts_with("Network:")),
+        !nodes.as_array().unwrap().iter().any(is_the_switcher),
         "the rail stands in for the switcher"
     );
     find(&nodes, "Toolbar", "Networks");

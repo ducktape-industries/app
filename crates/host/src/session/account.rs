@@ -15,8 +15,7 @@
 //!
 //! What other entities do for it follows through events: a notice
 //! (`AccountEvent::Done` or `Failed`, `Toast`), Help opened greeted for a new
-//! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
-//! (`Approved`, `Windows`), the picture its network names for the account
+//! account or a network's founder (`Welcome`, `Windows`), the picture its network names for the account
 //! kept and drawn (`Pictured`, `Known`), an account whose one key this
 //! device may clear (`OnlyKeyMayGo`, `telling`).
 
@@ -166,6 +165,8 @@ pub enum Approving {
     Found(String, Option<Unjoined>),
     /// Approved, and the new device is on its way onto the account.
     Sent(String),
+    /// The new device is on the account.
+    Added,
 }
 
 impl Default for Approving {
@@ -175,10 +176,18 @@ impl Default for Approving {
 }
 
 impl Approving {
+    /// What stands once the new device is in: that it is, and what it does from then on.
+    pub fn added(network: &str, t: Tongue) -> [Words; 2] {
+        [
+            say!(t, new_device_was_added),
+            say!(t, new_device_opens_network, network),
+        ]
+    }
+
     pub fn why(&self) -> Option<&Unjoined> {
         match self {
             Approving::Code(why) | Approving::Found(_, why) => why.as_ref(),
-            Approving::Sent(_) => None,
+            Approving::Sent(_) | Approving::Added => None,
         }
     }
 }
@@ -249,7 +258,7 @@ pub struct Visit {
 }
 
 /// What other entities do for the account: `Toast` shows the notice,
-/// `Windows` opens Help and closes "Add a device…".
+/// `Windows` opens Help.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEvent {
     Done(Phrase),
@@ -257,8 +266,6 @@ pub enum AccountEvent {
     /// A new account, or a founder once the team started: Help opens on
     /// the desk, in front, greeting it.
     Welcome,
-    /// The device approved is on the account: its dialog closes.
-    Approved,
     /// The account this device held is revoked: `Session` leaves its network.
     Deleted,
     /// The picture its network names on the card of the account held on `chain`; none for one that has none.
@@ -962,6 +969,11 @@ impl Account {
         read.map(|(_, elsewhere)| *elsewhere)
     }
 
+    /// Whether no other device is on the account, as this one's key was last read there: only here is one let in.
+    pub fn is_the_one_device(&self) -> bool {
+        self.key_elsewhere() == Some(false)
+    }
+
     pub(super) fn holds_key_elsewhere(&self) -> bool {
         self.key_elsewhere() == Some(true)
     }
@@ -1299,6 +1311,7 @@ impl Account {
         if self.unanswered.take().is_some() {
             cx.notify();
         }
+        let was_on_an_account = self.last_account(cx).is_some();
         self.notes_account(account.clone(), cx);
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);
@@ -1349,8 +1362,12 @@ impl Account {
         if due {
             self.back_up_once_the_account_is_known(cx);
         }
-        let came_to_be_added = comes_to_the_account_step && backend::adds_a_device(node);
-        if came_to_be_added {
+        // Access info names no person, so who opened it is told by this: only a device of somebody's own gets in where
+        // nobody joins without an invite and none is held.
+        let only_adding_lets_it_in =
+            backend::is_led_by_access(node) && self.state.uninvited && !was_on_an_account;
+        let comes_to_be_added = backend::adds_a_device(node) || only_adding_lets_it_in;
+        if comes_to_the_account_step && comes_to_be_added {
             self.link_start(cx);
         }
     }
@@ -2334,8 +2351,9 @@ impl Account {
         match done {
             Ok(()) => {
                 crate::haptics::play(Haptic::Done);
-                cx.emit(AccountEvent::Approved);
-                cx.emit(AccountEvent::Done(phrase!(new_device_is_on_your)));
+                self.approve_found = None;
+                self.elsewhere = Some((self.state.signer_key().to_owned(), true));
+                self.edit(|state| state.approve = Approving::Added, cx);
             }
             Err(why) => self.approve_failed(why, cx),
         }

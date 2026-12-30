@@ -727,6 +727,10 @@
     "This link no longer opens {network}",
     "이 링크로는 이제 {network}에 들어갈 수 없습니다"
   ],
+  "link_of_network_is_unheard": [
+    "The link to {network} isn't known here yet",
+    "{network} 네트워크의 링크를 이 기기가 아직 모릅니다"
+  ],
   "link_opens_in_program_not_here": [
     "This link opens in {program}, a program this network doesn't have.",
     "이 네트워크에는 이 링크를 여는 프로그램({program})이 없습니다."
@@ -831,6 +835,10 @@
     "{network} didn't create the account. {why}",
     "{network, particle, 이/가} 계정을 만들지 않았습니다. {why}"
   ],
+  "network_has_no_link_yet": [
+    "{network} has no link yet",
+    "{network} 네트워크에는 아직 링크가 없습니다"
+  ],
   "network_holds_no_blob_id": [
     "The network holds no blob {id}.",
     "네트워크에 블롭 {id, particle, 이/가} 없습니다."
@@ -855,9 +863,13 @@
     "{network}'s computer doesn't answer",
     "{network}의 컴퓨터가 응답하지 않습니다"
   ],
-  "new_device_is_on_your": [
-    "The new device is on your account.",
-    "새 기기가 내 계정에 들어왔습니다."
+  "new_device_opens_network": [
+    "It opens {network} by itself from now on.",
+    "이제 그 기기에서도 {network} 네트워크가 바로 열립니다."
+  ],
+  "new_device_was_added": [
+    "The new device was added",
+    "새 기기를 추가했습니다"
   ],
   "new_people_come_in_by": [
     "New people come in by invite",
@@ -1027,6 +1039,18 @@
     "Open in this window",
     "지금 창에서 열기"
   ],
+  "open_it_in_any_browser": [
+    "Open it in any browser, or type it into Ducktape.",
+    "어느 브라우저에서나 열리고, Ducktape에 적어도 됩니다."
+  ],
+  "open_it_in_any_browser_by_invite": [
+    "Open it in any browser, or type it into Ducktape. It lets nobody in by itself: people new here need an invite.",
+    "어느 브라우저에서나 열리고, Ducktape에 적어도 됩니다. 주소만으로는 아무도 들어오지 못합니다. 새로 오는 사람은 초대가 있어야 합니다."
+  ],
+  "open_it_in_any_browser_where_anyone_joins": [
+    "Open it in any browser, or type it into Ducktape. Anyone can make an account here.",
+    "어느 브라우저에서나 열리고, Ducktape에 적어도 됩니다. 이곳에서는 누구나 계정을 만들 수 있습니다."
+  ],
   "open_title_source": [
     "Open {title}, {source}",
     "{title} 열기, {source}"
@@ -1118,6 +1142,10 @@
   "program_wants_to_open_something": [
     "{program} wants to open something of yours in {keeper}",
     "{program, particle, 이/가} {keeper}에 있는 내 것을 열려고 합니다"
+  ],
+  "qr_code_of_the_link": [
+    "QR code of the link",
+    "링크의 QR 코드"
   ],
   "read_bringing_blob_stopped_before": [
     "the read bringing the blob stopped before it came",
@@ -1418,6 +1446,10 @@
   "the_type_is_too_small": [
     "the type is too small",
     "글씨가 너무 작아요"
+  ],
+  "these_two_carry_the_way_here": [
+    "A device of yours and people you invite still get in: what these two give them carries the way here.",
+    "그래도 내 기기와 초대한 사람은 들어올 수 있습니다. 아래 두 가지에는 들어오는 길이 함께 담겨 있습니다."
   ],
   "these_words_open_old_messages": [
     "These words open old messages, and this link alone doesn't show that it leads to the {network} they are from. Open an invite link from someone on {network}, then type the words again.",
@@ -1838,6 +1870,10 @@
   "voice_cant_be_played_why": [
     "The voice can't be played: {why}",
     "음성을 재생하지 못합니다: {why}"
+  ],
+  "web_address": [
+    "Web address",
+    "웹 주소"
   ],
   "what_arrived_is_not_what": [
     "What arrived is not what this network lists",

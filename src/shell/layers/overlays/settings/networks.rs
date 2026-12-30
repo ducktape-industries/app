@@ -10,7 +10,7 @@ use crate::shell::entities::{
 use crate::shell::ink::{self, Ink, capitals, sans, words};
 use crate::shell::layers::sheet::{Answers, forgetting};
 use crate::shell::layers::teardown;
-use ducktape_host::backend::{NetworkPlace, RecentEndpoint, ShortLink};
+use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::menus::ProgramRow;
 use ducktape_host::runtime::notify::OpensIn;
@@ -222,10 +222,10 @@ impl OverlayLayer {
                     ink.ink,
                 ))
             });
-        let link = states.link.as_ref().map(|short| {
-            let link = Words::as_is(short.link.clone());
-            let copied = ink::copyable("settings/network/link", link, short.link.clone(), ink);
-            beside(ShortLink::title(t), short.does(t), copied.whole(), ink)
+        let link = states.lead.as_ref().map(|lead| {
+            let to = Words::as_is(lead.to.clone());
+            let copied = ink::copyable("settings/network/link", to, lead.to.clone(), ink);
+            beside(lead.title(t), lead.does(t), copied.whole(), ink)
         });
         let nodes = network
             .nodes

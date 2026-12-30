@@ -65,6 +65,7 @@ impl Address {
             Overlay::Network
             | Overlay::Menu(
                 Popover::Node
+                | Popover::LeadsIn
                 | Popover::Group(_)
                 | Popover::NetworkTile(_)
                 | Popover::Tabs(_)
@@ -193,6 +194,7 @@ mod tests {
         let menus = [
             Overlay::Network,
             Overlay::Menu(Popover::Node),
+            Overlay::Menu(Popover::LeadsIn),
             Overlay::Menu(Popover::NetworkTile(0)),
             Overlay::Menu(Popover::Tabs(1)),
         ];

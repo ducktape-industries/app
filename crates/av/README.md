@@ -12,7 +12,7 @@ What iOS calls an interruption is no end: it stops the camera while the app is i
 
 ## Codes read off a camera
 
-`Scanner` (`src/scan.rs`, feature `scan`) opens the camera that looks away from the person and says what the QR codes in its pictures hold. It reads one picture at a time on a background thread, always the newest, so a slow phone reads fewer pictures and never falls behind. It is one reader for every system, over the same `Camera` a view's piece draws, so no system's own scanner is used. What a code's text means is the shell's: the phone takes only an invite (`crates/phone/src/shell/scan.rs`). A code on a laptop is smaller than a phone's lens focuses close enough to, so a camera leased for a scan asks to be drawn nearer (`CameraFeed::near`), which iOS does with its zoom; a call that shares the camera is drawn nearer with it for as long.
+`Scanner` (`src/scan.rs`, feature `scan`) opens the camera that looks away from the person and says what the QR codes in its pictures hold. It reads one picture at a time on a background thread, always the newest, so a slow phone reads fewer pictures and never falls behind. It is one reader for every system, over the same `Camera` a view's piece draws, so no system's own scanner is used. What a code's text means is the shell's: the phone takes only what leads to a network (`crates/phone/src/shell/scan.rs`). A code on a laptop is smaller than a phone's lens focuses close enough to, so a camera leased for a scan asks to be drawn nearer (`CameraFeed::near`), which iOS does with its zoom; a call that shares the camera is drawn nearer with it for as long.
 
 ## Call voice I/O
 

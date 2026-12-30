@@ -7,11 +7,12 @@ use super::look::{self, Palette, Spoken as _};
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
+use ducktape_host::backend::{LeadBy, WayThere};
 use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::render::{Bar, Risen, breathing, detent};
-use ducktape_host::session::{KnownNetwork, NetworkAction, networks_of, switcher_tail};
+use ducktape_host::session::{KnownNetwork, LeadsIn, NetworkAction, networks_of, switcher_tail};
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -518,7 +519,15 @@ impl Root {
             .iter()
             .enumerate()
             .map(|(at, network)| {
-                network_row(at, network, &self.network_keys.scroll, palette, window, cx)
+                let row = network_row(at, network, &self.network_keys.scroll, palette, window, cx);
+                let under = network.current().then(|| self.leads_in(cx));
+                let under = under.map(|shown| leads_in_row(&shown, palette, cx));
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(row)
+                    .children(under)
             })
             .collect();
         let close = div()
@@ -746,6 +755,67 @@ fn network_row(
         .on_press(cx.listener(move |root, _, window, cx| {
             root.pick_from_drawer(picked.clone(), window, cx)
         }));
+    a11y::keyboard(detent(button), palette.foreground()).into_any_element()
+}
+
+/// What leads others to the network in hand, under its name: a press shows it to scan, to copy and to send.
+fn leads_in_row(shown: &LeadsIn, palette: Palette, cx: &mut Context<Root>) -> AnyElement {
+    let t = Tongue::of(cx);
+    let title = shown.title(t);
+    let to = match &shown.way_there {
+        WayThere::By(lead) => Words::as_is(match lead.by {
+            LeadBy::Link => lead.to.clone(),
+            LeadBy::Address => noded_client::endpoint::host_of(&lead.to).to_owned(),
+        }),
+        WayThere::Nothing => say!(t, none_yet),
+        WayThere::Unheard => say!(t, not_heard_yet),
+    };
+    let spoken = Words::joined([title.clone(), to.clone()], ", ");
+    let button = div()
+        .id("networks/leads-in")
+        .debug_selector(|| "networks/leads-in".to_owned())
+        .control(Role::Button, spoken)
+        .min_h(px(look::ROW_TALL))
+        .ml(px(RAIL))
+        .flex()
+        .items_center()
+        .pr(px(look::gap::SM))
+        .border_b_1()
+        .border_color(palette.border())
+        .active(|style| style.opacity(look::PRESSED))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(px(look::gap::XS))
+                .pl(px(look::GUTTER))
+                .pr(px(look::gap::SM))
+                .child(
+                    palette
+                        .text(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
+                        .child(title),
+                )
+                .child(
+                    palette
+                        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                        .child(to),
+                ),
+        )
+        .child(
+            div()
+                .size(px(look::HIT))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path("icons/qr-code.svg")
+                        .size(px(look::ICON_HIT))
+                        .text_color(palette.foreground()),
+                ),
+        )
+        .on_press(cx.listener(|root, _, _, cx| root.show_leads_in(cx)));
     a11y::keyboard(detent(button), palette.foreground()).into_any_element()
 }
 

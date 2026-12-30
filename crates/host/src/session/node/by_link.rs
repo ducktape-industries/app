@@ -225,24 +225,6 @@ impl Session {
         self.start_follow(true, cx);
     }
 
-    /// Asks the computers of the network in hand whether an introducer finds it by its link: from when one does, the
-    /// account of this device lets it in by that link.
-    pub(super) fn asks_whether_it_is_found(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = &self.client else {
-            return;
-        };
-        let seat = self.keys.of(&self.state.chain, &self.state.network);
-        let asked = (self.reach.found)(client, &seat);
-        let chain = seat.chain().to_owned();
-        self.asks_found = Some(spawn_on_runtime(cx, asked, move |this, found, cx| {
-            let Some(found) = found else {
-                return;
-            };
-            (this.known).update(cx, |known, cx| known.note_whether_found(&chain, found, cx));
-            this.vouch(cx);
-        }));
-    }
-
     /// Asks the node in hand where its computer is, once for each time a link to it came up or did not, where an account
     /// there holds `key`: that is where this device goes from then on. The node tells its network's own alone, so the
     /// account's client asks, which reads by that key.

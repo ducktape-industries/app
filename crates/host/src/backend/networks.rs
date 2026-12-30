@@ -68,6 +68,8 @@ pub struct NetworkRecord {
     /// The computers this device last checked its blocks to come from (`backend/known_by.rs`), in hex.
     pub seated: Option<String>,
     pub by_link: ByLink,
+    /// The web address that one of its computers registered, as they last said.
+    pub on_the_web: Option<String>,
     pub nodes: Vec<NodeRecord>,
 }
 
@@ -84,6 +86,8 @@ pub struct ByLink {
     /// Whether an introducer finds the network by its link, as its computers last said, or as one that led this device
     /// there showed.
     pub found: bool,
+    /// Whether the introducer every app asks finds it so, as its computers last said. None before they did.
+    pub every_app_finds: Option<bool>,
     /// Where the network's computers are, as they or a link said (`backend/by_link/computers.rs`).
     pub computers: Vec<KnownComputer>,
 }

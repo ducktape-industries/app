@@ -126,8 +126,6 @@ ducktape-av = { path = "../av", features = ["scan", "test-support"] }
 # an invite signed as a node signs its own (`shell/tests/invites.rs`)
 node-seal = { workspace = true, features = ["reach"] }
 commonware-cryptography.workspace = true
-# the card an introducer gives of a network (`shell/tests/network_page.rs`)
-finding = { workspace = true, features = ["testkit"] }
 push = { package = "ducktape-push", path = "../push", features = ["test-support"] }
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }

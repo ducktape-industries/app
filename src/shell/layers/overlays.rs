@@ -346,6 +346,8 @@ impl OverlayLayer {
         };
         if open == Overlay::Approve {
             self.approve_code.wipe(window, cx);
+            let code = self.approve_code.state.clone();
+            code.update(cx, |code, cx| code.focus(window, cx));
         }
         if open == Overlay::Spotlight {
             let query = self.spotlight.read(cx).get().query.clone();
@@ -493,7 +495,8 @@ pub(in crate::shell) fn dialog_size(overlay: Overlay) -> (f32, f32) {
     match overlay {
         Overlay::Spotlight => crate::shell::windows::SPOTLIGHT_SIZE,
         Overlay::Settings(_) => settings::SIZE,
-        Overlay::Approve | Overlay::Consent(_) => consent::SIZE,
+        Overlay::Approve => approve::SIZE,
+        Overlay::Consent(_) => consent::SIZE,
         Overlay::Network | Overlay::Menu(_) => super::chrome::MENU_SIZE,
     }
 }

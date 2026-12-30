@@ -32,12 +32,6 @@ pub(in crate::backend) fn outside_at(record: &NetworkRecord, computer: &[u8]) ->
     its_own.next().map(|known| known.at).unwrap_or_default()
 }
 
-/// The same as a link of this device names them: only where each said it is itself. Links are passed on, so where a
-/// computer is on the internet stands in none.
-pub(super) fn named_in_a_link(record: &NetworkRecord) -> Vec<Computer> {
-    each_at(record, |known| known.inside.clone())
-}
-
 fn each_at(record: &NetworkRecord, at: impl Fn(&KnownComputer) -> Vec<String>) -> Vec<Computer> {
     let known = record.by_link.computers.iter();
     let known = known.filter_map(|known| {

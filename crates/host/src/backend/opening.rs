@@ -53,6 +53,21 @@ pub fn opens_a_network(text: &str) -> bool {
     brought(text).is_some()
 }
 
+/// Whether `text`, as the code another device shows for its network, leads there: what opens a network, or the web
+/// address of one that has no link, with nothing after it, as a page of somebody else's site has.
+pub fn leads_to_a_network(text: &str) -> bool {
+    opens_a_network(text) || is_a_web_address_alone(text.trim())
+}
+
+fn is_a_web_address_alone(text: &str) -> bool {
+    let address = url::Url::parse(text).ok();
+    address.is_some_and(|address| {
+        let is_the_whole_site =
+            address.path() == "/" && address.query().is_none() && address.fragment().is_none();
+        address.scheme() == "https" && address.has_host() && is_the_whole_site
+    })
+}
+
 fn names_a_network(text: &str) -> bool {
     let Some((scheme, named)) = text.split_at_checked(SCHEME.len()) else {
         return false;
@@ -113,6 +128,27 @@ mod tests {
             "",
         ] {
             assert!(!opens_a_network(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_code_leads_to_a_network_by_its_link_or_by_a_web_address_alone() {
+        for leads in [
+            "duck://garage-65e87242",
+            "https://garage.ducktape.industries",
+            "https://garage.example.org:8443/\n",
+        ] {
+            assert!(leads_to_a_network(leads), "{leads}");
+        }
+        for other in [
+            "https://example.org/menu",
+            "https://example.org/?table=4",
+            "https://example.org/#lunch",
+            "http://example.org",
+            "WIFI:S:garage;;",
+            "",
+        ] {
+            assert!(!leads_to_a_network(other), "{other}");
         }
     }
 

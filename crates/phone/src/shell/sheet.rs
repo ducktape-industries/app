@@ -40,8 +40,8 @@ pub enum Sheet {
     Program(&'static str),
     /// The three words for `program`'s notices.
     Notifications(&'static str),
-    /// Add a device, from the Account tab: the code the new device shows,
-    /// then its key's fingerprint and this phone's yes.
+    /// Add a device, from the Account tab: what brings the new device here
+    /// and the code it shows, then its key's fingerprint and this phone's yes.
     AddDevice,
     /// Add a network, from the Settings tab: another node's address, switched to once it answers.
     Switch,
@@ -49,6 +49,8 @@ pub enum Sheet {
     Node(&'static str),
     /// Whether to forget a network, by its `network::key`.
     ForgetNetwork(&'static str),
+    /// What leads others to the network in hand, from the row under its name.
+    LeadsIn,
 }
 
 /// Where a sheet is drawn: the window's bottom inset and the room over it,

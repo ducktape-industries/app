@@ -9,6 +9,7 @@ use noded_client::endpoint::UNADDRESSED;
 use noded_client::hex::{hex_decode, hex_encode};
 
 use super::by_link;
+use super::leads_in;
 use super::networks::{
     Access, NetworkRecord, NodeRecord, access_of, add_unreached, edit_networks, keep_access,
     networks,
@@ -161,7 +162,7 @@ pub async fn device_invite(client: &noded_client::Client) -> Option<(Vec<u8>, St
     by_link::hears_where_it_is(client).await;
     let invite = Invite::mint();
     let lets = Lets::Invited(invite.0);
-    if let Some(link) = by_link::link_into(&networks(), client.endpoint(), lets) {
+    if let Some(link) = leads_in::link_into(&networks(), client.endpoint(), lets) {
         return Some((invite.key().to_vec(), link));
     }
     let answer = client.access(None).await.ok();

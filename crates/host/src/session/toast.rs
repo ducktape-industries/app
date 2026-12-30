@@ -87,7 +87,6 @@ impl Toast {
                 AccountEvent::Done(said) => this.done(said.clone(), cx),
                 AccountEvent::Failed(said) => this.failed(said.clone(), cx),
                 AccountEvent::Welcome
-                | AccountEvent::Approved
                 | AccountEvent::Deleted
                 | AccountEvent::Pictured { .. }
                 | AccountEvent::OnlyKeyMayGo(_) => {}

@@ -58,6 +58,8 @@ crosspond crates/host/src/runtime/kernel/node/outbox.rs A write of a guest goes 
 crosspond crates/host/src/teardown/chain.rs A network that ends with this computer closes its links and tells the others.
 identity crates/host/src/teardown/chain.rs The same: whether this key is its account's last.
 validators crates/host/src/session/node.rs Whether the network is found by its link is read again as it writes: what each link and this computer's halo go by.
+halo crates/host/src/session/node.rs The introducers it is found through are read again as it writes: the link is shown only where the one every app asks is among them.
+halo crates/noded-client/src/identity.rs Which introducers those are.
 validators crates/host/src/teardown/chain.rs The same: whether the network ends with this computer.
 sessions crates/host/src/runtime/kernel/session.rs A live room is joined at the node that leads it, over a stream no op carries.
 halo crates/host/src/session/halo.rs A halo asks its owner on chain, and only the app knows that this one is the halo it started for them.
@@ -68,9 +70,10 @@ validators crates/host/src/runtime/consent/words.rs A vote is asked with a card 
 sidebar crates/host/src/runtime/kernel/slot.rs The view that stands in a window's sidebar.
 languages crates/host/src/runtime/kernel/languages.rs Languages a network colours code in, beside those every app has.
 profile crates/host/src/runtime/roster.rs A network's logo, for the button that switches networks.
+identity crates/host/src/runtime/menus.rs The page that makes invites, which the network's link leads to, where the view says it keeps one.
 
 # The network's page and this computer's in the menus, on a network whose views say no menu rows yet. Task 2661 takes
 # them out once every network linked to duckpond runs views that do.
 validators crates/host/src/runtime/menus.rs The page of a network is one of its validators' view.
 profile crates/host/src/runtime/menus.rs Else the view that keeps its logo.
-halo crates/host/src/runtime/menus.rs This computer's page is in the view of its halos.
+halo crates/host/src/runtime/menus.rs This computer's page is in the view of its halos. So is the one that adds a computer, which Add a device leads to, and that line stays.

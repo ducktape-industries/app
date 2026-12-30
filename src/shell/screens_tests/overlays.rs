@@ -107,12 +107,13 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
     });
 }
 
-const MENUS: [(Overlay, Role, &str); 4] = [
+const MENUS: [(Overlay, Role, &str); 5] = [
     (
         Overlay::Menu(Popover::NetworkTile(1)),
         Role::Menu,
         "Network",
     ),
+    (Overlay::Menu(Popover::LeadsIn), Role::Dialog, "Network"),
     (Overlay::Menu(Popover::Node), Role::Dialog, "Node status"),
     (Overlay::Menu(Popover::Account), Role::Dialog, "Account"),
     (

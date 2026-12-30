@@ -118,7 +118,7 @@ mod the_top_moves_the_window {
             640.,
         ),
         bar => (seeds::desk().drawn_as(DrawnLayout::Bar), "shell:rail-search", 500.),
-        column => (named_at_length(), LONG, COLUMN),
+        column => (named_at_length(), LONG, DESK_AT.0 - 20.),
         separate_windows => (
             seeds::desk().drawn_as(DrawnLayout::Headless),
             "control-center",

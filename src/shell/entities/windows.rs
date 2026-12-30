@@ -658,13 +658,6 @@ impl Windows {
                 self.welcomes.push(net);
                 self.welcome(cx);
             }
-            AccountEvent::Approved => {
-                let its_own = self.by_window.values().filter(|own| own.net == net);
-                for own in its_own {
-                    own.overlays
-                        .update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx));
-                }
-            }
             AccountEvent::Done(_)
             | AccountEvent::Failed(_)
             | AccountEvent::Deleted

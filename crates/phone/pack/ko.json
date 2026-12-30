@@ -19,6 +19,10 @@
     "account {number} · {network}",
     "계정 {number} · {network}"
   ],
+  "add_another_device_of_yours": [
+    "Add another device of yours",
+    "내 다른 기기 추가"
+  ],
   "add_device": [
     "Add a device",
     "기기 추가"
@@ -451,6 +455,10 @@
     "Invalid link",
     "잘못된 링크입니다"
   ],
+  "invite_someone": [
+    "Invite someone",
+    "사람 초대"
+  ],
   "ios_keychain_this_device_only": [
     "iOS Keychain, this device only, software-backed",
     "iOS 키체인, 이 기기에만, 소프트웨어로 보호"
@@ -719,6 +727,10 @@
     "The node's router opened a way in",
     "노드의 공유기가 문을 열었습니다"
   ],
+  "none_yet": [
+    "None yet",
+    "아직 없음"
+  ],
   "not_answering_trying_again": [
     "Not answering, trying again",
     "응답이 없어 다시 연결하는 중"
@@ -726,6 +738,10 @@
   "not_connected": [
     "Not connected",
     "연결 안 됨"
+  ],
+  "not_heard_yet": [
+    "Not known yet",
+    "아직 모름"
   ],
   "not_now": [
     "Not now",
@@ -795,6 +811,10 @@
     "Open settings",
     "폰 설정 열기"
   ],
+  "open_this_on_new_device": [
+    "1. Open this on the new device",
+    "1. 새 기기에서 여세요"
+  ],
   "or_go_back_and_paste": [
     "Or go back and paste the invite.",
     "돌아가서 초대를 붙여 넣어도 됩니다."
@@ -830,6 +850,10 @@
   "point_camera_at_invites_qr": [
     "Point the camera at the invite's QR",
     "초대 QR을 네모 안에 비추세요"
+  ],
+  "point_camera_or_send_link": [
+    "Phone: install Ducktape, then point the camera at this. Computer: send yourself the link and paste it into Ducktape there.",
+    "휴대폰은 Ducktape를 설치한 뒤 카메라로 비추세요. 컴퓨터는 링크를 나에게 보내 그 컴퓨터의 Ducktape에 붙여 넣으세요."
   ],
   "preparing_place_total": [
     "Preparing {place}/{total}",
@@ -983,6 +1007,10 @@
     "Share the app's log",
     "앱 로그 공유"
   ],
+  "share_dots": [
+    "Share…",
+    "공유…"
+  ],
   "show_recovery_words": [
     "Show recovery words",
     "복구 단어 보기"
@@ -1042,6 +1070,10 @@
   "theme_dark_mode_colours_text": [
     "theme, dark mode, colours, text size, vibration",
     "테마, 다크 모드, 색, 글자 크기, 진동"
+  ],
+  "then_type_code_it_shows": [
+    "2. Type the code it shows",
+    "2. 새 기기에 나온 코드를 입력하세요"
   ],
   "this_browser_not_extractable": [
     "This browser, not extractable",

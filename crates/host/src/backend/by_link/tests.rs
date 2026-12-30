@@ -2,13 +2,16 @@ use commonware_cryptography::Signer as _;
 use commonware_cryptography::ed25519::PrivateKey;
 use finding::testkit::{self, FIRST, SECOND, founded_by};
 use node_seal::invite::Invite;
+use noded_client::identity::WaysThere;
 use noded_client::wire::Whereabouts;
 
 use super::*;
 use crate::backend::known_by::note_card;
+use crate::backend::leads_in::{lead_to, link_into, note_ways_there};
 use crate::backend::networks::Access;
 use crate::backend::{
-    Holder, RecentEndpoint, forget_endpoint, held_access, note_access, note_account, note_endpoint,
+    Holder, LeadBy, RecentEndpoint, WayThere, forget_endpoint, held_access, note_access,
+    note_account, note_endpoint,
 };
 
 const ADDRESS: &str = "http://10.0.0.7:8080";
@@ -76,6 +79,16 @@ fn the_one() -> Found {
 
 fn chain() -> String {
     networks()[0].chain().unwrap()
+}
+
+/// What the network's computers say of whether the introducer every app asks finds it by its link.
+fn its_link_leads(by_link: bool) -> WaysThere {
+    let through = by_link.then(|| default_introducer().key);
+    WaysThere {
+        by_link,
+        through: Some(through.into_iter().collect()),
+        on_the_web: None,
+    }
 }
 
 fn reached(url: &str) {
@@ -160,7 +173,7 @@ fn an_account_that_let_this_device_in_has_every_node_found_by_the_link_and_no_ac
         None,
         "no introducer finds it"
     );
-    assert!(note_whether_found(&chain(), true));
+    assert!(note_ways_there(&chain(), &its_link_leads(true)));
     assert_eq!(lets_in_next(&networks(), &chain(), KEY), Some(name()));
     assert_eq!(found_in(&networks()), [], "its address leads there alone");
     note_let_in(&chain(), KEY);
@@ -292,7 +305,7 @@ fn an_invite_names_the_computers_checked_last_and_each_introducer_of_the_network
     assert_eq!(into(Lets::OwnDevice), None, "no card yet");
     note_card(&genesis(), &card_of_a_listed_introducer());
     assert_eq!(into(Lets::OwnDevice), None, "no introducer finds it");
-    assert!(note_whether_found(&chain(), true));
+    assert!(note_ways_there(&chain(), &its_link_leads(true)));
     let secret = Invite::mint().0;
     let text = into(Lets::Invited(secret)).unwrap();
     let brings = NetworkLink::read(&text).unwrap().brings.unwrap();
@@ -303,11 +316,40 @@ fn an_invite_names_the_computers_checked_last_and_each_introducer_of_the_network
     assert_eq!(brings.computers, []);
 
     note_let_in(&chain(), KEY);
-    assert!(short_link(&networks(), ADDRESS).is_some());
-    assert!(note_whether_found(&chain(), false));
-    assert!(!note_whether_found(&chain(), false), "that is no news");
+    assert!(lead_to(&networks(), ADDRESS).lead().is_some());
+    assert!(note_ways_there(&chain(), &its_link_leads(false)));
+    assert!(
+        !note_ways_there(&chain(), &its_link_leads(false)),
+        "that is no news"
+    );
     assert_eq!(into(Lets::OwnDevice), None, "the network took it back");
-    assert_eq!(short_link(&networks(), ADDRESS), None);
+    assert_eq!(lead_to(&networks(), ADDRESS), WayThere::Nothing);
+}
+
+#[test]
+fn a_network_found_through_another_introducer_alone_is_not_told_by_its_link() {
+    reached(ADDRESS);
+    note_card(&genesis(), &card_of_a_listed_introducer());
+    let told = || lead_to(&networks(), ADDRESS);
+    assert_eq!(told(), WayThere::Unheard);
+    let found_through = |through| WaysThere {
+        by_link: true,
+        through,
+        on_the_web: None,
+    };
+    let every_apps = default_introducer().key;
+    assert!(note_ways_there(
+        &chain(),
+        &found_through(Some(vec![vec![9; 32]]))
+    ));
+    assert_eq!(told(), WayThere::Nothing, "no other app opens that link");
+    let own_device = link_into(&networks(), ADDRESS, Lets::OwnDevice);
+    assert!(own_device.is_some(), "a link that names who to ask");
+    let both = Some(vec![vec![9; 32], every_apps]);
+    assert!(note_ways_there(&chain(), &found_through(both)));
+    assert_eq!(told().lead().map(|lead| lead.by), Some(LeadBy::Link));
+    assert!(note_ways_there(&chain(), &found_through(None)));
+    assert_eq!(told(), WayThere::Unheard, "nobody says through whom");
 }
 
 const WIFI: &str = "192.168.1.5:9000";

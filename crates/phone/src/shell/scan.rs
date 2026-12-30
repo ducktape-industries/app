@@ -1,6 +1,7 @@
 //! Scan an invite: the camera over the whole window, a square for the QR code and a sentence under it. A network's link
-//! goes to the join screens as it is, whole or broken; any other code is said to be none, and the camera looks on. Its
-//! colours are the dark appearance's whatever the phone's is, for it is drawn over a picture.
+//! goes to the join screens as it is, whole or broken, and so does its web address; any other code is said to be none,
+//! and the camera looks on. Its colours are the dark appearance's whatever the phone's is, for it is drawn over a
+//! picture.
 
 use super::look::{self, Palette, Spoken as _};
 use super::{Brought, Root, join};
@@ -94,7 +95,7 @@ impl Scan {
     }
 
     fn read(&mut self, said: &str, cx: &mut Context<Self>) {
-        if ducktape_host::backend::opens_a_network(said) {
+        if ducktape_host::backend::leads_to_a_network(said) {
             ducktape_host::haptics::play(Haptic::Done);
             return cx.emit(Ends::Read(said.to_owned()));
         }

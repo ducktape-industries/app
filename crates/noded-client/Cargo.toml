@@ -40,6 +40,7 @@ finding = { workspace = true, optional = true }
 light = { workspace = true, optional = true }
 identity.workspace = true
 identity-contract.workspace = true
+halo-role.workspace = true
 borsh.workspace = true
 # a blob's pieces handed on as the connection read them (`BlobStream`)
 bytes = "1"

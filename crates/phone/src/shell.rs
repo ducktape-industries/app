@@ -44,6 +44,7 @@ mod going_on;
 mod group;
 mod home;
 mod join;
+mod leads_in;
 mod lock;
 mod look;
 mod network;
@@ -80,8 +81,8 @@ use ducktape_host::runtime::{
     self, Back, ItemAsked, Placed, ProgramList, Ships, Until, consent, create,
 };
 use ducktape_host::session::{
-    AccountEvent, AccountState, Derived, Elsewhere, Known, KnownNetwork, Opening, Place, Seats,
-    SeatsEvent, Session, SessionEvent, Shared, Standing, slot_feed,
+    Adding, Derived, Elsewhere, Known, KnownNetwork, Opening, Place, Seats, SeatsEvent, Session,
+    SessionEvent, Shared, Standing, slot_feed,
 };
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
@@ -941,12 +942,14 @@ pub struct Root {
     search: Entity<InputState>,
     search_keys: Entity<TextInput<InputMode>>,
     filtering: bool,
-    /// Add a device's code, as typed (`approve::field`), and what its sheet
-    /// showed as it went: drawn so while it slides off (what it found is
-    /// forgotten at once, and the sheet going keeps only which it was).
+    /// Add a device's code, as typed (`approve::field`), what its sheet shows
+    /// while it is up, and what it showed as it went: drawn so while it
+    /// slides off (what it found is forgotten at once, and the sheet going
+    /// keeps only which it was).
     code: Entity<InputState>,
     code_keys: Entity<TextInput<InputMode>>,
-    approve_left: AccountState,
+    adding: Option<Entity<Derived<Adding>>>,
+    adding_left: Option<Adding>,
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Phrase>,
@@ -955,6 +958,7 @@ pub struct Root {
     shares_log: bool,
     home_scroll: gpui_kit::ScrollHandle,
     settings_scroll: gpui_kit::ScrollHandle,
+    sheet_scroll: gpui_kit::ScrollHandle,
     text_size_place: steady::Steady,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
@@ -1051,21 +1055,6 @@ impl Root {
                 &shared.seats,
                 window,
                 |root, _, event: &SeatsEvent, window, cx| root.seats_said(event, window, cx),
-            ),
-            cx.subscribe(
-                &shared.account,
-                |root, _, event: &AccountEvent, cx| match event {
-                    AccountEvent::Approved if root.sheet == Some(Sheet::AddDevice) => {
-                        root.close_sheet(cx)
-                    }
-                    AccountEvent::Approved
-                    | AccountEvent::Done(_)
-                    | AccountEvent::Failed(_)
-                    | AccountEvent::Welcome
-                    | AccountEvent::Deleted
-                    | AccountEvent::Pictured { .. }
-                    | AccountEvent::OnlyKeyMayGo(_) => {}
-                },
             ),
             cx.subscribe(
                 &shared.session,
@@ -1178,7 +1167,8 @@ impl Root {
             filtering: false,
             code,
             code_keys,
-            approve_left: AccountState::default(),
+            adding: None,
+            adding_left: None,
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
@@ -1187,6 +1177,7 @@ impl Root {
             shares_log: false,
             home_scroll: Default::default(),
             settings_scroll: Default::default(),
+            sheet_scroll: Default::default(),
             text_size_place: Default::default(),
             moving: None,
             dragged: None,
@@ -1529,17 +1520,22 @@ impl Root {
     }
 
     /// Add a device over the Account tab (the desktop's "Add a device…"
-    /// opening): what the last one found and typed gone, the keys in its
-    /// field (Expo `autoFocus`).
+    /// opening): what the last one found and typed gone. The keys go to its
+    /// field by themselves only where nothing else stands in the sheet,
+    /// since the keyboard would cover the code the new device scans.
     fn show_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shared
             .account
             .update(cx, |account, cx| account.approve_open(cx));
+        self.show(Sheet::AddDevice, cx);
+        let shown = self.adding.as_ref().map(|adding| adding.read(cx).get());
+        let has_a_code = shown.is_some_and(|adding| adding.brings.is_some());
         self.code.update(cx, |code, cx| {
             code.set_value("", window, cx);
-            code.focus(window, cx);
+            if !has_a_code {
+                code.focus(window, cx);
+            }
         });
-        self.show(Sheet::AddDevice, cx);
     }
 
     /// A switch landed (another node of the chain in hand, the node in hand
@@ -2186,7 +2182,8 @@ impl Root {
             return;
         }
         if self.sheet == Some(Sheet::AddDevice) {
-            self.approve_left = self.shared.account.read(cx).get().clone();
+            let shown = self.adding.take();
+            self.adding_left = shown.map(|shown| shown.read(cx).get().clone());
             self.shared
                 .account
                 .update(cx, |account, cx| account.approve_closed(cx));
@@ -2194,8 +2191,12 @@ impl Root {
         if self.sheet == Some(Sheet::Switch) {
             (self.shared.session).update(cx, |session, cx| session.waits_for_its_way(false, cx));
         }
+        if sheet == Some(Sheet::AddDevice) {
+            self.adding = Some(drawn::adding(&self.shared, cx));
+        }
         self.sheet = sheet;
         self.sheet_drag = None;
+        self.sheet_scroll.set_offset(Default::default());
         self.scan = None;
         cx.notify();
     }
@@ -3152,9 +3153,9 @@ impl Root {
             ),
             Sheet::AddDevice => {
                 let shown = match at.leaving {
-                    true => self.approve_left.clone(),
-                    false => self.shared.account.read(cx).get().clone(),
-                };
+                    true => self.adding_left.clone(),
+                    false => self.adding.as_ref().map(|it| it.read(cx).get().clone()),
+                }?;
                 let focused = self.code.read(cx).focus_handle(cx).is_focused(window);
                 let code = &self.code;
                 let content = approve::content(&self.shared, &shown, code, focused, palette, cx)
@@ -3176,10 +3177,19 @@ impl Root {
                 network::node_sheet(url, &self.drawn.account(cx).known, palette, cx)
             }
             Sheet::ForgetNetwork(network) => self.forget_sheet(network, palette, cx)?,
+            Sheet::LeadsIn => self.leads_in_sheet(palette, cx),
         };
         let close = Self::close_sheet;
         let hold = self.covers.sheet.clone();
-        let content = look::scrolls("sheet/content", name.clone(), palette).child(content);
+        let content = look::scrolls("sheet/content", name.clone(), palette)
+            .track_scroll(&self.sheet_scroll)
+            .child(content);
+        let content = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(content)
+            .child(look::brings_the_typed_field_into_sight(&self.sheet_scroll));
         let told = ("sheet", name);
         Some(sheet::frame(told, content, at, (&hold, close), palette, cx))
     }
@@ -3929,6 +3939,7 @@ mod tests {
     mod intro;
     mod invites;
     mod korean;
+    mod leads_in;
     mod leaving;
     mod letters;
     mod links_across_networks;
@@ -3956,7 +3967,7 @@ mod tests {
     use super::*;
     use ducktape_host::ax::held;
     use ducktape_host::runtime::Roster;
-    use ducktape_host::session::{Approving, Screen};
+    use ducktape_host::session::{AccountState, Approving, Screen};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{TestAppContext, VisualTestContext, WindowAppearance, point};
     use noded_client::join::Unjoined;
@@ -4885,7 +4896,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_new_device_joining_closes_add_a_device_and_says_so(cx: &mut TestAppContext) {
+    fn the_new_device_joining_is_said_in_the_sheet_until_it_is_closed(cx: &mut TestAppContext) {
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         show_approve(&root, cx);
@@ -4908,34 +4919,17 @@ mod tests {
         shared
             .account
             .update(cx, |account, cx| account.approve_done(Ok(()), cx));
-        frames(cx);
-        assert_eq!(
-            sheet_up(&root, cx),
-            (None, true),
-            "the new device in left it up"
-        );
+        run_out(cx);
+        assert_eq!(sheet_up(&root, cx), (Some(Sheet::AddDevice), false));
         assert!(
-            cx.debug_bounds("approve/fingerprint").is_some(),
-            "the sheet went without what it showed"
+            cx.debug_bounds("approve/added").is_some(),
+            "nothing says that the new device is in"
         );
+        assert!(cx.debug_bounds("approve/fingerprint").is_none());
+        click("approve/cancel", cx);
         run_out(cx);
         assert_eq!(sheet_up(&root, cx), (None, false));
-        let notice = english(
-            shared
-                .toast
-                .read_with(cx, |toast, _| toast.passing().clone()),
-        );
-        assert_eq!(notice, "The new device is on your account.");
-        show_switch(&root, cx);
-        shared
-            .account
-            .update(cx, |account, cx| account.approve_done(Ok(()), cx));
-        run_out(cx);
-        assert_eq!(
-            sheet_up(&root, cx),
-            (Some(Sheet::Switch), false),
-            "a device joining closed Add a network"
-        );
+        assert_eq!(approve_state(&shared, cx).approve, Approving::default());
     }
 
     /// What the person does: Account tab, Add a device, a code typed into

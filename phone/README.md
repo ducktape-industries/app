@@ -239,7 +239,10 @@ from the phone's Camera, and by the app's Scan an invite QR (`crates/phone/src/s
 over `crates/av`'s `Scanner`). An invite an earlier app made, access info after the `#` of the HTTPS page above,
 opens the same way. Whichever way it came, the node it names is reached at once, over
 Add a network where the phone is on a network already, which stays until the switch
-is done. The scan takes nothing but access info: any other code is said to be none.
+is done. The scan takes what leads to a network (`backend::leads_to_a_network`): an invite, a network's link, or the
+web address of a network that has no link, with nothing after it. Any other code is said to be none. That is what a
+device that is in shows on Add a device and under the network's name (README, "A network opened by its link"), so a
+new phone scans it there and shows the code that lets it in.
 A browser reads no access info (host feature `reach`), so it offers no scan.
 On a network that answers its own accounts alone an account is made by invite alone: joined there with no
 invite, the phone says so where it would ask for a name, and Open an invite leads back to where one is scanned

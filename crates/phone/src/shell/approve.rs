@@ -1,16 +1,17 @@
-//! "Add a device", a sheet over the Account tab: the new device's code typed, its key's fingerprint
-//! to compare, the approval, and the wait until that device is on the account. The host runs the flow
-//! (`Account::approve_find`, `approve_confirm`, `approve_again`); the sheet draws what it holds.
+//! "Add a device", a sheet: what brings the new device here, as a code to scan and to send, over the field for the code
+//! it then shows; its key's fingerprint to compare, the approval, the wait until that device is on the account, and that
+//! it is. The host runs the flow (`Account::approve_find`, `approve_confirm`, `approve_again`); the sheet draws what it
+//! holds.
 
 use super::field::{Field, Under};
 use super::join::{self, Kind};
 use super::look::{self, Labelled as _, Palette, Spoken as _};
-use super::{Root, sheet};
+use super::{Root, leads_in, sheet};
 use ducktape_host::a11y;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
-use ducktape_host::session::{AccountState, Approving, Shared};
+use ducktape_host::session::{Adding, Approving, Shared};
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
 use gpui_kit::accesskit::Live;
@@ -21,6 +22,8 @@ use gpui_kit::{
     InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
     Styled as _, Subscription, TextInputConfiguration, Window, div, px,
 };
+
+const CODE: f32 = 190.;
 
 /// The code field and what its keys do: a keystroke takes the host's
 /// refusal down, return is Next, focus raises the keyboard.
@@ -66,13 +69,14 @@ fn find(shared: &Shared, code: &Entity<InputState>, cx: &mut App) {
 
 pub fn content(
     shared: &Shared,
-    account: &AccountState,
+    adding: &Adding,
     code: &Entity<InputState>,
     focused: bool,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx).asking();
+    let account = &adding.account;
     let busy = account.busy;
     let problem = account
         .approve
@@ -90,7 +94,12 @@ pub fn content(
         .pt(px(look::gap::BLOCK))
         .px(px(look::GUTTER))
         .pb(px(look::gap::SM));
-    let done = matches!(account.approve, Approving::Sent(_));
+    let step = |id: &'static str, said: Words| {
+        palette
+            .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+            .says(id, said)
+    };
+    let done = matches!(account.approve, Approving::Sent(_) | Approving::Added);
     let body = match account.approve.clone() {
         Approving::Code(_) => {
             let mut next = join::button(
@@ -117,9 +126,28 @@ pub fn content(
                 private: false,
                 under: problem.map_or(Under::Nothing, Under::Refused),
             };
-            body.child(said(say!(t, on_new_device_choose_add)))
+            let field = div()
+                .relative()
                 .child(field.drawn(palette, cx))
-                .child(next.w_full())
+                .children(focused.then(look::asks_for_the_whole_of_its_box));
+            let body = match &adding.brings {
+                Some(link) => body
+                    .child(step("approve/opens", say!(t, open_this_on_new_device)))
+                    .child(leads_in::scanned("approve/link", link, CODE, palette))
+                    .child(said(say!(t, point_camera_or_send_link)))
+                    .child(leads_in::handed_on(
+                        ["approve/copy-link", "approve/share-link"],
+                        link,
+                        palette,
+                        cx,
+                    ))
+                    .child(
+                        step("approve/types", say!(t, then_type_code_it_shows))
+                            .pt(px(look::gap::XS)),
+                    ),
+                None => body.child(said(say!(t, on_new_device_choose_add))),
+            };
+            body.child(field).child(next.w_full())
         }
         Approving::Found(fingerprint, _) => {
             let mut approve = join::button(
@@ -177,6 +205,26 @@ pub fn content(
                         ),
                 )
                 .child(again.w_full())
+        }
+        Approving::Added => {
+            let [is_in, opens] = Approving::added(&adding.network, t);
+            let is_in = a11y::live(
+                palette
+                    .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                    .id("approve/added"),
+                Role::Status,
+                Live::Polite,
+                is_in.clone(),
+            )
+            .debug_selector(|| "approve/added".to_owned())
+            .child(is_in);
+            let words = div()
+                .flex()
+                .flex_col()
+                .gap(px(look::gap::XS))
+                .child(is_in)
+                .child(said(opens));
+            body.child(words)
         }
     };
     let cancel = join::button(

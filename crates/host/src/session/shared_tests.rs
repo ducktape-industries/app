@@ -1,13 +1,13 @@
 //! A `Shared` made on a network of its own: its session connects that
 //! network and lets it go, and its seats seat there, never on another.
 use super::tests::{source, status};
-use super::{AccountState, KnownState, Shared};
+use super::{AccountState, KnownState, SessionState, Shared};
 use crate::backend::{KeySeat, NodeStatus, RecentEndpoint};
 use crate::runtime::notify::{CenterHandle, Permission, Settings};
 use crate::runtime::{Network, Placed, props};
 use gpui_kit::TestAppContext;
 use std::collections::BTreeMap;
-use view_wire::methods::Notification;
+use view_wire::methods::{Lead, Notification};
 
 const ORIGIN: &str = "http://127.0.0.1:1";
 const NETWORK: &str = "shared-wiring";
@@ -121,6 +121,44 @@ fn a_seat_is_handed_whether_a_node_said_which_account_the_key_holds(cx: &mut Tes
         (shared.account).update(cx, |held, cx| held.seed(state, None, None, cx));
         let handed = (shared.seats).read_with(cx, |seats, _| seats.props().clone());
         let expected = props(on.connected, &on.chain, "aa01", number, &on.connected_rpc);
-        assert_eq!(handed, expected);
+        assert_eq!(handed, expected.with_lead(None));
+    }
+}
+
+#[gpui_kit::test]
+fn a_seat_is_handed_what_leads_to_its_network_as_the_device_comes_to_know_it(
+    cx: &mut TestAppContext,
+) {
+    let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+    let on = SessionState {
+        connected: true,
+        connected_rpc: ORIGIN.into(),
+        ..SessionState::default()
+    };
+    (shared.session).update(cx, |session, cx| session.seed(on, cx));
+    let state = AccountState {
+        key: KeySeat::Open("aa01".into()),
+        ..AccountState::default()
+    };
+    (shared.account).update(cx, |held, cx| held.seed(state, None, None, cx));
+    let on_the_web = "https://garage.example.org";
+    let nodes = [ORIGIN, on_the_web].map(|url| RecentEndpoint {
+        url: url.into(),
+        network: NETWORK.into(),
+        genesis: Some([1; 32]),
+        ..RecentEndpoint::default()
+    });
+    let address = Lead::Address(on_the_web.to_owned());
+    for (nodes, every_app_finds, lead) in [
+        (&nodes[..1], None, None),
+        (&nodes[..1], Some(false), Some(Lead::Nothing)),
+        (&nodes[..], None, Some(address)),
+    ] {
+        let mut known = KnownState::reached(nodes.to_vec());
+        known.networks[0].by_link.every_app_finds = every_app_finds;
+        (shared.known).update(cx, |it, cx| it.seed(known, cx));
+        let handed = (shared.seats).read_with(cx, |seats, _| seats.props().clone());
+        let expected = props(true, "", "aa01", None, ORIGIN);
+        assert_eq!(handed, expected.with_lead(lead));
     }
 }

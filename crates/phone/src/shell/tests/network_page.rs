@@ -117,8 +117,7 @@ fn the_list_holds_networks_alone_and_a_row_opens_its_page_moving_nothing(cx: &mu
 fn a_press_copies_a_networks_link_where_other_devices_find_it_by_that(cx: &mut TestAppContext) {
     use ducktape_host::backend::{NetworkRecord, NodeRecord};
     use ducktape_host::session::KnownState;
-    use finding::testkit::{FIRST, card, founded_by};
-    const BY_LINK: &str = "network/by-link";
+    const BY_LINK: &str = "network/leads-there";
     let (_, shared, cx) = on_north(cx);
     click(NORTHS, cx);
     assert!(!drawn(BY_LINK, cx), "a link nothing leads by");
@@ -132,14 +131,7 @@ fn a_press_copies_a_networks_link_where_other_devices_find_it_by_that(cx: &mut T
         }],
         ..NetworkRecord::default()
     };
-    let mut card = card(&founded_by(FIRST), 1, FIRST, 1);
-    let (key, at) = publisher::INTRODUCER;
-    card.coordinators.list = vec![abi::role::halo::Coordinator {
-        key: noded_client::hex::hex_decode(key).unwrap(),
-        at: at.into(),
-    }];
-    north.by_link.card = Some(noded_client::hex::hex_encode(&abi::encode(&card)));
-    north.by_link.found = true;
+    north.by_link.every_app_finds = Some(true);
     let known = KnownState {
         networks: vec![north],
         ..KnownState::default()

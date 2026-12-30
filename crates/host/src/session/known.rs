@@ -4,8 +4,8 @@
 //! for the app's own sentences and its programs' names too, and which of them is in front, whose words the app speaks.
 
 use super::SessionState;
-use crate::backend::{self, ShortLink};
-use crate::locale::{self, Phrase, Tongue, Words};
+use crate::backend::{self, WayThere};
+use crate::locale::{self, Phrase, Tongue};
 use crate::render::{FACE_SIDES, KeptPicture, LOGO_SIDES, Worn};
 use crate::runtime::{Network, pictures};
 use gpui_kit::{App, Context, Task};
@@ -22,20 +22,6 @@ pub enum Wearer {
     Network([u8; 32]),
     /// The account this device holds there.
     Holder([u8; 32]),
-}
-
-/// What its network's page says beside it, for a person to copy it or read it to somebody.
-impl ShortLink {
-    pub fn title(t: Tongue) -> Words {
-        say!(t, network_link)
-    }
-
-    pub fn does(&self, t: Tongue) -> Words {
-        match self.anyone_joins {
-            true => say!(t, type_it_on_any_phone_where_anyone_joins),
-            false => say!(t, type_it_on_any_phone),
-        }
-    }
 }
 
 impl Wearer {
@@ -164,9 +150,9 @@ impl KnownState {
         backend::is_led_by_the_link(&self.networks, url)
     }
 
-    /// The link of the network of the node at `url`, where any other device finds that network by it.
-    pub fn link_of(&self, url: &str) -> Option<ShortLink> {
-        backend::short_link(&self.networks, url)
+    /// What leads any other device to the network of the node at `url`, if anything does.
+    pub fn lead_to(&self, url: &str) -> WayThere {
+        backend::lead_to(&self.networks, url)
     }
 
     /// What opens `network` before a link to something in it does: none where this device keeps a node of it, or
@@ -426,9 +412,13 @@ impl Known {
         self.reread(cx);
     }
 
-    #[cfg(feature = "reach")]
-    pub(super) fn note_whether_found(&mut self, chain: &str, found: bool, cx: &mut Context<Self>) {
-        if backend::by_link::note_whether_found(chain, found) {
+    pub(super) fn note_ways_there(
+        &mut self,
+        chain: &str,
+        ways: &noded_client::identity::WaysThere,
+        cx: &mut Context<Self>,
+    ) {
+        if backend::note_ways_there(chain, ways) {
             self.reread(cx);
         }
     }

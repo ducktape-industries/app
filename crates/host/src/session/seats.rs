@@ -2,8 +2,8 @@
 //! per view pane the shell's windows hold, placed where the shell says
 //! (`place`: its window, and where it sits beyond it), told when it left
 //! every window, and handed the session as
-//! its props (`Session`, `Account`, this computer's `Halo` and the names `Rail` reads, observed here; a
-//! seat turns only when they moved). It routes what a seat asks for:
+//! its props (`Session`, what is `Known` of its network, `Account`, this computer's `Halo` and the names `Rail` reads,
+//! observed here; a seat turns only when they moved). It routes what a seat asks for:
 //! a badge to `Rail`, a notice to `Notifications`, a slot view's trails to
 //! `Trails`; what concerns the shell's windows (a title, a view seated, a
 //! link, a float) is a `SeatsEvent`.
@@ -13,8 +13,10 @@
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
 use super::{
-    Account, Halo, Notifications, Prefs, Rail, Screen, Session, SessionEvent, Slice, Trails,
+    Account, Halo, Known, KnownState, Notifications, Prefs, Rail, Screen, Session, SessionEvent,
+    Slice, Trails,
 };
+use crate::backend::{LeadBy, WayThere};
 use crate::runtime::notify::Entry;
 use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Settled, Turn};
 use futures::StreamExt as _;
@@ -25,6 +27,7 @@ use gpui_kit::{
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use view_wire::methods::Lead;
 
 struct Routed {
     seat: Entity<Seat>,
@@ -97,8 +100,20 @@ pub enum SeatsEvent {
     GoesOn(u64),
 }
 
+/// What leads any device to the network of the node at `url`, as its views are told it: none until this device heard.
+fn lead_to(known: &KnownState, url: &str) -> Option<Lead> {
+    match known.lead_to(url) {
+        WayThere::Unheard => None,
+        WayThere::Nothing => Some(Lead::Nothing),
+        WayThere::By(lead) => Some(match lead.by {
+            LeadBy::Link => Lead::Link(lead.to),
+            LeadBy::Address => Lead::Address(lead.to),
+        }),
+    }
+}
+
 fn props_of(
-    session: &Entity<Session>,
+    (session, known): (&Entity<Session>, &Entity<Known>),
     account: &Entity<Account>,
     rail: &Entity<Rail>,
     halo: &Entity<Halo>,
@@ -116,6 +131,7 @@ fn props_of(
     )
     .with_names(rail.read(cx).names().clone())
     .with_halo(halo.read(cx).get().door())
+    .with_lead(lead_to(known.read(cx).get(), &session.connected_rpc))
 }
 
 pub struct Seats {
@@ -124,6 +140,7 @@ pub struct Seats {
     /// ([`Settled`]).
     leaving: BTreeMap<u64, Routed>,
     session: Entity<Session>,
+    known: Entity<Known>,
     account: Entity<Account>,
     rail: Entity<Rail>,
     halo: Entity<Halo>,
@@ -141,7 +158,7 @@ impl EventEmitter<SeatsEvent> for Seats {}
 
 impl Seats {
     pub fn new(
-        session: &Entity<Session>,
+        (session, known): (&Entity<Session>, &Entity<Known>),
         (account, screen): (&Entity<Account>, &Entity<Slice<Screen>>),
         halo: &Entity<Halo>,
         (rail, notifications, trails): (&Entity<Rail>, &Entity<Notifications>, &Entity<Trails>),
@@ -161,11 +178,12 @@ impl Seats {
         let mut this = Self {
             map: BTreeMap::new(),
             leaving: BTreeMap::new(),
-            props: props_of(session, account, rail, halo, cx),
+            props: props_of((session, known), account, rail, halo, cx),
             key: Vec::new(),
             _intents,
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
+                cx.observe(known, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
                 cx.observe(screen, |this, _, cx| this.props_moved(cx)),
                 cx.observe(rail, |this, _, cx| this.props_moved(cx)),
@@ -174,6 +192,7 @@ impl Seats {
                 cx.observe_global::<crate::locale::Languages>(|this, cx| this.key_moved(cx)),
             ],
             session: session.clone(),
+            known: known.clone(),
             account: account.clone(),
             rail: rail.clone(),
             halo: halo.clone(),
@@ -238,7 +257,8 @@ impl Seats {
         self.key_moved(cx);
         let reader_to_come = self.account.read(cx).reader_to_come(cx);
         self.network.set_reader_to_come(reader_to_come);
-        let props = props_of(&self.session, &self.account, &self.rail, &self.halo, cx);
+        let on = (&self.session, &self.known);
+        let props = props_of(on, &self.account, &self.rail, &self.halo, cx);
         if props == self.props {
             return;
         }

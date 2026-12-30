@@ -195,14 +195,7 @@ impl Chrome {
             .child(self.menu_row(
                 "add-device",
                 say!(t, add_device_dots),
-                {
-                    let open = self.overlaying(|overlays, cx| overlays.open(Overlay::Approve, cx));
-                    let forget = self.on_account(Account::approve_open);
-                    move |cx: &mut App| {
-                        open(cx);
-                        forget(cx);
-                    }
-                },
+                self.adds_a_device(),
                 ink,
             ))
             .child(self.menu_row(
@@ -274,7 +267,8 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let Some(MenuStates::Networks(networks)) = self.drawn.read(cx).get().menu.clone() else {
+        let states = self.drawn.read(cx).get().menu.clone();
+        let Some(MenuStates::Networks(networks, leads_in)) = states else {
             return div().into_any_element();
         };
         let surface = ink.surface;
@@ -386,9 +380,13 @@ impl Chrome {
         });
         let tail: Vec<_> = tail.collect();
         let count = networks.len();
-        let body = div()
+        let networks = div()
+            .id("network-menu/networks")
+            .control(Role::Menu, say!(t, networks))
             .flex()
             .flex_col()
+            .border_t_1()
+            .border_color(ink.line)
             .child(
                 mono(400, 12.)
                     .px(px(16.))
@@ -410,13 +408,17 @@ impl Chrome {
                         .children(tail),
                 )
             });
+        let body = self
+            .leads_in(Overlay::Network, &leads_in, ink, t)
+            .child(networks);
         if self.alone(cx) {
-            return self.alone_card("network-menu", Role::Menu, say!(t, networks), body, ink, cx);
+            let name = say!(t, networks);
+            return self.alone_card("network-menu", name, body, ink, cx);
         }
         let body = self.menu_rows("network-menu", [body], window, cx);
         self.hanging(
             "network-menu",
-            Role::Menu,
+            Role::Dialog,
             say!(t, networks),
             super::Hang::From(Anchor::TopLeft),
             if narrow { 300. } else { 400. },

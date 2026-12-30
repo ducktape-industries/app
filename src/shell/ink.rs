@@ -770,6 +770,12 @@ pub(super) fn icon(path: &'static str, lit: Hsla) -> Svg {
         .text_color(lit)
 }
 
+/// The frame around what another device's camera reads.
+pub(super) fn plate(code: impl IntoElement, ink: &Ink) -> Div {
+    let framed = div().flex_none().border_1().border_color(ink.line);
+    div().flex().child(framed.child(code))
+}
+
 pub(super) fn on_the_line(mark: impl IntoElement) -> Div {
     div()
         .w(px(SPINNER))

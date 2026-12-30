@@ -539,6 +539,10 @@
     "computer",
     "컴퓨터"
   ],
+  "computer_without_the_app": [
+    "A computer without the app",
+    "앱이 없는 컴퓨터"
+  ],
   "confirm": [
     "Confirm",
     "확인"
@@ -1135,6 +1139,10 @@
     "Get the newest node",
     "최신 노드 받기"
   ],
+  "get_the_line_dots": [
+    "Get the line…",
+    "한 줄 보기…"
+  ],
   "gets_newest_node_and_starts": [
     "Gets the newest node and starts it.",
     "최신 노드를 받아 켭니다."
@@ -1354,6 +1362,10 @@
   "install_new_versions_by_itself": [
     "Install new versions by itself. Off: Ducktape still tells you when a new version is out, and installs it only when you press Update now.",
     "새 버전을 알아서 설치합니다. 끄면 새 버전이 나왔다고 알려만 주고, 지금 업데이트를 누를 때만 설치합니다."
+  ],
+  "invite_someone_dots": [
+    "Invite someone…",
+    "사람 초대…"
   ],
   "it_belongs_to_your_building": [
     "It belongs to your building or carrier, so yours can open no way in. {still}",
@@ -2355,6 +2367,10 @@
     "The one before it goes on.",
     "이전 버전을 그대로 씁니다."
   ],
+  "one_line_adds_a_server": [
+    "One line pasted in its terminal adds a server.",
+    "서버는 터미널에 한 줄을 붙여 넣으면 추가됩니다."
+  ],
   "one_of_the_holding_keys": [
     "⌘, ⌥ or ⌃",
     "⌘, ⌥, ⌃ 중 하나와"
@@ -2370,6 +2386,10 @@
   "only_someone_holding_this_code": [
     "Only someone holding this code can found the network.",
     "이 코드를 가진 사람만 네트워크를 만들 수 있습니다."
+  ],
+  "only_this_computer_lets_devices_in": [
+    "Only this {device} can let a device in for now. Add your phone before you leave home, and out there you can let the next one in from the phone.",
+    "지금은 이 {device}에서만 새 기기를 승인할 수 있습니다. 나가기 전에 휴대폰을 추가해 두면, 밖에서는 휴대폰으로 다음 기기를 승인할 수 있습니다."
   ],
   "open": [
     "Open",
@@ -2490,6 +2510,10 @@
   "open_this_devices_keys_for": [
     "open this device's keys for your networks",
     "이 기기에 있는 네트워크 키 열기"
+  ],
+  "open_this_on_new_device": [
+    "1. Open this on the new device",
+    "1. 새 기기에서 여세요"
   ],
   "open_to_outside_by_itself": [
     "Open to the outside by itself",
@@ -2626,6 +2650,10 @@
   "pink": [
     "Pink",
     "분홍"
+  ],
+  "point_camera_or_paste_link": [
+    "Phone: install Ducktape, then point the camera at this. Computer: copy the link and paste it into Ducktape there.",
+    "휴대폰은 Ducktape를 설치한 뒤 카메라로 비추세요. 컴퓨터는 링크를 복사해 그 컴퓨터의 Ducktape에 붙여 넣으세요."
   ],
   "pop_ups_on_your_desktop": [
     "Pop-ups on your desktop. Off: notifications still collect in Notifications, without a pop-up.",
@@ -3195,6 +3223,10 @@
     "Soft",
     "부드럽게"
   ],
+  "someone_else": [
+    "Someone else",
+    "다른 사람"
+  ],
   "split_this_desk": [
     "split this desk",
     "이 데스크 나누기"
@@ -3419,9 +3451,17 @@
     "theme, networks",
     "테마, 네트워크"
   ],
+  "then_type_code_it_shows": [
+    "2. Type the code it shows",
+    "2. 새 기기에 나온 코드를 입력하세요"
+  ],
   "there_is_no_such_folder": [
     "there is no such folder",
     "그런 폴더가 없습니다"
+  ],
+  "they_come_in_with_their_own": [
+    "They come in with an account of their own.",
+    "자기 계정으로 들어옵니다."
   ],
   "this_computer": [
     "This computer",
@@ -4126,6 +4166,10 @@
   "your_node_runs_apart_from": [
     "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.",
     "노드는 Ducktape와 따로 돌아갑니다. 로그인하면 Ducktape가 창 없이 열리고, 노드가 멈춰 있으면 다시 시작합니다. 설정 › 네트워크에서 바꿀 수 있습니다."
+  ],
+  "your_other_devices": [
+    "Your other devices",
+    "내 다른 기기"
   ],
   "your_own_key_binder": [
     "Your own key binder",

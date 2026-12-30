@@ -905,6 +905,28 @@ pub(crate) fn keep_with_the_os(
 #[cfg(not(target_os = "ios"))]
 const NO_DIALOGS: &str = "this build of the phone has no launcher to open a file dialog";
 
+/// The system's sheet that a person sends a link from; none where the app reaches no such sheet, as in a browser's page.
+pub(crate) fn share_sheet() -> Option<fn(&str)> {
+    #[cfg(target_os = "ios")]
+    {
+        Some(ios::ffi::share)
+    }
+    #[cfg(all(test, not(target_os = "ios")))]
+    {
+        Some(|link| SHARED.with(|shared| shared.borrow_mut().push(link.to_owned())))
+    }
+    #[cfg(not(any(test, target_os = "ios")))]
+    {
+        None
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test handed to the system to send.
+    pub(crate) static SHARED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl Banners for PhoneBanners {
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool {

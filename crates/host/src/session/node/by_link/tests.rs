@@ -10,14 +10,18 @@ use finding::testkit::{self, FIRST, SECOND, founded_by};
 use finding::{Card, Known};
 use futures::FutureExt as _;
 use gpui_kit::TestAppContext;
+use node_seal::reach::Pass;
+use noded_client::identity::WaysThere;
 use noded_client::wire::Whereabouts;
 use tokio::sync::watch;
 
 use super::*;
-use crate::backend::by_link::{link_into, note_found, note_let_in, open_link, told};
-use crate::backend::{Holder, RecentEndpoint, networks, note_account, note_endpoint};
+use crate::backend::by_link::{note_found, note_let_in, open_link, told};
+use crate::backend::{
+    Holder, RecentEndpoint, link_of_a_device, networks, note_account, note_endpoint, open_access,
+};
 use crate::runtime::{Network, ProgramList};
-use crate::session::node_tests::{watched, written};
+use crate::session::node_tests::{a_key_opened_at, access_to, watched, written};
 use crate::session::tests::{session, source, status};
 use crate::session::{AccountState, AccountStep};
 
@@ -208,6 +212,84 @@ fn a_link_that_adds_a_device_shows_its_code_and_back_from_there_stays_back(
 
     account.update(cx, |account, cx| account.link_cancel(cx));
     assert_eq!(nobody_holds_it(cx), NAMES_ITSELF);
+}
+
+/// The screen of a device whose key holds no account at the node at `url`, held one before if `had`, and is told whether
+/// it is `uninvited`.
+async fn holds_no_account(
+    url: &str,
+    had: Option<u64>,
+    uninvited: bool,
+    cx: &mut TestAppContext,
+) -> Screen {
+    let session = cx.update(session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let had = had.map(|number| (number, "ada".to_owned()));
+    a_key_opened_at(url, had, &account, cx).await;
+    screen.update(cx, |screen, cx| {
+        screen.set(Screen::Unlock { awaiting: true }, cx)
+    });
+    account.update(cx, |account, cx| {
+        let key = account.get().signer_key().to_owned();
+        account.invite_wanted(Ok(uninvited), cx);
+        account.resolved(url, &key, None, cx);
+    });
+    screen.read_with(cx, |screen, _| *screen.get())
+}
+
+#[gpui_kit::test]
+async fn access_info_shows_the_code_of_a_device_that_nothing_but_an_account_there_lets_in(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let by_access = open_access(access_to(8));
+    let comes_new = holds_no_account(&by_access, None, true, cx).await;
+    assert_eq!(comes_new, SHOWS_A_CODE);
+    let may_join = holds_no_account(&by_access, None, false, cx).await;
+    assert_eq!(may_join, NAMES_ITSELF, "whatever is known of the network");
+    let was_taken_off = holds_no_account(&by_access, Some(18), true, cx).await;
+    assert_eq!(was_taken_off, NAMES_ITSELF);
+
+    let by_link = open_link(&typed()).unwrap();
+    for else_opened in [by_link.as_str(), "http://192.168.0.7:8080"] {
+        let comes_new = holds_no_account(else_opened, None, true, cx).await;
+        assert_eq!(comes_new, NAMES_ITSELF, "{else_opened}");
+    }
+}
+
+/// An address of this very computer leads another device nowhere, so what the node says of itself brings it instead.
+#[gpui_kit::test]
+fn another_device_is_brought_by_nothing_that_opens_on_this_computer_alone(cx: &mut TestAppContext) {
+    const HERE: &str = "http://127.0.0.1:1";
+    const ON_THE_WIFI: &str = "http://192.168.0.7:8080";
+    let session = cx.update(session);
+    let says = access_to(7);
+    let mut brings = |url: &str, says: Option<Pass>| {
+        session.update(cx, |session, cx| {
+            let reached = SessionState {
+                connected: true,
+                connected_rpc: url.to_owned(),
+                ..SessionState::default()
+            };
+            session.seed(reached, cx);
+            session.pass = says;
+            session.brings_a_device()
+        })
+    };
+    assert_eq!(brings(HERE, None), None);
+    assert!(says.invite.is_some(), "one this device has not spent");
+    let with_no_invite = Pass {
+        invite: None,
+        ..says.clone()
+    };
+    assert_eq!(
+        brings(HERE, Some(says.clone())),
+        Some(with_no_invite.linked())
+    );
+    assert_eq!(
+        brings(ON_THE_WIFI, Some(says)).as_deref(),
+        Some(ON_THE_WIFI)
+    );
 }
 
 #[gpui_kit::test]
@@ -419,7 +501,10 @@ fn at_its_address(
         Ok(backend::NodeStatus {
             network: founded_by(FIRST).network,
             genesis: founded_by(FIRST).genesis(),
-            roles: abi::Roles::from_iter([(abi::role::VALIDATORS, "valset")]),
+            roles: abi::Roles::from_iter([
+                (abi::role::VALIDATORS, "valset"),
+                (abi::role::HALO, "halo"),
+            ]),
             ..status(7)
         })
     });
@@ -449,10 +534,16 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
     let is_found = Rc::new(Cell::new(false));
     let says = is_found.clone();
     let plays = |session: &mut Session| {
-        session.found_through(move || std::future::ready(Some(says.get())).boxed_local());
+        session.ways_through(move || {
+            let ways = WaysThere {
+                by_link: says.get(),
+                ..WaysThere::default()
+            };
+            std::future::ready(Some(ways)).boxed_local()
+        });
     };
     let (_session, lets_in) = at_its_address(card(false), plays, cx);
-    let writes_a_link = || link_into(&networks(), URL, Lets::OwnDevice).is_some();
+    let writes_a_link = || link_of_a_device(URL).is_some();
     let founding = founded_by(FIRST);
     let chain = crate::runtime::chain_named(&founding.network, &founding.genesis());
     assert_eq!(networks()[0].chain(), Some(chain));
@@ -466,7 +557,7 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
     assert_eq!(lets_in.get(), 1);
 
     is_found.set(false);
-    written("valset");
+    written("halo");
     cx.run_until_parked();
     assert!(!writes_a_link(), "the network took it back");
 }
@@ -481,7 +572,7 @@ fn says_where_it_is(asked: &Rc<Cell<usize>>) -> impl FnOnce(&mut Session) + use<
     };
     let count = asked.clone();
     move |session| {
-        session.found_through(|| std::future::ready(None).boxed_local());
+        session.ways_through(|| std::future::ready(None).boxed_local());
         let nobody = crate::contract::os().reader().public_key();
         session.whereabouts_through(move |client| {
             count.set(count.get() + 1);
@@ -523,5 +614,5 @@ fn a_device_asks_where_the_computer_is_of_a_network_that_lists_nobody_and_is_let
     let (_session, lets_in) = at_its_address(lists_nobody, plays, cx);
     assert_eq!(asked.get(), 1);
     assert_eq!(lets_in.get(), 1);
-    assert!(link_into(&networks(), URL, Lets::OwnDevice).is_some());
+    assert!(link_of_a_device(URL).is_some());
 }

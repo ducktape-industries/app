@@ -7,7 +7,7 @@ use super::row::{self, Line, Row};
 use super::sheet::{self, Sheet};
 use super::{Page, Root, about, account, direct, home, join, networks, notifications};
 use ducktape_host::a11y;
-use ducktape_host::backend::{ShortLink, has_address};
+use ducktape_host::backend::{Lead, has_address};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
@@ -187,7 +187,7 @@ impl Root {
             .iter()
             .map(|its| row::of_a_program(its, palette, cx));
         let refused = network.current() && self.drawn.heading(cx).refused();
-        let link = drawn.known.link_of(network.node());
+        let lead = drawn.known.lead_to(network.node());
         let body = look::scrolls("network", say!(t, network), palette)
             .flex_1()
             .pb(ends_above)
@@ -195,7 +195,7 @@ impl Root {
             .children(refused.then(|| ask_again(palette, cx)))
             .children(switch(&network, &going, palette, cx))
             .child(div().h(px(1.)).bg(palette.border()))
-            .children(link.map(|link| by_link(&link, palette, cx)))
+            .children(lead.lead().map(|lead| leads_there(lead, palette, cx)))
             .children(notifications::whole(&network, palette, cx))
             .children(programs)
             .children(network.verifying.map(|on| verify(on, palette, cx)))
@@ -392,14 +392,14 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
         .child(alert)
 }
 
-/// The network's link, which a press copies, and what it does for whoever it is given to.
-fn by_link(short: &ShortLink, palette: Palette, cx: &Context<Root>) -> Div {
+/// What leads any device to the network, which a press copies, and what it does for whoever it is given to.
+fn leads_there(lead: &Lead, palette: Palette, cx: &Context<Root>) -> Div {
     let t = Tongue::of(cx);
-    let link = short.link.clone();
+    let link = lead.to.clone();
     let row = Row::new(
-        "network/by-link",
+        "network/leads-there",
         "icons/link.svg",
-        ShortLink::title(t),
+        lead.title(t),
         palette,
     )
     .under(Words::as_is(link.clone()))
@@ -411,7 +411,7 @@ fn by_link(short: &ShortLink, palette: Palette, cx: &Context<Root>) -> Div {
         .py(px(look::gap::LG))
         .border_b_1()
         .border_color(palette.border())
-        .says("network/by-link/said", short.does(t));
+        .says("network/leads-there/said", lead.does(t));
     div().child(row).child(said)
 }
 

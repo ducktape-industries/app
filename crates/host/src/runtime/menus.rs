@@ -37,10 +37,24 @@ impl ProgramRow {
     }
 }
 
+/// A page of one program's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub program: &'static str,
+    pub route: &'static str,
+}
+
+/// The place where a computer comes in, in the view of the network's computers.
+const ADDS_A_COMPUTER: &str = "add";
+
 /// What the programs of one network put in the app's places.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placed {
     pub rows: Vec<ProgramRow>,
+    /// Where somebody else is let in, where the accounts' view has such a place.
+    pub invites: Option<Page>,
+    /// Where a computer without the app comes in, where the computers' view has such a place.
+    pub adds_a_computer: Option<Page>,
     /// What the view in the sidebar says of itself.
     pub sidebar_help: Vec<Help>,
     /// What every other view adds, in the order of its rows.
@@ -76,6 +90,8 @@ impl Network {
             |row: &RailRow| self.faces.of(row.program).is_some() || self.failed(row.program);
         let mut placed = Placed {
             all_read: roster.was_read() && rail.iter().all(is_read),
+            invites: page_in(roster, rail, abi::role::IDENTITY, identity::link::INVITES),
+            adds_a_computer: page_in(roster, rail, abi::role::HALO, ADDS_A_COMPUTER),
             ..Placed::default()
         };
         for row in settings.into_iter().chain(others) {
@@ -118,6 +134,16 @@ fn view_in<'a>(roster: &Roster, rail: &'a [RailRow], role: &str) -> Option<&'a R
     let program = roles.bound(role).ok()?;
     rail.iter()
         .find(|row| row.program == program && row.ships == Ships::View)
+}
+
+/// The page the view in `role` keeps at `route`, where it says it has one there.
+fn page_in(roster: &Roster, rail: &[RailRow], role: &str, route: &'static str) -> Option<Page> {
+    let view = view_in(roster, rail, role)?;
+    let is_there = view.places.iter().any(|place| place.route == route);
+    is_there.then_some(Page {
+        program: view.program,
+        route,
+    })
 }
 
 fn of_the_view(row: &RailRow, its: Row) -> ProgramRow {
@@ -200,6 +226,26 @@ mod tests {
 
     fn row(name: &str, route: Option<&str>) -> (String, Option<String>) {
         (name.to_owned(), route.map(str::to_owned))
+    }
+
+    #[test]
+    fn a_place_of_the_app_leads_to_a_page_only_where_the_view_in_that_role_has_it() {
+        const HAS_THEM: &[(&str, &str)] =
+            &[("places", "invites icons/a.svg Invites,add icons/a.svg Add,")];
+        const NAMES: &[(&str, &str)] = &[("name", "Computers")];
+        let accounts = "menus-tests-accounts";
+        let computers = "menus-tests-computers";
+        let roles = [
+            (abi::role::IDENTITY, accounts),
+            (abi::role::HALO, computers),
+        ];
+        let its = placed(&roles, &[(accounts, HAS_THEM), (computers, HAS_THEM)]);
+        let page = |program, route| Some(Page { program, route });
+        assert_eq!(its.invites, page(accounts, "invites"));
+        assert_eq!(its.adds_a_computer, page(computers, "add"));
+
+        let its = placed(&roles, &[("menus-tests-older", NAMES)]);
+        assert_eq!((its.invites, its.adds_a_computer), (None, None));
     }
 
     #[test]

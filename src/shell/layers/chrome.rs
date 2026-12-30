@@ -3,7 +3,8 @@
 //! signed in, and Settings along its foot), or, where that has no room or no program to
 //! show (`layouts::drawn`), a bar across the top (the programs as tabs, Search (⌘K), then
 //! the same buttons); and the menus
-//! hanging from its buttons (`menus.rs`, `bell.rs`). In the Headless layout a
+//! hanging from its buttons (`menus.rs`, `bell.rs`), and what leads to the network,
+//! under its name (`leads_in.rs`). In the Headless layout a
 //! pop-out's header carries the bell, the node's status and the account
 //! (`header`), their menus hanging in that window. `Chrome` itself is thin
 //! and uncached: it lays out its parts (`part.rs`), each a cached view over
@@ -44,6 +45,7 @@ use gpui_kit::*;
 
 mod bell;
 mod fitted;
+mod leads_in;
 mod menus;
 mod network_rail;
 mod part;
@@ -69,6 +71,8 @@ enum Hang {
     From(Anchor),
     /// Beside a rail tile, whatever the layout.
     Beside,
+    /// Under the network's name, whatever the layout.
+    Under,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -382,7 +386,6 @@ impl Chrome {
     fn alone_card(
         &self,
         id: &'static str,
-        role: Role,
         name: Words,
         body: impl IntoElement,
         ink: &Ink,
@@ -395,10 +398,10 @@ impl Chrome {
             .overflow_y_scroll()
             .child(body);
         let reads = crate::a11y::scrolls(reads, Role::Group, name.clone(), ink.ink);
-        div()
+        let card = div()
             .id(id)
             .debug_selector(move || id.to_owned())
-            .control(role, name)
+            .control(Role::Dialog, name)
             .track_focus(&self.menu)
             .capture_key_down(cx.listener(Self::arrows_walk_the_menu))
             .size_full()
@@ -406,8 +409,8 @@ impl Chrome {
             .flex_col()
             .bg(ink.bg)
             .text_color(ink.ink)
-            .child(reads)
-            .into_any_element()
+            .child(reads);
+        crate::a11y::modal(card).into_any_element()
     }
 
     fn in_a_view(&self, _: &App) -> bool {
@@ -487,7 +490,7 @@ impl Chrome {
         });
         let (anchor, corner) = match (self.menus_rise(cx), hang) {
             (_, Hang::Beside) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
-            (false, Hang::From(Anchor::TopLeft)) => {
+            (_, Hang::Under) | (false, Hang::From(Anchor::TopLeft)) => {
                 (Anchor::TopLeft, corner.bottom(px(-5.)).left_0())
             }
             (false, Hang::From(anchor)) => (anchor, corner.bottom(px(-5.)).right_0()),
@@ -537,7 +540,11 @@ impl Chrome {
             id,
             Role::Dialog,
             name,
-            Hang::From(Anchor::TopRight),
+            match (which, self.drawn.read(cx).get().bar.layout) {
+                (Popover::LeadsIn, DrawnLayout::Bar) => Hang::Beside,
+                (Popover::LeadsIn, _) => Hang::Under,
+                _ => Hang::From(Anchor::TopRight),
+            },
             width,
             body,
             ink,
@@ -712,7 +719,7 @@ impl Chrome {
             "network-switcher",
             say!(Tongue::of(cx), network_network, network = bar.network),
             open,
-            Some(accesskit::HasPopup::Menu),
+            Some(accesskit::HasPopup::Dialog),
             self.toggle(Overlay::Network),
             ink,
         )

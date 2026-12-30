@@ -129,6 +129,7 @@ fn the_desk_and_what_opens_over_it_speak_korean(cx: &mut TestAppContext) {
         Some(Overlay::Spotlight),
         Some(Overlay::Approve),
         Some(Overlay::Network),
+        Some(Overlay::Menu(Popover::LeadsIn)),
         Some(Overlay::Menu(Popover::Account)),
         Some(Overlay::Menu(Popover::Notifications)),
         Some(Overlay::Menu(Popover::Node)),

@@ -44,6 +44,12 @@ impl Props {
         Self { halo, ..self }
     }
 
+    /// Tells the views what leads any device to their network, as the app shows it.
+    pub fn with_lead(mut self, lead: Option<wire::methods::Lead>) -> Self {
+        self.session.lead = lead;
+        self
+    }
+
     pub(super) fn halo(&self) -> Option<wire::methods::HaloDoor> {
         self.halo.clone()
     }
@@ -90,6 +96,7 @@ pub fn props(
             account: account.flatten(),
             endpoint: endpoint.into(),
             runs_as: Vec::new(),
+            lead: None,
         },
         account_learned: account.is_some(),
         names: Arc::default(),

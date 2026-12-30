@@ -89,6 +89,8 @@ pub mod person_keys;
 #[cfg(feature = "ui")]
 pub mod platform;
 #[cfg(feature = "ui")]
+pub mod qr;
+#[cfg(feature = "ui")]
 pub mod render;
 pub mod runner;
 pub mod runtime;
