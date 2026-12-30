@@ -11,6 +11,8 @@ use futures::FutureExt as _;
 use halo::Verdict;
 use halo::nat::{Internet, Kind, Router};
 use noded_client::ways::Opener as _;
+use quinn::AsyncUdpSocket as _;
+use quinn::udp::Transmit;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;
@@ -228,7 +230,11 @@ impl Phone {
 }
 
 fn away(internet: &Internet) -> impl Fn() -> io::Result<Sockets> + Clone + Send + 'static + use<> {
-    let router = Router::new(Kind::Cone, AWAY, internet);
+    leaves_by(Router::new(Kind::Cone, AWAY, internet))
+}
+
+/// Each socket at a port of its own, `HALO` the first.
+fn leaves_by(router: Arc<Router>) -> impl Fn() -> io::Result<Sockets> + Clone + Send + 'static {
     let port = Arc::new(AtomicU64::new(HALO.into()));
     move || {
         let port = port.fetch_add(1, Ordering::Relaxed);
@@ -240,6 +246,14 @@ fn away(internet: &Internet) -> impl Fn() -> io::Result<Sockets> + Clone + Send 
 }
 
 fn phone(context: &runtime::Context, internet: &Internet, network: Network) -> Phone {
+    phone_on(context, away(internet), network)
+}
+
+fn phone_on(
+    context: &runtime::Context,
+    sockets: impl Fn() -> io::Result<Sockets> + Clone + Send + 'static,
+    network: Network,
+) -> Phone {
     let (opens, opened) = mpsc::unbounded_channel();
     let (learned, known) = watch::channel(network);
     let (card, shown) = watch::channel(None);
@@ -253,7 +267,7 @@ fn phone(context: &runtime::Context, internet: &Internet, network: Network) -> P
     };
     let context = context.child("phone");
     let identity = PrivateKey::from_seed(PHONE);
-    tokio::spawn(kept(context, identity, bound, away(internet), report));
+    tokio::spawn(kept(context, identity, bound, sockets, report));
     let opener = Ways {
         opens,
         reported: reported.clone(),
@@ -305,6 +319,43 @@ fn a_device_let_in_by_one_computer_opens_the_network_by_another_that_runs_it_now
         answered(&mut phone.opener.open().await.unwrap()).await;
         phone.reported.wait_for(linked).await.unwrap();
         assert_eq!(phone.named(), testkit::computer(OTHER_COMPUTER));
+    });
+}
+
+#[test]
+fn a_phone_told_where_the_computer_is_sets_out_by_a_socket_that_computer_never_sent_to() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let _meeting = meeting(&context, &internet);
+        let knocks = Router::new(Kind::Open, HOME, &internet).behind(HALO);
+        let knocks = knocks.unwrap();
+        let carrier = Router::new(Kind::Carrier, AWAY, &internet);
+        let let_in = let_in_by(FIRST_COMPUTER);
+        let mut phone = phone_on(&context, leaves_by(carrier), let_in.clone());
+        let nowhere = |now: &Reaching| matches!(now, Reaching::Nowhere(_));
+        let was = phone.reported.wait_for(nowhere).await.unwrap().clone();
+        let sent = knocks.try_send(&Transmit {
+            destination: (AWAY, HALO).into(),
+            ecn: None,
+            contents: b"first",
+            segment_size: None,
+            src_ip: None,
+        });
+        sent.unwrap();
+        let elsewhere = Router::new(Kind::Open, BESIDE, &internet);
+        knocks.moves_behind(&elsewhere).unwrap();
+
+        let held = Held::default();
+        held.take(PHONE);
+        let _home = computer(&context, &internet, FIRST_COMPUTER, &held).await;
+        phone.learned.send_replace(Network {
+            computers: vec![is_at(FIRST_COMPUTER, HOME)],
+            ..let_in
+        });
+        let is_elsewhere = |now: &Reaching| *now != Reaching::Seeking && *now != was;
+        let came_to = phone.reported.wait_for(is_elsewhere);
+        assert_eq!(*came_to.await.unwrap(), Reaching::Linked);
+        answered(&mut phone.opener.open().await.unwrap()).await;
     });
 }
 

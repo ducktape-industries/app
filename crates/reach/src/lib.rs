@@ -44,6 +44,9 @@ const PIPED_BYTES: usize = 8 * 1024;
 pub struct Node {
     pub base: String,
     pub access: Access,
+    /// Where it said it is on the internet. It is dialed there before its coordinators introduce this device, since some
+    /// carriers lose what a phone sends to an address that sent to it first.
+    pub at: Vec<String>,
     /// Each says why the node should take this device: the next is said once it turned one down.
     pub proofs: Vec<Vec<u8>>,
 }
@@ -722,6 +725,7 @@ async fn tended(
                     *nth = 0;
                     let learned = known.borrow_and_update();
                     halo.prove(node, learned.proofs.first().cloned());
+                    halo.peer_at(node, learned.at.clone());
                     introducers = seats(&learned.access.coordinators);
                 }
             }
@@ -738,6 +742,7 @@ struct Asking {
 
 fn asking(halo: &Halo, node: &PublicKey, known: &Node, nth: usize) -> Asking {
     halo.prove(node, known.proofs.get(nth).cloned());
+    halo.peer_at(node, known.at.clone());
     halo.coordinate(seats(&known.access.coordinators));
     Asking {
         coordinators: known.access.coordinators.clone(),
@@ -769,7 +774,8 @@ async fn met(
         if declined && asking.another_proof {
             return false;
         }
-        let named = unmet.iter().map(|(key, step)| (at(key), *step));
+        let coordinators = unmet.iter().filter(|(key, _)| key != node);
+        let named = coordinators.map(|(key, step)| (at(key), *step));
         let was_offline = began_offline || noded_client::is_offline();
         report.send_replace(came_to(named.collect(), was_offline));
         let _ = changes.changed().await;

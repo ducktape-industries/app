@@ -2083,8 +2083,8 @@ impl Session {
         if moved {
             self.hear_door(cx);
         }
-        let is_a_new_link = moved && *now == Reaching::Linked;
-        if is_a_new_link {
+        let has_come_to_an_end = moved && *now != Reaching::Seeking;
+        if has_come_to_an_end {
             self.asks_where = None;
             self.vouch(cx);
         }

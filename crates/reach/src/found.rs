@@ -6,7 +6,6 @@
 
 mod beside;
 
-use std::convert::Infallible;
 use std::future::pending;
 
 use abi::role::halo::Coordinator;
@@ -221,7 +220,7 @@ pub(crate) async fn kept(
                 None
             }
             () = accepting(&mut opened, &halo, &to, &report) => return,
-            never = led(&halo, &mut known, &to, &report, &card) => match never {},
+            () = led(&halo, &mut known, &to, &report, &card) => None,
             next = outlived(&again, &halo, &to, &latest, &report, &mut another) => Some(next),
         };
         report.send_replace(Reaching::Seeking);
@@ -265,15 +264,21 @@ struct Way<'a> {
     report: &'a watch::Sender<Reaching>,
 }
 
+/// Leads to the network by `halo` until other computers are known, or other addresses of them, than as it set out: a
+/// halo of its own dials those first, before the computers hear of this device ([`Node::at`]).
 async fn led(
     halo: &Arc<Halo>,
     known: &mut watch::Receiver<Network>,
     to: &To,
     report: &watch::Sender<Reaching>,
     card: &watch::Sender<Option<ItsCard>>,
-) -> Infallible {
+) {
+    let set_out_to = known.borrow().computers.clone();
     loop {
         let network = known.borrow_and_update().clone();
+        if network.computers != set_out_to {
+            return;
+        }
         let way = Way {
             halo,
             network: &network,
@@ -342,7 +347,8 @@ async fn led(
                 way.stays(computer, known).await;
             }
             Err(unmet) if turned_down(&unmet) => way.named(&located, known).await,
-            Err(unmet) => {
+            Err(mut unmet) => {
+                unmet.retain(|(key, _)| key != computer);
                 let unreached = unmet.iter().filter(|(_, step)| *step == Unmet::Unreached);
                 let unreached: Vec<_> = unreached.map(|(key, _)| key.clone()).collect();
                 let now = way.came_to(&unmet);

@@ -210,8 +210,8 @@ impl Session {
         }));
     }
 
-    /// Asks the node in hand where its computer is, once over each link to it, where no introducer leads to its network
-    /// and an account there holds `key`: that is where this device goes next time.
+    /// Asks the node in hand where its computer is, once for each time a link to it came up or did not, where an account
+    /// there holds `key`: that is where this device goes from then on.
     pub(super) fn asks_where_it_is(
         &mut self,
         seat: &backend::NetworkSeat,
@@ -220,8 +220,8 @@ impl Session {
     ) {
         let known = self.known.read(cx).get();
         let is_on_it = known.account_of(seat.chain(), key).is_some() && !self.is_outside(cx);
-        let is_gone_to = by_link::is_gone_to_unintroduced(&known.networks, seat.chain());
-        let is_to_be_asked = is_on_it && is_gone_to && self.asks_where.is_none();
+        let has_a_card = by_link::has_a_card(&known.networks, seat.chain());
+        let is_to_be_asked = is_on_it && has_a_card && self.asks_where.is_none();
         if !is_to_be_asked {
             return;
         }

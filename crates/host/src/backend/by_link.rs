@@ -1,12 +1,13 @@
 //! The networks this device opens by their link, read off their records (`networks`) for its reach to find: by the link
 //! itself until an account there let in the key the device links by, and from then on at every node it knows of them.
 //! A link opened makes a node of the network whose URL no address answers, `https://<label>-<salt>.invalid`. A network
-//! that lists no introducer is gone to at the addresses known of its `computers`.
+//! that lists no introducer is gone to at the addresses known of its `computers`, and one that lists some at where its
+//! computer said it is on the internet too.
 
 mod computers;
 
 use abi::role::halo::Coordinator;
-use ducklink::{Brings, ChainId, Lets, NetworkLink};
+use ducklink::{Brings, ChainId, Computer, Lets, NetworkLink};
 use ducktape_locale::Phrase;
 use ducktape_reach::{Base, ItsCard, Network};
 use finding::{Card, GoesBy, Known, Sought};
@@ -27,6 +28,7 @@ use super::reach::{links_by, looked_up};
 use super::{BareLink, NetworkSeat, RpcClient, ShortLink};
 
 pub use computers::note_whereabouts;
+pub(super) use computers::outside_at;
 
 const SCHEME: &str = "https://";
 /// What the key a device links by is called among the keys of its account.
@@ -111,19 +113,38 @@ fn network_of(record: &NetworkRecord) -> Option<(String, Network)> {
     let card = card_of(record);
     let introducers = introducers_of(record, card.as_ref());
     let let_in = record.by_link.let_in_by.is_some();
-    let is_introduced = let_in && !introducers.is_empty();
+    let computer = card.map(|card| card.computer);
+    let introduced_to = (computer.as_ref()).filter(|_| let_in && !introducers.is_empty());
     let name = id.authority();
     let network = Network {
         sought: sought(record, link_of(record), id),
-        introducers,
-        computers: match is_introduced {
-            true => Vec::new(),
-            false => computers::gone_to(record),
+        computers: match introduced_to {
+            Some(computer) => on_the_internet(record, computer).into_iter().collect(),
+            None => gone_to(record, &introducers),
         },
-        computer: card.and_then(|card| card.computer.try_into().ok()),
+        introducers,
+        computer: computer.and_then(|computer| computer.try_into().ok()),
         let_in,
     };
     Some((name, network))
+}
+
+/// The computer of the network of `record` that let this device in, where it said it is on the internet.
+fn on_the_internet(record: &NetworkRecord, computer: &[u8]) -> Option<Computer> {
+    let at = outside_at(record, computer);
+    (!at.is_empty()).then(|| Computer {
+        key: computer.to_vec(),
+        at,
+    })
+}
+
+/// The computers this device goes to itself on the network of `record` before one of them let it in: where its
+/// `introducers` lead there, only those its link names.
+fn gone_to(record: &NetworkRecord, introducers: &[Coordinator]) -> Vec<Computer> {
+    match introducers.is_empty() {
+        true => computers::gone_to(record),
+        false => computers::named(record),
+    }
 }
 
 /// Whoever the link that opened the network of `record` names, else whom its `card` lists, which may be nobody. Before
@@ -147,8 +168,14 @@ fn lists_nobody(record: &NetworkRecord) -> Option<bool> {
     Some(card_of(record)?.coordinators.list.is_empty())
 }
 
+/// Whether a computer of `chain` gave its card here, which says whose word on where that computer is counts.
+pub fn has_a_card(records: &[NetworkRecord], chain: &str) -> bool {
+    let record = (records.iter()).find(|record| record.chain().as_deref() == Some(chain));
+    record.is_some_and(|record| record.by_link.card.is_some())
+}
+
 /// Whether a device goes to the computers of `chain` itself, since the network lists nobody who introduces it.
-pub fn is_gone_to_unintroduced(records: &[NetworkRecord], chain: &str) -> bool {
+fn is_gone_to_unintroduced(records: &[NetworkRecord], chain: &str) -> bool {
     let record = (records.iter()).find(|record| record.chain().as_deref() == Some(chain));
     record.and_then(lists_nobody) == Some(true)
 }
@@ -330,7 +357,10 @@ pub fn lets_in_next(records: &[NetworkRecord], chain: &str, key: &str) -> Option
     let record = (records.iter()).find(|record| record.chain().as_deref() == Some(chain))?;
     let is_let_in = record.by_link.let_in_by.as_deref() == Some(key);
     let card = card_of(record)?;
-    let is_led_to = record.by_link.found || computers::goes_to(record, &card.computer);
+    let introducers = introducers_of(record, Some(&card));
+    let goes_itself =
+        (gone_to(record, &introducers).iter()).any(|known| known.key == card.computer);
+    let is_led_to = record.by_link.found || goes_itself;
     let id = id_of(record).filter(|_| is_led_to && !is_let_in)?;
     Some(id.authority())
 }

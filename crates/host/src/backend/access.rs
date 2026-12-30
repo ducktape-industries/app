@@ -10,7 +10,8 @@ use noded_client::hex::{hex_decode, hex_encode};
 
 use super::by_link;
 use super::networks::{
-    Access, NetworkRecord, access_of, add_unreached, edit_networks, keep_access, networks,
+    Access, NetworkRecord, NodeRecord, access_of, add_unreached, edit_networks, keep_access,
+    networks,
 };
 
 /// One node's access info as this device holds it.
@@ -19,6 +20,8 @@ pub struct HeldAccess {
     pub url: String,
     pub pass: Pass,
     pub proof: Option<Vec<u8>>,
+    /// Where the node said it is on the internet, its halo's `host:port` at each address there.
+    pub at: Vec<String>,
     halo: Option<String>,
 }
 
@@ -40,22 +43,28 @@ pub fn held_access() -> Vec<HeldAccess> {
 
 /// The access info the nodes of `records` hold.
 pub fn held_in(records: &[NetworkRecord]) -> Vec<HeldAccess> {
-    (records.iter().flat_map(|record| &record.nodes))
-        .filter_map(|node| read(&node.url, node.access.as_ref()?))
-        .collect()
+    let of_each = |record: &NetworkRecord| -> Vec<HeldAccess> {
+        let nodes = record.nodes.iter();
+        nodes.filter_map(|node| read(record, node)).collect()
+    };
+    records.iter().flat_map(of_each).collect()
 }
 
-fn read(url: &str, held: &Access) -> Option<HeldAccess> {
+fn read(record: &NetworkRecord, node: &NodeRecord) -> Option<HeldAccess> {
+    let held = node.access.as_ref()?;
+    let pass = Pass::read(&held.pass).ok()?;
     Some(HeldAccess {
-        url: url.to_owned(),
-        pass: Pass::read(&held.pass).ok()?,
+        url: node.url.clone(),
+        at: by_link::outside_at(record, &pass.signed.access.node),
+        pass,
         proof: (held.proof.as_ref()).and_then(|proof| hex_decode(proof).ok()),
         halo: held.halo.clone(),
     })
 }
 
 fn held_at(records: &[NetworkRecord], url: &str) -> Option<HeldAccess> {
-    read(url, access_of(records, url)?)
+    let mut held = held_in(records).into_iter();
+    held.find(|held| held.url == url)
 }
 
 /// Takes `fresh` for the known node at `url`: whole when none is held, else only the same node key's

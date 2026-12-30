@@ -1,5 +1,6 @@
 //! A computer this device goes to itself, at the addresses it knows of it: from a network both are on, where nobody
-//! introduces the two. It says of its network what an introducer would, by a card of its own (`card_of`).
+//! introduces the two, or where it is on the internet. It says of its network what an introducer would, by a card of its
+//! own (`card_of`).
 
 use noded_client::Client;
 use noded_client::endpoint::UNADDRESSED;

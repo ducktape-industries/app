@@ -84,7 +84,7 @@ pub struct ByLink {
     /// Whether an introducer finds the network by its link, as its computers last said, or as one that led this device
     /// there showed.
     pub found: bool,
-    /// The computers this device goes to itself where no introducer leads there (`backend/by_link/computers.rs`).
+    /// Where the network's computers are, as they or a link said (`backend/by_link/computers.rs`).
     pub computers: Vec<KnownComputer>,
 }
 

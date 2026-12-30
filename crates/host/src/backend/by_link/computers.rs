@@ -1,6 +1,6 @@
-//! Where the computers of a network are that no introducer leads to, kept in its record: as an invitation named them, and
-//! as each of them said itself once this device was on it. Anybody writes an invitation, so what one says leads this
-//! device alone, which asks whoever it finds there for its card first (`ducktape_reach`).
+//! Where the computers of a network are, kept in its record: as an invitation named them, and as each of them said itself
+//! once this device was on it. Anybody writes an invitation, so what one says leads this device alone, which asks whoever
+//! it finds there for its card first (`ducktape_reach`).
 
 use ducklink::Computer;
 use noded_client::hex::{hex_decode, hex_encode};
@@ -19,9 +19,17 @@ pub(super) fn gone_to(record: &NetworkRecord) -> Vec<Computer> {
     })
 }
 
-/// Whether this device goes to `computer` itself on the network of `record`.
-pub(super) fn goes_to(record: &NetworkRecord, computer: &[u8]) -> bool {
-    gone_to(record).iter().any(|known| known.key == computer)
+/// The same as the link this device was given names them.
+pub(super) fn named(record: &NetworkRecord) -> Vec<Computer> {
+    each_at(record, |known| known.named.clone())
+}
+
+/// Where `computer` said it is on the internet. Where it is on its own network stays out: from another one, that is some
+/// stranger's address.
+pub(in crate::backend) fn outside_at(record: &NetworkRecord, computer: &[u8]) -> Vec<String> {
+    let outside = each_at(record, |known| known.outside.clone());
+    let mut its_own = outside.into_iter().filter(|known| known.key == computer);
+    its_own.next().map(|known| known.at).unwrap_or_default()
 }
 
 /// The same as a link of this device names them: only where each said it is itself. Links are passed on, so where a

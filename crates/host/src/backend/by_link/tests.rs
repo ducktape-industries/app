@@ -1,4 +1,5 @@
-use ducklink::Computer;
+use commonware_cryptography::Signer as _;
+use commonware_cryptography::ed25519::PrivateKey;
 use finding::testkit::{self, FIRST, SECOND, founded_by};
 use node_seal::invite::Invite;
 use noded_client::wire::Whereabouts;
@@ -6,7 +7,9 @@ use noded_client::wire::Whereabouts;
 use super::*;
 use crate::backend::known_by::note_card;
 use crate::backend::networks::Access;
-use crate::backend::{Holder, RecentEndpoint, forget_endpoint, note_account, note_endpoint};
+use crate::backend::{
+    Holder, RecentEndpoint, forget_endpoint, held_access, note_access, note_account, note_endpoint,
+};
 
 const ADDRESS: &str = "http://10.0.0.7:8080";
 const BY_ACCESS: &str = "https://ab.cd.invalid";
@@ -360,7 +363,38 @@ fn a_network_that_lists_nobody_is_gone_to_where_its_computer_says_it_is() {
     note_card(&genesis(), &card_of_a_listed_introducer());
     let network = the_one().network;
     assert_eq!(network.introducers, [default_introducer()]);
-    assert_eq!(network.computers, [], "that one says where they are");
+    assert_eq!(
+        network.computers,
+        [at(&[ROUTER])],
+        "that one says whether the two are on the same network"
+    );
+}
+
+#[test]
+fn a_node_held_by_its_access_info_is_dialed_where_it_said_it_is_on_the_internet_and_stays_held_so()
+{
+    reached(ADDRESS);
+    on_an_account(ADDRESS);
+    note_card(&genesis(), &card_of_a_listed_introducer());
+    let node = PrivateKey::from_seed(1);
+    let access = node_seal::reach::Access {
+        node: testkit::computer(1).try_into().unwrap(),
+        chain: chain(),
+        coordinators: Vec::new(),
+        sequence: 1,
+    };
+    let pass = node_seal::reach::Pass {
+        signed: access.sign(&node),
+        invite: None,
+    };
+    assert!(note_access(ADDRESS, pass));
+    let is_dialed_at = || held_access()[0].at.clone();
+    assert!(is_dialed_at().is_empty());
+
+    assert!(note_whereabouts(&chain(), &is_at(WIFI)));
+    assert_eq!(is_dialed_at(), [ROUTER]);
+    assert_eq!(lets_in_next(&networks(), &chain(), KEY), None);
+    assert_eq!(found_in(&networks()), []);
 }
 
 #[test]

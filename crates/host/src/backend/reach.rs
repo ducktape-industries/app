@@ -24,8 +24,7 @@ use super::{HeldAccess, NetworkRecord, NetworkSeat, RpcClient};
 use crate::contract::LOCAL_NETWORK_ON_A_MAC;
 
 struct Tended {
-    pass: Pass,
-    proof: Option<Vec<u8>>,
+    held: HeldAccess,
     reaching: watch::Receiver<Reaching>,
 }
 
@@ -36,7 +35,7 @@ impl Tended {
 
     /// Its link is open, and to the very node `pass` names.
     fn linked_to(&self, pass: &Pass) -> bool {
-        let (was, now) = (&self.pass.signed.access, &pass.signed.access);
+        let (was, now) = (&self.held.pass.signed.access, &pass.signed.access);
         self.linked() && was.node == now.node && was.chain == now.chain
     }
 }
@@ -179,43 +178,32 @@ fn tend_nodes(reach: &Reach, tended: &mut HashMap<String, Tended>, held: &[HeldA
     });
     for node in held {
         if let Some(was) = tended.get_mut(&node.url) {
-            let unchanged = was.pass == node.pass && was.proof == node.proof;
-            if unchanged {
+            if was.held == *node {
                 continue;
             }
             if was.linked_to(&node.pass) {
-                reach.learn(known(reach, &node.url, &node.pass, node.proof.as_deref()));
-                was.pass = node.pass.clone();
-                was.proof = node.proof.clone();
+                reach.learn(known(reach, node));
+                was.held = node.clone();
                 continue;
             }
         }
         let now = Tended {
-            pass: node.pass.clone(),
-            proof: node.proof.clone(),
-            reaching: sought(reach, &node.url, &node.pass, node.proof.as_deref()),
+            held: node.clone(),
+            reaching: reach.reach(known(reach, node)),
         };
         tended.insert(node.url.clone(), now);
     }
 }
 
-fn sought(
-    reach: &Reach,
-    url: &str,
-    pass: &Pass,
-    proof: Option<&[u8]>,
-) -> watch::Receiver<Reaching> {
-    reach.reach(known(reach, url, pass, proof))
-}
-
 /// The account's proof is said before the invite's: an invite pasted twice, or one used up, never
 /// stands before a device whose account is there.
-fn known(reach: &Reach, url: &str, pass: &Pass, proof: Option<&[u8]>) -> Node {
-    let invited = pass.invited(&reach.key()).map(|proof| proof.write());
+fn known(reach: &Reach, held: &HeldAccess) -> Node {
+    let invited = held.pass.invited(&reach.key()).map(|proof| proof.write());
     Node {
-        base: url.to_owned(),
-        access: pass.signed.access.clone(),
-        proofs: proof.map(Vec::from).into_iter().chain(invited).collect(),
+        base: held.url.clone(),
+        access: held.pass.signed.access.clone(),
+        at: held.at.clone(),
+        proofs: held.proof.clone().into_iter().chain(invited).collect(),
     }
 }
 
@@ -237,7 +225,7 @@ pub fn renew(url: &str) {
     }
     let node = tended.nodes.get_mut(url);
     if let Some(was) = node.filter(|was| !was.linked()) {
-        was.reaching = sought(reach, url, &was.pass, was.proof.as_deref());
+        was.reaching = reach.reach(known(reach, &was.held));
     }
 }
 

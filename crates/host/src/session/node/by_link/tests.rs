@@ -417,24 +417,51 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
     assert!(!writes_a_link(), "the network took it back");
 }
 
-#[gpui_kit::test]
-fn a_device_asks_where_the_computer_is_of_a_network_that_lists_nobody_and_is_let_in_to_go_there(
-    cx: &mut TestAppContext,
-) {
+/// Has the node say where its computer is, and counts how often it is asked.
+fn says_where_it_is(asked: &Rc<Cell<usize>>) -> impl FnOnce(&mut Session) + use<> {
     let said = Whereabouts {
         computer: testkit::computer(1),
         inside: vec!["192.168.1.5:9000".to_owned()],
-        outside: Vec::new(),
+        outside: vec!["203.0.113.7:9000".to_owned()],
     };
-    let asked = Rc::new(Cell::new(0));
     let count = asked.clone();
-    let plays = |session: &mut Session| {
+    move |session| {
         session.found_through(|| std::future::ready(None).boxed_local());
         session.whereabouts_through(move || {
             count.set(count.get() + 1);
             std::future::ready(Some(said.clone())).boxed_local()
         });
-    };
+    }
+}
+
+#[gpui_kit::test]
+fn a_device_asks_where_the_computer_is_that_an_introducer_leads_to_as_often_as_a_link_there_came_up_or_did_not(
+    cx: &mut TestAppContext,
+) {
+    let way = reach::played(URL);
+    let asked = Rc::new(Cell::new(0));
+    let (_session, lets_in) = at_its_address(card(false), says_where_it_is(&asked), cx);
+    assert_eq!(asked.get(), 1);
+    let computers = &networks()[0].by_link.computers;
+    assert_eq!(computers[0].outside, ["203.0.113.7:9000"]);
+    assert_eq!(lets_in.get(), 0, "it goes on by what leads it there now");
+    for came_to in [
+        Reaching::Unmet(Vec::new()),
+        Reaching::Seeking,
+        Reaching::Linked,
+    ] {
+        way.send_replace(came_to);
+        cx.run_until_parked();
+    }
+    assert_eq!(asked.get(), 3);
+}
+
+#[gpui_kit::test]
+fn a_device_asks_where_the_computer_is_of_a_network_that_lists_nobody_and_is_let_in_to_go_there(
+    cx: &mut TestAppContext,
+) {
+    let asked = Rc::new(Cell::new(0));
+    let plays = says_where_it_is(&asked);
     let lists_nobody = testkit::card(&founded_by(FIRST), 1, FIRST, 1);
     let (_session, lets_in) = at_its_address(lists_nobody, plays, cx);
     assert_eq!(asked.get(), 1);

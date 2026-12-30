@@ -289,6 +289,7 @@ pub(crate) fn invited(home: &Home) -> Node {
     let shown = Pass::read(&home.invite).unwrap();
     Node {
         base: "https://home.invalid".to_owned(),
+        at: Vec::new(),
         proofs: Vec::from([shown.invited(&bytes(device)).unwrap().write()]),
         access: shown.signed.access,
     }
@@ -366,6 +367,23 @@ fn a_question_crosses_to_a_node_behind_a_router_with_nothing_but_its_invite() {
             Err(error) => panic!("no question crosses the link: {error}"),
         };
         answered(&mut way).await;
+    });
+}
+
+#[test]
+fn a_phone_whose_carrier_loses_its_answers_to_strangers_links_where_its_node_said_it_is() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let node = Node {
+            at: vec![format!("{HOME}:{HALO}")],
+            ..invited(&home)
+        };
+        let carried = move || Ok(behind(Kind::Carrier, AWAY, &internet));
+        let mut away = away(&context, node, carried);
+        let came_to = away.reported.wait_for(|now| *now != Reaching::Seeking);
+        assert_eq!(*came_to.await.unwrap(), Reaching::Linked);
+        answered(&mut away.opener.open().await.unwrap()).await;
     });
 }
 
