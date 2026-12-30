@@ -10,8 +10,8 @@ use super::{
     reuse::{Answer, Around, ClippedView, LaidAside, Painted, Prepainted, Reach},
 };
 use crate::{
-    AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, IsZero, Pixels, Point,
-    ScaledPixels, Size, add_apart,
+    AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, IsZero, LayoutId, Pixels,
+    Point, ScaledPixels, Size, add_apart,
     key_dispatch::{Clip, GraftedNodes},
     numbered::Number,
     scene::Placed,
@@ -832,6 +832,7 @@ impl Window {
         let Some(state) = self.kept_view(&place.id) else {
             return;
         };
+        let root = state.layout_root();
         let (Some(prepainted), Some(painted)) = (&mut state.prepainted, &mut state.painted) else {
             return;
         };
@@ -854,7 +855,7 @@ impl Window {
         painted.placed = place.painted.placed.clone();
         resized.paint(&mut painted.range.end);
 
-        let nodes = self.graft_records(&place, prepaint, paint);
+        let nodes = self.graft_records(&place, root, prepaint, paint);
         if !resized.is_as_it_was() {
             self.make_room(&place, &resized, &nodes);
         }
@@ -882,6 +883,7 @@ impl Window {
     fn graft_records(
         &mut self,
         place: &Place,
+        root: Option<LayoutId>,
         prepaint: Range<PrepaintStateIndex>,
         paint: Range<PaintIndex>,
     ) -> GraftedNodes {
@@ -900,7 +902,9 @@ impl Window {
         }
         last.moves.extend(next.moves.drain());
         last.moved.extend(next.moved.drain());
-        let nodes = last.dispatch_tree.graft(nodes, &mut next.dispatch_tree);
+        let nodes = last
+            .dispatch_tree
+            .graft(nodes, root, &mut next.dispatch_tree);
         last.take_answers(&mut next.answers);
 
         let hitboxes = was.start.hitboxes_index..was.end.hitboxes_index;

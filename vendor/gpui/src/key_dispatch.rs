@@ -455,8 +455,14 @@ impl DispatchTree {
 
     /// Puts the nodes of `part` in the place of those at `range`. The first one of `part` stands for
     /// the node they lie under, which is the one before `range`: that view was drawn where it stands,
-    /// so nothing has taken it from there.
-    pub fn graft(&mut self, range: Range<usize>, part: &mut Self) -> GraftedNodes {
+    /// so nothing has taken it from there. `root` is what the layout has that view by, where it is as
+    /// large as what it holds: it was laid out for this drawing, and may have come to another root.
+    pub fn graft(
+        &mut self,
+        range: Range<usize>,
+        root: Option<LayoutId>,
+        part: &mut Self,
+    ) -> GraftedNodes {
         for node in range.clone().map(DispatchNodeId) {
             let gone = self.nodes[node.0];
             if let Some(focus_id) = &gone.focus_id {
@@ -477,6 +483,9 @@ impl DispatchTree {
         let view = (self.more_of(grafted.under).view).get_or_insert_default();
         view.scrolled = scrolled;
         view.is_fitted = is_fitted;
+        if let Some((laid, root)) = self.nodes[grafted.under].laid.as_mut().zip(root) {
+            laid.id = root;
+        }
         if grafted.count != range.len() {
             let after =
                 (self.nodes[range.end..].iter_mut()).filter_map(|node| node.parent.as_mut());

@@ -416,7 +416,12 @@ Published sources and the Apache-2.0 license retained.
     and painted in its turn as if the one around it were drawn: it may be taken whole or around in the same
     way, and in the scene it is held where the last one of it was (`Placed::hold`).
     - Each view it is taken around is told where it is laid now, so one that changes later is drawn alone, as a
-      caret that blinks while the edge of its pane is dragged.
+      caret that blinks while the edge of its pane is dragged. The layout is asked for that by the root the
+      view has. One drawn alone may come to another, as the words of a link's card do when a second line is
+      read late. So the node of its element, which the view around it keeps, is told the new one as the part
+      is put in (`DispatchTree::graft`), and a view keeps one `KeptLayout` through all that it is laid out
+      as, so no layout around it holds a root it has no more. Such a root would still have a place, with
+      nothing around it, and the words of the card were drawn there, at the top of their row.
     - A view that was marked is drawn, and so is one whose own measured element was asked for another answer
       (`TaffyLayoutEngine::asked_itself`). One that was only asked again further in is not.
     - What lies between a view and one in it is not walked, so a view is drawn where that clips or turns the
@@ -606,6 +611,7 @@ Published sources and the Apache-2.0 license retained.
   `views_are_kept_around_views_that_are_kept_around_one_that_is_drawn`,
   `a_view_is_drawn_with_the_one_it_draws_some_of`,
   `a_view_moves_along_around_one_that_stays`,
+  `a_view_that_a_line_came_to_goes_where_the_one_kept_around_it_has_it`,
   `a_scroll_takes_along_a_view_kept_around_one_that_was_drawn`,
   `what_is_drawn_in_a_view_kept_around_it_hears_the_pointer_and_shows_a_change`,
   `what_changes_in_a_view_kept_around_it_is_drawn_alone`;

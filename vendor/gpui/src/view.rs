@@ -670,7 +670,7 @@ fn request_kept_layout(
             .filter(|layout| layout.inputs == inputs && !layout.kept.has_come_apart())
             .map(|layout| layout.kept.clone());
         if let Some(kept) = kept {
-            return request_layout_again(entity_id, global_id, kept, inputs, window, cx, render);
+            return request_layout_again(entity_id, kept, inputs, window, cx, render);
         }
     }
     if let Some(state) = window.element_state_mut::<Box<ViewElementState>>(global_id) {
@@ -709,7 +709,6 @@ fn request_kept_layout(
 /// alone holds it: what lies around it in that part then keeps its own layout too.
 fn request_layout_again(
     entity_id: EntityId,
-    global_id: &GlobalElementId,
     kept: Rc<KeptLayout>,
     inputs: Box<LayoutInputs>,
     window: &mut Window,
@@ -718,19 +717,13 @@ fn request_layout_again(
 ) -> (LayoutId, LaidOutView) {
     window.drawing_now(entity_id);
     let states = window.begin_layout_states();
-    let began = window.begin_layout_again(kept);
+    let began = window.begin_layout_again(kept.clone());
     let ((element, root), accessed) = cx.detect_accessed_entities(true, |cx| {
         let mut element = render(window, cx);
         let root = element.request_layout(window, cx);
         (element, root)
     });
-    let kept = window.end_layout_again(began, root, cx);
-    if let Some(state) = window.element_state_mut::<Box<ViewElementState>>(global_id) {
-        state.layout = Some(ViewLayout {
-            kept: kept.clone(),
-            inputs: inputs.clone(),
-        });
-    }
+    window.end_layout_again(began, root, cx);
     let fresh = FreshLayout {
         layout: ViewLayout { kept, inputs },
         accessed,
@@ -841,13 +834,10 @@ fn prepaint_view(
                     window.drawing_now(entity_id);
                     let kept = state.layout.as_ref().map(|layout| layout.kept.clone());
                     let stands = state.stands.as_deref();
-                    let ((element, kept), accessed) = cx.detect_accessed_entities(true, |cx| {
+                    let (element, accessed) = cx.detect_accessed_entities(true, |cx| {
                         let element = render(window, cx);
                         prepaint_rendered(entity_id, element, kept, stands, bounds, window, cx)
                     });
-                    if let Some((layout, kept)) = state.layout.as_mut().zip(kept) {
-                        layout.kept = kept;
-                    }
                     state.reads = Some(window.reads(accessed));
                     element
                 }
@@ -887,7 +877,7 @@ fn replay_or_begin(
 }
 
 /// Lays out and prepaints a view rendered only now, where it was given `bounds`: in the layout it
-/// kept, or in one of its own. Answers the layout that took the place of the one it kept, if one did.
+/// kept, or in one of its own.
 fn prepaint_rendered(
     entity_id: EntityId,
     mut element: AnyElement,
@@ -896,34 +886,34 @@ fn prepaint_rendered(
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
-) -> (AnyElement, Option<Rc<KeptLayout>>) {
+) -> AnyElement {
     if let Some(kept) = kept {
         if window.is_the_part(entity_id) {
-            let began = window.begin_layout_again(kept);
+            let began = window.begin_layout_again(kept.clone());
             let root = element.request_layout(window, cx);
-            let kept = window.end_layout_again(began, root, cx);
+            window.end_layout_again(began, root, cx);
             if window.fits_where_it_lay(&kept, stands, cx) {
                 element.prepaint(window, cx);
             }
-            return (element, Some(kept));
+            return element;
         }
         let began = window.begin_adoption(kept.clone());
         let root = element.request_layout(window, cx);
         if window.end_adoption(began, root, cx) {
             element.prepaint(window, cx);
-            return (element, None);
+            return element;
         }
         kept.comes_apart();
         window.draw_again(entity_id);
         if window.draws_alone() {
-            return (element, None);
+            return element;
         }
     }
     element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
     if !window.is_the_part(entity_id) || window.holds_all_it_draws() {
         element.prepaint_at(bounds.origin, window, cx);
     }
-    (element, None)
+    element
 }
 
 #[inline(never)]

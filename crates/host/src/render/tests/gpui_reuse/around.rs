@@ -292,3 +292,42 @@ fn what_changes_in_a_view_kept_around_it_is_drawn_alone(cx: &mut TestAppContext)
         is_drawn_as_a_whole_window_is(&mut native);
     }
 }
+
+/// A line that comes to a view with room for it changes nothing around the view, which has another root
+/// from then on.
+#[gpui_kit::test]
+fn a_view_that_a_line_came_to_goes_where_the_one_kept_around_it_has_it(cx: &mut TestAppContext) {
+    let lines = Rc::new(Cell::new(1));
+    let shown = lines.clone();
+    let inner = piece(cx, move |_, _| {
+        let lines = (0..shown.get()).map(|_| div().child("words"));
+        column().h(px(80.)).bg(blue()).shadow_sm().children(lines)
+    });
+    let outer = holding(&inner, cx, |inner| {
+        column().p(px(12.)).bg(green()).child(inner)
+    });
+    let around = holding(&outer, cx, |outer| {
+        column()
+            .pt(px(30.))
+            .pl(px(16.))
+            .child("over it")
+            .child(outer)
+    });
+    let (root, room) = in_a_room(&around, cx);
+    let mut native = open(&root, cx);
+    for wide in WIDTHS {
+        let before = renders([&around, &outer, &inner], &native);
+        lines.set(3 - lines.get());
+        change(&inner, &mut native);
+        room.set(wide);
+        change(&root, &mut native);
+        let after = renders([&around, &outer, &inner], &native);
+        is_drawn_as_a_whole_window_is(&mut native);
+        let [around_drawn, outer_drawn, inner_drawn] = before;
+        assert_eq!(
+            after,
+            [around_drawn, outer_drawn, inner_drawn + 2],
+            "{wide}"
+        );
+    }
+}

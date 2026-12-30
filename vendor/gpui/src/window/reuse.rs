@@ -2123,16 +2123,10 @@ impl Window {
         self.layout_engine.as_mut().unwrap().begin_again(kept)
     }
 
-    pub(crate) fn end_layout_again(
-        &mut self,
-        began: LayingAgain,
-        root: LayoutId,
-        cx: &mut App,
-    ) -> Rc<KeptLayout> {
+    pub(crate) fn end_layout_again(&mut self, began: LayingAgain, root: LayoutId, cx: &mut App) {
         let mut layout_engine = self.layout_engine.take().unwrap();
-        let kept = layout_engine.end_again(began, root, self, cx);
+        layout_engine.end_again(began, root, self, cx);
         self.layout_engine = Some(layout_engine);
-        kept
     }
 
     pub(crate) fn end_adoption(&mut self, began: LayingOut, root: LayoutId, cx: &mut App) -> bool {

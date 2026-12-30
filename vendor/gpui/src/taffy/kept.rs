@@ -43,19 +43,21 @@ impl LayoutOwner {
 }
 
 /// The layout nodes of one view, alive as long as its state, or the kept layout around it, holds
-/// them. A view that has not changed gives its root to the tree again instead of rendering.
+/// them. A view that has not changed gives its root to the tree again instead of rendering. One laid
+/// out again in its place goes on in the same kept layout, with the nodes and the root it has now, so
+/// what is around it holds no layout that the view has no more.
 pub(crate) struct KeptLayout {
-    owner: LayoutOwner,
-    root: LayoutId,
+    owner: Cell<LayoutOwner>,
+    root: Cell<LayoutId>,
     nodes: RefCell<Vec<NodeId>>,
-    within: Vec<Rc<KeptLayout>>,
+    within: RefCell<Vec<Rc<KeptLayout>>>,
     left: Rc<RefCell<Vec<NodeId>>>,
     came_apart: Cell<bool>,
 }
 
 impl KeptLayout {
     pub(crate) fn root(&self) -> LayoutId {
-        self.root
+        self.root.get()
     }
 
     /// Says that the nodes went to elements that came out otherwise. What they hold from then on is
@@ -66,7 +68,8 @@ impl KeptLayout {
 
     /// Whether the view can only be laid out anew, along with what is around it.
     pub(crate) fn has_come_apart(&self) -> bool {
-        let all_it_draws = self.within.iter().find(|kept| kept.root == self.root);
+        let within = self.within.borrow();
+        let all_it_draws = within.iter().find(|kept| kept.root == self.root);
         self.came_apart.get() || all_it_draws.is_some_and(|kept| kept.has_come_apart())
     }
 }
@@ -390,10 +393,10 @@ impl TaffyLayoutEngine {
 
     pub(crate) fn end_view(&mut self, began: LayingOut, root: LayoutId) -> Rc<KeptLayout> {
         let kept = Rc::new(KeptLayout {
-            owner: self.kept.owner,
-            root,
+            owner: Cell::new(self.kept.owner),
+            root: Cell::new(root),
             nodes: RefCell::new(self.kept.nodes.split_off(began.nodes)),
-            within: self.kept.within.split_off(began.within),
+            within: RefCell::new(self.kept.within.split_off(began.within)),
             left: self.kept.left.clone(),
             came_apart: Cell::default(),
         });
@@ -406,7 +409,7 @@ impl TaffyLayoutEngine {
     /// Lays a kept layout where its view is asked for one, and answers its root.
     pub(crate) fn place(&mut self, kept: &Rc<KeptLayout>) -> LayoutId {
         self.kept.within.push(kept.clone());
-        let root = kept.root;
+        let root = kept.root();
         self.unstretch(root.into());
         self.places.remove(node_key(root.into()));
         root
@@ -425,12 +428,12 @@ impl TaffyLayoutEngine {
     pub(crate) fn asked_again(&self, kept: &KeptLayout) -> bool {
         !self.kept.asked.is_empty()
             && (self.asked_itself(kept)
-                || kept.within.iter().any(|within| self.asked_again(within)))
+                || (kept.within.borrow().iter()).any(|within| self.asked_again(within)))
     }
 
     /// The same, of the elements that the view of `kept` has beside those of the views in it.
     pub(crate) fn asked_itself(&self, kept: &KeptLayout) -> bool {
-        self.kept.asked.contains(&kept.owner)
+        self.kept.asked.contains(&kept.owner.get())
     }
 
     /// Whether the measured element of `node` is not drawn as it was before this frame any more, by the
@@ -441,12 +444,12 @@ impl TaffyLayoutEngine {
 
     /// Where the root of `kept` lies, once it was asked for.
     pub(crate) fn laid_at(&self, kept: &KeptLayout) -> Option<LaidAt> {
-        self.place_of(kept.root)
+        self.place_of(kept.root())
     }
 
     /// Has the root of `kept` lie where a frame laid it.
     pub(crate) fn lay_at(&mut self, kept: &KeptLayout, at: LaidAt) {
-        self.put(kept.root, at);
+        self.put(kept.root(), at);
     }
 
     /// Begins to hand the nodes of `kept`, whose places are settled, to new elements of its view.
@@ -478,8 +481,9 @@ impl TaffyLayoutEngine {
     /// for as they did before stay, up to the first that is another.
     pub(crate) fn begin_again(&mut self, kept: Rc<KeptLayout>) -> LayingAgain {
         self.remove_left();
-        let seat = self.seat_of(kept.root.into());
-        let filled = self.unstretch(kept.root.into());
+        let root = kept.root().into();
+        let seat = self.seat_of(root);
+        let filled = self.unstretch(root);
         self.kept.last_owner.0 += 1;
         let began = self.adopt_for(self.kept.last_owner, kept);
         LayingAgain {
@@ -509,8 +513,8 @@ impl TaffyLayoutEngine {
         was.unwrap_or_else(|| place_of(&self.taffy, node))
     }
 
-    /// Puts the view's layout as it is now in the place of the one it had. What is around it is
-    /// laid out by it once it is asked to settle.
+    /// Puts the view's layout as it is now in the place of the one it had, whose other nodes go. What
+    /// is around it is laid out by it once it is asked to settle.
     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
     pub(crate) fn end_again(
         &mut self,
@@ -522,21 +526,26 @@ impl TaffyLayoutEngine {
         root: LayoutId,
         window: &mut Window,
         cx: &mut App,
-    ) -> Rc<KeptLayout> {
+    ) {
         let adoption = mem::replace(&mut self.kept.adoption, began.adoption)
             .expect("a layout ends where it began");
         let owner = mem::replace(&mut self.kept.owner, began.owner);
         let made = self.kept.nodes.split_off(began.nodes);
         let within = self.kept.within.split_off(began.within);
-        let mut left = adoption.kept.nodes.borrow_mut();
-        let mut nodes = left.drain(..adoption.next).collect::<Vec<_>>();
-        drop(left);
-        for node in &nodes {
+        let kept = adoption.kept;
+        let mut nodes = kept.nodes.borrow_mut();
+        let left = nodes.split_off(adoption.next);
+        kept.left.borrow_mut().extend(left.into_iter().rev());
+        for node in nodes.iter() {
             if let Some(leaf) = self.kept.leaves.get_mut(node_key(*node)) {
                 leaf.laid_by = owner;
             }
         }
         nodes.extend(made);
+        drop(nodes);
+        kept.owner.set(owner);
+        kept.root.set(root);
+        kept.within.replace(within);
         self.kept.unsettled |= adoption.answered_otherwise;
         for node in adoption.measured {
             if self.was_asked_much(node) || !self.answers_as_before(node_key(node), window, cx) {
@@ -551,16 +560,7 @@ impl TaffyLayoutEngine {
         if let Some(filled) = filled {
             self.stretch_auto_size_to_fill(root, filled, window.scale_factor());
         }
-        let kept = Rc::new(KeptLayout {
-            owner,
-            root,
-            nodes: RefCell::new(nodes),
-            within,
-            left: self.kept.left.clone(),
-            came_apart: Cell::default(),
-        });
-        self.kept.within.push(kept.clone());
-        kept
+        self.kept.within.push(kept);
     }
 
     fn take_seat(&mut self, seat: Seat, new: NodeId) {
@@ -577,7 +577,8 @@ impl TaffyLayoutEngine {
         }
         match held {
             Held::By { around, at } => {
-                if self.taffy.parent(old) == Some(around) {
+                // The view that is all this one drew may have taken the seat, and `old` be gone.
+                if self.taffy.child_ids(around).any(|child| child == old) {
                     self.taffy.remove_child(around, old).expect(EXPECT_MESSAGE);
                 }
                 self.taffy
@@ -606,7 +607,7 @@ impl TaffyLayoutEngine {
         if !self.kept.unsettled {
             return None;
         }
-        let root = NodeId::from(kept.root);
+        let root = NodeId::from(kept.root());
         let around =
             std::iter::successors(self.taffy.parent(root), |node| self.taffy.parent(*node))
                 .collect::<Vec<_>>();
@@ -672,7 +673,7 @@ impl TaffyLayoutEngine {
         self.kept.owner = began.owner;
         let stands = adoption.same
             && !adoption.answered_otherwise
-            && adoption.kept.root == root
+            && adoption.kept.root() == root
             && (adoption.measured.iter())
                 .all(|node| self.answers_as_before(node_key(*node), window, cx));
         for node in adoption.measured {

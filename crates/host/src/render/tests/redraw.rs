@@ -235,6 +235,101 @@ fn a_motion_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
     assert_eq!(painted(BLUE, &mut native), 1, "it landed");
 }
 
+/// A message with the card of what it links, in a list that scrolls. The card is as tall before its
+/// words are read as after, and until then a mark that pulses stands for them.
+fn linking(is_read: bool) -> wire::Node {
+    let pulses = wire::Interactivity {
+        motion: Some(Box::new(wire::Motion {
+            repeat: Some(wire::Repeat {
+                pose: wire::Pose {
+                    style: Some(crate::render::test_style(
+                        div().opacity(0.2).style().clone(),
+                    )),
+                    ..Default::default()
+                },
+                timing: wire::Timing {
+                    duration_ms: 300,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let to_come = div().size(px(16.)).bg(rgb(GREEN)).style().clone();
+    let mut to_come = container_with_style("to-come", to_come, []);
+    if let wire::Node::Container(to_come) = &mut to_come {
+        to_come.interactivity = Some(Box::new(pulses));
+    }
+    let words = match is_read {
+        false => vec![to_come],
+        true => vec![text("title", "A title"), text("caption", "Who said what")],
+    };
+    let opens = div().flex_1().min_h(px(80.)).justify_center().bg(rgb(BLUE));
+    let mark = div().flex_none().size(px(16.)).bg(rgb(GREEN));
+    let mark = container_with_style("mark", { mark }.style().clone(), []);
+    let mut head = div().flex().items_center().px(px(12.)).py(px(6.));
+    let head = wire::Node::Container(view_wire::ContainerNode {
+        id: None,
+        style: crate::render::test_style(head.style().clone()),
+        interactivity: Default::default(),
+        children: vec![container_with_style("open", column(opens), words), mark],
+    });
+    let card = div().w_full().flex_none().border_1().border_color(rgb(RED));
+    let message = container_with_style(
+        "message",
+        column(div().w_full().flex_none().p(px(16.))),
+        [
+            text("body", "said"),
+            container_with_style("card", column(card), [head]),
+        ],
+    );
+    let mut rows = vec![row("above", RED, 9), message];
+    rows.extend((0..8).map(|at| row(&format!("below-{at}"), RED, 2)));
+    pane(rows, Vec::new())
+}
+
+/// What pulsed in the card was painted by how much of it was in sight, and so is the card for all it
+/// tells the message around it. Where the whole window is drawn as the list scrolls, the card is taken
+/// around its words then.
+#[gpui_kit::test]
+fn the_words_of_a_card_that_were_read_late_go_where_the_list_scrolls_the_card(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    for steps in [[150., -40.], [40., 110.], [170., -170.]] {
+        let (tree, mut native) = seated(linking(false), cx);
+        native.update(|_, cx| cx.set_reduce_motion(false));
+        native.update(crate::render::refresh_and_draw);
+        let before = renders(&tree, &native);
+        arrives_with_no_input(&tree, &linking(true), &mut native);
+        assert_eq!(owners_drawn_since(&before, &tree, &native), ["open"]);
+
+        let before = renders(&tree, &native);
+        for down in steps {
+            native.update(|window, cx| {
+                let scroll = gpui_kit::ScrollEvent {
+                    position: gpui_kit::point(px(150.), px(200.)),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))),
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::Scroll(scroll), cx);
+                let shell = window.root::<Shell>().flatten().expect("the shell");
+                shell.update(cx, |_, cx| cx.notify());
+            });
+            native.run_until_parked();
+        }
+        let mut drawn = owners_drawn_since(&before, &tree, &native);
+        let scrolled = shown(&mut native);
+        native.update(crate::render::refresh_and_draw);
+        native.run_until_parked();
+        assert_eq!(scrolled, shown(&mut native), "{steps:?}");
+        drawn.retain(|owner| ["card", "open"].contains(&owner.as_str()));
+        assert_eq!(drawn, [""; 0], "{steps:?}");
+    }
+}
+
 /// The body is told at every step of a drag of the pane's edge, after the pane was drawn at that
 /// width, and a sheet docks by it.
 #[gpui_kit::test]
