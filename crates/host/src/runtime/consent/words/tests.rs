@@ -18,6 +18,7 @@ fn read(takes: Takes) -> Read {
         filled: Vec::new(),
         takes,
         keys: Vec::new(),
+        agreements: Vec::new(),
         signer: Vec::new(),
     }
 }
@@ -434,14 +435,20 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
         };
         signing("chat", None, identity::PROGRAM, &abi::encode(&remove))
     };
-    let asked = |removed: &[u8], keys: &[identity::Key]| {
+    let once_agreed = |by: &[&[u8]], removed: &[u8], keys: &[identity::Key]| {
+        let agreed = |agreeing: &&[u8]| identity::RemovalAgreement {
+            removed: removed.to_vec(),
+            agreeing: agreeing.to_vec(),
+        };
         let held = Read {
             keys: keys.to_vec(),
+            agreements: by.iter().map(agreed).collect(),
             signer: vec![3],
             ..read(stops(7))
         };
         removing(7, removed).words(None, &held, &names())
     };
+    let asked = |removed: &[u8], keys: &[identity::Key]| once_agreed(&[], removed, keys);
 
     let senior = asked(&[1], &three).said(Tongue::ENGLISH).clone();
     assert_eq!(senior.verb, "Agree");
@@ -449,11 +456,15 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
         senior.head,
         "This device agrees to remove the key Old laptop"
     );
-    assert!(
-        senior.body.contains("once 2 of your devices agree"),
-        "{}",
-        senior.body
-    );
+    let waits = "It leaves your account once 2 of your devices agree.";
+    assert_eq!(senior.body, waits);
+    let twice = once_agreed(&[&[3]], &[1], &three);
+    assert_eq!(twice.said(Tongue::ENGLISH).body, waits, "this device alone");
+
+    let last = once_agreed(&[&[2]], &[1], &three);
+    let last = last.said(Tongue::ENGLISH).clone();
+    assert_eq!(last.verb, "Remove");
+    assert_eq!(last.head, "The key Old laptop leaves your account");
 
     let junior = asked(&[2], &three[1..]).said(Tongue::ENGLISH).clone();
     assert_eq!(junior.verb, "Remove");

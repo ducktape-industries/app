@@ -94,6 +94,7 @@ pub struct Read {
     pub takes: Takes,
     /// The keys of the person's account, for an op that removes one of them ([`Signing::removes`]).
     pub keys: Vec<identity::Key>,
+    pub agreements: Vec<identity::RemovalAgreement>,
     /// This device's key.
     pub signer: Vec<u8>,
 }
@@ -401,14 +402,17 @@ enum Standing {
 
 impl Removed {
     fn of(signing: &Signing, read: &Read) -> Option<Self> {
+        use identity::view::Removal;
         let key = signing.removes()?;
         let held = |wanted: &[u8]| read.keys.iter().find(|held| held.key == wanted);
         let (removed, remover) = (held(&key)?, held(&read.signer)?);
-        let agreeing = identity::agreements_needed_to_remove_a_senior_key(read.keys.len());
-        let standing = match removed.added_at.cmp(&remover.added_at) {
+        let does = identity::view::removal(&read.keys, &read.agreements, &remover.key, removed);
+        let standing = match does {
             _ if removed.key == remover.key => Standing::SignsThisDeviceOut,
-            std::cmp::Ordering::Less if agreeing > 1 => Standing::WaitsForDevices(agreeing),
-            _ => Standing::Goes,
+            Removal::Agrees { needed, .. } | Removal::Agreed { needed, .. } => {
+                Standing::WaitsForDevices(needed)
+            }
+            Removal::Now | Removal::Kept => Standing::Goes,
         };
         let label = removed.label.as_deref().map(clip);
         Some(Self {

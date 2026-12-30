@@ -206,6 +206,7 @@ impl Step {
             filled,
             takes,
             keys: Vec::new(),
+            agreements: Vec::new(),
             signer: Vec::new(),
         })
     }

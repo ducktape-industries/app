@@ -300,15 +300,21 @@ pub(super) async fn read(
     takes: consent::Takes,
     description: Option<methods::Description>,
 ) -> consent::Read {
-    let keys = match (signing.removes(), signing.own) {
-        (Some(_), Some(own)) => held_keys(node, &signing.target, own).await,
-        _ => Vec::new(),
+    let own = match signing.removes() {
+        Some(_) => signing.own,
+        None => None,
     };
+    let (keys, agreements) = match own {
+        Some(own) => keys_and_agreements(node, &signing.target, own).await,
+        None => None,
+    }
+    .unwrap_or_default();
     consent::Read {
         description,
         filled: Vec::new(),
         takes,
         keys,
+        agreements,
         signer: node.signer().public_key(),
     }
 }
@@ -342,11 +348,23 @@ pub(super) async fn names<'a>(
     }
 }
 
-async fn held_keys(node: &Node, target: &str, account: u64) -> Vec<identity::Key> {
-    let ask = identity::Query::Get { number: account };
-    match asked(node, target, &ask).await {
-        Some(identity::Reply::Account(Some(account))) => account.keys().to_vec(),
-        _ => Vec::new(),
+async fn keys_and_agreements(
+    node: &Node,
+    target: &str,
+    account: u64,
+) -> Option<(Vec<identity::Key>, Vec<identity::RemovalAgreement>)> {
+    use identity::{Query, Reply};
+    let (held, agreed) = (
+        Query::Get { number: account },
+        Query::RemovalAgreements { account },
+    );
+    let (held, agreed) =
+        futures::future::join(asked(node, target, &held), asked(node, target, &agreed)).await;
+    match (held?, agreed?) {
+        (Reply::Account(Some(account)), Reply::RemovalAgreements(agreements)) => {
+            Some((account.keys().to_vec(), agreements))
+        }
+        _ => None,
     }
 }
 

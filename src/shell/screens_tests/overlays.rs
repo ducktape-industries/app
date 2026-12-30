@@ -1030,6 +1030,7 @@ fn stops() -> InEach<consent::Card> {
         filled: Vec::new(),
         takes,
         keys: Vec::new(),
+        agreements: Vec::new(),
         signer: Vec::new(),
     };
     let names = consent::Names {

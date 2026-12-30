@@ -3071,6 +3071,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
         filled: Vec::new(),
         takes: consent::Takes::Nothing,
         keys: Vec::new(),
+        agreements: Vec::new(),
         signer: Vec::new(),
     };
     let node = asking_of(&served, &network);

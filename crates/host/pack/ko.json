@@ -520,8 +520,8 @@
     "{when}까지는 연결돼 있었습니다."
   ],
   "it_leaves_your_account_once": [
-    "It leaves your account once {needed, number} of your devices agree: now, if another already has.",
-    "내 기기 {needed}대가 동의하면 계정에서 빠집니다. 다른 기기가 이미 동의했다면 지금 빠집니다."
+    "It leaves your account once {needed, number} of your devices agree.",
+    "내 기기 {needed}대가 동의하면 계정에서 빠집니다."
   ],
   "it_may_not_come_along": [
     "It may not come along to a new computer or back from a backup. Open this notice to write down recovery words.",
