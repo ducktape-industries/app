@@ -1197,7 +1197,7 @@ impl MacWindow {
                         },
                         move || {
                             if let Some(window_state) = weak_state.upgrade() {
-                                display_link_frame(&window_state);
+                                display_link_ticked(&window_state);
                             }
                         },
                     ))
@@ -4028,13 +4028,40 @@ extern "C" fn step(view: *mut c_void) {
     }
 }
 
-fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+/// Has the frame drawn in its turn on the main queue, as a `CVDisplayLink`'s is, and not in the tick itself: AppKit goes
+/// from tick to tick with no turn of that queue between, so whatever else waits there, the app's own tasks, would stand
+/// still for as long as something moves.
+fn display_link_ticked(window_state: &Rc<Mutex<MacWindowState>>) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+    let lock = window_state.lock();
+    let FrameSource::View(frames) = &lock.frame_source else {
+        return;
+    };
+    if !frames.asks() {
+        return;
+    }
+    let window = Rc::downgrade(window_state);
+    lock.foreground_executor
+        .spawn(async move {
+            if let Some(window_state) = window.upgrade() {
+                display_link_frame(&window_state, signal_at);
+            }
+        })
+        .detach();
+}
+
+fn display_link_frame(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    signal_at: Option<gpui_scheduler::Instant>,
+) {
     let mut lock = window_state.lock();
     let FrameSource::View(frames) = &lock.frame_source else {
         return;
     };
     let frames = frames.clone();
+    if !frames.comes_to_draw() {
+        return;
+    }
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };

@@ -64,3 +64,8 @@ Published sources and the Apache-2.0 license retained.
   come so.
   Files: `src/surface_pool.rs`, `src/gpui_platform_apple.rs`, `Cargo.toml`.
   Tests: none, only an Apple system makes an IOSurface.
+- **A tick asks for one frame at a time.** `DisplayLinkFrames` says whether a tick is to ask for a frame (`asks`)
+  and, once the main queue comes to it, whether that one is still to be drawn (`comes_to_draw`), as the window may
+  have been hidden meanwhile (`vendor/gpui-macos` README, A frame takes its turn on the main queue).
+  Files: `src/display_link.rs`.
+  Tests: `ticks_ask_for_one_frame_at_a_time_and_a_stopped_link_draws_none`, on a Mac.

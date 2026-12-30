@@ -171,6 +171,8 @@ struct FrameDemand {
     woken: Cell<bool>,
     /// Whether GPUI has presented since the previous tick began.
     presented: Cell<bool>,
+    /// Whether the frame a tick asked for is still to be drawn.
+    asked: Cell<bool>,
 }
 
 impl FrameDemand {
@@ -186,6 +188,17 @@ impl FrameDemand {
 
     fn can_draw_early(&self) -> bool {
         self.active.get() && !self.presented.get()
+    }
+
+    /// Whether a tick asks for a frame, as the last one it asked for was drawn.
+    fn asks(&self) -> bool {
+        !self.asked.replace(true)
+    }
+
+    /// Whether the frame a tick asked for is to be drawn still.
+    fn comes_to_draw(&self) -> bool {
+        self.asked.set(false);
+        self.active.get()
     }
 
     fn begin_frame(&self) {
@@ -265,6 +278,17 @@ impl DisplayLinkFrames {
         self.demand.can_draw_early()
     }
 
+    /// Whether a tick is to have a frame drawn, once the main queue comes to it. False while the one a tick
+    /// asked for before is still to come.
+    pub fn asks(&self) -> bool {
+        self.demand.asks()
+    }
+
+    /// Whether the frame a tick asked for is still to be drawn, now that the main queue has come to it.
+    pub fn comes_to_draw(&self) -> bool {
+        self.demand.comes_to_draw()
+    }
+
     pub fn begin_frame(&self) {
         self.demand.begin_frame();
     }
@@ -330,6 +354,28 @@ mod tests {
             demand.should_pause_after_frame(),
             "an idle tick pauses the link"
         );
+    }
+
+    #[test]
+    fn ticks_ask_for_one_frame_at_a_time_and_a_stopped_link_draws_none() {
+        let demand = FrameDemand::default();
+        demand.active.set(true);
+        assert!(demand.asks());
+        assert!(
+            !demand.asks(),
+            "a tick before the frame is drawn asks for no other"
+        );
+        assert!(demand.comes_to_draw());
+
+        assert!(demand.asks(), "the next tick asks again");
+        demand.stop();
+        assert!(
+            !demand.comes_to_draw(),
+            "a window hidden meanwhile is not drawn"
+        );
+
+        demand.active.set(true);
+        assert!(demand.asks(), "a window seen again is drawn again");
     }
 
     #[test]

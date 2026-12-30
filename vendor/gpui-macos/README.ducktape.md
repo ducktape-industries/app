@@ -73,6 +73,13 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
   `a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus`, for what the window does; what
   AppKit does needs a logged-in Mac.
+- **A frame takes its turn on the main queue.** From macOS 14 on the published crate draws inside the callback of
+  the view's `CADisplayLink`. AppKit goes from one tick to the next with no turn of the main queue between them, and
+  that queue runs every task of the app: on macOS 26, while a film played, the screens answered no press and took
+  nothing in for up to 40 seconds. `display_link_ticked` asks for a frame and `display_link_frame` draws it as the
+  queue comes to it, which is how a `CVDisplayLink` of an older system has it drawn.
+  Files: `src/window.rs`.
+  Tests: none, the order AppKit calls in needs a window on a Mac's screen.
 - **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `MetalRenderer::draw_changed`
   (`vendor/gpui-apple` README, Only what changed of a window is rendered) in the frame the view link gave, as
   `draw` does, and a window that comes to be hidden or seen again has the renderer forget what it showed.
