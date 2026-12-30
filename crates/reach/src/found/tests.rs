@@ -566,6 +566,48 @@ fn an_introducer_that_had_its_say_is_asked_again_once_its_link_ended() {
 }
 
 #[test]
+fn a_link_an_introducer_carries_is_let_go_where_a_direct_one_is_waited_for() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let _meeting = meeting(&context, &internet);
+        let home = computer(&context, &internet, FIRST_COMPUTER, &Held::default()).await;
+        let network = let_in_by(FIRST_COMPUTER);
+        let introducers = seats(&network.introducers);
+        let introducer = introducers[0].key.clone();
+        let identity = PrivateKey::from_seed(PHONE);
+        let on = away(&internet)().unwrap();
+        let halo = halo_on(&context.child("phone"), &identity, on, None).unwrap();
+        let halo = Arc::new(halo);
+        halo.coordinate(introducers.clone());
+        let computer = PrivateKey::from_seed(FIRST_COMPUTER).public_key();
+        let genesis = founded_by(FIRST).genesis();
+        let carried = halo.introduced_by(&introducer, genesis, &computer).await;
+        carried.unwrap();
+        assert_eq!(halo.path(&computer), Some(Path::Introduced));
+        let (_learned, mut known) = watch::channel(network.clone());
+        let to = To::default();
+        let report = watch::Sender::new(Reaching::Seeking);
+        let way = Way {
+            halo: &halo,
+            network: &network,
+            introducers,
+            to: &to,
+            report: &report,
+        };
+        let barred = Unmet::Undialed { inside: false };
+        let steps = vec![(introducer.clone(), barred)];
+        let unmet = way.came_to(&steps);
+        let astray = [(computer.clone(), Astray::Unlinked(steps))];
+        let mut waits = std::pin::pin!(way.waits(unmet.clone(), &[], &astray, &mut known));
+        assert!(waits.as_mut().now_or_never().is_none());
+        let device = identity.public_key();
+        tokio::join!(halo.unlinked(&computer), home.halo.unlinked(&device));
+        assert!(waits.as_mut().now_or_never().is_none());
+        assert_eq!(*report.borrow(), unmet);
+    });
+}
+
+#[test]
 fn whether_a_link_leads_anywhere_is_asked_as_often_as_somebody_wants_to_know() {
     runtime::Runner::default().start(|context| async move {
         let internet = Internet::default();

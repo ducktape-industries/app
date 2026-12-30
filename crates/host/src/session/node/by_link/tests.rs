@@ -253,6 +253,12 @@ fn a_device_is_inside_once_it_is_let_in_and_linked_and_asks_from_outside_once_it
         session.status_through(answers);
         session.known().update(cx, |known, cx| known.reread(cx));
     });
+    let on_its_way = device.comes_to(Reaching::Seeking, cx);
+    assert_eq!(on_its_way.link, Link::Unheard, "nothing links with it yet");
+    let barred = vec![(introducer().at, Unmet::Undialed { inside: false })];
+    let barred = device.comes_to(Reaching::Unmet(barred), cx);
+    assert!(!barred.unreached.is_empty());
+    assert_eq!(barred.link, Link::Disconnected(barred.unreached));
     assert_eq!(polled.get(), 0);
     let inside = device.comes_to(Reaching::Linked, cx);
     assert_eq!(device.account(cx).0.coming_in, ComingIn::Done);

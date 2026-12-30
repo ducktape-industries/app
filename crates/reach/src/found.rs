@@ -14,7 +14,7 @@ use finding::{Known, Sought, Turned};
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
-use halo::{Located, Unasked, Unfound};
+use halo::{Located, Path, Unasked, Unfound};
 use noded_client::is_offline;
 use noded_client::ways::At;
 
@@ -557,8 +557,10 @@ impl Way<'_> {
     }
 
     /// Tells where the way stands, until something it hangs on has changed, as one of the computers that led `astray`
-    /// links with this device after all. An introducer of the `unreached` is asked once this device links with it, and one
-    /// that had its say once that link ended, as is a computer: over the same one it says the same.
+    /// links with this device after all, with nobody between the two: a link an introducer still carries to one is let go
+    /// first, for it is no way to a network this device is let in on. An introducer of the `unreached` is asked once this
+    /// device links with it, and one that had its say once that link ended, as is a computer: over the same one it says
+    /// the same.
     async fn waits(
         &self,
         now: Reaching,
@@ -567,6 +569,12 @@ impl Way<'_> {
         known: &mut watch::Receiver<Network>,
     ) {
         self.report.send_replace(now);
+        let carried = astray
+            .iter()
+            .filter(|(computer, _)| self.halo.path(computer) == Some(Path::Introduced));
+        for (computer, _) in carried {
+            self.halo.unlink(computer);
+        }
         let moves = self.introducers.iter().map(|seat| {
             let (halo, key) = (self.halo, &seat.key);
             let had_its_say = halo.path(key).is_some() && !unreached.contains(key);
@@ -580,7 +588,7 @@ impl Way<'_> {
         let mut moves: FuturesUnordered<_> = moves.collect();
         let computers = astray.iter().map(|(computer, why)| async move {
             match why {
-                Astray::Unlinked(_) => self.halo.linked(computer).await,
+                Astray::Unlinked(_) => self.halo.direct(computer).await,
                 Astray::PassedOver(_) => self.halo.unlinked(computer).await,
             }
         });

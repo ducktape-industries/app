@@ -837,8 +837,11 @@ Until an account there lets the device in, the introducer carries its link to th
 answers what a private network answers an outsider: enough to make an account, to be added to one, or to show
 an invite (`crates/host/src/session/node/by_link.rs`). The person's account then holds the key this device links
 by, a key of its own on each network, and from then on the two link directly, with no introducer between them.
-Taking the device off the account ends that too. Where that computer doesn't answer later, another that runs
-the network is looked up the same way, with nothing to ask the person (`crates/reach/src/found.rs`).
+Until that link stands the app says that it is connecting. Where none opens, since a router at either end allows
+none, it says so and lets go of the link the introducer carried (`Way::waits`, `crates/reach/src/found.rs`): what
+the network says never goes by an introducer, however long a direct link is waited for. Taking the device off
+the account ends the direct link too. Where that computer doesn't answer later, another that runs the network
+is looked up the same way, with nothing to ask the person.
 
 A device on an account asks the computer it is on where that is, each time a link to it came up or did not
 (`Session::asks_where_it_is`, `crates/host/src/backend/by_link/computers.rs`), by its account's key, since a computer
