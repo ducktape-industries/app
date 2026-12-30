@@ -1804,7 +1804,7 @@ pub mod testing {
     }
 
     struct Person {
-        check: PersonCheck,
+        check: Option<PersonCheck>,
         ends: Result<(), Unchecked>,
         asked: Vec<String>,
     }
@@ -1825,7 +1825,7 @@ pub mod testing {
             static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let alone = ALONE.lock().unwrap_or_else(|gone| gone.into_inner());
             *person() = Some(Person {
-                check,
+                check: Some(check),
                 ends: Ok(()),
                 asked: Vec::new(),
             });
@@ -1835,6 +1835,13 @@ pub mod testing {
         /// What each check so far asked them for.
         pub fn asked(&self) -> Vec<String> {
             (person().as_ref()).map_or_else(Vec::new, |person| person.asked.clone())
+        }
+
+        /// The system's settings have a face or a finger enrolled for the chip to check from now on, or none.
+        pub fn enrolls(&self, check: Option<PersonCheck>) {
+            if let Some(person) = &mut *person() {
+                person.check = check;
+            }
         }
 
         /// How each check ends from now on.
@@ -1876,7 +1883,7 @@ pub mod testing {
 
     impl PersonKeys for TestPersonKeys {
         fn check(&self) -> rt::Fut<'static, Option<PersonCheck>> {
-            let check = person().as_ref().map(|person| person.check);
+            let check = person().as_ref().and_then(|person| person.check);
             Box::pin(std::future::ready(check))
         }
 

@@ -527,6 +527,7 @@ fn settings_left_open_reads_the_oss_own_settings_again_whichever_window_the_pers
     cx: &mut TestAppContext,
 ) {
     use crate::shell::entities::SettingsPage;
+    use ducktape_host::backend::guard;
     use ducktape_host::contract::testing::login_item_for_test;
     use ducktape_host::session::LocalNodes;
     login_item_for_test(true);
@@ -548,10 +549,13 @@ fn settings_left_open_reads_the_oss_own_settings_again_whichever_window_the_pers
         window.deactivate_window();
         settle(&mut window);
         assert_eq!(login(&window), Some(Ok(true)));
+        let check = guard::follow();
         window.update(|window, _| window.activate_window());
         settle(&mut window);
         let said = "Settings still shows what the OS let before";
         assert_eq!(login(&window), Some(Ok(false)), "{comes_back_to}: {said}");
+        let said = "how the computer checks its person is not looked at again";
+        assert!(check.has_changed().unwrap(), "{comes_back_to}: {said}");
     }
     login_item_for_test(false);
 }

@@ -152,7 +152,13 @@ fn made() -> &'static watch::Sender<()> {
     MADE.get_or_init(watch::Sender::default)
 }
 
-/// Moves each time a guard is made here or found gone.
+/// The person is back at the app, maybe from the system's settings, where a face or a finger is enrolled or taken off:
+/// the app is told of neither.
+pub fn look_again() {
+    made().send_replace(());
+}
+
+/// Moves each time a guard is made here or found gone, and each time its person is back at the app.
 pub fn follow() -> watch::Receiver<()> {
     made().subscribe()
 }

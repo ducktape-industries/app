@@ -1,6 +1,6 @@
 //! What counts, from the view that asks for it to the frame that goes out: who is checked, when, and whose key signs.
 use super::*;
-use crate::backend::guard::Whose;
+use crate::backend::guard::{self, Whose};
 use crate::contract::Unchecked;
 use crate::contract::testing::TestPerson;
 use crate::runtime::kernel::describe::tests::{
@@ -315,6 +315,19 @@ fn a_key_the_chip_gives_up_no_more_is_this_devices_guard_no_more() {
     stand.submits(3, COUNTS);
     let elsewhere = Some(refusal::GUARD_ELSEWHERE.to_owned());
     assert_eq!(outcome(&mut stand.view), (3, elsewhere));
+}
+
+#[test]
+fn a_face_enrolled_while_the_app_was_away_is_told_once_as_its_person_is_back() {
+    let mut stand = Stand::new("enrolled", false, &[]);
+    let here = |check| Ok(wire::encode(&methods::GuardHere { check, key: None }));
+    stand.person.enrolls(None);
+    stand.asks::<methods::WatchGuard>(1, &());
+    assert_eq!(stand.heard(1), [(1, here(None))]);
+    guard::look_again();
+    stand.person.enrolls(Some(PersonCheck::Face));
+    guard::look_again();
+    assert_eq!(stand.heard(1), [(1, here(Some(PersonCheck::Face)))]);
 }
 
 #[test]

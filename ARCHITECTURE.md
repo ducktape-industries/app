@@ -580,31 +580,34 @@ programs and then moves the pin here.
   account's guards, and the op's program whether the op counts, which its
   warning module says beside its words (`describe::Said::counts`). Such an op
   always has a card, and a yes to it has the person checked
-  (`crates/host/src/runtime/kernel/node/asking.rs`): once for all that the card
-  names where the device's own guard signs, once for each act where a passkey
-  does, since a browser signs one thing at a time. What signs then is this
-  device's own guard (`crates/host/src/backend/guard.rs`), a key that the
+  (`crates/host/src/runtime/kernel/node/asking.rs`): once for all that the
+  card names where the device's own guard signs, once for each act where a
+  passkey does, since a browser signs one thing at a time. What signs then is
+  this device's own guard (`crates/host/src/backend/guard.rs`), a key that the
   shell's security chip gives up to a face or a finger
-  (`OsServices::person_keys`), or a passkey of the account. The device's own is
-  forgotten only where the chip shows that it ended, and nobody is checked but
-  at a press of theirs: recovery words whose check was cut short wait for the
-  next one. Where the device's own guard is gone and no other device is at hand,
-  recovery words that are a guard name a new one, as they add a device or on a
-  page of the app's (`pages::APPROVE_HERE`) that a view sends its reader to. A
-  check that ends without the person, by their Cancel on it too, is `no_check`,
-  whose sentence a view shows (`guard::refused`): only their no on the card is
+  (`OsServices::person_keys`), or a passkey of the account. What the chip can
+  check is looked at again each time the person is back at the app
+  (`guard::look_again`), since the system says nothing of a face enrolled
+  meanwhile. The device's own is forgotten only where the chip shows that it
+  ended, and nobody is checked but at a press of theirs: recovery words whose
+  check was cut short wait for the next one. Where the device's own guard is
+  gone and no other device is at hand, recovery words that are a guard name a
+  new one, as they add a device or on a page of the app's
+  (`pages::APPROVE_HERE`) that a view sends its reader to. A check that ends
+  without the person, by their Cancel on it too, is `no_check`, whose sentence
+  a view shows (`guard::refused`): only their no on the card is
   `consent_refused`, of which it says nothing. The frame is signed while the
-  person is there (`noded_client::landing::Landing::signed_by`) and held by the
-  outbox like any other write. Signed again, it is by the everyday key, which the program
-  refuses, so nothing that counts goes out unasked however long it waited. A
-  device that checks nobody asks on another where one op was asked for
-  (`op.submit`): it sends the op as a request to whoever fills the role
-  `approvals`, from the place the view shows (`host.showing`) or, where it names
-  none, from its program's first screen, and answers the view `asked_elsewhere`.
-  Several (`op.bulk`, `op.submit_each`) and an op nobody could be asked for are
-  refused `guard_elsewhere`, with the names of the keys that sign. What the app
-  signs with nobody at hand, a farewell or an old key's move, is never signed
-  by a guard.
+  person is there (`noded_client::landing::Landing::signed_by`) and held by
+  the outbox like any other write. Signed again, it is by the everyday key,
+  which the program refuses, so nothing that counts goes out unasked however
+  long it waited. A device that checks nobody asks on another where one op was
+  asked for (`op.submit`): it sends the op as a request to whoever fills the
+  role `approvals`, from the place the view shows (`host.showing`) or, where
+  it names none, from its program's first screen, and answers the view
+  `asked_elsewhere`. Several (`op.bulk`, `op.submit_each`) and an op nobody
+  could be asked for are refused `guard_elsewhere`, with the names of the keys
+  that sign. What the app signs with nobody at hand, a farewell or an old
+  key's move, is never signed by a guard.
 
 ## The entity graph
 

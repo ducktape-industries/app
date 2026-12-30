@@ -22,13 +22,16 @@ pub(in crate::runtime::kernel) fn follow_guard(
     spawn_host_subscription(view, id, move |mut items| async move {
         let mut made = guard::follow();
         let whose = (chain.as_deref().zip(own)).map(|(chain, account)| Whose { chain, account });
+        let mut told = None;
         loop {
             made.borrow_and_update();
             let state = wire::encode(&guard::here(whose).await);
-            let goes_on = items.send(Ok(state)).await && made.changed().await.is_ok();
-            if !goes_on {
+            let is_news = told.as_ref() != Some(&state);
+            let is_heard = !is_news || items.send(Ok(state.clone())).await;
+            if !is_heard || made.changed().await.is_err() {
                 return;
             }
+            told = Some(state);
         }
     });
 }

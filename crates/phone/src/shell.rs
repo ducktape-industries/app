@@ -1095,7 +1095,12 @@ impl Root {
             }),
             cx.on_focus_lost(window, Self::keys_lost),
             // in front only while the window is
-            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    ducktape_host::backend::guard::look_again();
+                }
+                cx.notify()
+            }),
             cx.observe_window_appearance(window, |root, window, cx| {
                 root.dark_bars = None;
                 sync_appearance(root.appearance, window, cx);
@@ -3936,6 +3941,7 @@ mod tests {
     mod over_all;
     mod own_pages;
     mod pages;
+    mod person_back;
     mod pressed;
     mod rising_title;
     mod screens;
