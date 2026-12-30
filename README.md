@@ -833,11 +833,12 @@ Taking the device off the account ends that too. Where that computer doesn't ans
 the network is looked up the same way, with nothing to ask the person (`crates/reach/src/found.rs`).
 
 A device on an account asks the computer it is on where that is, each time a link to it came up or did not
-(`Session::asks_where_it_is`, `crates/host/src/backend/by_link/computers.rs`), and from then on dials it where it is on
-the internet before an introducer tells that computer of the device: some carriers lose what a phone sends to an
-address that sent to it first, and an introducer tells the computer first. That holds for a node held by its access
-info too (`HeldAccess::at`). Where the computer is on its own network the introducer says, which sees whether the two
-are on one. An address told while no link stands is dialed by another halo, whose socket nobody sent to yet.
+(`Session::asks_where_it_is`, `crates/host/src/backend/by_link/computers.rs`), by its account's key, since a computer
+tells nobody but its network's own. From then on it dials that computer where it is on the internet before an
+introducer tells the computer of the device: some carriers lose what a phone sends to an address that sent to it first,
+and an introducer tells the computer first. That holds for a node held by its access info too (`HeldAccess::at`). Where
+the computer is on its own network the introducer says, which sees whether the two are on one. An address told while no
+link stands is dialed by another halo, whose socket nobody sent to yet.
 
 A network may list no introducer, and is then opened from the networks its computers are on: a home's Wi-Fi, or a
 private one such as Tailscale. In an introducer's place an invite to it names each computer and where it is on those,

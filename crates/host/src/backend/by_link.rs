@@ -18,6 +18,7 @@ use noded_client::hex::hex_decode;
 use noded_client::identity::{Unlanded, reads_as};
 use noded_client::known_by::Trust;
 use noded_client::ways::At;
+use noded_client::wire::Whereabouts;
 
 use super::identity::settled_seated;
 use super::known_by::{card_of, seated_of, takes};
@@ -547,9 +548,17 @@ pub(super) async fn hears_where_it_is(client: &RpcClient) {
     let Some(chain) = chain.filter(|chain| is_gone_to_unintroduced(&records, chain)) else {
         return;
     };
-    if let Ok(Some(said)) = client.whereabouts().await {
+    if let Some(said) = where_it_is(client).await {
         note_whereabouts(&chain, &said);
     }
+}
+
+/// Where the computer of the node of `client` is, which it tells its network's own alone: `client` reads by such a key.
+pub async fn where_it_is(client: &RpcClient) -> Option<Whereabouts> {
+    let said = client.whereabouts().await.inspect_err(|error| {
+        tracing::warn!(target: "ducktape::app", %error, "the node did not say where it is");
+    });
+    said.ok().flatten()
 }
 
 /// The link that adds another device, or a computer, of whoever this device is on the network of the node at `url`.

@@ -211,7 +211,8 @@ impl Session {
     }
 
     /// Asks the node in hand where its computer is, once for each time a link to it came up or did not, where an account
-    /// there holds `key`: that is where this device goes from then on.
+    /// there holds `key`: that is where this device goes from then on. The node tells its network's own alone, so the
+    /// account's client asks, which reads by that key.
     pub(super) fn asks_where_it_is(
         &mut self,
         seat: &backend::NetworkSeat,
@@ -225,7 +226,7 @@ impl Session {
         if !is_to_be_asked {
             return;
         }
-        let asked = (self.reach.whereabouts)(&self.state.connected_rpc);
+        let asked = (self.reach.whereabouts)(&self.account.read(cx).client());
         let chain = seat.chain().to_owned();
         self.asks_where = Some(spawn_on_runtime(cx, asked, move |this, said, cx| {
             let Some(said) = said else {

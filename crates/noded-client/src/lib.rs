@@ -293,6 +293,13 @@ impl Client {
         self
     }
 
+    /// The key whoever reads by this client signs with on `network`; none where nobody does.
+    #[cfg(feature = "test-support")]
+    pub fn reads_as(&self, network: &str) -> Option<Vec<u8>> {
+        let readers = self.readers.as_ref()?;
+        Some(readers(network).public_key())
+    }
+
     pub fn telling_refusals(mut self, refusals: Refusals) -> Client {
         self.refusals = Some(refusals);
         self

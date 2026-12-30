@@ -430,7 +430,7 @@ pub struct Reach {
     #[cfg(feature = "reach")]
     pub found: FoundSource,
     #[cfg(feature = "reach")]
-    pub whereabouts: Rc<dyn Fn(&str) -> WhereaboutsAnswer>,
+    pub whereabouts: Rc<dyn Fn(&backend::RpcClient) -> WhereaboutsAnswer>,
     #[cfg(feature = "reach")]
     pub lets_in: LetsIn,
 }
@@ -744,9 +744,9 @@ impl Session {
     #[cfg(all(test, feature = "reach"))]
     pub(super) fn whereabouts_through(
         &mut self,
-        whereabouts: impl Fn() -> WhereaboutsAnswer + 'static,
+        whereabouts: impl Fn(&backend::RpcClient) -> WhereaboutsAnswer + 'static,
     ) {
-        self.reach.whereabouts = Rc::new(move |_: &str| whereabouts());
+        self.reach.whereabouts = Rc::new(whereabouts);
     }
 
     #[cfg(all(test, feature = "reach"))]
@@ -1021,9 +1021,9 @@ impl Session {
     }
 
     #[cfg(feature = "reach")]
-    fn whereabouts_answer(origin: &str) -> WhereaboutsAnswer {
-        let client = backend::rpc_client(origin);
-        async move { client.whereabouts().await.ok().flatten() }.boxed_local()
+    fn whereabouts_answer(client: &backend::RpcClient) -> WhereaboutsAnswer {
+        let client = client.clone();
+        async move { backend::by_link::where_it_is(&client).await }.boxed_local()
     }
 
     #[cfg(feature = "reach")]

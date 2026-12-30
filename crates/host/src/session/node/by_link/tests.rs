@@ -417,7 +417,8 @@ fn a_device_asks_to_be_let_in_by_the_link_as_its_network_comes_to_be_found_by_it
     assert!(!writes_a_link(), "the network took it back");
 }
 
-/// Has the node say where its computer is, and counts how often it is asked.
+/// Has the node say where its computer is, which one tells no key but its network's own, and counts how often it is
+/// asked.
 fn says_where_it_is(asked: &Rc<Cell<usize>>) -> impl FnOnce(&mut Session) + use<> {
     let said = Whereabouts {
         computer: testkit::computer(1),
@@ -427,9 +428,11 @@ fn says_where_it_is(asked: &Rc<Cell<usize>>) -> impl FnOnce(&mut Session) + use<
     let count = asked.clone();
     move |session| {
         session.found_through(|| std::future::ready(None).boxed_local());
-        session.whereabouts_through(move || {
+        let nobody = crate::contract::os().reader().public_key();
+        session.whereabouts_through(move |client| {
             count.set(count.get() + 1);
-            std::future::ready(Some(said.clone())).boxed_local()
+            let is_known = client.reads_as(URL).is_some_and(|key| key != nobody);
+            std::future::ready(is_known.then(|| said.clone())).boxed_local()
         });
     }
 }

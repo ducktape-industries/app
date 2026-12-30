@@ -515,7 +515,7 @@ pub mod tests {
             futures::future::pending().boxed_local()
         };
         #[cfg(feature = "reach")]
-        let whereabouts = |_: &str| futures::future::pending().boxed_local();
+        let whereabouts = |_: &crate::backend::RpcClient| futures::future::pending().boxed_local();
         #[cfg(feature = "reach")]
         let lets_in = |_: &crate::backend::RpcClient,
                        _: &crate::backend::NetworkSeat,
