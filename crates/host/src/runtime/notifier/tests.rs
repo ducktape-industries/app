@@ -59,6 +59,138 @@ fn a_view_is_read_for_a_notifier_only_where_its_lifted_manifest_names_one() {
     assert!(node.lengths_read_of(&codes[1]).contains(&notifies.view));
 }
 
+/// A listed program that notifies, its code at the node alone, and a pane that waits for the bytes of its own.
+struct BesideAPane {
+    node: FakeNode,
+    listed: [Program; 1],
+    view: u64,
+    pane: Arc<Mutex<super::super::seat::Mounted>>,
+}
+
+const PANES: &str = "notifier-tests-pane";
+
+type EndsAWait = fn(&BesideAPane);
+
+impl BesideAPane {
+    fn new(program: &str) -> Self {
+        let named = [(
+            wire::manifest::NOTIFIER_MANIFEST_SECTION,
+            b"notices".as_slice(),
+        )];
+        let notifies = packed(program, program, &named);
+        let listed = [listed(program, &notifies.code)];
+        let entries = vec![notifies.entry];
+        let node = FakeNode::new(entries, Vec::new(), vec![notifies.code]).by_section();
+        let pane = super::super::seat::Mounted::seat();
+        lock(&pane).instance = 7;
+        let beside = Self {
+            node,
+            listed,
+            view: notifies.view,
+            pane: pane.clone(),
+        };
+        beside.reads_the_list();
+        lock(&beside.node.network.seats).insert((PANES, 7), pane);
+        beside
+    }
+
+    fn reads_the_list(&self) {
+        let network = &self.node.network;
+        let asked_of = self.node.asked_of.clone();
+        let read = super::super::roster::read_roster(asked_of, &network.roster, &network.seats);
+        handle().block_on(read).unwrap();
+    }
+
+    fn starts(&self) -> impl Future<Output = ()> + use<> {
+        let notifiers = &self.node.network.notifiers;
+        let starting = notifiers.starting(&self.node.asked_of, &self.listed);
+        starting.expect("nothing to start")
+    }
+
+    async fn the_pane_is_waited_for(&self) {
+        while lock(&self.pane).wake.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    fn the_panes_code_does_not_come(&self) {
+        let load = super::super::seat::Load {
+            program: PANES,
+            seat: self.pane.clone(),
+            generation: 0,
+            asked_of: self.node.asked_of.clone(),
+            code: None,
+        };
+        load.land(|_, _| {
+            Err(Unloaded {
+                hash: None,
+                failure: Failure::NotHeld,
+            })
+        });
+    }
+
+    fn views_read(&self) -> usize {
+        let lengths = self.node.lengths_read_of(&self.listed[0].code);
+        lengths.iter().filter(|len| **len == self.view).count()
+    }
+}
+
+#[test]
+fn a_notifiers_code_is_asked_of_the_node_once_no_pane_waits_for_its_own() {
+    let ends: [(&str, EndsAWait); 4] = [
+        ("its-bytes-came", |beside| {
+            lock(&beside.pane).show(0, Slot::Listed)
+        }),
+        (
+            "they-did-not-come",
+            BesideAPane::the_panes_code_does_not_come,
+        ),
+        ("its-program-left", |beside| lock(&beside.pane).retire()),
+        ("it-closed", |beside| {
+            super::super::seat::let_go(&beside.node.network, PANES, 7)
+        }),
+    ];
+    for (ended, end) in ends {
+        let beside = BesideAPane::new(&format!("notifier-tests-{ended}"));
+        handle().block_on(async {
+            let mut starting = std::pin::pin!(beside.starts());
+            tokio::select! {
+                _ = &mut starting => panic!("{ended}: the pane was not waited for"),
+                _ = beside.the_pane_is_waited_for() => {}
+            }
+            assert_eq!(beside.views_read(), 0, "{ended}");
+            end(&beside);
+            starting.await;
+        });
+        assert_eq!(beside.views_read(), 1, "{ended}");
+    }
+}
+
+#[test]
+fn a_notifier_waits_for_no_pane_where_its_code_is_here_or_it_finds() {
+    let waits_for_no_pane = |beside: &BesideAPane| {
+        handle().block_on(async {
+            tokio::select! {
+                _ = beside.starts() => {}
+                _ = beside.the_pane_is_waited_for() => panic!("it waited for a pane"),
+            }
+        });
+        assert_eq!(beside.views_read(), 1);
+    };
+    let here = BesideAPane::new("notifier-tests-here");
+    let views = vec![(here.listed[0].code, false)];
+    handle().block_on(read_ahead(views, &here.node.asked_of));
+    here.reads_the_list();
+    lock(&here.pane).slot = Slot::Loading;
+    waits_for_no_pane(&here);
+
+    let finds = BesideAPane::new("notifier-tests-finder");
+    let slotted = [(slot::ROLE, finds.listed[0].name.as_str())];
+    let roster = &finds.node.network.roster;
+    roster.bind(Some(abi::Roles::from_iter(slotted)));
+    waits_for_no_pane(&finds);
+}
+
 /// [`notifier_posting`], its first turn asking `requests`.
 fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>) -> Vec<u8> {
     notifier_starting(name, capabilities, "", requests)

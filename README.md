@@ -281,7 +281,8 @@ newest Linux archive of each channel.
   read once a pane opens it; one opened before (`opened` in that network's
   record in `prefs.json`) gets its new code ahead. Two kinds are read whole either way:
   a view with its program's notifier beside it, since notices come whether or
-  not it was opened, and code packed before its manifest was lifted out. The
+  not it was opened, though one by one and after the views that panes wait for,
+  and code packed before its manifest was lifted out. The
   phone starts every view as it connects, so it reads them all.
   The phone's join and the page of the network in use (its Settings › Networks),
   and desktop Settings → Networks, offer **Verify everything**. It is saved per chain and node, off for a new node. When on,

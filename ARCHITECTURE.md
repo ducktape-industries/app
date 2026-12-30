@@ -982,7 +982,11 @@ becomes a notice, for whom and in what words, and the app only runs it and carri
 it asks. It is started with the roster and stopped as its program leaves it, its code
 moves, the node changes or the network is left. Those of a network start one after
 another, that of the program in its `sidebar` role before all others: it answers what a
-person types and presses in the app itself. One whose code could not be read is started
+person types and presses in the app itself. Of the others, one whose code this device does
+not have yet waits until no pane of that network waits for bytes of its own
+(`every_pane_has_its_code`, `crates/host/src/runtime/seat.rs`), and they are asked of the node
+one at a time: on a first visit the line is for the screens in sight, and a pane opened
+meanwhile shares it with one download at most. One whose code could not be read is started
 by the next read of the roster, which the next block brings where no node could be asked.
 One that ended by itself, its code not loading or trapping, is started again only by other
 code, another connection or the views starting over, since the same code would end again.

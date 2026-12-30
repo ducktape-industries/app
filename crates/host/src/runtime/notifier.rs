@@ -292,16 +292,34 @@ pub(super) fn with_this_threads_prefs<R: Future>(run: R) -> impl Future<Output =
     }
 }
 
-/// `programs`' notifiers, the one that finds ([`slot::finds`]) before the rest are looked into: what a
-/// person types and presses in the app itself waits for it.
 async fn start(programs: Vec<Starting>, asked_of: Connection) {
     let (first, rest): (Vec<_>, Vec<_>) = programs
         .into_iter()
         .partition(|starting| starting.to_come.is_some());
-    for programs in [first, rest] {
-        if !programs.is_empty() {
-            start_each(programs, &asked_of).await;
+    start_each(first, &asked_of).await;
+    let (mut here, mut at_the_node) = (Vec::new(), Vec::new());
+    for starting in rest {
+        match needs_the_node(&starting, &asked_of).await {
+            true => at_the_node.push(starting),
+            false => here.push(starting),
         }
+    }
+    start_each(here, &asked_of).await;
+    for starting in at_the_node {
+        let panes = super::seat::every_pane_has_its_code(&asked_of.on);
+        let _stopped = until_stopped(starting.stopped.clone(), panes).await;
+        start_each(vec![starting], &asked_of).await;
+    }
+}
+
+async fn needs_the_node(starting: &Starting, asked_of: &Connection) -> bool {
+    let Starting { code, bare, .. } = starting;
+    match &asked_of.components {
+        Some(components) if view_may_notify(components, code) => {
+            let view = crate::backend::views::Component::View;
+            !components.is_here(*code, *bare, view).await
+        }
+        _ => false,
     }
 }
 

@@ -342,6 +342,50 @@ impl Components {
         read
     }
 
+    fn source(&self, code: BlobId, bare: bool, kind: Component) -> Source {
+        if let Some(answer) = self.kept_answer(&(code, bare, kind)) {
+            return Source::Answered(Ok(answer));
+        }
+        let bare_entry_holds_none = bare && kind != Component::View;
+        if bare_entry_holds_none {
+            return Source::Answered(Ok(None));
+        }
+        let full_blob = self.verified || bare;
+        if full_blob {
+            return Source::Whole;
+        }
+        let layouts = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
+        match layouts.get(&code) {
+            Some(SectionLayout::Module(sections)) => {
+                match sections.iter().find(|s| s.name == kind.name()) {
+                    Some(section) => Source::Part(self.range(code, section)),
+                    None => Source::Answered(Ok(None)),
+                }
+            }
+            Some(SectionLayout::NoModule) => Source::Answered(Ok(None)),
+            Some(SectionLayout::Unread(reason)) => {
+                Source::Answered(Err(Fetch::Unreadable(reason.clone())))
+            }
+            None => Source::Answered(Err(Fetch::NotHeld)),
+        }
+    }
+
+    pub async fn is_here(&self, code: BlobId, bare: bool, kind: Component) -> bool {
+        let kept = match self.source(code, bare, kind) {
+            Source::Answered(_) => return true,
+            Source::Whole => {
+                let blob = blobs::already_kept(&code).await.ok();
+                blob.map(|blob| kind.of(blob, bare))
+            }
+            Source::Part(range) => cached(&range).await.map(Some),
+        };
+        let is_here = kept.is_some();
+        if let Some(part) = kept {
+            self.keep_answer((code, bare, kind), part.map(|part| (part, "disk")));
+        }
+        is_here
+    }
+
     /// `kind`'s part of each of `codes`, in the order they come: the whole blobs and the parts of others are read side
     /// by side, so none waits for one it has nothing to do with. `arriving` hears of what the node is asked for.
     pub async fn read(
@@ -356,38 +400,10 @@ impl Components {
         let each = Mutex::new(each);
         let done = |code, result| (each.lock().unwrap_or_else(|p| p.into_inner()))(code, result);
         for &(code, bare) in codes {
-            if let Some(answer) = self.kept_answer(&(code, bare, kind)) {
-                done((code, bare), Ok(answer));
-                continue;
-            }
-            let bare_entry_holds_none = bare && kind != Component::View;
-            if bare_entry_holds_none {
-                done((code, bare), Ok(None));
-                continue;
-            }
-            let full_blob = self.verified || bare;
-            if full_blob {
-                whole.push((code, bare));
-                continue;
-            }
-            let layout = self
-                .layouts
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .get(&code)
-                .cloned();
-            match layout {
-                Some(SectionLayout::Module(sections)) => {
-                    match sections.into_iter().find(|s| s.name == kind.name()) {
-                        Some(section) => ranges.push(self.range(code, &section)),
-                        None => done((code, bare), Ok(None)),
-                    }
-                }
-                Some(SectionLayout::NoModule) => done((code, bare), Ok(None)),
-                Some(SectionLayout::Unread(reason)) => {
-                    done((code, bare), Err(Fetch::Unreadable(reason)))
-                }
-                None => done((code, bare), Err(Fetch::NotHeld)),
+            match self.source(code, bare, kind) {
+                Source::Answered(read) => done((code, bare), read),
+                Source::Whole => whole.push((code, bare)),
+                Source::Part(range) => ranges.push(range),
             }
         }
         let mut ids = Vec::new();
@@ -412,6 +428,15 @@ impl Components {
         });
         futures::join!(whole_blobs, parts);
     }
+}
+
+/// Where a read of a part of a code finds it.
+enum Source {
+    /// Known with nothing read.
+    Answered(Read),
+    /// In the whole blob, which is read and checked for it.
+    Whole,
+    Part(Range),
 }
 
 struct Range {

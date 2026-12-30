@@ -146,6 +146,10 @@ impl Mounted {
         }
     }
 
+    fn waits_for_its_code(&self) -> bool {
+        self.instance != 0 && Prep::of(&self.slot) == Prep::Reading
+    }
+
     pub(super) fn reload_due(
         &self,
         same_code: bool,
@@ -1553,18 +1557,33 @@ pub(super) async fn unless<T>(
     step: impl Future<Output = T>,
 ) -> Option<T> {
     use futures::future::{Either, select};
-    let mut woken = lock(mounted).wake.subscribe();
-    let went = async {
-        while !gone(&lock(mounted)) {
-            if woken.changed().await.is_err() {
-                return;
-            }
-        }
-    };
+    let went = until(mounted, gone);
     match select(std::pin::pin!(step), std::pin::pin!(went)).await {
         Either::Left((done, _)) => Some(done),
         Either::Right(_) => None,
     }
+}
+
+async fn until(mounted: &Mutex<Mounted>, is_so: impl Fn(&Mounted) -> bool) {
+    let mut woken = lock(mounted).wake.subscribe();
+    while !is_so(&lock(mounted)) {
+        if woken.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+pub(super) async fn every_pane_has_its_code(on: &super::roster::On) {
+    while let Some(seat) = a_pane_waiting_for_its_code(on) {
+        until(&seat, |seat| !seat.waits_for_its_code()).await;
+    }
+}
+
+fn a_pane_waiting_for_its_code(on: &super::roster::On) -> Option<Arc<Mutex<Mounted>>> {
+    let network = on.get()?;
+    let seats = lock(&network.seats);
+    let waiting = seats.values().find(|seat| lock(seat).waits_for_its_code());
+    waiting.cloned()
 }
 
 pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str) {
