@@ -19,9 +19,9 @@
     "the network's node has not come to this notice yet",
     "네트워크의 노드가 아직 이 알림까지 따라오지 못했습니다"
   ],
-  "new_notice_open_ducktape_to": [
-    "A new notice. Open Ducktape to read it.",
-    "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
+  "notice_came_but_keys_kept": [
+    "A notice came, but the keys kept on this device could not be read. Open Ducktape to see it.",
+    "알림이 왔지만 이 기기에 저장된 키를 읽지 못했습니다. Ducktape를 열어 확인하세요."
   ],
   "notice_came_that_this_device": [
     "A notice came that this device could not open. Open Ducktape to see it.",
@@ -30,6 +30,22 @@
   "notice_was_taken_back": [
     "A notice was taken back.",
     "알림 하나가 취소되었습니다."
+  ],
+  "something_new_but_it_came": [
+    "Something new, but it came without its words and the network hasn't given them yet.",
+    "새 소식이 있지만 내용이 함께 오지 않았고, 네트워크에서도 아직 받지 못했습니다."
+  ],
+  "something_new_but_its_words": [
+    "Something new, but its words could not be read: {why}",
+    "새 소식이 있지만 내용을 읽지 못했습니다: {why}"
+  ],
+  "something_new_but_this_device": [
+    "Something new, but this device got no answer from the network when it asked what.",
+    "새 소식이 있지만 이 기기가 내용을 물었을 때 네트워크에서 답이 오지 않았습니다."
+  ],
+  "something_new_in_form_this": [
+    "Something new, in a form this version of Ducktape can't show. Update the app to read it.",
+    "새 소식이 있지만 지금 쓰는 Ducktape 버전으로는 내용을 보여 드릴 수 없습니다. 앱을 업데이트해 주세요."
   ],
   "this_device_cannot_tell_which": [
     "this device cannot tell which notice it was",

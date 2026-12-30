@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use abi::open::{Later as Grown, Open};
-use abi::{BlobId, HashKind, ProgramId};
+use abi::{BlobId, HashKind, ProgramId, Refusal};
 use conversations::{Block as Paragraph, SealedPost, group_id};
 use ducktape_locale::{Phrase, Words as Spoken};
 use email_contract::{Envelope, Keyring, Noted, Person, Sender};
@@ -84,6 +84,7 @@ struct Node {
     says: tokio::sync::broadcast::Sender<Said>,
     follows: tokio::sync::Semaphore,
     down: std::sync::atomic::AtomicBool,
+    refuses: Mutex<Option<Refusal>>,
     asked: Mutex<Vec<String>>,
     held_back: tokio::sync::watch::Sender<Option<BlobId>>,
 }
@@ -110,6 +111,7 @@ impl Node {
             says: tokio::sync::broadcast::channel(8).0,
             follows: tokio::sync::Semaphore::new(0),
             down: false.into(),
+            refuses: Mutex::default(),
             asked: Mutex::default(),
             held_back: tokio::sync::watch::channel(None).0,
         });
@@ -209,27 +211,35 @@ impl Node {
                 return;
             }
             self.asked.lock().unwrap().push(path.clone());
-            let answer = match path.as_str() {
-                wire::route::STATUS => abi::encode(&status()),
-                wire::route::CAPABILITIES => abi::encode(&Vec::<String>::new()),
-                wire::route::QUERY => abi::encode(&self.reply(&body)),
-                wire::route::BLOB_GET => {
-                    let id: BlobId = abi::decode(&body).unwrap();
-                    self.signers_of_blob_passes.lock().unwrap().push(pass);
-                    let mut held_back = self.held_back.subscribe();
-                    held_back.wait_for(|held| *held != Some(id)).await.unwrap();
-                    abi::encode(&self.blobs.lock().unwrap().get(&id).cloned())
-                }
-                other => panic!("nothing asks {other}"),
+            let refusal = self.refuses.lock().unwrap().clone();
+            let (status, answer) = match refusal.filter(|_| path == wire::route::QUERY) {
+                Some(refusal) => (400, abi::encode(&refusal)),
+                None => (200, self.answered(&path, pass, &body).await),
             };
             let head = format!(
-                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n",
+                "HTTP/1.1 {status} Answered\r\ncontent-length: {}\r\n\r\n",
                 answer.len()
             );
             let answer = [head.as_bytes(), &answer].concat();
             if stream.write_all(&answer).await.is_err() {
                 return;
             }
+        }
+    }
+
+    async fn answered(&self, path: &str, pass: Option<Vec<u8>>, body: &[u8]) -> Vec<u8> {
+        match path {
+            wire::route::STATUS => abi::encode(&status()),
+            wire::route::CAPABILITIES => abi::encode(&Vec::<String>::new()),
+            wire::route::QUERY => abi::encode(&self.reply(body)),
+            wire::route::BLOB_GET => {
+                let id: BlobId = abi::decode(body).unwrap();
+                self.signers_of_blob_passes.lock().unwrap().push(pass);
+                let mut held_back = self.held_back.subscribe();
+                held_back.wait_for(|held| *held != Some(id)).await.unwrap();
+                abi::encode(&self.blobs.lock().unwrap().get(&id).cloned())
+            }
+            other => panic!("nothing asks {other}"),
         }
     }
 
@@ -525,8 +535,72 @@ async fn a_ring_names_its_caller_and_an_end_what_it_ends_with_no_network_asked()
     let notice = opened(&items, &carried(43, What::Notice), "fr,ko-KR").await;
     assert_eq!(
         notice.body,
-        "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
+        "새 소식이 있지만 내용이 함께 오지 않았고, 네트워크에서도 아직 받지 못했습니다."
     );
+}
+
+#[tokio::test]
+async fn a_notice_that_stands_without_its_words_says_which_reason_left_it_so() {
+    let node = Node::started().await;
+    let silent = enrolled_at("http://127.0.0.1:1").await;
+    let answered = enrolled_at(&node.url).await;
+    let in_no_shape = Answered {
+        notice: Open::carried(vec![0xff; 64]),
+        ..told(true, Some(words())).read().unwrap()
+    };
+    node.says(43, Open::from(in_no_shape));
+    node.says(44, Open::carried(vec![0xff; 64]));
+    let notice = carried(43, What::Notice);
+    let mut grown = letter(43, What::Notice);
+    grown.says = Grown(Some(Open::carried(vec![0xff; 64])));
+    let grown = carried_to([19; 32], &Letter::Told(grown).written());
+    let locked = OneByOne::new(Locked);
+    let awaited =
+        "Something new, but it came without its words and the network hasn't given them yet.";
+    let unanswered =
+        "Something new, but this device got no answer from the network when it asked what.";
+    let behind = "Something new, but its words could not be read: the network's node has not come to this notice yet";
+    let refused = "Something new, but its words could not be read: The network refused: no reader has this key";
+    let unknown =
+        "Something new, in a form this version of Ducktape can't show. Update the app to read it.";
+    let nobodys = "A notice came that this device could not open. Open Ducktape to see it.";
+    let unopened = "A notice came, but the keys kept on this device could not be read. Open Ducktape to see it.";
+    let cases: [(&dyn Items, String, &str, &str, &str); 8] = [
+        (&silent, notice.clone(), "net", awaited, unanswered),
+        (&answered, notice.clone(), "net", awaited, unknown),
+        (
+            &answered,
+            carried(44, What::Notice),
+            "net",
+            awaited,
+            unknown,
+        ),
+        (&answered, carried(45, What::Notice), "net", awaited, behind),
+        (&silent, grown, "net", unknown, unknown),
+        (
+            &silent,
+            carried_to([19; 32], &[250, 1, 2]),
+            "net",
+            unknown,
+            unknown,
+        ),
+        (&silent, "not a letter".into(), "Ducktape", nobodys, nobodys),
+        (&locked, notice.clone(), "Ducktape", unopened, unopened),
+    ];
+    for (items, push, title, unasked, asked) in cases {
+        let alone = opened(items, &push, "en").await;
+        let says = (alone.kind, alone.title.as_str(), alone.body.as_str());
+        assert_eq!(says, (Kind::Unread, title, unasked), "no network asked");
+        let shown = woken(items, &push, "en").await;
+        let says = (shown.kind, shown.title.as_str(), shown.body.as_str());
+        assert_eq!(says, (Kind::Unread, title, asked));
+        assert_eq!(shown.id, alone.id, "and it stands in the same place");
+    }
+    *node.refuses.lock().unwrap() = Some(Refusal {
+        reason: "unauthorized".into(),
+        sentence: "no reader has this key".into(),
+    });
+    assert_eq!(woken(&answered, &notice, "en").await.body, refused);
 }
 
 fn located(chain: &str) -> serde_json::Value {
@@ -1630,11 +1704,12 @@ async fn a_push_speaks_the_language_the_app_does_and_the_readers_until_it_spoke(
     let notice = carried(43, What::Notice);
     let says = async |languages: &str| {
         let alone = opened(&items, &notice, languages).await.body;
-        assert_eq!(woken(&items, &notice, languages).await.body, alone);
-        alone
+        [alone, woken(&items, &notice, languages).await.body]
     };
     let (english, korean) = (says("en").await, says("ko").await);
-    assert_ne!(english, korean);
+    for (english, korean) in english.iter().zip(&korean) {
+        assert_ne!(english, korean);
+    }
     assert_eq!(says("fr-FR,ko-KR,en").await, korean);
     for (tongue, spoken) in [
         (Tongue::brought("ko"), &korean),

@@ -1,5 +1,6 @@
-/* a push the Wake extension never got to (`loc-key`, services' pushd) */
-"NOTIFICATION" = "A new notice. Open Ducktape to read it.";
+/* a push iOS shows as it came, since the Wake extension did not run or was ended (`loc-key`, services' pushd); every other
+   one with no words says another reason (`crates/wake`) */
+"NOTIFICATION" = "Something new on one of your networks. iOS showed this before Ducktape could read it.";
 /* a card of the lock screen that asks for a look, where iOS says it in words (`loc-key`, services' pushd) */
 "CARD_MOVED" = "News on your lock screen card";
 "CARD_MOVED_OPEN" = "Open Ducktape to see it.";

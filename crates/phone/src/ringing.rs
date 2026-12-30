@@ -294,16 +294,23 @@ mod tests {
         assert_eq!(ring["id"], "net#00000001/43");
         let end = handed(opened(&items, &letter(44, What::Over { added: 43 }), "en"));
         assert_eq!((&end["kind"], &end["id"]), (&"over".into(), &ring["id"]));
-        for unread in [letter(43, What::Notice), carried(&[250, 1])] {
+        let without_words = [
+            (
+                letter(43, What::Notice),
+                "새 소식이 있지만 내용이 함께 오지 않았고, 네트워크에서도 아직 받지 못했습니다.",
+            ),
+            (
+                carried(&[250, 1]),
+                "새 소식이 있지만 지금 쓰는 Ducktape 버전으로는 내용을 보여 드릴 수 없습니다. 앱을 업데이트해 주세요.",
+            ),
+        ];
+        for (unread, why) in without_words {
             let shown = handed(opened(&items, &unread, "ko-KR,en"));
             assert_eq!(
                 (&shown["kind"], &shown["title"]),
                 (&"unread".into(), &"net".into())
             );
-            assert_eq!(
-                shown["body"],
-                "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
-            );
+            assert_eq!(shown["body"], why);
         }
         let nobodys = handed(opened(&items, "not a letter", "en"));
         assert_eq!(

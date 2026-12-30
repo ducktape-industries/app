@@ -59,14 +59,14 @@ function standing(id) {
 }
 
 // The letter alone stands first: its network may not answer in the time the browser gives this worker. A notice is then
-// noted as read here, and one whose letter had no words takes its network's in that place without a sound, unless the
-// person has dismissed it.
+// noted as read here, and one whose letter had no words takes its network's in that place without a sound, or why those
+// can't be shown, unless the person has dismissed it.
 async function pushed(carried) {
   const alone = await read("opened", carried);
   await told(alone, false);
   if (!["notice", "unread"].includes(alone.kind) || !alone.chain) return;
   const worded = await read("woken", carried);
-  if (alone.kind === "notice" || worded.kind === "unread") return;
+  if (alone.kind === "notice" || worded.id !== alone.id) return;
   const stands = (await standing(alone.id)).length > 0;
   if (stands) await told(worded, true);
 }

@@ -19,7 +19,7 @@ way and have no detents (`crates/phone/src/shell/sheet.rs`).
 
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
 
-- **A notice's face:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`) and asks what iOS is told of a message: whatever stands under the sender, the picture iOS draws it with is the sender's face. On a Mac in seconds, and first in the TestFlight archive too. What iOS draws of it shows on a phone or a simulator alone.
+- **A notice's face:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`) and asks what iOS is told of a message: whatever stands under the sender, the picture iOS draws it with is the sender's face, and a picture that was sent goes to iOS as the file it is, since reading it there takes most of the 24 MB iOS gives such an extension. On a Mac in seconds, and first in the TestFlight archive too. What iOS draws of it shows on a phone or a simulator alone.
 
 ## What a screen reader and a keyboard meet
 
@@ -125,8 +125,15 @@ reader key in them, which reads as the account and signs nothing for it:
   words, a long message cut to what a push holds, and who said them. So a notice shows its words however its network
   or the phone's own connection is just then. The extension asks the notice's own network for them only where the
   letter has none, or has them in short since what was said sealed was too large for it, which push's README tells
-  when; where that network doesn't answer in time, the short words stand. One somebody said is drawn as iOS draws a message: the sender's
-  face, their name, the network and the room, the picture sent. The network is named only on a phone that knows
+  when; where that network doesn't answer in time, the short words stand. A notice left with no words names its
+  network and says why it has none (`crates/wake`'s `Wordless`): the network hasn't given them yet, didn't answer, or
+  answered without them, or this app is too old for what came. One that nothing kept here opens, or that came while
+  the phone's keys could not be read, says which of the two, with no network to name. One iOS shows as it came, since
+  the extension did not run or was ended, says that (`NOTIFICATION` in `ios/Words`), so what a person tells of it says
+  which of these it was. One somebody said is drawn as iOS draws a message: the sender's face, their name, the network
+  and the room, the picture sent. iOS ends an extension that takes more than 24 MB, and with it go words it had
+  already, so the picture is handed over as the file it is and never read here; one iOS doesn't take, such as a webp,
+  is left out. The network is named only on a phone that knows
   several, by the name the app gives it, which the registrar keeps beside the rows. The network and the room go to iOS
   as the name of the message's group, the one line it draws there, and iOS draws a group with the group's own picture
   and never its sender's, so the face is handed as both. Its words stand first, and a face

@@ -2,12 +2,13 @@
 //! its name in the OS's list, and its words, which are its network's. The app's own say only what this device
 //! could not open or read, and that a notice was taken back.
 use abi::ProgramId;
-use ducktape_locale::{Tongue, Words};
+use ducktape_locale::{Phrase, Tongue, Words};
 use notifications_role::{Object, Said, Sealed, Source};
 use push_role::Says;
 use sealed_notice::Opened;
 use serde::Serialize;
 
+use crate::read::Untold;
 use crate::{Network, pictures};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -23,6 +24,29 @@ pub enum Kind {
     /// A notice came and its words could not be read.
     #[default]
     Unread,
+}
+
+/// Why a notice stands here without its words. Each reason has a sentence of its own, so that what a person sees, or
+/// tells of later, says what went wrong.
+pub(crate) enum Wordless {
+    /// Its letter had no words, and its network was not asked yet or is being asked.
+    Awaited,
+    /// Its network was asked, and nothing came back.
+    Unanswered,
+    /// Its network was asked, and what came back gave no words, for this reason.
+    Ungiven(Phrase),
+    /// It came in a shape this app does not know.
+    Unknown,
+}
+
+impl From<Untold> for Wordless {
+    fn from(untold: Untold) -> Self {
+        match untold {
+            Untold::Unread => Wordless::Unknown,
+            untold if untold.unanswered() => Wordless::Unanswered,
+            untold => Wordless::Ungiven(untold.said()),
+        }
+    }
 }
 
 /// How this device says what a network sent: the language it speaks, and the name it tells that network
@@ -77,17 +101,37 @@ impl Woken {
         }
     }
 
-    pub(crate) fn from_no_network(tongue: Tongue) -> Self {
+    fn of_no_network(body: Words) -> Self {
         Woken {
             id: "unread".into(),
             title: Words::as_is("Ducktape"),
-            body: say!(tongue, notice_came_that_this_device),
+            body,
             ..Self::default()
         }
     }
 
-    pub(crate) fn unread(network: &Network, change: Option<u64>, voice: &Voice) -> Self {
-        let body = say!(voice.tongue, new_notice_open_ducktape_to);
+    /// One that nothing this device keeps opens.
+    pub(crate) fn from_no_network(tongue: Tongue) -> Self {
+        Self::of_no_network(say!(tongue, notice_came_that_this_device))
+    }
+
+    /// One that came while what this device keeps could not be read, as before a phone's first unlock.
+    pub(crate) fn from_a_locked_device(tongue: Tongue) -> Self {
+        Self::of_no_network(say!(tongue, notice_came_but_keys_kept))
+    }
+
+    pub(crate) fn unread(
+        network: &Network,
+        change: Option<u64>,
+        why: Wordless,
+        voice: &Voice,
+    ) -> Self {
+        let body = match why {
+            Wordless::Awaited => say!(voice.tongue, something_new_but_it_came),
+            Wordless::Unanswered => say!(voice.tongue, something_new_but_this_device),
+            Wordless::Ungiven(why) => say!(voice.tongue, something_new_but_its_words, why),
+            Wordless::Unknown => say!(voice.tongue, something_new_in_form_this),
+        };
         let id = match change {
             Some(change) => format!("{}/{change}", network.chain),
             None => format!("{}/unread", network.chain),
@@ -139,7 +183,7 @@ impl Woken {
             return Self::over(network, change, voice);
         };
         let (Some(notice), Some(mut words)) = (says.notice.read(), says.words.read()) else {
-            return Self::unread(network, Some(change), voice);
+            return Self::unread(network, Some(change), Wordless::Unknown, voice);
         };
         let mut said = says.said.as_ref().and_then(|(_, said)| said.read());
         if let (Some(said), Some(Opened { by, text })) = (&mut said, opened) {

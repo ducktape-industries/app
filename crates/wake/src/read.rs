@@ -56,12 +56,44 @@ impl Signer for Reader {
     }
 }
 
-pub(crate) const UNREAD: Phrase = crate::sentences::network_answered_notice_in_shape;
-const BEHIND: Phrase = crate::sentences::networks_node_has_not_come;
+const UNREAD: Phrase = crate::sentences::network_answered_notice_in_shape;
 const SILENT: Phrase = crate::sentences::network_says_nothing_of_this;
 const UNANSWERED: Phrase = crate::sentences::this_notice_takes_no_answer;
 
-async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, Phrase> {
+/// Why a network told nothing of what it was asked.
+#[derive(Debug)]
+pub(crate) enum Untold {
+    /// What the client met on its way to an answer.
+    Met(Asked),
+    /// It answered in a shape this app does not read.
+    Unread,
+    /// The node that answered has not come to the notice yet.
+    Behind,
+}
+
+impl Untold {
+    /// Nothing came back from it at all.
+    pub(crate) fn unanswered(&self) -> bool {
+        matches!(self, Untold::Met(Asked::Node(error)) if error.unanswered())
+    }
+
+    pub(crate) fn said(&self) -> Phrase {
+        match self {
+            Untold::Met(Asked::Unsigned(SignError(why))) => why.clone(),
+            Untold::Met(Asked::Node(error)) => error.said(),
+            Untold::Unread => UNREAD,
+            Untold::Behind => phrase!(networks_node_has_not_come),
+        }
+    }
+}
+
+impl From<Untold> for Phrase {
+    fn from(untold: Untold) -> Phrase {
+        untold.said()
+    }
+}
+
+async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, Untold> {
     let reader = Reader::of(&network.reader);
     let answer = client
         .role_query(
@@ -72,19 +104,19 @@ async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, 
             abi::encode(&query),
         )
         .await
-        .map_err(Asked::said)?;
-    abi::decode(&answer).map_err(|_| UNREAD)
+        .map_err(Untold::Met)?;
+    abi::decode(&answer).map_err(|_| Untold::Unread)
 }
 
-async fn told(client: &Client, network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
+async fn told(client: &Client, network: &Network, change: u64) -> Result<Option<Told>, Untold> {
     finished(ask(client, network, Query::Told { seq: change }).await?)
 }
 
-fn finished(answer: Reply) -> Result<Option<Told>, Phrase> {
+fn finished(answer: Reply) -> Result<Option<Told>, Untold> {
     match answer {
         Reply::Told(None) => Ok(None),
-        Reply::Told(Some(told)) => told.read().map(Some).ok_or(UNREAD),
-        _ => Err(UNREAD),
+        Reply::Told(Some(told)) => told.read().map(Some).ok_or(Untold::Unread),
+        _ => Err(Untold::Unread),
     }
 }
 
@@ -94,19 +126,19 @@ pub(crate) async fn asked(
     client: &Client,
     network: &Network,
     change: u64,
-) -> Result<Option<Told>, Phrase> {
+) -> Result<Option<Told>, Untold> {
     let notice = told(client, network, change).await?;
     if notice.is_some() {
         return Ok(notice);
     }
     match ask(client, network, Query::Head).await? {
         Reply::Head(head) if head >= change => told(client, network, change).await,
-        Reply::Head(_) => Err(BEHIND),
-        _ => Err(UNREAD),
+        Reply::Head(_) => Err(Untold::Behind),
+        _ => Err(Untold::Unread),
     }
 }
 
-async fn notice(network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
+async fn notice(network: &Network, change: u64) -> Result<Option<Told>, Untold> {
     asked(&client(network), network, change).await
 }
 
@@ -251,9 +283,9 @@ pub async fn ended(network: &Network, ring: u64) -> bool {
                 None => continue,
                 Some(Outcome::Refused(_)) => return false,
                 Some(Outcome::Moved) => Ok(None),
-                Some(Outcome::Answered(answer)) => {
-                    abi::decode(&answer).map_err(|_| UNREAD).and_then(finished)
-                }
+                Some(Outcome::Answered(answer)) => abi::decode(&answer)
+                    .map_err(|_| Untold::Unread)
+                    .and_then(finished),
             };
             heard = true;
             let said = match said {
@@ -300,6 +332,6 @@ fn answered(pushed: Pushed) -> Option<Outcome> {
 }
 
 /// Whether its network said that a ring is over; a network that gave no answer did not.
-fn over(answered: Result<Option<Told>, Phrase>) -> bool {
+fn over(answered: Result<Option<Told>, Untold>) -> bool {
     answered.is_ok_and(|told| !told.is_some_and(|told| told.stands))
 }

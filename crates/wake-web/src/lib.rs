@@ -11,7 +11,8 @@ use ducktape_web_store::{said, secrets};
 use wake::{Change, Items};
 use wasm_bindgen::prelude::*;
 
-/// What this browser keeps; one it does not open is said to the console, and its push reads as one no network here sent.
+/// What this browser keeps; one it does not open is said to the console, and its push says that the keys kept here could
+/// not be read.
 struct Kept;
 
 impl Items for Kept {

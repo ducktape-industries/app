@@ -1,6 +1,6 @@
+import ImageIO
 import Intents
 import UIKit
-import UniformTypeIdentifiers
 import UserNotifications
 
 /// What a push says, as iOS draws a message: the sender's face with the app's icon on it, their name, under it the network
@@ -23,7 +23,7 @@ struct Message {
   private var said: Woken?
   private var sender: Who?
   private var face: UIImage?
-  private var picture: URL?
+  private var picture = ""
 
   /// What is known before its network is asked, `over` what the push came with.
   init(_ said: Woken?, over pushed: UNNotificationContent) {
@@ -37,19 +37,13 @@ struct Message {
     said = stood.said
     sender = stood.who
     if face == nil, let sender { face = Pictured.image(sender.picture, side: 180) }
-    if picture == nil { picture = Self.kept(stood.picture) }
-  }
-
-  private static func kept(_ name: String) -> URL? {
-    guard let jpeg = Pictured.image(name, side: 1200)?.jpegData(compressionQuality: 0.85) else { return nil }
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
-    return (try? jpeg.write(to: file)).map { file }
+    picture = stood.picture
   }
 
   func saying() -> UNNotificationContent {
     guard let said, let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return pushed }
     said.dress(content)
-    if let picture, let attached = Self.attached(picture) { content.attachments = [attached] }
+    if let attached = Self.attached(picture) { content.attachments = [attached] }
     guard let sent = self.sent(in: place) else { return content }
     if !said.text.isEmpty { content.body = said.text }
     return (try? content.updating(from: sent)) ?? content
@@ -63,9 +57,27 @@ struct Message {
     heard.donate(completion: nil)
   }
 
-  private static func attached(_ picture: URL) -> UNNotificationAttachment? {
-    try? UNNotificationAttachment(
-      identifier: "picture", url: picture, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier])
+  /// The picture as iOS takes it, none of one iOS does not draw: a webp, say.
+  private static func attached(_ name: String) -> UNNotificationAttachment? {
+    guard let (file, type) = handed(name) else { return nil }
+    let options = [UNNotificationAttachmentOptionsTypeHintKey: type]
+    guard let attached = try? UNNotificationAttachment(identifier: "picture", url: file, options: options) else {
+      try? FileManager.default.removeItem(at: file)
+      return nil
+    }
+    return attached
+  }
+
+  /// The very file that was sent and what kind of picture it is, for iOS to read and draw. Never read here: iOS ends an
+  /// extension that takes more than 24 MB and shows the push as it came, its words lost, and a screenshot read here takes
+  /// most of that. iOS takes the file it is given away, so it is given a copy.
+  static func handed(_ name: String) -> (file: URL, type: CFString)? {
+    let kept = Pictured.folder.appendingPathComponent(name)
+    guard !name.isEmpty, let source = CGImageSourceCreateWithURL(kept as CFURL, nil), let type = CGImageSourceGetType(source)
+    else { return nil }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    guard (try? FileManager.default.copyItem(at: kept, to: file)) != nil else { return nil }
+    return (file, type)
   }
 
   /// The line under the sender. iOS draws one there alone, the name of a message's group: a subtitle is not shown.

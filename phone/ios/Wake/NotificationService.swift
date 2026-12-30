@@ -14,12 +14,15 @@ final class NotificationService: UNNotificationServiceExtension {
     _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
     let wake = request.content.userInfo["wake"] as? String ?? ""
-    let opened = Woken.answered(ducktape_wake_opened(wake, Woken.languages), free: ducktape_wake_free)
     lock.lock()
     handler = contentHandler
-    message = Message(opened, over: request.content)
+    message = Message(nil, over: request.content)
     lock.unlock()
     DispatchQueue.global(qos: .userInitiated).async {
+      let opened = Woken.answered(ducktape_wake_opened(wake, Woken.languages), free: ducktape_wake_free)
+      self.lock.lock()
+      self.message = Message(opened, over: request.content)
+      self.lock.unlock()
       let service = Unmanaged.passUnretained(self).toOpaque()
       ducktape_wake_message(
         wake, Woken.languages, Pictured.folder.path,

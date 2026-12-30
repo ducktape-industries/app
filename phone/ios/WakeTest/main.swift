@@ -1,5 +1,7 @@
 // `make -C phone ios-wake-test`: a push as iOS is told of it (`Wake/Message.swift`), over Mac Catalyst's Intents. Whatever
-// line stands under the sender, the one picture iOS draws the message with is the sender's face.
+// line stands under the sender, the one picture iOS draws the message with is the sender's face. A picture that was sent
+// goes to iOS as the file it is, and no picture costs a notice its words. Whether iOS draws it shows in a simulator or on a
+// phone: a Mac's confined test process is refused every picture, a png with its name too.
 import Intents
 import UIKit
 import UserNotifications
@@ -16,7 +18,7 @@ let side = CGSize(width: 8, height: 8)
 let drawn = UIGraphicsImageRenderer(size: side).pngData { $0.fill(CGRect(origin: .zero, size: side)) }
 try drawn.write(to: file)
 
-func message(network: String, room: String, who: [String: Any]?) throws -> Message {
+func message(network: String, room: String, who: [String: Any]?, picture: String = "") throws -> Message {
   var said = [
     "kind": "notice", "id": "far-1/7", "chain": "far-1", "program": "chat", "tag": "chat/message/7", "group": "chat/dm",
     "title": "chief", "body": "chief: hello", "link": "", "by": "21", "room": "", "text": "hello", "picture": "",
@@ -24,7 +26,7 @@ func message(network: String, room: String, who: [String: Any]?) throws -> Messa
   ]
   said["network"] = network
   said["room"] = room
-  let stood: [String: Any] = ["said": said, "who": who ?? NSNull(), "picture": ""]
+  let stood: [String: Any] = ["said": said, "who": who ?? NSNull(), "picture": picture]
   let json = try JSONSerialization.data(withJSONObject: stood)
   var message = Message(nil, over: UNNotificationContent())
   message.stands(String(decoding: json, as: UTF8.self))
@@ -52,5 +54,25 @@ expect(unpictured.sent(in: "far")?.image(forParameterNamed: \.speakableGroupName
 let unsaid = try message(network: "far", room: "", who: nil)
 expect(unsaid.sent(in: "far") == nil, "a notice nobody said is no message")
 expect(unsaid.saying().body == "chief: hello", "and keeps its title and body")
+
+let sent = "sent-\(UUID().uuidString)"
+let kept = Pictured.folder.appendingPathComponent(sent)
+try drawn.write(to: kept)
+for time in ["first", "second"] {
+  guard let (copy, type) = Message.handed(sent) else {
+    expect(false, "the \(time) notice with a picture hands iOS one")
+    continue
+  }
+  let handed = try Data(contentsOf: copy)
+  expect(handed == drawn && type as String == "public.png", "the \(time) notice hands iOS the file that was sent, as it is")
+  try FileManager.default.removeItem(at: copy)
+}
+try Data("no picture".utf8).write(to: kept)
+for lacking in [sent, "gone"] {
+  expect(Message.handed(lacking) == nil, "what is no picture is not handed over")
+  let words = try message(network: "far", room: "", who: nil, picture: lacking).saying()
+  expect(words.body == "chief: hello" && words.attachments.isEmpty, "with no picture to draw its words stand")
+}
+try FileManager.default.removeItem(at: kept)
 try FileManager.default.removeItem(at: file)
 print("ok")
