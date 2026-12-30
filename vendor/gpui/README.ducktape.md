@@ -301,10 +301,9 @@ Published sources and the Apache-2.0 license retained.
   grows goes out at the top. Here what is asked for is shown all of it or its start, inside the padding
   (`to_be_shown`), and a list that follows its last item goes there too and follows on where that is its
   end (`FollowState::goes_where_it_is_asked`). `ListState::scroll_to_reveal_items` shows several items so,
-  from some way into the first, by the least the list can go down, measuring those on the way as
-  `scroll_to_reveal_item` does. `ListState::room_for_items` and `item_begins` say where items stand
-  inside the padding, which `bounds_for_item` leaves out, and `goes_to_its_end` whether the next layout
-  takes the list there.
+  by the least the list can go down, measuring those on the way as `scroll_to_reveal_item` does.
+  `ListState::room_for_items` says where items stand inside the padding, which `bounds_for_item` leaves
+  out, and `goes_to_its_end` whether the next layout takes the list there.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/unfolds.rs`:
   `a_list_at_its_end_never_takes_the_head_of_what_opens_out_of_sight`,
@@ -312,7 +311,6 @@ Published sources and the Apache-2.0 license retained.
   `an_entry_low_in_a_list_opens_into_sight`,
   `a_folder_low_in_a_list_opens_its_rows_into_sight`,
   `a_folder_opened_in_a_list_at_its_end_keeps_its_head_in_sight`,
-  `what_opens_over_its_control_in_a_list_at_its_end_begins_where_that_stood`,
   `a_control_in_a_list_stays_under_the_press_as_what_was_open_above_it_closes`.
 - **A wheel moves a list from where the list stands.** The published list goes from the top it drew by all
   the wheel turned since, so items spliced in above between that drawing and a turn made the kept index
@@ -358,7 +356,10 @@ Published sources and the Apache-2.0 license retained.
     moved needs that all it takes from around it stood, its size too unless nothing shows that, and
     that nothing transforms it. Two more things tell where the layout has it
     (`LastDrawing::is_laid_alike`). What asks `Window::laid_at`, as a declared motion does to know a new
-    place from a scroll, has the view it is in drawn once the layout moves that. And each edge is snapped
+    place from a scroll, has the view it is in drawn once the layout moves that. The answer is the place
+    in the layout of the window also in a view that no longer fits the layout it kept and is laid out by
+    itself: that lies where the layout around it has the view (`Window::lays_apart`), or a row in it would
+    slide by the way from the view's corner to the window's. And each edge is snapped
     to a device pixel by where the layout has it, so a view that comes to lie another part of a pixel off
     is gone through box by box, as one of another size is (`Window::fit`), if an edge in it lies at other
     than whole pixels from its own that way (`Window::takes_in_edges`): down for one that moved down,
@@ -670,6 +671,7 @@ Published sources and the Apache-2.0 license retained.
   `a_view_in_a_group_that_grows_moves_along_and_answers_its_hover`,
   `a_view_with_an_edge_between_pixels_draws_where_what_it_shows_is_snapped_apart`,
   `what_goes_by_its_place_in_the_layout_draws_as_that_changes_and_by_no_scroll`,
+  `what_a_view_holds_is_where_the_layout_has_it_also_as_that_view_comes_apart`,
   `what_changes_in_a_view_the_layout_took_along_has_that_one_drawn_once`,
   `a_view_goes_along_with_a_scroll_after_what_it_holds_was_drawn_alone`,
   `a_moved_view_is_drawn_where_it_stands_before_the_pointer_meets_it`,

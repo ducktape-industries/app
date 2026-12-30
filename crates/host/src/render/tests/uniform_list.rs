@@ -447,6 +447,87 @@ fn a_uniform_list_ends_where_the_bars_gutter_begins(cx: &mut gpui_kit::TestAppCo
     }
 }
 
+/// A list `100.` tall of twenty rows, each `wide`, which goes sideways to where they end.
+fn going_sideways(wide: f32) -> wire::Node {
+    let mut node = uniform_node("uniform", 20, 0..20);
+    if let wire::Node::UniformList {
+        horizontal_sizing,
+        children,
+        ..
+    } = &mut node
+    {
+        *horizontal_sizing = wire::list::UniformListHorizontalSizing::Unconstrained;
+        let row = |at: usize| {
+            let id = format!("uniform/row:{at}");
+            let label = text(&format!("uniform/label:{at}"), at.to_string());
+            sized(&id, label, Some(fixed(wide)), Some(fixed(24.)))
+        };
+        *children = (0..20).map(row).collect();
+    }
+    node
+}
+
+#[gpui_kit::test]
+fn a_uniform_list_whose_rows_go_on_past_its_side_says_so_at_its_foot(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_base::ScrollbarHandle as _;
+    cx.update(gpui_kit::init);
+    let (width, height, gutter) = (240., 96., 16.);
+    for (wide, goes_on) in [(100., false), (600., true)] {
+        let window = cx.open_window(size(px(width), px(height)), |_, _| {
+            ViewTree::new(going_sideways(wide))
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+        let across = native.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut edges = Vec::new();
+            for quad in window.painted_quads() {
+                let (left, top) = (quad.bounds.origin.x.0, quad.bounds.origin.y.0);
+                let right = left + quad.bounds.size.width.0;
+                if top / scale >= height - gutter && right / scale <= width - gutter {
+                    edges.push((left / scale, right / scale));
+                }
+            }
+            edges
+        });
+        assert_eq!(!across.is_empty(), goes_on, "rows of {wide}: {across:?}");
+        if !goes_on {
+            continue;
+        }
+        let at = |x: f32| point(px(x), px(height - gutter / 2.));
+        let held = gpui_kit::MouseButton::Left;
+        native.simulate_mouse_move(at(20.), None, Default::default());
+        native.simulate_mouse_down(at(20.), held, Default::default());
+        native.update(crate::render::draw_frame);
+        native.simulate_mouse_move(at(80.), held, Default::default());
+        native.simulate_mouse_up(at(80.), held, Default::default());
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+        let scroll = tree.read_with(&native, |tree, _| {
+            tree.uniform_lists.values().next().unwrap().scroll.clone()
+        });
+        assert!(scroll.offset().x < px(0.), "{:?}", scroll.offset());
+        scroll.scroll_to_bottom();
+        native.update(|window, cx| {
+            tree.update(cx, |_, cx| cx.notify());
+            crate::render::draw_frame(window, cx);
+            crate::render::draw_frame(window, cx);
+        });
+        let last = native.update(|window, _| {
+            window
+                .within(crate::render::view_id("uniform"))
+                .find(crate::render::view_id("uniform/row:19"))
+                .bounds()
+        });
+        assert_eq!(last.bottom(), px(height - gutter), "clear of the bar");
+    }
+}
+
 #[gpui_kit::test]
 fn where_a_finger_scrolls_a_uniform_lists_rows_take_its_whole_width(
     cx: &mut gpui_kit::TestAppContext,

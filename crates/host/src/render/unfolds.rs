@@ -1,8 +1,9 @@
 //! What a person opens in place comes into sight: `aria.expanded` says which control they opened, and
-//! what then comes after it is what it holds. Where nothing does and what stood before it changed, it
-//! went down under what it opened, which begins where it stood. The control stays under the press,
-//! whatever closes above it: pressed in the upper half of its scroller as it is, in the lower half but
-//! for what the opened needs to be seen. That lasts until the person does anything else, or something
+//! what then comes after it is what it holds. The control stays under the press, whatever closes above
+//! it: pressed in the upper half of its scroller as it is, in the lower half but for what the opened
+//! needs to be seen. Where nothing comes after it and what stood before it changed, it went down under
+//! what it opened, which goes on from the line the person read last: nothing scrolls, nor goes on with
+//! its end. What is held is so until the person does anything else, or something
 //! else says where the scroller stands ([`ViewTree::lets_go_of`]): what is held takes up what came or
 //! went above the control, and never where another sent it. Where what is under the control ends too
 //! soon to hold it there, it comes back as that grows.
@@ -83,26 +84,21 @@ enum Goes {
     Holding { at: Pixels, rises: bool },
     /// To show what was opened from the control on, by the least move.
     FromIt,
-    /// To show it from where the control stood: this far into what is scrolled, or into its row of a
-    /// list.
-    FromWhereItStood(Pixels),
 }
 
 /// Where what a control opened stands.
 enum Opened {
     After(Came),
     Over,
-    /// In a flowing frame, over its control or not.
-    InAFrame {
-        is_over: bool,
-    },
+    /// In a flowing frame, after its control.
+    InAFrame,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Body {
     /// What a flowing frame says it opened.
     AsToldBy,
-    /// The control alone: it is held as it is, or stands under what it opened.
+    /// The control alone, held as it is.
     Itself,
     /// What ends at the foot of the node here.
     Until(Foot),
@@ -113,12 +109,6 @@ enum Body {
 impl Press {
     fn is_high_in(&self, view: &Bounds<Pixels>) -> bool {
         self.y.is_some_and(|y| y < view.center().y)
-    }
-}
-
-impl Opened {
-    fn is_over(&self) -> bool {
-        matches!(self, Self::Over | Self::InAFrame { is_over: true })
     }
 }
 
@@ -430,7 +420,7 @@ impl ViewTree {
         };
         self.unfolds.act = None;
         if let Some(opened) = self.what_opened(was, &now, &press.path) {
-            self.opens(press, opened, was, cx);
+            self.opens(press, opened, cx);
         }
     }
 
@@ -518,22 +508,32 @@ impl ViewTree {
         })
     }
 
-    /// Goes along with what `press` opened, `drawn` being the tree as it was drawn then.
-    fn opens(&mut self, press: Press, opened: Opened, drawn: &wire::Held, cx: &mut Context<Self>) {
+    /// Goes along with what `press` opened.
+    fn opens(&mut self, press: Press, opened: Opened, cx: &mut Context<Self>) {
         let over = self.goes_along_over(&press.path, press.layer);
         let within = over.as_ref().map_or(press.layer, |(key, _)| key.len() + 1);
         self.pauses_the_lists_under(&press.path, within);
-        let goes = match &over {
-            Some((key, view)) => self.goes_by(&press, &opened, (key, view), drawn),
-            None if press.layer > 0 => None,
-            None => {
-                cx.emit(Reveal::Opens {
-                    y: press.y.map(f32::from),
-                    top: press.top.map(f32::from),
-                    is_over: opened.is_over(),
-                });
-                Some(Goes::FromIt)
+        let is_its_embedders = over.is_none() && press.layer == 0;
+        if is_its_embedders {
+            cx.emit(Reveal::Opens {
+                y: press.y.map(f32::from),
+                top: press.top.map(f32::from),
+                is_over: matches!(opened, Opened::Over),
+            });
+        }
+        let came = match opened {
+            Opened::Over => {
+                if let Some((key, _)) = &over {
+                    self.keeps_still(key);
+                }
+                return;
             }
+            Opened::InAFrame => None,
+            Opened::After(came) => Some(came),
+        };
+        let goes = match &over {
+            Some((key, view)) => self.goes_by(&press, came.as_ref(), (key, view)),
+            None => is_its_embedders.then_some(Goes::FromIt),
         };
         let is_held = matches!(goes, Some(Goes::Holding { .. }));
         let stays_still = |(_, view): &&(AuthoredPath, _)| is_held || press.is_high_in(view);
@@ -549,12 +549,11 @@ impl ViewTree {
             self.touch_from(key, &press.path, cx);
             self.touch_owners(cx, |owned| owned.slides);
         }
-        let body = match opened {
-            Opened::InAFrame { .. } => Body::AsToldBy,
-            Opened::Over => Body::Itself,
-            Opened::After(came) if came.is_rows_of(scroller.as_ref()) => Body::Rows(came.foot),
-            Opened::After(_) if matches!(goes, Goes::Holding { rises: false, .. }) => Body::Itself,
-            Opened::After(came) => Body::Until(came.foot),
+        let body = match came {
+            None => Body::AsToldBy,
+            Some(came) if came.is_rows_of(scroller.as_ref()) => Body::Rows(came.foot),
+            Some(_) if matches!(goes, Goes::Holding { rises: false, .. }) => Body::Itself,
+            Some(came) => Body::Until(came.foot),
         };
         self.unfolds.open = Some(Open {
             control: press.path,
@@ -571,34 +570,21 @@ impl ViewTree {
         });
     }
 
-    /// How the scroller at `key`, which shows `view`, goes along with what `press` opened in it. What
-    /// a control opened over it, pressed in the upper half, begins in sight as it is. One that goes
-    /// with its end does so as long as the control is in sight.
+    /// How the scroller at `key`, which shows `view`, goes along with what `press` opened in it, which
+    /// `came` after it. One that goes with its end does so as long as the control is in sight.
     fn goes_by(
         &self,
         press: &Press,
-        opened: &Opened,
+        came: Option<&Came>,
         (key, view): (&AuthoredPath, &Bounds<Pixels>),
-        drawn: &wire::Held,
     ) -> Option<Goes> {
         let begins = self.view_of(key)?.start;
         let is_high = press.is_high_in(view);
-        if opened.is_over() {
-            let holds_from = match self.variable_lists.get(key) {
-                Some(list) => {
-                    let row = drawn.row(press.path.get(..=key.len())?)?;
-                    list.state.item_begins(row)?
-                }
-                None => begins + self.last_drawn_at(key)?,
-            };
-            let stood = press.top? - holds_from;
-            return (!is_high).then_some(Goes::FromWhereItStood(stood));
-        }
         let goes_with_its_end = match self.variable_lists.get(key) {
             Some(list) => list.state.is_following_tail(),
             None => self.goes_with_its_end(key),
         };
-        let is_rows = matches!(opened, Opened::After(came) if came.is_rows_of(Some(key)));
+        let is_rows = came.is_some_and(|came| came.is_rows_of(Some(key)));
         let goes_down = !is_high && (goes_with_its_end || is_rows);
         let held = press.top.filter(|_| !goes_down);
         Some(match held {
@@ -650,8 +636,11 @@ impl ViewTree {
     /// What a flowing frame opens by `press`, at the path of the frame, over its control or not, as
     /// it says so.
     pub(super) fn opens_in_a_frame(&mut self, press: Press, is_over: bool, cx: &mut Context<Self>) {
-        let drawn = self.tree.clone();
-        self.opens(press, Opened::InAFrame { is_over }, &drawn, cx);
+        let opened = match is_over {
+            true => Opened::Over,
+            false => Opened::InAFrame,
+        };
+        self.opens(press, opened, cx);
     }
 
     /// The lists over `path` from there on, each as tall as its rows, leave the control where it is.
@@ -670,23 +659,22 @@ impl ViewTree {
         }
     }
 
-    /// The rows a list shows for what was opened in it, and from how far into the first: down to its
-    /// last where it follows its end. One that holds the control where it is follows nothing, also
-    /// where something closed and its end came to it.
+    /// The rows a list shows for what was opened in it: down to its last where it follows its end. One
+    /// that holds the control where it is follows nothing, also where something closed and its end came
+    /// to it.
     pub(super) fn rows_opened(
         &self,
         list: &AuthoredPath,
         state: &ListState,
-    ) -> Option<(RangeInclusive<usize>, Pixels)> {
+    ) -> Option<RangeInclusive<usize>> {
         let is_of_it = |open: &&Open| open.scroller.as_ref() == Some(list);
         let open = self.unfolds.open.as_ref().filter(is_of_it)?;
-        let (after, into) = match (open.goes, open.body) {
+        let after = match (open.goes, open.body) {
             (Goes::Holding { .. }, _) => {
                 state.pause_following_tail();
                 return None;
             }
-            (Goes::FromWhereItStood(into), _) => (0, into),
-            (Goes::FromIt, Body::Rows(foot)) => (foot.after, px(0.)),
+            (Goes::FromIt, Body::Rows(foot)) => foot.after,
             (Goes::FromIt, _) => return None,
         };
         let first = self.tree.row(open.control.get(..=list.len())?)?;
@@ -694,7 +682,7 @@ impl ViewTree {
             true => state.item_count().checked_sub(1)?,
             false => first + after,
         };
-        Some((first..=last, into))
+        Some(first..=last)
     }
 
     /// `element`, drawn of `node`, telling where it stands if it is the control the person opened
@@ -850,7 +838,6 @@ impl ViewTree {
                     (begins, begins + window.viewport_size().height)
                 }
                 Goes::FromIt => (top - off, bottom - off),
-                Goes::FromWhereItStood(_) => return,
             };
             let (top, bottom) = (point(px(0.), top), point(px(0.), bottom));
             window.request_autoscroll(Bounds::from_corners(top, bottom));
@@ -899,7 +886,6 @@ impl ViewTree {
                 self.takes_back(&key, drawn_top, bottom - top, (at, rises))
             }
             Goes::FromIt => self.shows_the_opened(&key, top, bottom),
-            Goes::FromWhereItStood(from) => self.shows_from(&key, from, bottom),
         };
         if moved {
             self.touch_from(&key, path, cx);
@@ -938,18 +924,6 @@ impl ViewTree {
         });
         let is_off = by.abs() >= STAYS_WITHIN;
         is_off && (self.goes_to(key, to.max(end), |open| &mut open.went)).is_some()
-    }
-
-    /// Shows what a control opened over it, from where that stood, `from` into what the scroller
-    /// holds. A list does so as it is laid out ([`Self::rows_opened`]).
-    fn shows_from(&mut self, key: &AuthoredPath, from: Pixels, bottom: Pixels) -> bool {
-        if self.variable_lists.contains_key(key) {
-            return false;
-        }
-        let stands = self.view_of(key).zip(self.last_drawn_at(key));
-        stands.is_some_and(|(view, drawn)| {
-            self.shows_the_opened(key, view.start + drawn + from, bottom)
-        })
     }
 
     fn shows_the_opened(&mut self, key: &AuthoredPath, top: Pixels, bottom: Pixels) -> bool {

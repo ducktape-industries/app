@@ -350,6 +350,8 @@ newest Linux archive of each channel.
   `link_previews` (`crates/host/src/runtime/kernel/labels.rs`), or as the op alone says where it answers nothing.
   Only the person's own no is refused `consent_refused`; an op they could not be asked about, since another
   card of that view waits or there is no window to ask in, is refused `not_asked`.
+  A view asks on a press or a key of its person that is at most 5 seconds old and asks once; the time the first `op.put` of
+  that press took isn't counted, since the op after it names what went up (`Press`, `crates/host/src/runtime/view.rs`).
   Then `program.describe`,
   `chain.status`/`ask`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: a link that opens this app with a fresh invite secret for one more

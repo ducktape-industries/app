@@ -1035,49 +1035,37 @@ fn cut(tall: Option<f32>) -> wire::Node {
 }
 
 #[gpui_kit::test]
-fn what_opens_over_its_control_begins_where_that_stood(cx: &mut gpui_kit::TestAppContext) {
-    let cut_low = |tall| page([boxed("above", 300.), cut(tall)]);
-    for (tall, begins, stands) in [(900., -60., 360.), (200., 160., 140.)] {
-        let mut pane = Pane::of(cut_low(None), cx);
-        assert_eq!(pane.control_at(), 360.);
-        pane.presses();
-        pane.turns(cut_low(Some(tall)));
-        frames_it_asks_for(&mut pane.native, IN_FRAMES);
-        assert_eq!(pane.drawn(green()).map(|[top, _]| top), Some(begins));
-        assert_eq!(pane.page_stands_at(), stands);
+fn what_opens_over_its_control_moves_nothing(cx: &mut gpui_kit::TestAppContext) {
+    for (above, begins) in [(300., 300.), (0., 0.)] {
+        let told = |tall| page([boxed("above", above), cut(tall), boxed("below", 900.)]);
+        for tall in [900., 200.] {
+            let mut pane = Pane::of(told(None), cx);
+            pane.presses();
+            pane.turns(told(Some(tall)));
+            frames_it_asks_for(&mut pane.native, IN_FRAMES);
+            assert_eq!(pane.drawn(green()).map(|[top, _]| top), Some(begins));
+            assert_eq!(pane.page_stands_at(), 0.);
+        }
     }
 }
 
 #[gpui_kit::test]
-fn what_opens_over_a_control_pressed_high_grows_down(cx: &mut gpui_kit::TestAppContext) {
-    let cut_high = |tall| page([cut(tall), boxed("below", 900.)]);
-    let mut pane = Pane::of(cut_high(None), cx);
-    pane.presses();
-    pane.turns(cut_high(Some(500.)));
-    frames_it_asks_for(&mut pane.native, IN_FRAMES);
-    assert_eq!(pane.drawn(green()).map(|[top, _]| top), Some(0.));
-}
-
-#[gpui_kit::test]
-fn what_opens_over_its_control_in_a_list_at_its_end_begins_where_that_stood(
+fn what_opens_over_its_control_in_a_list_at_its_end_moves_nothing(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let talk = |tall| as_root(following_its_end(list(rows(0..9).chain([cut(tall)]))));
-    for (tall, begins, follows) in [(700., -60., false), (90., 70., true)] {
+    for tall in [700., 90.] {
         let mut pane = Pane::of(talk(None), cx);
         assert_eq!(pane.control_at(), 160.);
         pane.presses();
         pane.turns(talk(Some(tall)));
         frames_it_asks_for(&mut pane.native, IN_FRAMES);
-        assert_eq!(pane.drawn(green()).map(|[top, _]| top), Some(begins));
-        assert_eq!(pane.follows_its_end(), follows);
+        assert_eq!(pane.drawn(green()).map(|[top, _]| top), Some(100.));
     }
 }
 
 #[gpui_kit::test]
-fn what_opens_over_its_control_in_a_flowing_frame_begins_where_that_stood(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn what_opens_over_its_control_in_a_flowing_frame_moves_nothing(cx: &mut gpui_kit::TestAppContext) {
     let talk = |tall| {
         let mut look = div().w_full().flex().flex_col();
         let children = [boxed("above", 100.), cut(tall)];
@@ -1095,6 +1083,6 @@ fn what_opens_over_its_control_in_a_flowing_frame_begins_where_that_stood(
         tree.replace(talk(Some(400.)), &[], cx)
     });
     frames_it_asks_for(&mut native, IN_FRAMES);
-    assert_eq!(drawn(&mut native, green()), Some([60., 460.]));
-    assert_eq!(page.offset().y, px(-340.));
+    assert_eq!(drawn(&mut native, green()), Some([400., 800.]));
+    assert_eq!(page.offset().y, px(0.));
 }

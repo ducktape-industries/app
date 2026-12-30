@@ -4,8 +4,8 @@
     "허용"
   ],
   "allow_them_in_the_browsers_settings": [
-    "Allow them in the browser's settings for this site, and messages and approval requests come with the tab closed too.",
-    "브라우저의 이 사이트 설정에서 알림을 허용하면, 탭을 닫아 두어도 메시지와 승인 요청이 옵니다."
+    "Allow them in the browser's settings for this site, and messages and approval requests show here.",
+    "브라우저의 이 사이트 설정에서 알림을 허용하면 메시지와 승인 요청이 여기에 표시됩니다."
   ],
   "another_key_is_kept_for": [
     "another key is kept for that network now",
@@ -91,13 +91,13 @@
     "Notifications come here",
     "알림이 옵니다"
   ],
-  "once_allowed_they_come_with_ducktape_closed": [
-    "Once allowed, messages, approval requests and new versions come with Ducktape closed too.",
-    "허용하면 앱을 닫아 두어도 메시지, 승인 요청, 새 버전 소식이 옵니다."
+  "once_allowed_they_show_in_this_browser": [
+    "Once allowed, messages, approval requests and new versions show in this browser.",
+    "허용하면 메시지, 승인 요청, 새 버전 소식이 이 브라우저에 표시됩니다."
   ],
-  "once_allowed_they_come_with_the_tab_closed": [
-    "Once allowed, messages, approval requests and new versions come with the tab closed too.",
-    "허용하면 탭을 닫아 두어도 메시지, 승인 요청, 새 버전 소식이 옵니다."
+  "once_allowed_they_show_on_this_phone": [
+    "Once allowed, messages, approval requests and new versions show on this phone.",
+    "허용하면 메시지, 승인 요청, 새 버전 소식이 이 휴대폰에 표시됩니다."
   ],
   "once_allowed_they_show_whose_they_are": [
     "Once allowed, a call, a message or an approval request shows who it is from.",
@@ -120,8 +120,8 @@
     "시스템 설정 열기"
   ],
   "open_this_notice_and_allow_them": [
-    "Open this notice and allow them, and messages and approval requests come with the tab closed too.",
-    "이 알림을 눌러 허용하면, 탭을 닫아 두어도 메시지와 승인 요청이 옵니다."
+    "Open this notice and allow them, and messages and approval requests show here.",
+    "이 알림을 눌러 허용하면 메시지와 승인 요청이 여기에 표시됩니다."
   ],
   "push_program_answered_something_this": [
     "the push program answered something this app does not read",

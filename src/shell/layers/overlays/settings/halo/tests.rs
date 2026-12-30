@@ -195,12 +195,13 @@ fn what_keeps_it_from_running_stands_in_the_one_row_with_what_mends_it(cx: &mut 
         ..HaloState::default()
     };
     let signs_in = "Starts once you sign in to testpond";
+    let connects = "Starts once it can connect to testpond";
     let makes_one = "Starts once you have an account on testpond";
     let cases: [(HaloState, &[&str], &[&str]); 6] = [
         (waits(HaloWaitsFor::SignIn), &[signs_in], &[]),
         (waits(HaloWaitsFor::Account), &[makes_one], &[]),
         (out_of_reach, &["Running", away, LOG], &PAGE),
-        (starts, &["Starting", away, LOG], &[]),
+        (starts, &[connects, LOG], &[]),
         (
             stopped(HaloStop::Failed("no route".to_owned())),
             &["Stopped on an error", "no route", LOG, "Start the halo"],

@@ -887,6 +887,7 @@ fn prepaint_rendered(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let room = Size::<AvailableSpace>::from(bounds.size);
     if let Some(kept) = kept {
         if window.is_the_part(entity_id) {
             let began = window.begin_layout_again(kept.clone());
@@ -908,8 +909,15 @@ fn prepaint_rendered(
         if window.draws_alone() {
             return element;
         }
+        element.layout_as_root(room, window, cx);
+        if window.lays_apart(root, stands) {
+            element.prepaint(window, cx);
+            return element;
+        }
+        element.prepaint_at(bounds.origin, window, cx);
+        return element;
     }
-    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+    element.layout_as_root(room, window, cx);
     if !window.is_the_part(entity_id) || window.holds_all_it_draws() {
         element.prepaint_at(bounds.origin, window, cx);
     }

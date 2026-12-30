@@ -89,12 +89,12 @@ impl Refusal {
             ],
             (Refusal::Unasked, Kind::Phone) => [
                 say!(tongue, this_phone_has_not_allowed_notices),
-                say!(tongue, once_allowed_they_come_with_ducktape_closed),
+                say!(tongue, once_allowed_they_show_on_this_phone),
                 say!(tongue, allow),
             ],
             (Refusal::Unasked, Kind::Browser) => [
                 say!(tongue, this_browser_has_not_allowed_notices),
-                say!(tongue, once_allowed_they_come_with_the_tab_closed),
+                say!(tongue, once_allowed_they_show_in_this_browser),
                 say!(tongue, allow),
             ],
             (Refusal::Unasked, Kind::Mac) => [

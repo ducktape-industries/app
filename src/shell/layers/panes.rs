@@ -29,7 +29,7 @@
 
 use super::super::entities::{
     Derived, Desk, Entities, HelpDrawn, Notifications, Observed, Overlay, Overlays, PaneDrawn,
-    Panes, Popover, Prefs, Seats, Slice, Stands, StripDrawn, WindowEntities, Windows,
+    Panes, Popover, Prefs, Raised, Seats, Slice, Stands, StripDrawn, WindowEntities, Windows,
 };
 use super::super::ink::{self, Copies, Ink};
 use super::super::shortcuts::{self, Does};
@@ -119,7 +119,7 @@ pub(in crate::shell) struct PaneLayer {
     pub(in crate::shell) line: Option<pane_drag::HeldLine>,
     page: Page,
     kept: kept::Kept,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<Drawn> for PaneLayer {}
@@ -156,6 +156,11 @@ impl PaneLayer {
             }),
             cx.observe_in(&overlays, window, |this, _, window, cx| {
                 this.reconcile(window, cx)
+            }),
+            cx.subscribe(&app.windows, |this, _, raised: &Raised, _| {
+                if (raised.window == this.key) & raised.lay_behind {
+                    this.kept.stood_unseen();
+                }
             }),
             cx.subscribe_in(
                 &cx.entity(),

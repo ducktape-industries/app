@@ -1,6 +1,8 @@
 //! What stood in a pane's place, kept over the pane until that has come (`Seat::has_come`), or until that is a wait
 //! and the pane says so itself: nothing white is seen between them, and every press is seen to be heard. It is the
-//! last frame's drawing, which no press, key or reader meets: on the strip they meet the pane that came.
+//! last frame's drawing, which no press, key or reader meets: on the strip they meet the pane that came. It is
+//! kept for whoever was looking at it: a pane asked for from another window, or from Settings over the desk, stands
+//! in its place as its window comes to the front, and nobody sees a screen they did not ask for.
 use super::{PaneView, Strip};
 use crate::ui::layout::Frame;
 use ducktape_host::motion::{self, Tween, Wait};
@@ -170,6 +172,11 @@ impl Kept {
                 self.over.insert(pane.instance, keeps);
             }
         }
+    }
+
+    pub(super) fn stood_unseen(&mut self) {
+        self.last = Last::Nothing;
+        self.over.clear();
     }
 
     pub(super) fn pane_that_stood(&self, where_comes: u64) -> Option<AnyElement> {

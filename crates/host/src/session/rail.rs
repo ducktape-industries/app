@@ -532,8 +532,8 @@ fn opening(
     match parsed {
         Link::View { program, route } => seat(program, route, None),
         Link::Chain(parsed) if !lists(&parsed.program) => Opening::Nothing(phrase!(
-            no_view_here_opens_program,
-            program = parsed.program
+            link_opens_in_program_not_here,
+            program = crate::runtime::name_as_read(&parsed.program)
         )),
         Link::Chain(parsed) => {
             let program = crate::runtime::intern(&parsed.program);
@@ -885,7 +885,15 @@ mod tests {
         assert_eq!(super::elsewhere(&home, here), None);
         assert_eq!(
             opening(Link::Chain(link(here, "forge", &[])), lists),
-            Opening::Nothing(phrase!(no_view_here_opens_program, program = "forge"))
+            Opening::Nothing(phrase!(link_opens_in_program_not_here, program = "Forge"))
+        );
+        let owned = Link::Chain(link(here, "acme/night-watch", &["7"]));
+        let Opening::Nothing(said) = opening(owned, lists) else {
+            panic!("a program this network lacks opened");
+        };
+        assert_eq!(
+            said.english().to_string(),
+            "This link opens in Night watch, a program this network doesn't have."
         );
         assert_eq!(
             opening(Link::Unknown, lists),

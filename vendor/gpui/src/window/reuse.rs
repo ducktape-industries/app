@@ -1779,6 +1779,19 @@ impl Window {
         self.reuse.unfit.is_none()
     }
 
+    /// Has `root`, laid out by itself as the view that `stands` here came apart from the layout around
+    /// it, lie where that has the view. What is in it is then where it is in place, by
+    /// [`Self::laid_at`] too. False for a view no layout around it was asked the place of.
+    pub(crate) fn lays_apart(&mut self, root: LayoutId, stands: Option<&Stands>) -> bool {
+        let scale_factor = self.scale_factor();
+        let at = stands.and_then(|stands| stands.laid_at);
+        let Some((layout, at)) = self.layout_engine.as_mut().zip(at) else {
+            return false;
+        };
+        layout.lay_apart_at(root, at, scale_factor);
+        true
+    }
+
     /// Whether nothing that was laid out of the view drawn alone is drawn elsewhere.
     pub(crate) fn holds_all_it_draws(&mut self) -> bool {
         let along = (self.reuse.alone)

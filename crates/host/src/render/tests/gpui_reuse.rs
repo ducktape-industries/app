@@ -2405,6 +2405,32 @@ fn what_goes_by_its_place_in_the_layout_draws_as_that_changes_and_by_no_scroll(
 }
 
 #[gpui_kit::test]
+fn what_a_view_holds_is_where_the_layout_has_it_also_as_that_view_comes_apart(
+    cx: &mut TestAppContext,
+) {
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let tall = Rc::new(Cell::new(30.));
+    let (tells, height) = (told.clone(), tall.clone());
+    let row = piece(cx, move |_, _| {
+        let tells = tells.clone();
+        let mark = canvas(
+            move |bounds, window, _| tells.borrow_mut().push(window.laid_at(bounds)),
+            |_, _, _, _| {},
+        );
+        boxed(100., height.get()).child(mark.moving_along().size(px(5.)))
+    });
+    let (root, room) = in_the_middle(&row, cx);
+    let mut native = open(&root, cx);
+    told.borrow_mut().clear();
+    tall.set(40.);
+    room.set(320.);
+    change(&root, &mut native);
+    let told = told.borrow();
+    let is_in_place = |at: &Point<gpui_kit::Pixels>| *at == point(px(110.), px(0.));
+    assert!(!told.is_empty() && told.iter().all(is_in_place), "{told:?}");
+}
+
+#[gpui_kit::test]
 fn what_changes_in_a_view_the_layout_took_along_has_that_one_drawn_once(cx: &mut TestAppContext) {
     let laid = Rc::new(Cell::new(None));
     let asks = Rc::new(Cell::new(false));

@@ -631,6 +631,10 @@
     "This link no longer opens {network}",
     "이 링크로는 이제 {network}에 들어갈 수 없습니다"
   ],
+  "link_opens_in_program_not_here": [
+    "This link opens in {program}, a program this network doesn't have.",
+    "이 네트워크에는 이 링크를 여는 프로그램({program})이 없습니다."
+  ],
   "load_of_chat": [
     "chat",
     "대화"
@@ -822,10 +826,6 @@
   "no_thread_to_read_programs": [
     "no thread to read the programs on: {error}",
     "프로그램을 읽을 스레드를 만들지 못했습니다: {error}"
-  ],
-  "no_view_here_opens_program": [
-    "No view here opens {program} links.",
-    "{program} 링크를 여는 화면이 없습니다."
   ],
   "no_voice_played_why": [
     "no voice played: {why}",

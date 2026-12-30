@@ -452,6 +452,11 @@ impl TaffyLayoutEngine {
         self.put(kept.root(), at);
     }
 
+    /// Has `root`, which was laid out by itself, lie where a frame laid what it is drawn in place of.
+    pub(crate) fn lay_apart_at(&mut self, root: LayoutId, at: LaidAt, scale_factor: f32) {
+        self.lay_from(root, at.outer_origin, scale_factor);
+    }
+
     /// Begins to hand the nodes of `kept`, whose places are settled, to new elements of its view.
     pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
         self.adopt_for(LayoutOwner::FRAME, kept)

@@ -186,7 +186,7 @@ impl WindowRoot {
                 this.follow_text_size(window, cx)
             }),
             cx.subscribe(&app.windows, move |this, _, raised: &Raised, cx| {
-                if raised.0 == key {
+                if raised.window == key {
                     this.start_switch();
                     cx.notify();
                 }

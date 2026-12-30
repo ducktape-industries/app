@@ -937,6 +937,56 @@ fn a_row_that_moves_by_itself_goes_where_its_page_goes(cx: &mut gpui_kit::TestAp
 }
 
 #[gpui_kit::test]
+fn a_row_in_what_unfolds_stands_still_on_the_page_going_as_the_keys_leave_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use super::moves::{moving as declared, timing};
+    crate::contract::testing::touch_first_for_test(true);
+    let slides = wire::Motion {
+        moves: Some(wire::Moves {
+            timing: timing(),
+            slides: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let unfolds = wire::Motion {
+        height: Some(timing()),
+        ..Default::default()
+    };
+    let mut look = div().w_full().h(px(300.)).flex_none();
+    let above = container_with_style("above", look.style().clone(), []);
+    let row = declared("row", div().w_full().h(px(40.)), slides, Vec::new());
+    let fold = declared("fold", div().w_full().flex_none(), unfolds, vec![row]);
+    let stands = |native: &mut gpui_kit::VisualTestContext| f32::from(bounds(native, "row").top());
+    let (tree, mut native) = open(cx, page_of("rooms", 0, vec![above, fold]));
+    assert_eq!(stands(&mut native), 300.);
+    native.update(|window, cx| {
+        tree.update(cx, |tree, cx| tree.replace(page("room", 1), &[], cx));
+        (cx.background_executor()).advance_clock(Duration::from_millis(40));
+        crate::render::draw_frame(window, cx);
+    });
+    assert!(left(&mut native, "rooms") < 0., "it is not on its way yet");
+    let frame = Duration::from_millis(16);
+    native.update(|window, cx| {
+        (cx.background_executor()).advance_clock(frame);
+        let of_the_new_page = cx.focus_handle();
+        window.focus(&of_the_new_page, cx);
+        window.simulate_next_frame(cx);
+    });
+    let mut stood = vec![stands(&mut native)];
+    while moving(&tree, &native) && stood.len() < 100 {
+        later(&tree, &mut native, frame);
+        if drawn(&mut native, "row") {
+            stood.push(stands(&mut native));
+        }
+    }
+    assert!(stood.len() > 5, "{stood:?}");
+    assert!(stood.iter().all(|top| *top == 300.), "{stood:?}");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn a_row_under_one_name_in_both_pages_goes_where_a_finger_takes_its_page(
     cx: &mut gpui_kit::TestAppContext,
 ) {

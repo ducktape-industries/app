@@ -1,9 +1,12 @@
 //! What a person sees in a pane's place from the press that opens another screen there to that screen whole.
 use crate::runtime::{Intent, Roster, intent_for_test, seat_drawing_for_test, seat_empty_for_test};
-use crate::shell::entities::{Entities, Spot};
-use crate::shell::layers::tests::{self, frame, line, pane, pop_out, run_spot, tree_renders};
+use crate::shell::entities::{Entities, SettingsPage, Spot};
+use crate::shell::layers::tests::{
+    self, frame, line, open_now, pane, pop_out, popped, run_spot, tree_renders,
+};
 use crate::shell::panes_tests::{bare_desk, console, key};
 use crate::shell::{PaneMessage, WindowRoot, layout};
+use ducktape_host::contract::testing::{TestHost, host_for_test};
 use gpui_kit::{
     Entity, LOADING_DELAY, Modifiers, Styled as _, TestAppContext, VisualTestContext, point, px,
 };
@@ -562,6 +565,55 @@ fn no_press_or_key_reaches_what_is_kept(cx: &mut TestAppContext) {
             native.update(|window, cx| window.focused(cx)),
             field,
             "by Tab"
+        );
+    }
+}
+
+/// A row of Settings, in its own window or over the desk, opens a screen that is still to come: the one beneath,
+/// which nobody asked for, is never seen in its place.
+#[gpui_kit::test]
+fn what_lay_beneath_settings_is_not_kept_for_what_opens_from_there(cx: &mut TestAppContext) {
+    let hosts = [
+        (TestHost::Desktop, ["kept-behind-view", "kept-forward-view"]),
+        (
+            TestHost::OverCurrent,
+            ["kept-beneath-view", "kept-above-view"],
+        ),
+    ];
+    for (host, [beneath, opened]) in hosts {
+        let (app, desk, view, mut native) = console(cx);
+        native.update(|window, _| window.activate_window());
+        seat_drawing_for_test(&app.net.network, beneath, 400, line("beneath"));
+        opens(beneath, &view, &mut native);
+        host_for_test(host);
+        (app.windows).update(&mut native, |windows, cx| {
+            windows.open_settings(Some(SettingsPage::Networks), cx)
+        });
+        frames(&mut native);
+        if host == TestHost::Desktop {
+            let (_, settings, _) = popped(&app, desk, &mut native);
+            native
+                .update(|_, cx| settings.update(cx, |_, window, _| window.activate_window()))
+                .expect("the Settings window");
+            native.run_until_parked();
+        }
+
+        let net = app.net.clone();
+        (app.windows).update(&mut native, |windows, cx| {
+            windows.open_place(opened, None, &net, cx)
+        });
+        for _ in 0..4 {
+            frame(&mut native);
+            assert_eq!(seen(&["beneath"], &mut native), None, "{host:?}");
+        }
+        assert_eq!(in_front(&view, &mut native), Some(opened));
+        assert_eq!(open_now(&view, &mut native), None);
+        seat_drawing_for_test(&app.net.network, opened, 400, line("opened"));
+        frames(&mut native);
+        assert_eq!(
+            seen(&["beneath", "opened"], &mut native),
+            Some("opened"),
+            "{host:?}"
         );
     }
 }

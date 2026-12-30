@@ -157,7 +157,7 @@ pub(super) fn beside_its_bar(
     target: gpui_kit::ScrollTargetId,
     scroll_inset: (Pixels, Pixels),
     under: Pixels,
-) -> impl IntoElement {
+) -> gpui_kit::Div {
     let wheel = scroll.clone();
     let (above, below) = scroll_inset;
     let ranged = Inset {
@@ -192,6 +192,27 @@ pub(super) fn beside_its_bar(
     }
     let goes_on = div().absolute().inset_0().bottom(-under).flex();
     row.relative().child(goes_on.child(list).child(gutter))
+}
+
+/// The bar of a list whose rows go on past its side, over its foot and up to the gutter, and the room
+/// that takes: the list's last row can be scrolled clear of it.
+fn over_its_foot(
+    list_id: &ElementId,
+    scroll: &(impl gpui_base::ScrollbarHandle + Clone),
+) -> (gpui_kit::Div, Pixels) {
+    let gutter = gpui_kit::component::scroll::Scrollbar::width();
+    let room = match crate::contract::os().facts().touch_first {
+        true => px(0.),
+        false => gutter,
+    };
+    let bar = super::layout::bar(scroll, gpui_base::ScrollbarAxis::Horizontal);
+    let track = div()
+        .id(host_id(format!("across-{list_id:?}")))
+        .relative()
+        .size_full()
+        .child(bar.viewport_from_layout());
+    let lies = div().absolute().inset_0().right(room).child(track);
+    (lies, room)
 }
 
 impl ViewTree {
@@ -335,7 +356,14 @@ impl ViewTree {
         let mut style = Arc::unwrap_or_clone(self.style(*style));
         let room = room(&mut style);
         let under = self.goes_under(path);
-        super::screen::end_clear_of(&mut style, under, window.rem_size());
+        let goes_sideways = matches!(
+            horizontal_sizing,
+            wire::list::UniformListHorizontalSizing::Unconstrained
+        );
+        let across = goes_sideways.then(|| over_its_foot(&native_id, &scroll));
+        let (across, foot) = across.unzip();
+        let clear = under + foot.unwrap_or_default();
+        super::screen::end_clear_of(&mut style, clear, window.rem_size());
         *list.style() = style;
         let list = list
             .flex_grow(1.)
@@ -356,6 +384,7 @@ impl ViewTree {
             (px(0.), under),
             under,
         )
+        .children(across)
         .into_any_element()
     }
 }

@@ -3231,6 +3231,10 @@
     "Starting",
     "시작하는 중"
   ],
+  "starts_once_it_can_connect_to": [
+    "Starts once it can connect to {network}",
+    "{network}에 연결되면 시작합니다"
+  ],
   "starts_once_you_have_account": [
     "Starts once you have an account on {network}",
     "{network}에 계정을 만들면 시작합니다"

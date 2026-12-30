@@ -665,13 +665,13 @@ fn verbs(
     let close = say!(t, close);
     let phase = state.phase();
     let ready = (state.walk()).is_some_and(|walk| !walk.needs_undone_confirmed());
-    let press = match (phase, ready) {
-        (Phase::Reading, _) => Press::Busy,
-        (_, true) => Press::Ready,
-        (_, false) => Press::Off,
+    let press = match ready {
+        true => Press::Ready,
+        false => Press::Off,
     };
     match phase {
-        Phase::Reading | Phase::Confirming => vec![
+        Phase::Reading => vec![cancel(say!(t, cancel))],
+        Phase::Confirming => vec![
             cancel(say!(t, cancel)),
             button(
                 "teardown-end",
@@ -702,7 +702,7 @@ fn verbs(
 
 #[cfg(test)]
 mod tests {
-    use super::{Said, Words, sized, why_refused};
+    use super::{Ink, Said, TeardownState, Tongue, Words, sheet, sized, why_refused};
     use crate::shell::WindowKind;
     use crate::shell::entities::{Entities, Phase, SettingsPage};
     use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
@@ -781,6 +781,23 @@ mod tests {
         (app, native)
     }
 
+    /// How many buttons the open sheet has while its plan is still read, and once it asks.
+    fn offered_while_it_reads(app: &Entities, native: &mut VisualTestContext) -> [usize; 2] {
+        let teardown = &app.net.teardown;
+        native.update(|_, cx| {
+            let asks = teardown.read(cx).get().clone();
+            let reads = TeardownState {
+                walk: None,
+                ..asks.clone()
+            };
+            let (ink, t) = (
+                Ink::of(ducktape_host::theme::chosen(cx), false),
+                Tongue::of(cx),
+            );
+            [reads, asks].map(|state| sheet(&state, teardown, &ink, t).verbs.len())
+        })
+    }
+
     #[gpui_kit::test]
     fn a_network_no_node_here_runs_offers_removing_its_key_and_removes_only_this_computers_key(
         cx: &mut TestAppContext,
@@ -811,6 +828,7 @@ mod tests {
             computer.removed().is_empty(),
             "something was deleted before the confirm"
         );
+        assert_eq!(offered_while_it_reads(&app, &mut native), [1, 2]);
         press("Remove key", &mut native);
         assert_eq!(computer.removed(), vec![Step::Place(keys)]);
         let closed = (app.net.teardown).read_with(&native, |teardown, _| {

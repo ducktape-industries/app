@@ -1141,6 +1141,9 @@ fn a_person_reads_what_the_phone_refuses_once_and_of_a_network_only_what_is_its_
             this.held
                 .insert(asked.chain.clone(), settled(no_push.clone()));
             assert_eq!(this.own(&network), Some(no_push));
+            let refused = this.refused(Tongue::ENGLISH);
+            let promised = refused[0].body.to_string();
+            assert!(!promised.contains("closed"), "{promised}");
         }
     });
 }

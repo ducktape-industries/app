@@ -742,7 +742,6 @@ impl TaffyLayoutEngine {
 
         let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
         let layout_location = layout.location;
-        let layout_size = layout.size;
         let parent = self.taffy.parent(id.0);
 
         let outer_origin = match parent {
@@ -752,7 +751,17 @@ impl TaffyLayoutEngine {
             }
             None => Point::from(layout_location),
         };
+        self.lay_from(id, outer_origin, scale_factor)
+    }
 
+    /// Has a node lie with its corner at `outer_origin`.
+    fn lay_from(
+        &mut self,
+        id: LayoutId,
+        outer_origin: Point<f32>,
+        scale_factor: f32,
+    ) -> kept::LaidAt {
+        let layout_size = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE).size;
         let absolute_far = outer_origin + Point::from(Size::from(layout_size));
         let snapped_bounds = Bounds::from_corners(
             outer_origin.map(round_half_toward_zero),

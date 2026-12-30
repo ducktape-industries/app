@@ -1374,17 +1374,31 @@ fn blobs_of(view: &View, put: methods::PutBlobs) -> Result<Vec<Blob>, wire::Erro
 /// parked for the redraw, which would hold the upload up while no window
 /// draws the view), then `Held` ends it. A reconnect refuses it
 /// `stale_connection`, as any request on the old node. What the node offers
-/// it puts itself ([`catalog::put_offered`]), and only `Held` is told.
+/// it puts itself ([`catalog::put_offered`]), and only `Held` is told. The press
+/// that sent it waits for it ([`Press::uploads`]).
+///
+/// [`Press::uploads`]: crate::runtime::view::Press::uploads
 pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
     let stage = "host_call.op.put";
     let asked = match wire::decode_asked::<methods::PutBlobs>(payload) {
         Ok(asked) => asked,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
+    let press = view.activation.clone();
+    let uploads = move || {
+        press
+            .as_ref()
+            .and_then(crate::runtime::view::Press::uploads)
+    };
     match catalog::offered_in(&asked) {
         Ok(Some(offered)) => {
-            let putting =
-                move |node, _, _| -> Answered { Box::pin(catalog::put_offered(node, offered)) };
+            let uploading = uploads();
+            let putting = move |node, _, _| -> Answered {
+                Box::pin(async move {
+                    let _uploading = uploading;
+                    catalog::put_offered(node, offered).await
+                })
+            };
             return spawn_method(view, id, &[], putting, stage, None, None);
         }
         Ok(None) => {}
@@ -1395,12 +1409,16 @@ pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
         Err(refusal) => return view.reply(id, Err(refusal)),
     };
     let replies = view.replies.clone();
+    let uploading = uploads();
     let putting = move |node, _, held: Claim| -> Answered {
         let sent = move |bytes| {
             let item = wire::encode(&methods::Putting::Sent(bytes));
             replies.answer(&held, id, Ok(item), false);
         };
-        Box::pin(put(node, blobs, sent))
+        Box::pin(async move {
+            let _uploading = uploading;
+            put(node, blobs, sent).await
+        })
     };
     spawn_method(view, id, &[], putting, stage, None, None);
 }

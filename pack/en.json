@@ -449,6 +449,7 @@
     "stable": "Stable",
     "stable_gets_each_release_development": "Stable gets each release. Development gets the newest changes, built as they land.",
     "standard": "Standard",
+    "starts_once_it_can_connect_to": "Starts once it can connect to {network}",
     "starts_once_you_have_account": "Starts once you have an account on {network}",
     "starts_once_you_sign_in_to": "Starts once you sign in to {network}",
     "status": "Status",

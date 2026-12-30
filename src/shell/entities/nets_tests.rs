@@ -1037,8 +1037,8 @@ fn a_networks_page_opened_from_settings_brings_the_console_forward(cx: &mut Test
     let raised = Rc::new(RefCell::new(Vec::new()));
     let heard = raised.clone();
     let _hears = cx.update(|cx| {
-        cx.subscribe(&app.windows, move |_, Raised(key): &Raised, _| {
-            heard.borrow_mut().push(*key)
+        cx.subscribe(&app.windows, move |_, raised: &Raised, _| {
+            heard.borrow_mut().push(raised.window)
         })
     });
     (app.windows).update(cx, |windows, cx| {

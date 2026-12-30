@@ -92,7 +92,11 @@ pub(crate) fn close(windows: &Entity<Windows>, key: WindowKey, cx: &mut App) -> 
 }
 
 /// The window a person asked for comes to the front, drawn anew though it was already there.
-pub(crate) struct Raised(pub(crate) WindowKey);
+pub(crate) struct Raised {
+    pub(crate) window: WindowKey,
+    /// The person looked at another window, or at Settings over this one's desk.
+    pub(crate) lay_behind: bool,
+}
 
 impl EventEmitter<Raised> for Windows {}
 
@@ -1790,7 +1794,7 @@ impl Windows {
         self.opening.remove(&key);
         let said = phrase!(window_could_not_be_opened, error);
         session.update(cx, |session, cx| session.note_error(said, cx));
-        self.pop_in(key, cx);
+        self.goes_back(key, cx);
         self.closed(key, cx);
     }
 
@@ -1973,10 +1977,18 @@ impl Windows {
         if !self.is_spotlight(key) {
             self.spotlight_hands_back_to = None;
         }
-        cx.emit(Raised(key));
+        let lay_behind = self.lies_behind(key, cx);
+        let window = key;
+        cx.emit(Raised { window, lay_behind });
         if let Some(handle) = self.handles.get(&key) {
             let _ = handle.update(cx, |_, window, _| window.activate_window());
         }
+    }
+
+    fn lies_behind(&self, key: WindowKey, cx: &App) -> bool {
+        let over_it = (self.by_window.get(&key)).and_then(|own| *own.overlays.read(cx).get());
+        let beneath_settings = matches!(over_it, Some(Overlay::Settings(_)));
+        beneath_settings | self.last_window_in_front.is_some_and(|last| last != key)
     }
 
     /// Window `key` is kept above other apps' windows.
@@ -2962,7 +2974,7 @@ impl Windows {
     }
 
     /// A view's unfloat (`host.unfloat`) of the pane with this `instance`:
-    /// its float's pane back on the desk (`pop_in`). Nothing while it does
+    /// its float's pane back on the desk (`goes_back`). Nothing while it does
     /// not float.
     pub(crate) fn unfloat(&mut self, instance: u64, cx: &mut Context<Self>) {
         let Some((key, _, _)) = self.pane_of(instance, cx) else {
@@ -2970,7 +2982,7 @@ impl Windows {
         };
         match (self.floats.contains_key(&key), self.across(key, cx)) {
             (true, true) => self.stays_out(key, cx),
-            (true, false) => self.pop_in(key, cx),
+            (true, false) => _ = self.goes_back(key, cx),
             (false, _) => {}
         }
     }
@@ -3125,9 +3137,17 @@ impl Windows {
         Some((chain, instance))
     }
 
-    /// Pop-out `key`'s pane back onto the console's desk; its window goes.
+    /// A person puts pop-out `key`'s pane back onto the console's desk ([`Self::goes_back`]) and sees it
+    /// there: the console comes to the front, whatever window was next.
     pub(crate) fn pop_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
+        if let Some(console) = self.goes_back(key, cx) {
+            self.raise(console, cx);
+        }
+    }
+
+    /// Window `key` goes, its pane back onto the desk of the console answered.
+    fn goes_back(&mut self, key: WindowKey, cx: &mut Context<Self>) -> Option<WindowKey> {
         if self.across(key, cx) {
             let network = self
                 .by_window
@@ -3135,35 +3155,31 @@ impl Windows {
                 .map(|own| own.net.session.read(cx).get().network.clone())
                 .unwrap_or_default();
             let said = phrase!(this_window_is_on_network, network);
-            return self.refused(said, cx);
+            self.refused(said, cx);
+            return None;
         }
-        if self.send_home(key, cx) {
-            self.remove(key, cx);
-        }
+        let console = self.send_home(key, cx)?;
+        self.remove(key, cx);
+        Some(console)
     }
 
-    /// Pop-out `key`'s pane onto the console's desk; false where there is
+    /// Pop-out `key`'s pane onto the desk of the console answered; none where there is
     /// no console to go back to (or `key` is it), or its pane stands in a window of its own alone.
-    fn send_home(&mut self, key: WindowKey, cx: &mut Context<Self>) -> bool {
+    fn send_home(&mut self, key: WindowKey, cx: &mut Context<Self>) -> Option<WindowKey> {
         let net = self.by_window.get(&key).map(|own| own.net.clone());
         let console = net
             .filter(|net| !self.has_a_control_center(net, cx))
             .and_then(|net| self.console_showing(&net));
-        let Some(console) = console.filter(|console| *console != key) else {
-            return false;
-        };
-        let (Some(own), Some(console)) = (self.by_window.get(&key), self.by_window.get(&console))
-        else {
-            return false;
-        };
+        let home = console.filter(|console| *console != key)?;
+        let (own, console) = (self.by_window.get(&key)?, self.by_window.get(&home)?);
         let stays_out = |pane: &Pane| !pane.pops_in();
         if (own.desk.read(cx).get().panes.first()).is_some_and(stays_out) {
-            return false;
+            return None;
         }
         if let Some(crossing) = own.desk.update(cx, |desk, cx| desk.take_out(0, cx)) {
             (console.desk).update(cx, |desk, cx| desk.take_in(crossing, cx));
         }
-        true
+        Some(home)
     }
 
     // ---------- the console's desk ----------
@@ -3176,6 +3192,7 @@ impl Windows {
         self.open_seat(program, None, None, on, cx);
     }
 
+    /// What a person opens from Settings, seen as Settings goes from over it.
     pub(crate) fn open_place(
         &mut self,
         program: &'static str,
@@ -3186,8 +3203,8 @@ impl Windows {
         self.open_seat(program, route.map(str::to_owned), None, on, cx);
         let shows_it = !self.headless() & (on == self.home());
         if let Some(console) = self.console().filter(|_| shows_it) {
-            self.close_settings_lying_over(console, cx);
             self.raise(console, cx);
+            self.close_settings_lying_over(console, cx);
         }
     }
 

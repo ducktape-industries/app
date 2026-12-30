@@ -20,8 +20,8 @@
     "notices_not_set_up_in_this_browser": "Notifications could not be set up in this browser",
     "notices_not_set_up_on_this_phone": "Notifications could not be set up on this phone",
     "notifications_come_here": "Notifications come here",
-    "once_allowed_they_come_with_ducktape_closed": "Once allowed, messages, approval requests and new versions come with Ducktape closed too.",
-    "once_allowed_they_come_with_the_tab_closed": "Once allowed, messages, approval requests and new versions come with the tab closed too.",
+    "once_allowed_they_show_in_this_browser": "Once allowed, messages, approval requests and new versions show in this browser.",
+    "once_allowed_they_show_on_this_phone": "Once allowed, messages, approval requests and new versions show on this phone.",
     "once_allowed_they_show_whose_they_are": "Once allowed, a call, a message or an approval request shows who it is from.",
     "only_the_bell_counts_them": "When someone calls or writes, all that shows is a number on the bell.",
     "open_phone_settings": "Open phone settings",
@@ -43,9 +43,9 @@
   },
   "no_network_may_word": {
     "allow": "Allow",
-    "allow_them_in_the_browsers_settings": "Allow them in the browser's settings for this site, and messages and approval requests come with the tab closed too.",
+    "allow_them_in_the_browsers_settings": "Allow them in the browser's settings for this site, and messages and approval requests show here.",
     "get_notifications_in_this_browser": "Get notifications in this browser",
-    "open_this_notice_and_allow_them": "Open this notice and allow them, and messages and approval requests come with the tab closed too.",
+    "open_this_notice_and_allow_them": "Open this notice and allow them, and messages and approval requests show here.",
     "this_devices_key_for_that_network": "this device's key for that network does not read: {why}",
     "what_this_press_sends_could": "what this press sends could not be read: {error}"
   }

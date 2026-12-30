@@ -180,7 +180,14 @@ fn of_the_app(
         (HaloRun::Waits(what), _) => {
             return Stands::new(Tone::Idle, waits(*what, network, t), None);
         }
-        (HaloRun::Off | HaloRun::Starting, _) => Stands::new(Tone::Waits, starting(t), away),
+        (HaloRun::Off | HaloRun::Starting, _) => match state.away {
+            true => Stands::new(
+                Tone::Idle,
+                say!(t, starts_once_it_can_connect_to, network),
+                None,
+            ),
+            false => Stands::new(Tone::Waits, starting(t), None),
+        },
         (HaloRun::Stopped(stop), _) => at_a_stop(halo, stop, network, ink, t),
         (HaloRun::Listed, Some(Err(HaloRefused::Said(why)))) => {
             not_mine(halo, network, why, ink, t)

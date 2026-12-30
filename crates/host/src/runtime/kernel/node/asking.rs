@@ -63,7 +63,10 @@ impl Admitted {
     pub(super) fn of(view: &mut View, id: u64, asks: bool) -> Option<Self> {
         match asks {
             true => may_ask(view, id).then_some(Self::Already),
-            false => Some(Self::By(view.activation.clone().filter(Press::fresh))),
+            false => {
+                let press = view.activation.clone();
+                Some(Self::By(press.filter(Press::fresh_for_an_op)))
+            }
         }
     }
 
@@ -265,7 +268,7 @@ pub(in crate::runtime::kernel) fn allow(view: &mut View, id: u64, payload: &[u8]
 }
 
 fn may_ask(view: &mut View, id: u64) -> bool {
-    if !view.take_activation() {
+    if !view.take_activation_for_an_op() {
         view.reply(id, Err(unpressed()));
         return false;
     }

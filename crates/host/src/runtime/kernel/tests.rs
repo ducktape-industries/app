@@ -2103,6 +2103,76 @@ fn a_notifier_has_only_what_keeps_its_programs_devices_together_signed() {
     }
 }
 
+/// What was left of a press as its upload began is left for the op after it, once and for an op alone. An upload
+/// still on its way keeps no press that ran out.
+#[test]
+fn an_op_after_a_long_upload_is_asked_on_the_press_that_sent_both() {
+    use super::super::consent;
+    use super::describe::tests::{HI, list_marking, list_program, warns};
+    use crate::runtime::view::Press;
+    let network = own_network();
+    let _serial = roles_serial();
+    let _roles = acl_roles(&network);
+    list_program(&network, "acl-valset", 0xa1, false, Some(HI));
+    list_marking(&network, "marks-hi", 0xa3, false, Some(HI), Some(&warns()));
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, heads, _node) = seated_view(&network, &seat);
+    let seconds = Duration::from_secs;
+    let long_upload = || Press::that_uploaded(seconds(8), Some(seconds(8)));
+    // an office's op is refused as it is sent, any other once its program was asked
+    let refused = |view: &mut View| refusal_code(view).or_else(|| outcome(view).1);
+    let unpressed = Some(refusal::NEEDS_GESTURE.to_owned());
+    for (id, target) in [(1, "marks-hi"), (2, "acl-valset")] {
+        let press = long_upload();
+        view.activation = Some(press.clone());
+        submitted(&mut view, id, target);
+        let (ask, _) = asked();
+        assert!(!consent::answer(ask, false));
+        let cancelled = (id, Some(refusal::CONSENT_REFUSED.to_owned()));
+        assert_eq!(outcome(&mut view), cancelled);
+        view.activation = Some(press);
+        submitted(&mut view, id + 10, target);
+        assert_eq!(refused(&mut view), unpressed, "a press asks once");
+    }
+    let run_out = [
+        (3, Press::that_uploaded(seconds(8), None)),
+        (4, Press::that_uploaded(seconds(14), Some(seconds(8)))),
+    ];
+    for (id, press) in run_out {
+        view.activation = Some(press);
+        submitted(&mut view, id, "acl-valset");
+        assert_eq!(refused(&mut view), unpressed, "{id}");
+    }
+    view.activation = Some(long_upload());
+    assert_eq!(clipboard_read(&mut view, 5), unpressed);
+    assert!(heads.try_recv().is_err(), "nothing was signed");
+}
+
+#[test]
+fn a_press_has_one_upload_until_it_is_answered() {
+    use crate::runtime::view::Press;
+    let press = Press::now();
+    let mut view = view();
+    view.activation = Some(press.clone());
+    let put = methods::PutBlobs {
+        blobs: vec![methods::NewBlob {
+            kind: "note".into(),
+            body: methods::BlobBody::Bytes(b"hi".to_vec()),
+        }],
+    };
+    let request = wire::Request {
+        id: 1,
+        kind: "op.put".into(),
+        payload: wire::encode(&put),
+    };
+    assert!(!press.has_uploaded());
+    view.answer(request, &None);
+    assert!(refusal_code(&mut view).is_some(), "no node takes it");
+    assert!(press.has_uploaded());
+    assert!(press.uploads().is_none(), "a second upload holds it too");
+}
+
 fn goes_on_to_be_signed(view: &mut View, heads: std::sync::mpsc::Receiver<()>) {
     let mut changes = view.replies.changes();
     view.replies.drain_into(&mut view.pending);

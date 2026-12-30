@@ -108,13 +108,9 @@ impl OverlayLayer {
         let focused = self.text_size.focused(window, cx);
         let smaller = say!(t, smaller_text);
         let larger = say!(t, larger_text);
-        let hovered = self.text_size_hovered.clone();
         div()
             .id("text-size/stepper")
             .flex()
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| hovered.set(*over, cx));
-            })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let step: Step = match event.keystroke.key.as_str() {
                     _ if event.keystroke.modifiers.modified() => return,
@@ -150,6 +146,8 @@ impl OverlayLayer {
             )
     }
 
+    /// The whole of it holds the window's size while the pointer is over it, so whatever a person presses here
+    /// after a step is where they saw it.
     pub(super) fn text_size_row(&self, ink: &Ink, window: &Window, cx: &Context<Self>) -> Div {
         let t = Tongue::of(cx);
         let drawn = self.drawn_text_size(cx);
@@ -197,7 +195,12 @@ impl OverlayLayer {
                 "text-size/system",
                 say!(t, your_computer_asks_for_this),
             ));
-        div()
+        let hovered = self.text_size_hovered.clone();
+        let row = div()
+            .id("text-size/row")
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| hovered.set(*over, cx));
+            })
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -213,7 +216,8 @@ impl OverlayLayer {
                     .child(sample)
                     .children(chosen.then_some(reset)),
             )
-            .children(is_the_systems.then_some(system))
+            .children(is_the_systems.then_some(system));
+        div().child(row)
     }
 }
 
@@ -298,6 +302,21 @@ mod tests {
             let control = control.borrow();
             control.holds_keys(window, cx)
         })
+    }
+
+    #[gpui_kit::test]
+    fn reset_is_pressed_where_it_stood_as_the_pointer_left_the_minus(cx: &mut TestAppContext) {
+        let (_, _, view, mut native) = console(cx);
+        show(&view, APPEARANCE, &mut native);
+        settle(&mut native);
+        let smaller = middle_of(SMALLER, &mut native);
+        goes_to(smaller, &mut native);
+        presses(smaller, &mut native);
+        assert_eq!((load_text_size(), zoom(&mut native)), (Some(16), 1.));
+        let reset = middle_of(RESET, &mut native);
+        goes_to(reset, &mut native);
+        presses(reset, &mut native);
+        assert_eq!((load_text_size(), zoom(&mut native)), (None, 1.));
     }
 
     fn the_window_keeps_its_size_under_the_pointer(native: &mut VisualTestContext) {

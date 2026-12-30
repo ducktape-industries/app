@@ -123,6 +123,36 @@ fn a_picked_view_opens_beside_the_focused_one(cx: &mut TestAppContext) {
     );
 }
 
+fn brought_to_the_front(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.activate_window()))
+        .expect("its window");
+    cx.run_until_parked();
+    let front = app.windows.read_with(cx, |windows, _| windows.front());
+    assert_eq!(front, Some(key));
+}
+
+/// What a person puts back on the desk is seen there, not behind the window that stood next.
+#[gpui_kit::test]
+fn a_pane_put_back_brings_the_console_to_the_front(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| desk.another("files", cx));
+    let out = app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, 1, None, None, cx)
+    });
+    let next = app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, 0, None, None, cx)
+    });
+    cx.run_until_parked();
+    brought_to_the_front(&app, next.expect("another window"), cx);
+    app.windows
+        .update(cx, |windows, cx| windows.pop_in(out.expect("a window"), cx));
+    cx.run_until_parked();
+    let front = app.windows.read_with(cx, |windows, _| windows.front());
+    assert_eq!(front, Some(console));
+}
+
 /// A pane popped out keeps its instance (its view) in a window of its
 /// own; popped back in, it lands on the desk and its window goes.
 #[gpui_kit::test]
@@ -275,7 +305,7 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
     app.toast.update(cx, |toast, cx| toast.dismiss(cx));
     open("duck://testkit-0a1b2c3d/link-test-nowhere/x", cx);
     assert_eq!(active(&app, cx), Some("link-test-away"));
-    assert!(toast(cx).contains("link-test-nowhere"), "{:?}", toast(cx));
+    assert!(toast(cx).contains("Link test nowhere"), "{:?}", toast(cx));
     assert_eq!(
         programs(&app, key, cx),
         ["chat", "link-test-here", "link-test-away"]
@@ -940,7 +970,7 @@ fn a_bad_links_notice_goes_once_it_was_read_and_the_same_one_again_is_no_news(
     };
     open(cx);
     let said = toast(cx);
-    assert!(said.contains("notice-test-nowhere"), "{said:?}");
+    assert!(said.contains("Notice test nowhere"), "{said:?}");
     cx.executor()
         .advance_clock(ducktape_host::session::SHOWN_FOR);
     open(cx);

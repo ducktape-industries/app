@@ -202,8 +202,8 @@ impl ViewTree {
         }
         list.stands();
         let state = list.state.clone();
-        if let Some((rows, into)) = self.rows_opened(&key, &state) {
-            state.scroll_to_reveal_items(rows, into);
+        if let Some(rows) = self.rows_opened(&key, &state) {
+            state.scroll_to_reveal_items(rows);
         }
         state.keeps(self.row_typed_in(&key, window, cx));
         let level = self.rows_level();

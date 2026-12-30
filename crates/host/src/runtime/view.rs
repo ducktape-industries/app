@@ -24,6 +24,32 @@ pub const ACTIVATION_EXPIRY: std::time::Duration = std::time::Duration::from_sec
 pub struct Press {
     at: rt::time::Instant,
     spent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    upload: std::sync::Arc<Upload>,
+}
+
+/// The first upload (`op.put`) a press sent.
+#[derive(Debug, Default)]
+struct Upload {
+    began: std::sync::OnceLock<rt::time::Instant>,
+    ended: std::sync::OnceLock<rt::time::Instant>,
+}
+
+impl Upload {
+    /// Nothing while it is on its way: one that never ends keeps no press.
+    fn took(&self) -> std::time::Duration {
+        let over = self.began.get().zip(self.ended.get());
+        let took = over.map(|(began, ended)| ended.duration_since(*began));
+        took.unwrap_or_default()
+    }
+}
+
+/// A press's upload on its way; over as this is dropped.
+pub struct Uploading(std::sync::Arc<Upload>);
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        _ = self.0.ended.set(rt::time::Instant::now());
+    }
 }
 
 impl Press {
@@ -31,6 +57,7 @@ impl Press {
         Self {
             at,
             spent: Default::default(),
+            upload: Default::default(),
         }
     }
 
@@ -47,6 +74,36 @@ impl Press {
     pub fn fresh(&self) -> bool {
         let spent = self.spent.load(std::sync::atomic::Ordering::Acquire);
         !spent && self.at.elapsed() <= ACTIVATION_EXPIRY
+    }
+
+    /// Its upload, for as long as that is on its way: the first it sends alone, and none once it ran out.
+    pub fn uploads(&self) -> Option<Uploading> {
+        let is_the_first = self.fresh() && self.upload.began.set(rt::time::Instant::now()).is_ok();
+        is_the_first.then(|| Uploading(self.upload.clone()))
+    }
+
+    /// As [`Press::fresh`], for the op that names what it uploaded: that took the app's time and none of the
+    /// view's, so the op has what was left of the press as the upload began.
+    pub fn fresh_for_an_op(&self) -> bool {
+        let spent = self.spent.load(std::sync::atomic::Ordering::Acquire);
+        let of_the_view = self.at.elapsed().saturating_sub(self.upload.took());
+        !spent && of_the_view <= ACTIVATION_EXPIRY
+    }
+
+    /// One `ago`, whose upload began at once and `took` so long, or is on its way still.
+    #[cfg(test)]
+    pub fn that_uploaded(ago: std::time::Duration, took: Option<std::time::Duration>) -> Self {
+        let press = Self::at(rt::time::Instant::now() - ago);
+        _ = press.upload.began.set(press.at);
+        if let Some(took) = took {
+            _ = press.upload.ended.set(press.at + took);
+        }
+        press
+    }
+
+    #[cfg(test)]
+    pub fn has_uploaded(&self) -> bool {
+        self.upload.ended.get().is_some()
     }
 
     /// `true` for the one call this press admits.
@@ -124,7 +181,8 @@ pub(super) struct View {
     /// (`ViewTree::activate`, carried here by the seat's turn). Fresh for
     /// `ACTIVATION_EXPIRY`; a gated call (`link.visit`, the clipboard) takes
     /// it, so one input admits one call (`take_activation`). An op whose program is asked first
-    /// whether it takes something away holds the press meanwhile, and spends it with its card.
+    /// whether it takes something away holds the press meanwhile, and spends it with its card. The
+    /// time of an upload the press sent (`op.put`) is not counted for the op after it.
     pub activation: Option<Press>,
     pub held: Holding,
     pub by_hand: super::by_hand::ByHand,

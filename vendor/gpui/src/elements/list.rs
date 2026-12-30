@@ -859,10 +859,10 @@ impl ListState {
         }
     }
 
-    /// Scroll down by the least that shows `items` from `into` the first to the foot of the last, or,
-    /// where that is taller than the view, to where it begins. The next layout measures those on the
-    /// way. A list that follows its last item goes there too, and follows on where that is its end.
-    pub fn scroll_to_reveal_items(&self, items: RangeInclusive<usize>, into: Pixels) {
+    /// Scroll down by the least that shows `items`, or, where they are taller than the view, to where
+    /// they begin. The next layout measures those on the way. A list that follows its last item goes
+    /// there too, and follows on where that is its end.
+    pub fn scroll_to_reveal_items(&self, items: RangeInclusive<usize>) {
         let state = &mut *self.0.borrow_mut();
         let top = state.first_in_sight();
         state.follow_state.goes_where_it_is_asked();
@@ -872,7 +872,7 @@ impl ListState {
                 last: *items.end(),
                 first: Some(ListOffset {
                     item_ix: *items.start(),
-                    offset_in_item: into,
+                    offset_in_item: px(0.),
                 }),
             });
         }
@@ -885,19 +885,6 @@ impl ListState {
         let bounds = state.place.get().unwrap_or_default();
         let padding = state.last_padding.unwrap_or_default();
         bounds.top() + padding.top..bounds.bottom() - padding.bottom
-    }
-
-    /// Where the item at `ix`, which is in sight, begins as the list stands. `None` for a list sent to
-    /// its end that no layout has taken there yet.
-    pub fn item_begins(&self, ix: usize) -> Option<Pixels> {
-        let state = &*self.0.borrow();
-        let top = state.known_first_in_sight()?;
-        let item = ListOffset {
-            item_ix: ix,
-            offset_in_item: px(0.),
-        };
-        let below = state.height_above(&item) - state.height_above(&top);
-        Some(self.room_for_items().start + below)
     }
 
     /// Get the bounds for the given item in window coordinates, if it's
