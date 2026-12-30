@@ -281,7 +281,7 @@ impl Drop for WebDescriber {
 }
 
 impl Describer for WebDescriber {
-    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Description, Unanswered>> {
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Said, Unanswered>> {
         let id = self.id;
         Box::pin(async move {
             let module = DESCRIBED
@@ -323,20 +323,17 @@ async fn exports_of(module: &WebAssembly::Module, imports: &Object) -> Result<Ob
     Ok(instance.unchecked_into::<WebAssembly::Instance>().exports())
 }
 
-async fn described(
-    module: &WebAssembly::Module,
-    op: &[u8],
-) -> Result<describe::Description, Unanswered> {
+async fn described(module: &WebAssembly::Module, op: &[u8]) -> Result<describe::Said, Unanswered> {
     let pause = Closure::<dyn Fn() -> Result<JsValue, JsValue>>::new(|| {
         Err(js_sys::Error::new("the module used all the fuel a describe has").into())
     });
     let (from, name) = view_meter::PAUSE;
     let imports = message([(from, message([(name, pause.as_ref().clone())]).into())]);
     let exports = exports_of(module, &imports).await?;
-    description(&exports, op).ok_or(Unanswered::Module)
+    told(&exports, op).ok_or(Unanswered::Module)
 }
 
-fn description(exports: &Object, op: &[u8]) -> Option<describe::Description> {
+fn told(exports: &Object, op: &[u8]) -> Option<describe::Said> {
     let memory: WebAssembly::Memory = export(exports, "memory")?;
     let alloc: Function = export(exports, "alloc")?;
     let (tells, read) = describe::ANSWERS.iter().find_map(|(name, read)| {

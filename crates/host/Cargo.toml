@@ -88,6 +88,9 @@ page-reader = ["dep:ducktape-page-reader"]
 # checking the frame it signs: the desktop and the web shell, which offer passkeys. Off by
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
 passkey = ["dep:keyscheme"]
+# the keys an Apple security chip signs with only once it checked its person (`person_keys.rs`): the
+# desktop, whose Mac has one, and iOS. Off by default, so the host stays key-blind (tools/dep-gate.sh row 1)
+person-keys = ["dep:keyscheme", "dep:commonware-utils"]
 # this device reaching its nodes from anywhere (`backend/access.rs`, `backend/reach.rs`,
 # `crates/reach`): the nodes' signed access info and a halo on the device's own key, both of which
 # link commonware's ed25519; the desktop and iOS turn it on
@@ -125,13 +128,16 @@ async-channel = "2"
 zeroize.workspace = true
 design.workspace = true
 describe.workspace = true
+approvals-trait.workspace = true
 sha2.workspace = true
 # the grammars the app carries, unpacked (`code.rs`)
 zstd = { version = "0.13", default-features = false }
 identity.workspace = true
-# feature `passkey` only: a passkey's answer read and checked, and the frame it signs
-# (`backend/passkey.rs`)
+# feature `passkey`: a passkey's answer read and checked, and the frame it signs (`backend/passkey.rs`).
+# Feature `person-keys`: a chip's P-256 key signs as a passkey does
 keyscheme = { workspace = true, optional = true }
+# feature `person-keys` only: the message a chip's ML-DSA key signs (`union_unique`)
+commonware-utils = { version = "2026.11.0", optional = true }
 # feature `recovery` only: the words, the list they are of that keystore makes them from, and the
 # key they hold signing the frame that joins
 bip39 = { version = "2", optional = true }

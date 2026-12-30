@@ -21,10 +21,23 @@ pub const ACTIVATION_EXPIRY: std::time::Duration = std::time::Duration::from_sec
 
 /// One press or key: every request it admits holds it, and the first gated one spends it.
 #[derive(Clone, Debug)]
-pub struct Press {
+pub struct Press(std::sync::Arc<std::sync::Mutex<Pressed>>);
+
+#[derive(Debug)]
+struct Pressed {
     at: rt::time::Instant,
-    spent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    spent: bool,
     upload: std::sync::Arc<Upload>,
+}
+
+impl Pressed {
+    fn at(at: rt::time::Instant) -> Self {
+        Self {
+            at,
+            spent: false,
+            upload: Default::default(),
+        }
+    }
 }
 
 /// The first upload (`op.put`) a press sent.
@@ -54,11 +67,13 @@ impl Drop for Uploading {
 
 impl Press {
     pub fn at(at: rt::time::Instant) -> Self {
-        Self {
-            at,
-            spent: Default::default(),
-            upload: Default::default(),
-        }
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Pressed::at(at))))
+    }
+
+    fn pressed(&self) -> std::sync::MutexGuard<'_, Pressed> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[cfg(test)]
@@ -67,48 +82,58 @@ impl Press {
     }
 
     pub fn when(&self) -> rt::time::Instant {
-        self.at
+        self.pressed().at
     }
 
     /// Within [`ACTIVATION_EXPIRY`] and not spent.
     pub fn fresh(&self) -> bool {
-        let spent = self.spent.load(std::sync::atomic::Ordering::Acquire);
-        !spent && self.at.elapsed() <= ACTIVATION_EXPIRY
+        let pressed = self.pressed();
+        !pressed.spent && pressed.at.elapsed() <= ACTIVATION_EXPIRY
     }
 
     /// Its upload, for as long as that is on its way: the first it sends alone, and none once it ran out.
     pub fn uploads(&self) -> Option<Uploading> {
-        let is_the_first = self.fresh() && self.upload.began.set(rt::time::Instant::now()).is_ok();
-        is_the_first.then(|| Uploading(self.upload.clone()))
+        let is_fresh = self.fresh();
+        let upload = self.pressed().upload.clone();
+        let is_the_first = is_fresh && upload.began.set(rt::time::Instant::now()).is_ok();
+        is_the_first.then(|| Uploading(upload))
     }
 
     /// As [`Press::fresh`], for the op that names what it uploaded: that took the app's time and none of the
     /// view's, so the op has what was left of the press as the upload began.
     pub fn fresh_for_an_op(&self) -> bool {
-        let spent = self.spent.load(std::sync::atomic::Ordering::Acquire);
-        let of_the_view = self.at.elapsed().saturating_sub(self.upload.took());
-        !spent && of_the_view <= ACTIVATION_EXPIRY
+        let pressed = self.pressed();
+        let of_the_view = pressed.at.elapsed().saturating_sub(pressed.upload.took());
+        !pressed.spent && of_the_view <= ACTIVATION_EXPIRY
     }
 
     /// One `ago`, whose upload began at once and `took` so long, or is on its way still.
     #[cfg(test)]
     pub fn that_uploaded(ago: std::time::Duration, took: Option<std::time::Duration>) -> Self {
-        let press = Self::at(rt::time::Instant::now() - ago);
-        _ = press.upload.began.set(press.at);
+        let at = rt::time::Instant::now() - ago;
+        let press = Self::at(at);
+        let upload = press.pressed().upload.clone();
+        _ = upload.began.set(at);
         if let Some(took) = took {
-            _ = press.upload.ended.set(press.at + took);
+            _ = upload.ended.set(at + took);
         }
         press
     }
 
     #[cfg(test)]
     pub fn has_uploaded(&self) -> bool {
-        self.upload.ended.get().is_some()
+        self.pressed().upload.ended.get().is_some()
     }
 
     /// `true` for the one call this press admits.
     pub fn spend(&self) -> bool {
-        !self.spent.swap(true, std::sync::atomic::Ordering::AcqRel)
+        !std::mem::replace(&mut self.pressed().spent, true)
+    }
+
+    /// Fresh once more, for the one call that follows on what it was spent on: the person was checked to be there
+    /// since (`op.guard`), which is no less than a press.
+    pub fn renew(&self) {
+        *self.pressed() = Pressed::at(rt::time::Instant::now());
     }
 }
 

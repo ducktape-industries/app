@@ -5,39 +5,31 @@
 //! that were said sealed is kept there too, as the views lend it (`crate::os`). macOS asks the extension once an hour; the
 //! app has them read again once anything it keeps for them has moved, and as the person leaves it for the desktop.
 //!
-//! WidgetKit speaks Swift alone, so the app's side of it is a library in the bundle (`packaging/widgets/Shelf.swift`),
-//! loaded here and never linked: an app without one, on a macOS whose desktop has no widgets, or not signed into the
-//! keychain group it shares with them (a bundle built here), starts as ever and keeps nothing. Nor does an app under
-//! another config folder: its own list of networks is not this Mac's, and what it kept would take the other's place.
+//! WidgetKit speaks Swift alone, so the app's side of it is in the bundle's library (`packaging/widgets/Shelf.swift`,
+//! `src/shelf.rs`): an app without one, on a macOS whose desktop has no widgets, or not signed into the keychain group it
+//! shares with them (a bundle built here), starts as ever and keeps nothing. Nor does an app under another config folder:
+//! its own list of networks is not this Mac's, and what it kept would take the other's place.
 
 #![allow(unsafe_code, reason = "the C ABI to the Swift library in the bundle")]
 
 use ducktape_host::locale::Phrase;
 use push::Kept;
-use std::ffi::{CStr, CString, c_void};
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Path, PathBuf};
+use std::ffi::c_void;
 use std::sync::{Arc, LazyLock};
 use wake::Store;
 use wake::swift::{Get, Set, Swift};
 
+use crate::shelf::{Shelf, shelf};
+
 pub(crate) fn kept() -> Option<Kept> {
     static KEPT: LazyLock<Option<Kept>> = LazyLock::new(|| {
-        let library = library().filter(|_| crate::backend::config_is_default())?;
-        load(&library).unwrap_or_else(|error| {
+        let shelf = shelf().filter(|_| crate::backend::config_is_default())?;
+        load(shelf).unwrap_or_else(|error| {
             tracing::warn!(target: "ducktape::app", %error, "this Mac's widgets have nothing to read");
             None
         })
     });
     KEPT.clone()
-}
-
-/// Where the bundle has it; none in an app that is no bundle.
-fn library() -> Option<PathBuf> {
-    let binary = std::env::current_exe().ok()?;
-    let contents = binary.parent()?.parent()?;
-    let library = contents.join("Frameworks/libducktape_shelf.dylib");
-    (cfg!(target_os = "macos") && library.is_file()).then_some(library)
 }
 
 /// What the widgets read, which macOS has them read again once an item of it was kept.
@@ -58,34 +50,11 @@ impl<S: Store> Store for Shown<S> {
     }
 }
 
-fn refused() -> String {
-    // SAFETY: null, or a string of the loader's own that stands until this thread's next call of it.
-    let why = unsafe { libc::dlerror() };
-    match why.is_null() {
-        true => "no reason given".to_owned(),
-        // SAFETY: as above.
-        false => unsafe { CStr::from_ptr(why) }
-            .to_string_lossy()
-            .into_owned(),
-    }
-}
-
-fn load(library: &Path) -> Result<Option<Kept>, String> {
-    let path = CString::new(library.as_os_str().as_bytes()).map_err(|nul| nul.to_string())?;
-    // SAFETY: `path` lives for the call. The library is the bundle's own, and stays loaded.
-    let loaded = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-    if loaded.is_null() {
-        return Err(refused());
-    }
-    let named = |name: &CStr| {
-        // SAFETY: `loaded` is an open library, and `name` lives for the call.
-        let found = unsafe { libc::dlsym(loaded, name.as_ptr()) };
-        (!found.is_null()).then_some(found).ok_or_else(refused)
-    };
-    let get = named(c"ducktape_wake_item_get")?;
-    let set = named(c"ducktape_wake_item_set")?;
-    let start = named(c"ducktape_widgets_start")?;
-    let again = named(c"ducktape_widgets_read_again")?;
+fn load(shelf: &Shelf) -> Result<Option<Kept>, String> {
+    let get = shelf.named(c"ducktape_wake_item_get")?;
+    let set = shelf.named(c"ducktape_wake_item_set")?;
+    let start = shelf.named(c"ducktape_widgets_start")?;
+    let again = shelf.named(c"ducktape_widgets_read_again")?;
     type Start = unsafe extern "C" fn() -> bool;
     type Again = unsafe extern "C" fn();
     // SAFETY: `Shelf.swift` and `WakeStore.swift` export the four under these names with these types.
@@ -118,6 +87,7 @@ mod tests {
     use super::*;
     use ducktape_host::locale::Phrase;
     use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
     const GROUP: &str = "industries.ducktape.mobile.wake";
@@ -158,12 +128,6 @@ mod tests {
         assert_eq!(change("talks", None), Ok(()), "it stands as it was");
         assert!(change("locked", Some(b"two")).is_err());
         assert_eq!(*read.lock().unwrap(), [Some(b"one".to_vec())]);
-    }
-
-    #[test]
-    fn a_library_that_is_not_there_is_said_and_an_app_that_is_no_bundle_looks_for_none() {
-        assert!(load(Path::new("/nowhere/libducktape_shelf.dylib")).is_err());
-        assert_eq!(library(), None);
     }
 
     #[test]

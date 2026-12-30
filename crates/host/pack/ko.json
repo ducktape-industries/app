@@ -1,4 +1,8 @@
 {
+  "add_your_recovery_words": [
+    "add your recovery words",
+    "복구 단어 추가"
+  ],
   "added": [
     "Added",
     "추가한 날"
@@ -79,6 +83,22 @@
     "Approve only if you meant to.",
     "의도한 일일 때만 승인하세요."
   ],
+  "approve_this_as_name": [
+    "approve this as {name}",
+    "{name} 이름으로 승인"
+  ],
+  "approve_with_a_passkey": [
+    "Approve with a passkey",
+    "패스키로 승인"
+  ],
+  "approve_with_face_id": [
+    "Approve with Face ID",
+    "Face ID로 승인"
+  ],
+  "approve_with_touch_id": [
+    "Approve with Touch ID",
+    "Touch ID로 승인"
+  ],
   "apr": [
     "Apr",
     "4월"
@@ -86,6 +106,14 @@
   "artifact": [
     "Artifact",
     "아티팩트"
+  ],
+  "ask_on_another_device": [
+    "Ask on another device",
+    "다른 기기에서 묻기"
+  ],
+  "ask_on_device": [
+    "Ask on {device}",
+    "{device}에서 묻기"
   ],
   "ask_someone_on_network_for": [
     "Ask someone on {network} for one, then open its link on this device.",
@@ -339,6 +367,10 @@
     "dismissed",
     "취소됨"
   ],
+  "do_this_as_name": [
+    "Do this as {name}?",
+    "{name} 이름으로 이 작업을 할까요?"
+  ],
   "domain_or_host_and_port": [
     "A domain, or a host and a port, with http:// or https:// in front if you like.",
     "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다."
@@ -375,6 +407,10 @@
     "Duct tape (your turn)",
     "덕트 테이프 (이제 여러분 차례)"
   ],
+  "each_goes_by_itself": [
+    "Each goes by itself: one that is refused leaves the others.",
+    "작업은 하나씩 따로 적용됩니다. 하나가 거절되어도 나머지는 그대로 됩니다."
+  ],
   "engine_yours": [
     "Engine (yours)",
     "엔진 (여러분 것)"
@@ -386,6 +422,10 @@
   "external_svg_path_refused": [
     "External SVG path refused",
     "바깥 SVG 경로는 표시하지 않습니다"
+  ],
+  "faces_or_fingers_here_changed": [
+    "The faces or fingerprints on this device changed, so it signs for you no more. Turn it on again in Settings, under Approvals.",
+    "이 기기에 등록된 얼굴이나 지문이 바뀌어 더는 내 이름으로 승인할 수 없습니다. 설정의 승인에서 다시 켜세요."
   ],
   "failed": [
     "Failed",
@@ -539,6 +579,22 @@
     "it stopped answering",
     "응답이 멈췄습니다"
   ],
+  "it_takes_your_face_each_time": [
+    "It takes your face each time, so nobody else can do it as you.",
+    "매번 얼굴을 확인하므로 다른 사람이 내 이름으로 할 수 없습니다."
+  ],
+  "it_takes_your_fingerprint_each_time": [
+    "It takes your fingerprint each time, so nobody else can do it as you.",
+    "매번 지문을 확인하므로 다른 사람이 내 이름으로 할 수 없습니다."
+  ],
+  "it_takes_your_passkey_each_time": [
+    "It takes your passkey each time, so nobody else can do it as you.",
+    "매번 패스키를 확인하므로 다른 사람이 내 이름으로 할 수 없습니다."
+  ],
+  "it_waits_on_your_other_device": [
+    "It waits for you in Approvals on your other device.",
+    "다른 기기의 승인 화면에서 기다리고 있습니다."
+  ],
   "it_was_started_outside_ducktape": [
     "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
     "Ducktape 밖에서 따로 켠 노드입니다. 여기서 켜면 그때부터는 Ducktape가 켜 둡니다."
@@ -619,9 +675,17 @@
     "The key of your {network} account is on this computer alone.",
     "{network} 계정의 키가 이 컴퓨터에만 있습니다."
   ],
+  "let_a_device_into_your_account": [
+    "let a new device into your account",
+    "새 기기를 내 계정에 추가"
+  ],
   "let_screen_use_your_named": [
     "Let {screen} use your {named}?",
     "{screen} 화면이 {named}를 쓰도록 허용할까요?"
+  ],
+  "let_this_device_approve_as_you": [
+    "let this device approve as you",
+    "이 기기가 내 이름으로 승인하도록 허용"
   ],
   "link_is_blocked": [
     "The link is blocked",
@@ -834,6 +898,10 @@
   "no_way_through_to_network": [
     "No way through to {network}",
     "{network}까지 길이 열리지 않습니다"
+  ],
+  "nobody_was_checked_nothing_signed": [
+    "You weren’t checked, so nothing was signed.",
+    "본인 확인이 되지 않아 아무것도 서명하지 않았습니다."
   ],
   "node": [
     "the node",
@@ -1423,13 +1491,29 @@
     "This device already knows another network as {chain}. It can't tell the two apart, so it won't connect to this one.",
     "이 기기에 {chain}(이)라는 다른 네트워크가 이미 있습니다. 둘을 구별할 수 없어 이 네트워크에는 연결하지 않습니다."
   ],
+  "this_device_cant_check_approve_with": [
+    "This device can’t check that it’s you. Approve it with one of these: {keys}.",
+    "이 기기는 본인인지 확인할 수 없습니다. 다음 중 하나로 승인하세요: {keys}."
+  ],
+  "this_device_cant_check_its_you": [
+    "This device can’t check that it’s you.",
+    "이 기기는 본인인지 확인할 수 없습니다."
+  ],
   "this_device_cant_use_passkeys": [
     "This device can't use passkeys.",
     "이 기기에서는 패스키를 쓸 수 없습니다."
   ],
+  "this_device_checks_its_you_first": [
+    "This device has to check that it’s you first.",
+    "먼저 이 기기에서 본인인지 확인해야 합니다."
+  ],
   "this_device_could_not_change": [
     "This device could not change a secret: {why}",
     "이 기기에서 비밀 값을 바꾸지 못했습니다: {why}"
+  ],
+  "this_device_could_not_check_you": [
+    "This device could not check that it’s you. {why}",
+    "이 기기가 본인인지 확인하지 못했습니다. {why}"
   ],
   "this_device_could_not_start": [
     "This device could not start reaching nodes from anywhere: {why}",
@@ -1627,6 +1711,10 @@
     "{hour}:{minute} {half}",
     "{half} {hour}:{minute}"
   ],
+  "too_many_tries_unlock_this_device": [
+    "Too many tries. Unlock this device with its passcode, then approve again.",
+    "시도 횟수를 넘었습니다. 암호로 기기 잠금을 푼 다음 다시 승인하세요."
+  ],
   "track_shared": [
     "Track (shared)",
     "선로 (공용)"
@@ -1790,6 +1878,10 @@
   "words_you_wrote_down_do_not_open": [
     "The recovery words you wrote down don't open your account on {network}: {why}",
     "적어 둔 복구 단어로는 {network} 계정을 열 수 없습니다: {why}"
+  ],
+  "words_you_wrote_down_do_not_open_yet": [
+    "The recovery words you wrote down don't open your account on {network} yet. {why} Open Recovery words again to finish.",
+    "적어 둔 복구 단어로는 아직 {network} 계정을 열 수 없습니다. {why} 복구 단어를 다시 열어 마무리하세요."
   ],
   "works_now": [
     "works now",

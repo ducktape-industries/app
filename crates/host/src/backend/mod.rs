@@ -3,7 +3,8 @@
 //! with the phone; here is the one signing key held in memory and the
 //! frames it signs ([`session`]); the identity flows onto an account
 //! ([`identity`]), joining it from another device ([`join`]), with a passkey ([`passkey`]) or with a
-//! recovery key (`recovery`, feature `recovery`); the blobs read from the
+//! recovery key (`recovery`, feature `recovery`), and what of it signs only once its person was checked
+//! ([`guard`]); the blobs read from the
 //! node, kept on disk by their ids ([`blobs`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]),
 //! one record per network this device knows ([`networks`]); the access info each node gave this device
@@ -23,6 +24,7 @@ pub mod by_link;
 mod choices;
 mod door;
 pub mod founding;
+pub mod guard;
 pub mod identity;
 pub mod join;
 #[cfg(feature = "known-by")]
@@ -60,11 +62,13 @@ pub struct RecoveryWords {
 }
 
 /// What became of the recovery words this device showed and its account had yet to hold: each phrase whose key is on
-/// it now or was turned down, and why the last of the others waits.
+/// it now or was turned down, why the last of those waits that the network did not answer for, and of those that this
+/// device adds only once their person has pressed again and was checked.
 #[derive(Default)]
 pub struct ShownWords {
     pub settled: Vec<(zeroize::Zeroizing<String>, Result<(), Phrase>)>,
     pub waits: Option<Phrase>,
+    pub for_a_press: Option<Phrase>,
 }
 
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).

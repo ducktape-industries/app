@@ -331,12 +331,23 @@ impl Sender {
     }
 }
 
-pub(super) async fn hold(node: Node, program: &'static str, call: methods::Call) -> Answer {
-    hold_write(Sender::of(&node)?, node, program, call, Kind::Op).await
+/// Signed by `signer`, where one is given, as it is put here, and by the key that is seated otherwise.
+pub(super) async fn hold(
+    node: Node,
+    program: &'static str,
+    call: methods::Call,
+    signer: asking::Signer,
+) -> Answer {
+    hold_write(Sender::of(&node)?, node, program, call, Kind::Op, signer).await
 }
 
-pub(super) async fn hold_bulk(node: Node, program: &'static str, call: methods::Call) -> Answer {
-    hold_write(Sender::of(&node)?, node, program, call, Kind::Bulk).await
+pub(super) async fn hold_bulk(
+    node: Node,
+    program: &'static str,
+    call: methods::Call,
+    signer: asking::Signer,
+) -> Answer {
+    hold_write(Sender::of(&node)?, node, program, call, Kind::Bulk, signer).await
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -352,6 +363,7 @@ async fn hold_write(
     program: &'static str,
     call: methods::Call,
     kind: Kind,
+    checked: asking::Signer,
 ) -> Answer {
     let signer = sender.signer()?;
     let visiting = sender.guest.as_ref().map(|guest| guest.to);
@@ -365,10 +377,15 @@ async fn hold_write(
                 .map_err(unsent)?;
             (landing, Some(packet))
         }
-        None => (
-            Landing::new(node.network.as_bytes(), &call.target, call.body.clone()),
-            None,
-        ),
+        None => {
+            let network = node.network.as_bytes();
+            let landing = Landing::new(network, &call.target, call.body.clone());
+            let landing = match checked {
+                Some(checked) => signed_now(landing, &node, &*checked).await?,
+                None => landing,
+            };
+            (landing, None)
+        }
     };
     let (answer, answered) = oneshot::channel();
     let going = Going {
@@ -387,6 +404,24 @@ async fn hold_write(
     };
     sender.hold(write)?;
     answered.await.unwrap_or_else(|_| Err(let_go()))
+}
+
+/// `landing` signed by a key that checked who is there, while they are. No other signs what this one signed: past the
+/// blocks that take its frame the key that is seated signs another, which the op's program refuses.
+async fn signed_now(
+    landing: Landing,
+    node: &Node,
+    checked: &dyn noded_client::Signer,
+) -> Result<Landing, wire::Error> {
+    use noded_client::Asked;
+    let signed = landing.signed_by(&node.client, checked).await;
+    signed.map_err(|asked| match asked {
+        Asked::Unsigned(refusal) => {
+            let said = refusal.0.said(crate::contract::os().tongue());
+            wire::Error::new(refusal::CONSENT_REFUSED, said.to_string())
+        }
+        Asked::Node(error) => refused(error),
+    })
 }
 
 fn unsent(refusal: wire::Error) -> wire::Error {

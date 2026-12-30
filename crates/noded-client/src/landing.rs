@@ -3,7 +3,7 @@
 //! ends [`Landed::Unknown`]. [`Landing`] takes the steps, and [`land`] drives it.
 
 use crate::wire::{self, Covers, Frame, Located, Receipt, Tip, TxFind, TxFound, salt};
-use crate::{Client, Error, Result, SignError, Signer};
+use crate::{Asked, Client, Error, Result, SignError, Signer};
 use abi::Refusal;
 use borsh::{BorshDeserialize, BorshSerialize};
 
@@ -213,6 +213,39 @@ impl Landing {
         }
     }
 
+    /// Signed now by `signer`, a key that asks its person, who is there now, before the writer that takes it up hears a
+    /// head. That writer sends this frame; it signs another, by its own key, only once no block can carry this one.
+    pub async fn signed_by(
+        mut self,
+        client: &Client,
+        signer: &dyn Signer,
+    ) -> std::result::Result<Self, Asked> {
+        let anchor = client.anchor().await.map_err(Asked::Node)?;
+        self.sign(signer, anchor).await.map_err(Asked::Unsigned)?;
+        Ok(self)
+    }
+
+    async fn sign(
+        &mut self,
+        signer: &dyn Signer,
+        anchor: Tip,
+    ) -> std::result::Result<(), SignError> {
+        let payload = self.payload.clone();
+        let frame = wire::sign(
+            signer,
+            &self.network,
+            anchor,
+            Some(salt()),
+            &self.target,
+            payload,
+        )
+        .await?;
+        self.frame = Some(frame);
+        self.may_be_held = false;
+        self.taken = false;
+        Ok(())
+    }
+
     fn let_go(&self, error: Error) -> Result<Landed> {
         self.unknown_if_a_node_may_hold_it().ok_or(error)
     }
@@ -247,21 +280,8 @@ impl Landing {
                         Err(Error::Another(why)) => return Some(Landed::Unsigned(SignError(why))),
                         Err(_) => return None,
                     };
-                    let payload = self.payload.clone();
-                    let frame = wire::sign(
-                        signer,
-                        &self.network,
-                        anchor,
-                        Some(salt()),
-                        &self.target,
-                        payload,
-                    )
-                    .await;
-                    match frame {
-                        Ok(frame) => {
-                            self.frame = Some(frame);
-                            self.may_be_held = false;
-                            self.taken = false;
+                    match self.sign(signer, anchor).await {
+                        Ok(()) => {
                             let once_sent = Self {
                                 may_be_held: true,
                                 ..self.at_rest()

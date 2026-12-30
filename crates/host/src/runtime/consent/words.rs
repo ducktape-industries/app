@@ -7,8 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::is_in_office;
+use crate::backend::guard::{self, By};
 use crate::locale::{InEach, Phrase, Tongue, Words};
 use crate::runtime::devices::{Device, Grantee};
+use view_wire::methods::PersonCheck;
 
 /// A card in one language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,11 +94,19 @@ pub struct Read {
     /// The described fields an earlier step of a bulk fills in, each with that step's index.
     pub filled: Vec<(usize, u32)>,
     pub takes: Takes,
-    /// The keys of the person's account, for an op that removes one of them ([`Signing::removes`]).
+    /// What signs it after the yes.
+    pub by: By,
+    pub account: Held,
+}
+
+/// The person's account, for an op that removes a key of it ([`Signing::removes`]).
+#[derive(Default)]
+pub struct Held {
     pub keys: Vec<identity::Key>,
+    pub guards: Vec<identity::Key>,
     pub agreements: Vec<identity::RemovalAgreement>,
     /// This device's key.
-    pub signer: Vec<u8>,
+    pub device: Vec<u8>,
 }
 
 /// What a card speaks of that the network's programs have names for.
@@ -148,7 +158,7 @@ pub struct Names {
 }
 
 impl Names {
-    fn of(&self, account: u64) -> String {
+    pub fn of(&self, account: u64) -> String {
         named(self.accounts.get(&account)).unwrap_or_else(|| format!("#{account}"))
     }
 
@@ -217,9 +227,12 @@ impl Signing {
     /// What the op takes away, where it can be told in words.
     fn loss(&self, t: Tongue, read: &Read, names: &Names) -> Option<Card> {
         if let Some(removed) = Removed::of(self, read) {
-            return Some(removed.said(t, self, names));
+            return Some(removed.said(t, self, &read.by, names));
         }
-        let (head, body) = taken(&read.takes, t, names)?;
+        let (head, mut body) = taken(&read.takes, t, names)?;
+        if let By::Elsewhere(_) = read.by {
+            body = Words::joined([body, meant(t, &read.by)], " ");
+        }
         let asked = (self.program != self.target).then(|| asked_by(t, &self.program));
         Some(Card {
             head,
@@ -227,7 +240,7 @@ impl Signing {
             source: Some(source(t, &self.program, &self.target)),
             facts: asked.into_iter().chain([self.signs(t, names)]).collect(),
             refuse: None,
-            verb: approve(t),
+            verb: approve(t, &read.by),
             danger: true,
         })
     }
@@ -241,26 +254,31 @@ impl Signing {
             program,
         ];
         let danger = read.takes != Takes::Nothing;
-        if danger {
+        let counts = read.by != By::TheSeat;
+        let says_who_asks = danger || counts;
+        if says_who_asks {
             facts.push(asked_by(t, &self.program));
         }
         facts.push(self.signs(t, names));
         Card {
             head: match danger {
                 true => say!(t, app_could_not_read_what),
-                false => self.asks(t, role),
+                false => self.asks(t, role, &read.by, names),
             },
-            body: meant(t),
+            body: meant(t, &read.by),
             source: None,
             facts,
             refuse: None,
-            verb: approve(t),
+            verb: approve(t, &read.by),
             danger,
         }
     }
 
     /// What an op that takes nothing away is asked as.
-    fn asks(&self, t: Tongue, role: Option<RoleAsk>) -> Words {
+    fn asks(&self, t: Tongue, role: Option<RoleAsk>, by: &By, names: &Names) -> Words {
+        if let (By::Here(_) | By::Elsewhere(_), Some(own)) = (by, self.own) {
+            return say!(t, do_this_as_name, name = names.of(own));
+        }
         let (program, target) = (&self.program, &self.target);
         match role {
             Some(RoleAsk::Vote) => say!(t, program_asks_to_act_on, program),
@@ -323,12 +341,43 @@ impl Signing {
     }
 }
 
-fn approve(t: Tongue) -> Words {
-    say!(t, approve)
+fn approve(t: Tongue, by: &By) -> Words {
+    let check = match by {
+        By::TheSeat => return say!(t, approve),
+        By::Here(guard) => guard.check,
+        By::Elsewhere(keys) => {
+            return match asked_there(keys).as_slice() {
+                [device] => say!(t, ask_on_device, device),
+                _ => say!(t, ask_on_another_device),
+            };
+        }
+    };
+    match check {
+        PersonCheck::Face => say!(t, approve_with_face_id),
+        PersonCheck::Finger => say!(t, approve_with_touch_id),
+        PersonCheck::Passkey => say!(t, approve_with_a_passkey),
+    }
 }
 
-fn meant(t: Tongue) -> Words {
-    say!(t, approve_only_if_you_meant)
+/// The devices among `keys` that sign what is asked of them there: recovery words are on paper.
+fn asked_there(keys: &[String]) -> Vec<&String> {
+    let on_a_device = |key: &&String| key.as_str() != identity::RECOVERY_KEY_LABEL;
+    keys.iter().filter(on_a_device).collect()
+}
+
+fn meant(t: Tongue, by: &By) -> Words {
+    match by {
+        By::TheSeat => say!(t, approve_only_if_you_meant),
+        By::Here(guard) => match guard.check {
+            PersonCheck::Face => say!(t, it_takes_your_face_each_time),
+            PersonCheck::Finger => say!(t, it_takes_your_fingerprint_each_time),
+            PersonCheck::Passkey => say!(t, it_takes_your_passkey_each_time),
+        },
+        By::Elsewhere(keys) => {
+            let keys: Vec<String> = keys.iter().map(|key| clip(key)).collect();
+            guard::elsewhere(&keys).said(t)
+        }
+    }
 }
 
 /// Whose words a warning is, and that the same program asks where it does.
@@ -404,11 +453,20 @@ impl Removed {
     fn of(signing: &Signing, read: &Read) -> Option<Self> {
         use identity::view::Removal;
         let key = signing.removes()?;
-        let held = |wanted: &[u8]| read.keys.iter().find(|held| held.key == wanted);
-        let (removed, remover) = (held(&key)?, held(&read.signer)?);
-        let does = identity::view::removal(&read.keys, &read.agreements, &remover.key, removed);
+        let Held {
+            keys,
+            guards,
+            agreements,
+            device,
+        } = &read.account;
+        let removed = keys.iter().find(|held| held.key == key)?;
+        let signer = match &read.by {
+            By::Here(guard) => guard.key().unwrap_or_default(),
+            By::TheSeat | By::Elsewhere(_) => device,
+        };
+        let does = identity::view::removal(keys, guards, agreements, signer, removed);
         let standing = match does {
-            _ if removed.key == remover.key => Standing::SignsThisDeviceOut,
+            _ if removed.key == *device => Standing::SignsThisDeviceOut,
             Removal::Agrees { needed, .. } | Removal::Agreed { needed, .. } => {
                 Standing::WaitsForDevices(needed)
             }
@@ -423,7 +481,7 @@ impl Removed {
         })
     }
 
-    fn said(self, t: Tongue, signing: &Signing, names: &Names) -> Card {
+    fn said(self, t: Tongue, signing: &Signing, by: &By, names: &Names) -> Card {
         let label = &self.label;
         let remove = say!(t, remove);
         let (head, body, verb) = match self.standing {
@@ -442,6 +500,11 @@ impl Removed {
                 say!(t, it_leaves_your_account_once, needed),
                 say!(t, agree),
             ),
+        };
+        let (body, verb) = match by {
+            By::TheSeat => (body, verb),
+            By::Here(_) => (body, approve(t, by)),
+            By::Elsewhere(_) => (Words::joined([body, meant(t, by)], " "), approve(t, by)),
         };
         Card {
             head,
@@ -465,6 +528,8 @@ pub struct Step<'a> {
     pub signing: &'a Signing,
     pub role: Option<RoleAsk>,
     pub read: &'a Read,
+    /// The act it is a step of, of those on the card.
+    pub act: usize,
 }
 
 /// The camera, the microphone or both, asked for the first time by a view its network sends.
@@ -511,12 +576,14 @@ pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> Words {
     named.reduce(together).unwrap_or_default()
 }
 
-/// Every step on one card: what any of them takes away first, then all of them in order.
-pub fn bulk(first: &Signing, steps: &[Step], names: &Names) -> InEach<Card> {
-    InEach::made(|t| together(t, first, steps, names))
+/// Every step of every act on one card: what any of them takes away first, then all of them in order. The steps of an
+/// act land together or not at all, and each act by itself. What signs them is `by`.
+pub fn bulk(first: &Signing, steps: &[Step], by: &By, names: &Names) -> InEach<Card> {
+    InEach::made(|t| together(t, first, steps, by, names))
 }
 
-fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
+fn together(t: Tongue, first: &Signing, steps: &[Step], by: &By, names: &Names) -> Card {
+    let acts = steps.last().map_or(0, |step| step.act + 1);
     let told: Vec<(Card, bool)> = (steps.iter())
         .map(|step| match step.signing.loss(t, step.read, names) {
             Some(loss) => (loss, true),
@@ -526,14 +593,17 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
     let danger = told.iter().any(|(card, _)| card.danger);
     let shown = || (told.iter().map(|(card, _)| card)).filter(|card| card.danger == danger);
     let mut follows = each_once(shown().map(|card| &card.body));
-    let lands = say!(t, they_land_together_or_none);
+    let lands = match acts {
+        0 | 1 => say!(t, they_land_together_or_none),
+        _ => say!(t, each_goes_by_itself),
+    };
     let apart = follows.len() != 1;
     if apart {
         follows.clear();
     }
     follows.push(lands);
-    let mut facts: Vec<Fact> = (steps.iter().zip(&told).enumerate())
-        .map(|(at, (step, (card, loss)))| {
+    let whats: Vec<Words> = (steps.iter().zip(&told))
+        .map(|(step, (card, loss))| {
             let what = match (loss, apart) {
                 (true, true) => Words::joined([card.head.clone(), card.body.clone()], ". "),
                 (true, false) => card.head.clone(),
@@ -542,19 +612,34 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
                     Words::joined(operation, " · ")
                 }
             };
-            let label = say!(t, step_at, at = at + 1);
             let target = Words::as_is(format!("({})", step.signing.target));
-            fact(label, Words::joined([what, target], " "))
+            Words::joined([what, target], " ")
         })
         .collect();
+    let mut facts: Vec<Fact> = match acts {
+        0 | 1 => (whats.into_iter().enumerate())
+            .map(|(at, what)| fact(say!(t, step_at, at = at + 1), what))
+            .collect(),
+        _ => (0..acts)
+            .map(|act| {
+                let of_it = steps.iter().zip(&whats).filter(|(step, _)| step.act == act);
+                let does = of_it.map(|(_, what)| what.clone());
+                let label = Words::as_is((act + 1).to_string());
+                fact(label, Words::joined(does, "\n"))
+            })
+            .collect(),
+    };
     let (program, count) = (&first.program, steps.len());
-    let head = match danger {
-        true => Words::joined(each_once(shown().map(|card| &card.head)), "\n"),
-        false => say!(t, program_asks_to_run_count, program, count),
+    let counts = *by != By::TheSeat;
+    let head = match (danger, counts) {
+        (true, _) => Words::joined(each_once(shown().map(|card| &card.head)), "\n"),
+        (false, true) => first.asks(t, None, by, names),
+        (false, false) => say!(t, program_asks_to_run_count, program, count),
     };
     let sources = each_once(shown().filter_map(|card| card.source.as_ref()));
     let own = source(t, program, program);
-    if danger && !sources.contains(&own) {
+    let says_who_asks = (danger || counts) && !sources.contains(&own);
+    if says_who_asks {
         facts.push(asked_by(t, program));
     }
     facts.push(first.signs(t, names));
@@ -564,7 +649,7 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
         source: (!sources.is_empty()).then(|| Words::joined(sources, "\n")),
         facts,
         refuse: None,
-        verb: approve(t),
+        verb: approve(t, by),
         danger,
     }
 }
@@ -631,11 +716,11 @@ pub fn allowing(
     }
     Ok(Some(InEach::made(|t| Card {
         head: say!(t, program_asks_to_act_in_target, program, target),
-        body: say!(t, until_its_window_closes, meaning = meant(t)),
+        body: say!(t, until_its_window_closes, meaning = meant(t, &By::TheSeat)),
         source: None,
         facts: Vec::new(),
         refuse: None,
-        verb: approve(t),
+        verb: approve(t, &By::TheSeat),
         danger: false,
     })))
 }

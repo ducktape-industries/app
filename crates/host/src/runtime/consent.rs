@@ -43,7 +43,7 @@ mod words;
 #[cfg(feature = "ui")]
 pub use card::{Hand, card, counts};
 pub use words::{
-    Card, Fact, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
+    Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
     filled_field, identity_of, names_of, opening, outside_grant,
 };
 

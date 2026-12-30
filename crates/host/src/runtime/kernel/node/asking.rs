@@ -1,10 +1,14 @@
 //! What a view may not do on its own: the person's yes an op waits for before it is signed. An op to
 //! a program in an office is known to ask when the request arrives; an op its own program marks as taking
-//! something away is known once that program has been asked, so the task holds the press that came
-//! with the request and spends it only if a card goes up.
+//! something away, or as one that counts, is known once that program has been asked, so the task holds the press that
+//! came with the request and spends it only if a card goes up. What counts is signed after the yes by a key of the
+//! account that checks who is there (`backend::guard`), and where only other devices have one, the yes asks for it there.
+use std::sync::Arc;
+
 use super::super::super::consent;
 use super::super::labels::labels;
 use super::*;
+use crate::backend::guard::{self, By, Whose};
 use crate::runtime::view::Press;
 
 const KEEPS_NOTHING: &str =
@@ -85,43 +89,145 @@ impl Admitted {
     }
 }
 
-/// The yes a method's task waits for before it asks the node ([`spawn_method`]).
-pub(super) enum Asking {
-    /// A card worded when the request arrived.
-    Given {
-        asker: Asker,
-        words: crate::locale::InEach<consent::Card>,
-    },
-    /// One op, asked of the program it goes to.
-    Signed {
-        asker: Asker,
-        admitted: Admitted,
-        signing: consent::Signing,
-        role: Option<consent::RoleAsk>,
-    },
+/// What signs an op after the person's yes: the key that checked who is there, or none for the one that is seated.
+pub(super) type Signer = Option<Arc<dyn noded_client::Signer>>;
+
+/// The yes one op waits for, asked of the program it goes to.
+struct Asking {
+    asker: Asker,
+    admitted: Admitted,
+    signing: consent::Signing,
+    role: Option<consent::RoleAsk>,
 }
 
 impl Asking {
-    pub(super) async fn yes(self, node: &Node) -> Result<(), wire::Error> {
-        let (asker, admitted, signing, role) = match self {
-            Self::Given { asker, words } => return asker.show(words).await,
-            Self::Signed {
-                asker,
-                admitted,
-                signing,
-                role,
-            } => (asker, admitted, signing, role),
-        };
-        let takes = super::super::describe::takes(node, &signing).await?;
-        let asks = role.is_some() || takes != consent::Takes::Nothing;
+    async fn yes(self, node: &Node) -> Result<Signer, wire::Error> {
+        let Self {
+            asker,
+            admitted,
+            signing,
+            role,
+        } = self;
+        let weighed = super::super::describe::weighed(node, &signing).await?;
+        let by = signs(node, &signing, weighed.counts).await?;
+        let asks = role.is_some() || weighed.takes != consent::Takes::Nothing || by != By::TheSeat;
         if !asks {
-            return Ok(());
+            return Ok(None);
         }
         admitted.admit(node)?;
         let description = description(node, &signing.target, signing.body.clone()).await;
-        let read = read(node, &signing, takes, description).await;
+        let read = read(node, &signing, weighed.takes, by, description).await;
+        let elsewhere = Elsewhere::of(node, &signing, &read)?;
         let names = names(node, signing.identity(), signing.own, [&read]).await;
-        asker.show(signing.words(role, &read, &names)).await
+        let program = asker.program;
+        asker.show(signing.words(role, &read, &names)).await?;
+        match elsewhere {
+            Some(elsewhere) => Err(elsewhere.ask(node, program).await),
+            None => checked(&read.by, &signing, &names).await,
+        }
+    }
+}
+
+/// What signs, for the account in front, an op that `counts`. What a guest sends is its home network's to judge.
+pub(super) async fn signs(
+    node: &Node,
+    signing: &consent::Signing,
+    counts: bool,
+) -> Result<By, wire::Error> {
+    let own = signing.own.filter(|_| counts && node.guest().is_none());
+    let Some(account) = own else {
+        return Ok(By::TheSeat);
+    };
+    let seat = node.seat()?;
+    let identity = signing.identity();
+    let guards = guard::of_account(&node.client, &seat, identity, account).await?;
+    let whose = Whose {
+        chain: seat.chain(),
+        account,
+    };
+    let by = By::of(guards, whose).await;
+    by.map_err(|why| guard::refused(&why))
+}
+
+/// The signer the person's yes gives, once they passed this device's check where it takes one.
+pub(super) async fn checked(
+    by: &By,
+    signing: &consent::Signing,
+    names: &consent::Names,
+) -> Result<Signer, wire::Error> {
+    match by {
+        By::TheSeat => Ok(None),
+        By::Here(here) => {
+            let name = signing.own.map(|own| names.of(own)).unwrap_or_default();
+            let signer = here.checked(&phrase!(approve_this_as_name, name)).await;
+            signer.map(Some).map_err(|why| guard::refused(&why.said()))
+        }
+        By::Elsewhere(keys) => Err(signed_elsewhere(keys)),
+    }
+}
+
+pub(super) fn signed_elsewhere(keys: &[String]) -> wire::Error {
+    refused_elsewhere(&guard::elsewhere(keys))
+}
+
+fn refused_elsewhere(said: &crate::locale::Phrase) -> wire::Error {
+    let said = said.said(crate::contract::os().tongue());
+    wire::Error::new(refusal::GUARD_ELSEWHERE, said.to_string())
+}
+
+/// An op that only another device of the person signs, asked for there.
+struct Elsewhere {
+    approvals: String,
+    asked: approvals_trait::ToSign,
+}
+
+impl Elsewhere {
+    /// None where this device signs the op itself. Refused where nothing could ask for it: a network whose approvals
+    /// role nobody fills, or an op of the program that does, whose request waits in Approvals on every device already.
+    fn of(
+        node: &Node,
+        signing: &consent::Signing,
+        read: &consent::Read,
+    ) -> Result<Option<Self>, wire::Error> {
+        let By::Elsewhere(keys) = &read.by else {
+            return Ok(None);
+        };
+        let roles = node.roster().roles().unwrap_or_default();
+        let approvals = roles.bound(abi::role::APPROVALS).ok();
+        let approvals = approvals.filter(|approvals| **approvals != signing.target);
+        let (Some(approvals), Some(own)) = (approvals, signing.own) else {
+            return Err(signed_elsewhere(keys));
+        };
+        let title = (read.description.as_ref()).map(|described| described.title.trim());
+        let why = title.filter(|title| !title.is_empty());
+        let asked = approvals_trait::ToSign {
+            program: signing.target.clone(),
+            op: signing.body.clone(),
+            why: why.unwrap_or(&signing.target).to_owned(),
+            signers: vec![own],
+            from: crate::runtime::roster::link_to(node.seat()?.chain(), &signing.program, None)
+                .unwrap_or_default(),
+        };
+        Ok(Some(Self {
+            approvals: approvals.clone(),
+            asked,
+        }))
+    }
+
+    /// Asks for it by the key seated here, and answers the view that it is signed elsewhere.
+    async fn ask(self, node: &Node, program: &'static str) -> wire::Error {
+        let call = methods::Call {
+            target: self.approvals,
+            body: abi::encode(&approvals_trait::Op::AskToSign(self.asked)),
+        };
+        let held = outbox::hold(node.clone(), program, call, None).await;
+        let submitted = held.and_then(|held| wire::decode(&held).map_err(malformed));
+        match submitted {
+            Ok(methods::Submitted::Refused { refusal, .. }) | Err(refusal) => refusal,
+            Ok(methods::Submitted::Applied { .. } | methods::Submitted::InDoubt { .. }) => {
+                refused_elsewhere(&crate::sentences::it_waits_on_your_other_device)
+            }
+        }
     }
 }
 
@@ -160,17 +266,24 @@ pub(in crate::runtime::kernel) fn spawn_submit(
     let Some(admitted) = Admitted::of(view, id, role.is_some()) else {
         return;
     };
-    let asking = Asking::Signed {
+    let asking = Asking {
         asker: Asker::of(view),
         admitted,
         signing,
         role,
     };
     let (out, told) = tokio::sync::watch::channel(false);
-    let write = submit(view.program, out);
+    let program = view.program;
+    let write = move |node: Node, ask: Vec<u8>, _: Claim| -> Answered {
+        Box::pin(async move {
+            let signer = asking.yes(&node).await?;
+            out.send_replace(true);
+            submit(node, program, &ask, signer).await
+        })
+    };
     let stage = "host_call.op.submit";
     let follows = Some(Follow::Write(told));
-    spawn_method(view, id, &payload, write, stage, Some(asking), follows);
+    spawn_method(view, id, &payload, write, stage, follows);
 }
 
 /// `key.keep`: [`spawn_submit`] of what keeps the person's own devices together for the view's program, which its
@@ -252,22 +365,20 @@ pub(in crate::runtime::kernel) fn allow(view: &mut View, id: u64, payload: &[u8]
     if !may_ask(view, id) {
         return;
     }
-    let asking = Asking::Given {
-        asker: Asker::of(view),
-        words,
-    };
+    let asker = Asker::of(view);
     let allowed = view.allowed.clone();
     let given = move |_: Node, _: Vec<u8>, _: Claim| -> Answered {
         Box::pin(async move {
+            asker.show(words).await?;
             allowed.give(target);
             done()
         })
     };
     let stage = "host_call.op.allow";
-    spawn_method(view, id, payload, given, stage, Some(asking), None);
+    spawn_method(view, id, payload, given, stage, None);
 }
 
-fn may_ask(view: &mut View, id: u64) -> bool {
+pub(super) fn may_ask(view: &mut View, id: u64) -> bool {
     if !view.take_activation_for_an_op() {
         view.reply(id, Err(unpressed()));
         return false;
@@ -301,24 +412,23 @@ pub(super) async fn read(
     node: &Node,
     signing: &consent::Signing,
     takes: consent::Takes,
+    by: By,
     description: Option<methods::Description>,
 ) -> consent::Read {
     let own = match signing.removes() {
         Some(_) => signing.own,
         None => None,
     };
-    let (keys, agreements) = match own {
-        Some(own) => keys_and_agreements(node, &signing.target, own).await,
+    let account = match own {
+        Some(own) => account(node, &signing.target, own).await,
         None => None,
-    }
-    .unwrap_or_default();
+    };
     consent::Read {
         description,
         filled: Vec::new(),
         takes,
-        keys,
-        agreements,
-        signer: node.signer().public_key(),
+        by,
+        account: account.unwrap_or_default(),
     }
 }
 
@@ -351,21 +461,26 @@ pub(super) async fn names<'a>(
     }
 }
 
-async fn keys_and_agreements(
-    node: &Node,
-    target: &str,
-    account: u64,
-) -> Option<(Vec<identity::Key>, Vec<identity::RemovalAgreement>)> {
+async fn account(node: &Node, target: &str, account: u64) -> Option<consent::Held> {
     use identity::{Query, Reply};
     let (held, agreed) = (
         Query::Get { number: account },
         Query::RemovalAgreements { account },
     );
-    let (held, agreed) =
-        futures::future::join(asked(node, target, &held), asked(node, target, &agreed)).await;
+    let seat = node.seat().ok()?;
+    let (held, agreed, guards) = futures::join!(
+        asked(node, target, &held),
+        asked(node, target, &agreed),
+        guard::of_account(&node.client, &seat, target, account),
+    );
     match (held?, agreed?) {
         (Reply::Account(Some(account)), Reply::RemovalAgreements(agreements)) => {
-            Some((account.keys().to_vec(), agreements))
+            Some(consent::Held {
+                keys: account.keys().to_vec(),
+                guards: guards.ok()?,
+                agreements,
+                device: node.signer().public_key(),
+            })
         }
         _ => None,
     }

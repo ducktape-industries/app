@@ -67,6 +67,14 @@ the store make a key or delete one; anything else refuses that one ask, changes 
   both, and for good in a process started before that unlock: `true` there still counts, and `false` is settled by
   reading the preferences file itself.
 
+**The key that signs only for its person** is another one (`ios/PersonKeys.swift`): the Secure Enclave makes it, an
+ML-DSA-65 key from iOS 26 on and a P-256 one before, and signs with it once Face ID or Touch ID passed, never by the
+passcode. What the Enclave gives to read it from again, which is of no use anywhere else, is one of the app's secrets, by
+network and account, and goes with them. A face or a finger enrolled later ends the key, and the phone finds that out as
+it next signs: the key has ended where another one made on the spot signs after the same check and it does not. Any other
+failure leaves it kept. A Mac's app has the same file in its bundle's library (`packaging/widgets/project.yml`, Shelf), and
+`ARCHITECTURE.md`, What only its person may sign, says what such a key is for.
+
 ## The lock
 
 Once this phone holds a device key, Ducktape opens for the phone's owner alone (`ios/Lock.swift`). The lock closes as iOS
@@ -76,8 +84,10 @@ starts the app and each time the app leaves the front, and iOS asks for a face, 
 - **What it is.** A window of the launcher's own over all of the app, so whoever holds an unlocked phone sees nothing of
   Ducktape, presses nothing in it and types nothing into it. It stands before iOS takes the picture the app switcher
   shows. Opened from Ducktape itself, the switcher has no picture and shows the app as it stands, so the same window veils
-  an app that is only inactive: it takes no keys then, asks nothing and goes as the app is active again. It is no lock on
-  the device key: the app signs a reply on a notice, a press on a widget and an answered call with no screen, and those
+  an app that is only inactive: it takes no keys then, asks nothing and goes as the app is active again. It stays down
+  where the app itself has iOS ask for the person, to turn the lock off or to sign with the key above, since the screen
+  says what they are asked about; the switcher shows that screen until the app goes behind. It is no lock on the device
+  key: the app signs a reply on a notice, a press on a widget and an answered call with no screen, and those
   would wait for the owner to open the app.
 - **What goes on beneath.** Everything: a link, a notice or a call that opens the app loads there and shows once it is
   unlocked. Nobody sees it meanwhile, so no program counts as in front and a message that loads there stays unread. The key

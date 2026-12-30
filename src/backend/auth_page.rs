@@ -71,6 +71,7 @@ mod tests {
             &Touch::Get {
                 challenge: [0xff; 32],
                 step: "2/2",
+                checks: false,
             },
             "http://127.0.0.1:1/cb/x",
         );

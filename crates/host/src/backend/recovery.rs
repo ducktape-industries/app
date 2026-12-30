@@ -16,6 +16,7 @@ use noded_client::identity::{
 };
 use zeroize::Zeroizing;
 
+use super::guard::{self, By, Unsigned, Whose};
 use super::identity::{named, settled_seated};
 use super::{NetworkSeat, RecoveryWords, Retype, RpcClient, ShownWords};
 use crate::contract::KeyRefusal;
@@ -26,7 +27,7 @@ mod account_key;
 mod noted;
 pub mod typed;
 
-const LABEL: &str = "Recovery key";
+const LABEL: &str = identity::RECOVERY_KEY_LABEL;
 
 /// All that the words unsealed: the archive keys of each program's device group, and the account's own key.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -200,11 +201,56 @@ pub async fn keep_shown(chain: &str, account: u64, shown: &Zeroizing<String>) {
     change_shown(&shown_slot(chain, account), keeps).await;
 }
 
+/// Why words are not on the account.
+enum Unadded {
+    /// The network did not say, so they are tried again.
+    Waits(Phrase),
+    /// This device checks its person before it lets them in, and asks for that at a press alone.
+    ForAPress(Phrase),
+    /// The network turned them down, or whoever has to let them in did, or nobody here can.
+    Never(Phrase),
+}
+
+impl Unadded {
+    fn said(self) -> Phrase {
+        let (Self::Waits(said) | Self::ForAPress(said) | Self::Never(said)) = self;
+        said
+    }
+
+    /// What `unlanded` means for words whose person was asked: nobody asks them again but they themselves.
+    fn once_asked(unlanded: Unlanded) -> Self {
+        match Self::from(unlanded) {
+            Self::Waits(said) => Self::ForAPress(said),
+            over => over,
+        }
+    }
+}
+
+impl From<Unsigned> for Unadded {
+    fn from(unsigned: Unsigned) -> Self {
+        match unsigned {
+            Unsigned::No(said) => Self::Never(said),
+            Unsigned::NotNow(said) => Self::ForAPress(said),
+        }
+    }
+}
+
+impl From<Unlanded> for Unadded {
+    fn from(unlanded: Unlanded) -> Self {
+        match unlanded {
+            Unlanded::Refused(_) => Self::Never(unlanded.said()),
+            Unlanded::Unsent(said) | Unlanded::Unknown(said) => Self::Waits(said),
+        }
+    }
+}
+
+/// `pressed`: the person is there and just asked for it, so this device may check that it is them.
 pub async fn add_shown(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
     shown: Option<Zeroizing<String>>,
+    pressed: bool,
 ) -> ShownWords {
     let slot = shown_slot(seat.chain(), account);
     let kept = secrets::read(&slot).await.unwrap_or_else(|refused| {
@@ -216,11 +262,15 @@ pub async fn add_shown(
     words.extend(only_here);
     let mut became = ShownWords::default();
     for phrase in words {
-        let added = match add_recovery_key(client, seat, account, &phrase).await {
+        let added = match add_recovery_key(client, seat, account, &phrase, pressed).await {
             Ok(()) => Ok(()),
-            Err(Unlanded::Refused(refusal)) => Err(Unlanded::Refused(refusal).said()),
-            Err(unlanded) => {
-                became.waits = Some(unlanded.said());
+            Err(Unadded::Never(why)) => Err(why),
+            Err(Unadded::Waits(why)) => {
+                became.waits = Some(why);
+                continue;
+            }
+            Err(Unadded::ForAPress(why)) => {
+                became.for_a_press = Some(why);
                 continue;
             }
         };
@@ -235,16 +285,17 @@ async fn add_recovery_key(
     seat: &NetworkSeat,
     account: u64,
     phrase: &str,
-) -> Result<(), Unlanded> {
-    let words = words_of_phrase(phrase).map_err(Unlanded::Unsent)?;
+    pressed: bool,
+) -> Result<(), Unadded> {
+    let words = words_of_phrase(phrase).map_err(Unadded::Waits)?;
     let device = device_account(client, seat).await;
-    let (device, on) = device.map_err(Unlanded::Unsent)?;
+    let (device, on) = device.map_err(Unadded::Waits)?;
     if on != account {
-        return Err(Unlanded::Unsent(phrase!(this_device_is_on_another_account)));
+        return Err(Unadded::Waits(phrase!(this_device_is_on_another_account)));
     }
     let seated = Seated::read(client, seat, &words).await;
-    let seated = seated.map_err(Unlanded::Unsent)?;
-    settle(client, seat, (device, account), &words, seated).await
+    let seated = seated.map_err(Unadded::Waits)?;
+    settle(client, seat, (device, account), &words, seated, pressed).await
 }
 
 pub async fn retype_recovery_key(
@@ -258,9 +309,9 @@ pub async fn retype_recovery_key(
     if !seated.on(account) {
         return Err(phrase!(those_arent_this_accounts_recovery));
     }
-    settle(client, seat, (device, account), &words, seated)
+    settle(client, seat, (device, account), &words, seated, true)
         .await
-        .map_err(Unlanded::said)
+        .map_err(Unadded::said)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -292,18 +343,45 @@ async fn settle(
     (device, account): (Vec<u8>, u64),
     words: &Words,
     seated: Seated,
-) -> Result<(), Unlanded> {
+    pressed: bool,
+) -> Result<(), Unadded> {
     let network = seat.network();
     let opening = recovery_keys(client, network, account, &*seat.query_signer()).await;
-    let opening = opening.map_err(Unlanded::Unsent)?;
-    let moved = is_moved(seat).map_err(Unlanded::Unsent)?;
+    let opening = opening.map_err(Unadded::Waits)?;
+    let moved = is_moved(seat).map_err(Unadded::Waits)?;
     let steps = steps(&seated, account, opening.is_some(), moved);
-    match steps.adds {
-        Some(abi::Scheme::MlDsa65) => {
-            add_words(client, seat, device, account, &words.moved).await?;
+    let adds: Option<&dyn Signer> = match steps.adds {
+        Some(abi::Scheme::MlDsa65) => Some(&words.moved),
+        Some(_) => Some(&words.classical),
+        None => None,
+    };
+    if let Some(adds) = adds {
+        let guards = guard::of(client, seat, account).await;
+        let guards = guards.map_err(Unadded::Waits)?;
+        let classical = Signer::public_key(&words.classical);
+        let let_in_by_themselves = guards.iter().any(|guard| guard.key == classical);
+        if let_in_by_themselves {
+            add_guarding(client, seat, account, adds, &words.classical).await?;
+        } else {
+            let whose = Whose {
+                chain: seat.chain(),
+                account,
+            };
+            match By::of(guards, whose).await.map_err(Unadded::ForAPress)? {
+                By::TheSeat => add_words(client, seat, device, account, adds).await?,
+                By::Here(_) if !pressed => {
+                    return Err(Unadded::ForAPress(phrase!(
+                        this_device_checks_its_you_first
+                    )));
+                }
+                By::Here(guard) => {
+                    let guard = guard.checked(&phrase!(add_your_recovery_words)).await?;
+                    let added = add_guarding(client, seat, account, adds, &*guard).await;
+                    added.map_err(Unadded::once_asked)?;
+                }
+                By::Elsewhere(keys) => return Err(Unadded::Never(guard::elsewhere(&keys))),
+            }
         }
-        Some(_) => add_words(client, seat, device, account, &words.classical).await?,
-        None => {}
     }
     if steps.removes_classical {
         let remove = Op::RemoveKey {
@@ -312,10 +390,10 @@ async fn settle(
         };
         settled(client, network, &words.classical, &remove).await?;
     }
-    match opening {
-        Some(known) => publish(client, network, words, &known).await,
-        None => Ok(()),
+    if let Some(known) = opening {
+        publish(client, network, words, &known).await?;
     }
+    Ok(())
 }
 
 async fn publish(
@@ -348,6 +426,58 @@ async fn add_words(
     let held = || account_of(client, seat, recovery.public_key());
     let add = admit_words(client, seat, device, account, recovery);
     added(account, held, add).await
+}
+
+/// [`add_words`] on an account that has guards, `guard` one of them: words that let nobody approve would leave their
+/// person out once the device that does is lost, so they are a guard too.
+async fn add_guarding(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
+    recovery: &dyn Signer,
+    guard: &dyn Signer,
+) -> Result<(), Unlanded> {
+    let held = || account_of(client, seat, recovery.public_key());
+    let add = async {
+        let consent = consented(client, seat, account, recovery).await;
+        let add = Op::AddGuard {
+            scheme: recovery.scheme(),
+            label: Some(LABEL.into()),
+            consent: consent.map_err(Unlanded::Unsent)?,
+            beside: Vec::new(),
+        };
+        settled(client, seat.network(), guard, &add).await.map(drop)
+    };
+    added(account, held, add).await
+}
+
+/// `recovery`'s own word that it joins `account`.
+async fn consented(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
+    recovery: &dyn Signer,
+) -> Result<Consent, Phrase> {
+    let (scheme, key) = (recovery.scheme(), recovery.public_key());
+    let reader = seat.query_signer();
+    let admission = admission(
+        client,
+        seat.network(),
+        scheme,
+        key.clone(),
+        account,
+        &*reader,
+    );
+    let admission = admission.await?;
+    let proof = recovery
+        .sign(CONSENT_NAMESPACE, &admission.preimage())
+        .await;
+    Ok(Consent {
+        key,
+        account,
+        expires_at: admission.expires_at,
+        proof: proof.map_err(|refused| refused.0)?,
+    })
 }
 
 async fn added<H>(
@@ -446,7 +576,11 @@ pub async fn join_with_recovery_key(
             Ended::Unknown => return Err(unlanded.said()),
         }
     }
-    if let Err(error) = settle(client, seat, (device, account), &words, seated).await {
+    if let Err(error) = guard::join_by(client, seat, account, recovery).await {
+        let error = error.english();
+        tracing::info!(target: "ducktape::app", %error, "this device approves nothing as its person yet");
+    }
+    if let Err(error) = settle(client, seat, (device, account), &words, seated, true).await {
         let error = error.said().english();
         tracing::info!(target: "ducktape::app", %error, "the recovery key typed opens no later messages yet");
     }

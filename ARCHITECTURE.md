@@ -112,7 +112,8 @@ programs and then moves the pin here.
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`:
   the app signs and forwards `body` and returns the program's bytes as they
   are. `op.bulk` carries several such steps, signs them as one `$bulk` frame
-  and returns each step's bytes. `program.describe` makes an op readable by running the program's own
+  and returns each step's bytes; `op.submit_each` carries several acts that go
+  under one yes, each in a frame of its own. `program.describe` makes an op readable by running the program's own
   describe module, sandboxed, and, for an op it carries for another program, that program's.
   What an op takes away is its program's to say as well (its warning module): the app words no op
   of a program, and asks the person where that module says to. Something a program keeps, which an op
@@ -569,6 +570,32 @@ programs and then moves the pin here.
   packet. It ends as the linked network's program ended it, and in doubt when
   the link closed first. A guest names its home by the chain its key is seated
   for and keeps no connection to it.
+- **What only its person may sign.** An account may name some of its keys
+  guards: keys that sign only once a face, a finger or a passkey was checked,
+  or that are words on paper. identity keeps which they are, and each program
+  refuses an op of its own that counts, a vote or an approval, unless a guard
+  signed the frame. So the app decides nothing here: it asks identity for the
+  account's guards, and the op's program whether the op counts, which its
+  warning module says beside its words (`describe::Said::counts`). Such an op
+  always has a card, and a yes to it has the person checked
+  (`crates/host/src/runtime/kernel/node/asking.rs`): once for all that the card
+  names where the device's own guard signs, once for each act where a passkey
+  does, since a browser signs one thing at a time. What signs then is this
+  device's own guard (`crates/host/src/backend/guard.rs`), a key that the
+  shell's security chip gives up to a face or a finger
+  (`OsServices::person_keys`), or a passkey of the account. The device's own is
+  forgotten only where the chip shows that it ended, and nobody is checked but
+  at a press of theirs: recovery words whose check was cut short wait for the
+  next one. The frame is signed while the person is there
+  (`noded_client::landing::Landing::signed_by`) and held by the outbox like any
+  other write. Signed again, it is by the everyday key, which the program
+  refuses, so nothing that counts goes out unasked however long it waited. A
+  device that checks nobody asks on another where one op was asked for
+  (`op.submit`): it sends the op as a request to whoever fills the role
+  `approvals`. Several (`op.bulk`, `op.submit_each`) and an op nobody could be
+  asked for are refused with the names of the keys that sign. What the app
+  signs with nobody at hand, a farewell or an old key's move, is never signed
+  by a guard.
 
 ## The entity graph
 

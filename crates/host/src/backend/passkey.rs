@@ -2,6 +2,8 @@
 //! (`contract::Passkeys`), asked and answered in the auth page's own fields (ducktape-industries/auth README).
 //! A passkey creates an account or admits a device's key into it; this device's key still signs every write.
 
+use std::sync::Arc;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use ducktape_locale::Phrase;
@@ -31,10 +33,12 @@ const NO_PASSKEYS: Phrase = crate::sentences::this_device_cant_use_passkeys;
 pub enum Touch {
     /// Make a discoverable passkey for the account `user` names, shown as `name`.
     Create { user: [u8; 40], name: String },
-    /// Have a passkey sign `challenge`, `step` naming where the touch sits in its flow as `<n>/<of>`.
+    /// Have a passkey sign `challenge`, `step` naming where the touch sits in its flow as `<n>/<of>`. One that
+    /// `checks` signs only once whoever holds it was checked, by a face, a finger or a PIN of its own.
     Get {
         challenge: [u8; 32],
         step: &'static str,
+        checks: bool,
     },
 }
 
@@ -62,8 +66,17 @@ impl Touch {
                 B64.encode(user),
                 url_encode(name)
             ),
-            Touch::Get { challenge, step } => {
-                format!("op=get&challenge={}&step={step}", B64.encode(challenge))
+            Touch::Get {
+                challenge,
+                step,
+                checks,
+            } => {
+                let verify = match checks {
+                    true => "&verify=required",
+                    false => "",
+                };
+                let challenge = B64.encode(challenge);
+                format!("op=get&challenge={challenge}&step={step}{verify}")
             }
         }
     }
@@ -222,10 +235,88 @@ async fn created(touch: Touch) -> Result<Vec<u8>, Phrase> {
 }
 
 #[cfg(feature = "passkey")]
-async fn asserted(challenge: [u8; 32], step: &'static str) -> Result<Assertion, Phrase> {
-    match touched(Touch::Get { challenge, step }).await? {
+async fn assertion(touch: Touch) -> Result<Assertion, Phrase> {
+    match touched(touch).await? {
         Answer::Asserted(assertion) => Ok(assertion),
         Answer::Created(_) => Err(another_step()),
+    }
+}
+
+/// Whether a passkey may sign what counts for its account here.
+pub fn signs_here() -> bool {
+    cfg!(feature = "passkey") && crate::contract::os().passkeys().is_some()
+}
+
+#[cfg(not(feature = "passkey"))]
+pub async fn signer(_: &[Vec<u8>]) -> Result<Arc<dyn noded_client::Signer>, Phrase> {
+    Err(NO_PASSKEYS)
+}
+
+/// Signs with one of `keys`, checking its person each time. Of several the person picks one by a touch first.
+#[cfg(feature = "passkey")]
+pub async fn signer(keys: &[Vec<u8>]) -> Result<Arc<dyn noded_client::Signer>, Phrase> {
+    passkeys()?.here().await?;
+    let key = match keys {
+        [only] => only.clone(),
+        _ => {
+            let picked = Touch::Get {
+                challenge: rand::random(),
+                step: "1/2",
+                checks: false,
+            };
+            let candidates =
+                keyscheme::webauthn_signer_candidates(&assertion(picked).await?.proof());
+            (candidates.into_iter())
+                .find(|key| keys.contains(key))
+                .ok_or(phrase!(that_was_different_passkey_than))?
+        }
+    };
+    Ok(Arc::new(Checked {
+        key,
+        turn: tokio::sync::Mutex::new(()),
+    }))
+}
+
+/// A passkey that checks its person for every signature, one after another.
+#[cfg(feature = "passkey")]
+struct Checked {
+    key: Vec<u8>,
+    turn: tokio::sync::Mutex<()>,
+}
+
+#[cfg(feature = "passkey")]
+impl noded_client::Signer for Checked {
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::Secp256r1
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        self.key.clone()
+    }
+
+    fn sign<'a>(
+        &'a self,
+        namespace: &'a [u8],
+        message: &'a [u8],
+    ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+        Box::pin(async move {
+            let _turn = self.turn.lock().await;
+            let touch = Touch::Get {
+                challenge: keyscheme::webauthn_challenge(namespace, message),
+                step: "1/1",
+                checks: true,
+            };
+            let proof = assertion(touch)
+                .await
+                .map_err(noded_client::SignError)?
+                .proof();
+            match KeyScheme::Secp256r1.verify(&self.key, namespace, message, &proof) {
+                true => Ok(proof),
+                false => Err(noded_client::SignError(phrase!(
+                    that_was_different_passkey_than
+                ))),
+            }
+        })
     }
 }
 
@@ -303,10 +394,11 @@ pub async fn create_account(
         .await
         .map_err(|error| error.said())?;
     let body = passkey_body(&passkey, network, anchor, &target, abi::encode(&add));
-    let assertion = asserted(
-        keyscheme::webauthn_challenge(FRAME_NAMESPACE, &body.preimage()),
-        "2/2",
-    )
+    let assertion = assertion(Touch::Get {
+        challenge: keyscheme::webauthn_challenge(FRAME_NAMESPACE, &body.preimage()),
+        step: "2/2",
+        checks: false,
+    })
     .await?;
     let frame = passkey_frame(body, &assertion).ok_or(phrase!(that_was_different_passkey_than))?;
     submit(client, frame.encode()).await?;
@@ -321,7 +413,12 @@ pub async fn sign_in(
     passkeys()?.here().await?;
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
-    let hint = asserted(rand::random(), "1/2").await?;
+    let hint = assertion(Touch::Get {
+        challenge: rand::random(),
+        step: "1/2",
+        checks: false,
+    })
+    .await?;
     let number = account_of_handle(network, &genesis, hint.user_handle.as_deref())?;
     let key = passkey_on(client, seat, number, &hint.proof()).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
@@ -336,10 +433,12 @@ pub async fn sign_in(
     )
     .await?;
     let preimage = admission.preimage();
-    let consent = asserted(
-        keyscheme::webauthn_challenge(CONSENT_NAMESPACE, &preimage),
-        "2/2",
-    )
+    let has_guards = !super::guard::of(client, seat, number).await?.is_empty();
+    let consent = assertion(Touch::Get {
+        challenge: keyscheme::webauthn_challenge(CONSENT_NAMESPACE, &preimage),
+        step: "2/2",
+        checks: has_guards,
+    })
     .await?;
     let proof = consent.proof();
     if !KeyScheme::Secp256r1.verify(&key, CONSENT_NAMESPACE, &preimage, &proof) {
@@ -579,6 +678,7 @@ mod tests {
         let get = Touch::Get {
             challenge: [0xff; 32],
             step: "2/2",
+            checks: false,
         };
         assert_eq!(
             get.fragment(),
@@ -597,8 +697,10 @@ mod tests {
         let first = Touch::Get {
             challenge: [0; 32],
             step: "1/2",
+            checks: true,
         };
         assert!(!first.is_last());
+        assert!(first.fragment().ends_with("&step=1/2&verify=required"));
     }
 
     #[test]

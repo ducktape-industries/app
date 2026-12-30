@@ -279,7 +279,7 @@ impl std::fmt::Display for Fault {
 }
 
 pub trait Describer: Send + Sync {
-    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Description, Unanswered>>;
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Said, Unanswered>>;
 }
 
 pub trait KeptModule: Send + Sync {

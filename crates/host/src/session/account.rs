@@ -1131,7 +1131,7 @@ impl Account {
         }
         let asks_again = std::mem::take(&mut self.shown_phrases_unanswered);
         if asks_again {
-            self.add_shown_words(cx);
+            self.add_shown_words(false, cx);
         }
     }
 
@@ -1343,7 +1343,7 @@ impl Account {
             self.ask_to_keep_keys(cx);
             self.move_key(reader, cx);
             self.read_recovery_words(cx);
-            self.add_shown_words(cx);
+            self.add_shown_words(false, cx);
         }
         let due = std::mem::take(&mut self.back_up_due);
         if due {
@@ -1493,10 +1493,11 @@ impl Account {
         self.phrase = Some(words);
         self.shown_phrases_are_added = false;
         cx.notify();
-        self.add_shown_words(cx);
+        self.add_shown_words(true, cx);
     }
 
-    fn add_shown_words(&mut self, cx: &mut Context<Self>) {
+    /// `pressed` as the person asks for their words: at no other time does this device check that it is them.
+    fn add_shown_words(&mut self, pressed: bool, cx: &mut Context<Self>) {
         let Some(account) = self.state.number().filter(|_| self.guest.is_none()) else {
             return;
         };
@@ -1505,7 +1506,8 @@ impl Account {
         }
         let (chain, network) = (self.seat.chain().to_owned(), self.seat.network().to_owned());
         let moving = self.key_move.as_ref().map(|moving| moving.ended.clone());
-        let adding = self.adding_words(account, self.phrase_not_added_yet.clone(), moving);
+        let shown = self.phrase_not_added_yet.clone();
+        let adding = self.adding_words(account, shown, moving, pressed);
         spawn_on_runtime(cx, adding, move |this, became, cx| {
             let here = (this.seat.chain() == chain) & (this.state.number() == Some(account));
             for (words, added) in became.settled {
@@ -1522,7 +1524,12 @@ impl Account {
                 let why = why.english();
                 tracing::info!(target: "ducktape::app", %why, "recovery words shown here wait for the network");
             }
-            let none_waits = became.waits.is_none() & this.phrase_not_added_yet.is_none();
+            let waits = became.waits.is_some() | became.for_a_press.is_some();
+            if let Some(why) = became.for_a_press {
+                let said = phrase!(words_you_wrote_down_do_not_open_yet, network, why);
+                cx.emit(AccountEvent::Failed(said));
+            }
+            let none_waits = !waits & this.phrase_not_added_yet.is_none();
             if here & none_waits {
                 this.shown_phrases_are_added = true;
             }
@@ -1625,6 +1632,7 @@ impl Account {
         account: u64,
         shown: Option<Secret>,
         moving: Option<async_channel::Receiver<()>>,
+        pressed: bool,
     ) -> rt::Fut<'static, backend::ShownWords> {
         let (client, seat) = (self.client(), self.seat.clone());
         Box::pin(async move {
@@ -1634,7 +1642,7 @@ impl Account {
             if let Some(ended) = moving {
                 let _ = ended.recv().await;
             }
-            backend::recovery::add_shown(&client, &seat, account, shown).await
+            backend::recovery::add_shown(&client, &seat, account, shown, pressed).await
         })
     }
 
@@ -1644,6 +1652,7 @@ impl Account {
         _account: u64,
         _shown: Option<Secret>,
         _moving: Option<async_channel::Receiver<()>>,
+        _pressed: bool,
     ) -> rt::Fut<'static, backend::ShownWords> {
         Box::pin(std::future::ready(backend::ShownWords::default()))
     }
@@ -2387,7 +2396,7 @@ mod tests {
             account.edit(|state| state.key = key, cx);
             account.resolved("", &"05".repeat(32), Some((4, "ada".to_owned())), cx);
             let moving = account.key_move.as_ref().map(|moving| moving.ended.clone());
-            account.adding_words(4, words, moving)
+            account.adding_words(4, words, moving, true)
         });
         assert!((&mut adding).now_or_never().is_none(), "the move goes on");
         cx.run_until_parked();

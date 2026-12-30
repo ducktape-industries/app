@@ -337,7 +337,7 @@ async fn an_op_reads_as_its_describe_module_says_and_a_hostile_one_reads_as_noth
     let says_hi = describer([11; 32], wat::parse_str(HI).expect("parses")).await;
     let described = says_hi.expect("taken").describe(vec![1, 2]).await;
     assert_eq!(
-        described.map(|described| described.title),
+        described.map(|said| said.description.title),
         Ok("hi".to_owned())
     );
     let loops = describer([12; 32], wat::parse_str(LOOPS).expect("parses")).await;

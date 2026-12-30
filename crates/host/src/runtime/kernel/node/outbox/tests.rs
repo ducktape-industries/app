@@ -2,6 +2,8 @@ use super::*;
 use crate::runtime::kernel::tests::{FakeNode, Mode, fake_node, read_request, respond};
 use commonware_cryptography::Signer as _;
 
+mod checked;
+
 fn tip(height: u64) -> noded::Tip {
     noded::Tip {
         height,
@@ -338,6 +340,35 @@ async fn a_frame_no_block_carried_by_its_window_is_signed_anew_on_the_head_heard
     assert_eq!(sent[0], sent[1], "sent again inside its window");
     assert_eq!(sent[2].body.anchor, tip(7 + 257), "signed anew past it");
     assert_ne!(sent[2].body.id(), sent[0].body.id());
+}
+
+/// A write signed as its person was checked goes out as that frame. No later one has their key: what counts is refused
+/// from the one that is seated.
+#[tokio::test]
+async fn a_frame_signed_before_it_was_held_is_the_one_sent_and_past_its_window_the_seated_key_signs()
+ {
+    let network = network("signed-already");
+    let everyday = seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    client.heard(tip(7));
+    let checked = commonware_cryptography::ed25519::PrivateKey::from_seed(42);
+    let (mut write, _answered) = write(&network, "chat", &[1]);
+    let going = write.at_rest.take().expect("no step of it is under way");
+    let landing = going.landing.signed_by(&client, &checked).await;
+    let landing = landing.expect("the node said its newest block");
+    write.at_rest = Some(Going { landing, ..going });
+    let mut outbox = Outbox::default();
+    outbox.hold(write);
+    pass(&mut outbox, &client, 8).await;
+    pass(&mut outbox, &client, 7 + 257).await;
+    let sent = chain.sent();
+    assert_eq!(sent.len(), 2);
+    let guard = noded_client::Signer::public_key(&checked);
+    assert_eq!(
+        (sent[0].body.anchor, &sent[0].body.signer),
+        (tip(7), &guard)
+    );
+    assert_eq!(sent[1].body.signer, everyday);
 }
 
 #[tokio::test]
@@ -779,7 +810,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
         on: crate::runtime::roster::On::of(&there),
         ..visited.node.clone()
     };
-    let mut answered = tokio::spawn(hold(node, "chat", call(&[1])));
+    let mut answered = tokio::spawn(hold(node, "chat", call(&[1]), None));
     outbox.take(asked.recv().await.unwrap()).await;
     hears(&mut outbox, 7).await;
     let frame = before.sent()[0].clone();
@@ -813,7 +844,7 @@ async fn a_guests_write_is_refused_while_the_app_holds_no_home_network() {
         on: crate::runtime::roster::On::of(&there),
         ..visited_node().node.clone()
     };
-    let refused = hold(node, "chat", call(&[1])).await.unwrap_err();
+    let refused = hold(node, "chat", call(&[1]), None).await.unwrap_err();
     assert_eq!(refused.code, refusal::NOT_CONNECTED);
 }
 
@@ -846,7 +877,7 @@ async fn a_write_with_no_key_open_is_refused_locked() {
         on: crate::runtime::roster::On::none(),
         unsealing: Default::default(),
     };
-    let refused = hold(node, "chat", call(&[1])).await.unwrap_err();
+    let refused = hold(node, "chat", call(&[1]), None).await.unwrap_err();
     assert_eq!(refused.code, refusal::SESSION_LOCKED);
     assert!(chain.sent().is_empty());
 }
@@ -1475,7 +1506,7 @@ async fn a_network_the_app_lets_go_leaves_its_writes_to_whoever_reaches_it_next(
         on: crate::runtime::roster::On::of(&network),
         unsealing: Default::default(),
     };
-    let mut asked = Box::pin(hold(node, "chat", call(&[1])));
+    let mut asked = Box::pin(hold(node, "chat", call(&[1]), None));
     assert!(futures::poll!(&mut asked).is_pending());
     drop(network);
     assert_eq!(asked.await.unwrap_err().code, refusal::HOST_FAULT);

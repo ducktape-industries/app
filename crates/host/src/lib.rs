@@ -18,6 +18,7 @@
 //! - [`haptics`]: what the hand feels: the person's switches, and the one place a haptic is
 //!   played from.
 //! - [`perf`]: the performance journal.
+//! - [`person_keys`] (feature `person-keys`): the keys an Apple security chip signs with for its person alone.
 //! - [`memory`]: the app's memory by owner, beside the OS's own figures
 //!   (`GET /inspect/memory`).
 //! - [`motion`]: how a phone moves: each transition's duration and curve,
@@ -83,6 +84,8 @@ pub mod locale;
 pub mod memory;
 pub mod motion;
 pub mod perf;
+#[cfg(feature = "person-keys")]
+pub mod person_keys;
 #[cfg(feature = "ui")]
 pub mod platform;
 #[cfg(feature = "ui")]

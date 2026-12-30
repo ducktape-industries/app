@@ -1029,9 +1029,8 @@ fn stops() -> InEach<consent::Card> {
         description: None,
         filled: Vec::new(),
         takes,
-        keys: Vec::new(),
-        agreements: Vec::new(),
-        signer: Vec::new(),
+        by: ducktape_host::backend::guard::By::TheSeat,
+        account: Default::default(),
     };
     let names = consent::Names {
         accounts: [(7, "ada".into()), (12, "scout".into())].into(),

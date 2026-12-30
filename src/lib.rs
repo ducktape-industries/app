@@ -16,6 +16,8 @@ mod gateway;
 mod os;
 #[cfg(not(target_arch = "wasm32"))]
 mod profile;
+#[cfg(unix)]
+mod shelf;
 mod shell;
 #[cfg(not(target_arch = "wasm32"))]
 mod tray;

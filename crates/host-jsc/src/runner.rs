@@ -502,10 +502,7 @@ struct JscDescriber {
 }
 
 impl Describer for JscDescriber {
-    fn describe(
-        &self,
-        op: Vec<u8>,
-    ) -> rt::Fut<'static, Result<view_wire::methods::Description, Unanswered>> {
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Said, Unanswered>> {
         let code = self.code.clone();
         Box::pin(async move {
             let answers = &describe::ANSWERS;
@@ -517,9 +514,9 @@ impl Describer for JscDescriber {
                 answered = ask(&code, &arg).await;
             }
             let bytes = answer::read(&answered.map_err(Unanswered::Runner)?).outcome?;
-            let read = bytes.split_first().and_then(|(told_by, description)| {
+            let read = bytes.split_first().and_then(|(told_by, said)| {
                 let (_, read) = answers.get(usize::from(*told_by))?;
-                read(description)
+                read(said)
             });
             read.ok_or(Unanswered::Module)
         })

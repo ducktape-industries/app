@@ -1,8 +1,11 @@
-//! `op.bulk`: one act's ops signed as one `$bulk` frame that lands whole or not at all. Each step
-//! is asked as `op.submit` asks it (`consent`); when any asks, one card shows every step.
+//! `op.bulk`: one act's ops signed as one `$bulk` frame that lands whole or not at all; and `op.submit_each`: several
+//! acts, each in a frame of its own. Each step is asked as `op.submit` asks it (`consent`); when any asks, one card
+//! shows every step.
 use super::super::super::consent;
+use super::super::describe::Weighed;
 use super::asking::description;
 use super::*;
+use crate::backend::guard::By;
 
 pub(in crate::runtime::kernel) fn spawn_bulk(
     view: &mut View,
@@ -14,64 +17,111 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
         Ok(steps) => steps,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    if let Err(why) = well_formed(&steps) {
-        return view.refuse(id, refusal::MALFORMED_REQUEST, why);
-    }
-    let roster = view.connection.on.roster();
-    let (names, offices) = (roster.names(), roster.offices());
-    let formerly = roster.renamed_from(view.program);
-    let steps: Vec<Step> = steps
-        .into_iter()
-        .map(|mut step| {
-            step.target = names.asked_by(view.program, &step.target).to_owned();
-            let signing = consent::Signing {
-                program: view.program.to_owned(),
-                formerly: formerly.clone(),
-                offices: offices.clone(),
-                target: step.target.clone(),
-                body: step.body.clone(),
-                own,
-            };
-            let role = signing.role().filter(|_| !view.allowed.holds(&step.target));
-            Step {
-                step,
-                signing,
-                role,
-            }
-        })
-        .collect();
-    let role_asks = steps.iter().any(|step| step.role.is_some());
-    let Some(admitted) = Admitted::of(view, id, role_asks) else {
+    let Some(asked) = Asked::of(view, id, vec![steps], own) else {
         return;
-    };
-    let asked = Asked {
-        asker: Asker::of(view),
-        admitted,
     };
     let program = view.program;
     let (out, told) = tokio::sync::watch::channel(false);
     let send = move |node: Node, _: Vec<u8>, _: Claim| -> Answered {
         Box::pin(async move {
-            asked.yes(&node, &steps).await?;
+            let (acts, signer) = asked.yes(&node).await?;
             out.send_replace(true);
-            let bulk = abi::bulk::Bulk {
-                steps: steps.into_iter().map(|it| step_of(it.step)).collect(),
-            };
-            let call = methods::Call {
-                target: abi::bulk::PROGRAM.to_owned(),
-                body: abi::encode(&bulk),
-            };
-            outbox::hold_bulk(node, program, call).await
+            let steps = acts.into_iter().flatten().collect();
+            outbox::hold_bulk(node, program, bulk_of(steps), signer).await
         })
     };
     let stage = "host_call.op.bulk";
     let follows = Some(Follow::Write(told));
-    spawn_method(view, id, payload, send, stage, None, follows);
+    spawn_method(view, id, payload, send, stage, follows);
+}
+
+pub(in crate::runtime::kernel) fn spawn_each(
+    view: &mut View,
+    id: u64,
+    payload: &[u8],
+    own: Option<u64>,
+) {
+    let acts = match wire::decode_asked::<Vec<Vec<methods::BulkStep>>>(payload) {
+        Ok(acts) => acts,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let Some(asked) = Asked::of(view, id, acts, own) else {
+        return;
+    };
+    let program = view.program;
+    let (out, told) = tokio::sync::watch::channel(false);
+    let send = move |node: Node, _: Vec<u8>, _: Claim| -> Answered {
+        Box::pin(async move {
+            let (acts, signer) = asked.yes(&node).await?;
+            out.send_replace(true);
+            let sent =
+                (acts.into_iter()).map(|steps| act(node.clone(), program, steps, signer.clone()));
+            let ends = futures::future::join_all(sent).await.into_iter();
+            let ends = ends.map(|answer| methods::EachEnd {
+                answer: Some(answer),
+            });
+            Ok(wire::encode(&ends.collect::<Vec<_>>()))
+        })
+    };
+    let stage = "host_call.op.submit_each";
+    let follows = Some(Follow::Write(told));
+    spawn_method(view, id, payload, send, stage, follows);
+}
+
+/// One act of an `op.submit_each`. One op alone goes as itself, for a network whose nodes run no `$bulk` yet.
+async fn act(
+    node: Node,
+    program: &'static str,
+    mut steps: Vec<methods::BulkStep>,
+    signer: asking::Signer,
+) -> Result<methods::Bulked, wire::Error> {
+    let is_one_op = steps.len() == 1;
+    let Some(only) = steps.pop_if(|_| is_one_op) else {
+        let held = outbox::hold_bulk(node, program, bulk_of(steps), signer).await?;
+        return wire::decode(&held).map_err(malformed);
+    };
+    let call = methods::Call {
+        target: only.target,
+        body: only.body,
+    };
+    let held = outbox::hold(node, program, call, signer).await?;
+    Ok(match wire::decode(&held).map_err(malformed)? {
+        methods::Submitted::Applied {
+            frame,
+            until,
+            output,
+        } => methods::Bulked::Applied {
+            frame,
+            until,
+            outputs: vec![output],
+        },
+        methods::Submitted::Refused {
+            frame,
+            until,
+            refusal,
+        } => methods::Bulked::Refused {
+            frame,
+            until,
+            step: 0,
+            refusal,
+        },
+        methods::Submitted::InDoubt { frame, until } => methods::Bulked::InDoubt { frame, until },
+    })
+}
+
+fn bulk_of(steps: Vec<methods::BulkStep>) -> methods::Call {
+    let bulk = abi::bulk::Bulk {
+        steps: steps.into_iter().map(step_of).collect(),
+    };
+    methods::Call {
+        target: abi::bulk::PROGRAM.to_owned(),
+        body: abi::encode(&bulk),
+    }
 }
 
 fn well_formed(steps: &[methods::BulkStep]) -> Result<(), String> {
     if steps.is_empty() {
-        return Err("`op.bulk` names no step".into());
+        return Err("a bulk names no step".into());
     }
     for (index, step) in steps.iter().enumerate() {
         if !program::is_id(&step.target) {
@@ -119,95 +169,181 @@ fn step_of(step: methods::BulkStep) -> abi::bulk::Step {
 }
 
 struct Step {
+    /// Its act and its place there.
+    act: usize,
+    index: usize,
     step: methods::BulkStep,
     signing: consent::Signing,
     role: Option<consent::RoleAsk>,
 }
 
-/// A bulk's ask: the card goes up only once every step's row is whole.
+/// The one yes several acts wait for: the card goes up only once every step's row is whole.
 struct Asked {
     asker: Asker,
     admitted: Admitted,
+    own: Option<u64>,
+    steps: Vec<Step>,
 }
 
 impl Asked {
-    async fn yes(self, node: &Node, steps: &[Step]) -> Result<(), wire::Error> {
+    /// `None` when the request is refused at once.
+    fn of(
+        view: &mut View,
+        id: u64,
+        acts: Vec<Vec<methods::BulkStep>>,
+        own: Option<u64>,
+    ) -> Option<Self> {
+        let formed = match acts.is_empty() {
+            true => Err("`op.submit_each` names no act".to_owned()),
+            false => acts.iter().try_for_each(|steps| well_formed(steps)),
+        };
+        if let Err(why) = formed {
+            view.refuse(id, refusal::MALFORMED_REQUEST, why);
+            return None;
+        }
+        let roster = view.connection.on.roster();
+        let (names, offices) = (roster.names(), roster.offices());
+        let formerly = roster.renamed_from(view.program);
+        let mut steps = Vec::new();
+        for (act, of_it) in acts.into_iter().enumerate() {
+            for (index, mut step) in of_it.into_iter().enumerate() {
+                step.target = names.asked_by(view.program, &step.target).to_owned();
+                let signing = consent::Signing {
+                    program: view.program.to_owned(),
+                    formerly: formerly.clone(),
+                    offices: offices.clone(),
+                    target: step.target.clone(),
+                    body: step.body.clone(),
+                    own,
+                };
+                let role = signing.role().filter(|_| !view.allowed.holds(&step.target));
+                steps.push(Step {
+                    act,
+                    index,
+                    step,
+                    signing,
+                    role,
+                });
+            }
+        }
+        let role_asks = steps.iter().any(|step| step.role.is_some());
+        let admitted = Admitted::of(view, id, role_asks)?;
+        Some(Self {
+            asker: Asker::of(view),
+            admitted,
+            own,
+            steps,
+        })
+    }
+
+    async fn yes(
+        self,
+        node: &Node,
+    ) -> Result<(Vec<Vec<methods::BulkStep>>, asking::Signer), wire::Error> {
+        let Self {
+            asker,
+            admitted,
+            own,
+            steps,
+        } = self;
         let mut taking = Vec::with_capacity(steps.len());
-        for (index, step) in steps.iter().enumerate() {
-            taking.push(step.takes(node, index).await?);
+        let mut counts = false;
+        for step in &steps {
+            let weighed = step.weighed(node).await?;
+            counts |= weighed.counts;
+            taking.push(weighed.takes);
+        }
+        let Some(first) = steps.first().map(|step| step.signing.clone()) else {
+            return Ok((Vec::new(), None));
+        };
+        let by = asking::signs(node, &first, counts).await?;
+        if let By::Elsewhere(keys) = &by {
+            return Err(asking::signed_elsewhere(keys));
         }
         let takes_nothing = taking.iter().all(|takes| *takes == consent::Takes::Nothing);
         let role_asks = steps.iter().any(|step| step.role.is_some());
-        if takes_nothing && !role_asks {
-            return Ok(());
+        let goes_unasked = takes_nothing && !role_asks && by == By::TheSeat;
+        if goes_unasked {
+            return Ok((acts_of(steps), None));
         }
-        self.admitted.admit(node)?;
+        admitted.admit(node)?;
         let mut reads = Vec::with_capacity(steps.len());
-        for ((index, step), takes) in steps.iter().enumerate().zip(taking) {
-            reads.push(step.read(node, index, takes).await.map_err(malformed)?);
+        for (step, takes) in steps.iter().zip(taking) {
+            let read = step.read(node, takes, by.clone()).await;
+            reads.push(read.map_err(malformed)?);
         }
-        let Some(first) = steps.first().map(|step| &step.signing) else {
-            return Ok(());
-        };
-        let names = asking::names(node, first.identity(), first.own, &reads).await;
+        let names = asking::names(node, first.identity(), own, &reads).await;
         let shown: Vec<consent::Step> = (steps.iter().zip(&reads))
             .map(|(step, read)| consent::Step {
                 signing: &step.signing,
                 role: step.role,
                 read,
+                act: step.act,
             })
             .collect();
-        self.asker.show(consent::bulk(first, &shown, &names)).await
+        let card = consent::bulk(&first, &shown, &by, &names);
+        asker.show(card).await?;
+        let signer = asking::checked(&by, &first, &names).await?;
+        Ok((acts_of(steps), signer))
     }
 }
 
+fn acts_of(steps: Vec<Step>) -> Vec<Vec<methods::BulkStep>> {
+    let mut acts: Vec<Vec<methods::BulkStep>> = Vec::new();
+    for Step { act, step, .. } in steps {
+        acts.resize_with(acts.len().max(act + 1), Vec::new);
+        acts[act].push(step);
+    }
+    acts
+}
+
 impl Step {
-    /// What the step takes away. One that takes something away as it stands, or would with what an
+    /// What the step takes away and whether it counts. One that takes something away as it stands, or would with what an
     /// earlier step fills in, is refused with a fill: no card could show what it takes.
-    async fn takes(&self, node: &Node, index: usize) -> Result<consent::Takes, wire::Error> {
-        let mut takes = super::super::describe::takes(node, &self.signing).await?;
+    async fn weighed(&self, node: &Node) -> Result<Weighed, wire::Error> {
+        let mut weighed = super::super::describe::weighed(node, &self.signing).await?;
         if self.step.fills.is_empty() {
-            return Ok(takes);
+            return Ok(weighed);
         }
         for byte in [0x00, 0xFF] {
             let mut filled = self.signing.clone();
             for fill in &self.step.fills {
                 filled.body = written(&filled.body, fill, byte);
             }
-            let filled = super::super::describe::takes(node, &filled).await?;
-            if [&takes, &filled]
+            let filled = super::super::describe::weighed(node, &filled).await?;
+            weighed.counts |= filled.counts;
+            if [&weighed.takes, &filled.takes]
                 .iter()
                 .any(|it| matches!(it, consent::Takes::Away(_)))
             {
                 return Err(malformed(format!(
                     "step {} takes something away, and its card cannot show what an earlier step fills into it",
-                    index + 1
+                    self.index + 1
                 )));
             }
-            if filled == consent::Takes::Unread {
-                takes = filled;
+            if filled.takes == consent::Takes::Unread {
+                weighed.takes = filled.takes;
             }
         }
-        Ok(takes)
+        Ok(weighed)
     }
 
     async fn read(
         &self,
         node: &Node,
-        index: usize,
         takes: consent::Takes,
+        by: By,
     ) -> Result<consent::Read, String> {
-        let (description, filled) = described(node, index, &self.step).await?;
+        let (description, filled) = described(node, self.index, &self.step).await?;
         if self.step.fills.is_empty() {
-            return Ok(asking::read(node, &self.signing, takes, description).await);
+            return Ok(asking::read(node, &self.signing, takes, by, description).await);
         }
         Ok(consent::Read {
             description,
             filled,
             takes,
-            keys: Vec::new(),
-            agreements: Vec::new(),
-            signer: Vec::new(),
+            by,
+            account: consent::Held::default(),
         })
     }
 }

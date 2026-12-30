@@ -43,7 +43,7 @@ use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::{AppLifecyclePhase, Bounds, Pixels, Window, WindowInsets};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use view_wire::methods::{SealedNotice, UnsealedNotice};
+use view_wire::methods::{PersonCheck, SealedNotice, UnsealedNotice};
 
 /// What a shell gives the host. One impl per shell.
 pub trait OsServices: Send + Sync + 'static {
@@ -241,6 +241,10 @@ pub trait OsServices: Send + Sync + 'static {
     /// default, where it keeps none (a computer, a phone).
     #[cfg(feature = "ui")]
     fn tab_history(&self) -> Option<&dyn TabHistory> {
+        None
+    }
+    /// The keys this device's security chip gives up only to its person; `None`, the default, where it makes none.
+    fn person_keys(&self) -> Option<&dyn PersonKeys> {
         None
     }
     /// The shell's passkey touch; `None`, the default, where it runs none.
@@ -823,6 +827,47 @@ pub trait ArtifactFrame {
     fn place(&self, at: Option<FramedAt>);
     /// Loads its page again.
     fn reload(&self);
+}
+
+/// Keys that a device's security chip makes, never lets out, and signs with only after the face or the finger of its
+/// person passed ([`OsServices::person_keys`]). The passcode opens none of them, nor does a face enrolled later.
+pub trait PersonKeys: Send + Sync {
+    /// What the chip checks here now; none where no face and no finger is enrolled.
+    fn check(&self) -> rt::Fut<'static, Option<PersonCheck>>;
+    /// A new key, which asks nobody.
+    fn make(&self) -> rt::Fut<'static, Result<PersonKey, Unchecked>>;
+    /// Asks the person once, `why` in the question, and signs with `key` for as long as the signer is held.
+    fn checked(
+        &self,
+        key: &PersonKey,
+        why: String,
+    ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, Unchecked>>;
+}
+
+/// Why a key of [`PersonKeys`] was not made or did not sign.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unchecked {
+    /// Whoever was asked is not its person, or let it be.
+    Refused,
+    /// After too many tries the device checks nobody until its passcode was given.
+    LockedOut,
+    /// The chip has the key no more: a face or a finger was enrolled since.
+    Gone,
+    /// The system ended the question before anybody answered it, as a call that comes in does.
+    CutShort,
+    /// The system's own words.
+    Failed(String),
+}
+
+/// A key of [`PersonKeys`] as the app keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct PersonKey {
+    /// What it signs under: ML-DSA-65, or P-256 where the chip makes no such key.
+    pub scheme: abi::Scheme,
+    /// As identity keeps the key.
+    pub public: Vec<u8>,
+    /// What the chip that made it, and no other, reads the key from.
+    pub sealed: Vec<u8>,
 }
 
 /// A shell's passkey touch ([`OsServices::passkeys`]): one WebAuthn ceremony on the auth page's RP ID a call
@@ -1758,6 +1803,108 @@ pub mod testing {
         }
     }
 
+    struct Person {
+        check: PersonCheck,
+        ends: Result<(), Unchecked>,
+        asked: Vec<String>,
+    }
+
+    /// Whom the test host's security chip checks, for as long as a test holds this; no other test's meanwhile.
+    pub struct TestPerson {
+        _alone: std::sync::MutexGuard<'static, ()>,
+    }
+
+    fn person() -> std::sync::MutexGuard<'static, Option<Person>> {
+        static PERSON: std::sync::Mutex<Option<Person>> = std::sync::Mutex::new(None);
+        PERSON.lock().unwrap_or_else(|gone| gone.into_inner())
+    }
+
+    impl TestPerson {
+        /// A chip that checks them so and finds that it is them.
+        pub fn checked_by(check: PersonCheck) -> Self {
+            static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let alone = ALONE.lock().unwrap_or_else(|gone| gone.into_inner());
+            *person() = Some(Person {
+                check,
+                ends: Ok(()),
+                asked: Vec::new(),
+            });
+            Self { _alone: alone }
+        }
+
+        /// What each check so far asked them for.
+        pub fn asked(&self) -> Vec<String> {
+            (person().as_ref()).map_or_else(Vec::new, |person| person.asked.clone())
+        }
+
+        /// How each check ends from now on.
+        pub fn ends(&self, ended: Result<(), Unchecked>) {
+            if let Some(person) = &mut *person() {
+                person.ends = ended;
+            }
+        }
+    }
+
+    impl Drop for TestPerson {
+        fn drop(&mut self) {
+            *person() = None;
+        }
+    }
+
+    /// A key of the test host's chip: its signature is what it was asked to sign.
+    struct TestPersonKey(Vec<u8>);
+
+    impl noded_client::Signer for TestPersonKey {
+        fn scheme(&self) -> abi::Scheme {
+            abi::Scheme::Ed25519
+        }
+
+        fn public_key(&self) -> Vec<u8> {
+            self.0.clone()
+        }
+
+        fn sign<'a>(
+            &'a self,
+            namespace: &'a [u8],
+            message: &'a [u8],
+        ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+            Box::pin(std::future::ready(Ok([namespace, message].concat())))
+        }
+    }
+
+    struct TestPersonKeys;
+
+    impl PersonKeys for TestPersonKeys {
+        fn check(&self) -> rt::Fut<'static, Option<PersonCheck>> {
+            let check = person().as_ref().map(|person| person.check);
+            Box::pin(std::future::ready(check))
+        }
+
+        fn make(&self) -> rt::Fut<'static, Result<PersonKey, Unchecked>> {
+            let public = rand::random::<[u8; 32]>().to_vec();
+            let key = PersonKey {
+                scheme: abi::Scheme::Ed25519,
+                sealed: public.clone(),
+                public,
+            };
+            Box::pin(std::future::ready(Ok(key)))
+        }
+
+        fn checked(
+            &self,
+            key: &PersonKey,
+            why: String,
+        ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, Unchecked>> {
+            let ended = person().as_mut().map(|person| {
+                person.asked.push(why);
+                person.ends.clone()
+            });
+            let signer: Arc<dyn noded_client::Signer> = Arc::new(TestPersonKey(key.sealed.clone()));
+            let passed = ended.unwrap_or(Err(Unchecked::Refused)).map(|()| signer);
+            Box::pin(std::future::ready(passed))
+        }
+    }
+
     /// The test host's passkeys, whose every touch is refused.
     struct TestPasskeys;
 
@@ -2383,6 +2530,10 @@ pub mod testing {
                 Some(keeps) => Box::pin(std::future::ready(keeps)),
                 None => Box::pin(std::future::pending()),
             }
+        }
+
+        fn person_keys(&self) -> Option<&dyn PersonKeys> {
+            Some(&TestPersonKeys)
         }
 
         fn passkeys(&self) -> Option<&dyn Passkeys> {

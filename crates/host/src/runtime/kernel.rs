@@ -480,6 +480,13 @@ pub(super) fn answer(
             spawn_submit(view, id, call, seated_account(props));
         }
         (Capability::Op, "bulk") => node::spawn_bulk(view, id, payload, seated_account(props)),
+        (Capability::Op, "submit_each") => {
+            node::spawn_each(view, id, payload, seated_account(props));
+        }
+        (Capability::Op, "guard") => node::make_guard(view, id, payload, seated_account(props)),
+        (Capability::Host, "guard") => {
+            node::follow_guard(view, id, payload, seated_account(props));
+        }
         (Capability::Op, "allow") => node::allow(view, id, payload),
         (Capability::Op, "held") => node::held(view, id, payload),
         (Capability::Op, "out") => node::out(view, id, payload),

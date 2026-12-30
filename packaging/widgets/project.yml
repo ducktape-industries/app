@@ -1,6 +1,7 @@
 # The Mac's widgets (XcodeGen), which `ops/widgets-macos.sh` builds for the bundle: `Widgets`, the extension macOS draws
 # on the desktop and in Notification Center, from the iPhone's own sources over the same Rust library
-# (`crates/wake-extension`), and `Shelf`, the library the app keeps with them what they read, and asks them to read again.
+# (`crates/wake-extension`), and `Shelf`, the library the app keeps with them what they read, and asks them to read again,
+# and asks the Mac's security chip for its person (`src/shelf.rs`).
 # Both are signed with the app (`ops/sign-app-macos.sh`).
 name: MacWidgets
 options:
@@ -52,6 +53,7 @@ targets:
     deploymentTarget: "12.0"
     sources:
       - Shelf.swift
+      - ../../phone/ios/PersonKeys.swift
       - ../../phone/ios/WakeStore.swift
     settings:
       base:

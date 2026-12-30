@@ -34,9 +34,11 @@ pub(in crate::runtime) use standing::{Carried, carried};
 pub use standing::{StandingAnswer, standing_answer};
 mod asking;
 mod bulk;
-use asking::{Admitted, Asker, Asking};
+mod guarding;
+use asking::{Admitted, Asker};
 pub(super) use asking::{allow, keep_device, sign_for_program, spawn_submit, spawn_submit_on};
-pub(super) use bulk::spawn_bulk;
+pub(super) use bulk::{spawn_bulk, spawn_each};
+pub(super) use guarding::{follow_guard, make_guard};
 
 pub type Answered = rt::Fut<'static, Answer>;
 /// One node-backed method: the node to ask and the request's payload in,
@@ -107,7 +109,7 @@ pub(super) fn spawn_asked(
     stage: &'static str,
 ) {
     let asked = move |node, ask, _| method(node, ask);
-    spawn_method(view, id, payload, asked, stage, None, None);
+    spawn_method(view, id, payload, asked, stage, None);
 }
 
 pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
@@ -150,16 +152,13 @@ pub(super) fn out(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 /// `stage` names the call in the perf registry (`host_call.<kind>`): its
-/// latency from here to the reply. `asking`, when given, is the person's yes the task asks for before it asks the
-/// node at all ([`Asking::yes`]).
-#[allow(clippy::too_many_arguments, reason = "one spawn, every node method")]
+/// latency from here to the reply, the person's yes included where it waits for one (`asking`).
 fn spawn_method(
     view: &mut View,
     id: u64,
     payload: &[u8],
     method: impl FnOnce(Node, Vec<u8>, Claim) -> Answered + rt::MaybeSend + 'static,
     stage: &'static str,
-    asking: Option<Asking>,
     follows: Option<Follow>,
 ) {
     let ask = payload.to_vec();
@@ -175,12 +174,6 @@ fn spawn_method(
     // view, which never got a reply
     let asked = crate::perf::on().then(rt::time::Instant::now);
     run(view, id, slot, follows, claim, async move {
-        if let Some(asking) = asking
-            && let Err(refused) = asking.yes(&node).await
-        {
-            replies.answer(&held, id, Err(refused), true);
-            return;
-        }
         let result = method(node, ask, held.clone()).await;
         if let Some(asked) = asked {
             crate::perf::record(key, stage, asked.elapsed().as_micros() as u64);
@@ -1122,7 +1115,7 @@ pub(super) fn spawn_on(
     then: impl FnOnce(Node) -> Answered + rt::MaybeSend + 'static,
 ) {
     let on = move |node: Node, _: Vec<u8>, _: Claim| -> Answered { then(node) };
-    spawn_method(view, id, &[], on, stage, None, None);
+    spawn_method(view, id, &[], on, stage, None);
 }
 
 pub(super) async fn land_unasked(node: &Node, role: &str, op: Vec<u8>) -> Result<(), wire::Error> {
@@ -1167,32 +1160,24 @@ async fn invited(node: &Node, call: methods::Call) -> (methods::Call, bool) {
     (call, spends)
 }
 
-/// The write itself, which `out` tells of as it goes: whatever the person was asked, they said yes to.
-fn submit(
-    program: &'static str,
-    out: tokio::sync::watch::Sender<bool>,
-) -> impl FnOnce(Node, Vec<u8>, Claim) -> Answered + rt::MaybeSend + 'static {
-    move |node: Node, ask: Vec<u8>, _: Claim| -> Answered {
-        Box::pin(async move {
-            out.send_replace(true);
-            let call = call_of(&ask)?;
-            let (call, spends) = match node.guest() {
-                Some(_) => (call, false),
-                None => invited(&node, call).await,
-            };
-            let client = node.client.clone();
-            let held = outbox::hold(node, program, call).await;
-            let applied = matches!(
-                held.as_deref().map(wire::decode::<methods::Submitted>),
-                Ok(Ok(methods::Submitted::Applied { .. }))
-            );
-            let spent = spends && applied;
-            if spent {
-                crate::backend::identity::invite_spent(&client);
-            }
-            held
-        })
+/// The write itself: whatever the person was asked, they said yes to.
+async fn submit(node: Node, program: &'static str, ask: &[u8], signer: asking::Signer) -> Answer {
+    let call = call_of(ask)?;
+    let (call, spends) = match node.guest() {
+        Some(_) => (call, false),
+        None => invited(&node, call).await,
+    };
+    let client = node.client.clone();
+    let held = outbox::hold(node, program, call, signer).await;
+    let applied = matches!(
+        held.as_deref().map(wire::decode::<methods::Submitted>),
+        Ok(Ok(methods::Submitted::Applied { .. }))
+    );
+    let spent = spends && applied;
+    if spent {
+        crate::backend::identity::invite_spent(&client);
     }
+    held
 }
 
 /// What became of an op sent from outside a view and followed to its block.
@@ -1399,7 +1384,7 @@ pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
                     catalog::put_offered(node, offered).await
                 })
             };
-            return spawn_method(view, id, &[], putting, stage, None, None);
+            return spawn_method(view, id, &[], putting, stage, None);
         }
         Ok(None) => {}
         Err(refusal) => return view.reply(id, Err(refusal)),
@@ -1420,7 +1405,7 @@ pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
             put(node, blobs, sent).await
         })
     };
-    spawn_method(view, id, &[], putting, stage, None, None);
+    spawn_method(view, id, &[], putting, stage, None);
 }
 
 /// Whether the view's request `id` can reach the node now, refusing it
@@ -1443,7 +1428,7 @@ pub(in crate::runtime) fn spawn_save(
     + 'static,
 ) {
     let save = move |node, _, _| -> Answered { Box::pin(saved(node, save, chosen)) };
-    spawn_method(view, id, &[], save, "host_call.file.save", None, None);
+    spawn_method(view, id, &[], save, "host_call.file.save", None);
 }
 
 #[cfg(feature = "ui")]
@@ -1454,7 +1439,7 @@ pub(in crate::runtime) fn spawn_keep(
     files: &'static dyn crate::contract::Files,
 ) {
     let keep = move |node, _, _| -> Answered { Box::pin(kept(node, save, files)) };
-    spawn_method(view, id, &[], keep, "host_call.file.save", None, None);
+    spawn_method(view, id, &[], keep, "host_call.file.save", None);
 }
 
 #[cfg(feature = "ui")]
@@ -1465,13 +1450,13 @@ pub(in crate::runtime) fn spawn_preview(
     files: &'static dyn crate::contract::Files,
 ) {
     let show = move |node: Node, _, _| -> Answered { Box::pin(previewed(node, ask, files)) };
-    spawn_method(view, id, &[], show, "host_call.file.preview", None, None);
+    spawn_method(view, id, &[], show, "host_call.file.preview", None);
 }
 
 #[cfg(feature = "ui")]
 pub(in crate::runtime) fn spawn_shrink(view: &mut View, id: u64, ask: methods::ShrinkPicture) {
     let read = move |node: Node, _, _| -> Answered { Box::pin(picture_shrunk(node, ask)) };
-    spawn_method(view, id, &[], read, "host_call.file.shrink", None, None);
+    spawn_method(view, id, &[], read, "host_call.file.shrink", None);
 }
 
 #[cfg(feature = "ui")]
@@ -1528,7 +1513,7 @@ pub(in crate::runtime) fn spawn_picture_copy(
         Box::pin(picture_copied(node, blobs, fetched, copied))
     };
     let stage = "host_call.clipboard.image";
-    spawn_method(view, id, &[], copy, stage, None, None);
+    spawn_method(view, id, &[], copy, stage, None);
 }
 
 #[cfg(feature = "ui")]
@@ -1547,7 +1532,7 @@ async fn picture_copied(
 #[cfg(feature = "av")]
 pub(super) fn spawn_sound(view: &mut View, id: u64, sound: methods::SaveFile) {
     let play = move |node: Node, _, _| -> Answered { Box::pin(sounded(node, sound)) };
-    spawn_method(view, id, &[], play, "host_call.sound.play", None, None);
+    spawn_method(view, id, &[], play, "host_call.sound.play", None);
 }
 
 #[cfg(feature = "av")]

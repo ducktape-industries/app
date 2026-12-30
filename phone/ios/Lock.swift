@@ -5,8 +5,9 @@ import UIKit
 /// the phone is its owner, by Face ID or Touch ID, or by the passcode where iOS turns to that. It closes as iOS starts the
 /// app and each time the app leaves the front, before iOS takes the app switcher's picture, once this phone holds a key to
 /// guard. Opened from Ducktape itself, the switcher shows the app as it stands and leaves it in front, so the same cover
-/// goes up as the app turns inactive, and goes again unasked. What goes on without a screen (a ring, a reply on a notice, a widget) neither waits for it nor opens it, and
-/// what loads beneath it counts as unseen: Rust is told while it is closed.
+/// goes up as the app turns inactive, and goes again unasked; a question the app itself has iOS ask leaves in sight what
+/// it is about. What goes on without a screen (a ring, a reply on a notice, a widget) neither waits for it nor opens it,
+/// and what loads beneath it counts as unseen: Rust is told while it is closed.
 /// `phone/README.md`, The lock.
 final class Lock {
   static let shared = Lock()
@@ -24,6 +25,8 @@ final class Lock {
   private var isClosed = false
   private var asking: LAContext?
   private var isOwedAnAsk = false
+  /// Whether iOS asks the owner about turning it off, over Settings.
+  private var isTurningOff = false
 
   func follow() {
     observers = [
@@ -49,9 +52,15 @@ final class Lock {
   func keep(_ on: Bool) {
     if on { return turned(on: true) }
     let owner = LAContext()
+    isTurningOff = true
     owner.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Spoken.says("turn_the_lock_off")) { isOwner, _ in
       // iOS takes its question back once nothing holds the context
-      withExtendedLifetime(owner) { DispatchQueue.main.async { if isOwner { self.turned(on: false) } } }
+      withExtendedLifetime(owner) {
+        DispatchQueue.main.async {
+          self.isTurningOff = false
+          if isOwner { self.turned(on: false) }
+        }
+      }
     }
   }
 
@@ -93,7 +102,8 @@ final class Lock {
   }
 
   private func veil(_ scene: UIWindowScene) {
-    if !isClosed, guards { laid(over: scene).veil() }
+    let isAsAsked = isTurningOff || PersonKeys.isAsking
+    if !isClosed, !isAsAsked, guards { laid(over: scene).veil() }
   }
 
   private var guards: Bool { stands == .on && (cover != nil || DeviceKeyStore.holdsAKey()) }

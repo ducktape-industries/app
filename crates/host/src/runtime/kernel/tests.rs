@@ -1872,7 +1872,7 @@ pub(in crate::runtime) fn awaited(view: &mut View) -> Option<wire::Event> {
     }
 }
 
-fn asked() -> (u64, super::super::consent::Card) {
+pub(in crate::runtime) fn asked() -> (u64, super::super::consent::Card) {
     let (ask, words) = super::super::consent::queued_front();
     (ask, words.said(Tongue::ENGLISH).clone())
 }
@@ -1915,7 +1915,7 @@ fn device_key() -> std::sync::Arc<commonware_cryptography::ed25519::PrivateKey> 
     std::sync::Arc::new(key.unwrap())
 }
 
-fn press(view: &mut View) {
+pub(in crate::runtime) fn press(view: &mut View) {
     view.activation = Some(crate::runtime::view::Press::now());
 }
 

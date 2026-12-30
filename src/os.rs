@@ -10,8 +10,8 @@
 use crate::backend::device_key::{NO_NETWORK, Prompt};
 use ducktape_host::contract::{
     Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, LOCAL_NETWORK_ON_A_MAC, Lending,
-    Limits, MintInvite, Minted, NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets,
-    Signal, SoftKeyboard,
+    Limits, MintInvite, Minted, NetworkKeys, OsFacts, OsServices, Passkeys, PersonKeys, Preload,
+    Secrets, Signal, SoftKeyboard,
 };
 use ducktape_host::locale::{Phrase, Spoken, Tongue};
 use ducktape_host::runtime::notify::{Click, Notice, OpensIn, Settings};
@@ -266,6 +266,13 @@ impl OsServices for DesktopOs {
             push::LentIn::while_it_runs()
         });
         Some(&*LENT)
+    }
+
+    fn person_keys(&self) -> Option<&dyn PersonKeys> {
+        #[cfg(unix)]
+        return crate::shelf::person_keys().map(|keys| keys as &dyn PersonKeys);
+        #[cfg(not(unix))]
+        return None;
     }
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {

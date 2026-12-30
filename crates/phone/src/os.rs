@@ -22,6 +22,7 @@ pub mod ios {
     pub mod ffi;
     pub(crate) mod haptics;
     pub(crate) mod pages;
+    pub(super) mod person_keys;
 
     /// Tells gpui_platform_ios the keyboard a field asks for, which its text view
     /// answers UIKit's `keyboardType` and `isSecureTextEntry` with, and what its
@@ -1027,6 +1028,11 @@ impl OsServices for PhoneOs {
         {
             None
         }
+    }
+
+    #[cfg(target_os = "ios")]
+    fn person_keys(&self) -> Option<&dyn ducktape_host::contract::PersonKeys> {
+        Some(&ios::person_keys::PERSON_KEYS)
     }
 
     fn reader(&self) -> Arc<dyn noded_client::Signer> {

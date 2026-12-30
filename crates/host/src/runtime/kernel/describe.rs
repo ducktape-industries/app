@@ -38,7 +38,7 @@ impl Shipped {
     }
 
     /// What the module says of the op, none where it can say nothing; or the runner's words, as it failed just now.
-    async fn run(&self, op: Vec<u8>) -> Result<Description, String> {
+    async fn run(&self, op: Vec<u8>) -> Result<Option<::describe::Said>, String> {
         let Some(module) = &self.0 else {
             return Ok(None);
         };
@@ -136,7 +136,8 @@ async fn said(node: &Node, program: &str, op: Vec<u8>) -> Result<Description, wi
     let Some(module) = module else {
         return Ok(None);
     };
-    let described = module.run(op).await.map_err(failed_just_now)?;
+    let said = module.run(op).await.map_err(failed_just_now)?;
+    let described = said.map(|said| said.description);
     answers()
         .lock()
         .expect("describe answers")
@@ -162,21 +163,39 @@ impl From<Fetch> for Missed {
     }
 }
 
-/// What an op takes away, asked of the program it goes to, whose module is believed wherever it ships one. A program
-/// that ships none marks nothing, save the one that fills the identity role: accounts and keys are lost there, so its
-/// silence is not an answer, but for the view's own device entry. Refused only where the node cannot be reached for
-/// a module the program is known to ship.
-pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire::Error> {
+/// What the program an op goes to says of it before it is signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Weighed {
+    pub takes: Takes,
+    /// Where the account has guards, its program takes it from one of them alone.
+    pub counts: bool,
+}
+
+impl From<Takes> for Weighed {
+    fn from(takes: Takes) -> Self {
+        Self {
+            takes,
+            counts: false,
+        }
+    }
+}
+
+/// What an op takes away and whether it counts, asked of the program it goes to, whose module is believed wherever it
+/// ships one. A program that ships none marks nothing, save the one that fills the identity role: accounts and keys are
+/// lost there, so its silence is not an answer, but for the view's own device entry. Refused only where the node cannot
+/// be reached for a module the program is known to ship.
+pub(super) async fn weighed(node: &Node, signing: &Signing) -> Result<Weighed, wire::Error> {
     use crate::runtime::roster::ProgramListing;
     let roster = node.roster();
     let code = match roster.code(&signing.target) {
         Some((code, false)) => code,
-        Some((_, true)) => return Ok(Takes::Nothing),
+        Some((_, true)) => return Ok(Takes::Nothing.into()),
         None => {
-            return Ok(match roster.program_listing(&signing.target) {
+            let takes = match roster.program_listing(&signing.target) {
                 ProgramListing::NotRead => Takes::Unread,
                 _ => Takes::Nothing,
-            });
+            };
+            return Ok(takes.into());
         }
     };
     let runner = &**crate::contract::runner();
@@ -184,24 +203,30 @@ pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire:
         Ok(Some(module)) => module,
         Ok(None) => {
             let identity = signing.identity() == signing.target;
-            return Ok(match identity && !signing.keeps_its_own_device() {
+            let takes = match identity && !signing.keeps_its_own_device() {
                 true => Takes::Unread,
                 false => Takes::Nothing,
-            });
+            };
+            return Ok(takes.into());
         }
         Err(Missed::Unfetched(Fetch::Unreachable(why))) => {
             return Err(crate::backend::unreached(why.english()));
         }
-        Err(_) => return Ok(Takes::Unread),
+        Err(_) => return Ok(Takes::Unread.into()),
     };
     Ok(match module.run(signing.body.clone()).await {
-        Ok(None) | Err(_) => Takes::Unread,
-        Ok(Some(said)) if said == methods::Description::default() => Takes::Nothing,
-        Ok(Some(said)) => Takes::Away(said),
+        Ok(None) | Err(_) => Takes::Unread.into(),
+        Ok(Some(said)) => Weighed {
+            counts: said.counts,
+            takes: match said.description == methods::Description::default() {
+                true => Takes::Nothing,
+                false => Takes::Away(said.description),
+            },
+        },
     })
 }
 
-/// Keeps on this device what says of a program's ops what they take away, as a pane shows its view: [`takes`] judges one
+/// Keeps on this device what says of a program's ops what they take away, as a pane shows its view: [`weighed`] judges one
 /// sent while no node is reached by it.
 pub(in crate::runtime) async fn read_ahead(components: Arc<Components>, code: abi::BlobId) {
     let read = components
@@ -376,10 +401,7 @@ pub(super) mod tests {
     struct FailsOnce(std::sync::atomic::AtomicBool, Arc<dyn Describer>);
 
     impl Describer for FailsOnce {
-        fn describe(
-            &self,
-            op: Vec<u8>,
-        ) -> rt::Fut<'static, Result<methods::Description, Unanswered>> {
+        fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<::describe::Said, Unanswered>> {
             if self.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let died = Unanswered::Runner("the page died".into());
                 return Box::pin(std::future::ready(Err(died)));
@@ -407,11 +429,15 @@ pub(super) mod tests {
     }
 
     fn says(title: &str, label: &str, value: methods::Value) -> String {
-        let bytes = methods::Description {
+        let description = methods::Description {
             title: title.into(),
             fields: vec![::describe::field(label, value)],
-        }
-        .tell();
+        };
+        telling(&::describe::Said::from(description).tell())
+    }
+
+    /// A module whose `tell` answers `bytes`.
+    fn telling(bytes: &[u8]) -> String {
         let escaped: String = bytes.iter().map(|byte| format!("\\{byte:02x}")).collect();
         let answer = (1024u64 << 32) | bytes.len() as u64;
         format!(
@@ -618,6 +644,60 @@ pub(super) mod tests {
         (memory (export "memory") 1)
         (func (export "alloc") (param i32) (result i32) i32.const 0)
         (func (export "describe") (param i32 i32) (result i64) i64.const 0x40000000008))"#;
+
+    async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire::Error> {
+        weighed(node, signing).await.map(|weighed| weighed.takes)
+    }
+
+    /// A warning module that says `said`, whatever op it is asked of.
+    pub(in crate::runtime) fn saying(said: ::describe::Said) -> String {
+        telling(&said.tell())
+    }
+
+    #[tokio::test]
+    async fn whether_an_op_counts_is_its_programs_to_say() {
+        let network = Network::new();
+        let nothing_taken = ::describe::Said {
+            counts: true,
+            ..Default::default()
+        };
+        let taken = ::describe::Said {
+            description: warning(),
+            counts: true,
+        };
+        for (program, seed, said, expected) in [
+            (
+                "counts",
+                0xf1,
+                saying(nothing_taken),
+                (Takes::Nothing, true),
+            ),
+            (
+                "counts-taking",
+                0xf2,
+                saying(taken),
+                (Takes::Away(warning()), true),
+            ),
+            (
+                "counts-not",
+                0xf3,
+                saying(warning().into()),
+                (Takes::Away(warning()), false),
+            ),
+            (
+                "counts-older",
+                0xf4,
+                NOTHING.into(),
+                (Takes::Nothing, false),
+            ),
+            ("counts-unread", 0xf5, LOOPS.into(), (Takes::Unread, false)),
+        ] {
+            list_marking(&network, program, seed, false, None, Some(&said));
+            let read = weighed(&node(&network), &signing(program, vec![1])).await;
+            let (takes, counts) = expected;
+            assert_eq!(read, Ok(Weighed { takes, counts }), "{program}");
+        }
+    }
 
     fn signing(target: &str, body: Vec<u8>) -> Signing {
         Signing {

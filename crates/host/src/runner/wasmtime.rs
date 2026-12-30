@@ -578,10 +578,7 @@ struct DescribeModule {
 }
 
 impl Describer for DescribeModule {
-    fn describe(
-        &self,
-        op: Vec<u8>,
-    ) -> rt::Fut<'static, Result<view_wire::methods::Description, Unanswered>> {
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<::describe::Said, Unanswered>> {
         let (compiler, module) = (self.compiler.clone(), self.module.clone());
         Box::pin(async move {
             let run = move || ::describe::host::run(&compiler.engine, &module, &op);

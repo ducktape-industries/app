@@ -345,6 +345,7 @@ fn device<'a>(client: &'a Client, key: &'a Key) -> Device<'a> {
         client,
         network: NET,
         signer: key,
+        guard: None,
     }
 }
 
@@ -364,11 +365,14 @@ fn joined() -> Result<Next<Failed>, Unjoined> {
     }))
 }
 
-#[tokio::test]
-async fn a_device_is_let_in_by_the_code_it_shows() {
+async fn lets_in(guard: Option<&Key>) {
     let node = Node::new().await;
     let client = node.client();
-    let (new, old) = (device(&client, &NEW), device(&client, &OLD));
+    let new = device(&client, &NEW);
+    let old = Device {
+        guard: guard.map(|guard| guard as &dyn Signer),
+        ..device(&client, &OLD)
+    };
     assert_eq!(takes_codes(&new).await, Ok(()));
     let mut joining = asked(&new).await;
     let code = joining.code().to_string();
@@ -384,7 +388,7 @@ async fn a_device_is_let_in_by_the_code_it_shows() {
         expires_at: u64::MAX,
     };
     let consent = Consent {
-        key: OLD.public_key(),
+        key: guard.unwrap_or(&OLD).public_key(),
         account: ACCOUNT,
         expires_at: u64::MAX,
         proof: [CONSENT_NAMESPACE, &admission.preimage()].concat(),
@@ -403,6 +407,16 @@ async fn a_device_is_let_in_by_the_code_it_shows() {
     let (next, let_in) = futures::join!(joins, approves);
     assert_eq!(next, joined());
     assert_eq!(let_in, Ok(()));
+}
+
+#[tokio::test]
+async fn a_device_is_let_in_by_the_code_it_shows() {
+    lets_in(None).await;
+}
+
+#[tokio::test]
+async fn on_an_account_with_guards_it_is_the_guards_word_that_lets_it_in() {
+    lets_in(Some(&Key(3))).await;
 }
 
 #[tokio::test]

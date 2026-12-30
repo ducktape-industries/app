@@ -11,9 +11,11 @@ identity crates/host/src/backend/recovery.rs A key kept as words on paper, which
 mls crates/host/src/backend/recovery/account_key.rs What the account's devices left of its key for those words, opened as they are typed, since the app alone ever has them.
 identity crates/host/src/backend/upgrade.rs An older build's key replaced on the account by the one kept now.
 identity crates/host/src/backend/passkey.rs Signing in with a passkey, which the system hands to the app alone.
+identity crates/host/src/backend/guard.rs Which of the account's keys sign only once their person was checked: this device's own is in its security chip, which the app alone reaches.
 identity crates/host/src/session/node.rs Whose key is seated is read again as identity writes.
 identity crates/host/src/runtime/kernel/node.rs A person who came by an invite uses it up with the frame that makes their account or adds their key.
 identity crates/host/src/runtime/kernel/node/asking.rs The card that asks for a signature says which keys an account would keep.
+approvals crates/host/src/runtime/kernel/node/asking.rs What this device may not sign, since it can't check its person, is asked for on one that can: the app alone knows which keys are here.
 identity crates/host/src/runtime/consent/words.rs What a signature does to the person's own keys and account, said by the app because a view could say it wrong.
 identity crates/push/ A key that only reads notices is put on the account for this device and taken off with it.
 identity crates/wake/ Whose picture a notice shows with the app closed.

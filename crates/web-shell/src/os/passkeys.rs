@@ -157,11 +157,19 @@ fn public_key_options(touch: &Touch, rp_id: &str) -> Object {
             ),
             ("attestation", "none".into()),
         ]),
-        Touch::Get { challenge, .. } => fields(&[
+        Touch::Get {
+            challenge, checks, ..
+        } => fields(&[
             ("rpId", rp_id.into()),
             ("challenge", bytes(challenge)),
             ("allowCredentials", Array::new().into()),
-            ("userVerification", "preferred".into()),
+            (
+                "userVerification",
+                match checks {
+                    true => "required".into(),
+                    false => "preferred".into(),
+                },
+            ),
         ]),
     }
 }

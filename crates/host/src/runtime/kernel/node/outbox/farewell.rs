@@ -4,6 +4,7 @@
 use super::super::super::super::consent;
 use super::super::super::{describe, done};
 use super::*;
+use crate::backend::guard;
 use futures::FutureExt as _;
 use kept::Kept;
 
@@ -60,9 +61,9 @@ pub(in crate::runtime::kernel) fn leave(
         .as_ref()
         .map(|kept| kept.write(sender.key.clone(), view.program, call.clone()));
     rt::task::spawn(async move {
-        let verdict = match describe::takes(&node, &signing).await {
-            Ok(consent::Takes::Nothing) => Ok(()),
-            Ok(_) => Err(wire::Error::new(refusal::NOT_ASKED, UNASKABLE)),
+        let verdict = match unasked(&node, &signing).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(wire::Error::new(refusal::NOT_ASKED, UNASKABLE)),
             Err(refusal) => Err(refusal),
         };
         if let Some(written) = written.filter(|_| verdict.is_ok()) {
@@ -80,7 +81,17 @@ pub(in crate::runtime::kernel) fn leave(
         Box::pin(async move { verdict(judged).await.and_then(|()| done()) })
     };
     let stage = "host_call.op.farewell";
-    spawn_method(view, id, payload, told, stage, None, None);
+    spawn_method(view, id, payload, told, stage, None);
+}
+
+/// Whether the op goes without the person: it takes nothing away, and no key that checks them has to sign it.
+async fn unasked(node: &Node, signing: &consent::Signing) -> Result<bool, wire::Error> {
+    let weighed = describe::weighed(node, signing).await?;
+    if weighed.takes != consent::Takes::Nothing {
+        return Ok(false);
+    }
+    let by = asking::signs(node, signing, weighed.counts).await?;
+    Ok(by == guard::By::TheSeat)
 }
 
 impl Farewell {
@@ -126,7 +137,7 @@ async fn said(
     call: methods::Call,
     kept: Option<Kept>,
 ) {
-    match hold_write(sender, node, program, call, Kind::Farewell).await {
+    match hold_write(sender, node, program, call, Kind::Farewell, None).await {
         Ok(_) => {
             if let Some(kept) = kept {
                 kept.said();

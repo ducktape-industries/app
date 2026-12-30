@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::guard::Guard;
 use describe::{Description, Value, field, say};
 
 fn signing(program: &str, offices: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
@@ -17,10 +18,22 @@ fn read(takes: Takes) -> Read {
         description: None,
         filled: Vec::new(),
         takes,
-        keys: Vec::new(),
-        agreements: Vec::new(),
-        signer: Vec::new(),
+        by: By::TheSeat,
+        account: Held::default(),
     }
+}
+
+/// `read`, on an account whose guard is this device's, which checks its person by `check`.
+fn guarded(check: PersonCheck, read: Read) -> Read {
+    let by = By::Here(Guard::for_test(check, &[9]));
+    Read { by, ..read }
+}
+
+/// `read`, on an account whose guards other devices have.
+fn guarded_elsewhere(keys: &[&str], read: Read) -> Read {
+    let keys = keys.iter().map(|key| key.to_string()).collect();
+    let by = By::Elsewhere(keys);
+    Read { by, ..read }
 }
 
 fn described(title: &str) -> Read {
@@ -440,10 +453,14 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
             removed: removed.to_vec(),
             agreeing: agreeing.to_vec(),
         };
-        let held = Read {
+        let account = Held {
             keys: keys.to_vec(),
+            guards: Vec::new(),
             agreements: by.iter().map(agreed).collect(),
-            signer: vec![3],
+            device: vec![3],
+        };
+        let held = Read {
+            account,
             ..read(stops(7))
         };
         removing(7, removed).words(None, &held, &names())
@@ -534,14 +551,20 @@ fn a_fill_the_card_cannot_place_is_refused() {
 }
 
 fn together(steps: &[(&Signing, &Read)]) -> InEach<Card> {
-    let steps: Vec<Step> = (steps.iter())
-        .map(|(signing, read)| Step {
+    in_acts(&[steps], &By::TheSeat)
+}
+
+fn in_acts(acts: &[&[(&Signing, &Read)]], by: &By) -> InEach<Card> {
+    let steps: Vec<Step> = (acts.iter().enumerate())
+        .flat_map(|(act, steps)| steps.iter().map(move |step| (act, step)))
+        .map(|(act, (signing, read))| Step {
             signing,
             role: signing.role(),
             read,
+            act,
         })
         .collect();
-    bulk(steps[0].signing, &steps, &names())
+    bulk(steps[0].signing, &steps, by, &names())
 }
 
 const LAND: &str = "They land together, or none of them does.";
@@ -625,6 +648,114 @@ fn what_follows_from_two_different_losses_stays_with_each_step() {
 }
 
 #[test]
+fn what_counts_is_asked_as_the_person_and_says_what_it_takes_each_time() {
+    let roles = bound_roles();
+    let votes = signing("approvals", Some(&roles), "valset", &[1]);
+    let face = "It takes your face each time, so nobody else can do it as you.";
+    let finger = "It takes your fingerprint each time, so nobody else can do it as you.";
+    let passkey = "It takes your passkey each time, so nobody else can do it as you.";
+    for (check, body, verb) in [
+        (PersonCheck::Face, face, "Approve with Face ID"),
+        (PersonCheck::Finger, finger, "Approve with Touch ID"),
+        (PersonCheck::Passkey, passkey, "Approve with a passkey"),
+    ] {
+        let asked = guarded(check, described("Vote"));
+        let card = votes.words(votes.role(), &asked, &names());
+        let card = card.said(Tongue::ENGLISH).clone();
+        assert_eq!(card.head, "Do this as ada?");
+        assert_eq!((card.body.as_str(), card.verb.as_str()), (body, verb));
+        let shown = [
+            ("Operation", "Vote"),
+            ("Program", "valset"),
+            ("Asked by", "approvals"),
+            ("Signs as", "ada"),
+        ];
+        assert_eq!((facts(&card), card.danger), (shown.to_vec(), false));
+
+        let warned = guarded(check, read(stops(12)));
+        let warned = votes.words(None, &warned, &names());
+        let warned = warned.said(Tongue::ENGLISH).clone();
+        assert_eq!(warned.head, "scout stops for good", "its program's words");
+        assert_eq!(warned.verb, verb);
+    }
+}
+
+#[test]
+fn where_only_another_device_signs_the_card_names_it_and_offers_to_ask_there() {
+    let votes = signing("approvals", None, "valset", &[1]);
+    let card = |keys: &[&str]| {
+        let asked = guarded_elsewhere(keys, described("Vote"));
+        votes
+            .words(None, &asked, &names())
+            .said(Tongue::ENGLISH)
+            .clone()
+    };
+    let one = card(&["My iPhone (Face ID)", identity::RECOVERY_KEY_LABEL]);
+    assert_eq!(
+        one.verb, "Ask on My iPhone (Face ID)",
+        "paper hears nothing"
+    );
+    let names_them = "This device can’t check that it’s you. Approve it with one of these: My iPhone (Face ID), Recovery key.";
+    assert_eq!(one.body, names_them);
+    assert_eq!(card(&["Phone", "iPad"]).verb, "Ask on another device");
+}
+
+#[test]
+fn a_guard_takes_an_older_everyday_key_off_at_once() {
+    let key = |key: u8, label: &str, added_at: u64| identity::Key {
+        scheme: abi::Scheme::MlDsa65,
+        key: vec![key],
+        label: Some(label.into()),
+        added_at,
+    };
+    let guard = key(9, "Phone (Face ID)", 5);
+    let account = Held {
+        keys: vec![key(1, "Old laptop", 1), key(3, "Phone", 3), guard.clone()],
+        guards: vec![guard],
+        agreements: Vec::new(),
+        device: vec![3],
+    };
+    let remove = identity::Op::RemoveKey {
+        account: 7,
+        key: vec![1],
+    };
+    let asked = Read {
+        account,
+        ..guarded(PersonCheck::Face, read(stops(7)))
+    };
+    let removing = signing("settings", None, identity::PROGRAM, &abi::encode(&remove));
+    let card = removing.words(None, &asked, &names());
+    let card = card.said(Tongue::ENGLISH);
+    assert_eq!(card.head, "The key Old laptop leaves your account");
+    assert_eq!(card.verb, "Approve with Face ID");
+}
+
+#[test]
+fn several_acts_are_numbered_on_one_card_which_says_each_goes_by_itself() {
+    let approves = signing("approvals", None, "approvals", &[1]);
+    let pays = signing("approvals", None, "treasury", &[2]);
+    let by = By::Here(Guard::for_test(PersonCheck::Face, &[9]));
+    let pay = described("Pay the rent");
+    let record = described("Approve · 12");
+    let name = described("Approve · 13");
+    let first = [(&pays, &pay), (&approves, &record)];
+    let card = in_acts(&[&first, &[(&approves, &name)]], &by);
+    let card = card.said(Tongue::ENGLISH).clone();
+    assert_eq!(card.head, "Do this as ada?");
+    let apart = "Each goes by itself: one that is refused leaves the others.";
+    assert!(card.body.ends_with(apart), "{}", card.body);
+    assert!(!card.body.contains(LAND), "{}", card.body);
+    assert_eq!(card.verb, "Approve with Face ID");
+    let shown = [
+        ("1", "Pay the rent (treasury)\nApprove · 12 (approvals)"),
+        ("2", "Approve · 13 (approvals)"),
+        ("Asked by", "approvals"),
+        ("Signs as", "ada"),
+    ];
+    assert_eq!(facts(&card), shown);
+}
+
+#[test]
 fn a_view_is_let_into_one_role_program_and_never_the_account_or_the_vote() {
     let roles = bound_roles();
     let allowed = allowing("chat", Some(&roles), "blobs").unwrap().unwrap();
@@ -674,6 +805,8 @@ fn a_card_is_in_one_language() {
             (&identity, &described("Set name")),
             (&identity, &read(stops(12))),
         ]),
+        words(None, &guarded(PersonCheck::Face, described("Set name"))),
+        words(None, &guarded_elsewhere(&["Phone"], described("Set name"))),
         allowing("chat", Some(&roles), "blobs").unwrap().unwrap(),
         outside_grant(
             "Claude Code",

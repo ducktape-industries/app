@@ -87,6 +87,8 @@ pub struct Device<'a> {
     pub client: &'a Client,
     pub network: &'a str,
     pub signer: &'a dyn Signer,
+    /// The key whose word lets another onto the account, where `signer`'s does not.
+    pub guard: Option<&'a dyn Signer>,
 }
 
 impl Device<'_> {
@@ -100,6 +102,10 @@ impl Device<'_> {
 
     fn misanswered(&self) -> Fault<Failed> {
         Fault::Failed(Failed::Said(words::misanswered("identity", self.network)))
+    }
+
+    fn consents(&self) -> &dyn Signer {
+        self.guard.unwrap_or(self.signer)
     }
 }
 
@@ -115,11 +121,11 @@ impl Network for Device<'_> {
     }
 
     fn key(&self) -> Vec<u8> {
-        self.signer.public_key()
+        self.consents().public_key()
     }
 
     async fn sign(&self, namespace: &[u8], message: &[u8]) -> Result<Vec<u8>, Failed> {
-        let signed = self.signer.sign(namespace, message).await;
+        let signed = self.consents().sign(namespace, message).await;
         signed.map_err(|refused| Failed::Said(refused.0))
     }
 

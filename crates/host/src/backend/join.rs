@@ -9,7 +9,7 @@ use noded_client::join::{
 };
 
 use super::identity::settled_seated;
-use super::{NetworkSeat, RpcClient};
+use super::{NetworkSeat, RpcClient, guard};
 
 /// What became of this device's request since its code was last drawn.
 pub enum Next {
@@ -57,6 +57,7 @@ fn device<'a>(client: &'a RpcClient, seat: &'a NetworkSeat, signer: &'a dyn Sign
         client,
         network: seat.network(),
         signer,
+        guard: None,
     }
 }
 
@@ -97,7 +98,7 @@ pub async fn find_request(
     Request::find(&device(client, seat, &*seat.query_signer()), code).await
 }
 
-/// This device (seated, on `account`) consents to `request`'s key joining.
+/// This device (seated, on `account`) consents to `request`'s key joining, by a guard of the account where it has one.
 pub async fn approve(
     client: &RpcClient,
     seat: &NetworkSeat,
@@ -105,7 +106,14 @@ pub async fn approve(
     request: &Request,
 ) -> Result<(), Unjoined> {
     let key = seated(seat)?;
-    request.approve(&device(client, seat, &key), account).await
+    let why = phrase!(let_a_device_into_your_account);
+    let guard = guard::of_the_person(client, seat, account, &why).await;
+    let guard = guard.map_err(join::failed)?;
+    let device = Device {
+        guard: guard.as_deref(),
+        ..device(client, seat, &key)
+    };
+    request.approve(&device, account).await
 }
 
 pub async fn let_in(
