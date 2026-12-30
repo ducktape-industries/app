@@ -86,7 +86,7 @@ impl Stand {
     /// and, where it is one, this device's.
     fn new(chain: &str, is_a_guard: bool, others: &[&str]) -> Self {
         let person = TestPerson::checked_by(PersonCheck::Face);
-        let chain = format!("checked-{chain}");
+        let chain = format!("checked-{chain}-0a1b2c3d");
         let mut guards: Vec<Key> = (others.iter().enumerate())
             .map(|(at, label)| Key {
                 scheme: abi::Scheme::MlDsa65,
@@ -211,7 +211,7 @@ fn op_to(target: &str, byte: u8) -> methods::Call {
 }
 
 fn this_guard(chain: &str) -> Vec<u8> {
-    let name = format!("host-secret:guard:checked-{chain}:{ACCOUNT}");
+    let name = format!("host-secret:guard:checked-{chain}-0a1b2c3d:{ACCOUNT}");
     let kept = crate::contract::testing::secrets_kept();
     let key: crate::contract::PersonKey = abi::decode(&kept[&name]).unwrap();
     key.public
@@ -302,32 +302,44 @@ fn a_key_the_chip_gives_up_no_more_is_this_devices_guard_no_more() {
 #[test]
 fn where_only_another_device_checks_the_person_the_yes_asks_for_it_there() {
     let mut stand = Stand::new("elsewhere", false, &["My iPhone (Face ID)"]);
-    let elsewhere = Some(refusal::GUARD_ELSEWHERE.to_owned());
     stand.submits(1, COUNTS);
-    assert_eq!(outcome(&mut stand.view), (1, elsewhere.clone()));
+    let elsewhere = Some(refusal::GUARD_ELSEWHERE.to_owned());
+    assert_eq!(outcome(&mut stand.view), (1, elsewhere));
     assert!(consent::front().is_none(), "nothing here could ask there");
     let roles = abi::Roles::from_iter([(abi::role::APPROVALS, APPROVALS)]);
     own_network().roster.bind(Some(roles));
-    stand.submits(2, COUNTS);
-    let (ask, card) = asked();
-    assert_eq!(card.verb, "Ask on My iPhone (Face ID)");
-    assert!(!consent::answer(ask, true));
-    let write = stand.next_write();
-    assert_eq!(write.call.target, APPROVALS);
-    let approvals_trait::Op::AskToSign(asked) = abi::decode(&write.call.body).unwrap() else {
-        panic!("not asked to sign")
-    };
-    assert_eq!(asked.program, COUNTS);
-    assert_eq!((asked.op, asked.signers), (vec![1], vec![ACCOUNT]));
-    assert_eq!(asked.why, "Op 1 counts");
-    let landed = methods::Submitted::Applied {
-        frame: [0; 32],
-        until: 9,
-        output: Vec::new(),
-    };
-    let told = write.answer.unwrap().send(Ok(wire::encode(&landed)));
-    assert!(told.is_ok());
-    assert_eq!(outcome(&mut stand.view), (2, elsewhere));
+    let tails: [(&str, &[&str]); 3] = [
+        ("", &[]),
+        ("people/7", &["people", "7"]),
+        ("people//7", &[]),
+    ];
+    for (id, (showing, tail)) in (2..).zip(tails) {
+        stand.view.showing = Some(showing.into());
+        stand.submits(id, COUNTS);
+        let (ask, card) = asked();
+        assert_eq!(card.verb, "Ask on My iPhone (Face ID)");
+        assert!(!consent::answer(ask, true));
+        let write = stand.next_write();
+        assert_eq!(write.call.target, APPROVALS);
+        let read = program::implements::Called::opened::<approvals_trait::Op, _>;
+        let Some(approvals_trait::Op::AskToSign(asked)) = read(&write.call.body) else {
+            panic!("not asked to sign by the trait")
+        };
+        assert_eq!(asked.program, COUNTS);
+        assert_eq!((asked.op, asked.signers), (vec![1], vec![ACCOUNT]));
+        assert_eq!(asked.why, "Op 1 counts");
+        let from = ducklink::Link::parse(&asked.from).unwrap();
+        assert_eq!(from.tail, tail, "{showing:?} is where it came from");
+        let landed = methods::Submitted::Applied {
+            frame: [0; 32],
+            until: 9,
+            output: Vec::new(),
+        };
+        let told = write.answer.unwrap().send(Ok(wire::encode(&landed)));
+        assert!(told.is_ok());
+        let waits_there = Some(refusal::ASKED_ELSEWHERE.to_owned());
+        assert_eq!(outcome(&mut stand.view), (id, waits_there));
+    }
     assert!(stand.person.asked().is_empty());
     own_network().roster.bind(None);
 }
@@ -457,7 +469,7 @@ fn this_device_makes_its_guard_at_a_press_that_still_stands_for_the_op_that_name
 #[test]
 fn a_kept_key_that_does_not_read_is_not_taken_for_none() {
     let mut stand = Stand::new("unread", true, &["My iPhone (Face ID)"]);
-    let name = &format!("host-secret:guard:checked-unread:{ACCOUNT}");
+    let name = &format!("host-secret:guard:checked-unread-0a1b2c3d:{ACCOUNT}");
     let unread = b"another app's".to_vec();
     waited(crate::secrets::keep(name, Some(unread.clone()))).unwrap();
     stand.submits(1, COUNTS);

@@ -597,8 +597,10 @@ programs and then moves the pin here.
   refuses, so nothing that counts goes out unasked however long it waited. A
   device that checks nobody asks on another where one op was asked for
   (`op.submit`): it sends the op as a request to whoever fills the role
-  `approvals`. Several (`op.bulk`, `op.submit_each`) and an op nobody could be
-  asked for are refused with the names of the keys that sign. What the app
+  `approvals`, from the place the view shows (`host.showing`) or, where it names
+  none, from its program's first screen, and answers the view `asked_elsewhere`.
+  Several (`op.bulk`, `op.submit_each`) and an op nobody could be asked for are
+  refused `guard_elsewhere`, with the names of the keys that sign. What the app
   signs with nobody at hand, a farewell or an old key's move, is never signed
   by a guard.
 

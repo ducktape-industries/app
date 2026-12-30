@@ -5,11 +5,14 @@
 //! account that checks who is there (`backend::guard`), and where only other devices have one, the yes asks for it there.
 use std::sync::Arc;
 
+use program::within::Sealed;
+
 use super::super::super::consent;
 use super::super::confirming;
 use super::super::labels::labels;
 use super::*;
 use crate::backend::guard::{self, By, Whose};
+use crate::runtime::roster;
 use crate::runtime::view::Press;
 
 const KEEPS_NOTHING: &str =
@@ -22,6 +25,8 @@ pub(super) struct Asker {
     waiting: &'static consent::Queue,
     pub(super) program: &'static str,
     view: Option<u64>,
+    /// The place the view shows as it asks.
+    showing: Option<String>,
 }
 
 impl Asker {
@@ -30,6 +35,7 @@ impl Asker {
             waiting: consent::waiting(),
             program: view.program,
             view: crate::runtime::notifier::is_a_panes(view.instance).then_some(view.instance),
+            showing: view.showing.clone(),
         }
     }
 
@@ -126,7 +132,7 @@ impl Asking {
             description,
             ..read(node, &signing, weighed.takes, by).await
         };
-        let elsewhere = Elsewhere::of(node, &signing, &read)?;
+        let elsewhere = Elsewhere::of(node, &signing, &read, asker.showing.as_deref())?;
         let names = names(node, signing.own, [&signing], [&read]).await;
         let program = asker.program;
         asker.show(signing.words(role, &read, &names)).await?;
@@ -176,12 +182,12 @@ pub(super) async fn checked(
 }
 
 pub(super) fn signed_elsewhere(keys: &[String]) -> wire::Error {
-    refused_elsewhere(&guard::elsewhere(keys))
+    refused(refusal::GUARD_ELSEWHERE, &guard::elsewhere(keys))
 }
 
-fn refused_elsewhere(said: &crate::locale::Phrase) -> wire::Error {
+fn refused(code: &str, said: &crate::locale::Phrase) -> wire::Error {
     let said = said.said(crate::contract::os().tongue());
-    wire::Error::new(refusal::GUARD_ELSEWHERE, said.to_string())
+    wire::Error::new(code, said.to_string())
 }
 
 /// An op that only another device of the person signs, asked for there.
@@ -197,6 +203,7 @@ impl Elsewhere {
         node: &Node,
         signing: &consent::Signing,
         read: &consent::Read,
+        showing: Option<&str>,
     ) -> Result<Option<Self>, wire::Error> {
         let By::Elsewhere(keys) = &read.by else {
             return Ok(None);
@@ -204,7 +211,8 @@ impl Elsewhere {
         let roles = node.roster().roles().unwrap_or_default();
         let approvals = roles.bound(abi::role::APPROVALS).ok();
         let approvals = approvals.filter(|approvals| **approvals != signing.target);
-        let (Some(approvals), Some(own)) = (approvals, signing.own) else {
+        let from = roster::link_to(node.seat()?.chain(), &signing.program, showing);
+        let (Some(approvals), Some(own), Some(from)) = (approvals, signing.own, from) else {
             return Err(signed_elsewhere(keys));
         };
         let why = read.title(crate::contract::os().tongue());
@@ -213,8 +221,7 @@ impl Elsewhere {
             op: signing.body.clone(),
             why: why.unwrap_or_else(|| signing.target.clone()),
             signers: vec![own],
-            from: crate::runtime::roster::link_to(node.seat()?.chain(), &signing.program, None)
-                .unwrap_or_default(),
+            from,
         };
         Ok(Some(Self {
             approvals: approvals.clone(),
@@ -224,16 +231,18 @@ impl Elsewhere {
 
     /// Asks for it by the key seated here, and answers the view that it is signed elsewhere.
     async fn ask(self, node: &Node, program: &'static str) -> wire::Error {
+        let asked = approvals_trait::Op::AskToSign(self.asked);
         let call = methods::Call {
             target: self.approvals,
-            body: abi::encode(&approvals_trait::Op::AskToSign(self.asked)),
+            body: Sealed::of::<approvals_trait::Op>(&asked).bytes(),
         };
         let held = outbox::hold(node.clone(), program, call, None).await;
         let submitted = held.and_then(|held| wire::decode(&held).map_err(malformed));
         match submitted {
             Ok(methods::Submitted::Refused { refusal, .. }) | Err(refusal) => refusal,
             Ok(methods::Submitted::Applied { .. } | methods::Submitted::InDoubt { .. }) => {
-                refused_elsewhere(&crate::sentences::it_waits_on_your_other_device)
+                let waits = &crate::sentences::it_waits_on_your_other_device;
+                refused(refusal::ASKED_ELSEWHERE, waits)
             }
         }
     }
