@@ -28,7 +28,7 @@
 //! shell ([`changes_channel`]). A shell of one screen shows the front of the queue; one of several
 //! windows shows each ask where its view stands ([`askers`]), a window's oldest first, in its
 //! dialog (`shell/layers/overlays/consent.rs`; under touch, a sheet), answering
-//! [`answer`] with the person's Approve or Cancel. Cancel, or the dialog
+//! [`answer`] with the person's Confirm or Cancel. Cancel, or the dialog
 //! closed any other way, refuses the view `consent_refused`; nothing is signed. One op's ask waits
 //! per view at a time: a second while one waits is refused as it would be queued ([`queue_in`]). That
 //! one, and one with no window to ask in ([`let_go`]), is refused `not_asked`, so a view never takes
@@ -37,9 +37,11 @@ use crate::locale::InEach;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
+mod apps;
 #[cfg(feature = "ui")]
 mod card;
 mod words;
+pub use apps::{Itself, called};
 #[cfg(feature = "ui")]
 pub use card::{Hand, card, counts};
 pub use words::{
@@ -51,7 +53,7 @@ pub use words::{
 /// yes. An ask lives only as long as its request: this dropped unanswered
 /// (the request refused after it was queued, its task aborted with its
 /// view torn down), the ask is withdrawn, and the shell told to sync the
-/// card (`changes_channel`), so no card stays up whose Approve goes
+/// card (`changes_channel`), so no card stays up whose Confirm goes
 /// nowhere.
 pub struct Told(tokio::sync::oneshot::Receiver<bool>);
 
@@ -198,7 +200,7 @@ pub fn words_of(id: u64) -> Option<InEach<Card>> {
         .map(|ask| ask.words.clone())
 }
 
-/// The person's answer to ask `id`: Approve (`true`) lets the op's task go
+/// The person's answer to ask `id`: Confirm (`true`) lets the op's task go
 /// on to sign, anything else refuses it. An id nothing waits under is
 /// one already answered, and nothing happens. Answers whether another
 /// ask waits.

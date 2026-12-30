@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use super::super::super::consent;
+use super::super::confirming;
 use super::super::labels::labels;
 use super::*;
 use crate::backend::guard::{self, By, Whose};
@@ -115,10 +116,18 @@ impl Asking {
             return Ok(None);
         }
         admitted.admit(node)?;
-        let description = description(node, &signing.target, signing.body.clone()).await;
-        let read = read(node, &signing, weighed.takes, by, description).await;
+        let (words, description) = futures::future::join(
+            confirming::words(node, &signing.target, signing.body.clone(), signing.own),
+            description(node, &signing.target, signing.body.clone()),
+        )
+        .await;
+        let read = consent::Read {
+            words,
+            description,
+            ..read(node, &signing, weighed.takes, by).await
+        };
         let elsewhere = Elsewhere::of(node, &signing, &read)?;
-        let names = names(node, signing.identity(), signing.own, [&read]).await;
+        let names = names(node, signing.own, [&signing], [&read]).await;
         let program = asker.program;
         asker.show(signing.words(role, &read, &names)).await?;
         match elsewhere {
@@ -159,7 +168,7 @@ pub(super) async fn checked(
         By::TheSeat => Ok(None),
         By::Here(here) => {
             let name = signing.own.map(|own| names.of(own)).unwrap_or_default();
-            let signer = here.checked(&phrase!(approve_this_as_name, name)).await;
+            let signer = here.checked(&phrase!(confirm_this_as_name, name)).await;
             signer.map(Some).map_err(|why| guard::refused(&why.said()))
         }
         By::Elsewhere(keys) => Err(signed_elsewhere(keys)),
@@ -198,12 +207,11 @@ impl Elsewhere {
         let (Some(approvals), Some(own)) = (approvals, signing.own) else {
             return Err(signed_elsewhere(keys));
         };
-        let title = (read.description.as_ref()).map(|described| described.title.trim());
-        let why = title.filter(|title| !title.is_empty());
+        let why = read.title(crate::contract::os().tongue());
         let asked = approvals_trait::ToSign {
             program: signing.target.clone(),
             op: signing.body.clone(),
-            why: why.unwrap_or(&signing.target).to_owned(),
+            why: why.unwrap_or_else(|| signing.target.clone()),
             signers: vec![own],
             from: crate::runtime::roster::link_to(node.seat()?.chain(), &signing.program, None)
                 .unwrap_or_default(),
@@ -357,7 +365,14 @@ pub(in crate::runtime::kernel) fn allow(view: &mut View, id: u64, payload: &[u8]
     }
     let target = view.program_named(&target);
     let offices = view.connection.on.roster().offices();
-    let words = match consent::allowing(view.program, offices.as_ref(), &target) {
+    let on = view.connection.on.get();
+    let names = consent::Names {
+        apps: on
+            .map(|network| network.called([view.program, target.as_str()]))
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let words = match consent::allowing(view.program, offices.as_ref(), &target, &names) {
         Ok(Some(words)) if !view.allowed.holds(&target) => words,
         Ok(_) => return view.done(id),
         Err(why) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),
@@ -408,12 +423,12 @@ pub(super) async fn description(
         .flatten()
 }
 
+/// What the op takes away, what signs it, and the account it takes a key off; nothing yet of what the op says.
 pub(super) async fn read(
     node: &Node,
     signing: &consent::Signing,
     takes: consent::Takes,
     by: By,
-    description: Option<methods::Description>,
 ) -> consent::Read {
     let own = match signing.removes() {
         Some(_) => signing.own,
@@ -424,7 +439,8 @@ pub(super) async fn read(
         None => None,
     };
     consent::Read {
-        description,
+        words: Vec::new(),
+        description: None,
         filled: Vec::new(),
         takes,
         by,
@@ -432,14 +448,26 @@ pub(super) async fn read(
     }
 }
 
-/// What the network's programs call what a card speaks of, the person's own account with it. What its program names
-/// nothing for, or could not be asked of, is shown by its number or by the op's own word for it.
+/// What the network's programs call what a card speaks of: the person's own account, those and the items `reads` hold,
+/// and the apps the ops go between. What its program names nothing for, or could not be asked of, is shown by its number
+/// or by the op's own word for it.
 pub(super) async fn names<'a>(
     node: &Node,
-    identity: &str,
     own: Option<u64>,
+    signing: impl IntoIterator<Item = &'a consent::Signing>,
     reads: impl IntoIterator<Item = &'a consent::Read>,
 ) -> consent::Names {
+    let signing: Vec<_> = signing.into_iter().collect();
+    let identity = signing
+        .first()
+        .map_or(identity::PROGRAM, |first| first.identity());
+    let apps =
+        (signing.iter()).flat_map(|signing| [signing.program.as_str(), signing.target.as_str()]);
+    let apps = node
+        .on
+        .get()
+        .map(|network| network.called(apps))
+        .unwrap_or_default();
     let consent::Spoken {
         mut accounts,
         items,
@@ -458,6 +486,7 @@ pub(super) async fn names<'a>(
     consent::Names {
         accounts,
         items: items.into_iter().collect(),
+        apps,
     }
 }
 

@@ -1,15 +1,18 @@
 //! What a consent card says, in the order every device shows it: what a yes does, what follows from it, whose words
-//! those are, the facts, the verb. What an op takes away is said in the words of the program it goes to
-//! (`describe::WARNING_SECTION`), an account in them by its name. The app reads identity's ops itself in three places. Two
-//! need what no pure module sees, the account and the asking view: to name a key leaving the person's own account, and
-//! to leave a view's own device entry unasked. The third reads the op alone: a block asks no role card, since it takes
-//! nothing from anyone, the view asks before it, and Settings undoes it.
+//! those are, the facts, the verb. An op is told in the words of the program it goes to: what it takes away first
+//! (`describe::WARNING_SECTION`), else what it changes, as that program says it now (the `confirming` trait), else by
+//! that program's description of it, each field a row. What tells a right request from a wrong one stands on the card's
+//! face; the ids, hashes and sizes behind it fold ([`Card::exact`]). The app reads identity's ops itself in three
+//! places. Two need what no pure module sees, the account and the asking view: to name a key leaving the person's own
+//! account, and to leave a view's own device entry unasked. The third reads the op alone: a block asks no role card,
+//! since it takes nothing from anyone, the view asks before it, and Settings undoes it.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::is_in_office;
 use crate::backend::guard::{self, By};
 use crate::locale::{InEach, Phrase, Tongue, Words};
 use crate::runtime::devices::{Device, Grantee};
+use confirming_trait::Said;
 use view_wire::methods::PersonCheck;
 
 /// A card in one language.
@@ -22,6 +25,9 @@ pub struct Card {
     /// Whose words the two are, where they are not the app's.
     pub source: Option<Words>,
     pub facts: Vec<Fact>,
+    /// What stands behind those facts and nobody reads by eye, folded until the person opens it: the op in full and the
+    /// ids of the programs it goes between.
+    pub exact: Vec<Fact>,
     /// The no beside the verb, where it is more than Cancel.
     pub refuse: Option<Words>,
     pub verb: Words,
@@ -71,7 +77,7 @@ pub struct Signing {
 /// The office an op goes to, asked for a view whose own program is in none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoleAsk {
-    Vote,
+    Network,
     Account,
     Other,
 }
@@ -89,6 +95,8 @@ pub enum Takes {
 
 /// What an op's card is worded from once the target has been asked.
 pub struct Read {
+    /// What the target says it changes, in each language it has words for it in. Empty where it has none.
+    pub words: Vec<Said>,
     /// The target's description of the op, where it gives one.
     pub description: Option<describe::Description>,
     /// The described fields an earlier step of a bulk fills in, each with that step's index.
@@ -97,6 +105,25 @@ pub struct Read {
     /// What signs it after the yes.
     pub by: By,
     pub account: Held,
+}
+
+impl Read {
+    /// What the op changes, in one line a person can read: by its target's words in `t`, else by its description.
+    pub fn title(&self, t: Tongue) -> Option<String> {
+        let worded = self.worded(t).map(|words| &words.title);
+        let title = worded.or(self.description.as_ref().map(|described| &described.title));
+        title
+            .map(|title| clip(title))
+            .filter(|title| !title.trim().is_empty())
+    }
+
+    /// The target's own words in `t`, or in English where it has none in that. `None` where it has none a person could
+    /// read.
+    fn worded(&self, t: Tongue) -> Option<&confirming_trait::Words> {
+        let said = |language: &str| self.words.iter().find(|said| said.language == language);
+        let words = &said(t.language()).or_else(|| said("en"))?.words;
+        (!clip(&words.title).trim().is_empty()).then_some(words)
+    }
 }
 
 /// The person's account, for an op that removes a key of it ([`Signing::removes`]).
@@ -149,12 +176,13 @@ impl Spoken {
     }
 }
 
-/// What the network's programs call what a card speaks of: identity its accounts, and the program that keeps an item
-/// that item.
+/// What the network's programs call what a card speaks of: identity its accounts, the program that keeps an item that
+/// item, and each app itself ([`super::called`]).
 #[derive(Clone, Debug, Default)]
 pub struct Names {
     pub accounts: BTreeMap<u64, String>,
     pub items: BTreeMap<String, BTreeMap<Vec<String>, String>>,
+    pub apps: BTreeMap<String, InEach<Words>>,
 }
 
 impl Names {
@@ -164,6 +192,11 @@ impl Names {
 
     fn of_item(&self, program: &str, path: &[String]) -> Option<String> {
         named(self.items.get(program).and_then(|items| items.get(path)))
+    }
+
+    fn of_app(&self, program: &str, t: Tongue) -> Words {
+        let called = self.apps.get(program).map(|called| called.said(t).clone());
+        called.unwrap_or_else(|| Words::as_is(program.to_owned()))
     }
 }
 
@@ -196,7 +229,7 @@ impl Signing {
             return None;
         }
         Some(match role {
-            abi::role::VALIDATORS => RoleAsk::Vote,
+            abi::role::VALIDATORS => RoleAsk::Network,
             abi::role::IDENTITY => RoleAsk::Account,
             _ => RoleAsk::Other,
         })
@@ -227,72 +260,122 @@ impl Signing {
     /// What the op takes away, where it can be told in words.
     fn loss(&self, t: Tongue, read: &Read, names: &Names) -> Option<Card> {
         if let Some(removed) = Removed::of(self, read) {
-            return Some(removed.said(t, self, &read.by, names));
+            return Some(removed.said(t, self, read, names));
         }
-        let (head, mut body) = taken(&read.takes, t, names)?;
+        let (head, follows) = taken(&read.takes, t, names)?;
+        let worded = Told::worded(t, read, names).unwrap_or_default();
+        let mut body = vec![follows];
+        body.extend(worded.follows);
         if let By::Elsewhere(_) = read.by {
-            body = Words::joined([body, meant(t, &read.by)], " ");
+            body.push(meant(t, &read.by));
         }
-        let asked = (self.program != self.target).then(|| asked_by(t, &self.program));
         Some(Card {
             head,
-            body,
-            source: Some(source(t, &self.program, &self.target)),
-            facts: asked.into_iter().chain([self.signs(t, names)]).collect(),
+            body: in_lines(body),
+            source: Some(say!(
+                t,
+                in_words_of_app,
+                app = names.of_app(&self.target, t)
+            )),
+            facts: (worded.facts.into_iter())
+                .chain(self.whose(t, names))
+                .collect(),
+            exact: self.exact(t, read, names),
             refuse: None,
-            verb: approve(t, &read.by),
+            verb: confirm(t, &read.by),
             danger: true,
         })
     }
 
-    /// The op by its target's description, since nothing says what it takes away.
+    /// The op by what it does, since nothing says what it takes away.
     fn asked(&self, t: Tongue, role: Option<RoleAsk>, read: &Read, names: &Names) -> Card {
-        let program = identifier(say!(t, program), self.target.clone());
-        let operation = operation(t, read, self.body.len(), names);
-        let mut facts = vec![
-            fact(say!(t, operation), Words::joined(operation, "\n")),
-            program,
-        ];
+        let told = self.told(t, role, read, names);
         let danger = read.takes != Takes::Nothing;
-        let counts = read.by != By::TheSeat;
-        let says_who_asks = danger || counts;
-        if says_who_asks {
-            facts.push(asked_by(t, &self.program));
+        let (head, does) = match danger {
+            true => {
+                let does = (read.title(t)).map(|_| fact(say!(t, operation), told.head));
+                (say!(t, app_could_not_read_what), does)
+            }
+            false => (told.head, None),
+        };
+        let mut body = told.follows;
+        let says_enough = !body.is_empty() && !danger && read.by == By::TheSeat;
+        if !says_enough {
+            body.push(meant(t, &read.by));
         }
-        facts.push(self.signs(t, names));
         Card {
-            head: match danger {
-                true => say!(t, app_could_not_read_what),
-                false => self.asks(t, role, &read.by, names),
-            },
-            body: meant(t, &read.by),
+            head,
+            body: in_lines(body),
             source: None,
-            facts,
+            facts: (does.into_iter())
+                .chain(told.facts)
+                .chain(self.whose(t, names))
+                .collect(),
+            exact: self.exact(t, read, names),
             refuse: None,
-            verb: approve(t, &read.by),
+            verb: confirm(t, &read.by),
             danger,
         }
     }
 
-    /// What an op that takes nothing away is asked as.
-    fn asks(&self, t: Tongue, role: Option<RoleAsk>, by: &By, names: &Names) -> Words {
-        if let (By::Here(_) | By::Elsewhere(_), Some(own)) = (by, self.own) {
-            return say!(t, do_this_as_name, name = names.of(own));
+    /// What the op does, as its target says it, else as its target describes it, else that the app cannot read it.
+    fn told(&self, t: Tongue, role: Option<RoleAsk>, read: &Read, names: &Names) -> Told {
+        if let Some(worded) = Told::worded(t, read, names) {
+            return worded;
         }
-        let (program, target) = (&self.program, &self.target);
-        match role {
-            Some(RoleAsk::Vote) => say!(t, program_asks_to_act_on, program),
-            Some(RoleAsk::Account) => say!(t, program_asks_to_change_your, program),
-            Some(RoleAsk::Other) | None => say!(t, program_asks_to_act_in, program, target),
+        let mut facts = match read.description {
+            Some(_) => fields(t, read, names),
+            None => vec![unreadable(t, self.body.len())],
+        };
+        facts.push(fact(say!(t, app), names.of_app(&self.target, t)));
+        Told {
+            head: (read.title(t)).map_or_else(|| self.asks(t, role, names), Words::as_is),
+            follows: Vec::new(),
+            facts,
         }
     }
 
-    fn signs(&self, t: Tongue, names: &Names) -> Fact {
-        let signer = match self.own {
+    /// What an op that nothing describes is asked as.
+    fn asks(&self, t: Tongue, role: Option<RoleAsk>, names: &Names) -> Words {
+        let called = |program: &str| names.of_app(program, t);
+        let (app, target) = (called(&self.program), called(&self.target));
+        match role {
+            Some(RoleAsk::Network) => say!(t, app_asks_to_change_this_network, app),
+            Some(RoleAsk::Account) => say!(t, app_asks_to_change_your_account, app),
+            Some(RoleAsk::Other) | None => say!(t, app_asks_to_act_in_target, app, target),
+        }
+    }
+
+    /// Which app asks, and the account that would act.
+    fn whose(&self, t: Tongue, names: &Names) -> [Fact; 2] {
+        let account = match self.own {
             Some(own) => Words::as_is(names.of(own)),
             None => say!(t, this_device),
         };
-        fact(say!(t, signs_as), signer)
+        [
+            fact(say!(t, asked_by), names.of_app(&self.program, t)),
+            fact(say!(t, account), account),
+        ]
+    }
+
+    /// The op as its target describes it, and the programs it goes between by their ids.
+    fn exact(&self, t: Tongue, read: &Read, names: &Names) -> Vec<Fact> {
+        let mut exact = self.in_full(t, read, names);
+        exact.push(identifier(say!(t, asked_by), self.program.clone()));
+        exact
+    }
+
+    fn in_full(&self, t: Tongue, read: &Read, names: &Names) -> Vec<Fact> {
+        let mut full = match &read.description {
+            Some(described) => {
+                let title = Words::as_is(clip(&described.title));
+                vec![fact(say!(t, operation), title)]
+            }
+            None => vec![unreadable(t, self.body.len())],
+        };
+        full.extend(fields(t, read, names));
+        full.push(identifier(say!(t, sent_to), self.target.clone()));
+        full
     }
 
     fn identity_op(&self) -> Option<identity::Op> {
@@ -341,9 +424,53 @@ impl Signing {
     }
 }
 
-fn approve(t: Tongue, by: &By) -> Words {
+/// What an op does, as a card's face or one step's row tells it.
+#[derive(Default)]
+struct Told {
+    /// What changes.
+    head: Words,
+    /// What else has to happen first, and what follows, a sentence each.
+    follows: Vec<Words>,
+    facts: Vec<Fact>,
+}
+
+impl Told {
+    /// In the target's own words, where it has some. The op is the view's, so what they quote of it is [`clip`]ped.
+    fn worded(t: Tongue, read: &Read, names: &Names) -> Option<Self> {
+        let words = read.worded(t)?;
+        let shown = |text: &String| Words::as_is(clip(text));
+        let mut facts: Vec<Fact> = (words.facts.iter())
+            .map(|said| fact(shown(&said.label), shown(&said.value)))
+            .collect();
+        if !words.is_whole {
+            facts.extend(fields(t, read, names));
+        }
+        Some(Self {
+            head: shown(&words.title),
+            follows: words.follows.iter().map(shown).collect(),
+            facts,
+        })
+    }
+
+    /// One step among several: what it does, what follows, then its facts on one line.
+    fn in_a_row(self) -> Words {
+        let facts =
+            (self.facts.into_iter()).map(|fact| Words::joined([fact.label, fact.value], ": "));
+        let facts = Words::joined(facts, " · ");
+        let follows = Words::joined(self.follows, " ");
+        in_lines([self.head, follows, facts])
+    }
+}
+
+/// A line each, for those that say something.
+fn in_lines(said: impl IntoIterator<Item = Words>) -> Words {
+    let said = said.into_iter().filter(|line| !line.is_empty());
+    Words::joined(said, "\n")
+}
+
+fn confirm(t: Tongue, by: &By) -> Words {
     let check = match by {
-        By::TheSeat => return say!(t, approve),
+        By::TheSeat => return say!(t, confirm),
         By::Here(guard) => guard.check,
         By::Elsewhere(keys) => {
             return match asked_there(keys).as_slice() {
@@ -353,9 +480,9 @@ fn approve(t: Tongue, by: &By) -> Words {
         }
     };
     match check {
-        PersonCheck::Face => say!(t, approve_with_face_id),
-        PersonCheck::Finger => say!(t, approve_with_touch_id),
-        PersonCheck::Passkey => say!(t, approve_with_a_passkey),
+        PersonCheck::Face => say!(t, confirm_with_face_id),
+        PersonCheck::Finger => say!(t, confirm_with_touch_id),
+        PersonCheck::Passkey => say!(t, confirm_with_a_passkey),
     }
 }
 
@@ -367,7 +494,7 @@ fn asked_there(keys: &[String]) -> Vec<&String> {
 
 fn meant(t: Tongue, by: &By) -> Words {
     match by {
-        By::TheSeat => say!(t, approve_only_if_you_meant),
+        By::TheSeat => say!(t, confirm_only_if_you_meant),
         By::Here(guard) => match guard.check {
             PersonCheck::Face => say!(t, it_takes_your_face_each_time),
             PersonCheck::Finger => say!(t, it_takes_your_fingerprint_each_time),
@@ -378,18 +505,6 @@ fn meant(t: Tongue, by: &By) -> Words {
             guard::elsewhere(&keys).said(t)
         }
     }
-}
-
-/// Whose words a warning is, and that the same program asks where it does.
-fn source(t: Tongue, program: &str, target: &str) -> Words {
-    match program == target {
-        true => say!(t, asked_and_described_by_program, target),
-        false => say!(t, in_words_of_program_target, target),
-    }
-}
-
-fn asked_by(t: Tongue, program: &str) -> Fact {
-    identifier(say!(t, asked_by), program.to_owned())
 }
 
 /// The target's own lines for what the op takes away, in the card's language where it says them in that. `None` where
@@ -413,24 +528,41 @@ fn taken(takes: &Takes, t: Tongue, names: &Names) -> Option<(Words, Words)> {
     Some((Words::as_is(head), Words::as_is(follows)))
 }
 
-/// The op in its target's own description: a line for its title, then one for each field. Its size where it describes
-/// nothing (no module, bytes it cannot read, the node not reached). The op is the view's: every title, label and value
-/// is [`clip`]ped.
-fn operation(t: Tongue, read: &Read, len: usize, names: &Names) -> Vec<Words> {
-    let Some(described) = &read.description else {
-        return vec![say!(t, bytes_app_cannot_read, count = len)];
-    };
+/// The fields of the target's description of the op, a row each. The op is the view's: every label and value is
+/// [`clip`]ped.
+fn fields(t: Tongue, read: &Read, names: &Names) -> Vec<Fact> {
     let filled: BTreeMap<usize, u32> = read.filled.iter().copied().collect();
-    let fields = described.fields.iter().enumerate().map(|(at, field)| {
+    let described = read
+        .description
+        .iter()
+        .flat_map(|described| &described.fields);
+    let row = |(at, field): (usize, &describe::Field)| {
         let shown = match filled.get(&at) {
             Some(step) => say!(t, result_of_step_step, step = step + 1),
             None => Words::as_is(clip(&value(&field.value, t, names))),
         };
-        Words::joined([Words::as_is(clip(&field.label)), shown], ": ")
-    });
-    std::iter::once(Words::as_is(clip(&described.title)))
-        .chain(fields)
-        .collect()
+        Fact {
+            mono: is_identifier(&field.value),
+            ..fact(Words::as_is(clip(&field.label)), shown)
+        }
+    };
+    described.enumerate().map(row).collect()
+}
+
+fn is_identifier(value: &describe::Value) -> bool {
+    use describe::Value;
+    matches!(
+        value,
+        Value::Program(_) | Value::Key(_) | Value::Hash(_) | Value::Bytes { .. }
+    )
+}
+
+/// An op nothing describes: no module, bytes the module cannot read, or the node not reached.
+fn unreadable(t: Tongue, len: usize) -> Fact {
+    fact(
+        say!(t, operation),
+        say!(t, bytes_app_cannot_read, count = len),
+    )
 }
 
 /// A key leaving the person's own account, as the account holds it.
@@ -481,7 +613,7 @@ impl Removed {
         })
     }
 
-    fn said(self, t: Tongue, signing: &Signing, by: &By, names: &Names) -> Card {
+    fn said(self, t: Tongue, signing: &Signing, read: &Read, names: &Names) -> Card {
         let label = &self.label;
         let remove = say!(t, remove);
         let (head, body, verb) = match self.standing {
@@ -501,21 +633,22 @@ impl Removed {
                 say!(t, agree),
             ),
         };
+        let by = &read.by;
         let (body, verb) = match by {
             By::TheSeat => (body, verb),
-            By::Here(_) => (body, approve(t, by)),
-            By::Elsewhere(_) => (Words::joined([body, meant(t, by)], " "), approve(t, by)),
+            By::Here(_) => (body, confirm(t, by)),
+            By::Elsewhere(_) => (in_lines([body, meant(t, by)]), confirm(t, by)),
         };
+        let key = [
+            identifier(say!(t, fingerprint), self.fingerprint),
+            fact(say!(t, added), date(t, self.added_at)),
+        ];
         Card {
             head,
             body,
             source: None,
-            facts: vec![
-                identifier(say!(t, fingerprint), self.fingerprint),
-                fact(say!(t, added), date(t, self.added_at)),
-                asked_by(t, &signing.program),
-                signing.signs(t, names),
-            ],
+            facts: key.into_iter().chain(signing.whose(t, names)).collect(),
+            exact: signing.exact(t, read, names),
             refuse: None,
             verb,
             danger: true,
@@ -542,6 +675,7 @@ pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
             body: say!(t, screen_is_screen_network_sends, screen, network, named),
             source: None,
             facts: vec![identifier(say!(t, program), view.program.clone())],
+            exact: Vec::new(),
             refuse: Some(say!(t, dont_allow)),
             verb: say!(t, allow),
             danger: false,
@@ -562,6 +696,7 @@ pub fn opening(asking: &str, kept_by: &str, what: &str) -> InEach<Card> {
             body: say!(t, program_gets_what_is_in_it, program),
             source: None,
             facts: vec![identifier(say!(t, program), asking.to_owned())],
+            exact: Vec::new(),
             refuse: None,
             verb: say!(t, open),
             danger: false,
@@ -577,81 +712,96 @@ pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> Words {
 }
 
 /// Every step of every act on one card: what any of them takes away first, then all of them in order. The steps of an
-/// act land together or not at all, and each act by itself. What signs them is `by`.
+/// act land together or not at all, and each act by itself. What signs them is `by`. A step alone is asked as its op is.
 pub fn bulk(first: &Signing, steps: &[Step], by: &By, names: &Names) -> InEach<Card> {
-    InEach::made(|t| together(t, first, steps, by, names))
+    InEach::made(|t| match steps {
+        [alone] => alone.signing.said(t, alone.role, alone.read, names),
+        _ => together(t, first, steps, by, names),
+    })
 }
 
 fn together(t: Tongue, first: &Signing, steps: &[Step], by: &By, names: &Names) -> Card {
     let acts = steps.last().map_or(0, |step| step.act + 1);
-    let told: Vec<(Card, bool)> = (steps.iter())
-        .map(|step| match step.signing.loss(t, step.read, names) {
-            Some(loss) => (loss, true),
-            None => (step.signing.asked(t, step.role, step.read, names), false),
-        })
+    let is_one_act = acts <= 1;
+    let lost: Vec<Option<Card>> = (steps.iter())
+        .map(|step| step.signing.loss(t, step.read, names))
         .collect();
-    let danger = told.iter().any(|(card, _)| card.danger);
-    let shown = || (told.iter().map(|(card, _)| card)).filter(|card| card.danger == danger);
-    let mut follows = each_once(shown().map(|card| &card.body));
-    let lands = match acts {
-        0 | 1 => say!(t, they_land_together_or_none),
-        _ => say!(t, each_goes_by_itself),
+    let warned = |(step, lost): (&Step, &Option<Card>)| match (lost, &step.read.takes) {
+        (Some(lost), _) => Some(lost.clone()),
+        (None, Takes::Nothing) => None,
+        (None, _) => Some(step.signing.asked(t, step.role, step.read, names)),
     };
-    let apart = follows.len() != 1;
+    let warned: Vec<Card> = steps.iter().zip(&lost).filter_map(warned).collect();
+    let danger = !warned.is_empty();
+    let mut body = each_once(warned.iter().map(|card| &card.body));
+    let apart = body.len() > 1;
     if apart {
-        follows.clear();
+        body.clear();
     }
-    follows.push(lands);
-    let whats: Vec<Words> = (steps.iter().zip(&told))
-        .map(|(step, (card, loss))| {
-            let what = match (loss, apart) {
-                (true, true) => Words::joined([card.head.clone(), card.body.clone()], ". "),
-                (true, false) => card.head.clone(),
-                (false, _) => {
-                    let operation = operation(t, step.read, step.signing.body.len(), names);
-                    Words::joined(operation, " · ")
-                }
-            };
-            let target = Words::as_is(format!("({})", step.signing.target));
-            Words::joined([what, target], " ")
-        })
-        .collect();
-    let mut facts: Vec<Fact> = match acts {
-        0 | 1 => (whats.into_iter().enumerate())
-            .map(|(at, what)| fact(say!(t, step_at, at = at + 1), what))
-            .collect(),
-        _ => (0..acts)
-            .map(|act| {
-                let of_it = steps.iter().zip(&whats).filter(|(step, _)| step.act == act);
-                let does = of_it.map(|(_, what)| what.clone());
-                let label = Words::as_is((act + 1).to_string());
-                fact(label, Words::joined(does, "\n"))
-            })
-            .collect(),
-    };
-    let (program, count) = (&first.program, steps.len());
-    let counts = *by != By::TheSeat;
-    let head = match (danger, counts) {
-        (true, _) => Words::joined(each_once(shown().map(|card| &card.head)), "\n"),
-        (false, true) => first.asks(t, None, by, names),
-        (false, false) => say!(t, program_asks_to_run_count, program, count),
-    };
-    let sources = each_once(shown().filter_map(|card| card.source.as_ref()));
-    let own = source(t, program, program);
-    let says_who_asks = (danger || counts) && !sources.contains(&own);
-    if says_who_asks {
-        facts.push(asked_by(t, program));
+    let asks_who_is_there = !danger && *by != By::TheSeat;
+    if asks_who_is_there {
+        body.push(meant(t, by));
     }
-    facts.push(first.signs(t, names));
+    body.push(match is_one_act {
+        true => say!(t, all_of_them_are_done),
+        false => say!(t, each_goes_by_itself),
+    });
+    let does = |(step, lost): (&Step, &Option<Card>)| {
+        let told = match lost {
+            Some(card) => Told {
+                head: card.head.clone(),
+                follows: apart.then(|| card.body.clone()).into_iter().collect(),
+                facts: Told::worded(t, step.read, names).unwrap_or_default().facts,
+            },
+            None => step.signing.told(t, step.role, step.read, names),
+        };
+        told.in_a_row()
+    };
+    let does: Vec<Words> = steps.iter().zip(&lost).map(does).collect();
+    let in_full = |step: &Step| {
+        let full = step.signing.in_full(t, step.read, names).into_iter();
+        in_lines(full.map(|fact| Words::joined([fact.label, fact.value], ": ")))
+    };
+    let mut exact = rows(t, steps, &steps.iter().map(in_full).collect::<Vec<_>>());
+    exact.push(identifier(say!(t, asked_by), first.program.clone()));
+    let app = names.of_app(&first.program, t);
+    let head = match (danger, is_one_act) {
+        (true, _) => in_lines(each_once(warned.iter().map(|card| &card.head))),
+        (false, true) => say!(t, app_does_count_things_at_once, app, count = steps.len()),
+        (false, false) => say!(t, app_does_count_things_each, app, count = acts),
+    };
+    let sources = each_once(warned.iter().filter_map(|card| card.source.as_ref()));
+    let mut facts = rows(t, steps, &does);
+    facts.extend(first.whose(t, names));
     Card {
         head,
-        body: Words::joined(follows, " "),
-        source: (!sources.is_empty()).then(|| Words::joined(sources, "\n")),
+        body: in_lines(body),
+        source: (!sources.is_empty()).then(|| in_lines(sources)),
         facts,
+        exact,
         refuse: None,
-        verb: approve(t, by),
+        verb: confirm(t, by),
         danger,
     }
+}
+
+/// `said` of each step, a row a step where they are one act's, else a row an act.
+fn rows(t: Tongue, steps: &[Step], said: &[Words]) -> Vec<Fact> {
+    let acts = steps.last().map_or(0, |step| step.act + 1);
+    if acts <= 1 {
+        let row = |(at, said): (usize, &Words)| fact(say!(t, step_at, at = at + 1), said.clone());
+        return said.iter().enumerate().map(row).collect();
+    }
+    let of_act = |act: usize| {
+        let its = steps
+            .iter()
+            .zip(said)
+            .filter(move |(step, _)| step.act == act);
+        in_lines(its.map(|(_, said)| said.clone()))
+    };
+    (0..acts)
+        .map(|act| fact(Words::as_is((act + 1).to_string()), of_act(act)))
+        .collect()
 }
 
 fn each_once<'a>(said: impl Iterator<Item = &'a Words>) -> Vec<Words> {
@@ -704,6 +854,7 @@ pub fn allowing(
     program: &str,
     offices: Option<&abi::Roles>,
     target: &str,
+    names: &Names,
 ) -> Result<Option<InEach<Card>>, String> {
     if is_in_office(program, offices) || !is_in_office(target, offices) {
         return Ok(None);
@@ -715,12 +866,21 @@ pub fn allowing(
         return Err(format!("{target}'s ops are confirmed one by one"));
     }
     Ok(Some(InEach::made(|t| Card {
-        head: say!(t, program_asks_to_act_in_target, program, target),
+        head: say!(
+            t,
+            app_asks_to_act_in_target_unasked,
+            app = names.of_app(program, t),
+            target = names.of_app(target, t)
+        ),
         body: say!(t, until_its_window_closes, meaning = meant(t, &By::TheSeat)),
         source: None,
         facts: Vec::new(),
+        exact: vec![
+            identifier(say!(t, asked_by), program.to_owned()),
+            identifier(say!(t, sent_to), target.to_owned()),
+        ],
         refuse: None,
-        verb: approve(t, &By::TheSeat),
+        verb: confirm(t, &By::TheSeat),
         danger: false,
     })))
 }
@@ -733,6 +893,7 @@ pub fn outside_grant(session: &str, (name, what): (Phrase, Phrase)) -> InEach<Ca
         body: say!(t, until_you_revoke_it_in),
         source: None,
         facts: vec![fact(name.said(t), what.said(t))],
+        exact: Vec::new(),
         refuse: None,
         verb: say!(t, allow),
         danger: false,
@@ -744,7 +905,7 @@ const MAX_VALUE: usize = 160;
 const BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 
 /// On one line, a space where a line broke: two sentences on two lines never run into one word.
-fn clip(text: &str) -> String {
+pub(super) fn clip(text: &str) -> String {
     let lines: Vec<&str> = (text.split(BREAKS))
         .filter(|line| !line.is_empty())
         .collect();

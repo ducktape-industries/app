@@ -154,7 +154,7 @@ pub fn printed(tongue: Tongue) -> Printed {
             crate::sentences::load_of_chat,
             crate::sentences::load_of_pages,
             crate::sentences::load_of_files,
-            crate::sentences::load_of_votes,
+            crate::sentences::load_of_approvals,
             crate::sentences::load_of_code,
             crate::sentences::load_of_tasks,
         ]),

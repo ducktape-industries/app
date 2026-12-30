@@ -1026,6 +1026,7 @@ fn stops() -> InEach<consent::Card> {
         ),
     ]));
     let read = consent::Read {
+        words: Vec::new(),
         description: None,
         filled: Vec::new(),
         takes,
@@ -1034,23 +1035,24 @@ fn stops() -> InEach<consent::Card> {
     };
     let names = consent::Names {
         accounts: [(7, "ada".into()), (12, "scout".into())].into(),
-        items: Default::default(),
+        ..Default::default()
     };
     signing.words(None, &read, &names)
 }
 
-const STOPS: [&str; 7] = [
+const STOPS: [&str; 8] = [
     "scout stops for good",
     "Nothing brings it back.",
-    "In the words of the program identity",
+    "In the words of identity",
     "Asked by: chat",
-    "Signs as: ada",
+    "Account: ada",
+    "Exact values",
     "Cancel",
-    "Approve",
+    "Confirm",
 ];
 
-/// The dialog and the phone's sheet say the same words in the same order, and change language with the app while they
-/// are up.
+/// The dialog and the phone's sheet say the same words in the same order, open the exact values at a press, and change
+/// language with the app while they are up.
 #[gpui_kit::test]
 fn a_card_says_the_same_on_every_device_and_in_the_apps_language(cx: &mut TestAppContext) {
     for touch in [false, true] {
@@ -1076,13 +1078,15 @@ fn a_card_says_the_same_on_every_device_and_in_the_apps_language(cx: &mut TestAp
         on_card.sort_unstable();
         let read: Vec<&str> = on_card.into_iter().map(|(_, _, name)| name).collect();
         assert_eq!(read, STOPS, "touch {touch}");
+        let folded = bar_button(&mut native, "consent-exact");
+        native.simulate_click(folded, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+        let opens = shows(&mut native, "Sent to: identity");
+        assert!(opens, "touch {touch}: a press opens the exact values");
+        assert!(consent::front().is_some(), "and answers nothing");
         native.update(|_, cx| ducktape_host::locale::choose(Some("ko"), cx));
         native.run_until_parked();
-        for said in [
-            "scout 계정이 영구히 멈춥니다",
-            "요청한 프로그램: chat",
-            "승인",
-        ] {
+        for said in ["scout 계정이 영구히 멈춥니다", "요청한 앱: chat", "확인"] {
             assert!(shows(&mut native, said), "touch {touch}: {said}");
         }
         drop(told);

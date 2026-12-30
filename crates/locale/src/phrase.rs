@@ -129,6 +129,19 @@ impl Phrase {
         }
     }
 
+    /// Each text it can be read as, whatever language its reader has: in those the app brings, and for a text a view's
+    /// manifest shows in those the view brings as well.
+    pub fn in_any_language(&self) -> Vec<Text> {
+        let read = BRINGS.into_iter();
+        let read = read.map(|tag| self.text(Tongue::brought(tag)));
+        let brought = match &self.0 {
+            Says::Shown(_, pack) => pack.lines.as_slice(),
+            _ => &[],
+        };
+        let brought = brought.iter().map(|(_, line)| line.clone().into());
+        read.chain(brought).collect()
+    }
+
     /// What it says in a log, and what a view's name, its group and what it makes are known and asked for by.
     pub fn english(&self) -> Words {
         self.said(Tongue::ENGLISH)

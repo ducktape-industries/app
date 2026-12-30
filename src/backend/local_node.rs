@@ -32,7 +32,7 @@ const KEY_UNTOLD: &str = "key-untold";
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const NO_FOLDER: Phrase = crate::sentences::there_is_no_such_folder;
 const RUNS_NONE: Phrase = crate::sentences::only_machine_running_this_node;
-const VOTES_NOT: Phrase = crate::sentences::this_computers_node_is_no;
+const VOTES_NOT: Phrase = crate::sentences::this_computer_does_not_keep;
 const HAS_A_NODE_RELEASE: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(

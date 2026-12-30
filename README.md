@@ -345,7 +345,12 @@ newest Linux archive of each channel.
   ships none is asked about before each of its ops), or a view whose
   program fills no office writes to an office's, a role that the network's `programs` says is one
   (`Query::Filled`; for a `programs` from before that query, each role `Query::Roles` answers; but not for identity's ops on that view's own device
-  entry, nor for its `Block` that blocks someone; the one that hears them again is asked). A card calls an
+  entry, nor for its `Block` that blocks someone; the one that hears them again is asked). A card says what
+  changes in the words of the program the op goes to, asked of it as the card is made (the `confirming` trait,
+  `crates/host/src/runtime/kernel/confirming.rs`), or by that program's description of the op where it has none,
+  and folds the ids, the hashes and the sizes under Exact values. It calls an app by the name its view gives
+  itself, with its id beside it unless that is a plain name known to be no other app's here
+  (`crates/host/src/runtime/consent/apps.rs`). It calls an
   account, and what a program keeps (a room, a policy), as the program that keeps it calls it now, asked by its
   `link_previews` (`crates/host/src/runtime/kernel/labels.rs`), or as the op alone says where it answers nothing.
   Only the person's own no is refused `consent_refused`; an op they could not be asked about, since another

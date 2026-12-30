@@ -594,7 +594,7 @@ pub async fn settled(
             match located.tx.receipt.map(|receipt| receipt.outcome) {
                 Some(abi::Outcome::Applied { output }) => Ok(output),
                 Some(abi::Outcome::Rejected(refusal)) => Err(Unlanded::Refused(refusal)),
-                None => Err(Unlanded::Unknown(phrase!(block_carried_op_but_its))),
+                None => Err(Unlanded::Unknown(phrase!(network_took_it_but_its))),
             }
         }
         Landed::Refused { refusal, .. } => Err(Unlanded::Refused(refusal)),

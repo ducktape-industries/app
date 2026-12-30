@@ -15,10 +15,6 @@
     "{at} failed: {why}",
     "{at} 작업에 실패했습니다: {why}"
   ],
-  "block_carried_op_but_its": [
-    "A block carried the op, but its node keeps no receipt.",
-    "블록에는 실렸지만 노드가 그 결과를 갖고 있지 않습니다."
-  ],
   "changes_socket_was_cut_code": [
     "the changes socket was cut ({code})",
     "변경을 받던 연결이 끊겼습니다({code})"
@@ -71,6 +67,10 @@
     "The network runs no {program}.",
     "네트워크에 {program, particle, 이/가} 없습니다."
   ],
+  "network_took_it_but_its": [
+    "The network took it, but its node keeps no record of what came of it.",
+    "네트워크에는 들어갔지만, 어떻게 됐는지 노드에 기록이 없습니다."
+  ],
   "networks_answer_went_missing_so": [
     "The network's answer went missing, so this may already be done. Look before you try it again.",
     "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요."
@@ -116,8 +116,8 @@
     "노드가 {status, particle, 으로/로} 답했습니다: {sentence}"
   ],
   "node_closed_connection_before_it": [
-    "the node closed the connection before it named a block",
-    "노드가 블록을 알리기 전에 연결을 닫았습니다."
+    "the node closed the connection before it said where the network stands",
+    "네트워크의 지금 상태를 알리기 전에 노드가 연결을 닫았습니다."
   ],
   "node_closed_session": [
     "the node closed the session",

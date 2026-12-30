@@ -24,6 +24,20 @@ struct Stand {
     person: TestPerson,
 }
 
+/// What the program an op goes to says of it, as the card asks it for the account the op would go as.
+fn worded(called: &program::implements::Called) -> confirming_trait::Reply {
+    let confirming_trait::Query::Words(sending) = abi::decode(&called.asked).unwrap();
+    assert_eq!((&*called.of, sending.by), ("confirming", Some(ACCOUNT)));
+    let words = confirming_trait::Words {
+        title: format!("Op {} counts", sending.op[0]),
+        follows: Vec::new(),
+        facts: Vec::new(),
+        is_whole: true,
+    };
+    let language = "en".to_owned();
+    confirming_trait::Reply::Words(vec![confirming_trait::Said { language, words }])
+}
+
 /// A node whose identity says that `everyday` is a key of the account, and that `guards` are its guards.
 fn knowing(everyday: Vec<u8>, guards: Vec<Key>) -> Mode {
     Mode::Reads(Arc::new(move |body| {
@@ -32,6 +46,9 @@ fn knowing(everyday: Vec<u8>, guards: Vec<Key>) -> Mode {
             panic!("asked signed")
         };
         let frame: noded::Frame = abi::decode(&frame).unwrap();
+        if let Some(called) = program::implements::Called::read(&frame.body.payload) {
+            return abi::encode(&abi::encode(&worded(&called)));
+        }
         let reply = match abi::decode(&frame.body.payload).unwrap() {
             identity::Query::Guards { account, .. } => {
                 assert_eq!(account, ACCOUNT);
@@ -205,13 +222,13 @@ fn what_counts_is_signed_by_the_key_that_checks_its_person_once_they_said_yes() 
     let mut stand = Stand::new("here", true, &["Recovery key"]);
     stand.submits(1, COUNTS);
     let (ask, card) = asked();
-    assert_eq!(card.head, "Do this as ada?");
-    assert_eq!(card.verb, "Approve with Face ID");
+    assert_eq!(card.head, "Op 1 counts", "in the words of the program");
+    assert_eq!(card.verb, "Confirm with Face ID");
     assert!(stand.person.asked().is_empty(), "the card comes first");
     assert!(!consent::answer(ask, true));
     let signers = stand.goes_out(1, |_| applied(vec![5]));
     assert_eq!(signers, [this_guard("here")]);
-    assert_eq!(stand.person.asked(), ["approve this as ada"], "once");
+    assert_eq!(stand.person.asked(), ["confirm this as ada"], "once");
     assert_eq!(outcome(&mut stand.view), (1, None));
 }
 
@@ -302,6 +319,7 @@ fn where_only_another_device_checks_the_person_the_yes_asks_for_it_there() {
     };
     assert_eq!(asked.program, COUNTS);
     assert_eq!((asked.op, asked.signers), (vec![1], vec![ACCOUNT]));
+    assert_eq!(asked.why, "Op 1 counts");
     let landed = methods::Submitted::Applied {
         frame: [0; 32],
         until: 9,
@@ -370,7 +388,7 @@ fn a_bulk_with_one_step_that_counts_is_signed_by_the_guard() {
     press(&mut stand.view);
     stand.asks::<methods::OpBulk>(1, &vec![step(PLAIN), step(COUNTS)]);
     let (ask, card) = asked();
-    assert_eq!(card.verb, "Approve with Face ID");
+    assert_eq!(card.verb, "Confirm with Face ID");
     assert!(!consent::answer(ask, true));
     let signers = stand.goes_out(1, |_| applied(abi::encode(&vec![Vec::<u8>::new(); 2])));
     assert_eq!(signers, [this_guard("bulk")]);

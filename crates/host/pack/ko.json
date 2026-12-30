@@ -1,4 +1,8 @@
 {
+  "account": [
+    "Account",
+    "계정"
+  ],
   "add_your_recovery_words": [
     "add your recovery words",
     "복구 단어 추가"
@@ -27,6 +31,10 @@
     "Agree",
     "동의"
   ],
+  "all_of_them_are_done": [
+    "All of them are done, or none is.",
+    "모두 되거나 하나도 되지 않습니다."
+  ],
   "allow": [
     "Allow",
     "허용"
@@ -51,9 +59,37 @@
     "{program}'s answer does not read: {fault}",
     "{program}의 답을 읽지 못했습니다: {fault}"
   ],
+  "app": [
+    "App",
+    "앱"
+  ],
+  "app_asks_to_act_in_target": [
+    "{app} asks to act in {target} as you",
+    "{app, particle, 이/가} 내 이름으로 {target}에서 작업하려고 합니다"
+  ],
+  "app_asks_to_act_in_target_unasked": [
+    "{app} asks to act in {target} as you without asking each time",
+    "{app, particle, 이/가} 매번 묻지 않고 내 이름으로 {target}에서 작업하려고 합니다"
+  ],
+  "app_asks_to_change_this_network": [
+    "{app} asks to change this network in your name",
+    "{app, particle, 이/가} 내 이름으로 이 네트워크를 바꾸려고 합니다"
+  ],
+  "app_asks_to_change_your_account": [
+    "{app} asks to change your account",
+    "{app, particle, 이/가} 내 계정을 바꾸려고 합니다"
+  ],
   "app_could_not_read_what": [
     "The app could not read what this takes away",
     "이 작업이 무엇을 없애는지 앱이 읽지 못했습니다"
+  ],
+  "app_does_count_things_at_once": [
+    "{app} does {count, plural, one {# thing} other {# things}} at once",
+    "{app, particle, 이/가} {count}가지를 한꺼번에 합니다"
+  ],
+  "app_does_count_things_each": [
+    "{app} does {count, plural, one {# thing} other {# things}}, one at a time",
+    "{app, particle, 이/가} {count}가지를 하나씩 합니다"
   ],
   "app_is_not_on_chain": [
     "The app is not on {chain}.",
@@ -74,30 +110,6 @@
   "app_stopped_looking_after_its": [
     "The app stopped looking after its nodes.",
     "앱이 더 이상 노드를 돌보지 않습니다."
-  ],
-  "approve": [
-    "Approve",
-    "승인"
-  ],
-  "approve_only_if_you_meant": [
-    "Approve only if you meant to.",
-    "의도한 일일 때만 승인하세요."
-  ],
-  "approve_this_as_name": [
-    "approve this as {name}",
-    "{name} 이름으로 승인"
-  ],
-  "approve_with_a_passkey": [
-    "Approve with a passkey",
-    "패스키로 승인"
-  ],
-  "approve_with_face_id": [
-    "Approve with Face ID",
-    "Face ID로 승인"
-  ],
-  "approve_with_touch_id": [
-    "Approve with Touch ID",
-    "Touch ID로 승인"
   ],
   "apr": [
     "Apr",
@@ -127,13 +139,9 @@
     "Ask whoever gave it to you for a new one.",
     "링크를 준 사람에게 새 링크를 받으세요."
   ],
-  "asked_and_described_by_program": [
-    "Asked and described by the program {target}",
-    "{target} 프로그램이 요청하고 설명한 내용입니다"
-  ],
   "asked_by": [
     "Asked by",
-    "요청한 프로그램"
+    "요청한 앱"
   ],
   "at_answered_but_this_nodes": [
     "{at} answered, but this node's key is not linked to it now.",
@@ -303,6 +311,30 @@
     "computer",
     "컴퓨터"
   ],
+  "confirm": [
+    "Confirm",
+    "확인"
+  ],
+  "confirm_only_if_you_meant": [
+    "Confirm only if you meant to.",
+    "의도한 일일 때만 확인을 누르세요."
+  ],
+  "confirm_this_as_name": [
+    "confirm this as {name}",
+    "{name} 이름으로 확인"
+  ],
+  "confirm_with_a_passkey": [
+    "Confirm with a passkey",
+    "패스키로 확인"
+  ],
+  "confirm_with_face_id": [
+    "Confirm with Face ID",
+    "Face ID로 확인"
+  ],
+  "confirm_with_touch_id": [
+    "Confirm with Touch ID",
+    "Touch ID로 확인"
+  ],
   "copied": [
     "Copied",
     "복사됨"
@@ -367,10 +399,6 @@
     "dismissed",
     "취소됨"
   ],
-  "do_this_as_name": [
-    "Do this as {name}?",
-    "{name} 이름으로 이 작업을 할까요?"
-  ],
   "domain_or_host_and_port": [
     "A domain, or a host and a port, with http:// or https:// in front if you like.",
     "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다."
@@ -418,6 +446,10 @@
   "every_wall_between_tools_is": [
     "Every wall between tools is context an agent never sees.",
     "앱과 앱 사이에서 맥락이 샙니다."
+  ],
+  "exact_values": [
+    "Exact values",
+    "정확한 값"
   ],
   "external_svg_path_refused": [
     "External SVG path refused",
@@ -507,9 +539,9 @@
     "If the node is on a Mac, turn on Ducktape node there in {page}. Otherwise this {device}'s network may not allow one.",
     "노드가 맥에 있다면 그 맥의 {page}에서 Ducktape node를 켜 주세요. 아니라면 이 {device}의 네트워크가 직접 연결을 막고 있을 수 있습니다."
   ],
-  "in_words_of_program_target": [
-    "In the words of the program {target}",
-    "{target} 프로그램의 설명입니다"
+  "in_words_of_app": [
+    "In the words of {app}",
+    "{app}의 설명입니다"
   ],
   "interface_does_not_read": [
     "{program}'s interface does not read: {why}",
@@ -699,6 +731,10 @@
     "This link opens in {program}, a program this network doesn't have.",
     "이 네트워크에는 이 링크를 여는 프로그램({program})이 없습니다."
   ],
+  "load_of_approvals": [
+    "approvals",
+    "승인"
+  ],
   "load_of_chat": [
     "chat",
     "대화"
@@ -718,10 +754,6 @@
   "load_of_tasks": [
     "tasks",
     "할 일"
-  ],
-  "load_of_votes": [
-    "votes",
-    "투표"
   ],
   "loader_stopped_doing_it": [
     "the loader stopped {doing} the view: {why}",
@@ -1055,26 +1087,6 @@
     "{program} answers no such query: {fault}",
     "{program, particle, 이/가} 답하지 않는 질문입니다: {fault}"
   ],
-  "program_asks_to_act_in": [
-    "{program} asks to act in {target} as you",
-    "{program} 프로그램이 내 이름으로 {target}에 작업하려고 합니다"
-  ],
-  "program_asks_to_act_in_target": [
-    "{program} asks to act in {target} as you without asking each time",
-    "{program} 프로그램이 매번 묻지 않고 내 이름으로 {target}에 작업하려고 합니다"
-  ],
-  "program_asks_to_act_on": [
-    "{program} asks to act on this network's votes as you",
-    "{program} 프로그램이 내 이름으로 네트워크 투표를 다루려고 합니다"
-  ],
-  "program_asks_to_change_your": [
-    "{program} asks to change your account",
-    "{program} 프로그램이 내 계정을 바꾸려고 합니다"
-  ],
-  "program_asks_to_run_count": [
-    "{program} asks to run {count, plural, one {# operation} other {# operations}} together",
-    "{program} 프로그램이 작업 {count}개를 함께 실행하려고 합니다"
-  ],
   "program_cant_open_that_part": [
     "{program} can't open that part of the link.",
     "{program}에서 링크의 그 부분을 열 수 없습니다."
@@ -1219,6 +1231,10 @@
     "Sends the app version, view error and VM diagnostics to where this network reads reports.",
     "앱 버전과 화면 오류, VM 진단 내용을 이 네트워크가 신고를 받는 곳으로 보냅니다."
   ],
+  "sent_to": [
+    "Sent to",
+    "받는 곳"
+  ],
   "sep": [
     "Sep",
     "9월"
@@ -1258,10 +1274,6 @@
   "sign_in_did_not_come": [
     "The sign-in did not come back to this computer: {error}",
     "로그인 결과가 이 컴퓨터로 돌아오지 않았습니다: {error}"
-  ],
-  "signs_as": [
-    "Signs as",
-    "서명"
   ],
   "silent": [
     "Silent",
@@ -1410,10 +1422,6 @@
   "these_words_words_dont_belong": [
     "These {words, number} words don't belong together. Compare them with your paper: one may be wrong or out of order.",
     "단어 {words}개가 서로 맞지 않습니다. 틀린 단어나 바뀐 순서가 없는지 종이와 비교해 보세요."
-  ],
-  "they_land_together_or_none": [
-    "They land together, or none of them does.",
-    "작업들은 함께 적용되고, 하나라도 거절되면 모두 적용되지 않습니다."
   ],
   "they_sit_in_room_under": [
     "They sit in the room under their own names and open the same documents. Talk to them like you would to a teammate.",
@@ -1712,8 +1720,8 @@
     "{half} {hour}:{minute}"
   ],
   "too_many_tries_unlock_this_device": [
-    "Too many tries. Unlock this device with its passcode, then approve again.",
-    "시도 횟수를 넘었습니다. 암호로 기기 잠금을 푼 다음 다시 승인하세요."
+    "Too many tries. Unlock this device with its passcode, then try again.",
+    "시도 횟수를 넘었습니다. 암호로 기기 잠금을 푼 다음 다시 시도하세요."
   ],
   "track_shared": [
     "Track (shared)",

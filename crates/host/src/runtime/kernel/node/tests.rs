@@ -3064,6 +3064,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
         policy("gone", "1"),
     ];
     let read = consent::Read {
+        words: Vec::new(),
         description: Some(Description {
             title: "Change who may write".into(),
             fields: vec![field("policy", Value::List(policies.into()))],
@@ -3075,7 +3076,7 @@ async fn a_card_asks_the_program_that_keeps_an_item_what_it_calls_it() {
     };
     let node = asking_of(&served, &network);
     node.client.heard(TIP);
-    let names = asking::names(&node, identity::PROGRAM, None, [&read]).await;
+    let names = asking::names(&node, None, [], [&read]).await;
     let _ = std::fs::remove_file(&cached);
     let called = BTreeMap::from([(path("1"), "anyone may write".to_owned())]);
     assert_eq!(names.items[KEEPER], called);

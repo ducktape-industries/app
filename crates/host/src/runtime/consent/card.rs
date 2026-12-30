@@ -1,6 +1,7 @@
 //! The consent card, the same on every device: what a yes does first, what follows from it, whose words those are,
-//! the facts, then the no (Cancel, unless the card words it) and the verb, in the danger fill where it takes something away. The words scroll when they
-//! outgrow the room, with a bar that says so; the two buttons stay. Each shell docks it in its own dialog or sheet.
+//! the facts, the exact values behind them, folded, then the no (Cancel, unless the card words it) and the verb, in the
+//! danger fill where it takes something away. The words scroll when they outgrow the room, with a bar that says so; the
+//! two buttons stay. Each shell docks it in its own dialog or sheet.
 use super::{Card, Fact};
 use crate::a11y::Control as _;
 use crate::fonts::{FAMILY_MONO, FAMILY_UI};
@@ -11,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px, relative,
+    div, px, relative, svg,
 };
 
 /// A size and its line height.
@@ -35,6 +36,7 @@ pub enum Hand {
 }
 
 /// The card's measures: a pointer's, or a finger's.
+#[derive(Clone, Copy)]
 struct Sizes {
     inset: f64,
     head: Type,
@@ -114,6 +116,67 @@ impl RenderOnce for Asked {
     }
 }
 
+/// What nobody reads by eye, under the one line that opens it.
+#[derive(IntoElement)]
+struct Exact {
+    called: Words,
+    values: Vec<Fact>,
+    sizes: Sizes,
+    palette: design::Palette,
+}
+
+impl RenderOnce for Exact {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            called,
+            values,
+            sizes,
+            palette,
+        } = self;
+        let open = window.use_keyed_state("consent-exact-open", cx, |_, _| false);
+        let is_open = *open.read(cx);
+        let icon = match is_open {
+            true => "icons/chevron-down.svg",
+            false => "icons/chevron-right.svg",
+        };
+        let muted = color(palette.muted);
+        let line = face(sizes.fact, design::weight::MEDIUM, false)
+            .id("consent-exact")
+            .control(Role::Button, called.clone())
+            .aria_expanded(is_open)
+            .flex()
+            .items_center()
+            .gap(px(design::spacing::XS as f32))
+            .py(px(sizes.row as f32))
+            .border_t_1()
+            .border_color(color(palette.border))
+            .text_color(muted)
+            .cursor_pointer()
+            .on_press(move |_, _, cx| {
+                cx.stop_propagation();
+                open.update(cx, |open, cx| {
+                    *open = !*open;
+                    cx.notify();
+                });
+            })
+            .child(called)
+            .child(
+                svg()
+                    .path(icon)
+                    .flex_none()
+                    .size(px(sizes.fact.0 as f32))
+                    .text_color(muted),
+            );
+        let values = (values.into_iter().enumerate()).filter(|_| is_open);
+        let row = |(at, fact)| row("consent-exact-value", at, fact, &sizes, palette);
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::a11y::keyboard(line, color(palette.foreground)))
+            .children(values.map(row))
+    }
+}
+
 pub fn counts(click: &ClickEvent) -> bool {
     click.click_count() == 1
 }
@@ -160,8 +223,14 @@ pub fn card(
             said.source
                 .map(|source| line("consent-source", sizes.small, palette.muted, source)),
         );
-    let facts =
-        (said.facts.into_iter().enumerate()).map(|(at, fact)| row(at, fact, &sizes, palette));
+    let facts = (said.facts.into_iter().enumerate())
+        .map(|(at, fact)| row("consent-fact", at, fact, &sizes, palette));
+    let exact = (!said.exact.is_empty()).then(|| Exact {
+        called: say!(t, exact_values),
+        values: said.exact,
+        sizes,
+        palette,
+    });
     let cancel = button(
         "consent-cancel",
         said.refuse.unwrap_or_else(|| say!(t, cancel)),
@@ -213,7 +282,7 @@ pub fn card(
                 .px(inset)
                 .when(!sizes.spread, |said| said.pt(inset))
                 .child(words)
-                .child(div().flex().flex_col().children(facts)),
+                .child(div().flex().flex_col().children(facts).children(exact)),
         ))
         .child(buttons)
 }
@@ -230,11 +299,11 @@ fn face(Type(size, line): Type, weight: f64, mono: bool) -> Div {
 }
 
 /// A fact, read as one: its value next to its label.
-fn row(at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette) -> Stateful<Div> {
+fn row(id: &str, at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette) -> Stateful<Div> {
     let regular = design::weight::REGULAR;
     let said = Words::joined([fact.label.clone(), fact.value.clone()], ": ");
     let row = div()
-        .id(gpui_kit::SharedString::from(format!("consent-fact-{at}")))
+        .id(gpui_kit::SharedString::from(format!("{id}-{at}")))
         .flex()
         .map(|fact| match sizes.stacked {
             true => fact.flex_col(),

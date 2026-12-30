@@ -14,11 +14,11 @@ const TALL: f32 = 340.;
 pub(super) const SIZE: (f32, f32) = (440., TALL);
 
 impl OverlayLayer {
-    /// The card for ask `ask`. Approve lets the op go on to be signed; Cancel, or the dialog
+    /// The card for ask `ask`. Confirm lets the op go on to be signed; Cancel, or the dialog
     /// closed any other way (`Windows`), refuses it. The card is the ask's
     /// own (its id is in the dialog's): it shows no other ask's words, and
     /// a press that began on another card is not one on it. In a short
-    /// window the words scroll and Approve stays on screen.
+    /// window the words scroll and Confirm stays on screen.
     pub(super) fn consent(&self, ask: u64, window: &Window, cx: &App) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
         let dark = self.dark(cx);

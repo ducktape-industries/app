@@ -775,6 +775,26 @@ impl Network {
         }
     }
 
+    /// What a card calls each of `programs` ([`super::consent::called`]).
+    pub(super) fn called<'a>(
+        &self,
+        programs: impl IntoIterator<Item = &'a str>,
+    ) -> std::collections::BTreeMap<String, ducktape_locale::InEach<Words>> {
+        let listed: Vec<String> = (self.roster.lock().iter())
+            .map(|program| program.name.clone())
+            .collect();
+        let itself = |program: &str| match self.faces.of(program) {
+            Some(Face::View { listing, .. }) => consent::Itself::Named(listing.name.clone()),
+            Some(Face::NoView) => consent::Itself::Nothing,
+            None => consent::Itself::Unread,
+        };
+        let called = |program: &'a str| {
+            let called = consent::called(program, &listed, itself);
+            (program.to_owned(), called)
+        };
+        programs.into_iter().map(called).collect()
+    }
+
     pub fn min_width(&self, program: &str) -> Option<f32> {
         self.view_says(program, |listing| listing.min_width as f32)
     }

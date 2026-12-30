@@ -1877,6 +1877,12 @@ pub(in crate::runtime) fn asked() -> (u64, super::super::consent::Card) {
     (ask, words.said(Tongue::ENGLISH).clone())
 }
 
+/// The program an op goes to, as the exact values of its card name it.
+fn sent_to(card: &super::super::consent::Card) -> &str {
+    let row = card.exact.iter().find(|fact| fact.label == "Sent to");
+    &row.expect("the card says where the op goes").value
+}
+
 /// The code of the view's next answer, and the request it answers.
 pub(in crate::runtime) fn outcome(view: &mut View) -> (u64, Option<String>) {
     match awaited(view) {
@@ -1966,10 +1972,7 @@ fn an_op_its_program_marks_waits_for_the_person_and_cancel_refuses_it() {
     submitted(&mut view, 3, "marks-hi");
     let (first, words) = asked();
     assert_eq!(words.head, "The note is deleted");
-    assert_eq!(
-        words.source.as_deref(),
-        Some("In the words of the program marks-hi")
-    );
+    assert_eq!(words.source.as_deref(), Some("In the words of marks-hi"));
     assert!(words.danger);
     press(&mut view);
     submitted(&mut view, 4, "marks-hi");
@@ -2250,11 +2253,7 @@ fn an_op_to_a_programs_old_name_asks_what_that_program_asks() {
     };
     for (id, target, head) in [
         (1, "marks-before", "The note is deleted"),
-        (
-            2,
-            "valset-before",
-            "request-test asks to act on this network's votes as you",
-        ),
+        (2, "valset-before", "hi"),
     ] {
         press(&mut view);
         submitted(&mut view, id, target);
@@ -2275,7 +2274,7 @@ fn an_op_to_a_programs_old_name_asks_what_that_program_asks() {
     view.answer(request, &None);
     let (together, words) = asked();
     assert_eq!(words.head, "The note is deleted");
-    assert!(words.facts[0].value.ends_with("(marks-gone)"), "{words:?}");
+    assert_eq!(sent_to(&words), "marks-gone");
     assert!(!consent::answer(together, false));
     assert_eq!(
         outcome(&mut view),
@@ -2360,10 +2359,7 @@ fn what_a_screen_asks_by_the_id_its_program_was_written_as_goes_to_that_program(
     view.answer(request, &None);
     let (together, words) = asked();
     assert_eq!(words.head, "The note is deleted");
-    assert!(
-        words.facts[0].value.ends_with("(request-test)"),
-        "{words:?}"
-    );
+    assert_eq!(sent_to(&words), "request-test");
     assert!(!consent::answer(together, false));
     assert_eq!(
         outcome(&mut view),
@@ -2595,8 +2591,8 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     let mut view = view();
-    // a manifest name that reads as an office's: the card asks all the same,
-    // naming the roster's program
+    // a view that names itself as an office's does: the card asks all the same,
+    // and names the program by its id
     view.listing.name = ducktape_locale::Phrase::as_is("acl-valset");
     let (told, heads) = std::sync::mpsc::channel();
     let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
@@ -2624,12 +2620,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         assert_eq!(refusal_code(view), None, "the request waits");
     };
     for (id, target, head, shown) in [
-        (
-            1,
-            "acl-valset",
-            "request-test asks to act on this network's votes as you",
-            "hi",
-        ),
+        (1, "acl-valset", "hi", "acl-valset"),
         (
             2,
             "acl-programs",

@@ -267,7 +267,7 @@ fn told_by(why: &Why, t: Tongue) -> Option<Words> {
             return Some(say!(t, app_is_connected_to_other, other));
         }
         Why::LeavesFirst => say!(t, this_node_runs_network_with),
-        Why::LastNow => say!(t, every_other_validator_has_left),
+        Why::LastNow => say!(t, every_other_computer_that_keeps),
         Why::HaloOff => say!(t, this_computers_halo_for_this),
         Why::HaloAway => say!(t, this_computers_halo_cant_connect),
         Why::NotAllowed => say!(t, this_computer_doesnt_let_app),

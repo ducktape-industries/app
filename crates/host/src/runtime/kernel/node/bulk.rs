@@ -2,6 +2,7 @@
 //! acts, each in a frame of its own. Each step is asked as `op.submit` asks it (`consent`); when any asks, one card
 //! shows every step.
 use super::super::super::consent;
+use super::super::confirming;
 use super::super::describe::Weighed;
 use super::asking::description;
 use super::*;
@@ -272,7 +273,8 @@ impl Asked {
             let read = step.read(node, takes, by.clone()).await;
             reads.push(read.map_err(malformed)?);
         }
-        let names = asking::names(node, first.identity(), own, &reads).await;
+        let signing = steps.iter().map(|step| &step.signing);
+        let names = asking::names(node, own, signing, &reads).await;
         let shown: Vec<consent::Step> = (steps.iter().zip(&reads))
             .map(|(step, read)| consent::Step {
                 signing: &step.signing,
@@ -334,18 +336,50 @@ impl Step {
         takes: consent::Takes,
         by: By,
     ) -> Result<consent::Read, String> {
-        let (description, filled) = described(node, self.index, &self.step).await?;
-        if self.step.fills.is_empty() {
-            return Ok(asking::read(node, &self.signing, takes, by, description).await);
-        }
+        let (words, described) = futures::future::join(
+            worded(node, &self.step, self.signing.own),
+            described(node, self.index, &self.step),
+        )
+        .await;
+        let (description, filled) = described?;
+        let read = match self.step.fills.is_empty() {
+            true => asking::read(node, &self.signing, takes, by).await,
+            false => consent::Read {
+                words: Vec::new(),
+                description: None,
+                filled: Vec::new(),
+                takes,
+                by,
+                account: consent::Held::default(),
+            },
+        };
         Ok(consent::Read {
+            words,
             description,
             filled,
-            takes,
-            by,
-            account: consent::Held::default(),
+            ..read
         })
     }
+}
+
+/// What the program a step goes to says of it, sent by `by`. Of one an earlier step fills in, what it says whatever that
+/// step answers: a language whose words change with it is left out.
+async fn worded(
+    node: &Node,
+    step: &methods::BulkStep,
+    by: Option<u64>,
+) -> Vec<confirming_trait::Said> {
+    let words = |body| confirming::words(node, &step.target, body, by);
+    if step.fills.is_empty() {
+        return words(step.body.clone()).await;
+    }
+    let filled = |byte| {
+        let each = step.fills.iter();
+        each.fold(step.body.clone(), |body, fill| written(&body, fill, byte))
+    };
+    let (mut low, high) = futures::future::join(words(filled(0x00)), words(filled(0xFF))).await;
+    low.retain(|said| high.contains(said));
+    low
 }
 
 /// The step as sent, and where what earlier steps fill in goes among its fields.

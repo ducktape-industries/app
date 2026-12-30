@@ -187,6 +187,7 @@ impl OverlayLayer {
                 fact(say!(t, used_on), say!(t, every_computer_of_yours)),
                 fact(say!(t, new_versions), say!(t, come_by_themselves)),
             ],
+            exact: Vec::new(),
             refuse: None,
             verb: say!(t, switch),
             danger: false,
