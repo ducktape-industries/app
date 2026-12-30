@@ -114,8 +114,8 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
   iOS) is built on `main` by the stable release's macOS build (`ops/release-macos.sh`) and the TestFlight
   archive (`ops/testflight-archive.sh`).
   What starts Cargo there is the rust toolchain's own: `target-used`, which keeps a cache line to what a build
-  used, and `beside`, which runs each test program as soon as it is built and stops the build at the first that
-  fails (core `ops/README.md`). No workflow clones tools.
+  used, and `beside`, which runs each test program as soon as it is built, leaves out one that could only pass
+  again and stops the build at the first that fails (core `ops/README.md`). No workflow clones tools.
   A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.
   Everyone's change waits for every round of the merge line, so one that adds a step, a build or a crate's whole

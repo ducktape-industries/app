@@ -681,8 +681,11 @@ on the squash commit a change lands: the tests of every library, binary and `tes
 leaves out one that needs what no job has, by hand then with `--test <name>`). The rust toolchain's `beside`
 (core `ops/README.md`) runs each test program as soon as cargo has built it, eight at once, and the first one
 that fails stops the build, so the changes behind wait for no more of it; what was not built by then is not
-tested, and a second crate the change breaks may be named only in its next round. A test of state the whole
-process shares starts itself again in a process of its own (`crate::alone`). `lint.toml`'s `gates` runs gpui's
+tested, and a second crate the change breaks may be named only in its next round. A program that passed before is
+left out, named `Unchanged`, until cargo builds it again or something it looked at is another, so a test rests on
+nothing the runner cannot see change (core `ops/README.md`, The tests' runner, says what that is). A test of state
+the whole process shares starts itself again in a process of its own (`crate::alone`), and a program with such a
+test runs every time. `lint.toml`'s `gates` runs gpui's
 own tests for a change that touches it, and its scripts beside clippy, so one run names the red of each. What
 `lint.toml` says on a change's head, passed or failed, stands for its squash (`stands`, in programs
 `crates/app/forge-ci/README.md`): the merge line waits for a run that still goes, and runs the file itself only

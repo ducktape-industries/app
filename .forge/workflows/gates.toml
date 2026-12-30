@@ -11,8 +11,10 @@ name = "gates"
 # Mac-only code (macOS and iOS) is built on main by the stable release's macOS build and the TestFlight archive.
 # The unit job runs every test cargo finds in the workspace, a crate's tests/ folder included, so a new test file
 # runs without being named here, each test program as soon as it is built and eight at once (the rust toolchain's
-# `beside`), so a change that breaks one leaves the line without the rest being built; a target its manifest says
-# `test = false` of is run by hand (ducktape-web's `live`, which opens a real browser). A test against an
+# `beside`), so a change that breaks one leaves the line without the rest being built. A program that passed before
+# runs again only where cargo built it again, or a file, a folder or a variable it looked at is another now, since it
+# could only pass once more: the log names it Unchanged (core's ops/README.md, The tests' runner). A target its
+# manifest says `test = false` of is run by hand (ducktape-web's `live`, which opens a real browser). A test against an
 # in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the pods sandbox cannot run (it
 # allows no UDP and no unix socket) is #[ignore]d with that reason, and integration.toml runs those on dispatch.
 # `--workspace` covers the forks under vendor/ as well: the root Cargo.toml's members line names those left out and
