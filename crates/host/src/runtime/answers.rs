@@ -264,9 +264,9 @@ struct Asking {
 
 impl Asking {
     async fn answer(mut self) -> Answer {
-        (&mut self.answered)
-            .await
-            .unwrap_or_else(|_| Err(stopped_answering(self.program)))
+        let answered = (&mut self.answered).await;
+        let answer = answered.unwrap_or_else(|_| Err(stopped_answering(self.program)))?;
+        Ok(methods::AskDevice::encode_reply(&answer))
     }
 }
 

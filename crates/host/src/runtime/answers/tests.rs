@@ -86,6 +86,12 @@ fn refused(view: &mut View) -> (u64, String) {
     (id, answer.expect_err("a refusal").code)
 }
 
+fn said<M: methods::Method<Reply = Vec<u8>>>(view: &mut View) -> (u64, String) {
+    let (id, answer) = next(view);
+    let read = M::decode_reply(&answer.expect("an answer")).expect("reads");
+    (id, String::from_utf8(read).expect("words"))
+}
+
 fn heard(part: &mut View) -> DeviceAsked {
     let (_, item) = next(part);
     WatchDeviceAsks::decode_reply(&item.expect("an ask")).expect("reads")
@@ -182,7 +188,7 @@ fn a_program_hears_who_asks_it_and_its_answer_is_the_askers() {
 
     send::<AnswerDevice>(&mut part, 2, &answer_with(0, "the letter"));
     assert_eq!(next(&mut part), (2, kernel::done()));
-    assert_eq!(next(&mut asker), (1, Ok(b"the letter".to_vec())));
+    assert_eq!(said::<AskDevice>(&mut asker), (1, "the letter".into()));
     let no = DeviceAnswer {
         ask: 1,
         answer: Err(wire::Error::new("not_yours", "this letter is Ada's")),
@@ -264,7 +270,10 @@ fn a_wait_goes_on_over_a_new_connection_and_an_ask_ends_with_the_old_one() {
     assert_eq!(refused(&mut asker), (1, refusal::STALE_CONNECTION.into()));
     assert_eq!(heard(&mut part), DeviceAsked::Closed { ask: 0 });
     send::<AnswerDevice>(&mut part, 2, &answer_with(1, "the key is here"));
-    assert_eq!(next(&mut asker), (2, Ok(b"the key is here".to_vec())));
+    assert_eq!(
+        said::<WaitDevice>(&mut asker),
+        (2, "the key is here".into())
+    );
 }
 
 fn confirms(part: &mut View, ask: u64) {
@@ -335,11 +344,11 @@ fn an_ask_left_open_is_answered_by_the_code_that_comes_next() {
         "the programs are not read yet"
     );
     answerers.reconcile(&node.asked_of, &[listed(KEEPS, &first)]);
-    assert_eq!(next(&mut asker), (2, Ok(b"first".to_vec())));
+    assert_eq!(said::<AskDevice>(&mut asker), (2, "first".into()));
     answerers.reconcile(&node.asked_of, &[listed(KEEPS, &first)]);
     assert_eq!(answerers.running(), [KEEPS]);
     answerers.reconcile(&node.asked_of, &[listed(KEEPS, &then)]);
-    assert_eq!(next(&mut asker), (1, Ok(b"then".to_vec())));
+    assert_eq!(said::<AskDevice>(&mut asker), (1, "then".into()));
     ask(&mut asker, 3);
     answerers.reconcile(&node.asked_of, &[]);
     assert_eq!(refused(&mut asker), (3, refusal::UNHEARD.into()));
@@ -386,5 +395,5 @@ fn an_ask_waits_for_the_programs_to_be_read() {
     ask(&mut asker, 3);
     answerers.stop_all();
     answerers.reconcile(&node.asked_of, &[listed(KEEPS, &answering)]);
-    assert_eq!(next(&mut asker), (3, Ok(b"here".to_vec())));
+    assert_eq!(said::<AskDevice>(&mut asker), (3, "here".into()));
 }
