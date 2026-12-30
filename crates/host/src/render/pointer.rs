@@ -122,18 +122,13 @@ impl ViewTree {
     }
 }
 
-pub(super) fn holds_long_press(
-    hitbox: &Hitbox,
-    spans: Option<(TextLayout, Vec<Range<usize>>)>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub(super) fn holds_long_press(hitbox: &Hitbox, holds: Holds, window: &mut Window, cx: &mut App) {
     let Some(router) = router(window, cx).filter(|router| !router.borrow().covering) else {
         return;
     };
     let fresh = || Hold {
         hitbox: hitbox.clone(),
-        spans: spans.clone(),
+        holds: holds.clone(),
     };
     let (hold, new) = kept("long-press-hold".into(), window, fresh);
     *hold.borrow_mut() = fresh();
@@ -192,9 +187,31 @@ struct Surface {
     hitbox: Hitbox,
 }
 
+/// Where in a hitbox a held finger is not the tooltip's of what is around it.
+#[derive(Clone)]
+pub(super) enum Holds {
+    All,
+    Beside(TextLayout, Vec<Range<usize>>),
+    On(TextLayout, Vec<Range<usize>>),
+}
+
+impl Holds {
+    fn at(&self, position: Point<Pixels>) -> bool {
+        let is_on = |layout: &TextLayout, words: &[Range<usize>]| {
+            let index = layout.index_for_position(position);
+            index.is_ok_and(|index| words.iter().any(|words| words.contains(&index)))
+        };
+        match self {
+            Holds::All => true,
+            Holds::Beside(layout, words) => !is_on(layout, words),
+            Holds::On(layout, words) => is_on(layout, words),
+        }
+    }
+}
+
 struct Hold {
     hitbox: Hitbox,
-    spans: Option<(TextLayout, Vec<Range<usize>>)>,
+    holds: Holds,
 }
 
 #[derive(Clone)]
@@ -579,11 +596,8 @@ impl Router {
             .filter_map(Weak::upgrade)
             .filter_map(|hold| {
                 let hold = hold.borrow();
-                let on_tip_span = hold.spans.as_ref().is_some_and(|(layout, spans)| {
-                    let index = layout.index_for_position(window.mouse_position());
-                    index.is_ok_and(|index| spans.iter().any(|span| span.contains(&index)))
-                });
-                let holds = hold.hitbox.is_hovered(window) && !on_tip_span;
+                let holds =
+                    hold.hitbox.is_hovered(window) && hold.holds.at(window.mouse_position());
                 holds.then(|| window.hitbox_index(hold.hitbox.id)).flatten()
             })
             .max()

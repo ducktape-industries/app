@@ -358,6 +358,7 @@ fn an_unchanged_view_tree_is_not_drawn_again(cx: &mut gpui_kit::TestAppContext) 
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     };
     let root = container_with_style(
         "card",

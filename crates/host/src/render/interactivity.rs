@@ -864,7 +864,7 @@ pub(super) fn long_press(
     gpui_kit::canvas(
         |bounds, window, cx| {
             let hitbox = window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal);
-            super::pointer::holds_long_press(&hitbox, None, window, cx);
+            super::pointer::holds_long_press(&hitbox, super::pointer::Holds::All, window, cx);
             hitbox
         },
         move |_, hitbox, window, _| {
@@ -879,25 +879,8 @@ pub(super) fn long_press(
                 if window.default_prevented() || !hitbox.is_hovered(window) {
                     return;
                 }
-                let Some(tree) = view.upgrade() else {
-                    return;
-                };
-                window.prevent_default();
-                window.capture_long_press(&tree);
-                cx.stop_propagation();
-                let click = gpui_kit::ClickEvent::Touch(gpui_kit::TouchClickEvent {
-                    position: event.start_position,
-                    tap_count: 1,
-                    long_press: true,
-                });
-                tree.update(cx, |this, cx| {
-                    this.activate();
-                    this.long_pressed = Some(follows.at.clone());
-                    cx.emit(wire::Event::AuxClick {
-                        handler,
-                        event: click.to_wire(),
-                    });
-                });
+                let held = (event, Some(follows.at.clone()));
+                takes_the_hold(&view, handler, held, window, cx);
             });
         },
     )
@@ -905,6 +888,36 @@ pub(super) fn long_press(
     .showing(gpui_kit::Shows::Nothing)
     .absolute()
     .inset_0()
+}
+
+/// The finger held down is the aux click of `handler`: no tap follows it and nothing under what took
+/// it hears it. A node that took it, not words of a text, hears the finger move and lift.
+pub(super) fn takes_the_hold(
+    view: &WeakEntity<ViewTree>,
+    handler: u32,
+    (event, by): (&LongPressEvent, Option<Pressed>),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(tree) = view.upgrade() else {
+        return;
+    };
+    window.prevent_default();
+    window.capture_long_press(&tree);
+    cx.stop_propagation();
+    let click = gpui_kit::ClickEvent::Touch(gpui_kit::TouchClickEvent {
+        position: event.start_position,
+        tap_count: 1,
+        long_press: true,
+    });
+    tree.update(cx, |this, cx| {
+        this.activate();
+        this.long_pressed = by;
+        cx.emit(wire::Event::AuxClick {
+            handler,
+            event: click.to_wire(),
+        });
+    });
 }
 
 #[derive(Clone, PartialEq)]

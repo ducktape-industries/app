@@ -27,6 +27,7 @@ fn paragraph(key: &str, family: Option<&'static str>) -> wire::Node {
             marks: Default::default(),
             drawn_ranges: Default::default(),
             children: Vec::new(),
+            aux_ranges: Default::default(),
         }],
     )
 }

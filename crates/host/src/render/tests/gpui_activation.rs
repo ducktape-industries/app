@@ -67,6 +67,7 @@ fn native_rich_text_click_grants_one_user_activation(cx: &mut gpui_kit::TestAppC
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     };
     let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(root));
     let tree = window.root(cx).unwrap();
@@ -114,6 +115,7 @@ fn a_link_pressed_and_released_before_the_next_frame_is_pressed(cx: &mut gpui_ki
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     };
     let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(root));
     let tree = window.root(cx).unwrap();
@@ -280,6 +282,7 @@ fn link_in_a_clickable_row() -> wire::Node {
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     };
     let mut row = container_with_style("row", div().size_full().style().clone(), [link]);
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut row {

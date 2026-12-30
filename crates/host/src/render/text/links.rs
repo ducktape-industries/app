@@ -4,9 +4,11 @@
 //! the picked range's click. Each range is a `Link` child of the box, named
 //! by its words, standing where they are drawn, whose press is the range's
 //! click (AX-117); the picked one, while the box has the keys, is its
-//! active descendant. No element draws a link of its own: [`Linked`] lays
+//! active descendant. The Menu key or Shift+F10 on one, or a reader's ask,
+//! is its aux click where it hears one ([`AuxWords`]). No element draws a link of its own: [`Linked`] lays
 //! the words out, says where each link stands and registers its press with
 //! the window at paint, the first moment the nodes' ids and the window meet.
+use super::aux_words::AuxWords;
 use super::*;
 use gpui_base::text::TextRangeGeometry;
 use gpui_kit::accesskit::{Action, Node, NodeId, Role};
@@ -48,8 +50,18 @@ fn address(range: &std::ops::Range<usize>, marks: &[wire::TextMark]) -> Option<S
     links.find(|link| crate::runtime::openable(link)).cloned()
 }
 
+fn asks_for_a_menu(keystroke: &gpui_kit::Keystroke) -> bool {
+    let held = keystroke.modifiers;
+    match keystroke.key.as_str() {
+        "menu" => !held.modified(),
+        "f10" => held == gpui_kit::Modifiers::shift(),
+        _ => false,
+    }
+}
+
 pub(super) struct Linking {
     handler: u32,
+    aux: Option<AuxWords>,
     press: Press,
     ranges: Vec<std::ops::Range<usize>>,
     down: Down,
@@ -64,7 +76,7 @@ impl ViewTree {
         id: &ElementId,
         text: &str,
         (ranges, marks): (&[std::ops::Range<usize>], &[wire::TextMark]),
-        handler: u32,
+        (handler, aux): (u32, Option<AuxWords>),
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Stateful<Div>, Linking) {
@@ -121,6 +133,8 @@ impl ViewTree {
         self.owned().links.push(drawn);
         let shows = (self.keys_came(&picked_at, focused, window))
             .then(|| self.comes_into_sight(picked_at.clone(), cx));
+        let has_a_menu = |range| aux.as_ref().is_some_and(|aux| aux.hear(range));
+        let have_menus: Vec<bool> = ranges.iter().map(has_a_menu).collect();
         let mut element = crate::a11y::keyboard(
             div()
                 .id(id.clone())
@@ -137,6 +151,9 @@ impl ViewTree {
                             let mut link = Node::new(Role::Link);
                             link.set_label(words);
                             link.add_action(Action::Click);
+                            if have_menus[index] {
+                                link.add_action(Action::ShowContextMenu);
+                            }
                             if tree.push_child_at(id, link, at) {
                                 ids.borrow_mut().push((index as u32, id));
                             }
@@ -147,9 +164,15 @@ impl ViewTree {
                     }
                 })
                 .on_key_down({
-                    let press = press.clone();
+                    let (press, aux, ranges) = (press.clone(), aux.clone(), ranges.to_vec());
                     move |event: &KeyDownEvent, window, cx| {
                         let at = pick.get();
+                        if asks_for_a_menu(&event.keystroke) {
+                            if aux.as_ref().is_some_and(|aux| aux.asked(&ranges[at], cx)) {
+                                cx.stop_propagation();
+                            }
+                            return;
+                        }
                         let to = match event.keystroke.key.as_str() {
                             "left" | "up" => at.saturating_sub(1),
                             "right" | "down" => (at + 1).min(last),
@@ -179,6 +202,7 @@ impl ViewTree {
             element,
             Linking {
                 handler,
+                aux,
                 press,
                 ranges: ranges.to_vec(),
                 down,
@@ -197,6 +221,7 @@ pub(super) struct Linked {
     down: Down,
     press: Press,
     handler: u32,
+    aux: Option<AuxWords>,
     view: WeakEntity<ViewTree>,
     stand_at: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     links: Rc<RefCell<Vec<(u32, NodeId)>>>,
@@ -216,6 +241,7 @@ impl Linked {
             down: linking.down,
             press: linking.press,
             handler: linking.handler,
+            aux: linking.aux,
             view,
             stand_at: linking.stand_at,
             links: linking.ids,
@@ -225,7 +251,13 @@ impl Linked {
     fn listen(&self, hitbox: &Hitbox, window: &mut Window) {
         let align = window.text_style().text_align;
         let is_over_a_link = hitbox.is_hovered(window)
-            && link_at(&self.layout, align, &self.ranges, window.mouse_position()).is_some();
+            && link_at(
+                &self.layout,
+                align,
+                self.ranges.iter(),
+                window.mouse_position(),
+            )
+            .is_some();
         if is_over_a_link {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
         }
@@ -236,7 +268,7 @@ impl Linked {
                 return;
             }
             if held.is_hovered(window) {
-                let at = link_at(&layout, align, &ranges, event.position);
+                let at = link_at(&layout, align, ranges.iter(), event.position);
                 down.set(at.map(|index| (index, event.position)));
                 if at.is_some() {
                     let _ = view.update(cx, |tree, _| {
@@ -256,7 +288,7 @@ impl Linked {
             };
             let released = held
                 .is_hovered(window)
-                .then(|| link_at(&layout, align, &ranges, event.position))
+                .then(|| link_at(&layout, align, ranges.iter(), event.position))
                 .flatten();
             if released != Some(index) {
                 return;
@@ -268,10 +300,10 @@ impl Linked {
     }
 }
 
-fn link_at(
+pub(super) fn link_at<'a>(
     layout: &TextLayout,
     align: gpui_kit::TextAlign,
-    ranges: &[std::ops::Range<usize>],
+    mut ranges: impl Iterator<Item = &'a std::ops::Range<usize>>,
     position: Point<Pixels>,
 ) -> Option<usize> {
     let drawn = TextRangeGeometry::new(layout, align);
@@ -279,7 +311,7 @@ fn link_at(
         let mut lines = drawn.bounds(range.clone());
         lines.any(|line| line.contains(&position))
     };
-    ranges.iter().position(is_there)
+    ranges.position(is_there)
 }
 
 pub(super) fn box_whose_middle_is_on_the_link(lines: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
@@ -377,6 +409,13 @@ impl Element for Linked {
                     cx.emit(wire::Event::Select { handler, index })
                 });
             });
+            let words = &self.ranges[index as usize];
+            if let Some(aux) = self.aux.clone().filter(|aux| aux.hear(words)) {
+                let words = words.clone();
+                window.on_a11y_action(node, Action::ShowContextMenu, move |_, _, cx| {
+                    aux.asked(&words, cx);
+                });
+            }
         }
     }
 }

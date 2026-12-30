@@ -6,7 +6,7 @@ mod cancel;
 use super::*;
 
 /// `node` hearing clicks on `click` and aux clicks on `aux`.
-fn hearing(mut node: wire::Node, click: Option<u32>, aux: Option<u32>) -> wire::Node {
+pub(super) fn hearing(mut node: wire::Node, click: Option<u32>, aux: Option<u32>) -> wire::Node {
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut node {
         let interactivity = interactivity.get_or_insert_default();
         interactivity.on_click = click;
@@ -16,7 +16,10 @@ fn hearing(mut node: wire::Node, click: Option<u32>, aux: Option<u32>) -> wire::
 }
 
 /// A finger down at `at`, held past gpui's long press, then lifted.
-fn hold(native: &mut gpui_kit::VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>) {
+pub(super) fn hold(
+    native: &mut gpui_kit::VisualTestContext,
+    at: gpui_kit::Point<gpui_kit::Pixels>,
+) {
     let touch = |phase| gpui_kit::TouchEvent {
         id: gpui_kit::TouchId(1),
         phase,
@@ -43,7 +46,7 @@ fn hold(native: &mut gpui_kit::VisualTestContext, at: gpui_kit::Point<gpui_kit::
 
 /// What the view heard: `aux N` for a long press's aux click, `click N`
 /// for a click, nothing else.
-fn heard(events: &RefCell<Vec<wire::Event>>) -> Vec<String> {
+pub(super) fn heard(events: &RefCell<Vec<wire::Event>>) -> Vec<String> {
     events
         .borrow()
         .iter()
@@ -513,6 +516,7 @@ fn mentioned(tooltip: u32) -> wire::Node {
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     }
 }
 
@@ -575,6 +579,33 @@ fn a_long_press_on_a_mention_shows_its_tip_and_on_the_words_beside_it_selects(
         "alpha",
         "the held words are selected"
     );
+}
+
+#[gpui_kit::test]
+fn a_long_press_on_words_that_hear_it_shows_no_tip_and_selects_nothing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut words = mentioned(71);
+    if let wire::Node::RichText { aux_ranges, .. } = &mut words {
+        *aux_ranges = Box::new([(0..4, 82)]);
+    }
+    let around_it = sized_style(Some(fixed(100.)), Some(fixed(40.)));
+    let source = tipped(container_with_style("source", around_it, [words]), 71);
+    let (mut native, tree) = on_phone(source, 71, cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(crate::render::draw_frame);
+    let on_mention = point(px(2.), px(10.));
+    held_past_long_press(&mut native, on_mention);
+    assert!(!tip_shown(&mut native), "the words take the hold");
+    finger(&mut native, gpui_kit::TouchPhase::Ended, on_mention);
+    let selected = native
+        .update(|window, cx| gpui_kit::base::TextSelection::selected_text(window, cx).to_string());
+    assert_eq!(selected, "");
+    let kinds: Vec<_> = (pointer(&events).into_iter())
+        .map(|(kind, by, _)| (kind, by))
+        .collect();
+    assert_eq!(kinds, [("aux", 82)]);
 }
 
 #[gpui_kit::test]

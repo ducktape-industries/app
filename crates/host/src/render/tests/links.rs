@@ -5,7 +5,7 @@ use super::heard::told_to_a_reader;
 use super::*;
 use gpui_kit::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
 
-fn open(
+pub(super) fn open(
     cx: &mut gpui_kit::TestAppContext,
     root: wire::Node,
 ) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
@@ -20,7 +20,7 @@ fn open(
     (tree, native)
 }
 
-fn press(
+pub(super) fn press(
     tree: &Entity<ViewTree>,
     native: &mut gpui_kit::VisualTestContext,
     stroke: &'static str,
@@ -143,6 +143,7 @@ fn a_rich_text_without_links_is_no_tab_stop(cx: &mut gpui_kit::TestAppContext) {
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     };
     let (tree, mut native) = open(cx, plain);
     assert_eq!(press(&tree, &mut native, "tab"), None);
@@ -225,7 +226,7 @@ pub(super) fn links_told(native: &mut gpui_kit::VisualTestContext) -> Vec<ToldLi
     })
 }
 
-fn linked(text: &str, links: &[&str], style: gpui_kit::StyleRefinement) -> wire::Node {
+pub(super) fn linked(text: &str, links: &[&str], style: gpui_kit::StyleRefinement) -> wire::Node {
     let mut linked = rich();
     let wire::Node::RichText {
         text: written,

@@ -272,6 +272,7 @@ fn rich() -> wire::Node {
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     }
 }
 
@@ -334,6 +335,7 @@ pub(super) fn routed(pane: impl IntoElement) -> Div {
 
 mod alone;
 mod asks;
+mod aux_words;
 mod axis_lock;
 mod boundary;
 mod carried;

@@ -358,9 +358,7 @@ impl Runs {
                 reach: reach.clone(),
                 asked_at,
             };
-            let ran = process::run(
-                &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
-            );
+            let ran = process::run(&workspace, None, &flags, &bootstrap, None, None, by, &hold);
             asked_at = match end_of(ran) {
                 ControlFlow::Continue(at) => Some(at),
                 ControlFlow::Break(end) => return end,

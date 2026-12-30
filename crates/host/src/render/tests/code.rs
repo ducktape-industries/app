@@ -49,6 +49,7 @@ fn code(text: &str, language: Option<&str>, code_line: Option<wire::CodeLine>) -
         marks: Default::default(),
         drawn_ranges: Default::default(),
         children: Vec::new(),
+        aux_ranges: Default::default(),
     }
 }
 

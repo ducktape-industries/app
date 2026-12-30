@@ -287,6 +287,7 @@ mod tests {
             code_line: None,
             drawn_ranges: Default::default(),
             children: Vec::new(),
+            aux_ranges: Default::default(),
         }
     }
 

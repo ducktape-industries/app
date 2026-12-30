@@ -5,6 +5,7 @@
 use super::*;
 use crate::render::native_id;
 
+mod aux_words;
 mod light;
 pub(super) mod links;
 
@@ -131,9 +132,10 @@ impl Element for RichParagraph {
         if self.participant.is_some() {
             return (hitbox, clip);
         }
-        let spans = (self.layout.clone(), std::mem::take(&mut self.tip_spans));
+        let tips = std::mem::take(&mut self.tip_spans);
+        let beside_them = super::pointer::Holds::Beside(self.layout.clone(), tips);
         window.with_global_id(self.id.clone(), |_, window| {
-            super::pointer::holds_long_press(&hitbox, Some(spans), window, cx)
+            super::pointer::holds_long_press(&hitbox, beside_them, window, cx)
         });
         let joins = joins_drag(DRAG_CLIP.get(), clip);
         let text = self.text.clone();
@@ -400,6 +402,7 @@ impl ViewTree {
             code_line,
             drawn_ranges,
             children,
+            aux_ranges,
         } = node
         else {
             unreachable!()
@@ -460,12 +463,13 @@ impl ViewTree {
         let rich_id: ElementId = "rich-text".into();
         let mut interactive = InteractiveText::new(rich_id, styled);
         self.lifts = pointer::LiftSpec::links(text, marks, || pointer::Laid::Text(layout.clone()));
+        let aux = aux_words::AuxWords::new(aux_ranges, &layout, cx);
         let linked = match on_click {
             Some(handler) if !clickable_ranges.is_empty() => Some(self.linked_box(
                 &native_id,
                 text,
                 (clickable_ranges, marks),
-                *handler,
+                (*handler, aux.clone()),
                 window,
                 cx,
             )),
@@ -504,6 +508,7 @@ impl ViewTree {
         let selection_range = std::rc::Rc::new(std::cell::RefCell::new(None));
         let ink = self.inks_words(&layout);
         let backdrop = text_backdrop(layout.clone(), code_ranges, selection_range.clone(), picked);
+        let hears_aux = aux.map(aux_words::AuxWords::over_the_text);
         let content = match linked {
             Some((mut boxed, linking)) => {
                 *boxed.style() = Arc::unwrap_or_clone(self.style(*style));
@@ -514,6 +519,7 @@ impl ViewTree {
                     cx.entity().downgrade(),
                 );
                 (boxed.children(ink).child(backdrop))
+                    .children(hears_aux)
                     .child(interactive)
                     .into_any_element()
             }
@@ -527,6 +533,7 @@ impl ViewTree {
                     .relative()
                     .children(ink)
                     .child(backdrop)
+                    .children(hears_aux)
                     .child(interactive);
                 *content.style() = Arc::unwrap_or_clone(self.style(*style));
                 content.into_any_element()
