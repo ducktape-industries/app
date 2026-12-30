@@ -1332,8 +1332,8 @@ pub fn runner() -> &'static Arc<dyn ViewRunner> {
 #[cfg(not(target_arch = "wasm32"))]
 pub use view_runner::code_dir::CodeDir;
 pub use view_runner::{
-    Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing,
-    Prepared, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner, Watch,
+    Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Here, KeptModule, Landed,
+    Landing, Prepared, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner, Watch,
 };
 
 /// How a shell configures its runner.
@@ -1680,6 +1680,19 @@ pub mod testing {
     /// [`OsServices::reads_only`] on this test thread from now on.
     pub fn reads_only_for_test(reads_only: bool) {
         READS_ONLY.set(reads_only);
+    }
+
+    thread_local! {
+        static HERE: std::cell::RefCell<Vec<Here>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn person_is_here(here: Here) {
+        HERE.with_borrow_mut(|told| told.push(here));
+    }
+
+    /// What the test runner was told of a person on this test thread since this was last asked.
+    pub fn told_of_a_person() -> Vec<Here> {
+        HERE.take()
     }
 
     /// `Limits::revives` on this test thread from now on.

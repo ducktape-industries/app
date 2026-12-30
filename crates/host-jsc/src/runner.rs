@@ -1,7 +1,9 @@
-//! The runner and its instances (iOS). The page, and everything that
-//! touches it, lives on the main thread ([`PAGE`]); what the loader thread
+//! The runner and its instances (iOS). The pages, and everything that
+//! touches them, live on the main thread ([`PAGES`]); what the loader thread
 //! and the kernel's pool reach (the prepared code, the page's one fact) is
-//! behind locks ([`SHARED`]). One runner per process: one page.
+//! behind locks ([`SHARED`]). One runner per process, and one page the views
+//! run in: another stands beside it only until one of the two says that it is
+//! there (`calls.rs`).
 //!
 //! Threads: `prepare` meters on the loader thread and never touches the
 //! page; `instantiate` and every `begin_*` post to the main thread (the
@@ -12,13 +14,13 @@
 //! `ViewInstance`: a drop may happen under a lock the main thread waits on).
 
 use crate::answer::{self, Export};
-use crate::calls::{Answered, Begun, Calls, DEAD, Seating};
+use crate::calls::{Answered, Begun, Calls, DEAD, Left, Look, Seating};
 use crate::code::{Code, Codes};
 use crate::ffi::Web;
 use crate::lock;
 use base64::Engine as _;
 use ducktape_host::contract::{
-    CodeDir, Describer, Entries, Failure, Fault, KeptModule, Landed, Landing, Prepared,
+    CodeDir, Describer, Entries, Failure, Fault, Here, KeptModule, Landed, Landing, Prepared,
     RunnerConfig, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
 use objc2::MainThreadMarker;
@@ -30,13 +32,14 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 type Done = Box<dyn FnOnce(Answered)>;
 type Work = Box<dyn FnOnce(Result<u64, String>)>;
 
-struct Page {
-    web: Web,
+struct Pages {
     calls: Calls<Done, Work>,
+    /// The page of each life `calls` names.
+    webs: HashMap<u64, Web>,
 }
 
 thread_local! {
-    static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+    static PAGES: RefCell<Option<Pages>> = const { RefCell::new(None) };
 }
 
 struct Shared {
@@ -75,13 +78,38 @@ fn run_or_post_on_main_thread(work: impl FnOnce(MainThreadMarker) + Send + 'stat
     }
 }
 
-fn with_page_then_release_borrow<T>(work: impl FnOnce(&mut Page) -> T) -> Option<T> {
-    PAGE.with(|page| page.borrow_mut().as_mut().map(work))
+fn with_pages_then_release_borrow<T>(work: impl FnOnce(&mut Pages) -> T) -> Option<T> {
+    PAGES.with(|pages| pages.borrow_mut().as_mut().map(work))
 }
 
-fn load_page() {
-    if let Some(web) = with_page_then_release_borrow(|page| page.web.clone()) {
+/// A page for each life the book names and has none, and no other. One let go of goes on the main queue's next turn:
+/// WebKit may be calling out of it now.
+fn pages_follow_the_book(mtm: MainThreadMarker) {
+    let Some((missing, gone)) = with_pages_then_release_borrow(|pages| {
+        let lives: Vec<u64> = pages.calls.lives().collect();
+        let had: Vec<u64> = pages.webs.keys().copied().collect();
+        let let_go = had.iter().filter(|life| !lives.contains(life));
+        let gone: Vec<Web> = let_go.filter_map(|life| pages.webs.remove(life)).collect();
+        let missing: Vec<u64> = (lives.into_iter())
+            .filter(|life| !had.contains(life))
+            .collect();
+        (missing, gone)
+    }) else {
+        return;
+    };
+    for life in missing {
+        let web = Web::new(mtm, life);
+        web.attach(mtm);
+        with_pages_then_release_borrow(|pages| pages.webs.insert(life, web.clone()));
         web.load();
+    }
+    if !gone.is_empty() {
+        let gone = dispatch2::MainThreadBound::new(gone, mtm);
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            if let Some(mtm) = MainThreadMarker::new() {
+                gone.into_inner(mtm).into_iter().for_each(Web::let_go);
+            }
+        });
     }
 }
 
@@ -91,7 +119,7 @@ impl Drop for Code {
     fn drop(&mut self) {
         let name = std::mem::take(&mut self.name);
         dispatch2::DispatchQueue::main().exec_async(move || {
-            let life = with_page_then_release_borrow(|page| page.calls.life());
+            let life = with_pages_then_release_borrow(|pages| pages.calls.life());
             if let Some(life) = life {
                 call(life, "forget", 0, &name, "", Box::new(|_| {}));
             }
@@ -101,10 +129,11 @@ impl Drop for Code {
 
 fn call(life: u64, op: &str, id: u64, name: &str, arg: &str, done: Done) {
     let text = format!("{op} {id} {name} {arg}");
-    let sent = with_page_then_release_borrow(|page| match page.calls.begin(life, done) {
+    let sent = with_pages_then_release_borrow(|pages| match pages.calls.begin(life, done) {
         Begun::Send(token) => {
-            page.web
-                .call(&text, move |answered| answer_call(token, answered));
+            if let Some(web) = pages.webs.get(&life) {
+                web.call(&text, move |answered| answer_call(token, answered));
+            }
             None
         }
         Begun::Dead(done) => Some(done),
@@ -126,51 +155,88 @@ fn call_view(life: u64, op: &str, id: u64, arg: &str, land: Landing, done: Done)
 }
 
 fn answer_call(token: u64, answered: Answered) {
-    if page_busy() {
-        return dispatch2::DispatchQueue::main().exec_async(move || answer_call(token, answered));
-    }
-    if let Some(Some(done)) = with_page_then_release_borrow(|page| page.calls.answered(token)) {
-        done(answered);
-    }
+    once_pages_are_free(move |_| {
+        if let Some(Some(done)) =
+            with_pages_then_release_borrow(|pages| pages.calls.answered(token))
+        {
+            done(answered);
+        }
+    });
 }
 
-fn page_busy() -> bool {
-    PAGE.with(|page| page.try_borrow_mut().is_err())
+/// `work` now, or on the main queue's next turn when WebKit calls out of what this file asks of it.
+fn once_pages_are_free(work: impl FnOnce(MainThreadMarker) + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if PAGES.with(|pages| pages.try_borrow_mut().is_ok()) {
+        return work(mtm);
+    }
+    let work = dispatch2::MainThreadBound::new(work, mtm);
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            once_pages_are_free(work.into_inner(mtm));
+        }
+    });
 }
 
 fn seating(work: Work) {
-    let decided = with_page_then_release_borrow(|page| page.calls.when_ready(work));
+    let decided = with_pages_then_release_borrow(|pages| pages.calls.when_ready(work));
     match decided {
         Some(Seating::Run(work, life)) => work(Ok(life)),
-        Some(Seating::Load) => load_page(),
+        Some(Seating::Load) => run_or_post_on_main_thread(pages_follow_the_book),
         Some(Seating::Held) | None => {}
     }
 }
 
-fn load_if_failed() {
-    if with_page_then_release_borrow(|page| page.calls.loads_again()) == Some(true) {
-        load_page();
+fn load_if_failed(mtm: MainThreadMarker) {
+    if with_pages_then_release_borrow(|pages| pages.calls.loads_again()) == Some(true) {
+        pages_follow_the_book(mtm);
     }
 }
 
-pub(crate) fn page_loaded(_: MainThreadMarker) {
-    let booted = with_page_then_release_borrow(|page| {
-        let life = page.calls.life();
-        page.web.call(
-            &format!("boot 0 {SLICE} {}", crate::DESCRIBE_FUEL),
-            move |answered| booted(life, answered),
-        );
+fn look(mtm: MainThreadMarker, here: Here) {
+    match with_pages_then_release_borrow(|pages| pages.calls.look(here)).flatten() {
+        Some(Look::Ask(life)) => {
+            with_pages_then_release_borrow(|pages| {
+                if let Some(web) = pages.webs.get(&life) {
+                    web.call("there 0 - -", move |_| is_there(life));
+                }
+            });
+        }
+        Some(Look::Beside) => {
+            tracing::warn!(target: "ducktape::jsc", reason = "page_silent", "the views' page has not answered since the last look: a page is begun beside it");
+            pages_follow_the_book(mtm);
+        }
+        Some(Look::Anew) => pages_follow_the_book(mtm),
+        None => {}
+    }
+}
+
+fn is_there(life: u64) {
+    once_pages_are_free(move |mtm| {
+        with_pages_then_release_borrow(|pages| pages.calls.is_there(life));
+        pages_follow_the_book(mtm);
     });
-    if booted.is_none() {
-        tracing::warn!(target: "ducktape::jsc", "a page loaded with no runner");
-    }
 }
 
-fn booted(life: u64, answered: Answered) {
-    if page_busy() {
-        return dispatch2::DispatchQueue::main().exec_async(move || booted(life, answered));
-    }
-    if with_page_then_release_borrow(|page| page.calls.life()) != Some(life) {
+pub(crate) fn page_loaded(life: u64) {
+    once_pages_are_free(move |_| {
+        with_pages_then_release_borrow(|pages| {
+            if let Some(web) = pages.webs.get(&life) {
+                web.call(
+                    &format!("boot 0 {SLICE} {}", crate::DESCRIBE_FUEL),
+                    move |answered| once_pages_are_free(move |mtm| booted(mtm, life, answered)),
+                );
+            }
+        });
+    });
+}
+
+fn booted(mtm: MainThreadMarker, life: u64, answered: Answered) {
+    let is_known =
+        with_pages_then_release_borrow(|pages| pages.calls.lives().any(|known| known == life));
+    if is_known != Some(true) {
         return;
     }
     let fact = match answered.map(|text| answer::read(&text).outcome) {
@@ -179,60 +245,81 @@ fn booted(life: u64, answered: Answered) {
         Ok(Err(fault)) => Err(fault.to_string()),
         Err(why) => Err(why),
     };
-    if let Some(shared) = SHARED.get() {
-        let mut wasm = lock(&shared.wasm);
-        if !matches!(&*wasm, Some(Ok(()))) {
-            *wasm = Some(fact.clone());
-            shared.probed.notify_all();
-        }
+    match &fact {
+        Err(why) if why != "WebAssembly" => return page_failed(life, why.clone()),
+        _ => found_wasm(fact),
     }
-    match fact {
-        Err(why) if why != "WebAssembly" => page_failed(why),
-        _ => {
-            if let Some((held, life)) = with_page_then_release_borrow(|page| page.calls.ready()) {
-                for work in held {
-                    work(Ok(life));
-                }
-            }
+    let was = with_pages_then_release_borrow(|pages| pages.calls.life());
+    let left = with_pages_then_release_borrow(|pages| pages.calls.ready(life)).flatten();
+    if was != Some(life) {
+        tracing::warn!(target: "ducktape::jsc", reason = "page_silent", "the page begun beside the views' answered first: the views go on in it");
+        a_page_ended();
+    }
+    pages_follow_the_book(mtm);
+    if let Some(Left { dead, held }) = left {
+        for done in dead {
+            done(Err(DEAD.into()));
+        }
+        for work in held {
+            work(Ok(life));
         }
     }
 }
 
-pub(crate) fn page_failed(why: String) {
-    tracing::error!(target: "ducktape::jsc", %why, "the views' page did not load");
+fn found_wasm(fact: Result<(), String>) {
     if let Some(shared) = SHARED.get() {
         let mut wasm = lock(&shared.wasm);
         if !matches!(&*wasm, Some(Ok(()))) {
-            *wasm = Some(Err(why.clone()));
+            *wasm = Some(fact);
             shared.probed.notify_all();
         }
     }
-    if let Some((flying, held)) = with_page_then_release_borrow(|page| page.calls.failed()) {
-        for done in flying {
+}
+
+fn a_page_ended() {
+    if let Some(shared) = SHARED.get() {
+        *lock(&shared.deaths) += 1;
+        shared.died.notify_all();
+    }
+}
+
+pub(crate) fn page_failed(life: u64, why: String) {
+    once_pages_are_free(move |mtm| {
+        tracing::error!(target: "ducktape::jsc", %why, "a page for the views did not load");
+        let left = with_pages_then_release_borrow(|pages| pages.calls.failed(life)).flatten();
+        pages_follow_the_book(mtm);
+        let Some(Left { dead, held }) = left else {
+            return;
+        };
+        found_wasm(Err(why.clone()));
+        for done in dead {
             done(Err(DEAD.into()));
         }
         for work in held {
             work(Err(why.clone()));
         }
-    }
+    });
 }
 
-pub(crate) fn page_died(_: MainThreadMarker) {
-    tracing::warn!(target: "ducktape::jsc", reason = "page_died", "the views' content process died");
-    let flying = with_page_then_release_borrow(|page| page.calls.died());
-    if let Some(shared) = SHARED.get() {
-        let mut wasm = lock(&shared.wasm);
-        if matches!(&*wasm, Some(Err(why)) if why != "WebAssembly") {
-            *wasm = None;
+pub(crate) fn page_died(life: u64) {
+    once_pages_are_free(move |mtm| {
+        tracing::warn!(target: "ducktape::jsc", reason = "page_died", "the views' content process died");
+        let dead = with_pages_then_release_borrow(|pages| pages.calls.died(life)).flatten();
+        pages_follow_the_book(mtm);
+        let Some(dead) = dead else {
+            return;
+        };
+        if let Some(shared) = SHARED.get() {
+            let mut wasm = lock(&shared.wasm);
+            if matches!(&*wasm, Some(Err(why)) if why != "WebAssembly") {
+                *wasm = None;
+            }
         }
-        drop(wasm);
-        *lock(&shared.deaths) += 1;
-        shared.died.notify_all();
-    }
-    load_page();
-    for done in flying.into_iter().flatten() {
-        done(Err(DEAD.into()));
-    }
+        a_page_ended();
+        for done in dead {
+            done(Err(DEAD.into()));
+        }
+    });
 }
 
 pub(crate) fn served(name: &str) -> Option<(Arc<[u8]>, &'static str)> {
@@ -242,6 +329,10 @@ pub(crate) fn served(name: &str) -> Option<(Arc<[u8]>, &'static str)> {
         "seat.js" => {
             let seat = &include_bytes!("../../host-web/src/seat.js")[..];
             return Some((Arc::from(seat), "text/javascript"));
+        }
+        "kept.js" => {
+            let kept = &include_bytes!("../../host-web/src/kept.js")[..];
+            return Some((Arc::from(kept), "text/javascript"));
         }
         _ => {}
     }
@@ -284,13 +375,13 @@ impl JscRunner {
         let shared = SHARED
             .get()
             .ok_or_else(|| Failure::Runner("no runner state".into()))?;
-        PAGE.with(|page| {
-            *page.borrow_mut() = Some(Page {
-                web: Web::new(mtm),
+        PAGES.with(|pages| {
+            *pages.borrow_mut() = Some(Pages {
                 calls: Calls::new(),
+                webs: HashMap::new(),
             });
         });
-        load_page();
+        pages_follow_the_book(mtm);
         Ok(Self { shared })
     }
 
@@ -299,7 +390,7 @@ impl JscRunner {
         if matches!(&*wasm, Some(Err(why)) if why != "WebAssembly") {
             *wasm = None;
             drop(wasm);
-            run_or_post_on_main_thread(|_| load_if_failed());
+            run_or_post_on_main_thread(load_if_failed);
             wasm = lock(&self.shared.wasm);
         }
         while wasm.is_none() {
@@ -325,7 +416,11 @@ impl JscRunner {
     #[cfg(feature = "gate")]
     pub fn content_process(&self) -> Option<i32> {
         dispatch2::run_on_main(|_| {
-            with_page_then_release_borrow(|page| page.web.content_process()).flatten()
+            with_pages_then_release_borrow(|pages| {
+                let web = pages.webs.get(&pages.calls.life())?;
+                web.content_process()
+            })
+            .flatten()
         })
     }
 
@@ -350,14 +445,14 @@ impl JscRunner {
         *lock(&self.shared.deaths)
     }
 
-    /// Keeps the page busy until its process is killed, for the simulator
-    /// gate: a call begun after this is still in flight in the page when it
-    /// dies (where one the page already answered would land as answered).
+    /// Keeps the page busy for good, for the simulator gate: it says nothing
+    /// any more, and a call begun after this is still in flight in it when it
+    /// is dead (where one the page already answered would land as answered).
     /// On the main thread, as every call is begun.
     #[cfg(feature = "gate")]
     pub fn stall(&self) {
         run_or_post_on_main_thread(|_| {
-            if let Some(life) = with_page_then_release_borrow(|page| page.calls.life()) {
+            if let Some(life) = with_pages_then_release_borrow(|pages| pages.calls.life()) {
                 call(life, "stall", 0, "-", "", Box::new(|_| {}));
             }
         });
@@ -384,6 +479,10 @@ impl ViewRunner for JscRunner {
         })
     }
 
+    fn person_is_here(&self, here: Here) {
+        run_or_post_on_main_thread(move |mtm| look(mtm, here));
+    }
+
     fn kept(&self) -> std::collections::BTreeSet<[u8; 32]> {
         let cache = self.shared.cache.as_deref();
         cache.map(CodeDir::kept).unwrap_or_default()
@@ -407,7 +506,11 @@ impl ViewRunner for JscRunner {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         run_or_post_on_main_thread(move |mtm| {
-            with_page_then_release_borrow(|page| page.web.attach(mtm));
+            with_pages_then_release_borrow(|pages| {
+                for web in pages.webs.values() {
+                    web.attach(mtm);
+                }
+            });
             seating(Box::new(move |ready| {
                 let life = match ready {
                     Ok(life) => life,
@@ -589,7 +692,7 @@ impl Drop for JscModule {
     fn drop(&mut self) {
         let id = self.id;
         dispatch2::DispatchQueue::main().exec_async(move || {
-            let life = with_page_then_release_borrow(|page| page.calls.life());
+            let life = with_pages_then_release_borrow(|pages| pages.calls.life());
             if let Some(life) = life {
                 call(life, "unkeep", id, "", "", Box::new(|_| {}));
             }

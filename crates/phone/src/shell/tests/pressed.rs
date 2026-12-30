@@ -434,3 +434,28 @@ fn a_views_way_to_an_account_is_the_form_and_back_shows_that_view_again(cx: &mut
     assert_eq!(page(cx), the_view);
     assert_ne!(the_view, Page::Root(Tab::Account));
 }
+
+#[gpui_kit::test]
+fn what_runs_the_views_hears_each_press_on_a_page_on_the_bar_and_over_a_sheet(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::contract::{Here, testing::told_of_a_person};
+    let (root, _, cx) = connected(cx);
+    let pressed_at = |at: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut VisualTestContext| {
+        told_of_a_person();
+        cx.simulate_click(at, gpui_kit::Modifiers::none());
+        run_out(cx);
+        told_of_a_person()
+    };
+    let middle = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(ducktape_host::render::draw_frame);
+        cx.debug_bounds(id).expect("on the screen").center()
+    };
+    let page = point(px(200.), px(300.));
+    assert_eq!(pressed_at(page, cx), [Here::Pressed]);
+    let tab = middle("tab/account", cx);
+    assert_eq!(pressed_at(tab, cx), [Here::Pressed]);
+    root.update(cx, |root, cx| root.show(Sheet::Switch, cx));
+    run_out(cx);
+    assert_eq!(pressed_at(page, cx), [Here::Pressed]);
+}

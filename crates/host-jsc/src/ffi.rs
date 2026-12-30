@@ -1,12 +1,13 @@
-//! WebKit and UIKit through objc2: the one hidden web view, its page's
-//! delegate, and the call into the page. Everything here runs on the main
+//! WebKit and UIKit through objc2: a hidden web view for each life of the
+//! views' page, its page's delegate, which knows that life, and the call into
+//! the page. Everything here runs on the main
 //! thread: each type is `MainThreadOnly`, and every entry takes a
 //! `MainThreadMarker` or is a method WebKit calls there.
 //!
 //! What crosses the boundary:
 //! - `WKWebView` (declared here: objc2-web-kit declares it for macOS only,
-//!   where it is an `NSView`; on iOS it is a `UIView`): made once
-//!   (`initWithFrame:configuration:`), loaded (`loadRequest:`), told its
+//!   where it is an `NSView`; on iOS it is a `UIView`): made
+//!   (`initWithFrame:configuration:`), loaded once (`loadRequest:`), told its
 //!   delegate (`setNavigationDelegate:`), added to a window (`addSubview:`),
 //!   and called (`callAsyncJavaScript:arguments:inFrame:inContentWorld:
 //!   completionHandler:`, whose block WebKit calls once, on the main
@@ -31,8 +32,8 @@ use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
-    AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, extern_class, extern_methods,
-    msg_send,
+    AllocAnyThread, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class,
+    extern_class, extern_methods, msg_send,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -93,6 +94,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "DucktapeViewPage"]
+    #[ivars = u64]
     pub(crate) struct PageDelegate;
 
     unsafe impl NSObjectProtocol for PageDelegate {}
@@ -100,12 +102,12 @@ define_class!(
     unsafe impl WKNavigationDelegate for PageDelegate {
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, _web: &AnyObject, _navigation: Option<&AnyObject>) {
-            crate::runner::page_loaded(self.mtm());
+            crate::runner::page_loaded(*self.ivars());
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn did_fail(&self, _web: &AnyObject, _navigation: Option<&AnyObject>, error: &NSError) {
-            failed(error);
+            self.failed(error);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -115,12 +117,12 @@ define_class!(
             _navigation: Option<&AnyObject>,
             error: &NSError,
         ) {
-            failed(error);
+            self.failed(error);
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, _web: &AnyObject) {
-            crate::runner::page_died(self.mtm());
+            crate::runner::page_died(*self.ivars());
         }
     }
 
@@ -135,11 +137,13 @@ define_class!(
     }
 );
 
-fn failed(error: &NSError) {
-    if error.code() == -999 && error.domain().to_string() == "NSURLErrorDomain" {
-        return;
+impl PageDelegate {
+    fn failed(&self, error: &NSError) {
+        if error.code() == -999 && error.domain().to_string() == "NSURLErrorDomain" {
+            return;
+        }
+        crate::runner::page_failed(*self.ivars(), error.localizedDescription().to_string());
     }
-    crate::runner::page_failed(error.localizedDescription().to_string());
 }
 
 #[derive(Clone)]
@@ -151,10 +155,10 @@ pub(crate) struct Web {
 const PAGE: &str = "dt://app/index.html";
 
 impl Web {
-    pub(crate) fn new(mtm: MainThreadMarker) -> Self {
-        let delegate: Retained<PageDelegate> =
-            // SAFETY: `NSObject`'s `init` on a class of ours with no ivars
-            unsafe { msg_send![PageDelegate::alloc(mtm), init] };
+    pub(crate) fn new(mtm: MainThreadMarker, life: u64) -> Self {
+        let delegate = PageDelegate::alloc(mtm).set_ivars(life);
+        // SAFETY: `NSObject`'s `init` on a class of ours, its ivar set
+        let delegate: Retained<PageDelegate> = unsafe { msg_send![super(delegate), init] };
         // SAFETY: a plain configuration, made on the main thread
         let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
         // SAFETY: `dt` is no scheme WebKit handles itself; the handler is
@@ -198,6 +202,11 @@ impl Web {
         if let Some(window) = window {
             window.addSubview(&self.view);
         }
+    }
+
+    /// Its window keeps the view otherwise, and the view its process.
+    pub(crate) fn let_go(self) {
+        self.view.removeFromSuperview();
     }
 
     pub(crate) fn call(&self, a: &str, done: impl FnOnce(Result<String, String>) + 'static) {

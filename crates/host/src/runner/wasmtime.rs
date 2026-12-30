@@ -473,6 +473,11 @@ impl ViewRunner for WasmtimeRunner {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    fn person_is_here(&self, here: crate::contract::Here) {
+        crate::contract::testing::person_is_here(here);
+    }
+
     fn holds_again(&self) -> bool {
         self.compiler.dir.is_some()
     }

@@ -69,7 +69,7 @@ pub use drawn::opens_bare;
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::Launches;
-use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal};
+use ducktape_host::contract::{Boot, Here, KeyStorage, OsServices, Signal};
 use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::{Arrival, Steps};
 use ducktape_host::intro::{Intro, Step};
@@ -3804,6 +3804,7 @@ impl Render for Root {
             .flex_col()
             .bg(palette.background())
             .text_color(palette.foreground());
+        let root = root.child(hears_every_press());
         let mut root = self.held.on(self.hears_escape(root, cx));
         self.opening.take_if(|_| joining);
         if let Some((scan, _)) = &self.scan {
@@ -3938,6 +3939,21 @@ impl Render for Root {
         }
         root.children(strips).children(passing)
     }
+}
+
+/// Tells what runs the views of every press in the window, whatever lies over what.
+fn hears_every_press() -> impl IntoElement {
+    let hears = gpui_kit::canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &gpui_kit::MouseDownEvent, phase, _, _| {
+                if phase == gpui_kit::DispatchPhase::Capture {
+                    ducktape_host::contract::runner().person_is_here(Here::Pressed);
+                }
+            });
+        },
+    );
+    hears.absolute().size_0()
 }
 
 fn going(layer: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {

@@ -1,4 +1,4 @@
-//! The runner on the page's one thread, its seats each in a worker: code metered in a worker (`meter.js`) and kept by hash while it is held, its compile a promise of the page's, and each seat's worker (`seat.js`) in a map by id, so an instance stays `Send`.
+//! The runner on the page's one thread, its seats each in a worker: code metered in a worker (`meter.js`) and kept by hash while it is held, its compile a promise of the page's, and each seat's worker (`seat.js`) and each kept module's (`kept.js`) in a map by id, so an instance stays `Send`.
 //! A call is a message to that worker and lands when it answers, so a view that never returns holds up nothing here and can be ended.
 
 use js_sys::{
@@ -28,7 +28,8 @@ thread_local! {
     static SEAT_SCRIPT: String = carried_script();
     static SEATS: RefCell<HashMap<u64, Seat>> = RefCell::default();
     static DESCRIBED: RefCell<HashMap<u64, WebAssembly::Module>> = RefCell::default();
-    static KEPT: RefCell<HashMap<u64, Kept>> = RefCell::default();
+    static KEPT_SCRIPT: String = carried_kept_script();
+    static KEPT: RefCell<HashMap<u64, WebKept>> = RefCell::default();
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -170,6 +171,19 @@ extern "C" {
     fn end(this: &WebSeat);
 }
 
+#[wasm_bindgen(module = "/src/kept.js")]
+extern "C" {
+    type WebKept;
+    #[wasm_bindgen(js_name = openKept)]
+    fn open_kept(module: &WebAssembly::Module, script: &str) -> WebKept;
+    #[wasm_bindgen(js_name = carriedScript)]
+    fn carried_kept_script() -> String;
+    #[wasm_bindgen(method)]
+    fn call(this: &WebKept, name: &str, input: Uint8Array) -> Promise;
+    #[wasm_bindgen(method, js_name = drop)]
+    fn end(this: &WebKept);
+}
+
 fn metered_apart(code: &[u8], view_bytes: u64) -> Promise {
     BINDINGS.with(|bindings| {
         meter_apart(
@@ -263,11 +277,8 @@ impl ViewRunner for WebRunner {
         Box::pin(async move {
             let module = import_free(promise.ok_or(Unanswered::Module)?).await?;
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let kept = Kept {
-                module,
-                instance: None,
-            };
-            KEPT.with_borrow_mut(|held| held.insert(id, kept));
+            let opened = KEPT_SCRIPT.with(|script| open_kept(&module, script));
+            KEPT.with_borrow_mut(|kept| kept.insert(id, opened));
             Ok(Arc::new(WebModule { id }) as Arc<dyn KeptModule>)
         })
     }
@@ -351,21 +362,15 @@ fn told(exports: &Object, op: &[u8]) -> Option<describe::Said> {
     read(&bytes)
 }
 
-type Instance = (Object, WebAssembly::Memory, Function);
-
-#[derive(Clone)]
-struct Kept {
-    module: WebAssembly::Module,
-    instance: Option<Instance>,
-}
-
 struct WebModule {
     id: u64,
 }
 
 impl Drop for WebModule {
     fn drop(&mut self) {
-        KEPT.with_borrow_mut(|kept| kept.remove(&self.id));
+        if let Some(kept) = KEPT.with_borrow_mut(|kept| kept.remove(&self.id)) {
+            kept.end();
+        }
     }
 }
 
@@ -377,44 +382,17 @@ impl KeptModule for WebModule {
     ) -> rt::Fut<'static, Result<Vec<u8>, Unanswered>> {
         let id = self.id;
         Box::pin(async move {
-            let kept = KEPT.with_borrow(|kept| kept.get(&id).cloned());
-            let kept = kept.ok_or_else(|| Unanswered::Runner("the module was let go".into()))?;
-            let (exports, memory, alloc) = match kept.instance {
-                Some(instance) => instance,
-                None => {
-                    let exports = exports_of(&kept.module, &Object::new()).await?;
-                    instance_of(exports).ok_or(Unanswered::Module)?
-                }
-            };
-            let answer = kept_call(&exports, &memory, &alloc, name, &input);
-            let instance = answer.is_some().then_some((exports, memory, alloc));
-            KEPT.with_borrow_mut(|kept| {
-                if let Some(kept) = kept.get_mut(&id) {
-                    kept.instance = instance;
-                }
-            });
-            answer.ok_or(Unanswered::Module)
+            let input = Uint8Array::from(&input[..]);
+            let answered = KEPT.with_borrow(|kept| Some(kept.get(&id)?.call(name, input)));
+            let answered =
+                answered.ok_or_else(|| Unanswered::Runner("the module was let go".into()))?;
+            match ran(answered, &Mutex::default()).await {
+                Ok(bytes) => Ok(bytes),
+                Err(Fault::Runner(words)) => Err(Unanswered::Runner(words)),
+                Err(_) => Err(Unanswered::Module),
+            }
         })
     }
-}
-
-fn instance_of(exports: Object) -> Option<Instance> {
-    let memory = export(&exports, "memory")?;
-    let alloc = export(&exports, "alloc")?;
-    Some((exports, memory, alloc))
-}
-
-fn kept_call(
-    exports: &Object,
-    memory: &WebAssembly::Memory,
-    alloc: &Function,
-    name: &str,
-    input: &[u8],
-) -> Option<Vec<u8>> {
-    let run: Function = export(exports, name)?;
-    let (ptr, len) = give(alloc, memory, input).ok()?;
-    let packed = run.call2(&JsValue::NULL, &ptr.into(), &len.into()).ok()?;
-    answer(memory, packed).ok()?
 }
 
 fn export<T: JsCast>(exports: &Object, name: &str) -> Option<T> {

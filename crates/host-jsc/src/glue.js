@@ -1,9 +1,9 @@
 // The page side of the iOS view runner (crates/host-jsc, wasm-mobile SPEC §6).
 // Every seated view runs in a worker of its own (seat.js), keyed by the
 // runner's instance id, so one that never returns holds up nothing here and
-// can be ended. Every describe module runs in a fresh instance of its own, and
-// every kept module (`run`) in one instance kept by its id, made at its first
-// call and again after a call that failed.
+// can be ended. So does every kept module (`run`, kept.js), keyed by its id:
+// nothing bounds its calls. Every describe module runs here, in a fresh instance
+// of its own, its fuel counted.
 // The runner calls `dt.call(a)` through callAsyncJavaScript with one string,
 // "<op> <id> <name> <arg>" (`arg` base64), and gets one string back
 // (`answer.rs` reads it):
@@ -34,7 +34,7 @@ const dt = (() => {
     const modules = new Map();
     // seated views by instance id (seat.js)
     const seats = new Map();
-    // kept modules by id: the exports of the instance their calls run in
+    // kept modules by id, each on its way or in its worker (kept.js)
     const kept = new Map();
 
     const toBase64 = Uint8Array.prototype.toBase64
@@ -159,6 +159,17 @@ const dt = (() => {
         return `R 0 ${e.memory.buffer.byteLength} ${toBase64(told)}`;
     }
 
+    function keptModule(id, name) {
+        let module = kept.get(id);
+        if (!module) {
+            module = Promise.all([import("./kept.js"), compiled(name)])
+                .then(([{ openKept }, code]) => openKept(code));
+            kept.set(id, module);
+            module.catch(() => kept.delete(id));
+        }
+        return module;
+    }
+
     async function call(a) {
         const [op, idText, name, arg] = a.split(" ");
         const id = Number(idText);
@@ -168,6 +179,9 @@ const dt = (() => {
                     slice = BigInt(name);
                     describeFuel = BigInt(arg);
                     return `R 0 0 ${btoa(typeof WebAssembly)}`;
+                // answered as soon as this thread runs, whatever the workers do
+                case "there":
+                    return "R 0 0 ";
                 case "seat":
                     return await seatView(id, name, arg);
                 case "describe":
@@ -185,35 +199,17 @@ const dt = (() => {
                 // `arg` is "<export>:<base64 input>"
                 case "run": {
                     const at = arg.indexOf(":");
-                    const exported = arg.slice(0, at), input = fromBase64(arg.slice(at + 1));
-                    let e = kept.get(id);
-                    if (!e) {
-                        e = new WebAssembly.Instance(await compiled(name), {}).exports;
-                        kept.set(id, e);
-                    }
-                    if (typeof e[exported] !== "function") {
-                        kept.delete(id);
-                        return `F the module exports no ${exported}`;
-                    }
-                    let bytes;
-                    try {
-                        bytes = answer(e, e[exported](give(e, input), input.length));
-                    } catch (error) {
-                        kept.delete(id);
-                        return `T 0 ${e.memory.buffer.byteLength} ${error && error.message || String(error)}`;
-                    }
-                    if (bytes === null) {
-                        kept.delete(id);
-                        return "F the module answered outside its memory";
-                    }
-                    return `R 0 ${e.memory.buffer.byteLength} ${toBase64(bytes)}`;
+                    const module = await keptModule(id, name);
+                    return written(await module.call(arg.slice(0, at), fromBase64(arg.slice(at + 1))));
                 }
                 case "unkeep":
+                    kept.get(id)?.then(module => module.drop(), () => {});
                     kept.delete(id);
                     return "R 0 0 ";
                 // the simulator gate's (`JscRunner::stall`): the page busy
-                // until its process is killed, so a call begun after it is
-                // still in flight when the page dies. Nothing else sends it.
+                // for good, so it says nothing any more, and a call begun
+                // after it is still in flight when it is dead. Nothing else
+                // sends it.
                 case "stall":
                     for (;;) {}
             }

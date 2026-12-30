@@ -1,9 +1,10 @@
 //! The iOS view runner (wasm-mobile SPEC §6): `contract::ViewRunner` over
 //! JavaScriptCore. iOS lets no process of ours JIT, so a view's wasm runs in
-//! WebKit's content process, in ONE hidden 1x1 `WKWebView` whose page
+//! WebKit's content process, in one hidden 1x1 `WKWebView` whose page
 //! (`index.html` + `glue.js`, served by the app's own `dt://` scheme
-//! handler) seats every view in a worker of its own (`seat.js`, the web
-//! runner's: `crates/host-web/src/seat.js`), and runs every describe module.
+//! handler) seats every view, and runs every kept module (code colouring's
+//! grammars), in a worker of its own (`seat.js` and `kept.js`, the web
+//! runner's: `crates/host-web/src`), and runs every describe module itself.
 //!
 //! - **Bounds.** JavaScriptCore counts no fuel and enforces no view memory
 //!   setting. So `prepare` takes the code through `view_meter::accepts` and
@@ -24,11 +25,17 @@
 //!   instance of the dead page, and a seating asked meanwhile waits for the
 //!   new page (`calls.rs`). The host revives each seat itself
 //!   (`View::revive`); the runner never restores one.
+//! - **Silence.** iOS can leave the content process asleep in an app that is
+//!   in front again, and says nothing: every screen stays drawn and answers
+//!   no press. So the page is asked whether it is there as the app returns
+//!   and at each press; where the next of these finds that unanswered, a
+//!   second page begins beside it, and whichever answers first is the views'
+//!   from then on. The other is dead, as above.
 //! - **Lockdown Mode.** The page answers `typeof WebAssembly` when it
 //!   loads; where it is missing every `prepare` is refused as
 //!   `Failure::Unsupported("WebAssembly")` (SPEC §6.6).
 //!
-//! Map: `answer.rs` (the page's answers, read), `calls.rs` (the page's
+//! Map: `answer.rs` (the page's answers, read), `calls.rs` (the pages'
 //! bookkeeping), `code.rs` (the prepared code, kept while anything holds
 //! it), `glue.js` + `index.html` (the page), `runner.rs` (the
 //! runner and its instances, iOS), `ffi.rs` (WebKit and UIKit through

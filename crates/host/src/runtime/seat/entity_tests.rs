@@ -2561,6 +2561,34 @@ fn presses(seat: &Entity<Seat>, native: &mut VisualTestContext) {
     native.run_until_parked();
 }
 
+/// What a stuck app leaves in its log: which view does not hear the person, and what it waits for.
+#[gpui_kit::test]
+fn a_press_that_finds_an_earlier_one_unheard_says_what_the_view_waits_for(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let (seat, _, mut native, pump) = deferred(&network, cx, "deferred-unheard", &five_trees());
+    draw_now(&mut native);
+    let press = |native: &mut VisualTestContext| {
+        let tree = seat.read_with(native, |seat, _| seat.tree().expect("mounted"));
+        let ((), log) = crate::send_trace::tests::capture(|| {
+            tree.update(native, |_, cx| cx.emit(wire::Event::Message(1)));
+            native.run_until_parked();
+        });
+        log.lines()
+            .find(|line| line.contains("press_unheard"))
+            .map(str::to_owned)
+    };
+    pump.hold();
+    assert_eq!(press(&mut native), None, "its tick has it");
+    assert_eq!(press(&mut native), None, "the first that waits");
+    let said = press(&mut native).expect("one waits already");
+    assert!(said.contains("deferred-unheard"), "{said}");
+    assert!(said.contains("ticks_for=Some("), "{said}");
+    pump.at_once();
+    pump.release_all();
+    draw_now(&mut native);
+    assert_eq!(press(&mut native), None, "the view heard them all");
+}
+
 fn lands_and_is_kept(pump: &Pump, native: &mut VisualTestContext, act: &str) {
     assert_eq!(pump.held_kinds(), ["Frame"], "{act} did not tick the view");
     assert!(pump.release_next());

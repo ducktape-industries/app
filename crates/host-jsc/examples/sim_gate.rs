@@ -9,8 +9,11 @@
 //! outside (`kill -9` of the WebContent process, `crates/host-jsc/
 //! sim-gate.sh`) and waits until that process is gone. The tick in flight
 //! and one begun after must each land the runner's fault once, and the
-//! view revived as the host does must give wasmtime's revive's frames. Every result is a `GATE` line on the console; the last is `GATE
-//! PASS` or `GATE FAIL`.
+//! view revived as the host does must give wasmtime's revive's frames. The
+//! same then with a page that lives and never answers, told of two presses;
+//! its process must go.
+//! Every result is a `GATE` line on the console; the last is `GATE PASS` or
+//! `GATE FAIL`.
 //!
 //! Built for the simulator only (`--features gate --target
 //! aarch64-apple-ios-sim`), bundled and run by `sim-gate.sh`.
@@ -21,7 +24,7 @@
 
 #[cfg(target_os = "ios")]
 mod app {
-    use ducktape_host::contract::{RunnerConfig, ViewInstance};
+    use ducktape_host::contract::{Here, RunnerConfig, ViewInstance, ViewRunner as _};
     use ducktape_host_jsc::{JscRunner, gate};
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
@@ -157,10 +160,35 @@ mod app {
             line(format!("DIED deaths {deaths}"));
             Ok(())
         };
-        match gate::revive(runner, chat, Some(&kill)) {
+        let silence = |instance: &mut dyn ViewInstance, events: Vec<u8>| -> Result<(), String> {
+            let pid = runner.content_process().ok_or("no content process")?;
+            let seen = runner.deaths();
+            runner.stall();
+            instance.begin_tick(events);
+            runner.person_is_here(Here::Pressed);
+            runner.person_is_here(Here::Pressed);
+            let deaths = runner.wait_for_death(seen);
+            wait_until_gone(pid);
+            line(format!("SILENT deaths {deaths}, its process gone"));
+            Ok(())
+        };
+        failures.extend(revived(runner, chat, "death", &kill));
+        failures.extend(revived(runner, chat, "silence", &silence));
+        failures
+    }
+
+    /// The seats go on in a new page once `ends` left the old one dead.
+    fn revived(
+        runner: &JscRunner,
+        chat: &gate::Session,
+        what: &str,
+        ends: gate::Kill<'_>,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        match gate::revive(runner, chat, Some(ends)) {
             Ok(revived) => {
                 line(format!(
-                    "death: the tick in flight landed {}; one begun after it {}; anything more {}; after the revive frames {} fuel {} (wasmtime's revive {} {})",
+                    "{what}: the tick in flight landed {}; one begun after it {}; anything more {}; after the revive frames {} fuel {} (wasmtime's revive {} {})",
                     revived.in_flight,
                     revived.begun_after,
                     revived.stray,
@@ -173,13 +201,15 @@ mod app {
                     || !revived.begun_after.starts_with("Runner: ")
                     || revived.stray
                 {
-                    failures.push("a call into the dead page was not answered once".into());
+                    failures.push(format!(
+                        "{what}: a call into the dead page was not answered once"
+                    ));
                 }
                 if revived.after.0 != chat.revived.0 {
-                    failures.push("the revive differs from wasmtime's".into());
+                    failures.push(format!("{what}: the revive differs from wasmtime's"));
                 }
             }
-            Err(why) => failures.push(format!("death: {why}")),
+            Err(why) => failures.push(format!("{what}: {why}")),
         }
         failures
     }

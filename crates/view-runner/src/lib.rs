@@ -47,6 +47,15 @@ pub trait ViewRunner: Send + Sync + 'static {
         BTreeSet::new()
     }
     fn forget(&self, _codes: &BTreeSet<[u8; 32]>) {}
+    fn person_is_here(&self, _here: Here) {}
+}
+
+/// What showed that a person is at the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Here {
+    /// It was behind another, or nowhere on the screen, and is in front again.
+    Returned,
+    Pressed,
 }
 
 #[derive(Clone, Copy, Debug)]

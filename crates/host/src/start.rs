@@ -120,7 +120,15 @@ fn drain(
                         gpui_kit::AppLifecyclePhase::Background
                             | gpui_kit::AppLifecyclePhase::Disconnected
                     );
-                    cx.update(|cx| cx.set_global(crate::runtime::Backgrounded(backgrounded)));
+                    let was_behind = cx.update(|cx| {
+                        let before = cx.try_global::<crate::runtime::Backgrounded>();
+                        let was_behind = before.is_some_and(|before| before.0);
+                        cx.set_global(crate::runtime::Backgrounded(backgrounded));
+                        was_behind
+                    });
+                    if was_behind && !backgrounded {
+                        contract::runner().person_is_here(contract::Here::Returned);
+                    }
                     crate::runtime::set_in_front(!backgrounded);
                     let _ = to_shell.try_send(Signal::Lifecycle(phase));
                 }
@@ -266,6 +274,25 @@ mod tests {
         inbound.send(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Disconnected));
         cx.run_until_parked();
         assert_eq!(backgrounded(cx), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn the_runner_hears_each_return_of_the_app_once_and_no_start_of_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppLifecyclePhase::{Active, Background, Foreground, Inactive};
+        let (_host, inbound) = started_on_its_own(cx);
+        let told = |phases: &[gpui_kit::AppLifecyclePhase]| {
+            for phase in phases {
+                inbound.send(Signal::Lifecycle(*phase));
+            }
+            cx.run_until_parked();
+            contract::testing::told_of_a_person()
+        };
+        assert!(told(&[Foreground, Active]).is_empty(), "it only started");
+        assert!(told(&[Inactive, Active]).is_empty(), "it was in front");
+        assert!(told(&[Inactive, Background]).is_empty(), "it went behind");
+        assert_eq!(told(&[Foreground, Active]), [contract::Here::Returned]);
     }
 
     #[gpui_kit::test]

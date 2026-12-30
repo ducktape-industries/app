@@ -106,7 +106,7 @@ fn scripts_started() -> Array {
 }
 
 #[wasm_bindgen_test]
-async fn a_view_opens_with_no_file_asked_of_the_node() {
+async fn a_view_opens_and_a_kept_module_runs_with_no_file_asked_of_the_node() {
     let runner = web_runner();
     let hash = [10; 32];
     let _held = runner
@@ -116,11 +116,13 @@ async fn a_view_opens_with_no_file_asked_of_the_node() {
     let scripts = scripts_started();
     let _one = seated(&runner, hash).await;
     let _another = seated(&runner, hash).await;
+    let kept = kept(&runner).await;
+    assert_eq!(kept.call("run", vec![7; 3]).await, Ok(vec![7; 3]));
     let scripts: Vec<String> = (scripts.iter())
         .filter_map(|script| script.as_string())
         .collect();
     let at_hand = scripts.iter().filter(|script| script.starts_with("blob:"));
-    assert_eq!((at_hand.count(), scripts.len()), (2, 2), "{scripts:?}");
+    assert_eq!((at_hand.count(), scripts.len()), (3, 3), "{scripts:?}");
 }
 
 #[wasm_bindgen_test]
@@ -375,4 +377,48 @@ async fn an_op_reads_as_its_describe_module_says_and_a_hostile_one_reads_as_noth
     let imports = describer([13; 32], wat::parse_str(IMPORTS).expect("parses")).await;
     assert!(not_taken(imports), "it imports what no describe has");
     assert!(not_taken(describer([14; 32], b"not wasm".to_vec()).await));
+}
+
+const KEEPS: &str = r#"(module
+    (memory (export "memory") 1)
+    (func (export "alloc") (param i32) (result i32) i32.const 64)
+    (func (export "run") (param $at i32) (param $len i32) (result i64)
+        (if (i32.eq (local.get $len) (i32.const 1)) (then (loop $on (br $on))))
+        (if (i32.eq (local.get $len) (i32.const 2)) (then unreachable))
+        (i64.or (i64.shl (i64.extend_i32_u (local.get $at)) (i64.const 32)) (i64.extend_i32_u (local.get $len)))))"#;
+
+const LOOPS_FOR_GOOD: usize = 1;
+const TRAPS: usize = 2;
+
+async fn kept(runner: &WebRunner) -> Arc<dyn KeptModule> {
+    let module = wat::parse_str(KEEPS).expect("parses");
+    let kept = runner.module([15; 32], Code::of(&module)).await;
+    kept.expect("taken")
+}
+
+#[wasm_bindgen_test]
+async fn a_kept_module_that_never_returns_holds_up_no_view_and_no_other_module() {
+    let runner = web_runner();
+    let _held = runner
+        .prepare([16; 32], Code::of(&view(TICKS)), 4 * PAGE)
+        .await
+        .expect("prepares");
+    let (looping, other) = (kept(&runner).await, kept(&runner).await);
+    let for_good = looping.call("run", vec![7; LOOPS_FOR_GOOD]);
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ended = for_good.await;
+    });
+    assert_eq!(other.call("run", vec![7; 3]).await, Ok(vec![7; 3]));
+    let (_seated, _landing) = seated(&runner, [16; 32]).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_kept_module_answers_again_after_a_call_that_failed() {
+    let runner = web_runner();
+    let kept = kept(&runner).await;
+    let trapped = kept.call("run", vec![7; TRAPS]).await;
+    assert_eq!(trapped, Err(Unanswered::Module));
+    let not_there = kept.call("paint", vec![7; 3]).await;
+    assert_eq!(not_there, Err(Unanswered::Module));
+    assert_eq!(kept.call("run", vec![7; 3]).await, Ok(vec![7; 3]));
 }

@@ -252,6 +252,8 @@ pub struct Seat {
     /// A turn asked for while holding or while a tick is in flight; it runs
     /// once the tree has drawn, or the frame has landed.
     owed: bool,
+    /// The first press in the tree since the turn is owed.
+    unheard_since: Option<Instant>,
     /// A tick begun whose frame has not landed: the view's tick count and
     /// the instant its turn began, which the turn's second half reads.
     in_flight: Option<(u64, Instant)>,
@@ -436,6 +438,7 @@ impl Seat {
             has_marked_a_part_busy: false,
             keys_wait: Default::default(),
             owed: false,
+            unheard_since: None,
             in_flight: None,
             being_written: None,
             _landing: None,
@@ -2036,6 +2039,30 @@ impl Seat {
         self.ends_once_finished(cx);
     }
 
+    /// A press whose turn is owed and that finds an earlier one waiting for it still: to the person the app is stuck, and
+    /// this is what its log keeps of why.
+    fn says_a_press_is_unheard(&mut self, cx: &App) {
+        if !self.owed {
+            return;
+        }
+        let Some(since) = self.unheard_since else {
+            self.unheard_since = Some(Instant::now());
+            return;
+        };
+        tracing::warn!(
+            target: "ducktape::app",
+            reason = "press_unheard",
+            program = self.program(),
+            unheard_for = ?since.elapsed(),
+            ticks_for = ?self.in_flight.map(|(_, begun)| begun.elapsed()),
+            swaps = lock(&self.mounted).step.is_some(),
+            is_written = self.being_written.is_some(),
+            holds_for_its_draw = self.holding,
+            is_behind = backgrounded(cx),
+            "a view does not hear the person"
+        );
+    }
+
     fn take_a_turn(&mut self, cx: &mut Context<Self>) {
         // a step that runs has the drawn view until it ends; it wakes the
         // seat then
@@ -2056,6 +2083,7 @@ impl Seat {
             return;
         }
         self.owed = false;
+        self.unheard_since = None;
         #[cfg(any(test, feature = "test-support"))]
         {
             self.turns += 1;
@@ -2818,6 +2846,9 @@ impl Seat {
                 match event {
                     wire::Event::Text { .. } => this.turn_once_written(cx),
                     _ => this.turn(cx),
+                }
+                if matches!(event, wire::Event::Message(_) | wire::Event::Click { .. }) {
+                    this.says_a_press_is_unheard(cx);
                 }
             }),
         );
