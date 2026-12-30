@@ -8,8 +8,8 @@
 //! as siblings: the launcher (connect, key, account, recovery screens;
 //! `layers::LauncherLayer`) until sign-in, then the desk: the sidebar
 //! (`layers::Chrome`), the panes beside it (`layers::PaneLayer`),
-//! the open dialog (⌘K, Settings, "Add a device…": `layers::OverlayLayer`),
-//! the node's breath (`layers::StatusDot`) and what the window says
+//! the open dialog (⌘K, Settings, "Add a device…": `layers::OverlayLayer`)
+//! and what the window says
 //! (`layers::Notices`). `launch::run` makes the entities and opens the
 //! console; from there on, input calls an entity method, the method
 //! compares and notifies, and only the layers observing what moved draw.

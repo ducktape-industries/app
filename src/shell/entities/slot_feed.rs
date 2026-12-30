@@ -153,7 +153,7 @@ fn window_of(key: WindowKey, layout: &Layout) -> SlotWindow {
         .map(|(_, program, pane)| SlotPane {
             program: (*program).to_owned(),
             item: pane.item.clone().unwrap_or_default(),
-            title: pane.title.clone().unwrap_or_default(),
+            title: pane.title().unwrap_or_default().to_owned(),
         })
         .collect();
     SlotWindow {
@@ -172,9 +172,10 @@ mod tests {
         let mut layout = Layout::default();
         let mut chat = crate::ui::layout::Pane::new("chat");
         chat.item = Some("general".into());
-        chat.title = Some("#general".into());
         let pages = crate::ui::layout::Pane::new("pages");
+        let instance = chat.instance;
         layout.panes = vec![chat, pages];
+        layout.set_title(instance, Some("#general".into()));
         layout.focus(1);
         let shown = window_of(WindowKey(3), &layout);
         assert_eq!(shown.window, 3);

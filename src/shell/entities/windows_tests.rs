@@ -1,7 +1,9 @@
 //! The windows, moved by their methods (windows.rs), and what the app-wide
 //! entities around them do on their own: a toast's clock, a pref's write,
 //! the theme's sync, the network left.
-use super::tests::{active, desk_of, entities, notifies, programs};
+use super::tests::{
+    active, desk_of, entities, notifies, programs, the_platform_reports_the_size_it_gave,
+};
 use super::{Entities, KeyStep, Overlay, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
@@ -991,6 +993,8 @@ fn a_bad_links_notice_goes_once_it_was_read_and_the_same_one_again_is_no_news(
 fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut TestAppContext) {
     // leaving locks the signer: the seat is one for the process
     let (app, key) = console(cx);
+    the_platform_reports_the_size_it_gave(&app, key, cx);
+    let room = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().desk);
     listed(&app, &["pane-link"], cx);
     app.rail
         .update(cx, |rail, cx| rail.set_badge("pane-link", 2, cx));
@@ -1015,7 +1019,7 @@ fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut Test
     cx.run_until_parked();
     let layout = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().clone());
     assert!(layout.panes.is_empty(), "leaving left panes");
-    assert_eq!(layout.desk, Some(DESK));
+    assert_eq!(layout.desk, room);
     assert!(!layout.initialized);
     assert_eq!(active(&app, cx), None);
     assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
@@ -3803,7 +3807,7 @@ fn a_pane_that_moves_keeps_its_item_and_title_yet_holds_it_no_more_until_its_new
                 .find(|shown| shown.instance == pane)
                 .expect("its pane");
             let item = shown.item.clone().unwrap_or_default();
-            let title = shown.title.clone().unwrap_or_default();
+            let title = shown.title().unwrap_or_default().to_owned();
             let held = ["general", "random"].map(|item| shown.holds(PROGRAM, item));
             (item, title, held)
         })
@@ -4726,6 +4730,97 @@ fn the_first_desk_fills_its_display(cx: &mut TestAppContext) {
     let (desk, work, full) = frame(handle, cx);
     assert_eq!(desk, work, "opened as the desk, it fills the work area");
     assert!(!full, "in place");
+}
+
+#[gpui_kit::test]
+fn a_console_is_sized_for_the_desk_before_the_desk_is_drawn(cx: &mut TestAppContext) {
+    use crate::shell::layers::{SIDEBAR, chrome_inset};
+    use crate::shell::layouts::DrawnLayout;
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = super::tests::entities(cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    });
+    let shows = |screen: super::Screen, cx: &mut TestAppContext| {
+        app.screen.update(cx, |it, cx| it.set(screen, cx));
+    };
+    shows(super::Screen::Connect, cx);
+    let key = app.windows.update(cx, |windows, cx| {
+        windows.open(WindowKind::Console, None, None, cx)
+    });
+    cx.run_until_parked();
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    let work = cx.update(|cx| {
+        let work = handle.update(cx, |_, window, cx| {
+            window.display(cx).expect("a display").visible_bounds().size
+        });
+        work.expect("the console")
+    });
+    shows(super::Screen::Desk, cx);
+    assert_eq!(size_of(&app, key, cx), work, "the desk was drawn first");
+    cx.simulate_window_resize(handle, work);
+    let desk = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().desk);
+    let (wide, tall) = desk.expect("the desk hears its room with the size it comes from");
+    let beside = (f32::from(work.width) - wide, f32::from(work.height) - tall);
+    let chrome = [DrawnLayout::Bar, DrawnLayout::Sidebar].map(|layout| {
+        let inset = chrome_inset(layout, SIDEBAR);
+        (inset.left, inset.top)
+    });
+    assert!(chrome.contains(&beside), "{beside:?} is no chrome's");
+}
+
+#[gpui_kit::test]
+fn a_pane_on_its_way_to_a_window_of_its_own_is_seen_until_that_stands(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&console]);
+    let keeps_its_picture = |cx: &mut TestAppContext| {
+        cx.update(|cx| handle.update(cx, |_, window, _| window.holds_its_picture()))
+            .expect("the console")
+    };
+    let goes = |cx: &mut TestAppContext| {
+        let gone = (app.windows).update(cx, |windows, cx| {
+            windows.pop_out(console, 0, None, None, cx)
+        });
+        gone.expect("a view goes to a window of its own")
+    };
+    goes(cx);
+    assert!(keeps_its_picture(cx), "the pane is seen in neither window");
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 2);
+    assert!(!keeps_its_picture(cx), "the console stands still for good");
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.another("files", cx));
+    cx.run_until_parked();
+    let refused = goes(cx);
+    assert!(keeps_its_picture(cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.did_not_open(refused, &app.session, &"no display", cx)
+    });
+    assert!(!keeps_its_picture(cx), "nothing it waits for will come");
+}
+
+#[gpui_kit::test]
+fn a_desk_hears_its_room_as_its_window_ends_keeping_its_picture(cx: &mut TestAppContext) {
+    use crate::shell::layers::SIDEBAR;
+    use crate::shell::layers::tests::draw_as;
+    use crate::shell::layouts::DrawnLayout;
+    let (app, console) = console(cx);
+    draw_as(&app, DrawnLayout::Sidebar, cx);
+    the_platform_reports_the_size_it_gave(&app, console, cx);
+    let room = |cx: &mut TestAppContext| {
+        let desk = desk_of(&app, console, cx);
+        let room = desk.read_with(cx, |desk, _| desk.get().desk);
+        room.expect("the desk heard its room")
+    };
+    let (wide, tall) = room(cx);
+    let gone = (app.windows).update(cx, |windows, cx| {
+        windows.pop_out(console, 0, None, None, cx)
+    });
+    gone.expect("a view goes to a window of its own");
+    (app.prefs).update(cx, |prefs, cx| prefs.drag_sidebar_width(SIDEBAR + 80., cx));
+    assert_eq!(room(cx), (wide, tall), "nothing of it is drawn yet");
+    cx.run_until_parked();
+    assert_eq!(room(cx), (wide - 80., tall));
 }
 
 /// A console whose network came, or came and went, while the platform made

@@ -14,8 +14,6 @@ use view_wire::methods::LinkPlace;
 
 pub(super) fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
     ducktape_host::render::draw_frame(window, cx);
-    // the frame's callbacks (the desk's size, a switch's end) run before
-    // the next frame, as the platform delivers them
     window.simulate_next_frame(cx);
     ducktape_host::render::draw_frame(window, cx);
     crate::shell::layers::tests::natives("console", window, cx)
@@ -2907,7 +2905,7 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
                 .layout(cx)
                 .panes
                 .iter()
-                .map(|pane| (pane.instance, pane.title.clone()))
+                .map(|pane| (pane.instance, pane.title().map(str::to_owned)))
                 .collect()
         })
     };
@@ -3795,45 +3793,6 @@ fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
         assert_eq!(there, panes);
     }
     assert_eq!(tree_renders(ROOM), drawn, "the room was drawn anew");
-}
-
-/// The desk's size reaches the model from the frame's callback, after the
-/// frame that measured it, never from the draw itself; and a frame at a
-/// size the model already has commits nothing.
-#[gpui_kit::test]
-fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppContext) {
-    let (app, _, view, mut native) = console(cx);
-    set_motion(&app, false, &mut native);
-    ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1) / 30);
-    let desk =
-        |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).desk);
-    // the fixture delivered the first frame's callback
-    let column = DESK_AT.0;
-    assert_eq!(desk(&mut native), Some((1280. - column, 800.)));
-    native.simulate_resize(size(px(1000.), px(700.)));
-    native.run_until_parked();
-    // the window drew at its new size; the model still has the old one
-    native.update(|window, cx| {
-        ducktape_host::render::draw_frame(window, cx);
-    });
-    assert_eq!(
-        desk(&mut native),
-        Some((1280. - column, 800.)),
-        "the draw itself moved the desk"
-    );
-    let ran = native.update(|window, cx| window.simulate_next_frame(cx));
-    assert!(ran > 0, "the frame asked for no callback");
-    assert_eq!(desk(&mut native), Some((1000. - column, 700.)));
-    // the same size again: nothing to commit, no callback asked for
-    native.update(|window, cx| {
-        ducktape_host::render::draw_frame(window, cx);
-    });
-    assert_eq!(
-        native.update(|window, cx| window.simulate_next_frame(cx)),
-        0,
-        "a frame at the same size asked for a callback"
-    );
-    assert_eq!(desk(&mut native), Some((1000. - column, 700.)));
 }
 
 /// What opens or closes over the desk reaches the panes by their window's

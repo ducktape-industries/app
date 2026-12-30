@@ -699,7 +699,15 @@ A console's window has one of three shapes, and `Form` (`consoles.rs`) alone
 says which: the launcher until the network is signed in, then its desk, or,
 in the Headless layout, the control center, the sidebar's column in a small
 window. Crossing from one to another resizes the window in place
-(`Windows::swap_console`). The control center holds no program: whatever lands
+(`Windows::swap_console`). A window is drawn only as it is to stay: the resize
+is asked for before the new shape's first frame, on a Mac the window keeps its
+picture (`Window::hold_picture`) until it has the size, and the root tells its
+`Desk` the room it has as the size comes (`tells_the_desk`, `layers/root.rs`),
+so the frame that has the one has the other. A window whose pane goes to one
+that still opens keeps its picture until that stands
+(`Windows::keeps_its_picture`). A desk hears nothing while its window keeps its
+picture, and whoever ends that has the window's size asked for anew
+(`Window::bounds_changed`), which tells it. The control center holds no program: whatever lands
 on its desk goes to a window of its own (`Windows::settle_console`), and so
 does a dialog opened over it, while its menus rise from its foot. One serves
 every network, since its tiles switch it

@@ -1,12 +1,17 @@
-//! The node's status dot over the bar: a view of its own, 12×12 absolute at `DotSlot` where the
-//! bar's node button laid its empty well out, so a change of link never draws the bar. Its breath
-//! draws its mark alone (`Window::moves`). `status_bar::pulse` says when it breathes.
+//! The node's status dot: a view of its own in the well of the node's button, wherever that is drawn,
+//! so a change of link never draws the button for it. Its breath draws its mark alone
+//! (`Window::moves`). `status_bar::pulse` says when it breathes.
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, DotDrawn, Observed, WindowEntities};
 use super::super::ink::Ink;
 use super::super::status_bar::pulse;
-use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+use gpui_kit::{
+    AnyView, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StyleRefinement, Styled as _, Window, div, px,
+};
+
+const WELL: f32 = 12.;
 
 pub(in crate::shell) struct StatusDot {
     key: WindowKey,
@@ -24,26 +29,21 @@ impl StatusDot {
             drawn: Observed::new(&own.dot_drawn, cx),
         }
     }
+
+    pub(in crate::shell) fn in_its_well(dot: &Entity<Self>) -> impl IntoElement + use<> {
+        let well = StyleRefinement::default().size(px(WELL)).flex_shrink_0();
+        AnyView::from(dot.clone()).cached(well)
+    }
 }
 
 impl Render for StatusDot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.dot", 1);
         let drawn = self.drawn.read(cx).get().clone();
-        let Some(slot) = drawn.slot else {
-            return div();
-        };
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
         div()
-            .absolute()
-            .left(slot.origin.x)
-            .top(slot.origin.y)
-            .size(slot.size.width)
-            .child(pulse(
-                &drawn.link,
-                drawn.motion,
-                &Ink::of(ducktape_host::theme::chosen(cx), drawn.dark),
-                window,
-                cx,
-            ))
+            .debug_selector(|| "status-dot".to_owned())
+            .size_full()
+            .child(pulse(&drawn.link, drawn.motion, &ink, window, cx))
     }
 }

@@ -215,12 +215,14 @@ fn not_kept() -> Phrase {
     phrase!(could_not_save_verification_setting)
 }
 
-/// What a person opens a network with here, as the field that takes it says: its name, what one looks like, and where a
-/// person has it from.
+/// What a person opens a network with here, as the field that takes it says: its name, what one looks like, where a
+/// person has it from, and what it answers to nothing and to what is none.
 pub struct OpenedBy {
     pub asked: Phrase,
     pub example: Phrase,
     pub hint: Phrase,
+    pub missing: Phrase,
+    pub unread: Phrase,
 }
 
 pub const OPENED_BY: OpenedBy = match backend::READS_ACCESS {
@@ -228,11 +230,15 @@ pub const OPENED_BY: OpenedBy = match backend::READS_ACCESS {
         asked: crate::sentences::network_link_or_address,
         example: crate::sentences::duck_home_net_5f3a9c21,
         hint: crate::sentences::someone_on_network_can_tell,
+        missing: crate::sentences::paste_networks_link_here_or,
+        unread: crate::sentences::this_is_no_network_link,
     },
     false => OpenedBy {
         asked: crate::sentences::node_address,
         example: crate::sentences::node_example_com,
         hint: crate::sentences::domain_or_host_and_port,
+        missing: crate::sentences::type_nodes_address_first,
+        unread: noded_client::endpoint::ENDPOINT_REFUSAL,
     },
 };
 
@@ -1213,11 +1219,15 @@ impl Session {
     /// The node the typed text names: an address, or one of the network that a link or access info a
     /// person brought opens, which this device keeps and reaches the node by from anywhere.
     pub fn typed(&mut self, cx: &mut Context<Self>) -> Option<Typed> {
+        let refusal = match self.state.endpoint.trim().is_empty() {
+            true => OPENED_BY.missing,
+            false => OPENED_BY.unread,
+        };
         let typed = match self.opened(cx) {
             Some(opened) => opened.map(Typed::Node),
             None => noded_client::endpoint::endpoint_origin(&self.state.endpoint)
                 .map(Typed::Address)
-                .ok_or(noded_client::endpoint::ENDPOINT_REFUSAL),
+                .ok_or(refusal),
         };
         match typed {
             Ok(typed) => Some(typed),

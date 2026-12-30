@@ -353,7 +353,7 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
         let nodes = native.update(draw);
         badge_beside_the_bell(&nodes, named);
     }
-    let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
+    let (_, popped_handle, _) = pop_out(&app, key, &view, &mut native);
     TestAppContext::update(&native, |cx| {
         app.prefs.update(cx, |prefs, cx| {
             prefs.set_layout(crate::backend::Layout::Headless, cx)
@@ -366,12 +366,9 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
     })
     .unwrap();
     badge_beside_the_bell(&nodes, "headless header");
-    let slot = app
-        .windows
-        .read_with(&native, |windows, cx| {
-            *windows.own(popped_key).unwrap().dot.read(cx).get()
-        })
-        .expect("the header laid the dot's well out");
+    let slot = VisualTestContext::from_window(popped_handle, &native)
+        .debug_bounds("status-dot")
+        .expect("the header drew the dot");
     let (quads, scale) =
         gpui_kit::AppContext::update_window(&mut native, popped_handle, |_, window, cx| {
             window.simulate_next_frame(cx);

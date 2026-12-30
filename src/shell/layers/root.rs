@@ -2,18 +2,14 @@
 //! layers out as siblings. On the desk: the chrome (`Chrome`, console
 //! only; the bar across the top, or the sidebar down the left),
 //! the panes (`PaneLayer`), the view that stays over every screen (`OverAllLayer`, console
-//! only), the dialog open over them (`OverlayLayer`), what a
-//! person carries over all of it (`CarriedLayer`, console only) and
-//! the node's breath (`StatusDot`). Before the desk the console draws its
+//! only), the dialog open over them (`OverlayLayer`) and what a
+//! person carries over all of it (`CarriedLayer`, console only). Before the desk the console draws its
 //! launcher screen (`LauncherLayer`) and the figure over the well that
 //! screen lays out, and over it, for whoever opens the app for the first time, the
 //! intro (`ducktape_host::intro`). What the window says (`Notices`) stands over the desk or
 //! the launcher, which begins under it. The console the app opens with has its
 //! network's logo, or the app's mark, over it, on its way to where it stands (`render::OpeningMark`).
-//! Every cached layer under it hits while nothing it observes moved (P6):
-//! a change of the dot draws the dot, this root and the thin uncached views
-//! under it (the chrome, the pane layer, the pane views), and no cached
-//! layer redraws; its breath draws nothing.
+//! Every cached layer under it hits while nothing it observes moved (P6).
 //!
 //! The root holds what is the window's own and not a layer's: its focus
 //! (the keys' fallback), the key context the keymap reads, the actions a
@@ -30,7 +26,7 @@ use super::super::title_bar::TitleBar;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
     BAR, CarriedLayer, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverAllLayer,
-    OverlayLayer, PaneLayer, StatusDot, TITLE, sidebar_width_of,
+    OverlayLayer, PaneLayer, TITLE, chrome_inset, sidebar_width_of,
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
@@ -73,8 +69,6 @@ pub(in crate::shell) struct WindowRoot {
     title_bar: TitleBar,
     stands: Stands,
     voice: Entity<Voice>,
-    /// The node's breath over the bar's well (the console only).
-    dot: Option<Entity<StatusDot>>,
     /// The handle the box a bar menu's card hangs from holds the keys by
     /// (`Chrome`'s; the console only).
     menu: Option<FocusHandle>,
@@ -108,16 +102,19 @@ impl WindowRoot {
             .own(key)
             .expect("a window's entities are made as it is asked for")
             .clone();
-        let window_width = own.window_width.clone();
-        let measures = move |window: &Window, cx: &mut gpui_kit::App| {
-            let now = window.viewport_size().width.into();
-            window_width.update(cx, |width, cx| {
-                width.set(now, cx);
-            });
-        };
-        measures(window, cx);
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let drawn = Observed::new(&own.root, cx);
+        let measures = {
+            let (width, desk, drawn) = (own.window_width.clone(), desk.clone(), own.root.clone());
+            move |window: &Window, cx: &mut gpui_kit::App| {
+                let now = window.viewport_size().width.into();
+                width.update(cx, |width, cx| {
+                    width.set(now, cx);
+                });
+                tells_the_desk(&desk, kind, &drawn, window, cx);
+            }
+        };
+        measures(window, cx);
         let console = kind == WindowKind::Console;
         let view = matches!(kind, WindowKind::View(_));
         let menus = console || view || kind == WindowKind::Dialog(Overlay::Network);
@@ -149,7 +146,6 @@ impl WindowRoot {
                 let heard = cx.subscribe_in(&intro, window, Self::intro_steps);
                 (intro, heard)
             });
-        let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
         let notices = Notices::new(&app, key, &own, cx);
         let stands = own.stands.clone();
         let voice = cx.new(|cx| Voice::new(window, cx));
@@ -178,8 +174,12 @@ impl WindowRoot {
                 this.follow_its_window(window, cx);
                 this.dialogs_follow(window, cx);
             }),
-            cx.observe_in(&own.root, window, |this, _, window, cx| {
-                this.dialogs_follow(window, cx)
+            cx.observe_in(&own.root, window, move |this, drawn, window, cx| {
+                this.dialogs_follow(window, cx);
+                let desk = this.desk.clone();
+                window.defer(cx, move |window, cx| {
+                    tells_the_desk(&desk, kind, &drawn, window, cx)
+                });
             }),
             cx.observe_global_in::<TextSize>(window, Self::follow_text_size),
             cx.observe_in(&own.text_size_hovered, window, |this, _, window, cx| {
@@ -209,7 +209,6 @@ impl WindowRoot {
             notices,
             title_bar: TitleBar::default(),
             stands,
-            dot,
             voice,
             menu,
             switching: None,
@@ -460,10 +459,9 @@ impl Render for WindowRoot {
         let wide = sidebar_width_of(drawn.sidebar_width, window);
         let desk = self.kind == WindowKind::Console && !launcher;
         let control_center = desk && drawn.layout == DrawnLayout::Headless;
-        let left = match (desk, drawn.layout) {
-            (false, _) | (_, DrawnLayout::Headless) => 0.,
-            (_, DrawnLayout::Bar) => NETWORK_RAIL,
-            (_, DrawnLayout::Sidebar) => NETWORK_RAIL + wide,
+        let left = match desk {
+            true => chrome_inset(drawn.layout, wide).left,
+            false => 0.,
         };
         let column = Column {
             wide: (window.viewport_size().width - px(left)).max(px(0.)),
@@ -528,9 +526,6 @@ impl Render for WindowRoot {
                     .child(crate::render::pointer::Layer)
                     .child(under(below().children(column).into_any_element()))
                     .children(overlays)
-                    .children(
-                        (self.dot.clone()).map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
-                    )
                     .children(opening.map(|opening| deferred(opening).with_priority(HOST_BAND - 1)))
                     .into_any_element()
             }
@@ -538,7 +533,6 @@ impl Render for WindowRoot {
                 // the chrome: thin, its parts cached views of their own, its menus
                 // hanging from them; across the top, or down the left beside the desk
                 let side = drawn.layout == DrawnLayout::Sidebar;
-                let headless = drawn.layout == DrawnLayout::Headless;
                 let console_chrome = self.kind == WindowKind::Console;
                 let railed = console_chrome && drawn.layout == DrawnLayout::Bar;
                 let chrome = self
@@ -582,15 +576,9 @@ impl Render for WindowRoot {
                 console
                     .child(pointer)
                     .children(chrome)
-                    // the panes: a layer of their own, measuring the desk they sit on
                     .child(seat.child(under(desk)))
                     .children(over_all)
                     .children(overlays)
-                    .children(
-                        (self.dot.clone())
-                            .filter(|_| console_chrome || headless)
-                            .map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
-                    )
                     .children(opening.map(|opening| deferred(opening).with_priority(HOST_BAND - 1)))
                     .children(carried)
                     .into_any_element()
@@ -626,6 +614,34 @@ impl Render for WindowRoot {
             .child(content)
             .child(self.voice.clone())
     }
+}
+
+fn tells_the_desk(
+    desk: &Entity<Desk>,
+    kind: WindowKind,
+    drawn: &Entity<Derived<RootDrawn>>,
+    window: &Window,
+    cx: &mut gpui_kit::App,
+) {
+    let hears_as_the_hold_ends = window.holds_its_picture();
+    if hears_as_the_hold_ends {
+        return;
+    }
+    let drawn = drawn.read(cx).get();
+    let has_a_desk = drawn.on_desk && drawn.layout != DrawnLayout::Headless;
+    let (left, top) = match kind {
+        WindowKind::View(_) => (0., 0.),
+        WindowKind::Console if has_a_desk => {
+            let wide = sidebar_width_of(drawn.sidebar_width, window);
+            let inset = chrome_inset(drawn.layout, wide);
+            (inset.left, inset.top)
+        }
+        WindowKind::Console | WindowKind::Dialog(_) => return,
+    };
+    let whole = window.viewport_size();
+    let room = |side: gpui_kit::Pixels, chrome: f32| (f32::from(side) - chrome).max(0.);
+    let room = (room(whole.width, left), room(whole.height, top));
+    desk.update(cx, |desk, cx| desk.resize(room, cx));
 }
 
 fn key_step(

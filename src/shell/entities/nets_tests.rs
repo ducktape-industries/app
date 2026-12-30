@@ -1470,7 +1470,7 @@ fn a_network_left_in_its_window_keeps_its_views_open_and_comes_back_as_it_was(
     back_to_a(&left, cx);
     let (pane, title) = desk_of(&left.app, left.console, cx).read_with(cx, |desk, _| {
         let pane = &desk.get().panes[0];
-        (pane.instance, pane.title.clone())
+        (pane.instance, pane.title().map(str::to_owned))
     });
     assert_eq!(pane, left.pane, "A came back with another pane");
     assert_eq!(hosted(&left.app, left.console, cx), Some(left.slotted));

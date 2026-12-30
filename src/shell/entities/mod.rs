@@ -2,7 +2,7 @@
 //! every shell shares (`ducktape_host::session::Shared`: `Session`,
 //! `Chain`, `Account`, `Screen`, `Rail`, `Notifications`, `Toast`,
 //! `Prefs`, `Seats`) and the desktop's own, one set per window (`Windows`
-//! holds those: `Desk`, `Overlays`, `Front`, `DotSlot`; and the app's one `Spotlight`), each
+//! holds those: `Desk`, `Overlays`, `Front`; and the app's one `Spotlight`), each
 //! written by its own methods and by nothing else. `DeskSeats` tells the
 //! shared `Seats` which panes the windows' desks hold.
 
@@ -41,7 +41,7 @@ pub(crate) use chrome_drawn::{
     NetworksDrawn, NodeStates, Refused,
 };
 pub(crate) use desk::Desk;
-pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
+pub(crate) use dot::{DotDrawn, DotSources};
 pub(crate) use ducktape_host::session::{
     Account, AccountEvent, AccountStep, Chain, Common, Derived, Founding, Known, Net, NodeAt,
     Notifications, Observed, Phase, Prefs, Progress, Rail, Reads, Screen, Seats, Session,
@@ -162,7 +162,6 @@ pub(crate) struct WindowEntities {
     pub(crate) net: Net,
     pub(crate) desk: Entity<Desk>,
     pub(crate) overlays: Entity<Overlays>,
-    pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SeatSlot>,
     pub(crate) bell: Entity<SeatSlot>,
     pub(crate) over_all: Entity<SeatSlot>,
@@ -206,6 +205,17 @@ pub(crate) mod tests {
         app.windows.read_with(cx, |windows, _| {
             windows.own(key).expect("its window").desk.clone()
         })
+    }
+
+    pub(crate) fn the_platform_reports_the_size_it_gave(
+        app: &Entities,
+        key: crate::runtime::WindowKey,
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+        cx.update(|cx| handle.update(cx, |_, window, cx| window.bounds_changed(cx)))
+            .expect("an open window");
+        cx.run_until_parked();
     }
 
     pub(crate) fn programs(

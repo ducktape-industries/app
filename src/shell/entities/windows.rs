@@ -33,8 +33,8 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, EntityId,
-    EventEmitter, Pixels, Size, Subscription, Task, WeakEntity, Window, WindowBounds, WindowHandle,
-    WindowId, px, size,
+    EventEmitter, PictureHold, Pixels, Size, Subscription, Task, WeakEntity, Window, WindowBounds,
+    WindowHandle, WindowId, px, size,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -120,6 +120,7 @@ pub(crate) struct Windows {
     /// The windows to go once none is opening, so the one that takes
     /// another's place stands before the other goes (`let_leaving_go`).
     leaving: BTreeSet<WindowKey>,
+    kept_pictures: Vec<(AnyWindowHandle, PictureHold)>,
     /// Each window's own entities, made as the window is asked for and
     /// dropped as it closes.
     by_window: BTreeMap<WindowKey, WindowEntities>,
@@ -434,6 +435,7 @@ impl Windows {
             moved_out: BTreeSet::new(),
             opening: BTreeMap::new(),
             leaving: BTreeSet::new(),
+            kept_pictures: Vec::new(),
             floats: BTreeMap::new(),
             left: BTreeMap::new(),
             linked: BTreeMap::new(),
@@ -1445,9 +1447,7 @@ impl Windows {
             asked_nets: self.nets.read(cx).asked(),
         }
         .derive(cx);
-        let dot = cx.new(|_| Slice::new(None));
         let dot_drawn = super::DotSources {
-            slot: dot.clone(),
             session: net.session.clone(),
             rail: net.rail.clone(),
             prefs: self.common.prefs.clone(),
@@ -1458,7 +1458,6 @@ impl Windows {
             net: net.clone(),
             overlays,
             root,
-            dot,
             dot_drawn,
             toast: super::ToastSources {
                 kind,
@@ -2655,13 +2654,39 @@ impl Windows {
             return;
         }
         self.leaving.insert(key);
+        self.keeps_its_picture(key, cx);
         self.let_leaving_go(cx);
+    }
+
+    fn keeps_its_picture(&mut self, key: WindowKey, cx: &mut Context<Self>) {
+        let handle = self.handles.get(&key).copied();
+        let Some(handle) = handle.filter(|_| !self.opening.is_empty()) else {
+            return;
+        };
+        let windows = cx.weak_entity();
+        cx.defer(move |cx| {
+            let picture = handle.update(cx, |_, window, _| window.hold_picture());
+            let _ = windows.update(cx, |windows, _| {
+                let still_opens = !windows.opening.is_empty();
+                let picture = picture.ok().filter(|_| still_opens);
+                let kept = picture.map(|picture| (handle, picture));
+                windows.kept_pictures.extend(kept);
+            });
+        });
     }
 
     /// The windows on their way out go, unless one is still opening.
     fn let_leaving_go(&mut self, cx: &mut Context<Self>) {
         if !self.opening.is_empty() {
             return;
+        }
+        for (handle, picture) in std::mem::take(&mut self.kept_pictures) {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    drop(picture);
+                    window.bounds_changed(cx);
+                });
+            });
         }
         for key in std::mem::take(&mut self.leaving) {
             if let Some(handle) = self.handles.get(&key) {
@@ -2877,6 +2902,7 @@ impl Windows {
         self.by_window[&key]
             .desk
             .update(cx, |desk, cx| desk.take_in(crossing, cx));
+        self.keeps_its_picture(from, cx);
         Some(key)
     }
 
@@ -5034,7 +5060,6 @@ impl Windows {
             return;
         };
         let (form, place) = (console.form, console.place(console.form));
-        let (launcher, on) = (form == Form::Launcher, net.clone());
         let (asked, compositor_sizes) = (console.asked, self.compositor_sizes);
         let Some(handle) = self.handles.get(&key).copied() else {
             if self.opening.contains_key(&key) {
@@ -5042,121 +5067,20 @@ impl Windows {
             }
             return;
         };
+        let swap = Swap {
+            windows: cx.weak_entity(),
+            key,
+            handle,
+            net: net.clone(),
+            from,
+            form,
+            place,
+            asked,
+            compositor_sizes,
+        };
         // deferred: the crossing is often heard from inside this very
         // window's update (a click on Lock), where it can't be updated again
-        cx.spawn(async move |this, cx| {
-            // the frames the window reports, `None` while still full size
-            let (heard, frames) = mpsc::unbounded();
-            // a full-size window ignores (or the window manager overrides) a
-            // new frame, so leave that state first
-            let left = handle
-                .update(cx, |_, window, cx| {
-                    let bounds = window.window_bounds().get_bounds();
-                    let left = if window.is_fullscreen() {
-                        window.toggle_fullscreen();
-                        WindowBounds::Fullscreen(bounds)
-                    } else if window.is_maximized() {
-                        // macOS "maximized" is only a size a new frame replaces
-                        if !cfg!(target_os = "macos") {
-                            window.zoom_window();
-                        }
-                        WindowBounds::Maximized(bounds)
-                    } else {
-                        return (WindowBounds::Windowed(bounds), None);
-                    };
-                    let observing = this
-                        .update(cx, |_, cx| {
-                            cx.observe_window_bounds(window, move |_, window, _| {
-                                let frame = (!window.is_fullscreen() && !window.is_maximized())
-                                    .then(|| window.bounds());
-                                let _ = heard.unbounded_send(frame);
-                            })
-                        })
-                        .ok();
-                    (left, observing)
-                })
-                .ok();
-            // held until the wait is over
-            let (mut left, _observing) = left.unzip();
-            let full = matches!(left, Some(WindowBounds::Fullscreen(_)))
-                || matches!(left, Some(WindowBounds::Maximized(_))) && !cfg!(target_os = "macos");
-            if full {
-                // the window manager (or macOS's animation) puts back the
-                // frame the window had before it went full size: wait for it,
-                // and keep it as the frame the desk goes full size from again
-                let restored = match left_full_size(frames, cx).await {
-                    Some(restored) => Some(restored),
-                    // it never said: take the window as it is
-                    None => handle
-                        .update(cx, |_, window, _| {
-                            (!window.is_fullscreen() && !window.is_maximized())
-                                .then(|| window.bounds())
-                        })
-                        .ok()
-                        .flatten(),
-                };
-                if let Some(restored) = restored {
-                    left = left.map(|left| match left {
-                        WindowBounds::Fullscreen(_) => WindowBounds::Fullscreen(restored),
-                        _ => WindowBounds::Maximized(restored),
-                    });
-                }
-            }
-            let resized = handle.update(cx, |_, window, cx| {
-                let given = compositor_sizes
-                    && asked.is_some_and(|asked| asked != window.window_bounds().get_bounds().size);
-                let display = window.display(cx).map(|display| display.visible_bounds());
-                let centred = |extent: gpui_kit::Size<Pixels>| match display {
-                    Some(display) => windows::centered(extent, display),
-                    None => Bounds::new(window.bounds().origin, extent),
-                };
-                let first = || display.and_then(|display| first_place(form, display, cx));
-                let to = (place.map(|place| place.get_bounds())).or_else(first);
-                let to = to.unwrap_or_else(|| {
-                    let laid_out = match form {
-                        Form::Launcher => size(px(layers::LAUNCHER_SIZE.0), px(layers::LAUNCHER_SIZE.1)),
-                        Form::Desk => size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)),
-                        Form::ControlCenter => windows::CONTROL_CENTER,
-                    };
-                    centred(windows::drawn_whole(laid_out, display, cx))
-                });
-                let least = form.least(&on, display, cx);
-                // the launcher is fixed at its size, the desk resizes; set
-                // first: a fixed window still takes the new size, and the
-                // desk's zoom or full screen needs a resizable one
-                let lights = Some(windows::traffic_lights(WindowKind::Console, cx));
-                if let Err(error) = windows::set_resizable(window, !launcher, lights) {
-                    tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, launcher, "the console's resizing was not switched");
-                }
-                if let Err(error) = windows::set_least(window, least) {
-                    tracing::warn!(target: "ducktape::app", reason = "set_least_failed", %error, "the console kept the least size it had");
-                }
-                if !given && let Err(error) = windows::set_bounds(window, to, cx) {
-                    tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, launcher, "the console was not moved");
-                }
-                match place {
-                    Some(WindowBounds::Fullscreen(_)) => window.toggle_fullscreen(),
-                    Some(WindowBounds::Maximized(_)) if !cfg!(target_os = "macos") => {
-                        window.zoom_window()
-                    }
-                    _ => {}
-                }
-                (!given).then_some(to.size)
-            });
-            let _ = this.update(cx, |this, _| {
-                let console = (this.consoles.all_mut()).find(|console| console.key == Some(key));
-                let Some(console) = console else {
-                    return;
-                };
-                if let Ok(Some(size)) = resized {
-                    console.asked = Some(size);
-                }
-                if from != form {
-                    console.set_place(from, left);
-                }
-            });
-        })
-        .detach();
+        cx.defer(move |cx| swap.begins(cx));
     }
 
     fn kept_place(&self, net: &Net, form: Form, cx: &App) -> Option<WindowBounds> {
@@ -5452,6 +5376,144 @@ fn first_place(form: Form, display: Bounds<Pixels>, cx: &App) -> Option<Bounds<P
     }
 }
 
+/// The console's window on its way from the form it had to the one it has now.
+struct Swap {
+    windows: WeakEntity<Windows>,
+    key: WindowKey,
+    handle: AnyWindowHandle,
+    net: Net,
+    from: Form,
+    form: Form,
+    place: Option<WindowBounds>,
+    asked: Option<Size<Pixels>>,
+    compositor_sizes: bool,
+}
+
+/// Each frame a window reports, `None` while it still fills the screen.
+type Frames = UnboundedReceiver<Option<Bounds<Pixels>>>;
+
+impl Swap {
+    fn begins(self, cx: &mut App) {
+        let left = (self.handle).update(cx, |_, window, cx| self.leaves_full_size(window, cx));
+        match left {
+            Ok((left, None)) => self.ends(left, cx),
+            Ok((left, Some((observing, frames)))) => cx
+                .spawn(async move |cx| {
+                    let restored = self.restored(frames, cx).await;
+                    drop(observing);
+                    let left = match (left, restored) {
+                        (WindowBounds::Fullscreen(_), Some(at)) => WindowBounds::Fullscreen(at),
+                        (_, Some(at)) => WindowBounds::Maximized(at),
+                        (left, None) => left,
+                    };
+                    cx.update(|cx| self.ends(left, cx));
+                })
+                .detach(),
+            Err(_) => {}
+        }
+    }
+
+    fn leaves_full_size(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (WindowBounds, Option<(Subscription, Frames)>) {
+        let bounds = window.window_bounds().get_bounds();
+        let left = match (window.is_fullscreen(), window.is_maximized()) {
+            (true, _) => WindowBounds::Fullscreen(bounds),
+            (false, true) => WindowBounds::Maximized(bounds),
+            (false, false) => return (WindowBounds::Windowed(bounds), None),
+        };
+        let is_a_size_on_the_mac = cfg!(target_os = "macos");
+        match left {
+            WindowBounds::Fullscreen(_) => window.toggle_fullscreen(),
+            _ if is_a_size_on_the_mac => return (left, None),
+            _ => window.zoom_window(),
+        }
+        let (heard, frames) = mpsc::unbounded();
+        let observing = self.windows.update(cx, |_, cx| {
+            cx.observe_window_bounds(window, move |_, window, _| {
+                let _ = heard.unbounded_send(windowed(window));
+            })
+        });
+        let reports = observing.ok().map(|observing| (observing, frames));
+        (left, reports)
+    }
+
+    async fn restored(&self, frames: Frames, cx: &mut AsyncApp) -> Option<Bounds<Pixels>> {
+        if let Some(restored) = left_full_size(frames, cx).await {
+            return Some(restored);
+        }
+        let stands = (self.handle).update(cx, |_, window, _| windowed(window));
+        stands.ok().flatten()
+    }
+
+    fn ends(self, left: WindowBounds, cx: &mut App) {
+        let resized = (self.handle).update(cx, |_, window, cx| self.takes_its_place(window, cx));
+        let _ = self.windows.update(cx, |windows, _| {
+            let mut consoles = windows.consoles.all_mut();
+            let Some(console) = consoles.find(|console| console.key == Some(self.key)) else {
+                return;
+            };
+            if let Ok(Some(size)) = resized {
+                console.asked = Some(size);
+            }
+            if self.from != self.form {
+                console.set_place(self.from, Some(left));
+            }
+        });
+    }
+
+    fn takes_its_place(&self, window: &mut Window, cx: &mut App) -> Option<Size<Pixels>> {
+        let (form, launcher) = (self.form, self.form == Form::Launcher);
+        let stands = window.window_bounds().get_bounds().size;
+        let given = self.compositor_sizes && self.asked.is_some_and(|asked| asked != stands);
+        let display = window.display(cx).map(|display| display.visible_bounds());
+        let centred = |extent: gpui_kit::Size<Pixels>| match display {
+            Some(display) => windows::centered(extent, display),
+            None => Bounds::new(window.bounds().origin, extent),
+        };
+        let first = || display.and_then(|display| first_place(form, display, cx));
+        let to = (self.place.map(|place| place.get_bounds())).or_else(first);
+        let to = to.unwrap_or_else(|| {
+            let laid_out = match form {
+                Form::Launcher => size(px(layers::LAUNCHER_SIZE.0), px(layers::LAUNCHER_SIZE.1)),
+                Form::Desk => size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)),
+                Form::ControlCenter => windows::CONTROL_CENTER,
+            };
+            centred(windows::drawn_whole(laid_out, display, cx))
+        });
+        let least = form.least(&self.net, display, cx);
+        let lights = Some(windows::traffic_lights(WindowKind::Console, cx));
+        let is_resizable_before_it_fills_its_display =
+            windows::set_resizable(window, !launcher, lights);
+        if let Err(error) = is_resizable_before_it_fills_its_display {
+            tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, launcher, "the console's resizing was not switched");
+        }
+        if let Err(error) = windows::set_least(window, least) {
+            tracing::warn!(target: "ducktape::app", reason = "set_least_failed", %error, "the console kept the least size it had");
+        }
+        let sized = match given {
+            true => Ok(()),
+            false => windows::set_bounds(window, to, cx),
+        };
+        if let Err(error) = sized {
+            tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, launcher, "the console was not moved");
+        }
+        match self.place {
+            Some(WindowBounds::Fullscreen(_)) => window.toggle_fullscreen(),
+            Some(WindowBounds::Maximized(_)) if !cfg!(target_os = "macos") => window.zoom_window(),
+            _ => {}
+        }
+        (!given).then_some(to.size)
+    }
+}
+
+fn windowed(window: &Window) -> Option<Bounds<Pixels>> {
+    let fills_its_display = window.is_fullscreen() || window.is_maximized();
+    (!fills_its_display).then(|| window.bounds())
+}
+
 /// How long a window leaving full size has to report its frame.
 const LEAVE_FULL_SIZE: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long a frame has to stand before it is the one: a window manager
@@ -5461,10 +5523,7 @@ const FRAME_SETTLES: std::time::Duration = std::time::Duration::from_millis(100)
 /// The frame a window leaving full size went back to, from the frames it
 /// reports (`None` while still full size): the last one once no other
 /// follows for a moment, or whatever it last said when time runs out.
-async fn left_full_size(
-    mut frames: UnboundedReceiver<Option<Bounds<Pixels>>>,
-    cx: &AsyncApp,
-) -> Option<Bounds<Pixels>> {
+async fn left_full_size(mut frames: Frames, cx: &AsyncApp) -> Option<Bounds<Pixels>> {
     let clock = cx.background_executor();
     let give_up = clock.now() + LEAVE_FULL_SIZE;
     let mut last = None;

@@ -3,9 +3,9 @@
 //! lands after the desk has drawn, and the body its first tick carried
 //! against the body its root was laid out in.
 use super::entities::Screen;
-use super::layers::tests::{Seed, open_console};
+use super::layers::tests::{Seed, WINDOW, open_console};
 use super::layers::{STRIP, TITLE};
-use gpui_kit::{Styled as _, TestAppContext, div};
+use gpui_kit::{Styled as _, TestAppContext, VisualTestContext, div, px, size};
 use view_wire as wire;
 
 fn counted(program: &str, stage: &str) -> Option<u64> {
@@ -101,4 +101,22 @@ fn a_live_windows_view_is_laid_out_in_the_whole_window(cx: &mut TestAppContext) 
         Some((desk.0, desk.1 - TITLE)),
         "the body is the window's"
     );
+}
+
+#[gpui_kit::test]
+fn the_first_frame_of_a_resized_window_has_its_panes_at_the_new_size(cx: &mut TestAppContext) {
+    let mut seed = Seed::boot();
+    seed.roster = Default::default();
+    seed.center = Default::default();
+    seed.screen = Screen::Desk;
+    seed.active = Some("first-frame-resized-test");
+    let (_app, _key, _view, mut native) = open_console(seed, cx);
+    let pane = |native: &mut VisualTestContext| {
+        let pane = native.debug_bounds("pane/0").expect("the pane is drawn");
+        (f32::from(pane.size.width), f32::from(pane.size.height))
+    };
+    let (wide, tall) = pane(&mut native);
+    let grown = size(px(WINDOW.0 + 200.), px(WINDOW.1 + 100.));
+    native.simulate_resize(grown);
+    assert_eq!(pane(&mut native), (wide + 200., tall + 100.));
 }

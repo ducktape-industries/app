@@ -33,6 +33,7 @@ pub(in crate::shell) struct Reader {
     visible: bool,
     follows: bool,
     amid: bool,
+    stands: bool,
     newer: Newer,
     arrived: u64,
     arrives: AnimationClock,
@@ -118,6 +119,7 @@ impl Reader {
             visible: window.is_visible(),
             follows: true,
             amid: false,
+            stands: true,
             newer: Newer::default(),
             arrived: ends,
             arrives: AnimationClock::default(),
@@ -163,7 +165,7 @@ impl Reader {
 
     /// How many lines came since the reader left the newest; `None` while it is followed.
     pub(in crate::shell) fn newer(&self) -> Option<usize> {
-        (!self.follows).then_some(self.newer.lines)
+        (self.stands && !self.follows).then_some(self.newer.lines)
     }
 
     /// Whether earlier lines are being read right above what the reader sees.
@@ -172,12 +174,12 @@ impl Reader {
     }
 
     pub(in crate::shell) fn showing(&self) -> Showing {
-        let reads = self.back.is_some() || self.on.is_some();
-        match (self.rows.is_empty(), reads || self.screen == 0) {
+        let is_read = self.at_the_first && self.caught_up();
+        match (self.rows.is_empty(), is_read) {
             (false, _) => Showing::Lines,
-            (true, true) => Showing::Reading,
-            (true, false) if self.asked == Asked::default() => Showing::Nothing,
-            (true, false) => Showing::NothingFound,
+            (true, false) => Showing::Reading,
+            (true, true) if self.asked == Asked::default() => Showing::Nothing,
+            (true, true) => Showing::NothingFound,
         }
     }
 
@@ -193,11 +195,20 @@ impl Reader {
             .filter_map(|at| self.rows.get(at).map(|row| &row.line))
     }
 
-    pub(in crate::shell) fn fits(&mut self, height: Pixels, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn drawn(&mut self, height: Pixels, cx: &mut Context<Self>) {
         let screen = (height / self.line).ceil().max(1.) as usize;
         if screen != self.screen {
             self.screen = screen;
             self.settle(cx);
+        }
+        let on_its_way = self.back.is_some() || self.on.is_some();
+        match (self.stands || on_its_way, self.stands_at_the_newest()) {
+            (true, _) => {}
+            (false, true) => self.follow(cx),
+            (false, false) => {
+                self.stands = true;
+                cx.notify();
+            }
         }
     }
 
@@ -268,6 +279,7 @@ impl Reader {
 
     fn back_to_the_newest(&mut self) {
         self.follows = true;
+        self.stands = true;
         self.arrived = self.read.end;
         self.counting = None;
         self.list.set_follow_mode(FollowMode::Tail);
@@ -283,6 +295,7 @@ impl Reader {
         self.at_the_first = false;
         self.arrived = self.ends;
         self.follows = place >= self.ends;
+        self.stands = self.follows;
         self.amid = false;
         self.list.set_follow_mode(match self.follows {
             true => FollowMode::Tail,
@@ -310,6 +323,7 @@ impl Reader {
     /// was told is still being read or drawn.
     fn scrolled(&mut self, list_follows: bool, cx: &mut Context<Self>) {
         self.amid = false;
+        self.stands = true;
         if self.follows && !list_follows {
             self.follows = false;
             self.on = None;
@@ -317,10 +331,14 @@ impl Reader {
             self.count_from(self.read.end);
             cx.notify();
         }
-        match !self.follows && self.caught_up() && self.at_the_lists_end() {
+        match self.stands_at_the_newest() {
             true => self.follow(cx),
             false => self.settle(cx),
         }
+    }
+
+    fn stands_at_the_newest(&self) -> bool {
+        !self.follows && self.caught_up() && self.at_the_lists_end()
     }
 
     fn at_the_lists_end(&self) -> bool {

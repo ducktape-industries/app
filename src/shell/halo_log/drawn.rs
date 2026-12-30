@@ -135,6 +135,7 @@ pub(in crate::shell) fn over(
     let instead = match (read.unread(), read.showing()) {
         (Some(why), _) => Some(say!(t, log_could_not_be_read, why)),
         (None, Showing::Lines) => None,
+        (None, Showing::Reading) if *read.asked() == Asked::default() => None,
         (None, Showing::Reading) => Some(reading_said(read.asked(), t)),
         (None, Showing::Nothing) => Some(say!(t, no_lines_yet)),
         (None, Showing::NothingFound) => Some(none_found(read.asked(), t)),

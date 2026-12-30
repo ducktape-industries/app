@@ -142,14 +142,6 @@ impl Keyboard {
             false => self.says(key),
         }
     }
-
-    /// The keys to say as an example of what can be held with a number.
-    pub(crate) fn a_number(self) -> &'static str {
-        match self.is_a_macs() {
-            true => "⌥⌘1",
-            false => "Ctrl Alt 1",
-        }
-    }
 }
 
 /// What a key that names a side of the desk does there.
@@ -730,6 +722,21 @@ impl Held {
 
     pub(crate) fn holders(&self, one: impl Into<One>, keys: &[Keystroke]) -> Vec<Holder> {
         self.own.holders(&one.into(), keys)
+    }
+
+    pub(crate) fn a_number(&self, one: &One) -> String {
+        let alike = [
+            "ctrl-alt-1".to_owned(),
+            "alt-1".to_owned(),
+            format!("{}-1", self.on.primary()),
+        ];
+        let alike = read_all(&alike);
+        let is_free = |key: &&Keystroke| {
+            let holders = self.holders(one.clone(), std::slice::from_ref(*key));
+            holders.is_empty() & unfit(one.clone(), key, self).is_none()
+        };
+        let example = alike.iter().find(is_free).or(alike.first());
+        example.map(|key| self.on.says(key)).unwrap_or_default()
     }
 
     pub(crate) fn lost(&self, one: impl Into<One>) -> Vec<Holder> {
@@ -1455,6 +1462,15 @@ mod tests {
         let by = held.holders(&search, held.given(&search));
         assert_eq!(whose(by), [Does::Help]);
         assert!(held.is_chosen(Does::Help) & !held.is_chosen(Does::Search));
+    }
+
+    #[test]
+    fn the_keys_said_as_an_example_are_no_other_shortcuts() {
+        let example = |on, does: Does| comes(on).a_number(&One::App(does));
+        assert_eq!(example(Keyboard::Mac, Does::TabByNumber), "⌃⌥1");
+        assert_eq!(example(Keyboard::Linux, Does::TabByNumber), "Ctrl 1");
+        assert_eq!(example(Keyboard::Linux, Does::WindowByNumber), "Alt 1");
+        assert_eq!(example(Keyboard::Page, Does::TabByNumber), "Alt 1");
     }
 
     #[test]

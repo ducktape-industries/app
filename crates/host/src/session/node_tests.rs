@@ -12,8 +12,8 @@ use super::tests::{
     status, still,
 };
 use super::{
-    Account, AccountState, AccountStep, ComingIn, KnownState, Link, Reach, Screen, Session,
-    SessionEvent, SessionState, Silence, Typed,
+    Account, AccountState, AccountStep, ComingIn, KnownState, Link, OPENED_BY, Reach, Screen,
+    Session, SessionEvent, SessionState, Silence, Typed,
 };
 use crate::backend::NodeStatus;
 use ducktape_locale::{Phrase, Tongue};
@@ -638,11 +638,22 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     assert!(state(&session, cx).error.is_empty());
     session.update(cx, |session, cx| session.submit(cx));
     let refused = state(&session, cx);
-    assert_eq!(
-        refused.endpoint_error,
-        noded_client::endpoint::ENDPOINT_REFUSAL
-    );
+    assert_eq!(refused.endpoint_error, OPENED_BY.unread);
     assert!(!refused.connecting, "a refused address was tried");
+}
+
+#[gpui_kit::test]
+fn connect_with_nothing_typed_asks_for_the_link(cx: &mut TestAppContext) {
+    let session = cx.update(session);
+    for nothing in ["", "  "] {
+        session.update(cx, |session, cx| {
+            session.set_endpoint(nothing.into(), cx);
+            session.submit(cx)
+        });
+        let asked = state(&session, cx);
+        assert_eq!(asked.endpoint_error, OPENED_BY.missing);
+        assert!(!asked.connecting, "nothing was tried");
+    }
 }
 
 #[gpui_kit::test]

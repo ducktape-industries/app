@@ -1336,3 +1336,13 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/platform.rs`.
   Tests: `crates/web-shell/src/page.rs`: `a_pasted_files_path_is_no_words`; what a field does with such an item,
   `vendor/gpui-base/src/input/base/state.rs`: `test_paste_without_text_leaves_the_selection_alone`.
+- **A window keeps its picture until what goes with it is there.** The published window is drawn at its next frame
+  whatever else is on its way, so an app that gives a window another size and other content shows the new content in the
+  old size, and one that moves a part of a window to a new window shows it in neither. `Window::hold_picture` answers a
+  `PictureHold`: while one lives the window is never dirty to whoever draws it, so no frame, no press and no read of
+  where text sits draws it, and a press lands on what is seen. Its entities go on changing, `on_next_frame` is answered
+  as before, and the platform may show the same frame again. Dropping the last one asks for the frame that shows all of
+  it. A platform that lost its pictures draws the window whatever holds it.
+  Files: `src/window/picture_hold.rs`, `src/window.rs`.
+  Tests: `what_changes_while_the_picture_is_held_is_drawn_as_one_frame`; `src/shell/entities/windows_tests.rs`:
+  `a_pane_on_its_way_to_a_window_of_its_own_is_seen_until_that_stands`.

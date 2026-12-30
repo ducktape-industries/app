@@ -1346,6 +1346,34 @@ fn a_pane_sent_to_a_thing_goes_by_its_programs_name_only_once_no_other_is_coming
 }
 
 #[test]
+fn a_pane_whose_view_begins_anew_at_the_same_thing_goes_on_by_its_name() {
+    let (mut layout, pane) = just_opened(true);
+    let shown = |layout: &Layout| {
+        let shown = layout.panes.iter().find(|shown| shown.instance == pane);
+        shown.expect("its pane").title().map(str::to_owned)
+    };
+    let goes_to = |layout: &mut Layout, page: &str| {
+        layout.set_showing(pane, Some(page.into()));
+        layout.set_item(pane, Some(page.into()));
+        layout.turned(pane);
+    };
+    layout.say_title(pane, "Untitled".into());
+    for page in ["plans", "notes"] {
+        goes_to(&mut layout, page);
+        assert_eq!(shown(&layout).as_deref(), Some("Untitled"), "{page}");
+    }
+    layout.say_title(pane, String::new());
+    for its_view in ["begins anew", "reads on"] {
+        goes_to(&mut layout, "notes");
+        assert_eq!(shown(&layout).as_deref(), Some("Untitled"), "{its_view}");
+        assert!(!name_is_out(&layout, pane));
+    }
+    goes_to(&mut layout, "letters");
+    assert_eq!(shown(&layout), None, "another thing's name isn't its own");
+    assert!(name_is_out(&layout, pane));
+}
+
+#[test]
 fn a_pane_at_no_thing_waits_for_no_name() {
     let (mut layout, home) = just_opened(false);
     assert!(!name_is_out(&layout, home), "its home has no other name");

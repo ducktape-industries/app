@@ -504,13 +504,9 @@ fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
     let (view, mut native) = open(sidebar(&[], &[]), cx);
     let placed = |native: &mut VisualTestContext| {
         native.update(drawn);
-        native.update(|_, cx| {
-            let root = view.read(cx);
-            let windows = root.app.windows.read(cx);
-            let dot = windows.own(root.key).unwrap().dot.read(cx);
-            let dot = (*dot.get()).expect("the well was laid out");
-            (root.layout(cx).desk, dot)
-        })
+        let dot = native.debug_bounds("status-dot");
+        let desk = native.update(|_, cx| view.read(cx).layout(cx).desk);
+        (desk, dot.expect("the dot was drawn"))
     };
     let (desk, dot) = placed(&mut native);
     assert_eq!(

@@ -153,11 +153,11 @@ impl Panes {
     }
 }
 
-fn beside(label: &Phrase, title: Option<&String>, t: Tongue) -> Option<String> {
+fn beside(label: &Phrase, title: Option<&str>, t: Tongue) -> Option<String> {
     let names = [label.said(t), label.english()];
     title
-        .filter(|title| names.iter().all(|name| *name != title.as_str()))
-        .cloned()
+        .filter(|title| names.iter().all(|name| *name != *title))
+        .map(str::to_owned)
 }
 
 impl PaneSources {
@@ -196,7 +196,7 @@ impl PaneSources {
             index,
             nth: layout.nth(index),
             content: pane.content,
-            title: beside(&label, pane.title.as_ref(), t),
+            title: beside(&label, pane.title(), t),
             label: label.said(t),
             frame: layout.frame(index),
             on_desk: self.kind == WindowKind::Console,
@@ -231,7 +231,7 @@ impl PaneSources {
                 instance: pane.instance,
                 content: pane.content,
                 icon: panes::icon(reads.read(&self.rail).rows(), pane.content),
-                title: beside(&label, pane.title.as_ref(), t),
+                title: beside(&label, pane.title(), t),
                 name_is_out: pane.name_is_out(),
                 label: label.said(t),
             }
@@ -262,9 +262,9 @@ impl PaneSources {
             tabs,
             fits: 0,
             open,
-            title: beside(&label, pane.title.as_ref(), t),
+            title: beside(&label, pane.title(), t),
             name_is_out: pane.name_is_out(),
-            within: match pane.title {
+            within: match pane.title() {
                 Some(_) => within.to_vec(),
                 None => Vec::new(),
             },
@@ -308,7 +308,7 @@ mod tests {
     fn a_title_that_is_the_programs_name_again_is_not_drawn() {
         let label = shown_for_test("Now", "활동 현황");
         let korean = || Tongue::among(["ko"]);
-        let drawn = |title: &str| beside(&label, Some(&title.into()), korean());
+        let drawn = |title: &str| beside(&label, Some(title), korean());
         assert_eq!(drawn("Now"), None);
         assert_eq!(drawn("활동 현황"), None);
         assert_eq!(drawn("Now and then"), Some("Now and then".into()));

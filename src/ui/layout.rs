@@ -143,12 +143,15 @@ enum Name {
 
 /// A window on the desk. Its `item` and `title` are of one place and change together: while it `awaits_item`,
 /// its view is at a place whose item it has not named, they are the last place's, and `title_said` waits.
+/// `title` is what its view says, and `called` an item with what the view called it: a view that begins anew
+/// says no title until it has read that again, and what the pane goes by (`Pane::title`) stands meanwhile.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
     pub(crate) content: Content,
     pub(crate) instance: u64,
-    pub(crate) title: Option<String>,
+    title: Option<String>,
     title_said: Option<String>,
+    called: Option<(String, String)>,
     name: Name,
     pub(crate) showing: Option<String>,
     pub(crate) item: Option<String>,
@@ -166,6 +169,7 @@ impl Pane {
             instance: fresh_instance(),
             title: None,
             title_said: None,
+            called: None,
             name: Name::default(),
             showing: None,
             item: None,
@@ -178,7 +182,33 @@ impl Pane {
 
     /// Whether it goes by its program's name only until its view has said what it shows.
     pub(crate) fn name_is_out(&self) -> bool {
-        self.title.is_none() && matches!(self.name, Name::OnItsWay | Name::Out)
+        self.title().is_none() && matches!(self.name, Name::OnItsWay | Name::Out)
+    }
+
+    pub(crate) fn title(&self) -> Option<&str> {
+        let place = self.item.as_deref().or(self.opened_for.as_deref());
+        let called = self.called.as_ref();
+        let called_here = called.filter(|(item, _)| Some(&**item) == place);
+        (self.title.as_deref()).or(called_here.map(|(_, title)| &**title))
+    }
+
+    fn takes_title(&mut self, title: Option<String>) -> bool {
+        let title = title.filter(|title| !title.is_empty());
+        if self.title == title {
+            return false;
+        }
+        self.name = match title.is_none() && self.item().is_some() {
+            true => Name::Out,
+            false => Name::Settled,
+        };
+        self.title = title;
+        true
+    }
+
+    fn keeps_its_title(&mut self) {
+        if let Some((item, title)) = self.item().zip(self.title.as_deref()) {
+            self.called = Some((item.to_owned(), title.to_owned()));
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -1262,10 +1292,13 @@ impl Layout {
         {
             pane.name = Name::Settled;
         }
-        let settled = pane.filter(|pane| !pane.awaits_item);
-        if let Some(title) = settled.and_then(|pane| pane.title_said.take()) {
-            self.set_title(instance, Some(title));
+        let Some(settled) = pane.filter(|pane| !pane.awaits_item) else {
+            return;
+        };
+        if let Some(title) = settled.title_said.take() {
+            settled.takes_title(Some(title));
         }
+        settled.keeps_its_title();
     }
 
     pub(crate) fn came(&mut self, instance: u64) {
@@ -1285,19 +1318,10 @@ impl Layout {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn set_title(&mut self, instance: u64, title: Option<String>) -> bool {
-        let title = title.filter(|title| !title.is_empty());
-        match self.panes.iter_mut().find(|pane| pane.instance == instance) {
-            Some(pane) if pane.title != title => {
-                pane.name = match title.is_none() && pane.item().is_some() {
-                    true => Name::Out,
-                    false => Name::Settled,
-                };
-                pane.title = title;
-                true
-            }
-            _ => false,
-        }
+        let pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        pane.is_some_and(|pane| pane.takes_title(title))
     }
 
     pub(crate) fn set_text_size(&mut self, instance: u64, text_size: Option<TextSize>) -> bool {

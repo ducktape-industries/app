@@ -4,7 +4,7 @@
 //! shows it, and a network reached in the background never opens; an old copy keeps its own.
 use super::arrangement::{Arrangement, Open, Seen};
 use super::open_networks::Opened;
-use super::tests::{desk_of, entities};
+use super::tests::{desk_of, entities, the_platform_reports_the_size_it_gave};
 use super::{Entities, Screen, SessionEvent, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::ui::layout::{Frame, Layout, Side, Split};
@@ -64,14 +64,9 @@ fn place(
     cx: &mut TestAppContext,
 ) -> Bounds<Pixels> {
     let handle = handle(app, key, cx);
-    cx.update(|cx| {
-        handle.update(cx, |_, window, cx| {
-            window.resize(to);
-            window.bounds_changed(cx);
-        })
-    })
-    .unwrap();
-    cx.run_until_parked();
+    cx.update(|cx| handle.update(cx, |_, window, _| window.resize(to)))
+        .unwrap();
+    the_platform_reports_the_size_it_gave(app, key, cx);
     bounds_of(app, key, cx)
 }
 
@@ -185,6 +180,7 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
     let popped = *opened.iter().find(|key| **key != console).unwrap();
     assert_eq!(bounds_of(&after, console, cx_b), console_at);
     assert_eq!(bounds_of(&after, popped, cx_b), popped_at);
+    the_platform_reports_the_size_it_gave(&after, console, cx_b);
     assert_eq!(
         (shape(&after, console, cx_b), shape(&after, popped, cx_b)),
         kept
@@ -447,8 +443,9 @@ fn closed_and_locked_then_unlocked(
     assert!(locked.is_empty(), "a locked console shows {locked:?}");
     show(&app, Screen::Desk, cx);
     assert_eq!(keys(&app, cx), [console]);
-    assert_eq!(shape(&app, console, cx), kept);
     assert_eq!(bounds_of(&app, console, cx).size, kept_at.size);
+    the_platform_reports_the_size_it_gave(&app, console, cx);
+    assert_eq!(shape(&app, console, cx), kept);
 }
 
 #[gpui_kit::test]

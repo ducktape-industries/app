@@ -86,6 +86,7 @@ pub(crate) mod fit;
 pub(crate) mod keyboard_hold;
 mod moves;
 mod native_view;
+mod picture_hold;
 mod prompts;
 pub(crate) mod reads;
 pub(crate) mod reuse;
@@ -99,6 +100,7 @@ pub use keyboard_hold::{InputDispatch, KeptKey, KeyboardHold};
 pub use moves::Moves;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
+pub use picture_hold::PictureHold;
 pub use reuse::DrawnBounds;
 
 use self::{
@@ -175,6 +177,7 @@ struct WindowInvalidatorInner {
     #[cfg(feature = "profiler")]
     pub frame_dirty: FrameDirtyAccumulator,
     pub platform_waker: Option<Rc<dyn Fn()>>,
+    picture_holds: usize,
 }
 
 impl WindowInvalidatorInner {
@@ -219,6 +222,7 @@ impl WindowInvalidator {
                 #[cfg(feature = "profiler")]
                 frame_dirty: FrameDirtyAccumulator::default(),
                 platform_waker: None,
+                picture_holds: 0,
             })),
         }
     }
@@ -275,7 +279,23 @@ impl WindowInvalidator {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.inner.borrow().dirty
+        let inner = self.inner.borrow();
+        inner.dirty && inner.picture_holds == 0
+    }
+
+    fn is_held(&self) -> bool {
+        self.inner.borrow().picture_holds > 0
+    }
+
+    fn holds(&self) {
+        self.inner.borrow_mut().picture_holds += 1;
+    }
+
+    fn ends_a_hold(&self) {
+        self.inner.borrow_mut().picture_holds -= 1;
+        if self.is_dirty() {
+            self.wake_platform();
+        }
     }
 
     pub fn set_dirty(&self, dirty: bool) {

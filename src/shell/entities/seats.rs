@@ -434,7 +434,7 @@ fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Pane> {
         let window = u32::try_from(seating.key.0).unwrap_or(u32::MAX);
         let named = Named {
             item: pane.item_here().map(str::to_owned),
-            title: pane.title.clone(),
+            title: pane.title().map(str::to_owned),
         };
         Some((window, chain, pane.program()?, named))
     })

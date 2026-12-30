@@ -3,8 +3,8 @@ use crate::shell::halo_log::tests::{Counted, Halos, click, runs, says, shows, wh
 use crate::shell::layers::tests::{Seed, drawn, holding, open_console};
 use ducktape_host::contract::HaloLog;
 use gpui_kit::{
-    EntityInputHandler as _, Role, TestAppContext, VisualTestContext, WindowHandle,
-    WindowVisibility, px, size,
+    Context, Empty, EntityInputHandler as _, Role, TestAppContext, VisualTestContext, Window,
+    WindowHandle, WindowVisibility, px, size,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -26,19 +26,35 @@ fn opened_over(
     log: Arc<dyn HaloLog>,
     cx: &mut TestAppContext,
 ) -> (WindowHandle<HaloLogPane>, VisualTestContext) {
+    let pane = pane_of(log, cx);
+    let window = cx.open_window(size(px(1_000.), px(HIGH)), pane);
+    cx.run_until_parked();
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    drawn_settled(&mut native);
+    (window, native)
+}
+
+fn opened_unseen(halos: &Halos, cx: &mut TestAppContext) -> VisualTestContext {
+    let pane = pane_of(halos.log.clone(), cx);
+    let window = cx.open_window(size(px(1_000.), px(HIGH)), |_, _| Empty);
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.simulate_visibility_change(WindowVisibility::Hidden);
+    native.update(|window, cx| window.replace_root(cx, pane));
+    drawn_settled(&mut native);
+    native
+}
+
+fn pane_of(
+    log: Arc<dyn HaloLog>,
+    cx: &mut TestAppContext,
+) -> impl FnOnce(&mut Window, &mut Context<HaloLogPane>) -> HaloLogPane + 'static {
     let (app, console, _, _) = open_console(Seed::boot(), cx);
     let own = app
         .windows
         .read_with(cx, |windows, _| windows.own(console).cloned())
         .expect("the console's entities");
     let halo = app.net.halo.clone();
-    let window = cx.open_window(size(px(1_000.), px(HIGH)), move |window, cx| {
-        HaloLogPane::of(halo, &own.dark, Ok(log), window, cx)
-    });
-    cx.run_until_parked();
-    let mut native = VisualTestContext::from_window(window.into(), cx);
-    drawn_settled(&mut native);
-    (window, native)
+    move |window, cx| HaloLogPane::of(halo, &own.dark, Ok(log), window, cx)
 }
 
 fn drawn_settled(native: &mut VisualTestContext) {
@@ -350,6 +366,37 @@ fn a_line_opens_to_its_values_and_to_the_lines_around_it(cx: &mut TestAppContext
     assert!(shows(&mut native, 399, HIGH));
     assert!(shows(&mut native, 401, HIGH));
     assert!(says(&mut native, "Copy line"), "it stays open");
+}
+
+#[gpui_kit::test]
+fn the_lines_around_one_leave_no_way_to_a_newest_that_is_in_sight(cx: &mut TestAppContext) {
+    let halos = Halos::new();
+    halos.write(0..6);
+    let mut native = opened(&halos, cx);
+    let named = drawn(&mut native)
+        .into_iter()
+        .find(|(_, name, _)| name.contains("run=0"))
+        .expect("the first line")
+        .1;
+    click(&mut native, &named);
+    click(&mut native, "Show the lines around it");
+    assert!(shows(&mut native, 5, HIGH));
+    assert!(!says(&mut native, "Newest"));
+    halos.write(6..60);
+    native.run_until_parked();
+    assert!(shows(&mut native, 59, HIGH), "the newest is followed");
+}
+
+#[gpui_kit::test]
+fn a_log_not_read_yet_never_says_that_it_has_no_lines(cx: &mut TestAppContext) {
+    let halos = Halos::new();
+    halos.write(0..6);
+    let mut native = opened_unseen(&halos, cx);
+    assert!(runs(&mut native).is_empty());
+    assert!(!says(&mut native, "No lines yet"));
+    native.simulate_visibility_change(WindowVisibility::Visible);
+    native.run_until_parked();
+    assert!(shows(&mut native, 5, HIGH));
 }
 
 #[gpui_kit::test]

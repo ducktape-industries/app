@@ -253,7 +253,7 @@ fn lines(reader: &Entity<Reader>, ink: &Ink, t: Tongue, cx: &App) -> impl IntoEl
     let measure = canvas(
         move |bounds, window, cx| {
             window.defer(cx, move |_, cx| {
-                measured.update(cx, |reader, cx| reader.fits(bounds.size.height, cx))
+                measured.update(cx, |reader, cx| reader.drawn(bounds.size.height, cx))
             });
         },
         |_, _, _, _| {},

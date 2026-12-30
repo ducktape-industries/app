@@ -29,7 +29,7 @@ impl Listed {
         Some(Self {
             program: pane.program()?,
             instance: pane.instance,
-            title: pane.title.clone(),
+            title: pane.title().map(str::to_owned),
             away,
         })
     }

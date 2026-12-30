@@ -39,7 +39,7 @@ beside it, under the same window:
 | `renders.strip.<n>` | the `Strip` of pane `n`: its title bar and permission bar |
 | `renders.overlays` | `OverlayLayer`: the dialog open over the panes |
 | `renders.toast` | `Standing`: what stands over the page; `toast.measured` counts the root asking how tall it is, once for each change of its words or its width |
-| `renders.dot` | `StatusDot`: the node's dot over the bar's well |
+| `renders.dot` | `StatusDot`: the node's dot in its button |
 | `renders.empty` | `EmptyPane`: an empty window's finder |
 | `renders.help` | `HelpPane` |
 | `renders.memory` | the Memory pane |

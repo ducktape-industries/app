@@ -8,9 +8,8 @@
 //! (`header`), their menus hanging in that window. `Chrome` itself is thin
 //! and uncached: it lays out its parts (`part.rs`), each a cached view over
 //! a slice of its own, so what moves draws the one part that shows it, and
-//! the sidebar program's view wakes its slot alone. The tools (the bar, or
-//! the sidebar's foot) write one thing, `DotSlot`: where the node button's 12px well was laid out, read at
-//! prepaint and committed after the frame when it moved. What is placed
+//! the sidebar program's view wakes its slot alone. The node's dot (`StatusDot`) is a view of its own
+//! in its button. What is placed
 //! against the chrome reads where it sits off `chrome_inset`. Beside either the network rail
 //! (`network_rail.rs`) stands down the window's left edge; Headless keeps the network button.
 //!
@@ -25,14 +24,14 @@
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Away, Bar, ChromeDrawn, ChromeFrame, Derived, DotSlot, Entities, HeadDrawn,
-    MenuStates, Net, NetworksDrawn, Observed, Overlay, Overlays, Popover, Prefs, SeatSlot, Session,
-    Slice, Stands, WindowEntities, Windows,
+    Account, Away, Bar, ChromeDrawn, ChromeFrame, Derived, Entities, HeadDrawn, MenuStates, Net,
+    NetworksDrawn, Observed, Overlay, Overlays, Popover, Prefs, SeatSlot, Session, Slice, Stands,
+    WindowEntities, Windows,
 };
 use super::super::ink::{self, Copies, Ink, mono, sans, words};
 use super::super::layouts::DrawnLayout;
 use super::super::{PaneMessage, WindowKey, WindowRoot, panes, screens, shortcuts, theme};
-use super::hung;
+use super::{StatusDot, hung};
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
 use ducktape_host::locale::{Tongue, Words};
@@ -152,7 +151,7 @@ pub(in crate::shell) struct Chrome {
     stands: Stands,
     landing: Landing,
     prefs: Entity<Slice<Prefs>>,
-    dot: Entity<DotSlot>,
+    dot: Entity<StatusDot>,
     pub(in crate::shell) menu: FocusHandle,
     stop: FocusHandle,
     /// The keys' handle of each network's tile, by its node.
@@ -233,7 +232,7 @@ impl Chrome {
             stands: own.stands.clone(),
             landing: own.landing.clone(),
             prefs,
-            dot: own.dot.clone(),
+            dot: cx.new(|cx| StatusDot::new(key, own, cx)),
             windows: app.windows,
             menu,
             stop,
@@ -861,25 +860,6 @@ impl Chrome {
         };
         let why = why_it_is_reached_for(bar, Tongue::of(cx));
         let open = bar.open == Some(Overlay::Menu(Popover::Node));
-        let well = {
-            let dot = self.dot.clone();
-            div().size(px(12.)).flex_shrink_0().relative().child(
-                canvas(
-                    move |bounds, window, cx| {
-                        if *dot.read(cx).get() != Some(bounds) {
-                            window.on_next_frame(move |_, cx| {
-                                dot.update(cx, |slot, cx| {
-                                    slot.set(Some(bounds), cx);
-                                });
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-        };
         let button = item(
             "rail-connection",
             said,
@@ -893,7 +873,7 @@ impl Chrome {
         .when_some(why, |button, why| {
             (button.aria_description(why.clone())).tooltip(ink::tip(why))
         })
-        .child(well)
+        .child(StatusDot::in_its_well(&self.dot))
         .children(beside);
         (button, open.then(|| self.node_menu(ink, window, cx)))
     }

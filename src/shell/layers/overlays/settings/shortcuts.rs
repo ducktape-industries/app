@@ -47,7 +47,8 @@ fn quoted(name: Words, t: Tongue) -> Words {
     say!(t, name_quoted, name)
 }
 
-fn why(unfit: &Unfit, press: &Keystroke, on: Keyboard, t: Tongue) -> Words {
+fn why(unfit: &Unfit, press: &Keystroke, one: &One, keys: &Held, t: Tongue) -> Words {
+    let on = keys.on;
     let key = on.says(press);
     let held = match on.is_a_macs() {
         true => say!(t, one_of_the_holding_keys),
@@ -62,7 +63,7 @@ fn why(unfit: &Unfit, press: &Keystroke, on: Keyboard, t: Tongue) -> Words {
         Unfit::Types => say!(t, key_alone_types_hold_held, key, held),
         Unfit::Browsers => say!(t, browser_keeps_key_for_itself, key),
         Unfit::NoNumber => {
-            let (gives, like) = (on.cap(&press.key), on.a_number());
+            let (gives, like) = (on.cap(&press.key), keys.a_number(one));
             say!(t, this_one_goes_by_number, gives, like)
         }
         Unfit::NotFromOutside => say!(t, system_does_not_hand_key, key),
@@ -405,13 +406,13 @@ impl OverlayLayer {
         let (pressed, said, is_refused) = match &stands {
             Stands::Listens => {
                 let said = match one.counts() {
-                    true => say!(t, press_keys_like_on_esc, on = held.on.a_number()),
+                    true => say!(t, press_keys_like_on_esc, on = held.a_number(one)),
                     false => say!(t, press_keys_you_want_esc),
                 };
                 (None, said, false)
             }
             Stands::Unfit(key, unfit) => {
-                let said = why(unfit, key, held.on, t);
+                let said = why(unfit, key, one, held, t);
                 (Some(held.on.says(key)), said, true)
             }
             Stands::Taken { keys, by, .. } => {

@@ -963,6 +963,10 @@
     "The passkey step was cancelled or timed out. Try again.",
     "패스키 단계가 취소됐거나 시간이 지났습니다. 다시 시도하세요."
   ],
+  "paste_networks_link_here_or": [
+    "Paste the network's link here, or type its address.",
+    "네트워크 링크를 여기에 붙여 넣거나 주소를 입력하세요."
+  ],
   "picture": [
     "picture",
     "영상을"
@@ -1495,6 +1499,10 @@
     "This founding could not be kept on this device: {error}",
     "네트워크 만들기 기록을 이 기기에 남기지 못했습니다: {error}"
   ],
+  "this_is_no_network_link": [
+    "This is neither a network link nor an address. A link looks like duck://home-net-5f3a9c21, an address like node.example.com.",
+    "네트워크 링크도 주소도 아닙니다. 링크는 duck://home-net-5f3a9c21, 주소는 node.example.com처럼 생겼습니다."
+  ],
   "this_isnt_network_your_account": [
     "This isn't the {network} your account knows: other computers run it. Nothing of yours was opened. Ask someone on {network} for an invite link.",
     "내 계정이 알던 {network} 네트워크가 아닙니다. 다른 컴퓨터가 운영하고 있어 아무것도 열지 않았습니다. {network} 네트워크에 있는 사람에게 초대 링크를 받으세요."
@@ -1650,6 +1658,10 @@
   "type_name_others_will_see": [
     "Type the name others will see first.",
     "먼저 다른 사람에게 보일 이름을 입력하세요."
+  ],
+  "type_nodes_address_first": [
+    "Type the node's address first.",
+    "노드 주소를 먼저 입력하세요."
   ],
   "type_words_words": [
     "Type {words, number} words",

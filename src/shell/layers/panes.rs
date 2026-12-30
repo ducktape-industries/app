@@ -1,7 +1,7 @@
 //! One window's panes, drawn. `PaneLayer` keeps a `PaneView` per pane its
 //! `Desk` holds, hands the keys to the one in front, draws the lines between
 //! the places of a split desk and follows the one a person has hold of
-//! (`pane_drag.rs`), and reports the desk's size. A `PaneView` draws a pane's
+//! (`pane_drag.rs`), and says what stands over the desk. A `PaneView` draws a pane's
 //! strip (`Strip`: its title bar and, while its view asks to notify, the
 //! permission bar) and its body (a seat's tree, an empty window's finder or
 //! Help); both are cached views of their own. A title bar on the desk is the
@@ -89,11 +89,6 @@ fn strip_height(on_desk: bool) -> f32 {
 struct Drawn {
     layout: layout::Layout,
     had_the_keys_on_its_tabs: Option<u64>,
-}
-
-struct Measured {
-    desk: (f32, f32),
-    over: f32,
 }
 
 pub(in crate::shell) struct PaneLayer {
@@ -397,26 +392,21 @@ impl PaneLayer {
         }
     }
 
-    fn measured(&self, bounds: Bounds<Pixels>, cx: &App) -> Option<Measured> {
-        let desk = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    fn stands_over(&self, cx: &App) -> Option<f32> {
         let over = self.stands.tall();
         let layout = self.desk.read(cx).get();
-        let moved = (layout.desk, layout.over) != (Some(desk), over);
         let unseeded = self.kind == WindowKind::Console && !layout.initialized;
-        (moved || unseeded).then_some(Measured { desk, over })
+        (layout.over != over || unseeded).then_some(over)
     }
 
     fn shown(
         desk: &Entity<Desk>,
         windows: &Entity<Windows>,
         console: Option<WindowKey>,
-        size: Measured,
+        over: f32,
         cx: &mut App,
     ) {
-        desk.update(cx, |desk, cx| {
-            desk.stand_over(size.over, cx);
-            desk.resize(size.desk, cx);
-        });
+        desk.update(cx, |desk, cx| desk.stand_over(over, cx));
         let Some(console) = console.filter(|_| !desk.read(cx).get().initialized) else {
             return;
         };
@@ -447,15 +437,15 @@ impl Render for PaneLayer {
             });
         }
         let this = cx.entity();
-        let (measure, desk, windows) = (this.clone(), self.desk.clone(), self.app.windows.clone());
+        let (layer, desk, windows) = (this.clone(), self.desk.clone(), self.app.windows.clone());
         let console = self.kind == WindowKind::Console;
         let seeded = console.then_some(self.key);
         let (tall, page) = (px(self.stands.tall()), self.page.clone());
         let canvas = canvas(
-            move |bounds, window, cx| {
-                if let Some(size) = measure.read(cx).measured(bounds, cx) {
+            move |_, window, cx| {
+                if let Some(over) = layer.read(cx).stands_over(cx) {
                     window
-                        .on_next_frame(move |_, cx| Self::shown(&desk, &windows, seeded, size, cx));
+                        .on_next_frame(move |_, cx| Self::shown(&desk, &windows, seeded, over, cx));
                 }
             },
             move |bounds, _, window, _| {

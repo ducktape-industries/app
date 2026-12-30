@@ -672,6 +672,7 @@ fn mac_set_least(
 #[cfg(target_os = "macos")]
 fn mac_set_bounds(window: &gpui_kit::Window, bounds: Bounds<Pixels>, cx: &gpui_kit::App) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let picture = window.hold_picture();
     window
         .spawn(cx, async move |cx| {
             let view = cx.update(|window, _| {
@@ -680,11 +681,13 @@ fn mac_set_bounds(window: &gpui_kit::Window, bounds: Bounds<Pixels>, cx: &gpui_k
                     _ => None,
                 }
             });
+            drop(picture);
             if let Ok(Some(view)) = view
                 && let Err(error) = mac_move(view, bounds)
             {
                 tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "the window was not moved");
             }
+            let _ = cx.update(|window, cx| window.bounds_changed(cx));
         })
         .detach();
 }

@@ -1,6 +1,6 @@
 //! What draws the bar and the pane strips, counted: the chrome re-renders for what its slice
 //! draws (the rail, an open menu's clock) and stays cached under everything else (a block, a
-//! keystroke in Spotlight, a drag), and its dot slot is committed after the frame (docs/perf/shell.md).
+//! keystroke in Spotlight, a drag), and its dot goes with the button it is in (docs/perf/shell.md).
 use crate::runtime::Roster;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
@@ -464,56 +464,42 @@ fn a_line_pulled_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestA
     );
 }
 
-/// The dot's slot (where the sidebar's foot laid its 12px well out) reaches
-/// `DotSlot` from the frame's callback, after the frame that placed it, never
-/// from the draw; and a foot that has not moved commits nothing.
 #[gpui_kit::test]
-fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
+fn the_dot_goes_with_its_button_where_the_foot_is_drawn_alone(cx: &mut TestAppContext) {
+    let _on = crate::perf::on_for_test();
     let (app, key, _, mut native) = console(cx);
     set_motion(&app, false, &mut native);
-    ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1) / 30);
-    let dot = app
-        .windows
-        .read_with(&native, |windows, _| windows.own(key).unwrap().dot.clone());
-    let slot = |native: &mut VisualTestContext| native.update(|_, cx| *dot.read(cx).get());
-    // the fixture delivered the first frame's callback
-    let first = slot(&mut native).expect("the first frame committed no slot");
-    assert_eq!(first.size, size(px(12.), px(12.)));
-    assert!(
-        first.origin.y > px(760.),
-        "the well is at the sidebar's foot"
-    );
-    // the same foot again: nothing to commit, no callback asked for
-    native.update(|window, cx| {
-        ducktape_host::render::draw_frame(window, cx);
+    draw_as(&app, DrawnLayout::Sidebar, &mut native);
+    let dot = |native: &mut VisualTestContext| {
+        native.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let mut dots = quads.iter().filter(|quad| {
+                let (low, wide) = (quad.bounds.origin.y.0, quad.bounds.size.width.0);
+                low / scale > 760. && (wide / scale - 8.).abs() < 1.
+            });
+            let dot = dots.next().expect("the foot has its dot");
+            dot.bounds.origin.x.0 / scale
+        })
+    };
+    native.update(ducktape_host::render::refresh_and_draw);
+    let stood = dot(&mut native);
+    let whole = window_count(key, "renders");
+    native.update(|_, cx| {
+        let notifications = app.notifications.read(cx);
+        let mut center = notifications.center().lock();
+        let (title, body) = (Phrase::as_is("A notice."), Phrase::as_is("Read it."));
+        center.post_host(title, body, "notice", crate::runtime::notify::wall());
     });
-    assert_eq!(
-        native.update(|window, cx| window.simulate_next_frame(cx)),
-        0,
-        "a frame with the foot still asked for a callback"
-    );
-    // a shorter window moves the well up: the draw shows it, the slot
-    // follows from the callback
-    native.simulate_resize(size(px(1280.), px(600.)));
+    app.notifications.update(&mut native, |notifications, cx| {
+        _ = notifications.refresh(cx)
+    });
     native.run_until_parked();
-    native.update(|window, cx| {
-        ducktape_host::render::draw_frame(window, cx);
-    });
-    assert_eq!(
-        slot(&mut native),
-        Some(first),
-        "the draw itself moved the slot"
-    );
-    assert!(
-        native.update(|window, cx| window.simulate_next_frame(cx)) > 0,
-        "the frame that moved the well asked for no callback"
-    );
-    let moved = slot(&mut native).unwrap();
-    assert_eq!(moved.size, first.size);
-    assert!(
-        moved.origin.y == first.origin.y - px(200.),
-        "{moved:?} did not follow"
-    );
+    let moved = dot(&mut native);
+    assert!(moved > stood + 10., "the bell with a count is wider");
+    assert_eq!(window_count(key, "renders"), whole, "the foot alone");
+    native.update(ducktape_host::render::refresh_and_draw);
+    assert_eq!(dot(&mut native), moved, "as a whole frame has it");
 }
 
 /// An open menu draws when a word in it is due to change and not before: when a lost node was last
