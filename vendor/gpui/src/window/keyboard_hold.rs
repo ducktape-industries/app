@@ -7,7 +7,7 @@
 use super::{DispatchEventResult, InputModality, Window};
 use crate::{
     AnyWindowHandle, App, AsyncApp, ClipboardItem, FocusHandle, KeyDownEvent, Keystroke, Modifiers,
-    PlatformInput, PlatformInputHandler, TouchPhase, UTF16Selection,
+    PlatformInput, PlatformInputHandler, TextInputStateChange, TouchPhase, UTF16Selection,
 };
 use futures::channel::oneshot;
 use std::{collections::VecDeque, ops::Range, rc::Rc};
@@ -385,12 +385,25 @@ impl Window {
     /// have moved.
     fn take_waiting(&mut self, cx: &mut App) -> Option<Waiting> {
         self.keyboard.moves.clear();
-        let next = self.keyboard.next()?;
+        let Some(next) = self.keyboard.next() else {
+            self.tells_of_the_field_again();
+            return None;
+        };
         self.keyboard.giving = true;
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }
         Some(next)
+    }
+
+    /// A platform's text system reads what waits in place of the field while anything does, so where nothing
+    /// waits any more it reads another text, which it is told as it is told of any the app changes.
+    fn tells_of_the_field_again(&mut self) {
+        let types_in_the_field = self.focused_text_input.is_some() && !self.focus_left_the_field();
+        if types_in_the_field && !self.keyboard.waits() {
+            self.platform_window
+                .text_input_state_changed(TextInputStateChange::ContentChanged);
+        }
     }
 
     fn give(&mut self, waiting: Waiting, cx: &mut App) {

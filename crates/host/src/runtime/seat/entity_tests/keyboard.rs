@@ -413,6 +413,32 @@ fn a_composition_begun_in_the_wait_goes_on_in_the_line_enter_opens(cx: &mut Test
     assert_eq!(reads(&seat, &mut native), ["", "한"]);
 }
 
+/// A phone's keyboard that finds another text in the middle of a word starts anew there.
+#[gpui_kit::test]
+fn a_word_begun_in_the_wait_reads_the_same_in_the_line_enter_opens(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-one-word", "", cx);
+    let read = |native: &mut VisualTestContext| {
+        let read = native.with_input_handler(|field| {
+            let end = field.text_length_utf16()?;
+            let text = field.text_for_range(0..end, &mut None)?;
+            Some((text, field.selected_text_range(false)?.range))
+        });
+        read.flatten().expect("a field has the keys")
+    };
+    native.simulate_click(old, Default::default());
+    native.simulate_input("Oak 2");
+    everything_lands(&pump, &mut native);
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    assert_eq!(read(&mut native), (String::new(), 0..0));
+    native.with_input_handler(|field| field.replace_text_in_range(None, "lo"));
+    assert_eq!(read(&mut native), ("lo".into(), 2..2));
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["Oak 2", "lo"]);
+    assert_eq!(read(&mut native), ("lo".into(), 2..2));
+}
+
 #[gpui_kit::test]
 fn a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus(
     cx: &mut TestAppContext,

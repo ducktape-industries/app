@@ -12,7 +12,7 @@
 use super::accessibility::{Accessibility, escaped};
 use super::events::*;
 use super::keys::leaves_a_field;
-use super::text_input::TextInputView;
+use super::text_input::{Document, TextInputView};
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
 use gpui::{
     A11yCallbacks, AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners,
@@ -902,6 +902,15 @@ impl IosWindowState {
         callback: impl FnOnce(&mut PlatformInputHandler) -> R,
     ) -> Option<R> {
         self.input_handler.with(callback)
+    }
+
+    pub(super) fn document(&self) -> Option<Document> {
+        self.with_input_handler(Document::read).flatten()
+    }
+
+    pub(super) fn keyboard_waits(&self) -> bool {
+        self.with_input_handler(PlatformInputHandler::keyboard_waits)
+            .unwrap_or(false)
     }
 
     pub(super) fn press(&self, key: &str) -> bool {

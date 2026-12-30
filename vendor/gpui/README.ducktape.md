@@ -1090,7 +1090,9 @@ Published sources and the Apache-2.0 license retained.
   `PlatformInputHandler`, which meanwhile reads and writes text kept behind the keys, so a composition begun
   in the wait goes on where it lands. No time ends a wait. A press, or the window going to the back, gives
   what waits to the field that still has the focus, since a press says where the next keys go. A soft
-  keyboard's own deletions reach only what was typed in the wait. `Window::keyboard_moves` hears each step.
+  keyboard's own deletions reach only what was typed in the wait. Once nothing waits the platform is told that
+  the text it reads is another (`TextInputStateChange::ContentChanged`), whatever the field holds by then.
+  `Window::keyboard_moves` hears each step.
   A test writes as an input method does through `VisualTestContext::with_input_handler`, and has its
   platform press a key again through `press_kept_keys_again`.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,

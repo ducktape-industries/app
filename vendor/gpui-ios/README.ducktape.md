@@ -90,12 +90,21 @@ into UIKit's frames.
   nothing; the demand stays for the display link's next tick.
   Files: `src/ios/window.rs`, `src/ios/text_input.rs`, `tests/text_input.rs`.
   Tests: `geometry_reads_draw_first`.
-- **What the app does in the field is not told back to the keyboard.** The input delegate's selection and
-  text notices reset the Korean keyboard, which composes in plain text with no marked range, by
-  `deleteBackward` and a fuller `insertText`. So an edit the keyboard itself makes, a key press it stands for
-  and a field that only moved are told nobody, and only a change of the app's own is.
-  Files: `src/ios/text_input.rs`.
-  Tests: `keyboard_edit_is_not_echoed_test`, `field_move_is_not_echoed_test`.
+- **UIKit is told of the text only where it has another.** At the input delegate's selection and text notices
+  the keyboard starts anew where the caret is. The Korean one composes in plain text with no marked range, by
+  `deleteBackward` and a fuller `insertText`, so its syllable came apart, and the correction iOS had for the
+  first letters of a word was laid over every word typed after it. So the view keeps the text as UIKit has
+  it, which is what it was told of last or what its own edit left, and once something changed the field it
+  compares the two. The keyboard never hears of what it typed itself, also not from the field that takes that
+  over once a key is answered (`vendor/gpui` README, What is typed can wait for the answer to a key), nor of a
+  field that only moved. The positions UIKit holds stay good in a field that reads as the one before did, text
+  and caret, and in no other; what waits is judged once it is in its field, which may hold more. A letter
+  taken back while the answer is awaited comes out of what waits and is no key press, or a syllable there
+  would be read without the ones before it.
+  Files: `src/ios/text_input.rs`, `src/ios/window.rs`, `tests/text_input.rs`.
+  Tests: `only_a_text_the_keyboard_has_not_is_told`, `field_move_is_not_echoed_test`;
+  `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
+  `a_word_begun_in_the_wait_reads_the_same_in_the_line_enter_opens`.
 - **Return and delete on the software keyboard are key presses.** `insertText:` of a line break and
   `deleteBackward` reach GPUI first as `enter` and `backspace` (`IosWindowState::press`), as a hardware key
   does, and only when nothing handles the press is the text inserted or deleted as before. The published

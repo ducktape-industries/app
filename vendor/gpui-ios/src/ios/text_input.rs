@@ -124,9 +124,12 @@ pub(super) struct TextInputIvars {
     reconciling_responder: Cell<bool>,
     update_pending: Cell<bool>,
     configuration_changed: Cell<bool>,
-    selection_changed: Cell<bool>,
-    content_changed: Cell<bool>,
-    native_edit: Cell<bool>,
+    /// Something changed what UIKit reads, or may have, since the two were last compared.
+    text_changed: Cell<bool>,
+    /// What UIKit has of the text.
+    known: RefCell<Option<Document>>,
+    /// The text is another field's, or waits to go into one, and may read otherwise there than UIKit has it.
+    text_moves: Cell<bool>,
     field: Cell<Option<gpui::Bounds<gpui::Pixels>>>,
     surface: Retained<UIView>,
 }
@@ -226,18 +229,10 @@ define_class!(
             if self.ivars().configuration_changed.replace(false) && self.isFirstResponder() {
                 self.reloadInputViews();
             }
-            let content_changed = self.ivars().content_changed.replace(false);
-            let selection_changed = self.ivars().selection_changed.replace(false);
-            if content_changed || selection_changed {
-                if let Some(delegate) = self.inputDelegate() {
-                    let input = Some(ProtocolObject::from_ref(self));
-                    // GPUI only reports post-edit invalidation. Defer until its
-                    // Window borrow is released before UIKit queries the handler.
-                    if content_changed { delegate.textWillChange(input); }
-                    delegate.selectionWillChange(input);
-                    delegate.selectionDidChange(input);
-                    if content_changed { delegate.textDidChange(input); }
-                }
+            // GPUI only reports post-edit invalidation. Defer until its
+            // Window borrow is released before UIKit queries the handler.
+            if self.ivars().text_changed.replace(false) {
+                self.tell_of_the_text();
             }
         }
 
@@ -307,7 +302,9 @@ define_class!(
         }
         #[unsafe(method(deleteBackward))]
         fn delete_backward(&self) {
-            if self.press("backspace") {
+            // What waits was given to nothing yet, so it is the keyboard's own to take back.
+            let is_kept = self.keyboard_waits() && self.hasText();
+            if !is_kept && self.press("backspace") {
                 return;
             }
             self.edit(|handler| {
@@ -639,9 +636,9 @@ impl TextInputView {
             reconciling_responder: Cell::new(false),
             update_pending: Cell::new(false),
             configuration_changed: Cell::new(false),
-            selection_changed: Cell::new(false),
-            content_changed: Cell::new(false),
-            native_edit: Cell::new(false),
+            text_changed: Cell::new(false),
+            known: RefCell::new(None),
+            text_moves: Cell::new(false),
             field: Cell::new(None),
             surface: UIView::new(main_thread),
         });
@@ -661,22 +658,35 @@ impl TextInputView {
 
     fn validated_offset(&self, position: &UITextPosition) -> Option<usize> {
         let position = position.downcast_ref::<TextPosition>()?;
-        Rc::ptr_eq(&position.ivars().session, &self.ivars().session.borrow())
-            .then_some(position.ivars().offset)
+        Rc::ptr_eq(&position.ivars().session, &self.session()).then_some(position.ivars().offset)
     }
 
     fn validated_range(&self, range: &UITextRange) -> Option<Range<usize>> {
         let range = range.downcast_ref::<TextRange>()?;
-        Rc::ptr_eq(&range.ivars().session, &self.ivars().session.borrow())
-            .then(|| range.ivars().range.clone())
+        Rc::ptr_eq(&range.ivars().session, &self.session()).then(|| range.ivars().range.clone())
     }
 
     fn new_position(&self, offset: usize) -> Retained<UITextPosition> {
-        TextPosition::new(offset, self.ivars().session.borrow().clone(), self.mtm())
+        TextPosition::new(offset, self.session(), self.mtm())
     }
 
     fn new_range(&self, range: Range<usize>) -> Retained<UITextRange> {
-        TextRange::new(range, self.ivars().session.borrow().clone(), self.mtm())
+        TextRange::new(range, self.session(), self.mtm())
+    }
+
+    /// What the positions UIKit is given hold on to. They stay good in another field only where that took
+    /// over the very text UIKit has, which nobody can say while the text still waits to go into it.
+    fn session(&self) -> Rc<()> {
+        if self.ivars().text_moves.get() {
+            let is_the_same = self.knows_the_text();
+            if !is_the_same {
+                self.invalidate_session();
+            }
+            self.ivars()
+                .text_moves
+                .set(is_the_same && self.keyboard_waits());
+        }
+        self.ivars().session.borrow().clone()
     }
 
     fn invalidate_session(&self) {
@@ -692,11 +702,66 @@ impl TextInputView {
             .flatten()
     }
 
-    fn native<R>(&self, callback: impl FnOnce() -> R) -> R {
-        let previous = self.ivars().native_edit.replace(true);
-        let result = callback();
-        self.ivars().native_edit.set(previous);
+    fn document(&self) -> Option<Document> {
+        self.ivars()
+            .window
+            .with_window(IosWindowState::document)
+            .flatten()
+    }
+
+    /// Whether the text UIKit reads waits for the answer to a key, to go where that puts the focus.
+    fn keyboard_waits(&self) -> bool {
+        self.ivars()
+            .window
+            .with_window(IosWindowState::keyboard_waits)
+            .unwrap_or(false)
+    }
+
+    fn knows_the_text(&self) -> bool {
+        if self.ivars().known.borrow().is_none() {
+            return false;
+        }
+        let now = self.document();
+        *self.ivars().known.borrow() == now
+    }
+
+    /// Runs an edit of UIKit's own, which has the text as it leaves it, if it had it before.
+    fn native<R>(&self, edit: impl FnOnce() -> R) -> R {
+        let knew = self.knows_the_text();
+        let result = edit();
+        if knew {
+            let edited = self.document();
+            *self.ivars().known.borrow_mut() = edited;
+            if self.keyboard_waits() {
+                self.ivars().text_moves.set(true);
+            }
+        }
         result
+    }
+
+    /// Tells UIKit of the text where it has another. What its keyboard typed it has, also in the field that
+    /// takes that over once a key is answered. Told of it again, the keyboard starts anew in the middle of a
+    /// word: a syllable comes apart, and the correction of the first letters is laid over all that follows.
+    fn tell_of_the_text(&self) {
+        self.session();
+        let now = self.document();
+        let had = self.ivars().known.replace(now.clone());
+        let (Some(now), Some(delegate)) = (now, self.inputDelegate()) else {
+            return;
+        };
+        if had.as_ref() == Some(&now) {
+            return;
+        }
+        let is_another = had.is_none_or(|had| had.editable != now.editable || had.text != now.text);
+        let input = Some(ProtocolObject::from_ref(self));
+        if is_another {
+            delegate.textWillChange(input);
+        }
+        delegate.selectionWillChange(input);
+        delegate.selectionDidChange(input);
+        if is_another {
+            delegate.textDidChange(input);
+        }
     }
 
     fn edit(&self, callback: impl FnOnce(&mut PlatformInputHandler)) {
@@ -826,10 +891,9 @@ impl TextInputView {
         // Taking the handler during draw must not clear this identity: the
         // replacement adapter can still represent the same focused document.
         if self.ivars().input_field.replace(field) != field {
-            self.invalidate_session();
+            self.ivars().text_moves.set(true);
             if field.is_some() {
-                self.ivars().content_changed.set(true);
-                self.ivars().selection_changed.set(true);
+                self.ivars().text_changed.set(true);
                 self.set_keyboard_visible(true);
             }
         }
@@ -903,23 +967,17 @@ impl TextInputView {
     pub(super) fn state_changed(&self, change: TextInputStateChange) {
         match change {
             TextInputStateChange::FocusGained => {
-                self.ivars().content_changed.set(true);
-                self.ivars().selection_changed.set(true);
+                self.ivars().text_changed.set(true);
                 self.set_keyboard_visible(true);
             }
             TextInputStateChange::FocusLost => {
                 self.invalidate_session();
+                *self.ivars().known.borrow_mut() = None;
                 self.ivars().input_field.set(None);
                 self.set_keyboard_visible(false);
             }
             TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {
-                if self.ivars().native_edit.get() {
-                    return;
-                }
-                self.ivars().selection_changed.set(true);
-                if matches!(change, TextInputStateChange::ContentChanged) {
-                    self.ivars().content_changed.set(true);
-                }
+                self.ivars().text_changed.set(true);
                 self.refresh_keyboard();
             }
         }
@@ -1012,6 +1070,27 @@ fn holds(rect: CGRect, point: CGPoint) -> bool {
 
 fn contains_range(outer: &Range<usize>, inner: &Range<usize>) -> bool {
     outer.start <= inner.start && inner.start <= inner.end && inner.end <= outer.end
+}
+
+/// All that UIKit can read of the text it types in.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Document {
+    pub(crate) editable: Range<usize>,
+    pub(crate) text: Retained<NSString>,
+    pub(crate) selected: Range<usize>,
+    pub(crate) marked: Option<Range<usize>>,
+}
+
+impl Document {
+    pub(crate) fn read(handler: &mut PlatformInputHandler) -> Option<Self> {
+        let editable = document_range(handler)?;
+        Some(Self {
+            text: read_text(handler, editable.clone())?,
+            selected: handler.selected_text_range(false)?.range,
+            marked: handler.marked_text_range(),
+            editable,
+        })
+    }
 }
 
 fn document_range(handler: &mut PlatformInputHandler) -> Option<Range<usize>> {
@@ -1132,7 +1211,6 @@ pub(super) mod tests {
     pub(crate) fn native_protocol_smoke_test(main_thread: MainThreadMarker) {
         stale_native_objects_test(main_thread);
         edit_actions_follow_the_field_test(main_thread);
-        keyboard_edit_is_not_echoed_test(main_thread);
         field_move_is_not_echoed_test(main_thread);
         let view = TextInputView::new(CGRect::ZERO, main_thread);
         let position = view.new_position(3);
@@ -1176,39 +1254,20 @@ pub(super) mod tests {
         let delegate = InputDelegate::alloc(main_thread).set_ivars(RefCell::default());
         let delegate: Retained<InputDelegate> = unsafe { msg_send![super(delegate), init] };
         view.setInputDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        view.state_changed(TextInputStateChange::ContentChanged);
-        view.state_changed(TextInputStateChange::SelectionChanged);
-        assert!(delegate.ivars().borrow().is_empty());
-        objc2::rc::autoreleasepool(|_| {
-            view.reconcile_text_input(sel!(reconcileTextInput));
-        });
-        assert_eq!(
-            *delegate.ivars().borrow(),
-            ["text-will", "selection-will", "selection-did", "text-did"]
-        );
 
         // Delegate queries may leave autoreleased references on the native pool.
         objc2::rc::autoreleasepool(|_| {
             let mut fields = slotmap::SlotMap::<gpui::FocusId, ()>::with_key();
             let first_field = fields.insert(());
             let second_field = fields.insert(());
-            delegate.ivars().borrow_mut().clear();
             view.set_input_field(Some(first_field));
-            view.reconcile_text_input(sel!(reconcileTextInput));
-            assert_eq!(
-                *delegate.ivars().borrow(),
-                ["text-will", "selection-will", "selection-did", "text-did"]
-            );
-
             view.set_keyboard_visible(false);
             view.reconcile_text_input(sel!(reconcileTextInput));
             assert_eq!(view.ivars().input_field.get(), Some(first_field));
-            delegate.ivars().borrow_mut().clear();
             view.set_input_field(Some(first_field));
             view.refresh_keyboard();
             view.reconcile_text_input(sel!(reconcileTextInput));
             assert!(!view.ivars().keyboard_desired.get());
-            assert!(delegate.ivars().borrow().is_empty());
 
             view.set_keyboard_visible(true);
             assert_eq!(view.ivars().input_field.get(), Some(first_field));
@@ -1217,13 +1276,10 @@ pub(super) mod tests {
             view.set_input_field(Some(second_field));
             assert!(view.ivars().keyboard_desired.get());
             view.reconcile_text_input(sel!(reconcileTextInput));
-            assert_eq!(
-                *delegate.ivars().borrow(),
-                ["text-will", "selection-will", "selection-did", "text-did"]
-            );
             view.state_changed(TextInputStateChange::FocusLost);
             assert_eq!(view.ivars().input_field.get(), None);
             assert!(!view.ivars().keyboard_desired.get());
+            assert!(delegate.ivars().borrow().is_empty(), "there was no text");
         });
 
         drop(delegate);
@@ -1465,24 +1521,113 @@ pub(super) mod tests {
         assert_eq!(PICKS.with_borrow(Clone::clone), [EditItem::Paste]);
     }
 
-    fn keyboard_edit_is_not_echoed_test(main_thread: MainThreadMarker) {
+    const ANOTHER_TEXT: [&str; 4] = ["text-will", "selection-will", "selection-did", "text-did"];
+
+    fn told(main_thread: MainThreadMarker) -> (Retained<TextInputView>, Retained<InputDelegate>) {
         let view = TextInputView::new(CGRect::ZERO, main_thread);
-        view.native(|| view.state_changed(TextInputStateChange::ContentChanged));
+        let delegate = InputDelegate::alloc(main_thread).set_ivars(RefCell::default());
+        let delegate: Retained<InputDelegate> = unsafe { msg_send![super(delegate), init] };
+        view.setInputDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        (view, delegate)
+    }
+
+    fn typed(text: &str) -> Document {
+        let end = text.encode_utf16().count();
+        Document {
+            editable: 0..end,
+            text: NSString::from_str(text),
+            selected: end..end,
+            marked: None,
+        }
+    }
+
+    #[allow(
+        dead_code,
+        reason = "called by the main-thread integration-test harness"
+    )]
+    pub(crate) fn only_a_text_the_keyboard_has_not_is_told(
+        main_thread: MainThreadMarker,
+        window: std::rc::Weak<IosWindowState>,
+        reads: impl Fn(Document),
+        waits: impl Fn(bool),
+    ) {
+        let (view, delegate) = told(main_thread);
+        view.set_window(window);
+        let changes = |text: &str| {
+            reads(typed(text));
+            view.state_changed(TextInputStateChange::ContentChanged);
+        };
+        let hears = || {
+            objc2::rc::autoreleasepool(|_| view.reconcile_text_input(sel!(reconcileTextInput)));
+            delegate.ivars().take()
+        };
+        let mut fields = slotmap::SlotMap::<gpui::FocusId, ()>::with_key();
+        view.set_input_field(Some(fields.insert(())));
+        changes("Oak 2");
+        assert_eq!(hears(), ANOTHER_TEXT);
+
+        // Return is pressed: what is typed waits, and is read, until the answer has put it in the line that opens.
+        waits(true);
+        view.native(|| changes(""));
+        view.native(|| changes("l"));
+        let word = view.new_range(0..1);
+        changes("l");
         assert!(
-            !view.ivars().content_changed.get() && !view.ivars().selection_changed.get(),
-            "the keyboard's own edit was echoed to its delegate"
+            hears().is_empty(),
+            "the keyboard's own letter came back to it"
         );
-        assert!(!view.ivars().native_edit.get());
+        view.set_input_field(Some(fields.insert(())));
+        assert_eq!(view.validated_range(&word), Some(0..1));
+        waits(false);
         view.state_changed(TextInputStateChange::ContentChanged);
-        assert!(view.ivars().content_changed.get() && view.ivars().selection_changed.get());
+        assert!(
+            hears().is_empty(),
+            "nor does it from the field that took it over"
+        );
+        assert_eq!(view.validated_range(&word), Some(0..1));
+
+        changes("low");
+        view.native(|| changes("lown"));
+        assert_eq!(hears(), ANOTHER_TEXT, "a letter hides no change before it");
+        reads(Document {
+            selected: 0..0,
+            ..typed("lown")
+        });
+        view.state_changed(TextInputStateChange::SelectionChanged);
+        assert_eq!(hears(), ["selection-will", "selection-did"]);
+
+        let word = view.new_range(0..1);
+        reads(typed("birch"));
+        view.set_input_field(Some(fields.insert(())));
+        assert_eq!(view.validated_range(&word), None);
+        assert_eq!(hears(), ANOTHER_TEXT);
+
+        // Backspace at the start of a line joins it to the one above, and Return may be answered with nothing.
+        for joins in [true, false] {
+            waits(true);
+            view.native(|| changes(""));
+            view.native(|| changes("x"));
+            let typed_in_the_wait = view.new_range(0..1);
+            if joins {
+                view.set_input_field(Some(fields.insert(())));
+            }
+            assert_eq!(view.validated_range(&typed_in_the_wait), Some(0..1));
+            assert!(hears().is_empty());
+            waits(false);
+            changes("Oak 2x");
+            assert_eq!(
+                view.validated_range(&typed_in_the_wait),
+                None,
+                "a correction of the x would write over the O"
+            );
+            assert_eq!(hears(), ANOTHER_TEXT);
+        }
     }
 
     fn field_move_is_not_echoed_test(main_thread: MainThreadMarker) {
         let screen = CGRect::new(CGPoint::ZERO, CGSize::new(400., 800.));
-        let view = TextInputView::new(screen, main_thread);
-        let delegate = InputDelegate::alloc(main_thread).set_ivars(RefCell::default());
-        let delegate: Retained<InputDelegate> = unsafe { msg_send![super(delegate), init] };
-        view.setInputDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        let (view, delegate) = told(main_thread);
+        view.setFrame(screen);
         let field = gpui::Bounds::new(
             gpui::point(px(10.), px(500.)),
             gpui::size(px(300.), px(40.)),

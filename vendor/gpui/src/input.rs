@@ -561,7 +561,7 @@ mod tests {
     fn a_field_a_finger_or_a_key_takes_the_focus_from_is_typed_in_until_that_is_answered(
         cx: &mut TestAppContext,
     ) {
-        use TextInputStateChange::{FocusGained, FocusLost};
+        use TextInputStateChange::{ContentChanged, FocusGained, FocusLost};
         let finger = PlatformInput::Touch(TouchEvent::default());
         let enter = PlatformInput::KeyDown(KeyDownEvent {
             keystroke: Keystroke::parse("enter").unwrap(),
@@ -570,14 +570,15 @@ mod tests {
         });
         for pressed in [finger, enter] {
             let told = told_of_a_press(pressed.clone(), true, true, cx);
-            assert_eq!(told, [vec![FocusGained], vec![FocusGained]]);
+            assert_eq!(told, [vec![FocusGained], vec![FocusGained, ContentChanged]]);
             let told = told_of_a_press(pressed, true, false, cx);
             assert_eq!(told, [vec![FocusGained], vec![FocusGained, FocusLost]]);
         }
         let mouse = PlatformInput::MouseMove(MouseMoveEvent::default());
         let told = told_of_a_press(mouse, false, true, cx);
         let lost = vec![FocusGained, FocusLost];
-        assert_eq!(told, [lost.clone(), [lost, vec![FocusGained]].concat()]);
+        let gained = vec![FocusGained, ContentChanged];
+        assert_eq!(told, [lost.clone(), [lost, gained].concat()]);
     }
 
     struct Counted {

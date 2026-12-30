@@ -9,6 +9,7 @@ use gpui_platform_ios::{EditItem, Keyboard, KeyboardKind, TextFrame};
 // second text model. This fixture deliberately has no registered input handler.
 #[cfg(target_os = "ios")]
 mod window {
+    use super::text_input::Document;
     use gpui::PlatformInputHandler;
     use std::{
         cell::{Cell, RefCell},
@@ -18,6 +19,8 @@ mod window {
     thread_local! {
         static HANDLER_QUERIES: Cell<usize> = const { Cell::new(0) };
         static READS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+        static DOCUMENT: RefCell<Option<Document>> = const { RefCell::new(None) };
+        static WAITS: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(crate) fn handler_queries() -> usize {
@@ -26,6 +29,14 @@ mod window {
 
     pub(crate) fn reads() -> Vec<&'static str> {
         READS.with(RefCell::take)
+    }
+
+    pub(crate) fn has_document(document: Document) {
+        DOCUMENT.with(|shown| shown.replace(Some(document)));
+    }
+
+    pub(crate) fn set_waits(waits: bool) {
+        WAITS.with(|shown| shown.set(waits));
     }
 
     pub(crate) struct Accessibility;
@@ -45,6 +56,14 @@ mod window {
             _callback: impl FnOnce(&mut PlatformInputHandler) -> R,
         ) -> Option<R> {
             None
+        }
+
+        pub(crate) fn document(&self) -> Option<Document> {
+            DOCUMENT.with(|shown| shown.borrow().clone())
+        }
+
+        pub(crate) fn keyboard_waits(&self) -> bool {
+            WAITS.with(Cell::get)
         }
 
         pub(crate) fn press(&self, _key: &str) -> bool {
@@ -81,6 +100,15 @@ fn main() {
             window::handler_queries,
         );
         text_input::tests::geometry_reads_draw_first(main_thread, window::reads);
+        let window = std::rc::Rc::new(window::IosWindowState {
+            accessibility: window::Accessibility,
+        });
+        text_input::tests::only_a_text_the_keyboard_has_not_is_told(
+            main_thread,
+            std::rc::Rc::downgrade(&window),
+            window::has_document,
+            window::set_waits,
+        );
         println!("UIKit text input native protocol smoke test passed");
     }
 }
