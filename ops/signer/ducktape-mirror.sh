@@ -107,7 +107,7 @@ handed = json.loads((staged / "handed.json").read_text())
 record = handed["record"]
 MADE_FROM = {made: f"{made}_time" for made in ("programs", "anchors", "codes", "page")}
 PACK = ("pack", "commands", *MADE_FROM, *MADE_FROM.values())
-NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "git", "source")
+NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "git", "source", "by_hand")
 held = {}
 if held_path.is_file():
     held = json.loads(held_path.read_text())
@@ -142,7 +142,8 @@ if max(pack) > 0:
     packed = {key: record[key] for key in ("pack", "commands", *made_from, *made_from.values())}
     order += handed["pack"]
 if max(node) > 0:
-    noded = {**{key: record[key] for key in ("commit", "time", "app", "app_time")}, **handed["listed"]}
+    by_hand = {"by_hand": said["by_hand"] for said in (held, record) if "by_hand" in said}
+    noded = {**{key: record[key] for key in ("commit", "time", "app", "app_time")}, **handed["listed"], **by_hand}
     order += handed["binaries"]
 merged = {**packed, **noded}
 if order:

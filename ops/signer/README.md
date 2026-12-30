@@ -84,7 +84,10 @@ harness's `post` first, which refuses what would not draw.
   `source.json` core's build leaves beside each platform's binaries the `inputs` and the newest protocol
   version it `executes`. The three platforms' are one source, so ones that differ are refused, as are a
   platform without one and a job that names no repository for them. A core that leaves none names no
-  `source`, and a new core never keeps the one before's.
+  `source`, and a new core never keeps the one before's. `by_hand` lists what people do themselves for that
+  core and the ones before it, as core's release hands it over (core `ops/README.md` § A ducktape release). A
+  release that hands none over, as one that only makes a new pack or moves the app does, keeps the list
+  that stands.
   `release.signed.json` holds that text and the release key's signature over it under a namespace of its own
   (`NODE_RELEASE_NS`, so no node release's signature is an app release's), in one file with the handovers that lead
   to that key (Changing the release key): a node takes its apps and a new core and the app takes a founding's node

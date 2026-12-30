@@ -867,6 +867,16 @@ class DucktapeMirror(unittest.TestCase):
         _, held = self.advanced({**held, "pack": "programs-older.tar.zst"}, codes="c4" * 20, codes_time=1792500000)
         self.assertEqual((held["pack"], held["codes"]), (pack, "c4" * 20))
 
+    def test_what_people_do_by_hand_for_a_core_stands_until_a_release_hands_a_new_list_over(self):
+        self.rig.ducktape_release()
+        held = {**json.loads((self.rig.inputs / "programs/release.json").read_text()), "app": "ac" * 20, "app_time": 1792500001}
+        _, held = self.advanced(held, commit="c2" * 20, time=1792500100, by_hand=["Give the node its folder. (30 December 2026)"])
+        self.assertEqual(held["by_hand"], ["Give the node its folder. (30 December 2026)"])
+        _, held = self.advanced(held, by_hand=None, programs="b2" * 20, programs_time=1792500200)
+        self.assertEqual((held["programs"], held["by_hand"]), ("b2" * 20, ["Give the node its folder. (30 December 2026)"]))
+        _, held = self.advanced(held, page="ad" * 20, page_time=1792500300)
+        self.assertEqual((held["app_time"], held["by_hand"]), (1792500300, ["Give the node its folder. (30 December 2026)"]))
+
     def test_a_release_that_names_no_anchors_takes_the_first_pack_that_does(self):
         pack, web = self.rig.ducktape_release()
         held = json.loads((self.rig.inputs / "programs/release.json").read_text())
