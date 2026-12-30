@@ -21,7 +21,6 @@
 //!   under two fingers, their middle at (`x`, `y`), hears a pinch. Called
 //!   from inside UIKit's touch handling.
 //! - `ducktape_phone_pinch(x, y, delta, phase)`: that pinch ([`crate::os::pinch`]).
-//! - `ducktape_phone_link(url)`: a notice's link, tapped.
 //! - `ducktape_phone_wake(wake, languages) -> json`: what a VoIP push says,
 //!   no network asked ([`crate::ringing::opened`]); let go with
 //!   `ducktape_phone_text_free(text)`.
@@ -428,20 +427,6 @@ pub extern "C" fn ducktape_phone_pinch(x: f64, y: f64, delta: f64, phase: u8) {
     crate::os::pinch(x as f32, y as f32, delta as f32, phase);
 }
 
-/// A notice tapped (`App.swift` `Ring`): its `duck://` link, opened as a
-/// link the OS hands over is.
-///
-/// # Safety
-/// `url` is null or a NUL-terminated string alive for the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ducktape_phone_link(url: *const c_char) {
-    // SAFETY: the caller's contract above.
-    match unsafe { text_from_optional_nul_terminated_pointer(url) } {
-        Some(url) => crate::os::link(url),
-        None => tracing::error!(target: "ducktape::phone", "a notice's link was not UTF-8"),
-    }
-}
-
 /// What a VoIP push's `wake` says to a reader of `languages`, as JSON; the
 /// caller frees it ([`ducktape_phone_text_free`]).
 ///
@@ -573,8 +558,8 @@ pub unsafe extern "C" fn ducktape_phone_push_token(kind: *const c_char, token: *
 /// A program's notice the OS showed (`App.swift` `Ring`): its payload as
 /// JSON, the Unix seconds it was shown at; `front` when it came while the
 /// app was in front, `opened` when the person opened it. For the
-/// Notifications tab ([`crate::os::os_notice`]); 1 when the OS shows one
-/// that came in front.
+/// Notifications tab, and what one opened leads to
+/// ([`crate::os::os_notice`]); 1 when the OS shows one that came in front.
 ///
 /// # Safety
 /// `payload` is null or a NUL-terminated string alive for the call.

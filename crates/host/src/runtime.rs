@@ -342,6 +342,7 @@ fn loaders() -> usize {
     crate::contract::os().limits().loaders
 }
 
+#[derive(Clone, Debug)]
 pub enum Destination {
     Route(String),
     Return(Vec<u8>, crate::history::Stood),
@@ -352,9 +353,18 @@ pub enum Destination {
 struct Waiting {
     /// The place a link or a return asked of it: a newer one replaces an older one not read yet.
     destination: Option<Destination>,
+    /// The view it was handed to died before it kept anything of it ([`sent_again`]).
+    again: bool,
 }
 
 impl Waiting {
+    fn to(destination: Destination) -> Self {
+        Waiting {
+            destination: Some(destination),
+            again: false,
+        }
+    }
+
     fn route(&self) -> Option<&String> {
         match &self.destination {
             Some(Destination::Route(route)) => Some(route),
@@ -372,16 +382,30 @@ pub fn route_to(network: &Network, program: &'static str, instance: u64, route: 
     tracing::info!(target: "ducktape::app", program, instance, %route, "a link's route waits for its seat");
     let route = Destination::Route(route);
     hold_for_seat(network, program, instance, |waiting| {
-        waiting.destination = Some(route)
+        *waiting = Waiting::to(route)
     });
 }
 
 fn starts_again_at(network: &Network, program: &'static str, instance: u64, showed: String) {
     hold_for_seat(network, program, instance, |waiting| {
-        waiting
-            .destination
-            .get_or_insert(Destination::Route(showed));
+        if waiting.destination.is_none() {
+            *waiting = Waiting::to(Destination::Route(showed));
+        }
     });
+}
+
+/// `destination` waits for its seat once more, since the view it was handed to died before it kept anything of it.
+/// A newer one stands. Called with the seat's lock held, by the step that goes on to turn it: it wakes nobody.
+fn sent_again(network: &Network, program: &'static str, instance: u64, destination: Destination) {
+    let program = current_id(network, program);
+    let mut waiting = lock(&network.waiting);
+    let waiting = waiting.entry((program, instance)).or_default();
+    if waiting.destination.is_none() {
+        *waiting = Waiting {
+            again: true,
+            ..Waiting::to(destination)
+        };
+    }
 }
 
 pub fn return_to(
@@ -393,7 +417,7 @@ pub fn return_to(
 ) {
     let place = Destination::Return(place, stood);
     hold_for_seat(network, program, instance, |waiting| {
-        waiting.destination = Some(place)
+        *waiting = Waiting::to(place)
     });
 }
 
@@ -454,19 +478,21 @@ fn return_waits(network: &Network, program: &'static str, instance: u64) -> bool
     of_waiting(network, program, instance, position).is_some()
 }
 
+/// The place waiting for the view of seat `instance` of `program` and the subscription that hears it, handed out
+/// once; and whether it is sent there again.
 fn take_destination(
     network: &Network,
     program: &'static str,
     instance: u64,
     subscribers: &view::Subscribers,
-) -> Option<(u64, Destination)> {
+) -> Option<(u64, Destination, bool)> {
     of_waiting(network, program, instance, |waiting| {
         let topic = match waiting.destination.as_ref()? {
             Destination::Route(_) => Topic::Route,
             Destination::Return(..) => Topic::Return,
         };
         let id = subscribers.first(topic)?;
-        Some((id, waiting.destination.take()?))
+        Some((id, waiting.destination.take()?, waiting.again))
     })
 }
 

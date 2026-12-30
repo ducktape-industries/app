@@ -32,7 +32,7 @@ Dead pages (SPEC §6.5; the host relies on every rule here):
 
 - Every call into a dead page lands `Fault::Runner`, never nothing: the call in flight when the page died, and every call begun on the instance after, until it is dropped. A call that lands nothing leaves its seat waiting for good.
 - `instantiate` right after a death seats the view on a new page: the host's revive asks at once, and a refusal there (a page still reloading) stops the view. A runner that needs time takes it before it lands `Seated`. A page that did not load refuses what waited for it, and what asks next (a `prepare`, a seating, a `describe`) loads it again and waits for that load.
-- The host revives each seat itself (`View::revived`, as a swap: a new instance of the same code, restored from the last kept snapshot or `init`ed, its first tree drawn whole). A runner never restores a seat on its own.
+- The host revives each seat itself (`View::revived`, as a swap: a new instance of the same code, restored from the last kept snapshot or `init`ed, its first tree drawn whole). A place the dead one was sent to since that snapshot, by a link, a pressed notice or Back, is told to the new one, once. A runner never restores a seat on its own.
 - A dead instance keeps holding its code until it is dropped: a revive seats the same code by hash while the dead instance is still the view's.
 
 Ending. A view's call runs until it returns: neither fuel nor time ends it. One thing does, which is that the host no longer wants the view.

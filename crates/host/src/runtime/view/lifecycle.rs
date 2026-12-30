@@ -417,8 +417,16 @@ impl View {
         Self::prepared(fresh, (state, ambient), &shown, &mut LoadTiming::default()).await
     }
 
-    fn last_kept(&self) -> Option<Vec<u8>> {
-        self.kept.as_ref()?.snapshot.clone()
+    /// The state last kept of this view, for the instance that goes on from it. Where this one was sent since
+    /// waits for its seat again, or that instance would stand at the place the person was taken away from.
+    fn last_kept(&mut self) -> Option<Vec<u8>> {
+        let kept = self.kept.as_mut()?;
+        if let Some(network) = self.connection.on.get()
+            && let Some(destination) = kept.owes()
+        {
+            crate::runtime::sent_again(&network, self.program, self.instance, destination);
+        }
+        kept.snapshot.clone()
     }
 
     pub fn stop(&mut self) {
@@ -1384,7 +1392,7 @@ impl View {
         let Some(network) = self.connection.on.get() else {
             return;
         };
-        let Some((id, destination)) =
+        let Some((id, destination, again)) =
             take_destination(&network, self.program, self.instance, &self.subscribers)
         else {
             return;
@@ -1393,6 +1401,9 @@ impl View {
             Destination::Route(route) => wire::encode(route),
             Destination::Return(place, _) => wire::encode(place),
         };
+        if let Some(kept) = &mut self.kept {
+            kept.sent((!again).then(|| destination.clone()));
+        }
         self.handed = Some(destination);
         self.stream_item(id, payload);
     }

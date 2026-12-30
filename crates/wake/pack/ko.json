@@ -3,6 +3,10 @@
     "Agents",
     "에이전트"
   ],
+  "its_network_has_nothing_of": [
+    "its network has nothing of it any more",
+    "네트워크에 이 알림이 더 이상 없습니다"
+  ],
   "network_answered_notice_in_shape": [
     "the network answered a notice in a shape this app does not read",
     "네트워크가 이 앱이 읽지 못하는 형태로 알림에 답했습니다"
@@ -26,6 +30,10 @@
   "notice_was_taken_back": [
     "A notice was taken back.",
     "알림 하나가 취소되었습니다."
+  ],
+  "this_device_cannot_tell_which": [
+    "this device cannot tell which notice it was",
+    "이 기기는 어느 알림인지 알 수 없습니다"
   ],
   "this_devices_store_made_no": [
     "this device's store made no change it was asked for",

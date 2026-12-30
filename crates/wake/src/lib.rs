@@ -32,7 +32,7 @@ pub use kept::{
 pub use lent::{To, lend, take_back, unsealed};
 pub use panels::{Asks, Face, Glance, Joined, Press, Row, Shown, glance};
 pub use pieces::{Ink, Look, Own, Piece, Style};
-pub use read::{Links, answer, ended, links, reader_key};
+pub use read::{Links, answer, ended, leads, links, reader_key};
 pub use said::{Kind, Woken};
 pub use talks::{Talk, stand};
 

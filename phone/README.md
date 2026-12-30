@@ -109,7 +109,9 @@ reader key in them, which reads as the account and signs nothing for it:
   iOS starts the app for it with no window, so the phone's services are installed as the process starts (`os::opened`)
   and not with the shell. What the answer is sent as is
   the network's to say (`NoticeSaid::answer`), so this app names no program. A reply that was not sent is shown as
-  such, with its words.
+  such, with its words. A press opens the notice's link, and with none its program (`os::os_notice`). One whose words
+  could not be read as it came has none with it, so its network is asked for it at the press, and a toast says why
+  where it gives none.
 - **The widgets** (`ios/Widgets`, iOS 17), on the home screen and the lock screen. What they show is made elsewhere: the
   panels the programs of a network make (`RegisterPanels` of its notifications role), read as one answer (`wake::glance`),
   so a program adds one with no build of this app, and this app names none.

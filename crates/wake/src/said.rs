@@ -1,6 +1,7 @@
 //! What a push says on this device, spelled for its shell: the notice, the ring or the end of either,
 //! its name in the OS's list, and its words, which are its network's. The app's own say only what this device
 //! could not open or read, and that a notice was taken back.
+use abi::ProgramId;
 use ducktape_locale::{Tongue, Words};
 use notifications_contract::{Object, Said, Sealed, Source};
 use push_contract::Says;
@@ -176,8 +177,8 @@ impl Woken {
         source: &Source,
         words: &notifications_contract::Words,
     ) -> Self {
+        let program = program(source, words);
         let filed = words.filed.as_ref();
-        let program = filed.map_or(&source.program, |filed| &filed.program);
         let place = filed.and_then(|filed| filed.conversation.as_deref());
         Woken {
             program: program.to_string(),
@@ -185,7 +186,7 @@ impl Woken {
             group: place.map_or_else(String::new, |place| format!("{program}/{place}")),
             title: Words::as_is(words.title.clone()),
             body: Words::as_is(words.body.clone()),
-            link: linked(&network.chain, words.link.as_deref()),
+            link: leads(network, source, words),
             ..self
         }
     }
@@ -197,6 +198,25 @@ pub(crate) fn sealed(says: &Says) -> Option<(Sealed, Option<u64>, String)> {
     let said = says.said.as_ref()?.1.read()?;
     let item = notice.change.source.object.id().to_owned();
     Some((said.sealed.0?, said.by, item))
+}
+
+/// The program a notice is filed under, and with none said the one it came from.
+fn program<'a>(source: &'a Source, words: &'a notifications_contract::Words) -> &'a ProgramId {
+    let filed = words.filed.as_ref();
+    filed.map_or(&source.program, |filed| &filed.program)
+}
+
+/// What a notice opens: the link its program gave it, and with none that program.
+pub(crate) fn leads(
+    network: &Network,
+    source: &Source,
+    words: &notifications_contract::Words,
+) -> String {
+    let own = linked(&network.chain, words.link.as_deref());
+    if !own.is_empty() {
+        return own;
+    }
+    ducklink::mint(&network.chain, program(source, words).as_str(), &[]).unwrap_or_default()
 }
 
 pub(crate) fn linked(chain: &str, path: Option<&str>) -> String {

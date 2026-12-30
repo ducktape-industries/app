@@ -719,6 +719,10 @@
     "Not now",
     "나중에"
   ],
+  "notice_did_not_open": [
+    "The notice did not open: {why}",
+    "알림을 열지 못했습니다: {why}"
+  ],
   "notifications": [
     "Notifications",
     "알림"

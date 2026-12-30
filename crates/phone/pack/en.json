@@ -106,6 +106,7 @@
     "nodes": "Nodes",
     "not_answering_trying_again": "Not answering, trying again",
     "not_connected": "Not connected",
+    "notice_did_not_open": "The notice did not open: {why}",
     "notifications": "Notifications",
     "notifications_from_name": "Notifications from {name}",
     "notifications_keys_log": "notifications, keys, log",

@@ -92,6 +92,23 @@ pub(crate) fn answered(items: &dyn Items, id: &str) -> Result<String, Phrase> {
     Ok(links.answer)
 }
 
+/// What the notice `id` opens, one whose words could not be read here as it came; where its push had no
+/// handler to name it, the one its `letter` tells.
+pub(crate) fn leads(items: &dyn Items, id: &str, letter: &str) -> Result<String, Phrase> {
+    let read = match id {
+        "" => opened(items, letter, ""),
+        id => Woken {
+            id: id.to_owned(),
+            ..Woken::default()
+        },
+    };
+    if !read.link.is_empty() {
+        return Ok(read.link);
+    }
+    let asked = waited(wake::leads(items, &read.id));
+    asked.map_err(|error| phrase!(this_phone_could_not_ask, error))?
+}
+
 /// The link that leaves the ring `id`, answered here; none where its program gave none. Only iOS has a
 /// call screen of its own to hang up on.
 #[cfg(any(target_os = "ios", test))]
@@ -168,6 +185,21 @@ pub(crate) fn answer(id: String, failed: impl FnOnce() + Send + 'static) {
             crate::os::say(phrase!(call_did_not_open, why));
             failed();
         }
+    });
+}
+
+/// A notice pressed before its words were read here, as `leads` names it: what it opens once its network
+/// said it, or why nothing does.
+#[cfg(target_os = "ios")]
+pub(crate) fn opens(id: String, letter: String) {
+    std::thread::spawn(move || {
+        let why = match leads(&*crate::device::items(), &id, &letter) {
+            Ok(link) => return crate::os::link(link),
+            Err(why) => why,
+        };
+        let error = why.english();
+        tracing::error!(target: "ducktape::phone", id, %error, "a pressed notice did not open");
+        crate::os::say(phrase!(notice_did_not_open, why));
     });
 }
 
@@ -288,6 +320,24 @@ mod tests {
             assert!(answered(&items, id).is_err());
             assert_eq!(left(id), None);
         }
+    }
+
+    #[test]
+    fn a_pressed_notice_that_opens_nothing_says_why() {
+        let items = enrolled();
+        let why = |id: &str, letter: &str| {
+            let why = leads(&items, id, letter).unwrap_err();
+            why.english().to_string()
+        };
+        let unknown = "this device cannot tell which notice it was";
+        let known = letter(43, push_contract::What::Notice);
+        for (id, letter) in [("net#00000001/43", ""), ("", known.as_str())] {
+            assert_ne!(why(id, letter), unknown, "its network was not asked");
+        }
+        for id in ["net#00000001/unread", "gone#00000002/43", "unread"] {
+            assert_eq!(why(id, &known), unknown);
+        }
+        assert_eq!(why("", "not a letter"), unknown);
     }
 
     #[test]

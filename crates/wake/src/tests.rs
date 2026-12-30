@@ -844,6 +844,52 @@ async fn a_ring_is_answered_and_left_by_the_links_its_network_gives() {
 }
 
 #[tokio::test]
+async fn a_notice_not_read_as_it_came_leads_where_its_network_says_once_it_answers() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.comes_to(42);
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!((shown.kind, shown.link.as_str()), (Kind::Unread, ""));
+    let why = async |id: &str| leads(&items, id).await.unwrap_err().english().to_string();
+    assert_eq!(
+        why(&shown.id).await,
+        "the network's node has not come to this notice yet"
+    );
+
+    node.says(43, told(true, Some(words())));
+    let link = leads(&items, &shown.id).await.unwrap();
+    assert_eq!(link, "duck://net-00000001/@org/talk/design/7");
+
+    node.says(43, told(false, None));
+    assert_eq!(
+        why(&shown.id).await,
+        "its network has nothing of it any more"
+    );
+    let of_no_number = woken(&items, &carried_to([19; 32], &[250, 1]), "en").await;
+    let of_no_network = woken(&items, "not a letter", "en").await;
+    for unknown in [of_no_number.id, of_no_network.id] {
+        assert_eq!(
+            why(&unknown).await,
+            "this device cannot tell which notice it was"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_notice_with_no_link_leads_to_its_program() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let linkless = Words {
+        link: None,
+        ..words()
+    };
+    node.says(43, told(true, Some(linkless)));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(shown.link, "duck://net-00000001/@org/talk");
+    assert_eq!(leads(&items, &shown.id).await.unwrap(), shown.link);
+}
+
+#[tokio::test]
 async fn a_message_is_drawn_by_who_said_it_where_and_with_what() {
     let node = Node::started().await;
     let items = enrolled_at(&node.url).await;

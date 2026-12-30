@@ -383,10 +383,18 @@ fn os_notice_channel() -> &'static (
 /// Hands the push `payload` (JSON, `wake::Woken`), shown at `at`, to the
 /// shell ([`os_notices`]), whose list keeps a program's notice. Whether the
 /// OS shows one that came while the app is in front ([`shows_in_front`]).
+/// One the person `opened` opens what it leads to ([`Leads`]).
 /// From the OS's own thread: it reads only what the shell published.
 pub fn os_notice(payload: &str, at: i64, front: bool, opened: bool) -> bool {
     let said: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
     let text = |key: &str| said[key].as_str().unwrap_or_default();
+    if opened {
+        match Leads::of(&text) {
+            Leads::To(url) => link(url.to_owned()),
+            Leads::Unread { id, letter } => opens_unread(id, letter),
+            Leads::Nowhere => {}
+        }
+    }
     let in_front = IN_FRONT.load(Ordering::Relaxed);
     let shows = front && shows_in_front(text("kind"), text("chain"), &in_hand(), in_front);
     let Some(mut notice) = OsNotice::of(payload, at, front, opened) else {
@@ -400,6 +408,40 @@ pub fn os_notice(payload: &str, at: i64, front: bool, opened: bool) -> bool {
         tracing::error!(target: "ducktape::phone", %error, "an OS notice was lost");
     }
     shows
+}
+
+/// What a notice of the OS's list opens, pressed there.
+#[derive(Debug, PartialEq)]
+enum Leads<'a> {
+    /// The `duck://` link it came with.
+    To(&'a str),
+    /// What its network says it leads to, its words not read here as it came:
+    /// by its id (`wake::Kind::Unread`), and with none, since no handler ran
+    /// for its push, by the letter that carried.
+    Unread { id: &'a str, letter: &'a str },
+    /// The app alone: an end, a banner with no row.
+    Nowhere,
+}
+
+impl<'a> Leads<'a> {
+    fn of(said: &impl Fn(&str) -> &'a str) -> Self {
+        let (id, letter) = (said("id"), said("wake"));
+        match (said("kind"), said("link")) {
+            ("unread", _) => Self::Unread { id, letter },
+            ("", "") if !letter.is_empty() => Self::Unread { id, letter },
+            (_, "") => Self::Nowhere,
+            (_, link) => Self::To(link),
+        }
+    }
+}
+
+/// Opens what the notice `id`, or the one `letter` tells, leads to once its
+/// network said it, or says why nothing does.
+fn opens_unread(id: &str, letter: &str) {
+    #[cfg(target_os = "ios")]
+    crate::ringing::opens(id.to_owned(), letter.to_owned());
+    #[cfg(not(target_os = "ios"))]
+    tracing::debug!(target: "ducktape::phone", id, letter, "a notice opened unread");
 }
 
 /// Takes the OS's notices of `chain` under any of `tags` (each
@@ -1456,6 +1498,26 @@ mod tests {
             "{client:?}"
         );
         assert!(client.ends_with("; phone)"), "{client:?}");
+    }
+
+    #[test]
+    fn a_pressed_notice_opens_its_link_or_asks_its_network_for_it() {
+        use serde_json::json;
+        let of = |said: serde_json::Value| {
+            let said: &'static serde_json::Value = Box::leak(Box::new(said));
+            Leads::of(&|key: &str| said[key].as_str().unwrap_or_default())
+        };
+        let link = "duck://garage-1/chat/room/7";
+        let read = json!({"kind": "notice", "id": "garage#1/7", "link": link, "wake": "letter"});
+        assert_eq!(of(read), Leads::To(link));
+        let unread = json!({"kind": "unread", "id": "garage#1/7", "link": "", "wake": "letter"});
+        let (id, letter) = ("garage#1/7", "letter");
+        assert_eq!(of(unread), Leads::Unread { id, letter });
+        let untouched = json!({"aps": {}, "wake": "letter"});
+        assert_eq!(of(untouched), Leads::Unread { id: "", letter });
+        for kind in ["over", "banner"] {
+            assert_eq!(of(json!({"kind": kind, "id": id})), Leads::Nowhere);
+        }
     }
 
     #[test]

@@ -3528,6 +3528,168 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     );
 }
 
+/// A seat whose view hears routes, sent to `room/one` with the tick that tells it held: at that tick, or later, the
+/// app learns that iOS ended the views' page while it was behind.
+struct Sent {
+    seat: Entity<Seat>,
+    native: VisualTestContext,
+    mounted: Arc<Mutex<Mounted>>,
+    pump: Pump,
+}
+
+impl Sent {
+    fn off(
+        network: &Arc<crate::runtime::Network>,
+        cx: &mut TestAppContext,
+        program: &'static str,
+    ) -> Self {
+        crate::contract::testing::revives_for_test(true);
+        let hears = |frame: wire::Frame| wire::Frame {
+            requests: vec![wire::Request {
+                id: 1,
+                kind: "host.route".into(),
+                payload: wire::encode(&()),
+            }],
+            ..frame
+        };
+        let frames = [hears(keyed("home")), keyed("room"), hears(keyed("again"))];
+        let pump = answers_in_order(network, program, &frames);
+        crate::runtime::declare_for_test(network, program, &[wire::methods::Capability::Host]);
+        let (seat, _, mut native) = open(network, cx, program, false);
+        draw_now(&mut native);
+        let mounted = mounted_of(&seat, &native);
+        pump.hold();
+        let instance = seat.read_with(&native, |seat, _| seat.instance());
+        crate::runtime::route_to(network, program, instance, "room/one".into());
+        native.run_until_parked();
+        assert_eq!(pump.held_kinds(), ["Frame"], "it was not told where to go");
+        Sent {
+            seat,
+            native,
+            mounted,
+            pump,
+        }
+    }
+
+    /// The page dies, and a new one takes the view up: the places it was told to go to since.
+    fn dies_and_hears(mut self) -> Vec<String> {
+        let dead = drawn_view(&self.mounted);
+        assert_eq!(self.pump.die(), 1);
+        self.native.run_until_parked();
+        for _ in 0..3 {
+            self.a_frame_later();
+        }
+        crate::contract::testing::revives_for_test(false);
+        assert!(!Arc::ptr_eq(&drawn_view(&self.mounted), &dead));
+        self.heard()
+    }
+
+    /// The places the view that is drawn was told to go to.
+    fn heard(&self) -> Vec<String> {
+        let locked = self.mounted.lock().unwrap();
+        let Slot::Ready(view) = &locked.slot else {
+            panic!("not seated");
+        };
+        assert_eq!(view.fault, None);
+        let place = |event: &wire::Event| match event {
+            wire::Event::Response { id: 1, result, .. } => {
+                wire::decode::<String>(result.as_ref().ok()?).ok()
+            }
+            _ => None,
+        };
+        (view.ticked_with.iter().flatten())
+            .filter_map(place)
+            .collect()
+    }
+
+    /// The page dies, and the view a new one takes up is at the tick that tells it where to go.
+    fn dies_and_goes_again(&mut self) {
+        let dead = drawn_view(&self.mounted);
+        assert_eq!(self.pump.die(), 1);
+        self.pump.hold();
+        self.native.run_until_parked();
+        while Arc::ptr_eq(&drawn_view(&self.mounted), &dead) || self.heard().is_empty() {
+            assert!(self.pump.release_next(), "it was not sent there again");
+            self.a_frame_later();
+        }
+    }
+
+    fn a_frame_later(&mut self) {
+        draw_now(&mut self.native);
+        next_frame(&mut self.native);
+    }
+}
+
+/// A notice pressed after the app was behind: the page is found dead at the very tick that hands over its place.
+#[gpui_kit::test]
+fn a_view_that_dies_as_it_is_sent_somewhere_is_sent_there_again(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let sent = Sent::off(&network, cx, "sent-to-a-dead-page");
+    assert_eq!(sent.dies_and_hears(), ["room/one"]);
+}
+
+#[gpui_kit::test]
+fn a_place_is_kept_as_soon_as_the_view_was_told_and_told_again_until_then(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let mut sent = Sent::off(&network, cx, "sent-and-not-kept");
+    lands_and_is_kept(&sent.pump, &mut sent.native, "a place to go to");
+    assert_eq!(sent.dies_and_hears(), ["room/one"]);
+}
+
+#[gpui_kit::test]
+fn a_place_the_kept_state_knows_is_not_told_twice(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let mut sent = Sent::off(&network, cx, "sent-and-kept");
+    lands_and_is_kept(&sent.pump, &mut sent.native, "a place to go to");
+    assert!(sent.pump.release_next());
+    sent.native.run_until_parked();
+    presses(&sent.seat, &mut sent.native);
+    assert_eq!(sent.dies_and_hears(), [""; 0]);
+}
+
+/// The view taken up asks for its places with its first tick, and hears of one with the next: what is kept between the
+/// two knows nothing of it.
+#[gpui_kit::test]
+fn a_view_sent_there_again_is_kept_once_it_was_told_with_no_act_of_the_person(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    let mut sent = Sent::off(&network, cx, "sent-again-and-kept");
+    sent.dies_and_goes_again();
+    lands_and_is_kept(&sent.pump, &mut sent.native, "a place told again");
+    crate::contract::testing::revives_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_newer_link_told_to_the_view_taken_up_is_owed_as_the_first_was(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "sent-twice-and-dies-twice";
+    let mut sent = Sent::off(&network, cx, PROGRAM);
+    let instance = (sent.seat).read_with(&sent.native, |seat, _| seat.instance());
+    crate::runtime::route_to(&network, PROGRAM, instance, "room/two".into());
+    sent.dies_and_goes_again();
+    assert_eq!(sent.dies_and_hears(), ["room/two"]);
+}
+
+/// A page that dies of the place itself would die of it for ever.
+#[gpui_kit::test]
+fn a_place_that_two_views_died_at_is_not_told_a_third(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let mut sent = Sent::off(&network, cx, "sent-to-its-death");
+    sent.dies_and_goes_again();
+    assert_eq!(sent.dies_and_hears(), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn a_newer_link_stands_over_the_place_a_dead_view_was_sent_to(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "sent-twice";
+    let sent = Sent::off(&network, cx, PROGRAM);
+    let instance = (sent.seat).read_with(&sent.native, |seat, _| seat.instance());
+    crate::runtime::route_to(&network, PROGRAM, instance, "room/two".into());
+    assert_eq!(sent.dies_and_hears(), ["room/two"]);
+}
+
 /// A start a load parked (`Mounted::to_start`) runs on the seat's turn,
 /// its answers landing late, as JSC's do (SPEC §4.4): the pane shows its
 /// stand-in until the start lands, and a page that dies under the start's

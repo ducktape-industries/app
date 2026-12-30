@@ -21,9 +21,6 @@ void ducktape_phone_swipe_cancel(void);
 uint8_t ducktape_phone_pinch_begins(double x, double y);
 void ducktape_phone_pinch(double x, double y, double delta, uint8_t phase);
 
-// A notice's link, tapped (`App.swift` `Ring`): opened as a link the OS hands over. Main thread.
-void ducktape_phone_link(const char *url);
-
 // What a VoIP push's `wake` says, as `Woken`'s JSON, no network asked: in the language the app speaks here, and until it
 // spoke, in the first of the reader's `languages` (tags, comma apart) it knows. Freed with `ducktape_phone_text_free`. Main thread.
 char *ducktape_phone_wake(const char *wake, const char *languages);
@@ -41,7 +38,8 @@ void ducktape_phone_ring_left(const char *id);
 void ducktape_phone_alerts(uint8_t allowed);
 
 // A program's notice the OS showed (`App.swift` `Ring`): its payload as JSON, the Unix seconds it was shown at; `front`
-// 1 when it came while the app was in front, `opened` 1 when the person opened it. 1 when the OS shows one that came in
+// 1 when it came while the app was in front, `opened` 1 when the person opened it: what it leads to opens, or it is said
+// on the screen why nothing does. 1 when the OS shows one that came in
 // front (unless this phone banners it itself: the app in front on the push's chain). Main thread.
 uint8_t ducktape_phone_notice(const char *payload, double at, uint8_t front, uint8_t opened);
 

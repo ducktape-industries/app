@@ -574,16 +574,14 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     provider.reportCall(with: answered.call, endedAt: nil, reason: .failed)
   }
 
-  /// A notice tapped: its row read, then its link opens (a dismissal opens nothing).
+  /// A notice tapped: its row read, and what it leads to opened, both by Rust (a dismissal opens nothing).
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    let link = response.notification.request.content.userInfo["link"] as? String ?? ""
     switch response.actionIdentifier {
     case UNNotificationDefaultActionIdentifier:
       Ring.hand(response.notification, front: false, opened: true)
-      if !link.isEmpty { ducktape_phone_link(link) }
     case Woken.reply:
       Ring.reply(response)
     default:

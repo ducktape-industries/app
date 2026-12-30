@@ -64,4 +64,11 @@ pub async fn answering(id: String) -> Result<String, JsValue> {
     Ok(links.answer)
 }
 
+/// The link of the notice `id`, one whose words could not be read here as it came.
+#[wasm_bindgen]
+pub async fn leads(id: String) -> Result<String, JsValue> {
+    let link = wake::leads(&Kept, &id).await;
+    link.map_err(|said| JsValue::from_str(&said.english()))
+}
+
 ducktape_locale::sentences!();

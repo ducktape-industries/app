@@ -117,7 +117,7 @@ async function pressed(said) {
   const pages = await ownPages();
   const page = pages.find((page) => new URL(page.url).pathname.startsWith("/app")) || pages[0];
   if (page) await page.focus().catch(() => {});
-  const link = said.kind === "ring" ? await answering(said.id) : said.link;
+  const link = await leads(said);
   if (!page) {
     await self.clients.openWindow(`/app/${(link || "").replace(/^duck:\/\//, "")}`);
   } else if (link) {
@@ -125,12 +125,17 @@ async function pressed(said) {
   }
 }
 
-async function answering(id) {
+// A ring's network gives the link that answers it, and that of a notice whose words this worker could not read as it
+// came. Where it gives none such a notice stands again, for the page to read once it reaches the network (`readLater`).
+async function leads(said) {
+  const asks = { ring: "answering", unread: "leads" }[said.kind];
+  if (!asks) return said.link;
   try {
     await reader();
-    return await wasm_bindgen.answering(id);
+    return await wasm_bindgen[asks](said.id);
   } catch (error) {
-    console.error("an answered call did not open", error);
+    console.error("what was pressed did not open", error);
+    if (said.kind === "unread") await show(said, true);
     return "";
   }
 }

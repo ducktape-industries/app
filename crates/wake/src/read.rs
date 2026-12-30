@@ -10,11 +10,11 @@ use futures::StreamExt as _;
 use noded_client::wire::Layer;
 use noded_client::{Asked, Client, SignError, Signer};
 use notifications_contract::{Panel, PanelsFor, Query, ROLE, Reply, Told, tables::ENDS};
-use push_contract::SaidBy;
+use push_contract::{SaidBy, Says};
 use store::progress::{Progress, ProgressAsk};
 
-use crate::said::linked;
-use crate::{Face, Network, pictures};
+use crate::said::{self, linked};
+use crate::{Face, Items, Network, item_of, pictures};
 
 struct Reader(SigningKey);
 
@@ -213,6 +213,19 @@ pub async fn links(network: &Network, ring: u64) -> Result<Links, Phrase> {
         answer: linked(&network.chain, words.link.as_deref()),
         leave: linked(&network.chain, words.leave.as_deref()),
     })
+}
+
+/// What the notice `id` opens, read from its network now: for one pressed whose words this device could not
+/// read as it came.
+pub async fn leads(items: &dyn Items, id: &str) -> Result<String, Phrase> {
+    let known = item_of(items, id).await;
+    let (network, change) = known.ok_or(phrase!(this_device_cannot_tell_which))?;
+    let says = notice(&network, change).await?.and_then(Says::of);
+    let says = says.ok_or(phrase!(its_network_has_nothing_of))?;
+    match (says.notice.read(), says.words.read()) {
+        (Some(notice), Some(words)) => Ok(said::leads(&network, &notice.change.source, &words)),
+        _ => Err(UNREAD),
+    }
 }
 
 /// Follows ring `ring` until its network says it is over: true then. False once the network cannot be
