@@ -157,6 +157,12 @@ reader key in them, which reads as the account and signs nothing for it:
   such, with its words. A press opens the notice's link, and with none its program (`os::os_notice`). One whose words
   could not be read as it came has none with it, so its network is asked for it at the press, and a toast says why
   where it gives none.
+  One notice rings once, though its push and the app's own banner of it both come as a person leaves the app or comes
+  back to it. In front the app's banner tells it and the push is left out (`Ring`'s `willPresent`); behind, the push
+  does. In between the first to come rings, and each keeps what it told where the other looks (`crates/wake`'s
+  `once.rs`): the app raises no banner for a push that came, also one the person has swiped away since, and a push that
+  comes after the banner takes its place in the list without a sound. The app is never silent for a push it only
+  expects, so a network that sends none, or a relay that is down, costs no notice.
 - **The widgets** (`ios/Widgets`, iOS 17), on the home screen and the lock screen. What they show is made elsewhere: the
   panels the programs of a network make (`RegisterPanels` of its notifications role), read as one answer (`wake::glance`),
   so a program adds one with no build of this app, and this app names none.

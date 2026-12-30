@@ -36,8 +36,7 @@ pub(crate) fn ended(items: &dyn Items, carried: &str) -> Option<Woken> {
 /// The end of a notice this phone bannered itself names that banner too.
 fn named_here(mut woken: Woken) -> Woken {
     if woken.kind == Kind::Over {
-        crate::os::rang(&woken.id);
-        woken.tag = crate::os::left_to_our_banner(&woken.id).unwrap_or_default();
+        woken.tag = crate::os::over(&woken.id).unwrap_or_default();
     }
     woken
 }
@@ -61,7 +60,7 @@ pub(crate) fn over(items: &dyn Items, id: &str) -> bool {
         Ok(Some(over)) => {
             followed().remove(id);
             if over {
-                crate::os::rang(id);
+                crate::os::over(id);
             }
             over
         }
@@ -367,10 +366,59 @@ mod tests {
         }
     }
 
+    fn said(tag: &str, change: u64) -> ducktape_host::runtime::notify::Notice {
+        ducktape_host::runtime::notify::Notice {
+            chain: "net#00000001".into(),
+            tag: tag.into(),
+            change: Some(change),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_notice_whose_push_came_while_the_app_was_behind_is_not_bannered_as_it_comes_back() {
+        let items = enrolled();
+        let raised = |change: u64| {
+            crate::os::BANNERED.with(|bannered| bannered.borrow_mut().clear());
+            let notice = said("org/talk/message/8", change);
+            crate::os::posted(Some(&items), &notice, true, true);
+            crate::os::BANNERED.with(|bannered| bannered.borrow().len())
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let push = letter(65, push_role::What::Notice);
+        waited(wake::message(&items, &push, "en", folder.path(), &|_| {})).unwrap();
+        assert_eq!(raised(65), 0, "told by its push and by the app");
+        assert_eq!(raised(66), 1, "silent for a push that never came");
+    }
+
+    #[test]
+    fn a_push_that_comes_once_the_person_left_takes_the_place_of_the_banner_that_told_it() {
+        let items = enrolled();
+        let notice = |change: u64| said(&format!("org/talk/message/{change}"), change);
+        let banner = |change: u64| {
+            let id = format!("net#00000001/{change}");
+            block_on(wake::bannered(&items, &id))
+        };
+        for change in [67, 68] {
+            crate::os::posted(Some(&items), &notice(change), true, true);
+        }
+        assert_eq!(banner(67), None, "taken down under the eyes of its person");
+        let came = serde_json::json!({ "kind": "notice", "id": "net#00000001/68", "chain": "net#00000001" });
+        assert!(!crate::os::os_notice(&came.to_string(), 5, true, false));
+        crate::os::leaves(&items);
+        assert_eq!(banner(67), Some(notice(67).os_id()), "it would ring again");
+        assert_eq!(banner(68), None, "its push came in front");
+        assert_eq!(banner(69), None, "nothing told it");
+        crate::os::withdraw_notices("net#00000001", &[notice(67).tag]);
+        crate::os::leaves(&items);
+        assert!(banner(67).is_some(), "read here, it would ring again");
+    }
+
     #[test]
     fn the_end_of_a_notice_bannered_here_names_the_banner() {
         let items = enrolled();
-        crate::os::leave_to_our_banner("net#00000001/61", "org/talk/message/7");
+        let notice = said("org/talk/message/7", 61);
+        crate::os::posted(None, &notice, true, true);
         let end = letter(62, push_role::What::Over { added: 61 });
         assert_eq!(ended(&items, &end).unwrap().tag, "org/talk/message/7");
         assert_eq!(opened(&items, &end, "en").tag, "");

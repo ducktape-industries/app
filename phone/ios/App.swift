@@ -226,7 +226,10 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
 /// While the app is in front a notice is the OS's own banner all the same, once: this phone runs the notifiers of the
 /// chain in hand, and what they post Rust raises as a banner of this phone's own (`ducktape_phone_banner`, a push's
 /// payload); a push for that chain then shows nothing, and one for another chain shows (Rust answers which). The
-/// notifiers leave alone what the person is looking at, which a push cannot know.
+/// notifiers leave alone what the person is looking at, which a push cannot know. As the person leaves the app or comes
+/// back to it the push and the banner of one notice can both come, in either order, and only the first rings: Rust
+/// raises no banner for a push that came (`Teller` in `crates/phone/src/os.rs`), and a push that comes after a banner
+/// takes its place in the list without a sound (`Woken.replaces`, the `Wake` extension's).
 final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNotificationCenterDelegate {
   static let shared = Ring()
   private var observer: NSObjectProtocol?
@@ -592,19 +595,22 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   }
 
   /// A notice while the app is in front. This phone's own banner (no push's): shown. A push read again (`again`): in the
-  /// list alone, its first words having shown, and to Rust as one standing there. A push: to Rust, and shown unless this
-  /// phone banners it itself (the app in front by Rust's lifecycle, on the push's chain: the notifiers it runs).
+  /// list alone, its first words having shown, and to Rust as one standing there, and so is a push in the place of this
+  /// phone's own banner. Any other push: to Rust, and shown unless this phone banners it itself (the app in front by
+  /// Rust's lifecycle, on the push's chain: the notifiers it runs).
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     let shown: UNNotificationPresentationOptions = [.banner, .list, .sound]
-    guard notification.request.trigger is UNPushNotificationTrigger else {
-      let content = notification.request.content
-      guard content.sound == nil else { return completionHandler(shown) }
+    let content = notification.request.content
+    let isPush = notification.request.trigger is UNPushNotificationTrigger
+    let hasRung = isPush ? content.userInfo[Woken.replaces] != nil : content.sound == nil
+    if hasRung {
       Ring.hand(notification, front: false, opened: false)
       return completionHandler([.list])
     }
+    guard isPush else { return completionHandler(shown) }
     completionHandler(Ring.hand(notification, front: true, opened: false) ? shown : [])
   }
 

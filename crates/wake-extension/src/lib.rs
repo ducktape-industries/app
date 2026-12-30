@@ -33,6 +33,11 @@ fn opened(items: &dyn Items, wake: &str, languages: &str) -> Option<CString> {
 }
 
 #[cfg(any(target_vendor = "apple", test))]
+fn bannered(items: &dyn Items, id: &str) -> Option<CString> {
+    CString::new(futures::executor::block_on(wake::bannered(items, id))?).ok()
+}
+
+#[cfg(any(target_vendor = "apple", test))]
 fn message(items: &dyn Items, wake: &str, languages: &str, folder: &str, stands: &dyn Fn(&CStr)) {
     let told = |message: &wake::Message| {
         if let Some(message) = said(message) {
@@ -110,6 +115,15 @@ pub mod apple {
         let (wake, languages) = unsafe { (CStr::from_ptr(wake), CStr::from_ptr(languages)) };
         let (wake, languages) = (wake.to_string_lossy(), languages.to_string_lossy());
         super::opened(&KEPT, &wake, &languages).map_or(null_mut(), CString::into_raw)
+    }
+
+    /// # Safety
+    /// `id` is a NUL-terminated string alive for the call.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ducktape_wake_bannered(id: *const c_char) -> *mut c_char {
+        // SAFETY: the caller's contract above.
+        let id = unsafe { CStr::from_ptr(id) }.to_string_lossy();
+        super::bannered(&KEPT, &id).map_or(null_mut(), CString::into_raw)
     }
 
     /// # Safety
@@ -273,6 +287,16 @@ mod tests {
         let older = &drawn["highlight"];
         assert!(older.is_null(), "a card an app before the highlight put up");
         assert_eq!(card("{}", 1, ""), None);
+    }
+
+    #[test]
+    fn a_push_whose_notice_the_app_bannered_is_told_which_banner() {
+        let kept = wake::OneByOne::<Shelf>::default();
+        let banners = [("net#00000001/7".to_owned(), "0a1b".to_owned())].into();
+        futures::executor::block_on(wake::leaves(&kept, &banners)).unwrap();
+        let banner = bannered(&kept, "net#00000001/7");
+        assert_eq!(banner.as_deref(), Some(c"0a1b"));
+        assert_eq!(bannered(&kept, "net#00000001/8"), None);
     }
 
     #[test]

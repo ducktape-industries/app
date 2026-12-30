@@ -54,6 +54,10 @@ expect(unpictured.sent(in: "far")?.image(forParameterNamed: \.speakableGroupName
 let unsaid = try message(network: "far", room: "", who: nil)
 expect(unsaid.sent(in: "far") == nil, "a notice nobody said is no message")
 expect(unsaid.saying().body == "chief: hello", "and keeps its title and body")
+expect(unsaid.saying().userInfo[Woken.replaces] == nil, "one no banner told rings")
+let told = unsaid.saying(replaces: true)
+expect(told.sound == nil && told.interruptionLevel == .passive, "one the app's own banner told makes no sound")
+expect(told.userInfo[Woken.replaces] != nil && told.body == "chief: hello", "and stands in that banner's place with its words")
 
 let sent = "sent-\(UUID().uuidString)"
 let kept = Pictured.folder.appendingPathComponent(sent)

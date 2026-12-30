@@ -56,6 +56,25 @@ final class NotificationService: UNNotificationServiceExtension {
     guard let handler, let message else { return }
     message.tellSystem()
     HomeScreen.reads()
-    handler(message.saying())
+    let banner = message.id.flatMap(Self.bannered)
+    if let banner { Self.takeDown(banner) }
+    handler(message.saying(replaces: banner != nil))
+  }
+
+  /// The app's own banner of the notice `id`, which rang before the person left the app (`crates/wake`'s `once.rs`).
+  private static func bannered(_ id: String) -> String? {
+    guard let banner = ducktape_wake_bannered(id) else { return nil }
+    defer { ducktape_wake_free(banner) }
+    return String(cString: banner)
+  }
+
+  /// Waits until iOS has taken it down, which it says nothing of but has done by the next list it answers: iOS may stop
+  /// this process as soon as the push is handed over.
+  private static func takeDown(_ banner: String) {
+    let center = UNUserNotificationCenter.current()
+    center.removeDeliveredNotifications(withIdentifiers: [banner])
+    let done = DispatchSemaphore(value: 0)
+    center.getDeliveredNotifications { _ in done.signal() }
+    done.wait()
   }
 }

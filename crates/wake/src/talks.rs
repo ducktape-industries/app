@@ -178,14 +178,19 @@ pub(crate) async fn heard(
         change: *came,
         at: at.map_or(0, |at| at.as_secs() as i64),
     };
-    let (chain, account) = (&network.chain, network.account);
-    let standing: Standing = Of::at(items, &standing_at(chain), account).await;
+    let through = through(items, network).await;
     let moved = |mut since: Vec<Talk>| {
-        since.retain(|talk| talk.change > standing.through && talk.place != came.place);
+        since.retain(|talk| talk.change > through && talk.place != came.place);
         since.push(came);
         since
     };
-    change(items, &since_at(chain), account, moved).await
+    change(items, &since_at(&network.chain), network.account, moved).await
+}
+
+/// How far the app was told of the notices of `network`.
+pub(crate) async fn through(items: &dyn Items, network: &Network) -> u64 {
+    let standing: Standing = Of::at(items, &standing_at(&network.chain), network.account).await;
+    standing.through
 }
 
 /// Each conversation of `network` with something unread, the newest first.

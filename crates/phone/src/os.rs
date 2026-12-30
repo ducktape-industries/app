@@ -122,9 +122,11 @@ use ducktape_host::locale::Phrase;
 use ducktape_host::locale::{Spoken, Tongue};
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::motion;
+#[cfg(not(target_arch = "wasm32"))]
+use ducktape_host::runtime::notify::Click;
 use ducktape_host::runtime::notify::Notice;
 #[cfg(not(target_arch = "wasm32"))]
-use ducktape_host::runtime::notify::{Click, NoticeKind};
+use futures::FutureExt as _;
 #[cfg(not(target_arch = "wasm32"))]
 use gpui_kit::App;
 use gpui_kit::{AppLifecyclePhase, Context, Subscription, Window};
@@ -139,62 +141,112 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 static INBOUND: OnceLock<Inbound> = OnceLock::new();
 
-/// The pushes this phone did not show, for its own notifier banners them: the banner's tag by the push's id.
-static LEFT_TO_OURS: Mutex<std::collections::BTreeMap<String, String>> =
-    Mutex::new(std::collections::BTreeMap::new());
-
-pub(crate) fn leave_to_our_banner(id: &str, tag: &str) {
-    LEFT_TO_OURS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id.to_owned(), tag.to_owned());
+/// What tells the person a notice or a ring on this phone. Its push and this phone's own banner both could, and
+/// come in either order: the first one here tells it, but for a push in front, which leaves it to the banner of the
+/// notifier that runs then. This phone's own banner is silent only for a push that came, never for one it expects.
+#[derive(Clone, Debug, PartialEq)]
+enum Teller {
+    /// The push: this phone's own banner of it is not raised.
+    Push,
+    /// This phone's own banner, by the id its OS keeps it under, and under this tag until it was taken down. The push
+    /// is still to come.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "a page raises its own banners")
+    )]
+    Ours { tag: Option<String>, banner: String },
+    /// The same banner. The push came in front and showed nothing, before it or after.
+    Both(Option<String>),
+    /// The same banner, not raised yet, for the push came first.
+    Awaited(String),
 }
 
-/// The rings a push rang on this phone, by the push's id, until they are over. Held while a ring is told, so it is told
-/// once whichever way comes first.
-#[cfg(not(target_arch = "wasm32"))]
-static RUNG: Mutex<std::collections::BTreeSet<String>> =
-    Mutex::new(std::collections::BTreeSet::new());
+impl Teller {
+    fn tag(&self) -> Option<&str> {
+        match self {
+            Teller::Push => None,
+            Teller::Ours { tag, .. } | Teller::Both(tag) => tag.as_deref(),
+            Teller::Awaited(tag) => Some(tag),
+        }
+    }
+}
 
-#[cfg(not(target_arch = "wasm32"))]
-fn rung() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
-    RUNG.lock().unwrap_or_else(PoisonError::into_inner)
+type Tellers = std::collections::BTreeMap<String, Teller>;
+
+/// By the push's id (`wake::Woken::id`), until the notice is over or read here. Held while one is told.
+static TELLERS: Mutex<Tellers> = Mutex::new(Tellers::new());
+
+fn tellers() -> std::sync::MutexGuard<'static, Tellers> {
+    TELLERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the OS shows the push `id` that came in front. `ours` where this phone's notifier runs on its network, and
+/// so banners it itself, under `tag`.
+fn push_tells(id: &str, tag: &str, ours: bool) -> bool {
+    let mut tellers = tellers();
+    let teller = match tellers.remove(id) {
+        Some(Teller::Ours { tag, .. }) => Teller::Both(tag),
+        Some(told) => told,
+        None if ours => Teller::Awaited(tag.to_owned()),
+        None => Teller::Push,
+    };
+    let tells = teller == Teller::Push;
+    tellers.insert(id.to_owned(), teller);
+    tells
 }
 
 /// A push rings `id` on this phone: this phone's own banner of it goes.
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn rings(id: &str) {
-    let mut rung = rung();
-    rung.insert(id.to_owned());
-    if let (Some(tag), Some((chain, _))) = (left_to_our_banner(id), id.rsplit_once('/')) {
-        withdraw_notices(chain, &[tag]);
+    let before = tellers().insert(id.to_owned(), Teller::Push);
+    let ours = before.as_ref().and_then(Teller::tag);
+    if let (Some(tag), Some((chain, _))) = (ours, id.rsplit_once('/')) {
+        withdraw_notices(chain, &[tag.to_owned()]);
     }
 }
 
-/// The ring `id` is over.
+/// The notice or the ring `id` is over: the tag of this phone's own banner, where that told it.
 #[cfg(any(target_os = "ios", test))]
-pub(crate) fn rang(id: &str) {
-    rung().remove(id);
+pub(crate) fn over(id: &str) -> Option<String> {
+    tellers().remove(id)?.tag().map(str::to_owned)
 }
 
-/// This phone's own banner of the ring `id`, raised by `show` under `tag`, unless a push rang it here.
+/// Raises this phone's own banner of the notice the push `id` tells, by `show`, under `tag` and the OS's id `banner`,
+/// unless that push tells it: it `came` here, to the push handler, which shows it whatever this app does, or it rang.
 #[cfg(not(target_arch = "wasm32"))]
-fn bannered(id: &str, tag: &str, show: impl FnOnce() -> bool) -> bool {
-    let rung = rung();
-    if rung.contains(id) {
-        return false;
-    }
-    leave_to_our_banner(id, tag);
-    show()
+fn bannered(
+    id: &str,
+    (tag, banner): (&str, String),
+    came: bool,
+    show: impl FnOnce() -> bool,
+) -> bool {
+    let mut tellers = tellers();
+    let tag = Some(tag.to_owned());
+    let teller = match tellers.get(id) {
+        None if came => Teller::Push,
+        Some(Teller::Push) => Teller::Push,
+        Some(Teller::Awaited(_) | Teller::Both(_)) => Teller::Both(tag),
+        None | Some(Teller::Ours { .. }) => Teller::Ours { tag, banner },
+    };
+    let ours = teller != Teller::Push;
+    tellers.insert(id.to_owned(), teller);
+    ours && show()
 }
 
-/// The tag of this phone's own banner of the notice the push `id` told, once it is taken down.
-#[cfg(any(target_os = "ios", test))]
-pub(crate) fn left_to_our_banner(id: &str) -> Option<String> {
-    LEFT_TO_OURS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(id)
+/// Keeps this phone's own banners whose push is still to come where the push handler looks (`wake::leaves`): with the
+/// app no longer active the OS asks it about no push.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn leaves(items: &dyn wake::Items) {
+    let tellers = tellers();
+    let banners = tellers.iter().filter_map(|(id, teller)| match teller {
+        Teller::Ours { banner, .. } => Some((id.clone(), banner.clone())),
+        _ => None,
+    });
+    let kept = wake::leaves(items, &banners.collect()).now_or_never();
+    if let Some(Err(error)) = kept {
+        let error = error.english();
+        tracing::warn!(target: "ducktape::phone", %error, "a push may ring again what this phone bannered");
+    }
 }
 
 static APP_LOG: OnceLock<Option<Launches>> = OnceLock::new();
@@ -233,6 +285,9 @@ pub(crate) fn pinch(x: f32, y: f32, delta: f32, phase: u8) {
 static IN_HAND: Mutex<String> = Mutex::new(String::new());
 
 static IN_FRONT: AtomicBool = AtomicBool::new(true);
+
+/// In front with nothing over the app: the OS then asks it about each push that comes (`App.swift`'s `willPresent`).
+static ACTIVE: AtomicBool = AtomicBool::new(true);
 #[cfg(not(target_arch = "wasm32"))]
 static SPOKEN: Spoken = Spoken::new();
 
@@ -268,6 +323,13 @@ fn lifecycle(phase: AppLifecyclePhase) {
         AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected
     );
     IN_FRONT.store(front, Ordering::Relaxed);
+    let active = ACTIVE.swap(phase == AppLifecyclePhase::Active, Ordering::SeqCst);
+    #[cfg(target_os = "ios")]
+    if active && phase != AppLifecyclePhase::Active {
+        leaves(&*crate::device::items());
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = active;
     send(Signal::Lifecycle(phase));
 }
 
@@ -362,11 +424,18 @@ impl OsNotice {
     }
 }
 
-/// Whether the OS shows what a push of `chain` said while the app is in front. Not an end, which has
-/// nothing to show, and not what this phone's own notifier banners: a notice of the very network in hand.
-fn shows_in_front(kind: &str, chain: &str, in_hand: &str, in_front: bool) -> bool {
+/// Whether the OS shows what the push `id` of `chain` said while the app is in front. Not an end, which has
+/// nothing to show, and not what this phone's own notifier banners: a notice of the very network in hand, unless
+/// the push already tells it.
+fn shows_in_front<'a>(said: &impl Fn(&str) -> &'a str, in_hand: &str, in_front: bool) -> bool {
+    let (id, chain) = (said("id"), said("chain"));
     let ours = in_front && !chain.is_empty() && chain == in_hand;
-    kind != "over" && !ours
+    let change = id.rsplit_once('/').map(|(_, change)| change.parse::<u64>());
+    match (said("kind"), matches!(change, Some(Ok(_)))) {
+        ("over", _) => false,
+        (_, true) => push_tells(id, said("tag"), ours),
+        (_, false) => !ours,
+    }
 }
 
 static OS_NOTICES: OnceLock<(
@@ -397,14 +466,11 @@ pub fn os_notice(payload: &str, at: i64, front: bool, opened: bool) -> bool {
         }
     }
     let in_front = IN_FRONT.load(Ordering::Relaxed);
-    let shows = front && shows_in_front(text("kind"), text("chain"), &in_hand(), in_front);
+    let shows = front && shows_in_front(&text, &in_hand(), in_front);
     let Some(mut notice) = OsNotice::of(payload, at, front, opened) else {
         return shows;
     };
     notice.front &= !shows;
-    if notice.front {
-        leave_to_our_banner(text("id"), &notice.notice.tag);
-    }
     if let Err(error) = os_notice_channel().0.try_send(notice) {
         tracing::error!(target: "ducktape::phone", %error, "an OS notice was lost");
     }
@@ -455,13 +521,17 @@ pub fn withdraw_notices(chain: &str, tags: &[String]) {
         return;
     }
     let gone: HashSet<&str> = tags.iter().map(String::as_str).collect();
-    LEFT_TO_OURS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|id, held| {
-            let of_the_chain = id.rsplit_once('/').is_some_and(|(of, _)| of == chain);
-            !(of_the_chain && gone.contains(held.as_str()))
-        });
+    tellers().retain(|id, teller| {
+        let of_the_chain = id.rsplit_once('/').is_some_and(|(of, _)| of == chain);
+        let goes = of_the_chain && teller.tag().is_some_and(|tag| gone.contains(tag));
+        match teller {
+            Teller::Ours { tag, .. } if goes => {
+                *tag = None;
+                true
+            }
+            _ => !goes,
+        }
+    });
     #[cfg(target_os = "ios")]
     let listed = serde_json::to_string(tags).unwrap_or_default();
     #[cfg(target_os = "ios")]
@@ -840,14 +910,10 @@ impl Banners for PhoneBanners {
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool {
         let has_a_row = matches!(click, Some(Click::Row { .. }));
         let front = IN_FRONT.load(Ordering::Relaxed);
-        let Some(payload) = banner_payload(notice, has_a_row, front) else {
-            return false;
-        };
-        let show = || show_banner(&payload.to_string());
-        match ring_of(notice) {
-            Some(ring) => bannered(&ring, &notice.tag, show),
-            None => show(),
-        }
+        #[cfg(target_os = "ios")]
+        return posted(Some(&*crate::device::items()), notice, has_a_row, front);
+        #[cfg(not(target_os = "ios"))]
+        return posted(None, notice, has_a_row, front);
     }
 
     fn withdraw(&self, chain: &str, tags: &[String]) {
@@ -855,11 +921,34 @@ impl Banners for PhoneBanners {
     }
 }
 
-/// The id a push names this call by (`wake::Woken::id`); none for what no push rings.
+/// Raises `notice` as this phone's own banner where no push tells it, by what the push handler kept in `items`, which
+/// answer at once; none where no handler runs. Behind it raises none, but for one a push in front was silent for.
 #[cfg(not(target_arch = "wasm32"))]
-fn ring_of(notice: &Notice) -> Option<String> {
-    let change = notice.change.filter(|_| notice.kind == NoticeKind::Call)?;
-    Some(format!("{}/{change}", notice.chain))
+pub(crate) fn posted(
+    items: Option<&dyn wake::Items>,
+    notice: &Notice,
+    has_a_row: bool,
+    front: bool,
+) -> bool {
+    let told = notice
+        .change
+        .map(|change| (format!("{}/{change}", notice.chain), change));
+    let awaited = |(id, _): &(String, u64)| matches!(tellers().get(id), Some(Teller::Awaited(_)));
+    let front = front || told.as_ref().is_some_and(awaited);
+    let Some(payload) = banner_payload(notice, has_a_row, front) else {
+        return false;
+    };
+    let show = || show_banner(&payload.to_string());
+    let Some((id, change)) = told else {
+        return show();
+    };
+    let came = items.and_then(|items| wake::came(items, &notice.chain, change).now_or_never());
+    let named = (notice.tag.as_str(), notice.os_id());
+    let raised = bannered(&id, named, came == Some(true), show);
+    if let Some(items) = items.filter(|_| raised && !ACTIVE.load(Ordering::SeqCst)) {
+        leaves(items);
+    }
+    raised
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1661,40 +1750,103 @@ mod tests {
         .to_string()
     }
 
+    /// Whether the OS shows a push of `kind` and `id` that came in front, `hand` the chain in hand.
+    fn shows(kind: &str, id: &str, hand: &str, in_front: bool) -> bool {
+        let chain = id.rsplit_once('/').map_or("", |(chain, _)| chain);
+        let said = |key: &str| match key {
+            "kind" => kind,
+            "id" => id,
+            "chain" => chain,
+            _ => "chat/@ada",
+        };
+        shows_in_front(&said, hand, in_front)
+    }
+
     #[test]
     fn a_push_in_front_shows_unless_this_phone_banners_it() {
-        for kind in ["notice", "unread"] {
+        for (kind, at) in [("notice", "1"), ("unread", "2"), ("unread", "unread")] {
+            let of = |chain: &str| format!("{chain}/{at}");
             assert!(
-                !shows_in_front(kind, "garage#1", "garage#1", true),
+                !shows(kind, &of("front#1"), "front#1", true),
                 "over its own banner"
             );
             assert!(
-                shows_in_front(kind, "other#2", "garage#1", true),
+                shows(kind, &of("front#2"), "front#1", true),
                 "another chain's hidden"
             );
             assert!(
-                shows_in_front(kind, "", "", true),
-                "hidden with no chain connected"
-            );
-            assert!(
-                shows_in_front(kind, "garage#1", "garage#1", false),
+                shows(kind, &of("front#3"), "front#3", false),
                 "hidden behind"
             );
         }
         assert!(
-            !shows_in_front("over", "other#2", "garage#1", true),
-            "an end was shown"
+            shows("unread", "unread", "", true),
+            "hidden with no chain connected"
+        );
+        assert!(!shows("over", "front#2/3", "front#1", true), "an end shown");
+    }
+
+    fn said_by_ada(chain: &str, change: u64) -> Notice {
+        Notice {
+            chain: chain.into(),
+            tag: "chat/@ada".into(),
+            change: Some(change),
+            ..Notice::default()
+        }
+    }
+
+    /// The banners this phone raises itself of `notice` as its notifier files it.
+    fn raised(notice: &Notice, front: bool) -> usize {
+        BANNERED.with(|bannered| bannered.borrow_mut().clear());
+        posted(None, notice, true, front);
+        BANNERED.with(|bannered| bannered.borrow().len())
+    }
+
+    #[test]
+    fn a_notice_is_told_once_whichever_of_its_push_and_its_banner_comes_first() {
+        let push = |change: u64| shows("notice", &format!("once#1/{change}"), "once#1", true);
+        let raised = |change: u64, front| raised(&said_by_ada("once#1", change), front);
+
+        assert_eq!(raised(1, true), 1, "it waited for a push that may not come");
+        assert!(!push(1), "a push beside the banner");
+
+        assert!(!push(2));
+        assert_eq!(raised(2, true), 1, "the push was silent for a banner");
+        assert!(!push(2));
+
+        assert!(!push(3));
+        assert_eq!(raised(3, false), 1, "lost as the app went behind");
+        assert_eq!(raised(4, false), 0, "bannered behind");
+        assert_eq!(raised(4, true), 1, "no push told it");
+
+        let show = || panic!("a banner beside a push that came");
+        let named = ("chat/@ada", "5".to_owned());
+        assert!(!bannered("once#1/5", named, true, show));
+        assert!(push(5), "the banner was silent for a push");
+        assert_eq!(raised(5, true), 0, "a banner beside the push shown");
+    }
+
+    #[test]
+    fn a_push_read_as_it_came_is_not_awaited_as_a_banner_the_app_raised() {
+        let push = |id: &str| shows("notice", id, "", true);
+        assert!(push("other#5/1"));
+        assert_eq!(raised(&said_by_ada("other#5", 1), true), 0);
+        assert_eq!(
+            over("other#5/1"),
+            None,
+            "an end names a banner never raised"
         );
     }
 
     #[test]
     fn a_row_read_here_is_no_longer_awaited_by_its_end() {
-        leave_to_our_banner("garage-0000000a/7", "chat/message/7");
-        leave_to_our_banner("garage-0000000b/7", "chat/message/7");
-        withdraw_notices("garage-0000000a", &["chat/message/7".to_owned()]);
-        assert_eq!(left_to_our_banner("garage-0000000a/7"), None);
-        let other = left_to_our_banner("garage-0000000b/7");
-        assert_eq!(other.as_deref(), Some("chat/message/7"));
+        for chain in ["garage-0000000a", "garage-0000000b"] {
+            assert_eq!(raised(&said_by_ada(chain, 7), true), 1);
+        }
+        withdraw_notices("garage-0000000a", &["chat/@ada".to_owned()]);
+        assert_eq!(over("garage-0000000a/7"), None);
+        let other = over("garage-0000000b/7");
+        assert_eq!(other.as_deref(), Some("chat/@ada"));
     }
 
     #[test]
@@ -1757,28 +1909,16 @@ mod tests {
 
     #[test]
     fn a_call_is_told_once_by_the_push_that_rings_it_or_by_this_phones_banner() {
-        let call = |change: u64| Notice {
-            chain: "garage#1".into(),
-            tag: format!("huddle/ask/{change}"),
-            kind: NoticeKind::Call,
-            change: Some(change),
-            ..Notice::default()
-        };
-        let said = Notice {
-            kind: NoticeKind::Notice,
-            ..call(80)
-        };
-        assert_eq!(ring_of(&said), None);
         let posted = |change: u64| {
-            let call = call(change);
-            bannered(&ring_of(&call).unwrap(), &call.tag, || true)
+            let (id, tag) = (format!("garage#1/{change}"), format!("huddle/ask/{change}"));
+            bannered(&id, (&tag, String::new()), false, || true)
         };
         assert!(posted(81), "no push rang it, and nothing told it");
 
         rings("garage#1/82");
         assert!(!posted(82), "bannered beside its ring");
         assert!(posted(83), "another call's ring silenced it");
-        rang("garage#1/82");
+        over("garage#1/82");
         assert!(posted(82));
 
         WITHDRAWN.with(|withdrawn| withdrawn.borrow_mut().clear());
@@ -1821,7 +1961,7 @@ mod tests {
         };
         let mut banners = Vec::new();
 
-        if shows_in_front("notice", "garage#1", "garage#1", true) {
+        if shows("notice", "garage#1/7", "garage#1", true) {
             banners.push("ada, pushed");
         }
         let (_, raised) = filed(&mut center, "ada", 7);
@@ -1830,7 +1970,7 @@ mod tests {
         if ours.is_some() {
             banners.push("ada, this phone's");
         }
-        if shows_in_front("notice", "other#2", "garage#1", true) {
+        if shows("notice", "other#2/7", "garage#1", true) {
             banners.push("bob, pushed");
         }
         let shown = OsNotice::of(

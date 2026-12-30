@@ -21,6 +21,8 @@ struct Woken: Decodable {
   let answers: String
   let network: String
 
+  /// In a push's payload: it took the place of the app's own banner, which rang.
+  static let replaces = "replaces"
   static let answerable = "answerable"
   static let reply = "reply"
 
@@ -78,10 +80,12 @@ struct Woken: Decodable {
     content.threadIdentifier = stack
     if !answers.isEmpty { content.categoryIdentifier = Woken.answerable }
     // over before it could be read: iOS shows something for every push, so this one asks for nobody's attention
-    if kind == "over" {
-      content.sound = nil
-      content.interruptionLevel = .passive
-    }
+    if kind == "over" { Woken.quiets(content) }
+  }
+
+  static func quiets(_ content: UNMutableNotificationContent) {
+    content.sound = nil
+    content.interruptionLevel = .passive
   }
 }
 

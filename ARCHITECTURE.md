@@ -945,7 +945,8 @@ another network. What an OS hands back of its list, a phone's at each return to 
 front and as a notice is tapped, goes in the log of the chain it says, and nowhere where
 its link is of another network (`Center::carried`). Whether the OS or the notifier told of
 a change first, it has one row, known by the change's number (`Notice::change`), which a
-push says and this device's own banner carries, never by its words or its time. A row the
+push says and this device's own banner carries, never by its words or its time. By that
+number a phone rings once for both too (`crates/phone/src/os.rs`'s `Teller`). A row the
 OS told first waits to be filed (`Entry::pending`): it takes in the row an earlier change to
 the same thing has, and is read as a filed one is, where it is opened, read on another device
 or taken back. A banner with no such number is of what a program posted here, whose row is

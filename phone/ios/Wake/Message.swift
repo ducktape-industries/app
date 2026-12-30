@@ -40,9 +40,17 @@ struct Message {
     picture = stood.picture
   }
 
-  func saying() -> UNNotificationContent {
+  /// `Woken`'s, once the push was opened.
+  var id: String? { said?.id }
+
+  /// `replaces` the app's own banner of the same notice, which rang: it then stands in the list alone.
+  func saying(replaces: Bool = false) -> UNNotificationContent {
     guard let said, let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return pushed }
     said.dress(content)
+    if replaces {
+      Woken.quiets(content)
+      content.userInfo[Woken.replaces] = true
+    }
     if let attached = Self.attached(picture) { content.attachments = [attached] }
     guard let sent = self.sent(in: place) else { return content }
     if !said.text.isEmpty { content.body = said.text }

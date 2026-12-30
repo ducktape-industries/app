@@ -1168,6 +1168,28 @@ async fn stood(items: &dyn Items, push: &str, folder: &Path) -> Vec<super::Messa
 }
 
 #[tokio::test]
+async fn a_push_that_came_is_known_here_until_the_app_was_told_of_its_notice() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let folder = tempfile::tempdir().unwrap();
+    let comes = async |change: u64| {
+        node.says(change, told(true, Some(words())));
+        stood(&items, &carried(change, What::Notice), folder.path()).await;
+    };
+    let came = async |change: u64| came(&items, CHAIN, change).await;
+    comes(43).await;
+    comes(44).await;
+    assert!(came(43).await && came(44).await);
+    assert!(!came(45).await, "a push that never came");
+    assert!(!super::came(&items, "other#00000002", 43).await);
+    let network = enrolled(&items).await.unwrap().remove(0);
+    stand(&items, &network, 43, Vec::new()).await.unwrap();
+    comes(45).await;
+    assert!(!came(43).await, "kept for good");
+    assert!(came(44).await && came(45).await);
+}
+
+#[tokio::test]
 async fn who_said_a_message_stands_while_its_picture_is_still_on_its_way() {
     let node = Node::started().await;
     let items = enrolled_at(&node.url).await;

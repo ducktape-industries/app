@@ -12,6 +12,7 @@ mod card;
 mod followed;
 mod kept;
 mod lent;
+mod once;
 mod panels;
 mod pictures;
 mod pieces;
@@ -30,6 +31,7 @@ pub use kept::{
     item_of, keep, received, speaks, tongue, unread, without,
 };
 pub use lent::{To, lend, take_back, unsealed};
+pub use once::{bannered, came, leaves};
 pub use panels::{Asks, Face, Glance, Joined, Press, Row, Shown, glance};
 pub use pieces::{Ink, Look, Own, Piece, Style};
 pub use read::{Links, answer, ended, leads, links, reader_key};
@@ -276,6 +278,10 @@ pub async fn message(
         Ok(heard) => heard,
         Err(said) => return stands(&of(said)),
     };
+    if let Err(error) = once::tells(items, &heard.network, &heard.opened).await {
+        let error = error.english();
+        tracing::warn!(target: "ducktape::wake", %error, "the app may tell this notice again");
+    }
     let client = read::client(&heard.network);
     let said = words(items, &client, &heard).await;
     let kept = talks::heard(items, &heard.network, &heard.opened, &said).await;
