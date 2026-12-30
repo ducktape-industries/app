@@ -3003,6 +3003,10 @@
     "Search",
     "검색"
   ],
+  "search_all_count": [
+    "Search all {count}",
+    "{count}개 중에서 찾기"
+  ],
   "search_and_ask": [
     "Search and Ask",
     "검색과 묻기"

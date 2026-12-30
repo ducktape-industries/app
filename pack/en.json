@@ -408,6 +408,7 @@
     "said": "Said",
     "screen_layout": "Screen layout",
     "search": "Search",
+    "search_all_count": "Search all {count}",
     "search_and_ask": "Search and Ask",
     "search_everything_aloud": "Search everything: {aloud}",
     "search_everything_for_typed_text": "Search everything for “{typed_text}”",

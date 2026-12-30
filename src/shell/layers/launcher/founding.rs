@@ -13,12 +13,16 @@ use ducktape_host::session::{
     Attached, Choice, Choosing, Course, FoundingState, Input, InputKind, Progress, Stage, Unnamed,
     Waiting, courses,
 };
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 const CHOICE_H: f32 = 40.;
 
 const PRODUCT_H: f32 = 52.;
+
+const PRODUCT_W: f32 = 270.;
 
 const EDGES: f32 = 2.;
 
@@ -26,14 +30,27 @@ const OPENED: f32 = 130.;
 
 const UNDER: f32 = 50.;
 
-const PRODUCTS_LEAST: f32 = PRODUCT_H * 3. + OPENED + UNDER;
+const UNDER_GAP: f32 = 12.;
+
+const PRODUCTS_LEAST: f32 = CHOICE_H * 2. + OPENED + UNDER;
 
 pub(super) struct Choices {
     stop: FocusHandle,
     scroll: ScrollHandle,
-    room: Option<Pixels>,
+    room: Option<Size<Pixels>>,
     asked: Option<u64>,
-    opened: Option<String>,
+    followed: (Option<String>, usize),
+    took_the_keys: bool,
+}
+
+/// How the choices stand in the room they have: how tall a line is, how many stand beside each other in it, and,
+/// where even so they don't all fit, how much of the list shows. It ends in the middle of a line then, so that it
+/// is seen to go on, and a search stands over it.
+#[derive(Clone, Copy)]
+struct Laid {
+    line: f32,
+    across: usize,
+    cut: Option<f32>,
 }
 
 impl Choices {
@@ -43,41 +60,76 @@ impl Choices {
             scroll: ScrollHandle::new(),
             room: None,
             asked: None,
-            opened: None,
+            followed: (None, 1),
+            took_the_keys: false,
         }
     }
 
-    fn searched(&self, choosing: &Choosing) -> bool {
-        let (row, under) = match choosing.at_once() {
-            true => (PRODUCT_H, UNDER),
-            false => (CHOICE_H, 0.),
+    fn laid(&self, choosing: &Choosing) -> Laid {
+        let line = match choosing.at_once() {
+            true => PRODUCT_H,
+            false => CHOICE_H,
         };
-        let whole = row * choosing.listed().len() as f32 + EDGES + under;
-        self.room.is_some_and(|room| px(whole) > room)
+        let plain = Laid {
+            line,
+            across: 1,
+            cut: None,
+        };
+        let Some(room) = self.room else {
+            return plain;
+        };
+        let (width, height) = (f32::from(room.width), f32::from(room.height));
+        let count = choosing.listed().len();
+        let fits = |laid: &Laid| {
+            let lines = count.div_ceil(laid.across) as f32;
+            laid.line * lines + EDGES <= height
+        };
+        if fits(&plain) {
+            return plain;
+        }
+        let dense = Laid {
+            line: CHOICE_H,
+            across: match choosing.at_once() {
+                true => ((width / PRODUCT_W) as usize).max(1),
+                false => 1,
+            },
+            cut: None,
+        };
+        if fits(&dense) {
+            return dense;
+        }
+        let under_the_search = (height - EDGES - CHOICE_H) / CHOICE_H;
+        let whole = (under_the_search - 0.5).floor().max(0.);
+        Laid {
+            cut: Some((whole + 0.5) * CHOICE_H),
+            ..dense
+        }
     }
 
     pub(super) fn asked_afresh(&mut self, choosing: &Choosing) -> bool {
         let seen = Some(choosing.seen);
         let afresh = std::mem::replace(&mut self.asked, seen) != seen;
         if afresh {
-            self.opened = None;
+            self.followed.0 = None;
+            self.took_the_keys = false;
             self.scroll.set_offset(Point::default());
         }
         afresh
     }
 
-    pub(super) fn follow(&mut self, choosing: &Choosing, query: &str, asks: bool) {
-        let opened = choosing.opened().map(str::to_owned);
-        let moved = std::mem::replace(&mut self.opened, opened) != self.opened;
+    fn follow(&mut self, choosing: &Choosing, query: &str, asks: bool) {
+        let across = self.laid(choosing).across;
+        let follows = (choosing.opened().map(str::to_owned), across);
+        let moved = std::mem::replace(&mut self.followed, follows) != self.followed;
         if !(moved | asks) {
             return;
         }
         let shown = shown(choosing, query);
         let at = shown
             .iter()
-            .position(|offered| self.opened.as_ref() == Some(&offered.id));
+            .position(|offered| self.followed.0.as_ref() == Some(&offered.id));
         if let Some(at) = at {
-            self.scroll.scroll_to_item(at);
+            self.scroll.scroll_to_item(at / across);
         }
     }
 }
@@ -662,41 +714,49 @@ impl LauncherLayer {
         cx: &Context<Self>,
     ) -> Shown {
         let ink = self.ink(cx);
+        let laid = self.choices.laid(products);
         let mut under = Some(self.led_to(0, attached, window, cx));
         let query = self.query(products, cx);
         let shown = shown(products, &query);
-        let rows: Vec<_> = shown
-            .iter()
+        let opened = |offered: &Choice| products.opened() == Some(offered.id.as_str());
+        let lines: Vec<_> = shown
+            .chunks(laid.across)
             .enumerate()
-            .map(|(nth, offered)| {
-                let open = products.opened() == Some(offered.id.as_str());
-                let row = product_row(offered, self.choose(&offered.id), &ink)
-                    .control(Role::Button, Words::as_is(offered.title.clone()))
-                    .aria_expanded(open);
-                let under = under.take_if(|_| open).map(|under| {
+            .map(|(nth, line)| {
+                let opens = line.iter().any(|offered| opened(offered));
+                let cells = line.iter().enumerate().map(|(at, offered)| {
+                    let open = opened(offered);
+                    let cell = product_row(offered, self.choose(&offered.id), &ink)
+                        .control(Role::Button, Words::as_is(offered.title.clone()))
+                        .aria_expanded(open)
+                        .when(open, |cell| cell.bg(ink.surface));
+                    let cell = beside(cell, [at, laid.across], opens & !open, &ink);
+                    crate::a11y::keyboard(cell, ink.ink).into_any_element()
+                });
+                let empty = (line.len()..laid.across)
+                    .map(|at| beside(div(), [at, laid.across], opens, &ink).into_any_element());
+                let under = under.take_if(|_| opens).map(|under| {
                     div()
                         .px(px(16.))
                         .pb(px(16.))
+                        .when(laid.across > 1, |under| under.pt(px(12.)))
                         .flex()
                         .flex_col()
                         .gap(px(12.))
+                        .bg(ink.surface)
                         .children(under)
                 });
-                div()
-                    .id(SharedString::from(format!(
-                        "founding-product/{}",
-                        offered.id
-                    )))
-                    .flex_shrink_0()
-                    .when(open, |way| way.bg(ink.surface))
-                    .when(nth > 0, |way| way.border_t_1().border_color(ink.line))
-                    .child(crate::a11y::keyboard(row, ink.ink))
-                    .children(under)
+                let cells = div()
+                    .h(px(laid.line))
+                    .flex()
+                    .when(nth > 0, |line| line.border_t_1().border_color(ink.line))
+                    .children(cells.chain(empty));
+                div().flex_shrink_0().child(cells).children(under)
             })
             .collect();
         let list = div()
             .id("founding-choices")
-            .children(rows)
+            .children(lines)
             .children(missed(&shown, &query, cx, &ink));
         let later = attached.later();
         let without = later.filter(|later| !later.caption.is_empty());
@@ -872,7 +932,7 @@ impl LauncherLayer {
     }
 
     fn query(&self, choosing: &Choosing, cx: &App) -> String {
-        match self.choices.searched(choosing) {
+        match self.choices.laid(choosing).cut.is_some() {
             true => self.fields.search.state.read(cx).value().trim().to_owned(),
             false => String::new(),
         }
@@ -887,16 +947,24 @@ impl LauncherLayer {
         cx: &Context<Self>,
         ink: &Ink,
     ) -> AnyElement {
+        let cut = self.choices.laid(choosing).cut;
         let list = list
             .min_h_0()
+            .when_some(cut, |list, cut| list.max_h(px(cut)))
             .flex()
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.choices.scroll);
         let title = Words::as_is(choosing.input.title.clone());
         let list = crate::a11y::scrolls(list, role, title, ink.ink);
-        let searched = self.choices.searched(choosing);
-        let search = searched.then(|| self.search(window, cx, ink));
+        let list = div()
+            .relative()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(ducktape_host::render::scrollbar(&self.choices.scroll));
+        let search = cut.map(|_| self.search(choosing, window, cx, ink));
         let framed = div()
             .min_h_0()
             .flex()
@@ -905,17 +973,31 @@ impl LauncherLayer {
             .border_color(ink.strong)
             .children(search)
             .child(list);
+        let noted = Rc::new(Cell::new(px(0.)));
+        let under = under.map(|under| {
+            let noted = noted.clone();
+            let measured = canvas(
+                move |bounds, _, _| noted.set(bounds.size.height + px(UNDER_GAP)),
+                |_, _, _, _| {},
+            );
+            div()
+                .relative()
+                .flex_shrink_0()
+                .child(under)
+                .child(measured.absolute().size_full())
+        });
         let framed = div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .max_h_full()
+            .when(self.choices.room.is_none(), |framed| framed.invisible())
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(UNDER_GAP))
             .child(framed)
-            .children(under.map(|under| div().flex_shrink_0().child(under)));
+            .children(under);
         let least = match choosing.at_once() {
             true => PRODUCTS_LEAST,
             false => CHOICE_H * 2. + EDGES,
@@ -924,22 +1006,24 @@ impl LauncherLayer {
             .relative()
             .flex_1()
             .min_h(px(least))
-            .child(self.choices_room(cx))
             .child(framed)
+            .child(self.choices_room(noted, cx))
             .into_any_element()
     }
 
-    fn choices_room(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The room the choices have, less what stands under them, which is drawn and measured before it.
+    fn choices_room(&self, noted: Rc<Cell<Pixels>>, cx: &Context<Self>) -> impl IntoElement {
         let (this, known) = (cx.weak_entity(), self.choices.room);
         canvas(
             move |bounds, window, _| {
-                let room = Some(bounds.size.height);
-                if room == known {
+                let room = size(bounds.size.width, bounds.size.height - noted.get());
+                if Some(room) == known {
                     return;
                 }
-                window.on_next_frame(move |_, cx| {
+                window.on_next_frame(move |window, cx| {
                     let _ = this.update(cx, |this, cx| {
-                        this.choices.room = room;
+                        this.choices.room = Some(room);
+                        this.choices_moved(false, window, cx);
                         cx.notify();
                     });
                 });
@@ -950,12 +1034,81 @@ impl LauncherLayer {
         .size_full()
     }
 
-    fn search(&self, window: &Window, cx: &App, ink: &Ink) -> AnyElement {
+    /// Keeps what is open in sight, and gives the search the keys once as it comes up, unless something is open
+    /// already. Not in a narrow window, where a phone's keyboard would come up over the choices.
+    pub(super) fn choices_moved(
+        &mut self,
+        asks: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let choosing = match &self.founding.read(cx).get().stage {
+            Stage::Attached(attached) => attached.choosing.first().cloned(),
+            _ => None,
+        };
+        let Some(choosing) = choosing else {
+            return;
+        };
+        let query = self.query(&choosing, cx);
+        self.choices.follow(&choosing, &query, asks);
+        let searched = self.choices.laid(&choosing).cut.is_some();
+        let takes_the_keys = searched && choosing.opened().is_none() && !narrow(window);
+        if takes_the_keys && !std::mem::replace(&mut self.choices.took_the_keys, true) {
+            self.fields.search.focus(window, cx);
+        }
+    }
+
+    pub(super) fn enter_search(&self, cx: &mut App) {
+        let found = match &self.founding.read(cx).get().stage {
+            Stage::Attached(attached) => attached.choosing.first().and_then(|choosing| {
+                let query = self.query(choosing, cx);
+                let mut listed = choosing.listed().into_iter();
+                let found = listed.find(|offered| holds(offered, &query));
+                found.filter(|_| !query.is_empty())
+            }),
+            _ => None,
+        };
+        if let Some(found) = found.map(|found| found.id.clone()) {
+            self.choose(&found)(cx);
+        }
+    }
+
+    /// The keys a search has no use for move the choices under it, by whole lines.
+    fn moved_from_the_search(
+        &mut self,
+        pressed: &KeyDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scroll = &self.choices.scroll;
+        let page = (scroll.bounds().size.height / px(CHOICE_H)).floor().max(1.);
+        let lines = match pressed.keystroke.key.as_str() {
+            _ if pressed.keystroke.modifiers.modified() => return,
+            "up" => -1.,
+            "down" => 1.,
+            "pageup" => -page,
+            "pagedown" => page,
+            _ => return,
+        };
+        let to = scroll.offset().y - px(lines * CHOICE_H);
+        let to = to.clamp(-scroll.max_offset().y, px(0.));
+        scroll.set_offset(point(px(0.), to));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn search(
+        &self,
+        choosing: &Choosing,
+        window: &Window,
+        cx: &Context<Self>,
+        ink: &Ink,
+    ) -> AnyElement {
         let field = &self.fields.search;
         let input = field.input(
             "founding-search",
             TextField {
-                label: say!(Tongue::of(cx), search),
+                label: searches(choosing, Tongue::of(cx)),
                 hint: None,
                 private: false,
                 error: None,
@@ -974,7 +1127,8 @@ impl LauncherLayer {
             .border_b_1()
             .border_color(ink.line)
             .child(on_the_line(icon("icons/search.svg", ink.muted)))
-            .child(div().flex_1().min_w_0().child(input));
+            .child(div().flex_1().min_w_0().child(input))
+            .on_key_down(cx.listener(Self::moved_from_the_search));
         crate::a11y::around_field(row, field.focused(window, cx), ink.ink).into_any_element()
     }
 }
@@ -1062,12 +1216,20 @@ fn under_way(id: &'static str, said: Words, ink: &Ink) -> AnyElement {
         .into_any_element()
 }
 
-fn shown<'a>(choosing: &'a Choosing, query: &str) -> Vec<&'a Choice> {
+pub(super) fn searches(choosing: &Choosing, t: Tongue) -> Words {
+    say!(t, search_all_count, count = choosing.listed().len())
+}
+
+fn holds(offered: &Choice, query: &str) -> bool {
     let query = query.to_lowercase();
     let holds = |text: &str| text.to_lowercase().contains(&query);
+    holds(&offered.title) | holds(&offered.caption)
+}
+
+fn shown<'a>(choosing: &'a Choosing, query: &str) -> Vec<&'a Choice> {
     let found = choosing.listed().into_iter().filter(|offered| {
         let open = choosing.opened() == Some(offered.id.as_str());
-        open | holds(&offered.title) | holds(&offered.caption)
+        open | holds(offered, query)
     });
     found.collect()
 }
@@ -1081,6 +1243,21 @@ fn missed(shown: &[&Choice], query: &str, cx: &App, ink: &Ink) -> Option<Div> {
     })
 }
 
+/// A cell of a line of choices, the `at`th from its left of so many as wide as it. What the choice beside it opened
+/// stands right under the line, so the cell is closed off from it.
+fn beside<E: Styled + FluentBuilder>(
+    cell: E,
+    [at, across]: [usize; 2],
+    closed_off: bool,
+    ink: &Ink,
+) -> E {
+    cell.w(relative(1. / across as f32))
+        .flex_none()
+        .border_color(ink.line)
+        .when(at > 0, |cell| cell.border_l_1())
+        .when(closed_off, |cell| cell.border_b_1())
+}
+
 fn product_row(offered: &Choice, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!(
@@ -1088,8 +1265,6 @@ fn product_row(offered: &Choice, pick: impl Fn(&mut App) + 'static, ink: &Ink) -
             offered.id
         )))
         .aria_description(offered.caption.clone())
-        .h(px(PRODUCT_H))
-        .flex_shrink_0()
         .px(px(16.))
         .flex()
         .items_center()
@@ -1193,7 +1368,7 @@ fn option(
 
 #[cfg(test)]
 mod tests {
-    use super::{Attached, Choice, Input, InputKind, NodeAt, Progress, Stage, Waiting};
+    use super::{Attached, CHOICE_H, Choice, Input, InputKind, NodeAt, Progress, Stage, Waiting};
     use crate::shell::entities::{Entities, Screen};
     use crate::shell::layers::tests::{Seed, WINDOW, drawn, named, open_console, press};
     use ducktape_host::session::{Founded, FoundingState, Heard, Part, Step};
@@ -1486,9 +1661,10 @@ mod tests {
         };
         let shown = ask(numbered(4, None), 1, &mut native);
         assert!(named(&shown, "Way 2"), "{shown:?}");
-        assert!(!named(&shown, "Search"), "{shown:?}");
+        assert!(!shown.iter().any(|(role, ..)| role == "TextInput"));
         let shown = ask(numbered(60, None), 2, &mut native);
-        assert!(at(&shown, "Search").1 <= at(&shown, "Way 1").0, "{shown:?}");
+        let (search, first) = (at(&shown, "Search all 59"), at(&shown, "Way 1"));
+        assert!(search.1 <= first.0, "{shown:?}");
         let typed = |text: &str, native: &mut VisualTestContext| {
             native.update(|window, cx| {
                 launcher.update(cx, |launcher, cx| {
@@ -1528,6 +1704,121 @@ mod tests {
             attached.choosing[0].chosen.clone()
         });
         assert_eq!(chosen, ["Way 2"], "an arrow moves a choice made for them");
+    }
+
+    #[gpui_kit::test]
+    fn choices_stand_side_by_side_before_any_of_them_is_out_of_sight(cx: &mut TestAppContext) {
+        use gpui_kit::size;
+        let (app, _, _, mut native) = open_console(founding(), cx);
+        let mut attached = pond();
+        attached.accept(heard(1, numbered(30, None)));
+        let asked = Stage::Attached(Box::new(attached.clone()));
+        let columns = |shown: &Drawn| {
+            let ways = shown.iter().filter(|(_, name, _)| name.starts_with("Way "));
+            let ways: Vec<[f32; 4]> = ways.map(|(.., bounds)| *bounds).collect();
+            let abreast = ways.iter().filter(|way| way[1] == ways[0][1]).count();
+            let lowest = ways.iter().map(|way| way[3]).fold(0., f32::max);
+            (ways.len(), abreast, lowest)
+        };
+        let shown = show(asked.clone(), &app, &mut native);
+        let (ways, abreast, lowest) = columns(&shown);
+        assert_eq!((ways, abreast), (29, 3), "{shown:?}");
+        assert!(lowest <= at(&shown, "Choose later").0, "{shown:?}");
+        assert!(!named(&shown, "Search all 29"), "{shown:?}");
+
+        press("Way 5", &mut native);
+        attached.choosing[0].sent = Some("Way 5".into());
+        attached.accept(heard(2, input("Its key", "Paste it", InputKind::Secret)));
+        let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
+        let key = at(&shown, "Its key");
+        for (above, below) in [("Way 4", "Way 7"), ("Way 6", "Way 9")] {
+            assert!(at(&shown, above).1 <= key.0, "{above} in {shown:?}");
+            assert!(key.1 <= at(&shown, below).0, "{below} in {shown:?}");
+        }
+
+        native.simulate_resize(size(px(390.), px(844.)));
+        let shown = show(asked, &app, &mut native);
+        let (_, abreast, _) = columns(&shown);
+        assert_eq!(abreast, 1, "{shown:?}");
+        assert!(named(&shown, "Search all 29"), "{shown:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_list_that_goes_on_shows_it_at_every_size_and_the_keys_move_it(cx: &mut TestAppContext) {
+        use gpui_kit::{Bounds, size};
+        let (app, _, root, mut native) = open_console(founding(), cx);
+        let launcher = root.read_with(&native, |root, _| root.launcher().clone());
+        let scroll = launcher.read_with(&native, |launcher, _| launcher.choices.scroll.clone());
+        let asked = |seen: u64, ways: usize| {
+            let mut attached = pond();
+            attached.accept(heard(seen, numbered(ways, None)));
+            Stage::Attached(Box::new(attached))
+        };
+        let shows_a_bar = |native: &mut VisualTestContext| {
+            let list = scroll.bounds();
+            let strip = point(list.right() - px(16.), list.top());
+            let strip = Bounds::from_corners(strip, list.bottom_right());
+            native.update(|window, _| {
+                let strip = strip.scale(window.scale_factor());
+                let quads = window.painted_quads();
+                quads.iter().any(|quad| {
+                    strip.contains(&quad.bounds.origin) && strip.contains(&quad.bounds.center())
+                })
+            })
+        };
+        let ends_in_a_line = || {
+            let foot = scroll.bounds().bottom() - scroll.offset().y;
+            let mut lines = (0..200).map_while(|nth| scroll.bounds_for_item(nth));
+            lines.any(|line| (line.top() + px(8.)..line.bottom() - px(8.)).contains(&foot))
+        };
+        show(asked(1, 4), &app, &mut native);
+        assert!(!shows_a_bar(&mut native), "all of them are in sight");
+        for (wide, high) in [(390., 844.), (640., 480.), (1440., 900.), (960., 604.)] {
+            native.simulate_resize(size(px(wide), px(high)));
+            for ways in [100, 75, 60] {
+                let seen = (wide + high) as u64 + ways as u64;
+                show(asked(seen, ways), &app, &mut native);
+                let at = format!("{ways} at {wide}x{high}");
+                assert!(scroll.max_offset().y > px(0.), "{at} all fit");
+                assert!(ends_in_a_line(), "{at}: the box ends where a line does");
+                assert!(shows_a_bar(&mut native), "{at}: no bar");
+            }
+        }
+        for (key, to) in [
+            ("down", 1.),
+            ("down", 2.),
+            ("up", 1.),
+            ("up", 0.),
+            ("up", 0.),
+        ] {
+            native.simulate_keystrokes(key);
+            drawn(&mut native);
+            assert_eq!(scroll.offset().y, px(-to * CHOICE_H), "after {key}");
+        }
+        native.simulate_keystrokes("pagedown");
+        drawn(&mut native);
+        assert!(scroll.offset().y < px(-CHOICE_H) && ends_in_a_line());
+    }
+
+    #[gpui_kit::test]
+    fn what_is_typed_as_the_choices_come_up_finds_one_and_enter_opens_it(cx: &mut TestAppContext) {
+        let (app, _, root, mut native) = open_console(founding(), cx);
+        let mut attached = pond();
+        attached.accept(heard(1, numbered(60, None)));
+        show(Stage::Attached(Box::new(attached)), &app, &mut native);
+        native.simulate_keystrokes("enter");
+        assert_eq!(sent(&app, &native), None, "nothing was looked for");
+        native.simulate_input("way 42");
+        native.simulate_keystrokes("enter");
+        assert_eq!(sent(&app, &native).as_deref(), Some("Way 42"));
+        let launcher = root.read_with(&native, |root, _| root.launcher().clone());
+        native.simulate_keystrokes("tab");
+        app.net.founding.update(&mut native, |_, cx| cx.notify());
+        drawn(&mut native);
+        native.update(|window, cx| {
+            let search = &launcher.read(cx).fields.search;
+            assert!(!search.focused(window, cx), "the keys were taken back");
+        });
     }
 
     #[gpui_kit::test]

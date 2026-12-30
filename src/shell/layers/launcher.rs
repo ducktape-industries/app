@@ -503,10 +503,10 @@ impl LauncherLayer {
                 cx,
             ),
             search: NativeInput::new(
-                say!(t, search),
+                Words::default(),
                 false,
                 founding_typed,
-                unentered,
+                |this, cx| this.enter_search(cx),
                 window,
                 cx,
             ),
@@ -758,10 +758,11 @@ impl LauncherLayer {
         }
         if let Some(choosing) = attached.choosing.first() {
             if self.choices.asked_afresh(choosing) {
+                let searches = founding::searches(choosing, Tongue::of(cx));
                 self.fields.search.wipe(window, cx);
+                self.fields.search.hint(searches, window, cx);
             }
-            let query = self.fields.search.state.read(cx).value().trim().to_owned();
-            self.choices.follow(choosing, &query, asks);
+            self.choices_moved(asks, window, cx);
         }
         if !asks {
             return;

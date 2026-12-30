@@ -907,6 +907,12 @@ fn bar_over_the_home_bar(
     (div().absolute().inset_0().bottom(under).child(bar)).into_any_element()
 }
 
+/// The bar of a box the app itself draws, over the right edge of what holds it: there for as long as the box holds more
+/// than it shows, under a finger too, so that this is seen wherever the box's edge falls.
+pub fn scrollbar(handle: &ScrollHandle) -> impl IntoElement {
+    bar(handle, gpui_base::ScrollbarAxis::Vertical).mode(gpui_base::ScrollbarMode::Always)
+}
+
 pub(crate) fn bar(
     handle: &(impl gpui_base::ScrollbarHandle + Clone),
     axis: gpui_base::ScrollbarAxis,

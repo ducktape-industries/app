@@ -137,6 +137,17 @@ impl NativeInput {
         }
     }
 
+    pub(in crate::shell) fn hint(
+        &self,
+        placeholder: Words,
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+    ) {
+        self.state.update(cx, |state, cx| {
+            state.set_placeholder(placeholder, window, cx)
+        });
+    }
+
     pub(in crate::shell) fn focus(&self, window: &mut Window, cx: &mut gpui_kit::App) {
         self.state.update(cx, |state, cx| state.focus(window, cx));
     }
