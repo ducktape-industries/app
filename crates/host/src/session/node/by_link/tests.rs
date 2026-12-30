@@ -257,8 +257,19 @@ fn a_device_is_inside_once_it_is_let_in_and_linked_and_asks_from_outside_once_it
     assert_eq!(on_its_way.link, Link::Unheard, "nothing links with it yet");
     let barred = vec![(introducer().at, Unmet::Undialed { inside: false })];
     let barred = device.comes_to(Reaching::Unmet(barred), cx);
-    assert!(!barred.unreached.is_empty());
-    assert_eq!(barred.link, Link::Disconnected(barred.unreached));
+    assert_eq!(barred.link, Link::Away(Silence::Barred));
+    assert_eq!(barred.direct, Some(Direct::Barred));
+    let tried_again = device.comes_to(Reaching::Seeking, cx);
+    assert_eq!(tried_again.link, Link::Away(Silence::Barred), "why stands");
+    let offline = device.comes_to(Reaching::Offline, cx);
+    assert_eq!(offline.link, Link::Away(Silence::Offline));
+    let turned_down = Link::Disconnected(phrase!(node_turned_this_device_down));
+    let declined = Reaching::Unmet(vec![(introducer().at, Unmet::Declined)]);
+    for now in [Reaching::Named, declined] {
+        assert_eq!(device.comes_to(now, cx).link, turned_down);
+    }
+    let never_began = device.comes_to(Reaching::Unstarted(Phrase::as_is("no socket")), cx);
+    assert!(never_began.link.given_up(), "{:?}", never_began.link);
     assert_eq!(polled.get(), 0);
     let inside = device.comes_to(Reaching::Linked, cx);
     assert_eq!(device.account(cx).0.coming_in, ComingIn::Done);

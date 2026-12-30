@@ -24,6 +24,18 @@ fn names_a_computer(now: &Reaching) -> bool {
     matches!(now, Reaching::Named | Reaching::Carried | Reaching::Linked)
 }
 
+/// Why the way of a device that an account let in goes on only once its person asks: the network's computers turned it
+/// down, or it never began.
+fn ended(now: &Reaching, network: &Phrase) -> Option<Phrase> {
+    let is_turned_down = match now {
+        Reaching::Named => true,
+        Reaching::Unmet(steps) => steps.iter().any(|(_, step)| *step == Unmet::Declined),
+        Reaching::Unstarted(_) => return Some(reach::unreached(now, network)),
+        _ => false,
+    };
+    is_turned_down.then_some(phrase!(node_turned_this_device_down))
+}
+
 impl Session {
     /// Whether the attempt goes by what the network's introducer says, and asks its node nothing.
     pub(super) fn goes_by_its_link(&mut self, origin: &str, cx: &mut Context<Self>) -> bool {
@@ -133,34 +145,47 @@ impl Session {
         self.follow_direct(cx);
     }
 
-    /// This device's reach to the network it is outside of has come to `now`. One that an account let in is on its way
-    /// there until a computer of the network links with it.
+    /// This device's reach to the network it is outside of has come to `now`.
     pub(super) fn outside_moved(&mut self, now: &Reaching, cx: &mut Context<Self>) {
         let url = self.state.connected_rpc.clone();
         let is_let_in = by_link::told(&url).is_none();
-        if is_let_in && *now == Reaching::Linked {
-            return self.comes_inside(cx);
+        if is_let_in {
+            return self.comes_nearer(now, cx);
         }
-        let is_turned_down = is_let_in && *now == Reaching::Named;
-        let why = match is_turned_down {
-            true => phrase!(node_turned_this_device_down),
-            false => reach::unreached(now, &self.network_at(&url, cx)),
+        let why = reach::unreached(now, &self.network_at(&url, cx));
+        let link = match why.is_empty() {
+            true => Link::Connected,
+            false => Link::Disconnected(why),
         };
-        let link = match (why.is_empty(), is_let_in) {
-            (false, _) => Link::Disconnected(why),
-            (true, true) => Link::Unheard,
-            (true, false) => Link::Connected,
-        };
-        self.stands(link, cx);
+        self.stands(link, None, cx);
     }
 
-    /// How the network this device is outside of answers it from here on.
-    fn stands(&mut self, link: Link, cx: &mut Context<Self>) {
+    /// An account let this device in, and its way to a computer of the network has come to `now`: what keeps that shut is
+    /// said as on a device that was inside before.
+    fn comes_nearer(&mut self, now: &Reaching, cx: &mut Context<Self>) {
+        if *now == Reaching::Linked {
+            return self.comes_inside(cx);
+        }
+        let network = self.network_at(&self.state.connected_rpc, cx);
+        if let Some(why) = ended(now, &network) {
+            return self.stands(Link::Disconnected(why), None, cx);
+        }
+        let direct = Direct::of(now, &network);
+        let link = match &direct {
+            Direct::Opening if self.state.link.silence().is_none() => Link::Unheard,
+            Direct::Offline => Link::Away(Silence::Offline),
+            direct => Link::Away(self.silence(Some(direct), cx)),
+        };
+        self.stands(link, Some(direct), cx);
+    }
+
+    /// How the network this device is outside of answers it from here on, and how far its own link there has come.
+    fn stands(&mut self, link: Link, direct: Option<Direct>, cx: &mut Context<Self>) {
         let answers_again = self.state.link != Link::Connected && link == Link::Connected;
         let another_is_tried = self.tried.is_some();
         self.edit(
             |state| {
-                state.direct = None;
+                state.direct = direct;
                 if !another_is_tried {
                     state.unreached = link.lost().unwrap_or_default();
                 }
@@ -178,7 +203,7 @@ impl Session {
     /// and its views are on it.
     fn comes_inside(&mut self, cx: &mut Context<Self>) {
         let origin = self.state.connected_rpc.clone();
-        self.stands(Link::Connected, cx);
+        self.stands(Link::Connected, None, cx);
         let seat = self.keys.of(&self.state.chain, &self.state.network);
         let client = self.account.update(cx, |account, cx| {
             account.client().connects_anew();
@@ -295,7 +320,7 @@ impl Session {
                     unreached if unreached.is_empty() => why,
                     unreached => unreached,
                 };
-                self.stands(Link::Disconnected(why), cx);
+                self.stands(Link::Disconnected(why), None, cx);
             }
             Err(why) => {
                 let why = why.english();

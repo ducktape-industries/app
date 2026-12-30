@@ -2263,18 +2263,25 @@ impl Session {
         }
     }
 
-    /// `link` with why the node is silent, as this device's own way to it tells that: what it came to last stands while
-    /// it is tried again.
+    /// `link` with why the node is silent, as this device's own way to it tells that.
     fn explained(&self, link: Link, cx: &gpui_kit::App) -> Link {
-        if link != Link::Away(Silence::Unexplained) {
-            return link;
+        match link {
+            Link::Away(Silence::Unexplained) => {
+                Link::Away(self.silence(self.state.direct.as_ref(), cx))
+            }
+            link => link,
         }
+    }
+
+    /// Why the node is silent, as this device's `direct` way to it tells that: what it came to last stands while it is
+    /// tried again.
+    fn silence(&self, direct: Option<&Direct>, cx: &gpui_kit::App) -> Silence {
         let known = self
             .state
             .link
             .silence()
             .filter(|known| **known != Silence::Offline);
-        Link::Away(match &self.state.direct {
+        match direct {
             Some(Direct::Absent) => Silence::Absent {
                 answered: self.last_answered(cx),
             },
@@ -2282,7 +2289,7 @@ impl Session {
             Some(Direct::Unlisted) => Silence::Unlisted,
             Some(Direct::Opening) => known.cloned().unwrap_or_default(),
             Some(Direct::Open | Direct::Offline | Direct::Failed(_)) | None => Silence::Unexplained,
-        })
+        }
     }
 
     /// The wall second the node in hand last answered this device: in this run of the app, else as the one before left it.
