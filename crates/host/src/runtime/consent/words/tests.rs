@@ -287,6 +287,14 @@ fn every_account_a_revoke_names_stays_on_its_card() {
 }
 
 #[test]
+fn the_space_a_warning_sets_between_two_names_stays() {
+    let line = say![Value::Account(7), " ", Value::Account(12)];
+    let takes = Takes::Away(Description::warning([("en", vec![line])]));
+    let words = signing("identity", None, "identity", &[1]).words(None, &read(takes), &names());
+    assert_eq!(words.said(Tongue::ENGLISH).clone().head, "ada scout");
+}
+
+#[test]
 fn a_warning_nothing_can_be_read_of_says_so_and_shows_the_op() {
     let blank = vec![say!["\u{202e}\n"], say!["It cannot be undone."]];
     let blank = Takes::Away(Description::warning([("en", blank)]));
@@ -491,15 +499,23 @@ fn a_description_reads_as_its_title_then_its_fields() {
     assert_eq!(shown(Value::bytes(&[])), "0 bytes");
     let both = Value::List(vec![Value::Account(7), Value::Account(9)]);
     assert_eq!(shown(both), "ada, #9");
-    let long = shown(Value::text("x".repeat(400)));
+    let long = shown(Value::text("x".repeat(MAX_VALUE + 1)));
     assert_eq!(long, format!("{}…", "x".repeat(MAX_VALUE)));
+    let note = "Whoever has the link reads it. ".repeat(18);
+    assert_eq!(shown(Value::text(note.trim_end())), note.trim_end());
+    let long = shown(Value::text("링크가 있는 ".repeat(90)));
+    assert_eq!(long, format!("{}링크가…", "링크가 있는 ".repeat(85)));
+    let long = shown(Value::text("가".repeat(MAX_VALUE + 1)));
+    assert_eq!(long, format!("{}…", "가".repeat(MAX_VALUE)));
+    let lines = shown(Value::text("开放到一月六日。\n\n \n之后关闭\n· 三天"));
+    assert_eq!(lines, "开放到一月六日。 之后关闭 · 三天");
     let forged = "a\nb\u{202e}c\u{2029}";
     let said = operation_of(Description {
         title: forged.into(),
         fields: vec![field(forged, Value::text(forged))],
     });
-    assert_eq!(said.0, "a bc");
-    assert_eq!(super::tests::shown(&said.1), [("a bc", "a bc")]);
+    assert_eq!(said.0, "a · bc");
+    assert_eq!(super::tests::shown(&said.1), [("a · bc", "a · bc")]);
     let sentences = "Crosspond needs this to do its work.\n\nLet it run.";
     let said = operation_of(Description {
         title: sentences.into(),

@@ -12,6 +12,7 @@ use super::is_in_office;
 use crate::backend::guard::{self, By};
 use crate::locale::{InEach, Phrase, Tongue, Words};
 use crate::runtime::devices::{Device, Grantee};
+use crate::runtime::kernel;
 use confirming_trait::Said;
 use view_wire::methods::PersonCheck;
 
@@ -435,12 +436,12 @@ struct Told {
 }
 
 impl Told {
-    /// In the target's own words, where it has some. The op is the view's, so what they quote of it is [`clip`]ped.
+    /// In the target's own words, where it has some. The op is the view's, so what they quote of it is cut ([`on_a_line`]).
     fn worded(t: Tongue, read: &Read, names: &Names) -> Option<Self> {
         let words = read.worded(t)?;
         let shown = |text: &String| Words::as_is(clip(text));
         let mut facts: Vec<Fact> = (words.facts.iter())
-            .map(|said| fact(shown(&said.label), shown(&said.value)))
+            .map(|said| fact(shown(&said.label), in_whole(&said.value)))
             .collect();
         if !words.is_whole {
             facts.extend(fields(t, read, names));
@@ -529,7 +530,7 @@ fn taken(takes: &Takes, t: Tongue, names: &Names) -> Option<(Words, Words)> {
 }
 
 /// The fields of the target's description of the op, a row each. The op is the view's: every label and value is
-/// [`clip`]ped.
+/// cut ([`on_a_line`]).
 fn fields(t: Tongue, read: &Read, names: &Names) -> Vec<Fact> {
     let filled: BTreeMap<usize, u32> = read.filled.iter().copied().collect();
     let described = read
@@ -539,7 +540,7 @@ fn fields(t: Tongue, read: &Read, names: &Names) -> Vec<Fact> {
     let row = |(at, field): (usize, &describe::Field)| {
         let shown = match filled.get(&at) {
             Some(step) => say!(t, result_of_step_step, step = step + 1),
-            None => Words::as_is(clip(&value(&field.value, t, names))),
+            None => in_whole(&value(&field.value, t, names)),
         };
         Fact {
             mono: is_identifier(&field.value),
@@ -900,22 +901,47 @@ pub fn outside_grant(session: &str, (name, what): (Phrase, Phrase)) -> InEach<Ca
     })
 }
 
-const MAX_VALUE: usize = 160;
+/// The letters of a head, a label or a name.
+const MAX_NAMED: usize = 160;
+/// The letters of a value: a note to whoever approves is read to its end.
+const MAX_VALUE: usize = 600;
 
 const BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+/// What a line ends in when the next goes on as a sentence of its own.
+const ENDS: [char; 10] = ['.', '!', '?', ',', ':', ';', '…', '。', '！', '？'];
 
-/// On one line, a space where a line broke: two sentences on two lines never run into one word.
 pub(super) fn clip(text: &str) -> String {
-    let lines: Vec<&str> = (text.split(BREAKS))
-        .filter(|line| !line.is_empty())
-        .collect();
-    let text: String = (lines.join(" ").chars())
-        .filter(super::super::kernel::plain)
-        .collect();
-    match text.char_indices().nth(MAX_VALUE) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text,
+    on_a_line(text, MAX_NAMED)
+}
+
+/// A value, as far as a card shows one.
+fn in_whole(text: &str) -> Words {
+    Words::as_is(on_a_line(text, MAX_VALUE))
+}
+
+/// On one line, where two lines never run into one: a dot between them, unless the first ends as a sentence does or the
+/// next brings its own. What is longer than `most` ends after a whole word, unless one word is more than half of it.
+fn on_a_line(text: &str, most: usize) -> String {
+    let mut said = String::new();
+    let mut ended_in = None;
+    for line in text.split(BREAKS) {
+        let line: String = line.chars().filter(kernel::plain).collect();
+        let ends_in = line.trim_end().chars().next_back();
+        said.push_str(match ended_in {
+            None => "",
+            Some(_) if ends_in.is_none() => continue,
+            Some(end) if ENDS.contains(&end) || line.trim_start().starts_with('·') => " ",
+            Some(_) => " · ",
+        });
+        said.push_str(&line);
+        ended_in = ends_in;
     }
+    let Some((end, next)) = said.char_indices().nth(most) else {
+        return said;
+    };
+    let kept = &said[..end];
+    let after_a_word = (kept.rfind(' ')).filter(|space| next != ' ' && space * 2 > end);
+    format!("{}…", kept[..after_a_word.unwrap_or(end)].trim_end())
 }
 
 fn value(shown: &describe::Value, t: Tongue, names: &Names) -> String {
