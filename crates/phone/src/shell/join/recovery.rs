@@ -115,14 +115,11 @@ impl Join {
         let places = self.recovery.places.read(cx);
         let sheet = places.sheet(window, cx);
         let unsent = (!account.error.is_empty()).then(|| account.error.clone());
-        let problem = sheet.problem().or(unsent).map(|said| said.said(t));
-        let (above_the_keys, under_the_words) = match sheet.keys {
-            Some(_) => (Some(self.over_the_keys(&sheet, problem, palette, cx)), None),
-            None => (
-                None,
-                problem.map(|problem| says_what_is_wrong(problem, palette)),
-            ),
-        };
+        let problem = sheet
+            .problem()
+            .or(unsent)
+            .map(|said| says_what_is_wrong(said.said(t), palette));
+        let offered = sheet.offered();
         let header = header(session, palette, cx);
         let mut add = button(
             "join/recover-submit",
@@ -178,11 +175,16 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(asked)
             .child(self.places_sheet(&sheet, palette, cx))
-            .children(under_the_words)
-            .child(add.w_full())
             .child(other_paper.w_full());
+        let submit = div()
+            .flex_none()
+            .px(px(look::GUTTER))
+            .py(px(look::gap::XS))
+            .child(add.w_full());
         self.page("join/recovering", named, header, form, palette)
-            .children(above_the_keys)
+            .children(problem)
+            .children((!offered.is_empty()).then(|| self.offers(offered, palette, cx)))
+            .child(submit)
     }
 
     fn page(
@@ -201,7 +203,7 @@ impl Join {
             .flex()
             .flex_col()
             .child(header)
-            .child(page.flex_1().child(body))
+            .child(page.flex_1().min_h(px(look::HIT)).child(body))
             .child(look::brings_the_typed_field_into_sight(&self.recovery.page))
     }
 
@@ -271,13 +273,7 @@ impl Join {
             .children(columns)
     }
 
-    fn over_the_keys(
-        &self,
-        sheet: &Sheet,
-        problem: Option<Words>,
-        palette: Palette,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn offers(&self, offered: &[&'static str], palette: Palette, cx: &Context<Self>) -> Div {
         let strip = div()
             .min_h(px(look::HIT))
             .flex_none()
@@ -286,14 +282,6 @@ impl Join {
             .items_center()
             .border_t_1()
             .border_color(palette.border());
-        let offered = sheet.offered();
-        if offered.is_empty() {
-            let problem = problem.map(|problem| says_what_is_wrong(problem, palette));
-            return strip
-                .px(px(look::GUTTER))
-                .py(px(look::gap::XS))
-                .children(problem);
-        }
         strip.children(offered.iter().enumerate().map(|(nth, word)| {
             let ids = [
                 "join/recover-offered-1",
@@ -458,18 +446,22 @@ fn word_cell(nth: usize, word: &str, palette: Palette) -> Stateful<Div> {
 }
 
 fn says_what_is_wrong(problem: Words, palette: Palette) -> Stateful<Div> {
-    a11y::live(
-        div().id("join/problem"),
+    let alert = a11y::scrolls(
+        div().id("join/problem").min_h_0().overflow_y_scroll(),
         Role::Alert,
-        Live::Assertive,
         problem.clone(),
+        palette.foreground(),
     )
     .debug_selector(|| "join/problem".to_owned())
+    .aria_value(SharedString::from(problem.clone()))
     .child(
         palette
             .text(look::SECONDARY, FontWeight::NORMAL, palette.danger())
+            .px(px(look::GUTTER))
+            .py(px(look::gap::XS))
             .child(problem),
-    )
+    );
+    Patch::default().live(Live::Assertive).on(alert)
 }
 
 #[cfg(test)]
@@ -595,6 +587,78 @@ mod tests {
             Some(&SoftKeyboard::Hide),
             "every word is in and the keyboard still covers the button"
         );
+    }
+
+    fn above_the_keys(paper: &str, width: f32, height: f32, points: u64, cx: &mut TestAppContext) {
+        use ducktape_host::session::TextSize;
+        use gpui_kit::{TouchEvent, TouchPhase, size};
+
+        let (join, shared, cx) = typing_the_words(cx);
+        shared.account.update(cx, |account, _| {
+            let chain = account.seat().chain().to_owned();
+            account.seed_network("", &chain, "")
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let words = paper.split_whitespace().count();
+        if words == 24 {
+            press(cx, "join/recover-other-paper");
+        }
+        let (before, word) = paper.rsplit_once(' ').expect("a last word");
+        let (first, penultimate) = before.rsplit_once(' ').expect("a word before it");
+        write(&join, first, cx);
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.update(|window, cx| {
+            cx.set_global(TextSize::of_points(Some(points)));
+            window.refresh();
+        });
+        cx.run_until_parked();
+        for letter in penultimate.chars() {
+            cx.simulate_keystrokes(&letter.to_string());
+        }
+        cx.simulate_keystrokes("space x x");
+        cx.run_until_parked();
+        let problem = cx.debug_bounds("join/problem").expect("the wrong word");
+        let add = cx.debug_bounds("join/recover-submit").expect("add");
+        assert!(problem.size.height > px(0.) && problem.bottom() <= add.top());
+        cx.simulate_keystrokes("backspace backspace");
+        for letter in word.chars() {
+            cx.simulate_keystrokes(&letter.to_string());
+        }
+        cx.run_until_parked();
+        let last = words - 1;
+        assert_eq!(sheet(&join, cx).keys, Some(last));
+        assert_eq!(typed(&join, cx), paper);
+        assert!(cx.debug_bounds("join/problem").is_none());
+        let field = cx.debug_bounds(PLACE_IDS[last]).expect("the last place");
+        let add = cx.debug_bounds("join/recover-submit").expect("add");
+        assert!(field.top() >= px(look::HEADER) && field.bottom() <= add.top());
+        assert!(add.bottom() <= px(height));
+        assert!(add.left() >= px(0.) && add.right() <= px(width));
+        assert!(add.size.height >= px(look::HIT));
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            cx.simulate_event(TouchEvent {
+                phase,
+                position: add.center(),
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+        assert!(busy(&shared, cx) || !refused(&shared, cx).is_empty());
+        press(cx, "back");
+    }
+
+    #[gpui_kit::test]
+    fn the_twelfth_word_needs_no_return_to_reach_add(cx: &mut TestAppContext) {
+        above_the_keys(PAPER, 402., 478., 17, cx);
+    }
+
+    #[gpui_kit::test]
+    fn an_older_paper_with_large_letters_leaves_add_in_reach(cx: &mut TestAppContext) {
+        let paper = "legal winner thank year wave sausage worth useful \
+                     legal winner thank year wave sausage worth useful \
+                     legal winner thank year wave sausage worth title";
+        above_the_keys(paper, 320., 300., 33, cx);
     }
 
     #[gpui_kit::test]
