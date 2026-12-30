@@ -96,9 +96,12 @@ reader key in them, which reads as the account and signs nothing for it:
   once, when all of it came or its some thirty seconds ran out, so whatever the extension waits for holds it back.
   What was said sealed reaches the network as bytes, so the extension opens it itself, with what the view that reads
   there lent this phone once it had (`contract::Lending`, kept by `crates/wake`'s `lent.rs`). Of a conversation that
-  is a reader of its group, which opens what is said until the conversation's keys next change and signs nothing; of a
-  mail address it is the key its mail is sealed to, which Email lends whole for all the addresses its person reads and
-  takes back for one they read no more, and a mail's notice then names its writer over the subject and the first words. Where nothing lent opens it, the notice stands in the network's words. Each is kept for the account it
+  is a reader of its group, which opens what is said until the conversation's keys next change and signs nothing. Of
+  whatever a program keeps by `encryption`, a mail address among it, it is the newest key of each thing its person
+  opens: the program at that role lends them all at once and takes back that of a thing they open no more, and the
+  notice names the program whose lent keys open it. Of a mail address that has not moved there it is the address's
+  own key, which the Email its network runs lends. A mail's notice then names its writer over the subject and the
+  first words. Where nothing lent opens it, the notice stands in the network's words. Each is kept for the account it
   was lent to, which may be before that account enrolled, until the registrar finds the device is another account
   there or the network gone from its list. Readers stand in the same Keychain group, which a phone opens from its
   first unlock after a restart on. One that takes an answer has a reply field: the app sends what is typed

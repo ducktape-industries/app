@@ -12,6 +12,7 @@ use abi::{BlobId, HashKind, ProgramId};
 use conversations::{Block as Paragraph, SealedPost, group_id};
 use ducktape_locale::{Phrase, Words as Spoken};
 use email_contract::{Envelope, Keyring, Noted, Person, Sender};
+use encryption_contract::Noted as Entered;
 use futures::SinkExt as _;
 use mls_keys::mls_member::Member;
 use noded_client::wire::{self, Ask, Change as Block, Status};
@@ -22,6 +23,7 @@ use notifications_contract::{
 use push_contract::{Enrolled, Reads, SaidBy};
 use store::PageResponse;
 use store::progress::{LinkProgress, Progress, ProgressAsk};
+use thing_keys::{At, Lent, ThingKey, notice_of};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -1204,7 +1206,7 @@ fn mailed(first_words: &str) -> Open<Answered> {
         address: ADDRESS,
         mail: [7; 32],
     };
-    let to = mail::sealing::Mailbox {
+    let to = mail::sealing::To::Mailbox {
         key: 3,
         public: &mail::sealing::public_of([2; 32]),
     };
@@ -1259,6 +1261,76 @@ async fn lends_its_key(items: &dyn Items) {
     let lent_as = mls_keys::keys_of(email_contract::PROGRAM);
     let lent = lend(items, CHAIN, 18, &lent_as, keys.ok()).await;
     lent.unwrap();
+}
+
+const LEDGER: &str = "org/ledger";
+const ENCRYPTION: &str = "org/encryption";
+const BOOKS_KEY: [u8; 32] = [4; 32];
+
+fn entered(text: &str) -> Open<Answered> {
+    let at = At {
+        network: b"net",
+        bound_to: LEDGER,
+        kind: "book",
+        id: "7",
+        version: 2,
+    };
+    let said = thing_keys::Words {
+        by: None,
+        text: text.into(),
+    };
+    let key = ThingKey::new(BOOKS_KEY);
+    let bytes = key.encrypt(&at, &notice_of("entry/12"), &said.to_plain(), [1; 24]);
+    let entered = Entered {
+        by: ENCRYPTION.into(),
+        kind: "book".into(),
+        id: "7".into(),
+        item: "entry/12".into(),
+        sealed: encryption_contract::Sealed {
+            version: 2,
+            bytes: bytes.unwrap(),
+        },
+    };
+    let sealed = Sealed {
+        form: Entered::FORM.into(),
+        message: borsh::to_vec(&entered).unwrap(),
+    };
+    let words = Words {
+        body: "ada: Added an entry".into(),
+        ..words()
+    };
+    let drawn = Drawn {
+        by: Some(5),
+        room: None,
+        text: "Added an entry".into(),
+        picture: None,
+        answer: None,
+        sealed: Grown(Some(sealed)),
+    };
+    message(true, Some(words), Some(drawn))
+}
+
+#[tokio::test]
+async fn what_any_program_has_encrypted_shows_its_words_with_the_key_that_was_lent_for_it() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, entered("Paid the rent"));
+    let push = carried(43, What::Notice);
+    let unopened = woken(&items, &push, "en").await;
+    assert_eq!(unopened.body.as_str(), "ada: Added an entry");
+
+    let keys = borsh::to_vec(&vec![Lent {
+        bound_to: LEDGER.into(),
+        kind: "book".into(),
+        id: "7".into(),
+        version: 2,
+        key: BOOKS_KEY,
+    }]);
+    let lent_as = mls_keys::keys_of(ENCRYPTION);
+    let lent = lend(&items, CHAIN, 18, &lent_as, keys.ok()).await;
+    lent.unwrap();
+    let shown = woken(&items, &push, "en").await;
+    assert_eq!(shown.body.as_str(), "ada: Paid the rent");
 }
 
 fn title_and_body(shown: &Woken) -> [&str; 2] {
