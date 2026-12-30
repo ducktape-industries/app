@@ -42,7 +42,10 @@ pub fn brought(text: &str) -> Option<Result<Brought, Phrase>> {
     match Pass::read(link) {
         Ok(pass) => Some(Ok(Brought::Access(pass))),
         Err(Unread::Prefix) => None,
-        Err(why) => Some(Err(phrase!(this_access_info_does_not, unread = why))),
+        Err(Unread::Unsigned) => Some(Err(phrase!(this_link_adds_a_computer))),
+        Err(Unread::Letters | Unread::Shape | Unread::Signature) => {
+            Some(Err(phrase!(this_link_was_cut_short)))
+        }
     }
 }
 
@@ -115,7 +118,13 @@ mod tests {
 
     #[test]
     fn a_link_cut_short_says_so() {
-        let cut = brought("duck://tls-65e87242#ab");
-        assert_eq!(cut, Some(Err(phrase!(this_link_was_cut_short))));
+        for cut in [
+            "duck://tls-65e87242#ab",
+            "duck://#DNVQBG36DJEMZESZFY",
+            "duck://#DNVQBG36DJ, hello",
+        ] {
+            let said = Some(Err(phrase!(this_link_was_cut_short)));
+            assert_eq!(brought(cut), said, "{cut}");
+        }
     }
 }

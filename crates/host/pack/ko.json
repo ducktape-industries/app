@@ -1331,10 +1331,6 @@
     "They sit in the room under their own names and open the same documents. Talk to them like you would to a teammate.",
     "자기 이름으로 방에 앉아 같은 문서를 엽니다. 동료에게 말하듯 말하세요. 모르는 것은 되묻습니다."
   ],
-  "this_access_info_does_not": [
-    "This access info does not open: {unread}.",
-    "이 접속 정보를 열 수 없습니다: {unread}."
-  ],
   "this_act_is_no_longer": [
     "this act is no longer offered",
     "더는 할 수 없는 동작입니다"
@@ -1486,6 +1482,10 @@
   "this_isnt_network_your_account": [
     "This isn't the {network} your account knows: other computers run it. Nothing of yours was opened. Ask someone on {network} for an invite link.",
     "내 계정이 알던 {network} 네트워크가 아닙니다. 다른 컴퓨터가 운영하고 있어 아무것도 열지 않았습니다. {network} 네트워크에 있는 사람에게 초대 링크를 받으세요."
+  ],
+  "this_link_adds_a_computer": [
+    "This link adds a computer to a network and opens nothing here. Ask someone on the network for an invite.",
+    "이 링크는 네트워크에 컴퓨터를 더하는 데 쓰는 것이라 여기서는 열리지 않습니다. 네트워크에 있는 분에게 초대 링크를 받아 주세요."
   ],
   "this_link_is_not_one": [
     "This link is not one this app opens.",

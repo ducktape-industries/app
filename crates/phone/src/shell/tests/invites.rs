@@ -115,7 +115,10 @@ fn a_broken_invite_opened_is_said_under_the_field(cx: &mut TestAppContext) {
     let join = root.read_with(cx, |root, _| root.join.clone());
     let refused = join.read_with(cx, |join, _| join.refused.clone());
     let refused = english(refused.unwrap_or_default());
-    assert!(refused.starts_with("This access info"), "{refused:?}");
+    assert!(
+        refused.starts_with("This link was cut short"),
+        "{refused:?}"
+    );
 }
 
 #[gpui_kit::test]
