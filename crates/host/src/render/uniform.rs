@@ -149,12 +149,43 @@ impl<H: gpui_base::ScrollbarHandle> gpui_base::ScrollbarHandle for Inset<H> {
     }
 }
 
+fn moves_sideways_with_parent(tree: &ViewTree) -> bool {
+    use gpui_base::ScrollbarAxis::{Both, Horizontal};
+    let path = &tree.authored_path;
+    (tree.layer_from..path.len()).rev().any(|end| {
+        tree.scrolls
+            .get(&path[..end])
+            .is_some_and(|parent| matches!(parent.axis, Horizontal | Both))
+    })
+}
+
+fn at_visible_right(gutter: Stateful<Div>, width: Pixels) -> AnyElement {
+    canvas(
+        move |bounds, window, cx| {
+            let edge = window.content_mask().bounds.right();
+            let right = bounds.right().min(edge.max(bounds.left() + width));
+            let origin = point(right - width, bounds.top());
+            let room = size(width, bounds.size.height);
+            let mut gutter = gutter.h(room.height).into_any_element();
+            gutter.prepaint_as_root(origin, room.into(), window, cx);
+            gutter
+        },
+        |_, mut gutter, window, cx| gutter.paint(window, cx),
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 pub(super) fn beside_its_bar(
+    tree: &ViewTree,
     room: gpui_kit::StyleRefinement,
     list: impl IntoElement,
     list_id: &ElementId,
-    scroll: &(impl gpui_base::ScrollbarHandle + Clone),
-    target: gpui_kit::ScrollTargetId,
+    (scroll, target): (
+        &(impl gpui_base::ScrollbarHandle + Clone),
+        gpui_kit::ScrollTargetId,
+    ),
     scroll_inset: (Pixels, Pixels),
     under: Pixels,
 ) -> gpui_kit::Div {
@@ -167,22 +198,30 @@ pub(super) fn beside_its_bar(
     let track = div().relative().flex_1().child(
         super::layout::bar(&ranged, gpui_base::ScrollbarAxis::Vertical).viewport_from_layout(),
     );
+    let width = gpui_kit::component::scroll::Scrollbar::width();
     let gutter = div()
         .id(host_id(format!("gutter-{list_id:?}")))
-        .w(gpui_kit::component::scroll::Scrollbar::width())
+        .w(width)
         .flex()
         .flex_col()
         .pt(above)
         .pb(below)
         .child(track);
     let gutter = match crate::contract::os().facts().touch_first {
-        true => gutter.absolute().top_0().right_0().bottom_0(),
+        true if moves_sideways_with_parent(tree) => at_visible_right(gutter, width),
+        true => gutter
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .into_any_element(),
         false => gutter
             .relative()
             .flex_none()
             .child(super::wheel::turns(move |top, _| {
                 Some(super::wheel::offer(target, top, &wheel))
-            })),
+            }))
+            .into_any_element(),
     };
     let mut row = div();
     *row.style() = room;
@@ -376,11 +415,11 @@ impl ViewTree {
         let list = self.view_aria(list, node, interactivity, window, cx);
         let list = self.moves_by_keys(list, node, interactivity, None, window, cx);
         beside_its_bar(
+            self,
             room,
             list,
             &native_id,
-            &scroll,
-            scroll.scroll_target(),
+            (&scroll, scroll.scroll_target()),
             (px(0.), under),
             under,
         )

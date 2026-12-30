@@ -333,8 +333,16 @@ impl ViewTree {
         let rows = Some(std::rc::Rc::new(rows) as std::rc::Rc<dyn gpui_kit::KeyScrolled>);
         let drawn = self.moves_by_keys(host, node, interactivity, rows, window, cx);
         let target = state.scroll_target();
-        super::uniform::beside_its_bar(room, drawn, &scope, &state, target, scroll_inset, under)
-            .into_any_element()
+        super::uniform::beside_its_bar(
+            self,
+            room,
+            drawn,
+            &scope,
+            (&state, target),
+            scroll_inset,
+            under,
+        )
+        .into_any_element()
     }
 }
 

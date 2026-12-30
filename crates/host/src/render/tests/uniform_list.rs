@@ -550,6 +550,42 @@ fn where_a_finger_scrolls_a_uniform_lists_rows_take_its_whole_width(
 }
 
 #[gpui_kit::test]
+fn a_desktop_uniform_list_keeps_its_gutter_beside_even_the_widest_rows(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut list = uniform_node("uniform", 200, 0..5);
+    let wire::Node::UniformList { path, .. } = &mut list else {
+        unreachable!()
+    };
+    path.insert(0, named_id("strip"));
+    restyle(&mut list, |style| {
+        style.size.width = Some(fixed(600.));
+        style.min_size.width = Some(fixed(600.));
+    });
+    let mut strip = div().size_full().flex();
+    strip.style().overflow.x = Some(gpui_kit::Overflow::Scroll);
+    let root = container_with_style("strip", strip.style().clone(), [list]);
+    let window = cx.open_window(size(px(240.), px(96.)), |_, _| ViewTree::new(root));
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    native.update(|window, _| {
+        let row = window
+            .within(crate::render::view_id("uniform"))
+            .find(crate::render::view_id("uniform/row:0"))
+            .bounds();
+        assert_eq!(row.right(), px(600. - 16.));
+        let gutter = 16. * window.scale_factor();
+        let vertical = window
+            .painted_quads()
+            .into_iter()
+            .any(|quad| quad.bounds.size.width.0 <= gutter && quad.bounds.size.height.0 > gutter);
+        assert!(!vertical, "the gutter is still off to the right");
+    });
+}
+
+#[gpui_kit::test]
 fn the_wheel_over_the_bars_gutter_scrolls_the_list(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let node = uniform_node("uniform", 2_000, 0..3);

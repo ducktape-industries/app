@@ -40,6 +40,73 @@ fn fixed_row(id: u64, height: f32, color: u32) -> wire::Node {
     })
 }
 
+fn scroll_in_phone_list(native: &mut gpui_kit::VisualTestContext, x: f32, y: f32) {
+    native.simulate_event(gpui_kit::ScrollEvent {
+        position: point(px(150.), px(400.)),
+        delta: gpui_kit::ScrollDelta::Lines(point(x, y)),
+        ..Default::default()
+    });
+    native.update(crate::render::draw_frame);
+}
+
+fn vertical_thumb(native: &mut gpui_kit::VisualTestContext) -> (f32, f32) {
+    native.update(|window, _| {
+        let scale = window.scale_factor();
+        let thumb = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| {
+                let width = quad.bounds.size.width.0 / scale;
+                let height = quad.bounds.size.height.0 / scale;
+                let visible = quad.background.as_solid().is_some_and(|color| color.a > 0.);
+                visible && width <= 16. && height > 16. && height < 844.
+            })
+            .expect("a visible vertical thumb while scrolling");
+        (thumb.bounds.right().0 / scale, thumb.bounds.top().0 / scale)
+    })
+}
+
+#[gpui_kit::test]
+fn the_thumb_stays_at_the_visible_edge_as_a_list_moves_sideways(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for (width, edge) in [(740., 350.), (310., 310.)] {
+        let rows = (0..80).map(|i| fixed_row(i, 40., 0x00ff00)).collect();
+        let mut list = variable_list_node(80, wire::ListAlignment::Top, 0, rows);
+        let wire::Node::List { style, .. } = &mut list else {
+            unreachable!()
+        };
+        *style = crate::render::test_style(sized_style(Some(fixed(width)), Some(fill())));
+        let mut room = div().w(px(350.)).h_full().flex();
+        let sideways = width > edge;
+        if sideways {
+            room.style().overflow.x = Some(gpui_kit::Overflow::Scroll);
+        }
+        let root = container_with_style("room", room.style().clone(), [list]);
+        let window = cx.open_window(size(px(390.), px(844.)), |_, _| ViewTree::new(root));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        scroll_in_phone_list(&mut native, 0., -3.);
+        let (right, top) = vertical_thumb(&mut native);
+        assert!((edge - 16.0..=edge).contains(&right), "{right} at {edge}");
+        if sideways {
+            scroll_in_phone_list(&mut native, -100., 0.);
+            scroll_in_phone_list(&mut native, 0., -3.);
+            let offset = tree.read_with(&native, |tree, _| {
+                tree.scrolls[&vec![named_id("room")]].handle.offset()
+            });
+            assert_eq!(offset.x, px(edge - width), "the far end of the rows");
+            let (after, lower) = vertical_thumb(&mut native);
+            assert_eq!(after, right);
+            assert!(lower > top, "the thumb moved down: {top} to {lower}");
+        }
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn native_variable_list_measures_different_heights_and_keeps_slot_clip(
     cx: &mut gpui_kit::TestAppContext,
