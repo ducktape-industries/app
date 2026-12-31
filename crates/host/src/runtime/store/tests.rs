@@ -12,7 +12,14 @@ fn set(key: &str, value: Option<&[u8]>) -> Request {
 }
 
 fn answered(path: &Path, request: &Request) -> Answer {
-    block_on(run(path, request)).map(|(answer, _)| answer)
+    let path = path.to_owned();
+    let file = File {
+        device: path.clone(),
+        path,
+        carried: Vec::new(),
+        was: Vec::new(),
+    };
+    step(&file, request)
 }
 
 fn step(file: &File, request: &Request) -> Answer {

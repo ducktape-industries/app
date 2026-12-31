@@ -130,20 +130,17 @@ fn applied(mut kept: Kept, request: &Request) -> (Vec<u8>, Option<Kept>) {
 }
 
 async fn step(file: &File, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
-    if load(&file.path).await?.is_none() {
+    let mut kept = load(&file.path).await?;
+    if kept.is_none() {
         moved(file).await?;
         carry(file).await?;
+        kept = load(&file.path).await?;
     }
-    run(&file.path, request).await
-}
-
-async fn run(path: &Path, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
     if !matches!(request, Request::Set(..)) {
-        let kept = load(path).await?.unwrap_or_default();
-        return Ok((applied(kept, request).0, false));
+        return Ok((applied(kept.unwrap_or_default(), request).0, false));
     }
     let request = request.clone();
-    let landing = disk::change(path, move |bytes| {
+    let landing = disk::change(&file.path, move |bytes| {
         let kept = match bytes {
             Some(bytes) => methods::decode::<Kept>(bytes).map_err(disk::unreadable)?,
             None => Kept::new(),
