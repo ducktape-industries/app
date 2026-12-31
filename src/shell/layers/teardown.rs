@@ -7,14 +7,13 @@ use super::sheet::Sheet;
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::teardown::{
-    AccountKeys, Ended, Ending, Hears, OnChain, Plan, Risk, Row, Standing, State, Step, Walk, What,
-    Why, Workspace,
+    AccountKeys, Ended, Ending, OnChain, Plan, Risk, Row, Standing, State, Step, Walk, What, Why,
+    Workspace,
 };
 use gpui_kit::*;
 
 const KEPT: Phrase = crate::sentences::kept_ducktape_and_its_other;
 const LINKS_STAY: Phrase = crate::sentences::end_it_anyway_other_networks;
-const NOBODY_IS_TOLD: Phrase = crate::sentences::end_it_anyway_nobody_in;
 const MAY_STOP: Phrase = crate::sentences::delete_it_anyway_network_may;
 const STAYS_LISTED: Phrase = crate::sentences::delete_it_anyway_network_may_go;
 
@@ -34,7 +33,7 @@ impl Said {
         match ending {
             Ending::Node => Said {
                 title: say!(t, end_name, name),
-                lead: say!(t, everything_below_happens_in_this),
+                lead: say!(t, everything_below_goes_in_this),
                 act: say!(t, end_network),
                 under_way: say!(t, ending_name, name),
                 ended: say!(t, ended_name, name),
@@ -189,7 +188,6 @@ fn checks(walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> Vec
         let said = match &walk.plan.chain {
             OnChain::Unreadable(_) if walk.plan.node.is_some() => MAY_STOP.said(t),
             OnChain::Unreadable(_) => STAYS_LISTED.said(t),
-            _ if walk.plan.leaves_all_untold() => NOBODY_IS_TOLD.said(t),
             _ => LINKS_STAY.said(t),
         };
         let on = walk.undone_confirmed();
@@ -227,7 +225,6 @@ fn checks(walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> Vec
 fn anyway(risk: Risk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> AnyElement {
     let risk = match risk {
         Risk::LinksStay => say!(t, other_networks_keep_showing_their),
-        Risk::SomebodyUntold => say!(t, whoever_was_not_told_keeps),
         Risk::NetworkStops => say!(t, others_may_be_left_without),
         Risk::StaysListed => say!(t, network_may_go_on_listing),
         Risk::NodeStays => say!(t, node_would_not_go_so),
@@ -264,7 +261,7 @@ fn untold_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
 }
 
 /// What a reason tells the person beyond that something failed.
-pub(super) fn told_by(why: &Why, t: Tongue) -> Option<Words> {
+fn told_by(why: &Why, t: Tongue) -> Option<Words> {
     let told = match why {
         Why::ConnectedTo(other) => {
             return Some(say!(t, app_is_connected_to_other, other));
@@ -274,7 +271,6 @@ pub(super) fn told_by(why: &Why, t: Tongue) -> Option<Words> {
         Why::HaloOff => say!(t, this_computers_halo_for_this),
         Why::HaloAway => say!(t, this_computers_halo_cant_connect),
         Why::NotAllowed => say!(t, this_computer_doesnt_let_app),
-        Why::OthersApprove => say!(t, your_approval_is_in_others),
         Why::InDoubt => say!(t, sent_but_there_was_no),
         Why::Logged => return None,
     };
@@ -284,7 +280,6 @@ pub(super) fn told_by(why: &Why, t: Tongue) -> Option<Words> {
 fn why_refused(step: &Step, why: &Why, t: Tongue) -> Words {
     let failed = match step {
         Step::Links => say!(t, links_could_not_be_closed),
-        Step::Tell => say!(t, people_in_it_could_not),
         Step::Leave => say!(t, this_computer_could_not_leave),
         Step::Node(_) => say!(t, node_could_not_be_taken),
         Step::Place(_) => say!(t, this_computer_could_not_delete),
@@ -314,8 +309,6 @@ fn unread_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
         }) => {
             let unread = say!(t, cant_read_this_networks_links);
             let why = told_by(why, t).unwrap_or(unread);
-            let untold = (plan.leaves_all_untold()).then(|| say!(t, nobody_in_it_is_told));
-            let why = Words::joined([Some(why), untold].into_iter().flatten(), " ");
             vec![said("teardown-unread-links", why)]
         }
         OnChain::Elsewhere | OnChain::Unstarted => Vec::new(),
@@ -371,7 +364,6 @@ fn titled(state: &TeardownState, words: &Said, t: Tongue) -> (Words, Words) {
 fn waits_for(walk: &Walk, t: Tongue) -> Words {
     match walk.under_way().map(|row| &row.step) {
         Some(Step::Links) => say!(t, links_are_closed_node_stays),
-        Some(Step::Tell) => say!(t, everyone_in_it_is_being),
         _ => say!(t, network_still_counts_on_this),
     }
 }
@@ -426,7 +418,6 @@ fn described(step: &Step, plan: &Plan, t: Tongue) -> (String, Words, Option<Word
                 plan.links().iter().map(|link| &link.name),
             ))),
         ),
-        Step::Tell => ("tell".to_owned(), say!(t, tell_everyone_in_it), None),
         Step::Leave => ("leave".to_owned(), say!(t, take_this_computer_out_of), None),
         Step::Node(path) => (
             format!("node-{}", shown(path)),
@@ -462,7 +453,7 @@ fn listed<'a>(names: impl Iterator<Item = &'a String>) -> String {
 fn folder_of(step: &Step) -> Option<&std::path::Path> {
     match step {
         Step::Node(path) | Step::Place(What::Keys(path) | What::Halo(path)) => Some(path),
-        Step::Place(What::DeviceKey(_)) | Step::Links | Step::Tell | Step::Leave => None,
+        Step::Place(What::DeviceKey(_)) | Step::Links | Step::Leave => None,
     }
 }
 
@@ -472,7 +463,7 @@ fn bytes_of(plan: &Plan, step: &Step) -> Option<u64> {
         Step::Place(what) => (plan.places.iter())
             .find(|place| place.what == *what)
             .map(|place| place.bytes),
-        Step::Links | Step::Tell | Step::Leave => None,
+        Step::Links | Step::Leave => None,
     };
     bytes.filter(|bytes| *bytes > 0)
 }
@@ -493,25 +484,10 @@ fn sized(bytes: u64) -> String {
     }
 }
 
-fn who_hears(hears: &Hears, t: Tongue) -> Words {
-    let Hears::People { named, more } = hears else {
-        return say!(t, your_other_devices_say_that);
-    };
-    let who = listed(named.iter());
-    match (named.len(), more) {
-        (0, _) => say!(t, everyone_in_it_sees_that),
-        (1, 0) => say!(t, who_sees_that_you_ended, who),
-        (_, 0) => say!(t, who_see_that_you_ended, who),
-        (_, more) => say!(t, who_and_more_others_see, who, more),
-    }
-}
-
 /// What stands under a step's row: what it ends beyond what it says, whom it waits for and what going on leaves
 /// behind, or why it was refused.
-fn under(row: &Row, plan: &Plan, ink: &Ink, t: Tongue) -> Option<(Words, Hsla)> {
+fn under(row: &Row, ink: &Ink, t: Tongue) -> Option<(Words, Hsla)> {
     let told = match (&row.state, &row.step) {
-        (State::Due | State::Running, Step::Tell) => who_hears(plan.hears()?, t),
-        (State::Waits(_), Step::Tell) => say!(t, phones_hear_it_a_little),
         (State::Due, Step::Leave) => say!(t, what_it_does_for_network),
         (State::Running, Step::Leave) => say!(t, no_answer_comes_while_networks),
         (State::Waits(names), Step::Links) => {
@@ -558,7 +534,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
         }
     };
     let turning = waits.then(|| spinner(id("running"), ink.muted));
-    let under = under(row, &walk.plan, ink, t).map(|(text, color)| {
+    let under = under(row, ink, t).map(|(text, color)| {
         div()
             .flex()
             .items_center()
@@ -570,7 +546,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
     let pass = waits.then(|| {
         let teardown = teardown.clone();
         let label = match &row.step {
-            Step::Links | Step::Tell => say!(t, go_on_anyway),
+            Step::Links => say!(t, go_on_anyway),
             _ => say!(t, stop_anyway),
         };
         button(
@@ -734,8 +710,8 @@ mod tests {
     use ducktape_host::contract::testing::{TestComputer, computer_counted, computer_for_test};
     use ducktape_host::session::{KnownState, NodeRun, known_networks};
     use ducktape_host::teardown::{
-        AccountKeys, Chain, Counted, Ended, Ending, Hears, Link, OnChain, Place, Plan, Standing,
-        Step, Told, Unsaid, Untold, Walk, What, Why, Workspace,
+        AccountKeys, Chain, Counted, Ended, Ending, Link, OnChain, Place, Plan, Standing, Step,
+        Told, Unsaid, Untold, Walk, What, Why, Workspace,
     };
     use gpui_kit::{TestAppContext, VisualTestContext};
     use std::path::PathBuf;
@@ -994,7 +970,6 @@ mod tests {
             chain: OnChain::Read(Standing {
                 counted,
                 links: Ok(Vec::new()),
-                hears: Ok(None),
             }),
             account,
             node: Some(node_at("/nodes/1a2b3c4d")),
@@ -1142,7 +1117,6 @@ mod tests {
         plan.chain = OnChain::Read(Standing {
             counted: Counted::Last,
             links: Ok(["pond-house", "lakeside"].map(linked).to_vec()),
-            hears: Ok(None),
         });
         let due = Walk::new(plan.clone());
         let mut walk = under_way(plan);
@@ -1160,43 +1134,6 @@ mod tests {
         assert!(named(&waiting, unheard), "{waiting:?}");
         assert!(!named(&waiting, "Delete it here anyway"), "{waiting:?}");
         assert!(computer.removed().is_empty(), "gone before the press");
-        press("Go on anyway", &mut native);
-        assert_eq!(computer.removed(), vec![node(), Step::Place(keys)]);
-    }
-
-    #[gpui_kit::test]
-    fn everyone_in_a_network_that_ends_is_named_and_the_node_stays_while_they_are_told(
-        cx: &mut TestAppContext,
-    ) {
-        let keys = What::Keys(PathBuf::from("/remotes/home-net"));
-        let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press("Remove key for home-net from this computer", &mut native);
-        let mut plan = counted(Counted::Last, AccountKeys::Unneeded, &keys);
-        plan.chain = OnChain::Read(Standing {
-            counted: Counted::Last,
-            links: Ok(Vec::new()),
-            hears: Ok(Some(Hears::People {
-                named: ["Jun", "Bora", "Sol"].map(str::to_owned).to_vec(),
-                more: 4,
-            })),
-        });
-        let due = Walk::new(plan.clone());
-        let mut walk = under_way(plan);
-        walk.told(0, Told::Waits(Vec::new()));
-        let mut shown = |walk| {
-            (app.net.teardown).update(&mut native, |teardown, cx| {
-                teardown.seed(home_net(), walk, cx)
-            });
-            drawn(&mut native)
-        };
-        let before = shown(due);
-        let who = "Jun, Bora, Sol and 4 others see that you ended it, and when.";
-        assert!(named(&before, "Tell everyone in it"), "{before:?}");
-        assert!(named(&before, who), "{before:?}");
-        let waiting = shown(walk);
-        let stays = "Everyone in it is being told. The node stays on until they have heard it.";
-        assert!(named(&waiting, stays), "{waiting:?}");
-        assert!(computer.removed().is_empty(), "gone before they heard it");
         press("Go on anyway", &mut native);
         assert_eq!(computer.removed(), vec![node(), Step::Place(keys)]);
     }

@@ -7,7 +7,6 @@ mod chrome;
 mod chrome_tests;
 mod dot;
 mod empty_pane;
-mod ended;
 mod fields;
 mod halo_log_pane;
 mod help_pane;

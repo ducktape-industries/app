@@ -2,7 +2,7 @@
 //! and what a switcher or the manager offers on each row. Every shell draws these rows and hands
 //! what is picked, as a `NetworkAction`, to its one handler.
 
-use super::{End, KnownState, SessionState, Wearer};
+use super::{KnownState, SessionState, Wearer};
 use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
 use crate::locale::{Phrase, Tongue, Words};
 use crate::render::Worn;
@@ -26,7 +26,6 @@ pub struct KnownNetwork {
     pub in_hand: Option<String>,
     /// Whether the node in hand verifies everything, when it is this network's and answers.
     pub verifying: Option<bool>,
-    pub ended: Option<End>,
 }
 
 /// What a row hands its shell's handler.
@@ -86,7 +85,6 @@ pub fn known_networks(records: &[NetworkRecord]) -> Vec<KnownNetwork> {
             nodes: record.endpoints(),
             in_hand: None,
             verifying: None,
-            ended: End::of(record),
         })
         .collect()
 }
@@ -196,13 +194,6 @@ impl KnownNetwork {
         }
     }
 
-    pub fn beside(&self, t: Tongue) -> Words {
-        match &self.ended {
-            Some(end) => end.in_a_list(t),
-            None => Words::as_is(self.node_in_use().host()),
-        }
-    }
-
     /// The chain id that tells it apart from another row of its name, when one shares it.
     pub fn chain_told_apart(&self) -> Option<String> {
         self.shares_its_name.then(|| self.chain()).flatten()
@@ -241,10 +232,9 @@ impl KnownNetwork {
     /// `leaves` says a window here is on it; `device` names what they hold.
     pub fn asks_to_forget(&self, leaves: bool, device: Phrase, t: Tongue) -> ForgetAsk {
         let (name, t) = (self.label(), t.asking());
-        let said = match (&self.ended, leaves) {
-            (Some(_), _) => say!(t, name_has_ended_once_this, name, here = device),
-            (None, true) => say!(t, device_leaves_and_drops, here = device, name),
-            (None, false) => say!(t, device_drops_what_it_keeps, here = device, name),
+        let said = match leaves {
+            true => say!(t, device_leaves_and_drops, here = device, name),
+            false => say!(t, device_drops_what_it_keeps, here = device, name),
         };
         ForgetAsk {
             title: say!(t, forget_name, name),

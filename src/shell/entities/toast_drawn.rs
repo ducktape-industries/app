@@ -1,8 +1,7 @@
 //! What one window says of the node and of what a person pressed, derived at the top: the node lost (past Connect,
-//! where neither the key screen, the chrome nor the desk in its programs' place says it, nor that the network is over),
-//! the failure, what was done, whether a question needs their room, and their ink; and the room the first two take from
-//! the window's other layers.
-use super::{Account, Known, Prefs, Questions, Rail, Screen, Session, Slice, Toast, waited};
+//! where neither the key screen, the chrome nor the desk in its programs' place says it), the failure, what was done,
+//! whether a question needs their room, and their ink; and the room the first two take from the window's other layers.
+use super::{Account, Prefs, Questions, Rail, Screen, Session, Slice, Toast, waited};
 use crate::shell::{WindowKey, WindowKind};
 use ducktape_host::locale::Phrase;
 use ducktape_host::session::{Derived, Link, Reads};
@@ -47,7 +46,6 @@ pub(crate) struct ToastSources {
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) account: Entity<Account>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
-    pub(crate) known: Entity<Known>,
 }
 
 impl ToastSources {
@@ -64,8 +62,7 @@ impl ToastSources {
             }
             _ => reads.read(&self.rail).says_away(&session.link),
         };
-        let is_over = reads.read(&self.known).get().end_in(session).is_some();
-        let said_here = session.link.given_up() && !said_by_the_window && !is_over;
+        let said_here = session.link.given_up() && !said_by_the_window;
         let lost = said_here.then(|| (session.network.clone(), session.link.clone()));
         let toast = reads.read(&self.toast);
         let questions = reads.read(&self.questions).get();

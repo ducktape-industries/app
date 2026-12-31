@@ -51,7 +51,6 @@ fn standing(counted: Counted) -> OnChain {
     OnChain::Read(Standing {
         counted,
         links: Ok(links),
-        hears: Ok(None),
     })
 }
 
@@ -59,7 +58,7 @@ fn planned(chain: OnChain) -> TeardownState {
     TeardownState {
         ends: Some(ending()),
         walk: Some(Ok(Walk::new(plan(chain)))),
-        ..TeardownState::default()
+        here: None,
     }
 }
 

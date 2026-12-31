@@ -434,7 +434,6 @@ mod tests {
             nodes: Vec::new(),
             in_hand: None,
             verifying: None,
-            ended: None,
         };
         let (mut mark, now) = (None, Instant::now());
         let of_the_pond = refused().map(|refused| Refused {

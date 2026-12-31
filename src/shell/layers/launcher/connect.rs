@@ -248,13 +248,12 @@ impl LauncherLayer {
             let forgets = network.place();
             let name = network.name.clone();
             let danger = ink.danger;
-            let chain = network.chain_told_apart().map(Words::as_is);
-            let over = network.ended.as_ref().map(|_| network.beside(t));
-            let about = Words::joined([chain, over].into_iter().flatten(), ". ");
             let pick = ink::reaching(div())
                 .id(SharedString::from(format!("recent/{}", entry.url)))
                 .control(Role::Button, Words::as_is(entry.label()))
-                .when(!about.is_empty(), |pick| pick.aria_description(about))
+                .when_some(network.chain_told_apart(), |pick, chain| {
+                    pick.aria_description(chain)
+                })
                 .cursor_pointer()
                 .flex_1()
                 .min_w_0()
@@ -298,7 +297,7 @@ impl LauncherLayer {
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .child(network.beside(t)),
+                        .child(entry.host()),
                 );
             let forget = ink::reaching(div())
                 .px(px(2. * REACH))

@@ -66,7 +66,7 @@ pub(crate) use overlays::{
 };
 pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn, TabDrawn};
 pub(crate) use programs_drawn::{ProgramsDrawn, ProgramsSources};
-pub(crate) use root_drawn::{EndedDrawn, KeyStep, Removes, RootDrawn, RootSources};
+pub(crate) use root_drawn::{KeyStep, RootDrawn, RootSources};
 pub(crate) use seat_slot::SeatSlot;
 pub(crate) use seats::DeskSeats;
 #[cfg(not(target_arch = "wasm32"))]

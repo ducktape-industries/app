@@ -3,7 +3,7 @@
 //! them reaches `Known`, whichever thread made it, and every list of networks reads it. It keeps what each network says
 //! for the app's own sentences and its programs' names too, and which of them is in front, whose words the app speaks.
 
-use super::{End, SessionState};
+use super::SessionState;
 use crate::backend::{self, WayThere};
 use crate::locale::{self, Phrase, Tongue};
 use crate::render::{FACE_SIDES, KeptPicture, LOGO_SIDES, Worn};
@@ -184,15 +184,6 @@ impl KnownState {
 
     pub(super) fn answered(&self, genesis: &[u8; 32]) -> Option<i64> {
         self.of_genesis(genesis)?.answered
-    }
-
-    pub(super) fn is_over(&self, genesis: &[u8; 32]) -> bool {
-        let record = self.of_genesis(genesis);
-        record.is_some_and(|record| record.ended.is_some())
-    }
-
-    pub fn end_in(&self, session: &SessionState) -> Option<End> {
-        End::of(self.of_genesis(&self.network_of(session)?)?)
     }
 
     pub(super) fn block_time_at(&self, url: &str) -> Option<u64> {
@@ -430,24 +421,6 @@ impl Known {
         if backend::note_ways_there(chain, ways) {
             self.reread(cx);
         }
-    }
-
-    pub(super) fn note_ended(
-        &mut self,
-        chain: &str,
-        ended: Option<noded_client::identity::Ended>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let ended = ended.map(|ended| backend::NetworkEnded {
-            by: ended.by,
-            name: ended.name,
-            at: ended.at,
-        });
-        let is_news = backend::note_ended(chain, ended);
-        if is_news {
-            self.reread(cx);
-        }
-        is_news
     }
 
     #[cfg(feature = "reach")]

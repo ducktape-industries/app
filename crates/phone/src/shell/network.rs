@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 use view_wire::menus::Menu;
 
-pub(super) const HERO: f32 = 56.;
+const HERO: f32 = 56.;
 
 const PHONE: Phrase = crate::sentences::phone;
 
@@ -32,17 +32,12 @@ pub(super) fn key(network: &KnownNetwork) -> &'static str {
     intern(&named.unwrap_or_else(|| network.node().to_owned()))
 }
 
-/// How the network in hand fails to answer, while it does: in red where only a person mends it. Of one that is over, how
-/// it ended.
 pub(super) fn trouble(
     network: &KnownNetwork,
     session: &SessionState,
     palette: Palette,
     t: Tongue,
 ) -> Option<(Words, Hsla)> {
-    if let Some(end) = &network.ended {
-        return Some((end.says(t), palette.muted()));
-    }
     let link = network.current().then_some(&session.link)?;
     match link {
         Link::Away(silence) => {
@@ -155,12 +150,7 @@ impl Root {
         network.is_some_and(|network| network.holds(node))
     }
 
-    pub(super) fn forget_network(
-        &mut self,
-        named: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn forget_network(&mut self, named: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.close_sheet(cx);
         let Some(network) = self.known_network(named, cx) else {
             return;
@@ -319,7 +309,6 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
         a11y::live(under, Role::Status, Live::Polite, said.clone()).child(said)
     });
     let mark = networks::mark(&name, &network.mark, HERO, palette);
-    let mark = networks::faint_once(network.ended.is_some(), mark);
     let title = palette.text(look::HEADING, FontWeight::MEDIUM, palette.foreground());
     let words = div()
         .flex_1()

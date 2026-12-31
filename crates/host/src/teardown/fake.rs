@@ -195,7 +195,6 @@ pub fn standing(counted: Counted) -> Standing {
     Standing {
         counted,
         links: Ok(Vec::new()),
-        hears: Ok(None),
     }
 }
 

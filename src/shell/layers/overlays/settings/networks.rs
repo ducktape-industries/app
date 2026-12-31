@@ -94,9 +94,7 @@ impl OverlayLayer {
         let rows = states.networks.iter().map(|network| {
             let key = (network.name.clone(), network.founded);
             let runs_here = states.nodes.of_network.contains_key(&key);
-            let removes = (network.ended.is_some() && states.nodes.may_forget(network))
-                .then(|| remove(network, acts, &self.overlays, ink, t));
-            listed(network, runs_here, removes, &self.overlays, ink, t)
+            listed(network, runs_here, &self.overlays, ink, t)
         });
         let add = div().pt(px(16.)).child(ink::button(
             "settings/add-network",
@@ -293,7 +291,11 @@ impl OverlayLayer {
         ink: &Ink,
         t: Tongue,
     ) -> Option<Div> {
-        let chain = Chain::from(network);
+        let chain = Chain {
+            name: network.name.clone(),
+            founded: network.founded,
+            genesis: network.genesis,
+        };
         let key = (network.name.clone(), network.founded);
         let node_here =
             (states.nodes.of_network.get(&key)).is_some_and(|(_, run)| run.is_the_apps());
@@ -307,22 +309,23 @@ impl OverlayLayer {
     }
 
     fn forget(&self, network: &KnownNetwork, acts: &Acts, ink: &Ink, t: Tongue) -> Div {
-        let asks = asks_to_forget(network, acts, &self.overlays);
+        let (overlays, windows) = (self.overlays.clone(), acts.windows.clone());
+        let place = network.place();
         let label = network.label();
         let button = ink::drawn(
             SharedString::from(format!("settings/leave/{}", network.node())).into(),
             say!(t, forget),
             say!(t, forget_label, label),
             ink::Kind::Small,
-            move |_, _, cx| asks(cx),
+            move |_, _, cx| {
+                let forgets = Forgets::of(&place, windows.read(cx), cx);
+                Overlays::ask_to_forget(&overlays, place.clone(), forgets, cx)
+            },
             ink::Press::Ready,
             ink,
         );
         let title = say!(t, forget_this_network);
-        let hint = match &network.ended {
-            Some(_) => say!(t, takes_it_off_this_computer_it),
-            None => say!(t, takes_it_off_this_computer),
-        };
+        let hint = say!(t, takes_it_off_this_computer);
         setting(title, hint, button, ink)
     }
 
@@ -375,54 +378,18 @@ fn mark(network: &KnownNetwork, ink: &Ink) -> Div {
         )))
 }
 
-fn asks_to_forget(
-    network: &KnownNetwork,
-    acts: &Acts,
-    overlays: &Entity<Overlays>,
-) -> impl Fn(&mut App) + 'static {
-    let (overlays, windows) = (overlays.clone(), acts.windows.clone());
-    let place = network.place();
-    move |cx| {
-        let forgets = Forgets::of(&place, windows.read(cx), cx);
-        Overlays::ask_to_forget(&overlays, place.clone(), forgets, cx)
-    }
-}
-
-fn remove(
-    network: &KnownNetwork,
-    acts: &Acts,
-    overlays: &Entity<Overlays>,
-    ink: &Ink,
-    t: Tongue,
-) -> AnyElement {
-    let node = network.node();
-    ink::button_named(
-        SharedString::from(format!("settings/remove/{node}")),
-        say!(t, remove),
-        say!(t, remove_name_from_this_computer, name = network.label()),
-        ink::Kind::Small,
-        asks_to_forget(network, acts, overlays),
-        ink,
-    )
-}
-
 fn listed(
     network: &KnownNetwork,
     runs_here: bool,
-    removes: Option<AnyElement>,
     overlays: &Entity<Overlays>,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
     let label = network.label();
-    let through = match (&network.ended, runs_here) {
-        (Some(end), _) => end.says(t),
-        (None, true) => say!(
-            t,
-            node_on_this_computer_host,
-            host = network.node_in_use().host()
-        ),
-        (None, false) => network.beside(t),
+    let host = network.node_in_use().host();
+    let through = match runs_here {
+        true => say!(t, node_on_this_computer_host, host),
+        false => Words::as_is(host),
     };
     let open: Rc<dyn Fn(&mut App)> = {
         let (overlays, place) = (overlays.clone(), network.place());
@@ -480,7 +447,6 @@ fn listed(
             .on_click(move |_, _, cx| open(cx))
             .child(mark(network, ink))
             .child(named)
-            .children(removes)
             .child(crate::a11y::said_otherwise(
                 sans(400, TITLE).text_color(ink.muted).child("›"),
             )),

@@ -308,7 +308,7 @@ impl Chrome {
                     run,
                 )
                 .aria_toggled(current.into())
-                .aria_description(network.beside(t))
+                .aria_description(node.host())
                 .flex()
                 .items_baseline()
                 .gap(px(12.))
@@ -344,7 +344,7 @@ impl Chrome {
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .child(network.beside(t)),
+                        .child(node.host()),
                 )
                 .child(
                     mono(400, SECONDARY)

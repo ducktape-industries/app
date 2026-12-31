@@ -96,13 +96,10 @@ impl LocalNodesShown {
     /// Whether `network` may be forgotten here. Not while the app keeps a node of it, which would run on where no list
     /// shows it, so such a network goes only by being ended; nor before the workspaces here told whether it does.
     pub fn may_forget(&self, network: &KnownNetwork) -> bool {
-        self.read & !self.keeps(network)
-    }
-
-    pub fn keeps(&self, network: &KnownNetwork) -> bool {
         let key = (network.name.clone(), network.founded);
         let its_node = self.of_network.get(&key);
-        its_node.is_some_and(|(_, run)| !matches!(run, NodeRun::Apart(_)))
+        let is_kept = its_node.is_some_and(|(_, run)| !matches!(run, NodeRun::Apart(_)));
+        self.read & !is_kept
     }
 }
 

@@ -167,7 +167,7 @@ impl Root {
             return Some(Cover::Scan);
         }
         let sheet = self.sheet.map(Cover::Sheet);
-        if self.joins(cx) {
+        if self.drawn.joining(cx) {
             return sheet;
         }
         if let Some((ask, _)) = &self.consent {

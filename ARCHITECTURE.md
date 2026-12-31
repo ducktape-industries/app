@@ -536,9 +536,7 @@ programs and then moves the pin here.
   answer. `crates/host/src/teardown.rs` is what the screen adds:
   the plan a person confirms, and the order of the few steps, which only
   `Walk::next` says. The links of a network of one close before its node
-  goes, and then the network says that it is over and everybody in it is
-  told, since that node alone can carry the news of either (`chain::told`
-  waits until the network says that they had the time to hear it); a node beside others goes
+  goes, since that node alone can carry the news; a node beside others goes
   once the epoch that counts its votes closed, which core waits for; the
   app's own places (`What`: keys, the device key, the halo it runs) go last.
   A step refused or in doubt stops everything after it, and trying again
@@ -550,7 +548,7 @@ programs and then moves the pin here.
   screen can tell, in the screen's own words. The order guards the others
   and never locks the person in: wherever a step waits, was refused or is in
   doubt, `Walk::insistable` says what going on without it leaves behind and
-  `Walk::insist` goes on over just that. Past the links and the telling the node still goes
+  `Walk::insist` goes on over just that. Past the links the node still goes
   only while it is the network's last; past anything else the network is
   asked nothing more, so in the end only this computer can keep a file. Once
   the network let the node go (`Told::LetGo`), its deletion is this
@@ -1597,28 +1595,7 @@ last answer. The session asks for that computer's name beside the ways there
 halo pairs with it, so the way in never waits for a name. It is kept for the
 session alone. Otherwise the words name the network.
 
-A network that ended is no node that is away: nobody waits for it. The network says
-so itself while a computer of it still answers (`noded_client::identity::ended`,
-asked as the app reaches it and with each write of the program that keeps its
-validators), and the device keeps it with the network (`NetworkRecord::ended`), so
-the app says it a week later too, when nothing answers. A network that answers and
-says no end has none, whatever the device kept. `session::Over`
-(`crates/host/src/session/ended.rs`) alone judges what that means for the network in
-use: who ended it and when, whether what was in it is still there, and whether what
-was open in this run can still be looked at. Each shell shows it in place of all that
-is that network's, the way in and the key step with it: the desktop beside the
-network rail (`src/shell/layers/ended.rs`), the phone as a page under which its
-tabs and groups stay as they were (`Page::Ended`, `crates/phone/src/shell/ended.rs`).
-Settings and the other networks stay in reach. A switch to such a network lands
-without an answer, since none may ever come (`Session::connect_through`). Where this
-computer keeps a node of it, everything still lies behind the person's key, so the
-key step stays, and while that node answers the page offers to have the network go
-on (`Teardown::take_back`): whoever left an ending half way would otherwise leave
-everybody told that a living network is over. Where none is kept here, removing it asks
-first for as long as a computer of it may still answer (`session::Left`), since what is
-in it can be read until then.
-
-The words of a node that is away stand beside the bar's dot and in the phone's header. In the sidebar's head
+They stand beside the bar's dot and in the phone's header. In the sidebar's head
 a turning mark beside the network's name opens them over the foot of the rows,
 and a cross puts them away; what a look-up found out stands there by itself.
 Words stand by the mark only where they are a word or two ("Reconnecting", "No

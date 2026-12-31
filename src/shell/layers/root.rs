@@ -9,7 +9,6 @@
 //! intro (`ducktape_host::intro`). What the window says (`Notices`) stands over the desk or
 //! the launcher, which begins under it. The console the app opens with has its
 //! network's logo, or the app's mark, over it, on its way to where it stands (`render::OpeningMark`).
-//! Once the network in use is over, its end stands there in place of all of it but the networks (`ended.rs`).
 //! Every cached layer under it hits while nothing it observes moved (P6).
 //!
 //! The root holds what is the window's own and not a layer's: its focus
@@ -18,8 +17,7 @@
 //! it (`panes.rs`), and the switch timer.
 
 use super::super::entities::{
-    Derived, Desk, EndedDrawn, Entities, KeyStep, Observed, Overlay, Overlays, Raised, RootDrawn,
-    Slice, Stands,
+    Derived, Desk, Entities, KeyStep, Observed, Overlay, Overlays, Raised, RootDrawn, Slice, Stands,
 };
 use super::super::layouts::DrawnLayout;
 use super::super::spin::Spin;
@@ -80,7 +78,6 @@ pub(in crate::shell) struct WindowRoot {
     pub(in crate::shell) focus: FocusHandle,
     held: crate::a11y::HeldKeys,
     text_size_hovered: Entity<Slice<bool>>,
-    past_the_end_of: Option<String>,
     _subscriptions: [Subscription; 8],
 }
 
@@ -221,7 +218,6 @@ impl WindowRoot {
             held: Default::default(),
             app,
             text_size_hovered: own.text_size_hovered,
-            past_the_end_of: None,
             _subscriptions: subscriptions,
         }
     }
@@ -320,24 +316,7 @@ impl WindowRoot {
     /// The desk's own keys reach its windows: the console, on the desk,
     /// with no overlay (Spotlight, a menu, Settings) keeping its keys.
     pub(in crate::shell) fn desk_keys(&self, cx: &gpui_kit::App) -> bool {
-        let is_in_sight = self.on_desk(cx) && self.the_end(cx).is_none();
-        self.kind == WindowKind::Console && is_in_sight && !self.drawn.read(cx).get().overlaid
-    }
-
-    fn the_end(&self, cx: &gpui_kit::App) -> Option<EndedDrawn> {
-        let ended = self.drawn.read(cx).get().ended.as_ref()?;
-        let is_past =
-            self.past_the_end_of.is_some() && self.past_the_end_of == ended.over.network.chain();
-        (!is_past).then(|| ended.clone())
-    }
-
-    pub(super) fn goes_past_the_end(&mut self, chain: Option<String>, cx: &mut Context<Self>) {
-        self.past_the_end_of = chain;
-        cx.notify();
-    }
-
-    pub(super) fn shows_the_end(&mut self, cx: &mut Context<Self>) {
-        self.goes_past_the_end(None, cx);
+        self.kind == WindowKind::Console && self.on_desk(cx) && !self.drawn.read(cx).get().overlaid
     }
 
     /// What ⌘W closes with nothing open over the desk: the focused desk window, when the desk's keys
@@ -369,9 +348,6 @@ impl WindowRoot {
     /// it. In a menu or a dialog they go to the control after where it
     /// stood, else to the one before, and it stays open.
     ///
-    /// On the launcher, and where a network's end stands, the keys go on so from any control: such
-    /// a screen is read whole, and what is around one is no place to stand.
-    ///
     /// gpui says so as it draws, and next tells whoever watches the keys,
     /// so they move at once: a menu they were found outside of would close.
     /// Keys moved then ask for no frame themselves, so this view does.
@@ -393,9 +369,8 @@ impl WindowRoot {
         };
         around.focus(window, cx);
         let dialog = (self.overlay_layer.as_ref()).map(|layer| layer.read(cx).modal().clone());
-        let is_read_whole = !self.on_desk(cx) || self.the_end(cx).is_some();
-        let is_a_screen = (self.kind == WindowKind::Console) & is_read_whole;
-        let screen = is_a_screen.then(|| self.focus.clone());
+        let is_launcher = (self.kind == WindowKind::Console) & !self.on_desk(cx);
+        let screen = is_launcher.then(|| self.focus.clone());
         let holds = |held: &FocusHandle| *held == around || held.contains(&around, window);
         let holders = [self.menu.clone(), dialog, screen];
         let Some(within) = holders.into_iter().flatten().find(holds) else {
@@ -462,9 +437,7 @@ impl Render for WindowRoot {
             window.on_next_frame(move |_, _| drop(switching));
         }
         let layer = || StyleRefinement::default().absolute().inset_0();
-        let the_end = self.the_end(cx);
-        let no_desk = the_end.is_some() || !self.on_desk(cx);
-        let launcher = self.kind == WindowKind::Console && !self.on_desk(cx) && the_end.is_none();
+        let launcher = self.kind == WindowKind::Console && !self.on_desk(cx);
         // what opens over the window (Settings, ⌘K, a dialog): on the
         // launcher's screens too, where the menu's Settings… and an update
         // notice's click open Settings before any network is joined
@@ -481,7 +454,7 @@ impl Render for WindowRoot {
             cx,
         );
         let wide = sidebar_width_of(drawn.sidebar_width, window);
-        let desk = self.kind == WindowKind::Console && !no_desk;
+        let desk = self.kind == WindowKind::Console && !launcher;
         let control_center = desk && drawn.layout == DrawnLayout::Headless;
         let left = match desk {
             true => chrome_inset(drawn.layout, wide).left,
@@ -514,23 +487,14 @@ impl Render for WindowRoot {
                 .children(stands)
                 .children(passes.map(|passes| below().child(passes)))
         };
-        let the_end = the_end.map(|ended| self.end_drawn(&ended, &ink, window, cx));
-        let content = match (the_end, launcher, &self.launcher) {
+        let content = match (launcher, &self.launcher) {
             _ if matches!(self.kind, WindowKind::Dialog(_)) => {
                 let menu =
                     (self.chrome.clone()).map(|chrome| div().absolute().inset_0().child(chrome));
                 let dialog = div().size_full().children(menu).children(overlays);
                 under(below().child(dialog).into_any_element()).into_any_element()
             }
-            (Some(the_end), ..) => div()
-                .id("console")
-                .size_full()
-                .child(crate::render::pointer::Layer)
-                .child(under(below().child(the_end).into_any_element()))
-                .children(overlays)
-                .children(opening.map(|opening| deferred(opening).with_priority(HOST_BAND - 1)))
-                .into_any_element(),
-            (None, true, Some(launcher)) => {
+            (true, Some(launcher)) => {
                 let intro = self.intro.as_ref().map(|(intro, _)| intro.clone());
                 let covered = (intro.as_ref()).is_some_and(|intro| intro.read(cx).covers());
                 let launcher = (!covered).then(|| {

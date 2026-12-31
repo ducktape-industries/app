@@ -9727,7 +9727,6 @@ dependencies = [
  "tower-service",
  "tracing",
  "url",
- "validators-role",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

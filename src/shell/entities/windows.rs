@@ -9,9 +9,9 @@ use super::consoles::{Console, Consoles, Form, Trying, signed_in};
 use super::desk::Lands;
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
-    AccountEvent, Common, Desk, DeskSeats, Entities, Forgets, Front, Listed, Net, Nets, NetsEvent,
-    Overlay, Overlays, Popped, Screen, SeatSlot, Session, SessionEvent, SettingsPage, Shared,
-    Slice, Spotlight, WindowEntities, spawn_on_runtime,
+    AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
+    Overlays, Popped, Screen, SeatSlot, Session, SessionEvent, SettingsPage, Shared, Slice,
+    Spotlight, WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
 use crate::runtime::{ItemAsked, Seat, WindowKey};
@@ -1569,8 +1569,6 @@ impl Windows {
             account: net.account.clone(),
             session: net.session.clone(),
             known: self.common.known.clone(),
-            local_nodes: self.common.local_nodes.clone(),
-            teardown: net.teardown.clone(),
             asked_nets: self.nets.read(cx).asked(),
         }
         .derive(cx);
@@ -1596,7 +1594,6 @@ impl Windows {
                 screen: net.screen.clone(),
                 account: net.account.clone(),
                 prefs: self.common.prefs.clone(),
-                known: self.common.known.clone(),
             }
             .derive(cx),
             stands: super::Stands::default(),
@@ -2365,18 +2362,6 @@ impl Windows {
     pub(crate) fn open_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
         let home = self.home().clone();
         self.settings_seat(&home, page, None, false, None, cx);
-    }
-
-    pub(crate) fn ask_to_forget(&mut self, network: NetworkPlace, cx: &mut Context<Self>) {
-        let home = self.home().clone();
-        let page = Some(SettingsPage::Networks);
-        let asked_in = match self.settings_seat(&home, page, None, false, None, cx) {
-            NewWindow::OverCurrent => self.console().and_then(|key| self.own(key)),
-            NewWindow::Os | NewWindow::Shown => None,
-        };
-        let asked_in = asked_in.map_or(&self.settings, |own| &own.overlays).clone();
-        let forgets = Forgets::of(&network, self, cx);
-        Overlays::ask_to_forget(&asked_in, network, forgets, cx);
     }
 
     fn settings_seat(

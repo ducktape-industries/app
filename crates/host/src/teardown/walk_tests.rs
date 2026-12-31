@@ -9,8 +9,8 @@ use super::fake::{
     Desk, Fake, Heard, NODE, ending, link, reach, standing, unreached, workspace_at,
 };
 use super::{
-    AccountKeys, Counted, Ended, Hears, Link, Next, OnChain, Over, Place, Plan, Risk, Standing,
-    State, Step, Told, Unsaid, Untold, Walk, What, Why, run,
+    AccountKeys, Counted, Ended, Next, OnChain, Over, Place, Plan, Risk, Standing, State, Step,
+    Told, Unsaid, Untold, Walk, What, Why, run,
 };
 
 const UNSAID: &str = "/home/person/.ducktape/nodes/9c0d1e2f";
@@ -53,17 +53,6 @@ fn linked() -> OnChain {
     })
 }
 
-fn with_people(links: Result<Vec<Link>, Why>) -> OnChain {
-    OnChain::Read(Standing {
-        links,
-        hears: Ok(Some(Hears::People {
-            named: vec!["Jun".to_owned()],
-            more: 0,
-        })),
-        ..standing(Counted::Last)
-    })
-}
-
 fn confirmed(plan: Plan) -> Walk {
     let mut walk = Walk::new(plan);
     assert_eq!(walk.next(), Next::Confirm);
@@ -89,7 +78,6 @@ fn walked(walk: &mut Walk, desk: &Desk) {
 fn names(walk: &Walk) -> Vec<&'static str> {
     let name = |step: &Step| match step {
         Step::Links => "links",
-        Step::Tell => "tell",
         Step::Leave => "leave",
         Step::Node(_) => "node",
         Step::Place(_) => "place",
@@ -202,34 +190,6 @@ fn links_go_first_and_the_person_goes_on_without_who_has_not_heard() {
     assert_eq!(walk.next(), Next::Over);
     let done = vec![takes_off(NODE, Over::ItsNetwork), removes(&keys())];
     assert_eq!(desk.done(), done);
-}
-
-#[test]
-fn everybody_is_told_after_the_links_and_before_the_node_goes() {
-    let mut walk = confirmed(plan(with_people(Ok(vec![link(4, "pond")]))));
-    assert_eq!(names(&walk), ["links", "tell", "node", "place"]);
-    walk.started(0);
-    walk.took(0, Ended::Done);
-    walk.started(1);
-    walk.told(1, waits_for(&[]));
-    assert_eq!(walk.insistable(), Some(Risk::SomebodyUntold));
-    assert!(!walk.is_taking_off(), "the node went before they heard it");
-    walk.go_on();
-    assert_eq!(walk.rows[1].state, State::Ended(Ended::Unknown));
-    let desk = Desk::default();
-    walked(&mut walk, &desk);
-    assert_eq!(walk.next(), Next::Over);
-    let done = vec![takes_off(NODE, Over::ItsNetwork), removes(&keys())];
-    assert_eq!(desk.done(), done);
-}
-
-#[test]
-fn links_that_did_not_read_keep_nobody_from_being_told() {
-    let mut walk = Walk::new(plan(with_people(Err(Why::Logged))));
-    assert!(!walk.plan.leaves_all_untold());
-    walk.confirm_undone(true);
-    walk.confirm();
-    assert_eq!(names(&walk), ["tell", "node", "place"]);
 }
 
 #[test]
@@ -348,7 +308,6 @@ fn a_place_that_stays_keeps_no_other_and_runs_again_alone() {
 fn no_step_keeps_the_node_from_the_person_whatever_it_answers_or_never_does() {
     let chains = [
         linked(),
-        with_people(Ok(Vec::new())),
         counted(Counted::In),
         counted(Counted::Awaited),
         counted(Counted::Out),
@@ -387,7 +346,7 @@ fn no_step_keeps_the_node_from_the_person_whatever_it_answers_or_never_does() {
             walked(&mut walk, &desk);
             assert_eq!(walk.next(), Next::Over, "{step:?} {stands:?}");
             let over = match step {
-                Step::Links | Step::Tell => Over::ItsNetwork,
+                Step::Links => Over::ItsNetwork,
                 _ => Over::Anything,
             };
             let gone = vec![takes_off(NODE, over), removes(&keys())];

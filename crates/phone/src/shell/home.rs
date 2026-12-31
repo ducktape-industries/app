@@ -152,9 +152,6 @@ fn root_header(id: &str, title: Words, caption: Words, palette: Palette) -> Div 
 }
 
 pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
-    if let Some(end) = &session.ended {
-        return end.says(t);
-    }
     let network = &session.network;
     if session.connected {
         match &session.link {
