@@ -1116,12 +1116,15 @@ Published sources and the Apache-2.0 license retained.
   finger's press or a key lives (`Window::still_types`): it keeps the field's input handler and is told nothing, and a field
   that is asked whether it takes text answers by `Window::types_in`, not by its focus. Once the last
   one is dropped, the next frame says who has the focus. Where the field has it again, or another field has it,
-  nothing was ever told. Another press meanwhile ends what the hold keeps, not this. A pointer's press is
+  nothing was ever told. A field may be gone from the frame drawn meanwhile, and the focus with it only as that is
+  drawn: Backspace at the start of a line joins it to the one above, which gets the focus a frame later. The window
+  takes the handler out of the frame before then, or a letter typed in between had nowhere to go. Another press meanwhile ends what the hold keeps, not this. A pointer's press is
   as published. The hold is taken as the finger lifts, and the focus moved as it landed. Both are told in one go,
   and a frame may be drawn between them, for a view that moved since it was drawn
   (`Window::draw_moved_at_pointer`). So the tap counts from the landing until all have heard the lift.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/input.rs`.
   Tests: `a_field_a_finger_or_a_key_takes_the_focus_from_is_typed_in_until_that_is_answered`,
+  `a_field_that_goes_as_a_key_is_answered_takes_letters_until_the_next_one_is_there`,
   `a_frame_drawn_between_a_taps_landing_and_its_lift_ends_no_typing`;
   `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
   `the_line_enter_was_pressed_in_takes_letters_until_its_answer_is_drawn`,

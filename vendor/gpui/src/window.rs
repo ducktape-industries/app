@@ -3562,6 +3562,7 @@ impl Window {
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
         self.focus = Some(handle.id);
+        self.keep_the_field_typed_in();
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
@@ -3581,6 +3582,7 @@ impl Window {
             self.focus_generation = self.focus_generation.wrapping_add(1);
         }
         self.focus = None;
+        self.keep_the_field_typed_in();
         self.sync_native_view_focus();
         self.ask_again();
     }
@@ -4844,10 +4846,9 @@ impl Window {
         // cached paint_range indices in reuse_paint find the handler at the
         // expected position. One whose field the focus left is of no frame any
         // more: it goes back to the platform while that still types in the field.
-        let mut left = None;
         let input_handler = self.platform_window.take_input_handler();
         if self.focus_left_the_field() {
-            left = input_handler.filter(|_| self.still_types());
+            self.keyboard.left = input_handler;
         } else if let Some(input_handler) = input_handler {
             if let Some(slot) = self
                 .rendered_frame
@@ -4902,6 +4903,7 @@ impl Window {
         // paint_range indices remain valid for reuse_paint on the next frame.
         // Search backwards to find the last Some entry, since reuse_paint may
         // have copied None slots from the previous frame. (Fixes #50456)
+        let left = (self.keyboard.left.take()).filter(|_| self.still_types());
         let focused_text_input = if let Some(mut input_handler) = self
             .rendered_frame
             .input_handlers

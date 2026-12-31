@@ -787,6 +787,7 @@ impl PhoneOs {
             mac_modifiers: false,
             touch_first: true,
             os_edits_touched_text: cfg!(target_os = "ios"),
+            tells_the_keyboard_ahead: cfg!(target_os = "ios"),
             device_label: "Phone",
             device_noun: crate::sentences::phone,
             local_network_page: cfg!(target_os = "ios")

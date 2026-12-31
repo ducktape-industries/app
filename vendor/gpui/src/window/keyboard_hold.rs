@@ -53,6 +53,8 @@ pub(crate) struct Keyboard {
     /// The tap a finger makes now, until all have heard it land and lift, and the holds a finger's press
     /// or a key took, each until it is dropped: a press after it ends only what it keeps.
     pressed: Vec<u64>,
+    /// What the platform types by in the field the focus left, while a frame is drawn.
+    pub(super) left: Option<PlatformInputHandler>,
 }
 
 enum Waiting {
@@ -319,6 +321,16 @@ impl Window {
     /// platform is told once nothing is awaited.
     pub fn still_types(&self) -> bool {
         !self.keyboard.pressed.is_empty() && self.focus_left_the_field()
+    }
+
+    /// The focus moved, and a frame may be drawn right now that has the field the platform types in no more.
+    /// What it types by there is taken out of the frame before, which goes with this one.
+    pub(super) fn keep_the_field_typed_in(&mut self) {
+        if self.still_types() {
+            let of_the_frame = &mut self.rendered_frame.input_handlers;
+            let typed_by = of_the_frame.iter_mut().rev().find_map(Option::take);
+            self.keyboard.left = typed_by.or(self.keyboard.left.take());
+        }
     }
 
     /// Whether what the platform types goes to the field of `focus`: the field has the focus, or a finger's press

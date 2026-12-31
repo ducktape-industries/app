@@ -40,6 +40,7 @@ mod debug;
 mod direct;
 mod drawn;
 mod field;
+mod foot;
 mod going_on;
 mod group;
 mod home;
@@ -929,6 +930,7 @@ pub struct Root {
     /// The appearance last put on the theme (`sync_appearance`).
     appearance: Appearance,
     dark_bars: Option<bool>,
+    foot: foot::Foot,
     frame: Option<Frame>,
     /// Debug mode's numbers, read while Settings is on screen.
     readout: debug::Readout,
@@ -1155,6 +1157,7 @@ impl Root {
             switching: None,
             appearance,
             dark_bars: None,
+            foot: Default::default(),
             frame: None,
             readout: debug::Readout::default(),
             home_drawn: home::Drawn::default(),
@@ -3770,7 +3773,10 @@ impl Render for Root {
         };
         let notice = self.notice_strip(&under_what_goes_on, palette, window, cx);
         let (mut strips, mut strips_settled) = (Vec::new(), px(0.));
-        let mut edges = safe;
+        let mut edges = gpui_kit::Edges {
+            bottom: self.foot.at(safe.bottom, window, cx),
+            ..safe
+        };
         for strip in going_on.into_iter().chain(notice) {
             edges.top += strip.height;
             strips_settled += strip.settled;

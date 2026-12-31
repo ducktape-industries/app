@@ -1111,6 +1111,10 @@ pub struct OsFacts {
     /// text. Where it does not, the input engine draws the selection and its
     /// handles, and a touch-first shell shows no edit menu.
     pub os_edits_touched_text: bool,
+    /// The OS says where its software keyboard will stand as the keyboard sets out for there (iOS), so what stands on
+    /// it is brought there with it. Elsewhere [`OsServices::insets`] says what the keyboard covers by now, and what
+    /// stands on it is there at once.
+    pub tells_the_keyboard_ahead: bool,
     /// What this device's key is labelled on the account it joins
     /// (`identity::DeviceKey.label`): "Desktop", "iPhone", ...
     pub device_label: &'static str,
@@ -1751,6 +1755,17 @@ pub mod testing {
     /// `OsFacts::os_edits_touched_text` on this test thread from now on.
     pub fn os_edits_touched_text_for_test(edits: bool) {
         OS_EDITS_TOUCHED_TEXT.set(edits);
+    }
+
+    thread_local! {
+        /// This test thread's `OsFacts::tells_the_keyboard_ahead`: `false`
+        /// unless a test plays iOS ([`tells_the_keyboard_ahead_for_test`]).
+        static TELLS_THE_KEYBOARD_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `OsFacts::tells_the_keyboard_ahead` on this test thread from now on.
+    pub fn tells_the_keyboard_ahead_for_test(tells: bool) {
+        TELLS_THE_KEYBOARD_AHEAD.set(tells);
     }
 
     thread_local! {
@@ -2641,6 +2656,7 @@ pub mod testing {
                 mac_modifiers: false,
                 touch_first: TOUCH_FIRST.get(),
                 os_edits_touched_text: OS_EDITS_TOUCHED_TEXT.get(),
+                tells_the_keyboard_ahead: TELLS_THE_KEYBOARD_AHEAD.get(),
                 device_label: "Test",
                 device_noun: crate::sentences::computer,
                 local_network_page: Some(Phrase::as_is("Settings > Local Network")),

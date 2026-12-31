@@ -11,7 +11,8 @@ use crate::locale::Tongue;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    ClickEvent, GestureTuning, PanWay, Refineable as _, TouchDragEvent, TouchPhase, TouchThrow,
+    ClickEvent, DefiniteLength, GestureTuning, PanWay, Refineable as _, TouchDragEvent, TouchPhase,
+    TouchThrow, relative,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,6 +23,8 @@ pub(super) struct SheetState {
     rest: usize,
     /// The heights it rests at, lowest first; its child's alone when it has no detents.
     rests: Vec<Pixels>,
+    /// The body its heights are of, [`Stance::body`].
+    body: Option<Pixels>,
     drag: Option<Drag>,
     moving: Option<Moving>,
     drawn: Option<Stance>,
@@ -126,22 +129,46 @@ pub(super) struct Stance {
     tall: Pixels,
     /// How much of the scrim's black lies over what is behind it.
     shade: f32,
+    /// How high the body was that these heights are of, as the view was last told it; `None` for a sheet as tall as
+    /// what it holds. The room there is may be another by now, as a keyboard comes or goes.
+    body: Option<Pixels>,
+}
+
+/// What a height of the body that `was` is multiplied by to be the same share of the one that `is`.
+fn grown(was: Option<Pixels>, is: Option<Pixels>) -> f32 {
+    match (was, is) {
+        (Some(was), Some(is)) if was > px(0.) => is / was,
+        _ => 1.,
+    }
 }
 
 impl Stance {
     /// Under its lowest detent it goes down whole, and is squeezed no further.
-    fn standing(up: Up, lowest: Pixels) -> Self {
+    fn standing(up: Up, lowest: Pixels, body: Option<Pixels>) -> Self {
         let tall = up.by.max(lowest);
         let share = f32::from(up.by) / f32::from(tall).max(1.);
         Self {
             up,
             tall,
             shade: up.opacity * share.min(1.),
+            body,
         }
     }
 
-    fn sunk(&self) -> Pixels {
-        self.tall - self.up.by
+    fn sunk(&self) -> DefiniteLength {
+        self.of_the_room(self.tall - self.up.by)
+    }
+
+    fn tall(&self) -> DefiniteLength {
+        self.of_the_room(self.tall)
+    }
+
+    /// A height of its body, as the same share of the room it is laid out in.
+    fn of_the_room(&self, height: Pixels) -> DefiniteLength {
+        match self.body {
+            Some(body) => relative(height / body.max(px(1.))),
+            None => height.into(),
+        }
     }
 }
 
@@ -160,10 +187,12 @@ struct Moving {
     shade: f32,
     toward: Toward,
     tween: Tween,
+    /// [`Stance::body`] of its heights.
+    body: Option<Pixels>,
 }
 
 impl Moving {
-    fn coming(from: Option<Stance>, window: &Window, cx: &App) -> Self {
+    fn coming(from: Option<Stance>, body: Option<Pixels>, window: &Window, cx: &App) -> Self {
         let tween = Tween::start(motion::idiom().sheet, cx).as_asked(window, cx);
         let opacity = match tween.motion.slides {
             true => 1.,
@@ -173,12 +202,25 @@ impl Moving {
             by: px(0.),
             opacity,
         };
-        Self {
+        let came = Self {
             from: from.map_or(hidden, |from| from.up),
             shade: from.map_or(0., |from| from.shade),
             toward: Toward::Rest,
             tween,
+            body: from.map_or(body, |from| from.body),
+        };
+        came.in_a(body)
+    }
+
+    /// The same way in a `body` that is higher or lower by now.
+    fn in_a(mut self, body: Option<Pixels>) -> Self {
+        let by = grown(self.body, body);
+        self.from.by *= by;
+        if let Toward::Gone { tall } = &mut self.toward {
+            *tall *= by;
         }
+        self.body = body;
+        self
     }
 
     fn going(from: Stance, cx: &App) -> Self {
@@ -187,6 +229,7 @@ impl Moving {
             shade: from.shade,
             toward: Toward::Gone { tall: from.tall },
             tween: Tween::start(motion::idiom().sheet, cx),
+            body: from.body,
         }
     }
 
@@ -228,6 +271,7 @@ impl Moving {
             up,
             tall,
             shade: shade.clamp(0., 1.),
+            body: self.body,
         }
     }
 }
@@ -251,6 +295,12 @@ struct Drag {
 impl Drag {
     fn up(&self, highest: Pixels) -> Pixels {
         (self.up - (self.at.y - self.began.y)).clamp(px(0.), highest)
+    }
+
+    /// The sheet is `by` times as far up under a hand that stays where it is, and follows it from there.
+    fn stretch(&mut self, by: f32) {
+        let gone = self.at.y - self.began.y;
+        self.up = (self.up - gone) * by + gone;
     }
 
     fn moved(&mut self, to: Point<Pixels>) {
@@ -336,25 +386,41 @@ impl SheetState {
         self.rests = vec![tall];
         if !self.moves {
             let up = self.drag.as_ref().map_or(tall, |drag| drag.up(tall));
-            self.drawn = Some(Stance::standing(Up::whole(up), tall));
+            self.drawn = Some(self.standing(up, tall));
         }
+    }
+
+    fn standing(&self, up: Pixels, lowest: Pixels) -> Stance {
+        Stance::standing(Up::whole(up), lowest, self.body)
+    }
+
+    /// The view was told of a `body` this high, and what is up of the sheet is the same share of it.
+    fn stand_in(&mut self, body: Pixels, detents: &[f32]) {
+        let by = grown(self.body, Some(body));
+        self.body = Some(body);
+        self.moving = self.moving.map(|moving| moving.in_a(self.body));
+        if let Some(drag) = &mut self.drag {
+            drag.stretch(by);
+        }
+        self.rests = detents.iter().map(|share| body * *share).collect();
     }
 
     fn draw(&mut self, comes_from: Option<Stance>, window: &Window, cx: &App) -> Option<Stance> {
         let is_new = self.drawn.is_none() && self.moving.is_none();
         let has_ended = |moving: &Moving| moving.tween.done(motion::now(cx));
         self.moving = match self.moving.filter(|_| self.moves) {
-            None => (self.moves && is_new).then(|| Moving::coming(comes_from, window, cx)),
+            None => {
+                (self.moves && is_new).then(|| Moving::coming(comes_from, self.body, window, cx))
+            }
             Some(moving) if !has_ended(&moving) => Some(moving),
-            Some(moving) => moving.goes().then(|| Moving::coming(None, window, cx)),
+            Some(moving) => (moving.goes()).then(|| Moving::coming(None, self.body, window, cx)),
         };
         let moving = (self.moving).map(|moving| (moving, moving.tween.frame(window, cx)));
         let (rest, lowest) = (self.resting()?, *self.rests.first()?);
-        let standing = |by| Stance::standing(Up::whole(by), lowest);
         let drawn = match (&self.drag, moving) {
-            (Some(drag), _) => standing(drag.up(self.highest())),
+            (Some(drag), _) => self.standing(drag.up(self.highest()), lowest),
             (None, Some((moving, progress))) => moving.drawn(progress, rest, lowest),
-            (None, None) => standing(rest),
+            (None, None) => self.standing(rest, lowest),
         };
         self.drawn = Some(drawn);
         self.drawn
@@ -415,7 +481,7 @@ impl SheetState {
         };
         self.rest = rest.unwrap_or(0);
         let lowest = self.rests.first().copied().unwrap_or_default();
-        let tall = Stance::standing(Up::whole(up), lowest).tall;
+        let tall = self.standing(up, lowest).tall;
         let (toward, let_go) = match rest {
             Some(_) => (Toward::Rest, LetGo::Rests),
             None => (Toward::Gone { tall }, LetGo::Closes),
@@ -439,9 +505,10 @@ impl SheetState {
         let lowest = self.rests.first().copied().unwrap_or_default();
         self.moving = (self.moves && !stands).then(|| Moving {
             from: Up::whole(from),
-            shade: Stance::standing(Up::whole(from), lowest).shade,
+            shade: self.standing(from, lowest).shade,
             toward,
             tween: Tween::thrown(0., 1., speed, motion::idiom().sheet, cx),
+            body: self.body,
         });
     }
 }
@@ -711,7 +778,7 @@ impl ViewTree {
                 let state = self.sheets.entry(path.clone()).or_default();
                 state.moves = moves;
                 if !fitted {
-                    state.rests = detents.iter().map(|share| body.height * *share).collect();
+                    state.stand_in(body.height, detents);
                 }
                 let drawn = state.draw(comes_from, window, cx);
                 let answer = (drawn, state.goes(), state.grows());
@@ -723,8 +790,8 @@ impl ViewTree {
         };
         let (sunk, shade) = match (drawn, moves) {
             (Some(drawn), _) => (drawn.sunk(), drawn.shade),
-            (None, true) => (body.height, 0.),
-            (None, false) => (px(0.), 1.),
+            (None, true) => (relative(1.), 0.),
+            (None, false) => (px(0.).into(), 1.),
         };
         let named = label.as_deref().is_some_and(|label| !label.is_empty());
         let (content, own) =
@@ -781,12 +848,12 @@ impl ViewTree {
                 .absolute()
                 .inset_0()
             });
-            let tall = drawn.map(|drawn| drawn.tall).filter(|_| !fitted);
+            let tall = drawn.filter(|_| !fitted).map(|drawn| drawn.tall());
             let panned = grab.clone();
             panel = panel
                 .w_full()
                 .when_some(tall, |panel, tall| panel.h(tall))
-                .max_h(body.height)
+                .max_h(relative(1.))
                 .flex_none()
                 .border_t_1()
                 .border_color(crate::theme::hsla(palette.border_strong))
@@ -824,11 +891,12 @@ impl ViewTree {
             let mut goes_on = div();
             goes_on.style().background = style.background.clone();
             goes_on
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(-sunk)
+                .relative()
+                .top(sunk)
+                .w_full()
+                .flex_none()
                 .h(home_bar)
+                .mb(-home_bar)
                 .when(style.background.is_none(), |it| {
                     it.bg(crate::theme::hsla(palette.background))
                 })

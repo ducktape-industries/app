@@ -335,6 +335,7 @@ impl OsServices for DesktopOs {
             mac_modifiers: cfg!(target_os = "macos"),
             touch_first: false,
             os_edits_touched_text: false,
+            tells_the_keyboard_ahead: false,
             device_label: DEVICE_LABEL,
             device_noun: crate::sentences::computer,
             local_network_page: cfg!(target_os = "macos").then_some(LOCAL_NETWORK_ON_A_MAC),

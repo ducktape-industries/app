@@ -581,6 +581,97 @@ mod tests {
         assert_eq!(told, [lost.clone(), [lost, gained].concat()]);
     }
 
+    /// A field that goes from the window, and gives up the focus only as the frame without it is drawn.
+    struct FieldThatGoes {
+        field: Entity<ConfigurationTestView>,
+        heir: FocusHandle,
+        is_gone: bool,
+    }
+
+    impl Render for FieldThatGoes {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let heir = self.is_gone.then(|| self.heir.clone());
+            let gives_it_up = move |_, _, window: &mut Window, cx: &mut App| {
+                if let Some(heir) = heir {
+                    window.focus(&heir, cx);
+                }
+            };
+            div()
+                .size_full()
+                .children((!self.is_gone).then(|| self.field.clone()))
+                .child(canvas(|_, _, _| (), gives_it_up).size_full())
+        }
+    }
+
+    #[gpui::test]
+    fn a_field_that_goes_as_a_key_is_answered_takes_letters_until_the_next_one_is_there(
+        cx: &mut TestAppContext,
+    ) {
+        use TextInputStateChange::{FocusGained, FocusLost};
+        for whole in [false, true] {
+            let window = cx.add_window(|_, cx| FieldThatGoes {
+                field: cx.new(|cx| ConfigurationTestView {
+                    focus_handle: cx.focus_handle(),
+                    configuration: TextInputConfiguration::default(),
+                    accepts_text_input: true,
+                }),
+                heir: cx.focus_handle(),
+                is_gone: false,
+            });
+            let view = window.root(cx).unwrap();
+            let mut test_window = cx.test_window(window.into());
+            let window = AnyWindowHandle::from(window);
+            let field = view.read_with(cx, |view, cx| view.field.read(cx).focus_handle.clone());
+            let heir = view.read_with(cx, |view, _| view.heir.clone());
+            cx.update_window(window, |_, window, cx| {
+                window.focus(&field, cx);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+            let backspace = PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse("backspace").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            let hold = cx
+                .update_window(window, |_, window, cx| {
+                    window.dispatch_event(backspace, cx);
+                    let hold = window.hold_keyboard(cx);
+                    view.update(cx, |view, cx| {
+                        view.is_gone = true;
+                        cx.notify();
+                    });
+                    if whole {
+                        window.refresh();
+                    }
+                    hold
+                })
+                .unwrap();
+            use crate::PlatformWindow as _;
+            for typed in ["x", "xy"] {
+                cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    assert!(heir.is_focused(window));
+                })
+                .unwrap();
+                let mut handler = test_window.take_input_handler().expect("a letter is lost");
+                assert!(handler.query_accepts_focused_text_input());
+                handler.replace_text_in_range(None, &typed[typed.len() - 1..]);
+                let kept = handler.text_for_range(0..typed.len(), &mut None);
+                assert_eq!(kept.as_deref(), Some(typed));
+                test_window.set_input_handler(handler);
+            }
+            assert_eq!(test_window.text_input_state_changes(), [FocusGained]);
+            drop(hold);
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            assert!(test_window.take_input_handler().is_none());
+            let told = test_window.text_input_state_changes();
+            assert_eq!(told.last(), Some(&FocusLost));
+        }
+    }
+
     struct Counted {
         renders: usize,
     }

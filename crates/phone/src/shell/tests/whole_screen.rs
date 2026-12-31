@@ -1,8 +1,10 @@
 //! A view's modal marked the whole screen: under the clock and the home bar, the clock's colour its
 //! own while it is up, and two fingers over it heard. A page that ends in a list goes on under the
-//! home bar too, and never under the keyboard.
+//! home bar too, and never under the keyboard, with which it goes up and down.
 use super::*;
-use ducktape_host::contract::testing::{insets_for_test, touch_first_for_test};
+use ducktape_host::contract::testing::{
+    insets_for_test, tells_the_keyboard_ahead_for_test, touch_first_for_test,
+};
 use ducktape_host::render::{test_style, view_id};
 use gpui_kit::{Bounds, Edges, WindowInsets, size};
 use view_wire as wire;
@@ -114,25 +116,11 @@ fn list_page() -> wire::Node {
     node("view", div().size_full().flex().flex_col(), vec![list])
 }
 
-#[gpui_kit::test]
-fn a_page_that_ends_in_a_list_goes_on_under_the_home_bar_and_not_the_keyboard(
-    cx: &mut TestAppContext,
-) {
+/// A phone that shows a page which ends in a list.
+fn on_a_list(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     const LISTED: &str = "phone-list-test";
-    let insets = |keyboard: f32| WindowInsets {
-        safe_area: Edges {
-            top: px(62.),
-            bottom: px(34.),
-            ..Default::default()
-        },
-        ime: Edges {
-            bottom: px(keyboard),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
     touch_first_for_test(true);
-    insets_for_test(insets(0.));
+    insets_for_test(with_the_keyboard(0.));
     let (root, _, cx) = phone(cx);
     cx.simulate_resize(size(px(320.), px(640.)));
     let shared = root.read_with(cx, |root, _| root.shared.clone());
@@ -143,22 +131,104 @@ fn a_page_that_ends_in_a_list_goes_on_under_the_home_bar_and_not_the_keyboard(
     ducktape_host::runtime::seat_ticking_for_test(&shared.net.network, LISTED, 320, &[frame]);
     run_out(cx);
     root.update(cx, |root, cx| root.open(LISTED, cx));
-    let list_ends = |cx: &mut VisualTestContext| {
-        for _ in 0..4 {
-            run_out(cx);
-        }
-        cx.update(|window, cx| {
-            ducktape_host::render::refresh_and_draw(window, cx);
-            f32::from(window.find(view_id("list")).bounds().bottom())
-        })
+    rests(cx);
+    (root, cx)
+}
+
+fn with_the_keyboard(up: f32) -> WindowInsets {
+    WindowInsets {
+        safe_area: Edges {
+            top: px(62.),
+            bottom: px(34.),
+            ..Default::default()
+        },
+        ime: Edges {
+            bottom: px(up),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn keyboard_goes_to(up: f32, root: &Entity<Root>, cx: &mut VisualTestContext) {
+    insets_for_test(with_the_keyboard(up));
+    root.update(cx, |_, cx| cx.notify());
+    frames(cx);
+}
+
+fn rests(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        run_out(cx);
+    }
+}
+
+fn list_ends(cx: &mut VisualTestContext) -> f32 {
+    cx.update(|window, cx| {
+        ducktape_host::render::refresh_and_draw(window, cx);
+        f32::from(window.find(view_id("list")).bounds().bottom())
+    })
+}
+
+#[gpui_kit::test]
+fn a_page_that_ends_in_a_list_goes_on_under_the_home_bar_and_not_the_keyboard(
+    cx: &mut TestAppContext,
+) {
+    let (root, cx) = on_a_list(cx);
+    assert_eq!(list_ends(cx), 640.);
+    for (up, ends) in [(300., 340.), (0., 640.)] {
+        keyboard_goes_to(up, &root, cx);
+        rests(cx);
+        assert_eq!(list_ends(cx), ends);
+    }
+    insets_for_test(WindowInsets::default());
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_page_goes_up_and_down_with_a_keyboard_told_ahead(cx: &mut TestAppContext) {
+    tells_the_keyboard_ahead_for_test(true);
+    let (root, cx) = on_a_list(cx);
+    let on_the_way = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(motion::idiom().sheet.duration / 8);
+        frames(cx);
+        list_ends(cx)
     };
+    keyboard_goes_to(300., &root, cx);
+    let (first, then) = (on_the_way(cx), on_the_way(cx));
+    assert!(
+        640. > first && first > then && then > 340.,
+        "{first} {then}"
+    );
+    keyboard_goes_to(0., &root, cx);
+    let back = on_the_way(cx);
+    assert!(
+        then < back && back < 640.,
+        "it turned from {then} to {back}"
+    );
+    rests(cx);
     assert_eq!(list_ends(cx), 640.);
-    insets_for_test(insets(300.));
-    root.update(cx, |_, cx| cx.notify());
-    assert_eq!(list_ends(cx), 340.);
-    insets_for_test(insets(0.));
-    root.update(cx, |_, cx| cx.notify());
-    assert_eq!(list_ends(cx), 640.);
+    assert_eq!(frames(cx), 0, "a frame asked for after it came to rest");
+
+    insets_for_test(with_the_keyboard(160.));
+    cx.simulate_resize(size(px(640.), px(320.)));
+    assert_eq!(
+        list_ends(cx),
+        160.,
+        "a screen that was turned stands at once"
+    );
+    insets_for_test(WindowInsets::default());
+    touch_first_for_test(false);
+    tells_the_keyboard_ahead_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_page_is_at_once_over_what_a_keyboard_covers_by_now(cx: &mut TestAppContext) {
+    let (root, cx) = on_a_list(cx);
+    for (up, ends) in [(120., 520.), (300., 340.), (0., 640.)] {
+        keyboard_goes_to(up, &root, cx);
+        assert_eq!(list_ends(cx), ends);
+    }
     insets_for_test(WindowInsets::default());
     touch_first_for_test(false);
 }

@@ -279,6 +279,7 @@ impl OsServices for WebOs {
             mac_modifiers: false,
             touch_first: touch_is_the_primary_pointer(),
             os_edits_touched_text: false,
+            tells_the_keyboard_ahead: false,
             device_label: "Browser",
             device_noun: crate::sentences::browser,
             local_network_page: None,

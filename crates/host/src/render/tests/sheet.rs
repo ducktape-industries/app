@@ -490,6 +490,78 @@ fn under_touch_a_row_that_moves_by_itself_goes_where_its_sheet_goes(
     crate::contract::testing::touch_first_for_test(false);
 }
 
+/// The keyboard takes room before the view has answered for the body it leaves, whatever the sheet does meanwhile.
+#[gpui_kit::test]
+fn a_sheet_keeps_its_share_of_a_room_its_view_has_not_heard_of(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    for stage in ["it comes", "it rests", "a finger holds it", "it goes"] {
+        let (tree, mut native, _events, _subscription) = open(cx, 390., 800.);
+        let tell = |height: f32, native: &mut gpui_kit::VisualTestContext| {
+            tree.update(native, |tree, cx| tree.set_body(Some((390., height)), cx));
+            native.update(crate::render::draw_frame);
+        };
+        let top = |native: &mut gpui_kit::VisualTestContext| {
+            native.update(|window, _| {
+                f32::from(window.find(crate::render::view_id("rows")).bounds().top())
+            })
+        };
+        let after = |part: u32, native: &mut gpui_kit::VisualTestContext| {
+            let whole = crate::motion::idiom().sheet.duration;
+            native.executor().advance_clock(whole / part);
+            native.update(crate::render::draw_frame);
+        };
+        tell(800., &mut native);
+        let over_its_rows = top(&mut native) - 800.;
+        if stage == "it comes" {
+            after(8, &mut native);
+        } else {
+            after(1, &mut native);
+            assert_eq!(top(&mut native), 400. + over_its_rows);
+        }
+        if stage == "a finger holds it" {
+            let [handle, lower] = [410., 490.].map(|y| point(px(195.), px(y)));
+            native.simulate_mouse_move(handle, None, Default::default());
+            native.simulate_mouse_down(handle, MouseButton::Left, Default::default());
+            native.simulate_mouse_move(lower, Some(MouseButton::Left), Default::default());
+            native.update(crate::render::draw_frame);
+            assert_eq!(top(&mut native), 480. + over_its_rows);
+        }
+        if stage == "it goes" {
+            show(&tree, &mut native, false);
+            after(8, &mut native);
+        }
+        let share = (top(&mut native) - over_its_rows) / 800.;
+        native.simulate_resize(size(px(390.), px(500.)));
+        native.update(crate::render::draw_frame);
+        let unheard = top(&mut native);
+        let is_its_share = (unheard - over_its_rows - 500. * share).abs() < 1.;
+        assert!(is_its_share, "{stage}: {share} of 500 is at {unheard}");
+        tell(500., &mut native);
+        let heard = top(&mut native);
+        assert!(
+            (heard - unheard).abs() < 1.,
+            "{stage}: it moved as the view answered: {unheard} -> {heard}"
+        );
+        if stage == "a finger holds it" {
+            let higher = point(px(195.), px(470.));
+            native.simulate_mouse_move(higher, Some(MouseButton::Left), Default::default());
+            native.update(crate::render::draw_frame);
+            let followed = top(&mut native);
+            let is_under_it = (followed - (heard - 20.)).abs() < 1.;
+            assert!(is_under_it, "{stage}: 20 up is {heard} -> {followed}");
+        }
+        if stage == "it goes" {
+            show(&tree, &mut native, true);
+            let back = top(&mut native);
+            assert!(
+                (back - heard).abs() < 1.,
+                "{stage}: it turned back from elsewhere: {heard} -> {back}"
+            );
+        }
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn under_touch_a_release_settles_at_its_detent(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
