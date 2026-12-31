@@ -98,8 +98,9 @@ alone are held to one a day, since Apple mails every tester about each (eddy, en
 
 - This repository lives on duckpond's forge as `app`, and forge's `main`
   is its one branch of record. Its CI, desktop releases and
-  TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
-  GitHub, and nobody opens a pull request or an issue there.
+  TestFlight builds run on forge (`.forge/workflows/`). GitHub
+  (`ducktape-industries/app`) holds a copy of `main` for others to read. It
+  only follows: nobody pushes there by hand, or opens a pull request or an issue.
 - Forge runs `.forge/workflows/gates.toml` in `main`'s merge line: once, on the squash commit a change lands,
   a required status. `lint.toml` runs on each change opened or given a new head, so a format, lint or
   dependency-gate failure, native or for a page, shows on the change itself; its jobs are required

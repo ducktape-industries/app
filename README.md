@@ -1,6 +1,11 @@
 # app
 
-The native desktop client, and a blind host: it reaches a node, reads the
+The app that people open a [Ducktape](https://github.com/ducktape-industries/ducktape) network with, on a
+computer, on a phone or in a browser. You can [download it](https://ducktape.industries/download) for macOS
+and Linux. Changes are made on Ducktape's own forge. The copy on GitHub follows its `main` and takes no pull
+requests or issues.
+
+It is a blind host: it reaches a node, reads the
 roster of programs that node runs, fetches each program's view out of its
 code blob and draws it. The app knows no program by name. Every screen
 inside its chrome is a wasm view a program ships; the app's own screens are
