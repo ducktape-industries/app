@@ -330,7 +330,7 @@ class Rig:
         for platform in DUCKTAPE_PLATFORMS:
             folder = self.inputs / platform
             folder.mkdir(parents=True)
-            for kind in ("ducktape", "halo", "ducktape-found", "git-remote-duck", "ducktape-sealed"):
+            for kind in ("ducktape", "halo", "ducktape-found", "ducktape-screens", "git-remote-duck", "ducktape-sealed"):
                 name = f"{kind}-{platform}"
                 binary = f"{platform} {kind}".encode()
                 (folder / name).write_bytes(binary)
@@ -777,7 +777,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.uploads()
         names = [Path(entry["argv"][2]).name for entry in uploads]
-        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo", "ducktape-found", "git-remote-duck")
+        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo", "ducktape-found", "ducktape-screens", "git-remote-duck")
                     for name in (f"{kind}-{platform}", f"{kind}-{platform}.sha256")]
         self.assertEqual(names, [*packs, *COMMANDS, *binaries, "release.signed.json", "release.json"])
         for entry in uploads:
@@ -792,7 +792,7 @@ class DucktapeMirror(unittest.TestCase):
         release = json.loads(Path(uploads[-1]["argv"][2]).read_text())
         release["sealed"] = release["commands"]["ducktape-sealed"]
         for platform in DUCKTAPE_PLATFORMS:
-            for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found"), ("git-remote-duck", "git"),
+            for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found"), ("ducktape-screens", "screens"), ("git-remote-duck", "git"),
                               ("ducktape-sealed", "sealed")):
                 body = (self.rig.inputs / platform / f"{kind}-{platform}").read_bytes()
                 named = {"url": f"https://downloads.test/ducktape/{kind}-{platform}",
@@ -919,7 +919,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         names = [Path(entry["argv"][2]).name for entry in self.uploads()]
         self.assertEqual(names, [pack, web, *COMMANDS] + [f"{kind}-{platform}{suffix}" for platform in DUCKTAPE_PLATFORMS
-                                              for kind in ("ducktape", "halo", "ducktape-found", "git-remote-duck")
+                                              for kind in ("ducktape", "halo", "ducktape-found", "ducktape-screens", "git-remote-duck")
                                               for suffix in ("", ".sha256")] + ["release.signed.json", "release.json"])
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual((release["commit"], release["time"], release["pack"]), (COMMIT, 1792500000, pack))
@@ -966,7 +966,7 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.uploads()), 34)
+        self.assertEqual(len(self.uploads()), 40)
 
     def test_a_pack_recommending_other_networks_replaces_the_one_made_from_the_same_programs(self):
         pack, web = self.rig.ducktape_release()
@@ -1045,7 +1045,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         names = [Path(entry["argv"][2]).name for entry in self.uploads()]
         self.assertEqual(names[:8], [packs[0], *COMMANDS, packs[1]], "the web archive goes up with the binaries")
-        self.assertEqual(len(names), 34)
+        self.assertEqual(len(names), 40)
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual((release["pack"], release["commit"], release["app"]), (packs[0], COMMIT, "ac" * 20))
         self.assertNotIn("page", release)

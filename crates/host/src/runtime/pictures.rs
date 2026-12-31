@@ -349,7 +349,7 @@ impl Pictures {
     }
 
     /// Takes a frame's bytes out of the node it brought, which names them by hash from here on.
-    pub(super) fn take(&mut self, arriving: &mut wire::Node) {
+    pub fn take(&mut self, arriving: &mut wire::Node) {
         self.join(bytes_of(arriving));
     }
 

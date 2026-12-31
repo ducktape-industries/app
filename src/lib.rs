@@ -55,11 +55,6 @@ pub fn main() {
     noded_client::wire::name_client(client());
     // a CEF child process (feature `web`) is this binary with `--type=...`
     render::web::subprocess();
-    #[cfg(debug_assertions)]
-    if std::env::args().nth(1).as_deref() == Some("--render-tree") {
-        shell::render_tree_fixture();
-        return;
-    }
     // the view developer's window: parsed before the log, so a usage
     // error says so without an app.log
     #[cfg(debug_assertions)]
@@ -131,8 +126,6 @@ pub fn main() {
             println!(
                 "       ducktape-app ax <command...>  (the inspector door's client; Debug mode on)"
             );
-            #[cfg(debug_assertions)]
-            println!("       ducktape-app --render-tree  (debug build: the render-tree fixture)");
             #[cfg(debug_assertions)]
             println!(
                 "       ducktape-app --live <endpoint> <program-id> <seed>  (debug build: one view on a node)"

@@ -4416,6 +4416,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ducktape-screens"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "anyhow",
+ "cc",
+ "design",
+ "ducktape-host",
+ "ducktape-rt",
+ "gpui",
+ "gpui-kit",
+ "gpui_renderer_wgpu",
+ "image",
+ "noded-client",
+ "parking_lot 0.12.5",
+ "serde",
+ "serde_json",
+ "view-wire",
+]
+
+[[package]]
 name = "ducktape-updater"
 version = "0.1.0"
 dependencies = [

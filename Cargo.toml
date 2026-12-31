@@ -26,13 +26,14 @@ resolver = "2"
 # a dependency of the phone's iOS build only); the path dependencies under
 # them (the host, the platform every shell runs on, the meter pass) are members already. The app
 # depends on neither the browser's shell (`crates/web-shell`, and `crates/wake-web` for its push worker, built by `ops/web/build.sh`), nor the founding's command line
-# (`crates/found`, the `ducktape-found` binary). Every fork under `vendor/` is a member as well,
+# (`crates/found`, the `ducktape-found` binary) nor what draws a view's screens for whoever builds one
+# (`crates/screens`, the `ducktape-screens` binary). Every fork under `vendor/` is a member as well,
 # so the gates lint and test it as they do our own crates, but `sysinfo` (its tests read the machine
 # they run on, and no crate of ours calls it) and three that cannot build or resolve as members here: `gpui-web` (code for wasm32 only), `gpui-wgpu` (its tests are zed's and need zed's tree: fonts outside the crate, gpui's headless
 # renderer, and dev-dependencies the published manifest dropped) and `gpui` (as a member every
 # optional feature it has would resolve, its hot reload's and stacker's crates with them), nor `gpui-macros` and
 # `gpui-pre-macros` (the published manifests drop the gpui their tests need).
-members = ["crates/a11y-web", "crates/phone", "crates/wake-extension", "crates/host-jsc", "crates/host-web", "crates/artifact-fence", "crates/web-shell", "crates/wake-web", "crates/found", "vendor/*"]
+members = ["crates/a11y-web", "crates/phone", "crates/wake-extension", "crates/host-jsc", "crates/host-web", "crates/artifact-fence", "crates/web-shell", "crates/wake-web", "crates/found", "crates/screens", "vendor/*"]
 exclude = ["vendor/gpui", "vendor/gpui-macros", "vendor/gpui-pre-macros", "vendor/gpui-web", "vendor/gpui-wgpu", "vendor/sysinfo"]
 
 [workspace.package]

@@ -1,0 +1,31 @@
+# ducktape-screens: draws the screens a view's test writes (`view::testing::export_screens`) as the
+# pictures a person would see, in the app's own layout, theme and faces, painted on the processor. It
+# needs no display, no GPU and nothing installed, so whoever builds an app looks at it on any computer.
+[package]
+name = "ducktape-screens"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+abi.workspace = true
+anyhow = "1"
+design.workspace = true
+ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
+gpui_renderer_wgpu = "=0.3.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+noded-client = { path = "../noded-client" }
+parking_lot = "0.12"
+rt = { package = "ducktape-rt", path = "../rt" }
+serde = { workspace = true }
+serde_json.workspace = true
+view-wire.workspace = true
+
+[build-dependencies]
+cc = "1.4"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }

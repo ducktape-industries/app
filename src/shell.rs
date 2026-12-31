@@ -17,10 +17,6 @@
 use crate::ui::layout::{self, PaneMessage};
 
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-mod fixtures;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
-pub(crate) use fixtures::render_tree_fixture;
-#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 mod live;
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) use live::Live;

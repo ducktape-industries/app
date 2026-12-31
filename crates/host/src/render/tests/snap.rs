@@ -1,6 +1,5 @@
-//! `dev/screens/png.sh` runs `snap` `--ignored` with `SNAP_FRAME`, `SNAP_OUT`, `SNAP_SIZE` (WxH)
-//! and `SNAP_THEME` to draw one whole view_wire frame to a PNG through the headless wgpu renderer,
-//! as `ducktape-app --render-tree` draws it, the bundled assets in, with no display.
+//! One frame drawn to pixels through the headless wgpu renderer, in the app's theme and faces with
+//! the bundled assets in. `ducktape-screens` (`crates/screens`) draws a view's screens to look at.
 use super::*;
 use gpui_kit::component::{ActiveTheme as _, Root, Theme, ThemeMode};
 use picture_pixels::rendering_app;
@@ -48,22 +47,6 @@ fn drawn(tree: Tree, width: f32, height: f32, dark: bool) -> image::RgbaImage {
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     cx.capture_screenshot(window.into()).unwrap()
-}
-
-#[test]
-#[ignore]
-fn snap() {
-    let var = |name: &str| std::env::var(name).unwrap_or_default();
-    let bytes = std::fs::read(var("SNAP_FRAME")).expect("SNAP_FRAME names a frame");
-    let mut frame: view_wire::Frame = serde_json::from_slice(&bytes).expect("a whole frame");
-    let mut styles = view_wire::Styles::default();
-    view_wire::sanitize(&mut frame, &mut styles).expect("a frame the host takes");
-    let tree = Tree::of(frame.root.expect("a root"), styles);
-    let sized = var("SNAP_SIZE");
-    let (width, height) = sized.split_once('x').expect("SNAP_SIZE is WxH");
-    let (width, height): (f32, f32) = (width.parse().unwrap(), height.parse().unwrap());
-    let image = drawn(tree, width, height, var("SNAP_THEME") == "dark");
-    image.save(var("SNAP_OUT")).expect("SNAP_OUT names a png");
 }
 
 #[test]

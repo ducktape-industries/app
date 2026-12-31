@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, ducktape-sealed, and the web pack with each node, halo, ducktape-found and git-remote-duck binary, each binary with its .sha256), release.signed.json (release.json's text under the release key, which nodes, foundings and the site's list of builds (landing) take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, ducktape-sealed, and the web pack with each node, halo, ducktape-found, ducktape-screens and git-remote-duck binary, each binary with its .sha256), release.signed.json (release.json's text under the release key, which nodes, foundings and the site's list of builds (landing) take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
 # The pack advances with what it was made from, the programs, the anchors and, when core's release.json names them, the released codes and the page's app, and the commands built of programs go with it; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -53,14 +53,14 @@ app_time = int((inputs / "web" / "app.time").read_text())
 if not app:
     sys.exit("ducktape-mirror: the web pack names no app commit")
 handed["record"].update(app=app, app_time=app_time)
-binaries, halos, founds, gits = {}, {}, {}, {}
+binaries, halos, founds, screens, gits = {}, {}, {}, {}, {}
 for platform in platforms:
-    for kind, listed in (("ducktape", binaries), ("halo", halos), ("ducktape-found", founds), ("git-remote-duck", gits)):
+    for kind, listed in (("ducktape", binaries), ("halo", halos), ("ducktape-found", founds), ("ducktape-screens", screens), ("git-remote-duck", gits)):
         listed[platform] = named(kind, platform, "binaries")
         if kind in ("ducktape", "halo"):
             listed[platform]["blob"] = kept_as(inputs / platform / f"{kind}-{platform}")
 handed["record"]["commands"] = {command: {platform: named(command, platform, "pack") for platform in platforms} for command in ("ducktape-sealed",)}
-handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds, "git": gits}
+handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds, "screens": screens, "git": gits}
 built = {platform: inputs / platform / "source.json" for platform in platforms}
 built = {platform: json.loads(path.read_text()) for platform, path in built.items() if path.is_file()}
 if built or repository:
@@ -107,7 +107,7 @@ handed = json.loads((staged / "handed.json").read_text())
 record = handed["record"]
 MADE_FROM = {made: f"{made}_time" for made in ("programs", "anchors", "codes", "page")}
 PACK = ("pack", "commands", *MADE_FROM, *MADE_FROM.values())
-NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "git", "source", "by_hand")
+NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "screens", "git", "source", "by_hand")
 held = {}
 if held_path.is_file():
     held = json.loads(held_path.read_text())

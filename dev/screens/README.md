@@ -1,25 +1,19 @@
-# Frame PNGs (Linux, no display)
+# Pictures of screens (no display)
 
-`dev/screens/png.sh FRAME_JSON OUT_PNG [WxH] [light|dark]` draws one whole
-serialized `view_wire::Frame` (a tree and its style table) to a PNG with no
-display: the host's headless wgpu renderer (Mesa's lavapipe where there is no
-GPU), the app's theme, the bundled faces, Noto Color Emoji, IBM Plex Sans (the face
-gpui draws a family nobody installed in, so no font of the machine is needed) and the bundled assets
-(`gpui_kit::assets::AllAssets`, so a view's icons draw). It creates no
-node or network runtime and needs no X server, so it runs in a compute run.
-The size defaults to 1100x760, the theme to light. It is an ignored host test
-(`crates/host/src/render/tests/snap.rs`, Linux only) the script runs with
-`SNAP_FRAME`, `SNAP_OUT`, `SNAP_SIZE` and `SNAP_THEME`; the PNG is at the
-renderer's scale (2x).
+A view's own screens are drawn by `ducktape-screens` (`crates/screens`), which goes out with each
+release beside the node: in the programs repository, or in any repository an app is built in,
+`tools/screens.py VIEW_CRATE` runs the test that writes them and draws them on a few sheets. With a
+change to the renderer in hand, build it here and name it there:
 
-Frames come from the matching programs SDK: a view test's
-`TestAppContext::whole_frame`. The renderer takes a frame as the host takes
-one, so a frame the sanitizer refuses does not draw.
+```sh
+cargo build --release -p ducktape-screens
+DUCKTAPE_SCREENS=../app/target/release/ducktape-screens tools/screens.py calendar-view
+```
 
-What is below the fold: export the frame from a view laid out at the full height, and shoot it at
-that height. In the view test, `cx.simulate_resize(390., 2400.)` before `cx.whole_frame()`, then
-`dev/screens/png.sh frame.json shot.png 390x2400`. One tall image shows the whole page, with no
-scrolling.
+It paints on the processor what the app's shaders paint on a GPU, and
+`crates/screens/src/tests.rs` holds the two to the same pixels. A frame the host's sanitizer refuses
+does not draw. To see what is below the fold, name a screen at its full height:
+`Screen { height: 2400, ..Screen::computer("whole-list", "list") }`.
 
 ## Pictures of many frames
 

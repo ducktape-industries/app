@@ -7,14 +7,14 @@ dispatch = ["integration"]
 # #[ignore]d with that reason. They run on a hand dispatch only, never per push (orthory, 5640
 # thread: no automatic e2e), on the compute slots whose sandbox gives a run loopback UDP and Unix
 # sockets of its own. A step names a crate and never a test: a name no test has any more runs nothing and
-# passes. What it leaves out by name are the two ignored tools (dev/screens/README.md), so a rename
+# passes. What it leaves out by name is the ignored tool of dev/screens/README.md, so a rename
 # there runs the tool and fails.
 [[jobs]]
 id = "integration"
 runs-on = ["udp"]
 image = "rust-1.96.1"
 steps = [
-    "target-used cargo test --locked -p ducktape-host --lib -- --ignored --skip render::tests::snap::snap --skip render::tests::look::look",
+    "target-used cargo test --locked -p ducktape-host --lib -- --ignored --skip render::tests::look::look",
     "target-used cargo test --locked -p ducktape-voice-call --lib -- --ignored",
     "target-used cargo test --locked -p ducktape-app --lib -- --ignored",
     "target-used sweep",
