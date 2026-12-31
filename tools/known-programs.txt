@@ -72,8 +72,10 @@ languages crates/host/src/runtime/kernel/languages.rs Languages a network colour
 profile crates/host/src/runtime/roster.rs A network's logo, for the button that switches networks.
 identity crates/host/src/runtime/menus.rs The page that makes invites, which the network's link leads to, where the view says it keeps one.
 
-# The network's page and this computer's in the menus, on a network whose views say no menu rows yet. Task 2661 takes
-# them out once every network linked to duckpond runs views that do.
+# The network's page and this computer's in the menus, on a network whose views say no menu rows yet, and the page that
+# makes invites on one whose identity's view has none yet. Task 2661 takes them out once every network linked to
+# duckpond runs views that do.
 validators crates/host/src/runtime/menus.rs The page of a network is one of its validators' view.
 profile crates/host/src/runtime/menus.rs Else the view that keeps its logo.
 halo crates/host/src/runtime/menus.rs This computer's page is in the view of its halos. So is the one that adds a computer, which Add a device leads to, and that line stays.
+programs crates/host/src/runtime/menus.rs Its view kept each person's own pages, invites among them, before identity's did.

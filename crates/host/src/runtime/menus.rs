@@ -51,7 +51,8 @@ const ADDS_A_COMPUTER: &str = "add";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placed {
     pub rows: Vec<ProgramRow>,
-    /// Where somebody else is let in, where the accounts' view has such a place.
+    /// Where somebody else is let in, where the accounts' view has such a place, else where the
+    /// programs' view does, which kept a person's own pages before the accounts' view had them.
     pub invites: Option<Page>,
     /// Where a computer without the app comes in, where the computers' view has such a place.
     pub adds_a_computer: Option<Page>,
@@ -90,7 +91,9 @@ impl Network {
             |row: &RailRow| self.faces.of(row.program).is_some() || self.failed(row.program);
         let mut placed = Placed {
             all_read: roster.was_read() && rail.iter().all(is_read),
-            invites: page_in(roster, rail, abi::role::IDENTITY, identity::link::INVITES),
+            invites: [abi::role::IDENTITY, abi::role::PROGRAMS]
+                .into_iter()
+                .find_map(|role| page_in(roster, rail, role, identity::link::INVITES)),
             adds_a_computer: page_in(roster, rail, abi::role::HALO, ADDS_A_COMPUTER),
             ..Placed::default()
         };
@@ -246,6 +249,24 @@ mod tests {
 
         let its = placed(&roles, &[("menus-tests-older", NAMES)]);
         assert_eq!((its.invites, its.adds_a_computer), (None, None));
+    }
+
+    #[test]
+    fn invites_are_in_the_accounts_view_or_on_an_older_network_in_the_programs() {
+        const HAS_IT: &[(&str, &str)] = &[("places", "invites icons/a.svg Invites,")];
+        const LACKS_IT: &[(&str, &str)] = &[("name", "Members")];
+        let accounts = "menus-tests-members";
+        let programs = "menus-tests-programs";
+        let roles = [
+            (abi::role::IDENTITY, accounts),
+            (abi::role::PROGRAMS, programs),
+        ];
+        let kept_by = |in_accounts| {
+            let its = placed(&roles, &[(accounts, in_accounts), (programs, HAS_IT)]);
+            its.invites.map(|page| page.program)
+        };
+        assert_eq!(kept_by(HAS_IT), Some(accounts));
+        assert_eq!(kept_by(LACKS_IT), Some(programs));
     }
 
     #[test]
