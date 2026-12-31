@@ -9,6 +9,8 @@
 
 use super::super::entities::{Derived, Reads};
 use crate::a11y::Named as _;
+use design::type_scale::Step;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::Words;
 use gpui_kit::component::input::{InputEvent, InputMode, InputState};
 use gpui_kit::{
@@ -31,7 +33,7 @@ pub(in crate::shell) struct TextField {
     pub(in crate::shell) private: bool,
     pub(in crate::shell) hint: Option<Words>,
     pub(in crate::shell) error: Option<Words>,
-    pub(in crate::shell) size: f32,
+    pub(in crate::shell) step: Step,
 }
 
 impl NativeInput {
@@ -196,7 +198,7 @@ pub(in crate::shell) fn typed_in(
         private,
         hint,
         error,
-        size,
+        step,
     } = field;
     let masked = role == Role::PasswordInput;
     let native = || {
@@ -209,7 +211,7 @@ pub(in crate::shell) fn typed_in(
         )
     };
     let element =
-        crate::a11y::inspected(bare(key, state, size, role, lit), native).aria_label(label);
+        crate::a11y::inspected(bare(key, state, step, role, lit), native).aria_label(label);
     let element = match masked {
         true => element,
         false => element.aria_value(state.read(cx).value().to_string()),
@@ -231,7 +233,7 @@ pub(in crate::shell) fn typed_in(
 pub(in crate::shell) fn bare(
     key: &'static str,
     state: &Entity<InputState>,
-    size: f32,
+    step: Step,
     role: Role,
     lit: Option<Hsla>,
 ) -> crate::a11y::TextField<InputMode> {
@@ -239,7 +241,7 @@ pub(in crate::shell) fn bare(
     let input = Input::new(state)
         .id(key)
         .appearance(false)
-        .text_size(gpui_kit::px(super::super::ink::fit(size)))
+        .set_in(step.pointer())
         .line_height(gpui_kit::relative(1.4))
         .py_0()
         .px_0();

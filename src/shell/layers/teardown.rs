@@ -382,7 +382,7 @@ fn section(id: &'static str, head: Words, rows: Vec<AnyElement>, ink: &Ink) -> A
         .flex_col()
         .gap(px(6.))
         .child(
-            sans(600, 11.)
+            sans(600, SECONDARY)
                 .text_color(ink.muted)
                 .child(capitals(id, head)),
         )
@@ -514,7 +514,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
     let (key, what, place) = described(&row.step, &walk.plan, t);
     let id = |part: &str| SharedString::from(format!("teardown-{key}-{part}"));
     let told = |part: &str, text: Words, color: Hsla| {
-        sans(500, 12.)
+        sans(500, SECONDARY)
             .text_color(color)
             .child(words(id(part), text))
     };
@@ -563,14 +563,14 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
         .items_center()
         .gap(px(24.))
         .child(
-            sans(500, 14.)
+            sans(500, BODY)
                 .flex_1()
                 .min_w_0()
                 .child(words(id("what"), what)),
         )
         .children(ended);
     let size = bytes_of(&walk.plan, &row.step).map(|bytes| {
-        mono(400, 12.)
+        mono(400, SECONDARY)
             .text_color(ink.muted)
             .child(words(id("size"), Words::as_is(sized(bytes))))
     });
@@ -584,7 +584,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
                 .child(words(id("where"), place))
                 .into_any_element(),
         };
-        let place = mono(400, 12.)
+        let place = mono(400, SECONDARY)
             .flex_1()
             .min_w_0()
             .flex()
@@ -635,7 +635,7 @@ fn check(
             .cursor_pointer()
             .on_click(move |_, _, cx| teardown.update(cx, |teardown, cx| press(teardown, cx)))
             .child(mark)
-            .child(sans(400, 13.).min_w_0().child(said)),
+            .child(sans(400, BODY).min_w_0().child(said)),
         ink.ink,
     )
     .into_any_element()

@@ -3,6 +3,7 @@
 # A level and a place are counted from 1 by people and from 0 by AccessKit: one place turns the one into the
 # other, and it alone may hand the number over.
 # Whatever is drawn observes what it reads: only a fact every drawing reads has every window drawn anew.
+# Every word of the app is on one scale, the one the views are set on: `ducktape_host::letters`.
 # `allow-invalid`: some crates of the workspace have no gpui to find these in.
 disallowed-methods = [
     { path = "gpui::Animation::repeat", allow-invalid = true, reason = "it draws the view again on every display frame; draw the mark in a part of its own and say with Window::moves when it moves next (docs/perf/shell.md)" },
@@ -13,6 +14,14 @@ disallowed-methods = [
     { path = "gpui::StatefulInteractiveElement::aria_column_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::App::write_to_clipboard", allow-invalid = true, reason = "it says nothing of a browser that refused it; copy with ducktape_host::copies, or wait for write_to_clipboard_async, before saying that it was copied" },
     { path = "gpui::App::refresh_windows", allow-invalid = true, reason = "it draws every window anew and says nothing of what changed; keep the fact in an entity and let what draws it observe it (ARCHITECTURE.md, The entity graph)" },
+    { path = "gpui::Styled::text_size", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_xs", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_sm", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_base", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_lg", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_xl", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_2xl", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_3xl", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
 ]
 disallowed-types = [
     { path = "gpui_component::spinner::Spinner", allow-invalid = true, reason = "it draws the view again on every display frame; use ducktape_host::motion::loading_circle (docs/perf/shell.md)" },

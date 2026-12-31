@@ -1183,9 +1183,9 @@ impl Strip {
     }
 
     fn name(&self, shown: &StripDrawn, ink: &Ink) -> Div {
-        let name = || ink::sans(500, 13.).text_color(ink.ink);
+        let name = || ink::sans(500, ink::BODY).text_color(ink.ink);
         let label = match shown.title {
-            Some(_) => ink::sans(400, 13.).text_color(ink.muted),
+            Some(_) => ink::sans(400, ink::BODY).text_color(ink.muted),
             None => name(),
         };
         let label = label.flex_shrink_0().child(shown.label.clone());
@@ -1204,7 +1204,7 @@ impl Strip {
     /// The folders the window's thing is in, in the room its name leaves.
     fn folders(shown: &StripDrawn, ink: &Ink) -> Option<impl IntoElement + use<>> {
         (!shown.within.is_empty()).then(|| {
-            crate::a11y::said_otherwise(ink::sans(400, 12.5))
+            crate::a11y::said_otherwise(ink::sans(400, ink::SECONDARY))
                 .text_color(ink.muted)
                 .flex_1()
                 .min_w_0()
@@ -1245,7 +1245,7 @@ impl Strip {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .child(sans(500, 14.).text_color(ink.ink).child(say!(
+                .child(sans(500, BODY).text_color(ink.ink).child(say!(
                     Tongue::of(cx),
                     name_wants_to_show_desktop,
                     name
@@ -1327,9 +1327,9 @@ fn bar_button(
     ink: &super::super::ink::Ink,
     answer: Box<dyn Fn(&mut App)>,
 ) -> AnyElement {
-    use super::super::ink::{sans, tall};
+    use super::super::ink::{BODY, sans, tall};
     crate::a11y::keyboard(
-        sans(500, 14.)
+        sans(500, BODY)
             .id(SharedString::from(id))
             .control(Role::Button, text.clone())
             .h(px(tall(30.)))

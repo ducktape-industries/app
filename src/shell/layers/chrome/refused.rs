@@ -5,8 +5,9 @@
 use super::network_rail::{TILE, tile_at, worn};
 use super::{BAR, Chrome, NETWORK_RAIL};
 use crate::shell::entities::{Bar, Refused, Session};
-use crate::shell::ink::{Ink, Kind, Press, button, sans, tall};
+use crate::shell::ink::{BODY, Ink, Kind, Press, SECONDARY, button, sans, tall};
 use crate::shell::layouts::DrawnLayout;
+use design::type_scale::Step;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Part};
 use ducktape_host::session::{KnownNetwork, Link};
@@ -263,8 +264,8 @@ impl Chrome {
         let (away, refuses) = refused.link.away(&refused.network, t);
         let stays = Link::stays_here(t);
         let said = in_one(away, &refuses, &stays);
-        let line = |size: f32, lit: Hsla, shown: f32, said: Words| {
-            sans(400, size)
+        let line = |step: Step, lit: Hsla, shown: f32, said: Words| {
+            sans(400, step)
                 .relative()
                 .top(px(RISE * (1. - shown)))
                 .opacity(shown)
@@ -295,15 +296,15 @@ impl Chrome {
                 .opacity(again)
                 .children(self.try_again(&refused.link, ink, t)),
         )
-        .child(line(14., ink.ink, why, refuses))
-        .child(line(13., ink.muted, kept, stays))
+        .child(line(BODY, ink.ink, why, refuses))
+        .child(line(SECONDARY, ink.muted, kept, stays))
     }
 
     pub(super) fn refused_in_words(&self, bar: &Bar, ink: &Ink, t: Tongue) -> Div {
         let (away, refuses) = bar.link.away(&bar.network, t);
         let stays = Link::stays_here(t);
         let said = crate::a11y::live(
-            sans(400, 13.).id("refused"),
+            sans(400, BODY).id("refused"),
             Role::Status,
             accesskit::Live::Polite,
             in_one(away, &refuses, &stays),

@@ -7,6 +7,7 @@ use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{ComingIn, Linking, Uninvited};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -40,7 +41,7 @@ impl LauncherLayer {
                 hint: None,
                 private: false,
                 error: problem.clone(),
-                size: 22.,
+                step: TITLE,
             },
             cx,
         );
@@ -73,8 +74,8 @@ impl LauncherLayer {
             .child(field(
                 "account-name-label",
                 say!(t, name),
-                sans(400, 22.)
-                    .child(field_box(name, focused, false, 56., &ink).text_size(px(ink::fit(22.))))
+                sans(400, TITLE)
+                    .child(field_box(name, focused, false, 56., &ink).set_in(TITLE.pointer()))
                     .into_any_element(),
                 Some(below),
                 &ink,
@@ -150,7 +151,7 @@ impl LauncherLayer {
         closing(
             [
                 Some(
-                    sans(500, 14.)
+                    sans(500, BODY)
                         .child(words("join-question", {
                             let network = &self.session.read(cx).get().network;
                             say!(t, already_have_account_on_network, network)
@@ -303,7 +304,7 @@ impl LauncherLayer {
                 .gap(px(8.))
                 .child(tag(SharedString::from(format!("{id}-tag")), name, &ink))
                 .child(crate::a11y::whole(
-                    mono(400, 28.)
+                    mono(400, LARGE)
                         .text_color(color)
                         .id(id)
                         .control(Role::Label, Words::as_is(text.clone()))
@@ -348,8 +349,7 @@ impl LauncherLayer {
                 .children((!ended).then(|| div().children(step_rows(&approval, &ink, t))))
                 .into_any_element(),
             crate::a11y::live(
-                sans(400, 13.)
-                    .line_height(px(13. * 1.55))
+                sans(400, SECONDARY)
                     .text_color(ink.muted)
                     .id("link-waiting-status"),
                 Role::Status,

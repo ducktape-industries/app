@@ -1,8 +1,9 @@
 # A press of the shell's own goes through Pressed, which answers it to the hand (programs
 # crates/sdk/view/README.md, "What is felt"). A level and a place are counted from 1 by people and from 0 by
-# AccessKit: ducktape_host::a11y turns the one into the other. `allow-invalid`: the build script has no gpui to
-# find them in, and each place excepted expects the refusal, so a name that finds nothing fails there. A page's
-# lint is held to ops/web/clippy.toml in place of this file, so they expect it of the native build alone.
+# AccessKit: ducktape_host::a11y turns the one into the other. Words take a step of the one scale
+# (design::type_scale), so a size given another way is refused, as the workspace's clippy.toml has it.
+# `allow-invalid`: the build script has no gpui to find them in, and each place excepted expects the refusal, so a
+# name that finds nothing fails there. A page's lint is held to ops/web/clippy.toml in place of this file.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 disallowed-methods = [
@@ -12,4 +13,12 @@ disallowed-methods = [
     { path = "gpui::StatefulInteractiveElement::aria_row_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::StatefulInteractiveElement::aria_column_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::App::refresh_windows", allow-invalid = true, reason = "it draws every window anew and says nothing of what changed; keep the fact in an entity and let what draws it observe it (ARCHITECTURE.md, The entity graph)" },
+    { path = "gpui::Styled::text_size", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_xs", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_sm", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_base", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_lg", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_xl", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_2xl", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
+    { path = "gpui::Styled::text_3xl", allow-invalid = true, reason = "it gives the app words a size of their own; take a step of the scale (design::type_scale) with ducktape_host::letters::Lettered::set_in, or say in an expect why these are no words of a screen" },
 ]

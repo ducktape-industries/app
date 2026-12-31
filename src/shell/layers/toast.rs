@@ -6,7 +6,7 @@ use super::super::WindowKey;
 use super::super::entities::{
     Derived, Entities, Observed, Session, Toast, ToastDrawn, WindowEntities,
 };
-use super::super::ink::{Ink, Kind, Press, button, copy_button, sans, tall};
+use super::super::ink::{BODY, Ink, Kind, Press, button, copy_button, sans, tall};
 use super::super::status_bar::pulse;
 use super::{TITLE, WindowRoot};
 use ducktape_host::locale::{Tongue, Words};
@@ -141,7 +141,7 @@ impl Standing {
                 .border_b(px(EDGE))
                 .border_color(ink.ink)
         };
-        let text = |said: Words| sans(400, 14.).flex_1().min_w_0().child(said);
+        let text = |said: Words| sans(400, BODY).flex_1().min_w_0().child(said);
         let lost = lost.map(|(network, link)| {
             let (why, next) = link.away(&network, t);
             let kept = Link::stays_here(t);
@@ -223,7 +223,7 @@ pub(super) fn passing(said: Words, ink: &Ink) -> Div {
     .border(px(EDGE))
     .border_color(ink.ink)
     .shadow_lg()
-    .child(sans(400, 14.).child(said));
+    .child(sans(400, BODY).child(said));
     div()
         .absolute()
         .left_0()

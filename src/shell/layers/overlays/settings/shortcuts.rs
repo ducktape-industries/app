@@ -7,7 +7,7 @@ use super::{OverlayLayer, heading, kept, labelled, parted, subheading};
 use crate::a11y::Control as _;
 use crate::backend::Layout;
 use crate::shell::entities::DialogShown;
-use crate::shell::ink::{self, Ink, mono, note, note_text, sans};
+use crate::shell::ink::{self, BODY, Ink, SECONDARY, mono, note, note_text, sans};
 use crate::shell::shortcuts::{self, Group, Held, Holder, Keyboard, Listed, One, Unfit, in_line};
 use crate::shell::spoken;
 use ducktape_host::locale::{Tongue, Words};
@@ -179,9 +179,9 @@ impl OverlayLayer {
             let id =
                 |part: &str| SharedString::from(format!("settings/shortcuts/always/{nth}{part}"));
             line(ink)
-                .child(labelled(sans(400, 14.).child(ink::words(id(""), what))))
+                .child(labelled(sans(400, BODY).child(ink::words(id(""), what))))
                 .child(
-                    mono(400, 12.)
+                    mono(400, SECONDARY)
                         .text_color(ink.muted)
                         .child(ink::words(id("/keys"), keys)),
                 )
@@ -336,8 +336,8 @@ impl OverlayLayer {
         let words = crate::a11y::said_otherwise(div())
             .flex()
             .flex_col()
-            .child(sans(400, 14.).child(name.clone()))
-            .children(about.map(|about| sans(400, 12.).text_color(ink.muted).child(about)));
+            .child(sans(400, BODY).child(name.clone()))
+            .children(about.map(|about| sans(400, SECONDARY).text_color(ink.muted).child(about)));
         let lost = held.lost(one);
         let was = match (held.is_chosen(one), lost.is_empty()) {
             (true, true) => held
@@ -367,12 +367,12 @@ impl OverlayLayer {
         });
         let caps = labels.into_iter().map(|label| cap(label, ink));
         let none = held.labels(one).is_empty().then(|| {
-            crate::a11y::said_otherwise(sans(400, 13.))
+            crate::a11y::said_otherwise(sans(400, SECONDARY))
                 .text_color(ink.muted)
                 .child(say!(t, none))
         });
         let was = was.map(|was| {
-            sans(400, 12.)
+            sans(400, SECONDARY)
                 .min_w_0()
                 .text_color(ink.muted)
                 .child(ink::words(SharedString::from(format!("{id}/was")), was))
@@ -441,7 +441,7 @@ impl OverlayLayer {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| this.listens_anew(window, cx)))
             .child(
-                crate::a11y::said_otherwise(mono(400, 13.))
+                crate::a11y::said_otherwise(mono(400, SECONDARY))
                     .text_color(match waits {
                         true => ink.muted,
                         false => ink.ink,
@@ -501,7 +501,7 @@ impl OverlayLayer {
             .child(
                 parted()
                     .child(labelled(
-                        sans(400, 14.).child(ink::words("settings/shortcuts/what", name)),
+                        sans(400, BODY).child(ink::words("settings/shortcuts/what", name)),
                     ))
                     .child(kept(field)),
             )
@@ -671,7 +671,7 @@ fn line(ink: &Ink) -> Div {
 }
 
 fn cap(label: String, ink: &Ink) -> Div {
-    crate::a11y::said_otherwise(mono(400, 12.))
+    crate::a11y::said_otherwise(mono(400, SECONDARY))
         .h(px(ink::tall(22.)))
         .px(px(7.))
         .flex()

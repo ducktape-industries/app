@@ -185,7 +185,7 @@ impl LauncherLayer {
             Some(_) => (ink.danger, ink.danger),
             None => (ink.ink, ink.muted),
         };
-        let number = crate::a11y::said_otherwise(mono(400, 12.))
+        let number = crate::a11y::said_otherwise(mono(400, SECONDARY))
             .text_color(quiet)
             .w(px(24.))
             .flex_none()
@@ -195,11 +195,11 @@ impl LauncherLayer {
             hint: None,
             private: true,
             error: problem,
-            size: 15.,
+            step: BODY,
         };
         let field = typed_in(PLACE_IDS[nth], input, Role::TextInput, Some(lit), field, cx);
         let input = input.clone();
-        let place = sans(400, 15.)
+        let place = sans(400, BODY)
             .h(px(PLACE_H))
             .px(px(11.))
             .flex()
@@ -313,7 +313,7 @@ fn word_cell(nth: usize, word: &str, ink: &Ink, t: Tongue) -> Stateful<Div> {
     let label = say!(t, word_nth, nth = nth + 1);
     let word = Words::as_is(word.to_owned());
     let said = Words::joined([label, word.clone()], ", ");
-    let number = crate::a11y::said_otherwise(mono(400, 12.))
+    let number = crate::a11y::said_otherwise(mono(400, SECONDARY))
         .text_color(ink.muted)
         .w(px(20.))
         .flex_none()
@@ -328,5 +328,5 @@ fn word_cell(nth: usize, word: &str, ink: &Ink, t: Tongue) -> Stateful<Div> {
         .border_color(ink.line)
         .child(number);
     crate::a11y::private(crate::a11y::read_as(cell, said))
-        .child(sans(400, 15.).truncate().child(word))
+        .child(sans(400, BODY).truncate().child(word))
 }

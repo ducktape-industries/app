@@ -5,6 +5,7 @@
 use super::look::{self, Palette};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::contract::Keyboard;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::Words;
 use ducktape_host::soft_keyboard;
 use gpui_kit::accesskit::Live;
@@ -74,13 +75,13 @@ impl Field<'_> {
     /// The field with its words over it.
     pub fn drawn(self, palette: Palette, cx: &App) -> a11y::TextField<InputMode> {
         let label = palette
-            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .mb(px(look::gap::XS))
             .child(self.label.clone());
         let id = self.id;
         let caption = |ink| {
             palette
-                .text(look::CAPTION, FontWeight::NORMAL, ink)
+                .text(look::SECONDARY, FontWeight::NORMAL, ink)
                 .mt(px(look::gap::XS))
         };
         let under = match &self.under {
@@ -122,11 +123,10 @@ impl Field<'_> {
             true => (ducktape_host::fonts::FAMILY_MONO, look::SECONDARY),
             false => (ducktape_host::fonts::FAMILY_UI, look::BODY),
         };
-        let [size, _] = palette.letters().of(role);
         Input::new(self.input)
             .appearance(false)
             .font_family(face)
-            .text_size(size)
+            .set_in(palette.letters().of(role))
             .py_0()
             .px_0()
             .role(RoleOverride::Presentational)

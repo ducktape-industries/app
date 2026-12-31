@@ -312,6 +312,19 @@ programs and then moves the pin here.
   waits (`Windows::open_the_link_that_waits`), so none goes unopened and what is
   pressed last is in front. A link that opens in the view over every screen stays
   there, whatever pane is named after it.
+- **One scale of text sizes.** The app sets its own words on the scale every
+  view is set on, the `design` crate's (`type_scale`): four sizes under a
+  pointer, five under a finger, each on its own line height. A screen names what
+  its words are, a `Step`: the desktop as `ink::{LARGE, TITLE, BODY,
+  SECONDARY}`, the phone as `look::BODY` and its neighbours, what both draw by
+  `letters::under_this_hand`. `Lettered::set_in` (`crates/host/src/letters.rs`)
+  applies the step to a gpui element, as does `in_a_bar` in `crates/web`,
+  which has no host dependency. Direct size setters are refused by each list
+  a crate is linted against (`clippy.toml`, `crates/phone/clippy.toml`,
+  `ops/web/clippy.toml`); letters that draw something other than words say why
+  in an `expect`.
+  The browser pages take size and line together from `type_scale::browser_css()`
+  in the CSS `font` property. For emphasis within a step use weight or colour.
 - **What stood there stays.** On the desk nothing slides in, so what a press takes
   the place of, a pane or the bare desk, is kept over the new pane until that one
   stands whole, and goes at once (`src/shell/layers/panes/kept.rs`). Whether it does

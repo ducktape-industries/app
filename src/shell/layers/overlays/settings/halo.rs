@@ -5,7 +5,7 @@
 use super::networks::eyebrow;
 use super::{beside, kept, labelled, parted, setting};
 use crate::shell::entities::NetworksShown;
-use crate::shell::ink::{self, Ink, sans, words};
+use crate::shell::ink::{self, BODY, Ink, SECONDARY, sans, words};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
@@ -132,7 +132,7 @@ impl Stands {
             Tone::Wrong => ink.danger,
             Tone::Well | Tone::Away | Tone::Waits | Tone::Idle => ink.ink,
         };
-        let title = sans(500, 14.)
+        let title = sans(500, BODY)
             .flex_1()
             .min_w_0()
             .text_color(lit)
@@ -143,8 +143,7 @@ impl Stands {
             .w(px(MARK))
             .child(self.tone.mark(ink));
         let why = self.why.map(|why| {
-            sans(400, 13.)
-                .line_height(px(13. * 1.5))
+            sans(400, SECONDARY)
                 .pl(px(MARK))
                 .text_color(ink.muted)
                 .child(words("settings/halo/why", why))

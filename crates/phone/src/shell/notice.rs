@@ -1,6 +1,8 @@
 //! The notices. What failed stands across the screen under the status bar, the page begins under it,
 //! until there was time to read it or its cross takes it down. What was done passes over the page's
 //! foot, above the tabs or a composer, so it covers no heading; it moves nothing and takes no press.
+//! Their words are a step under the body, so a long one still leaves a composer whole on the
+//! narrowest phone.
 
 use super::Root;
 use super::look::{self, Palette};
@@ -34,7 +36,7 @@ pub(super) fn copy(text: String, toast: &Entity<Toast>, cx: &mut App) {
 }
 
 fn words(said: &Words, safe: &Edges<Pixels>, width: Pixels, palette: Palette) -> Stateful<Div> {
-    let [_, line] = palette.letters().of(look::SMALL);
+    let line = palette.letters().line(look::SECONDARY);
     let above_one_line = ((px(look::HIT) - line) / 2.).max(px(look::gap::SM));
     a11y::live(
         div().id("notice/words"),
@@ -49,7 +51,7 @@ fn words(said: &Words, safe: &Edges<Pixels>, width: Pixels, palette: Palette) ->
     .py(above_one_line)
     .child(
         palette
-            .text(look::SMALL, FontWeight::NORMAL, palette.background())
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.background())
             .child(said.clone()),
     )
 }
@@ -133,7 +135,7 @@ impl Root {
         .bg(palette.foreground())
         .child(
             palette
-                .text(look::SMALL, FontWeight::NORMAL, palette.background())
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.background())
                 .child(said),
         );
         let over = div()

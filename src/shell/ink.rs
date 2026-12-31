@@ -1,10 +1,13 @@
 //! The design canvas's vocabulary, one to one: its colors, and the handful
 //! of elements every screen is built from, each with the canvas's own CSS
-//! values (`font: 500 15px`, `height: 44px`, `border: 1.5px solid`). A
-//! screen is ported from its board by reading the DOM and writing these.
+//! values (`height: 44px`, `border: 1.5px solid`), but for the sizes of its
+//! words: those are steps of the scale every view is set on too
+//! (`design::type_scale`), so no screen here has a size of its own.
 
 use crate::a11y::Control as _;
+use design::type_scale::Step;
 pub(super) use ducktape_host::copies::Copies;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -76,18 +79,17 @@ impl Ink {
 const FIELD_SHARE_OF_PAGE: f32 = 0.45;
 const FIGURE_SHARE_OF_PAGE: f32 = 0.2;
 
-/// The canvas is a board to present: its type reads large in a desktop
-/// window. Every size in these ports is the canvas's own, put through this:
-/// up to 13px it stands, above it the step is roughly halved (32 → 23,
-/// 16 → 14.7, 15 → 14.1). The one knob for the whole shell's scale.
-pub(super) fn fit(size: f32) -> f32 {
-    match size <= 13. {
-        true => size,
-        false => 13. + (size - 13.) * 0.55,
-    }
-}
+/// A screen's one headline, and a code that is read off it.
+pub(super) const LARGE: Step = Step::Large;
+/// The title of a dialog, of a page of Settings.
+pub(super) const TITLE: Step = Step::Title;
+/// What is read, typed and pressed; the head of a section is this, heavier.
+pub(super) const BODY: Step = Step::Body;
+/// What stands under or beside the body: a hint, a count, a path, a key.
+pub(super) const SECONDARY: Step = Step::Secondary;
 
-/// A control's height, shrunk with its type (44 → 36, 34 → 28, 56 → 46).
+/// A control's height. The canvas is a board to present, so its controls stand
+/// tall in a desktop window (44 → 36, 34 → 28, 56 → 46).
 pub(super) fn tall(height: f32) -> f32 {
     (height * 0.82).round()
 }
@@ -101,20 +103,20 @@ pub(super) fn reaching<E: Styled>(element: E) -> E {
     element.py(px(REACH)).my(px(-REACH))
 }
 
-/// `font: <weight> <size>px 'Instrument Sans'`.
-pub(super) fn sans(weight: u16, size: f32) -> Div {
+/// Words in Instrument Sans.
+pub(super) fn sans(weight: u16, step: Step) -> Div {
     div()
         .font_family(super::theme::FAMILY_UI)
         .font_weight(FontWeight(weight as f32))
-        .text_size(px(fit(size)))
+        .set_in(step.pointer())
 }
 
-/// `font: <weight> <size>px 'IBM Plex Mono'`.
-pub(super) fn mono(weight: u16, size: f32) -> Div {
+/// Words in IBM Plex Mono.
+pub(super) fn mono(weight: u16, step: Step) -> Div {
     div()
         .font_family(super::theme::FAMILY_MONO)
         .font_weight(FontWeight(weight as f32))
-        .text_size(px(fit(size)))
+        .set_in(step.pointer())
 }
 
 /// Words assistive technology reads: a `Label` whose value is `text`, as
@@ -124,16 +126,15 @@ pub(super) fn words(id: impl Into<ElementId>, text: Words) -> crate::a11y::Words
     crate::a11y::words(id, text)
 }
 
-/// `<h1>`: `400 32px/1.18`; the screen's one `Heading`, level 1, its words
+/// `<h1>`; the screen's one `Heading`, level 1, its words
 /// its name and its value, as the presenter's headings carry them. One
 /// node: a `Text` inside would be a second one reading the same words.
 pub(super) fn h1(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Stateful<Div> {
-    let title = sans(400, 32.)
+    let title = sans(400, LARGE)
         .id(id)
         .control(Role::Heading, text.clone())
         .aria_value(SharedString::from(text.clone()));
     crate::a11y::at_level(title, 1)
-        .line_height(px(fit(32.) * 1.18))
         .text_color(ink.ink)
         .child(text)
 }
@@ -147,24 +148,19 @@ pub(super) fn capitals(id: impl Into<ElementId>, title: Words) -> Stateful<Div> 
     crate::a11y::at_level(heading, 3).child(Words::as_is(title.to_uppercase()))
 }
 
-/// The lead under a headline: `400 16px/1.65`, in ink.
+/// The lead under a headline, in ink.
 pub(super) fn lead(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
-    sans(400, 16.)
-        .line_height(px(fit(16.) * 1.65))
-        .text_color(ink.ink)
-        .child(words(id, text))
+    sans(400, BODY).text_color(ink.ink).child(words(id, text))
 }
 
-/// A small muted note: `400 13px/1.55`.
+/// A small muted note.
 pub(super) fn note(id: impl Into<ElementId>, text: Words, color: Hsla) -> Div {
     note_text(color).child(words(id, text))
 }
 
 /// In a row it goes on in the next line where the row ends.
 pub(super) fn note_text(color: Hsla) -> Div {
-    (sans(400, 13.).line_height(px(13. * 1.55)))
-        .min_w_0()
-        .text_color(color)
+    sans(400, SECONDARY).min_w_0().text_color(color)
 }
 
 /// Words that change while they stand, said again as they do.
@@ -178,14 +174,16 @@ pub(super) fn status(id: impl Into<ElementId>, text: Words) -> Stateful<Div> {
     .child(text)
 }
 
-/// A step label or caption: `400 12px MONO`, muted.
+/// A step label or caption, mono and muted.
 pub(super) fn tag(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
-    mono(400, 12.).text_color(ink.muted).child(words(id, text))
+    mono(400, SECONDARY)
+        .text_color(ink.muted)
+        .child(words(id, text))
 }
 
-/// A field's `<label>`: `500 14px`.
+/// A field's `<label>`.
 pub(super) fn label(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
-    sans(500, 14.).text_color(ink.ink).child(words(id, text))
+    sans(500, BODY).text_color(ink.ink).child(words(id, text))
 }
 
 /// `<label>` over its control, `gap: 8px`, and a line under it; `id` is
@@ -240,7 +238,7 @@ impl From<bool> for Press {
 pub(super) enum Kind {
     Primary,
     Secondary,
-    /// the outline at `height: 34px; padding: 0 12px; font-size: 14px`
+    /// the outline at `height: 34px; padding: 0 12px`
     Small,
     /// a filled danger block: an act that deletes
     Danger,
@@ -260,10 +258,9 @@ pub(super) fn tip(name: Words) -> impl Fn(&mut Window, &mut App) -> AnyView + 's
     }
 }
 
-/// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink;
-/// font 500 15px`, filled for [`Kind::Primary`]. Off, it reads at 0.3;
-/// busy, the loading circle turns beside its words ([`Press`]). Pressed,
-/// it runs `run`.
+/// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink`, filled
+/// for [`Kind::Primary`]. Off, it reads at 0.3; busy, the loading circle turns
+/// beside its words ([`Press`]). Pressed, it runs `run`.
 pub(super) fn button(
     id: impl Into<ElementId>,
     text: Words,
@@ -335,10 +332,9 @@ pub(super) fn radio_button(
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(sans(weight, 15.).text_color(ink.ink).child(text.clone()))
+        .child(sans(weight, BODY).text_color(ink.ink).child(text.clone()))
         .child(
-            sans(400, 13.)
-                .line_height(px(13. * 1.55))
+            sans(400, SECONDARY)
                 .text_color(ink.muted)
                 .child(says.clone()),
         );
@@ -355,7 +351,7 @@ pub(super) fn radio_button(
             cx.stop_propagation();
             pick(cx)
         })
-        .child(sans(500, 15.).child(on_the_line(icon(radio_mark(picked), lit))))
+        .child(sans(500, BODY).child(on_the_line(icon(radio_mark(picked), lit))))
         .child(told);
     crate::a11y::keyboard(button, ink.ink).into_any_element()
 }
@@ -540,7 +536,7 @@ impl RenderOnce for Copyable {
 
 pub(super) fn marked(name: impl IntoElement, mark: Option<impl IntoElement>, ink: &Ink) -> Div {
     let mark = mark.map(|mark| {
-        sans(500, 12.)
+        sans(500, SECONDARY)
             .text_color(ink.muted)
             .flex_shrink_0()
             .child(mark)
@@ -569,11 +565,11 @@ pub(super) fn drawn(
         Kind::Danger => (ink.danger, ink.bg, ink.danger),
         Kind::Secondary | Kind::Small => (gpui_kit::transparent_black(), ink.ink, ink.ink),
     };
-    let (height, pad, size) = match kind {
-        Kind::Small => (34., 12., 14.),
-        _ => (44., 18., 15.),
+    let (height, pad) = match kind {
+        Kind::Small => (34., 12.),
+        _ => (44., 18.),
     };
-    let button = sans(500, size)
+    let button = sans(500, BODY)
         .id(id)
         .control(Role::Button, name)
         .h(px(tall(height)))
@@ -628,11 +624,10 @@ pub(super) fn switch(
     )
 }
 
-/// `<span role=alert>`: `400 13px/1.5` in danger, read out at once as it
+/// `<span role=alert>`, in danger, read out at once as it
 /// shows.
 pub(super) fn alert(id: &'static str, said: Words, ink: &Ink) -> AnyElement {
-    let alert = sans(400, 13.).line_height(px(13. * 1.5));
-    alerting(alert.text_color(ink.danger), id, said).into_any_element()
+    alerting(sans(400, SECONDARY).text_color(ink.danger), id, said).into_any_element()
 }
 
 /// Why what was just pressed was not done, under its row in Settings: said as it comes.
@@ -645,8 +640,7 @@ pub(super) fn alerting(drawn: Div, id: &'static str, said: Words) -> Stateful<Di
     crate::a11y::live(drawn, Role::Alert, accesskit::Live::Assertive, said.clone()).child(said)
 }
 
-/// `<a>`: `400 15px`, underlined, in ink; `small` is the back link's
-/// `13px` muted. Pressed, it runs `run`.
+/// `<a>`, underlined, in ink; `small` is the back link's, muted. Pressed, it runs `run`.
 pub(super) fn link_running(
     id: &'static str,
     text: Words,
@@ -718,12 +712,12 @@ fn link(
     ink: &Ink,
 ) -> AnyElement {
     let disabled = press != Press::Ready;
-    let (size, color) = match small {
-        true => (13., ink.muted),
-        false => (15., ink.ink),
+    let (step, color) = match small {
+        true => (SECONDARY, ink.muted),
+        false => (BODY, ink.ink),
     };
     let hover = ink.muted;
-    let link = reaching(sans(400, size))
+    let link = reaching(sans(400, step))
         .id(id)
         .control(Role::Button, name)
         .text_color(color)
@@ -791,7 +785,7 @@ pub(super) fn on_the_line(mark: impl IntoElement) -> Div {
 }
 
 /// `<input>`'s box around a bare field: `height 44px; padding 0 12px;
-/// border 1px solid field; font 400 15px`, the border in danger's colour where
+/// border 1px solid field`, the border in danger's colour where
 /// what was typed `is_refused`. While the field is `focused` the box wears its
 /// ring, whose ink hides that colour: the note under the field still says it.
 pub(super) fn field_box(
@@ -805,7 +799,7 @@ pub(super) fn field_box(
         true => ink.danger,
         false => ink.field,
     };
-    let field_box = sans(400, 15.)
+    let field_box = sans(400, BODY)
         .h(px(tall(height)))
         .px(px(12.))
         .flex()

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
-use crate::shell::ink::{self, Ink, sans};
+use crate::shell::ink::{self, BODY, Ink, sans};
 use crate::shell::{layout, theme};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
@@ -166,7 +166,7 @@ impl Chrome {
         .gap(px(6.))
         .flex_shrink(1.)
         .min_w_0()
-        .child(sans(500, 13.).min_w_0().truncate().child(network))
+        .child(sans(500, BODY).min_w_0().truncate().child(network))
         .child(ink::icon("icons/chevron-down.svg", ink.muted).size(px(12.)));
         let card = (drawn.open.as_ref()).map(|shown| self.leads_in_card(shown, ink, window, cx));
         div()

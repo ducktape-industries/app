@@ -104,7 +104,7 @@ impl LauncherLayer {
                     hint: None,
                     private: false,
                     error: failed.then(|| account.error.said(t)),
-                    size: 15.,
+                    step: BODY,
                 },
                 cx,
             );

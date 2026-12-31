@@ -29,7 +29,7 @@ use super::super::entities::{
     NetworksDrawn, Observed, Overlay, Overlays, Popover, Prefs, SeatSlot, Session, Slice, Stands,
     WindowEntities, Windows,
 };
-use super::super::ink::{self, Copies, Ink, mono, sans, words};
+use super::super::ink::{self, BODY, Copies, Ink, SECONDARY, mono, sans, words};
 use super::super::layouts::DrawnLayout;
 use super::super::{PaneMessage, WindowKey, WindowRoot, panes, screens, shortcuts, theme};
 use super::{StatusDot, hung};
@@ -578,7 +578,7 @@ fn row_of(
 ) -> Stateful<Div> {
     let surface = ink.surface;
     crate::a11y::keyboard(
-        sans(400, 14.)
+        sans(400, BODY)
             .id(id)
             .control(Role::MenuItem, name)
             .min_h(px(36.))
@@ -633,7 +633,7 @@ fn item(
         None => patch,
     };
     patch.on(crate::a11y::keyboard(
-        sans(400, 13.)
+        sans(400, BODY)
             .id(id)
             .control(Role::Button, name)
             .h(px(BAR))
@@ -657,7 +657,7 @@ fn item(
 /// Why the node in use is away while it is reached for again, quietly: one that restarts is back with its next block.
 fn away_in_words(said: Option<Words>, ink: &Ink, t: Tongue) -> Div {
     let said = said.unwrap_or_else(|| say!(t, reconnecting));
-    sans(400, 13.)
+    sans(400, SECONDARY)
         .text_color(ink.muted)
         .child(words("rail-away", said))
 }
@@ -724,7 +724,7 @@ impl Chrome {
             ink,
         )
         .aria_expanded(open)
-        .child(sans(500, 13.).child(bar.network.clone()))
+        .child(sans(500, BODY).child(bar.network.clone()))
         .child(div().text_color(ink.muted).child("⌄"));
         (
             button,
@@ -756,7 +756,7 @@ impl Chrome {
                 .size(px(16.))
                 .text_color(ink.muted)
                 .into_any_element(),
-            Some(chord) => crate::a11y::said_otherwise(mono(400, 12.))
+            Some(chord) => crate::a11y::said_otherwise(mono(400, SECONDARY))
                 .text_color(ink.muted)
                 .px(px(5.))
                 .py(px(1.))
@@ -801,7 +801,7 @@ impl Chrome {
                 .when(unread > 0, |bell| {
                     bell.child(
                         crate::a11y::live(
-                            mono(500, 9.).id("rail-unread"),
+                            mono(500, SECONDARY).id("rail-unread"),
                             Role::Status,
                             accesskit::Live::Polite,
                             say!(Tongue::of(cx), unread_notifications, unread),
@@ -897,7 +897,7 @@ impl Chrome {
         match &bar.standing {
             Standing::Checking => None,
             Standing::ReadsOnly => Some((
-                sans(400, 13.)
+                sans(400, BODY)
                     .id("reads-only")
                     .h(px(BAR))
                     .flex_shrink_0()
@@ -1178,7 +1178,7 @@ impl Chrome {
                 let tip = narrow.then(|| name.clone());
                 let has_window = bar.tabs.listed.iter().any(|it| it.program == program);
                 let tab = crate::a11y::roving_item(
-                    sans(400, 13.).id(SharedString::from(format!(
+                    sans(400, BODY).id(SharedString::from(format!(
                         "rail/{}",
                         crate::runtime::slug(program)
                     ))),
@@ -1209,7 +1209,7 @@ impl Chrome {
                     })
                     .when(badge > 0, |tab| {
                         tab.child(
-                            mono(400, 12.)
+                            mono(400, SECONDARY)
                                 .text_color(ink.muted)
                                 .child(badge.to_string()),
                         )
@@ -1228,7 +1228,7 @@ impl Chrome {
         };
         let programs = match bar.tabs.rows.is_empty() && !bar.tabs.unread {
             true => {
-                let none = sans(400, 13.)
+                let none = sans(400, SECONDARY)
                     .px(px(10.))
                     .text_color(ink.muted)
                     .map(|none| match narrow {
@@ -1369,7 +1369,7 @@ impl Chrome {
         let tab = crate::a11y::Patch::default()
             .has_popup(accesskit::HasPopup::Menu)
             .on(crate::a11y::roving_item(
-                sans(400, 13.).id(SharedString::from(format!(
+                sans(400, BODY).id(SharedString::from(format!(
                     "rail-group/{}",
                     crate::runtime::slug(group)
                 ))),
@@ -1400,7 +1400,11 @@ impl Chrome {
             .child(shown)
             .child(div().text_color(muted).child("⌄"))
             .when(badge > 0, |tab| {
-                tab.child(mono(400, 12.).text_color(muted).child(badge.to_string()))
+                tab.child(
+                    mono(400, SECONDARY)
+                        .text_color(muted)
+                        .child(badge.to_string()),
+                )
             });
         let menu = open.then(|| self.group_menu(group, members, ink, window, cx));
         Self::footed(tab, menu).into_any_element()
@@ -1424,7 +1428,7 @@ impl Chrome {
                 let desk = self.window.clone();
                 let name = label.clone();
                 let row = crate::a11y::keyboard(
-                    sans(400, 14.)
+                    sans(400, BODY)
                         .id(SharedString::from(format!(
                             "group-menu/{}",
                             crate::runtime::slug(program)

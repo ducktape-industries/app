@@ -10,6 +10,7 @@ use super::look::{self, Palette, Spoken as _};
 use super::stack::Tab;
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::haptics::Pressed as _;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::render::Worn;
 use ducktape_host::runtime::{Door, Place, Prep, ProgramList, RailRow, Ships, name_as_read};
@@ -132,12 +133,12 @@ fn root_header(id: &str, title: Words, caption: Words, palette: Palette) -> Div 
         .justify_center()
         .child(
             palette
-                .line(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                .line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                 .heads(SharedString::from(format!("{id}/title")), 1, title),
         )
         .child(
             palette
-                .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                .line(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .says(SharedString::from(format!("{id}/caption")), caption),
         );
     div()
@@ -185,7 +186,7 @@ fn section_head(id: &'static str, label: Words, palette: Palette) -> Div {
         .px(px(look::GUTTER))
         .child(
             palette
-                .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
                 .heads(id, 2, label),
         )
 }
@@ -261,10 +262,9 @@ fn search_field(
     palette: Palette,
     cx: &gpui_kit::App,
 ) -> a11y::TextField<InputMode> {
-    let [size, _] = palette.letters().of(look::BODY);
     let input = Input::new(field)
         .appearance(false)
-        .text_size(size)
+        .set_in(palette.letters().of(look::BODY))
         .py_0()
         .px_0()
         .role(RoleOverride::Presentational);
@@ -493,7 +493,7 @@ pub(super) fn tile(
         }))
         .children(stage.filter(|_| prepared).map(|stage| {
             palette
-                .text(look::TINY, FontWeight::NORMAL, palette.muted())
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .text_center()
                 .debug_selector(move || note_id.clone())
                 .mt(px(-look::gap::XS))
@@ -906,7 +906,7 @@ pub fn tab_bar(
             .gap(px(3.))
             .child(glyph)
             .child({
-                let words = palette.in_a_mark().text(look::TINY, weight, tone);
+                let words = palette.in_a_mark().text(look::SECONDARY, weight, tone);
                 words.child(label)
             })
             .on_press(cx.listener(move |root, _, window, cx| {

@@ -92,7 +92,7 @@ fn a_name_goes_on_to_a_second_line_once_the_letters_are_large(cx: &mut TestAppCo
         let row = cx
             .debug_bounds("account/add-network/title")
             .expect("no row to add a network");
-        let [_, line] = cx.update(|_, cx| look::Letters::chosen(cx).of(look::BODY));
+        let line = cx.update(|_, cx| look::Letters::chosen(cx).line(look::BODY));
         (row.size.height / line).round()
     };
     assert_eq!(lines(cx), 1.);

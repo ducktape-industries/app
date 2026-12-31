@@ -3,7 +3,9 @@
 //! is none, with Try again where nothing else brings it. What a view marks busy goes on with that `Wait`, so
 //! shapes stand from the press until what was asked for.
 use super::*;
+use crate::letters::{Lettered as _, under_this_hand};
 use crate::motion::Wait;
+use design::type_scale;
 use ducktape_locale::{Phrase, Tongue, Words};
 use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px, relative};
 use view_wire::methods::FrameLayout;
@@ -35,10 +37,10 @@ fn ruled(height: f32, cx: &App) -> Div {
 fn rows_to_come(cx: &App) -> Vec<Div> {
     use gpui_kit::ParentElement as _;
     let is_touched = crate::contract::os().facts().touch_first;
-    let (tall, title, caption) = match is_touched {
-        true => (56., 15., 12.),
-        false => (40., 13., 11.),
-    };
+    let tall = if is_touched { 56. } else { 40. };
+    let high = |step| under_this_hand(step).size as f32;
+    let title = high(type_scale::Step::Body);
+    let caption = high(type_scale::Step::Secondary);
     let row = |at: usize| {
         let share = |at: usize| SHARES[at % SHARES.len()];
         ruled(tall, cx)
@@ -108,12 +110,12 @@ impl Step {
         use gpui_kit::ParentElement as _;
         use gpui_kit::component::ActiveTheme as _;
         let theme = cx.theme();
-        let (tall, size) = match crate::contract::os().facts().touch_first {
-            true => (56., design::type_scale::touch::BODY),
-            false => (48., design::type_scale::BODY),
+        let tall = match crate::contract::os().facts().touch_first {
+            true => 56.,
+            false => 48.,
         };
         let line = div().flex().items_baseline().gap(px(12.));
-        let line = line.text_size(px(size as f32));
+        let line = line.set_in(under_this_hand(type_scale::Step::Body));
         let line = line.child(div().flex_1().min_w_0().truncate().child(said));
         let row = |line: Div| ruled(tall, cx).relative().child(line);
         let Step::Downloading(Some(percent)) = self else {
@@ -368,14 +370,14 @@ impl Standin {
         .text_center()
         .children(title.map(|title| {
             div()
-                .text_size(px(13.5))
+                .set_in(under_this_hand(type_scale::Step::Body))
                 .font_weight(FontWeight::MEDIUM)
                 .child(title)
         }))
         .child(
             div()
                 .max_w(px(280.))
-                .text_size(px(12.))
+                .set_in(under_this_hand(type_scale::Step::Secondary))
                 .text_color(cx.theme().muted_foreground)
                 .child(words),
         );

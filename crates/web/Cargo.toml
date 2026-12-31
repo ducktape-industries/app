@@ -30,6 +30,7 @@ publish = false
 [features]
 cef = [
     "dep:cef",
+    "dep:design",
     "dep:ducktape-locale",
     "ducktape-locale/ui",
     "dep:gpui-kit",
@@ -77,6 +78,8 @@ image = { version = "0.25", default-features = false, optional = true }
 url = { workspace = true, optional = true }
 ducktape-artifact-fence = { workspace = true, optional = true }
 ducktape-locale = { workspace = true, optional = true }
+# the scale its bars' words are on
+design = { workspace = true, optional = true }
 # Chromium's accessibility tree arrives as a CEF value, read as JSON
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

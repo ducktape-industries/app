@@ -4,7 +4,9 @@
 use super::{Answer, Road};
 use crate::a11y::Patch;
 use crate::copies::Copies;
+use crate::letters::{Lettered as _, under_this_hand};
 use crate::locale::{Tongue, Words};
+use design::type_scale::Step;
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -292,7 +294,6 @@ impl Render for Asking {
                 .rounded(cx.theme().radius)
                 .bg(cx.theme().muted)
                 .font_family(crate::fonts::FAMILY_MONO)
-                .text_size(px(11.))
                 .text_left()
                 .child(report)
         });
@@ -307,7 +308,7 @@ impl Render for Asking {
             .when(self.program.is_some(), |asked| {
                 asked.items_center().text_center()
             })
-            .text_size(px(12.))
+            .set_in(under_this_hand(Step::Secondary))
             .children(why.map(|why| div().text_color(muted).child(why)))
             .children(shown)
             .children(failed)

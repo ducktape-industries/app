@@ -308,7 +308,7 @@ fn a_title_in_the_header_stands_over_the_network_and_who_reads(cx: &mut TestAppC
         "who reads is said whole"
     );
     assert!(cut.size.width > network.size.width);
-    let down = px(look::gap::XXS + look::CAPTION.line());
+    let down = px(look::gap::XXS + look::SECONDARY.line());
     assert!(
         same(whole.right() + down, add.left()),
         "the name has the rest"

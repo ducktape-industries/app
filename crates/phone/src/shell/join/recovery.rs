@@ -163,7 +163,7 @@ impl Join {
             .gap(px(look::gap::SM))
             .child(
                 palette
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .heads("join/title", 1, named.clone()),
             )
             .child(
@@ -234,7 +234,7 @@ impl Join {
                 _ => palette.muted(),
             };
             let number = palette
-                .text(look::CAPTION, FontWeight::NORMAL, ink)
+                .text(look::SECONDARY, FontWeight::NORMAL, ink)
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .min_w(px(24.))
                 .flex_none()
@@ -339,7 +339,7 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(
                 palette
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .heads("join/title", 1, title.clone()),
             )
             .child(
@@ -427,7 +427,7 @@ fn word_cell(nth: usize, word: &str, palette: Palette) -> Stateful<Div> {
     let word = Words::as_is(word.to_owned());
     let said = Words::joined([number.clone(), word.clone()], ". ");
     let number = palette
-        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+        .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
         .font_family(ducktape_host::fonts::FAMILY_MONO)
         .min_w(px(24.))
         .flex_none()

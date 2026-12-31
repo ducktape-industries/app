@@ -280,7 +280,7 @@ fn inked_row(
         .child(label);
     let hint = hint.map(|hint| {
         palette
-            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .child(hint)
     });
     let words = div().flex_1().min_w_0().flex();

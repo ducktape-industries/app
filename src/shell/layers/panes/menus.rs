@@ -3,7 +3,7 @@
 
 use super::super::super::PaneMessage;
 use super::super::super::entities::{Overlay, Popover, StripDrawn};
-use super::super::super::ink::{Copies, Ink, sans};
+use super::super::super::ink::{BODY, Copies, Ink, SECONDARY, sans};
 use super::super::hung;
 use super::tabs::{chord_of, drawn_icon, icon};
 use super::{PaneAction, Strip};
@@ -134,7 +134,7 @@ impl Strip {
             false => (400, ink.muted),
         };
         let (surface, menu) = (ink.surface, Overlay::Menu(row.menu));
-        let drawn = sans(weight, 13.)
+        let drawn = sans(weight, BODY)
             .id(SharedString::from(row.known_as.clone()))
             .control_known_as(row.known_as.into(), role, row.name)
             .when_some(row.picked, |drawn, picked| {
@@ -160,7 +160,7 @@ impl Strip {
             .child(div().flex_1().min_w_0().truncate().child(row.words))
             .children(is_picked.then(|| Icon::new(IconName::Check).size(px(15.))))
             .children(row.chord.map(|chord| {
-                crate::a11y::said_otherwise(sans(400, 12.))
+                crate::a11y::said_otherwise(sans(400, SECONDARY))
                     .min_w(px(40.))
                     .flex_shrink_0()
                     .text_color(ink.muted)

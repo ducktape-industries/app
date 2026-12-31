@@ -4,7 +4,7 @@
 use super::super::way_in::way_in;
 use super::Chrome;
 use crate::shell::entities::{Account, Overlay, Popover};
-use crate::shell::ink::{self, Ink, copyable, mono, sans, words};
+use crate::shell::ink::{self, BODY, Ink, SECONDARY, copyable, mono, sans, words};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::qr::Qr;
 use ducktape_host::session::LeadsIn;
@@ -27,7 +27,7 @@ impl Chrome {
 
     /// `menu` holds it, and closes as either way in opens.
     pub(super) fn leads_in(&self, menu: Overlay, shown: &LeadsIn, ink: &Ink, t: Tongue) -> Div {
-        let title = |said: Words| sans(500, 14.).child(words("leads-in/title", said));
+        let title = |said: Words| sans(500, BODY).child(words("leads-in/title", said));
         let about = |said: Words| ink::note("leads-in/about", said, ink.muted);
         let part = || div().flex().flex_col().px(px(20.)).py(px(18.));
         let way_there = match shown.way_there.lead() {
@@ -48,7 +48,7 @@ impl Chrome {
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .child(mono(400, 13.).child(link.whole()))
+                            .child(mono(400, SECONDARY).child(link.whole()))
                             .child(about(lead.does(t))),
                     )
             }

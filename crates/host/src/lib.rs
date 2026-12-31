@@ -82,6 +82,8 @@ pub mod http1;
 pub mod intro;
 #[cfg(feature = "ui")]
 pub mod kept;
+#[cfg(feature = "ui")]
+pub mod letters;
 pub mod locale;
 pub mod memory;
 pub mod motion;

@@ -2,7 +2,7 @@
 //! what stands where no line does, and the way back to the newest.
 use super::{Asked, Least, Reader, Showing};
 use crate::a11y::Control as _;
-use crate::shell::ink::{self, Ink, Kind, sans, words};
+use crate::shell::ink::{self, Ink, Kind, SECONDARY, sans, words};
 use ducktape_host::contract::{HaloLog, HaloStop};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::motion::FADE;
@@ -63,7 +63,7 @@ pub(in crate::shell) fn state(run: &HaloRun, ink: &Ink, t: Tongue) -> Div {
         .items_center()
         .gap(px(8.))
         .child(div().size(px(8.)).rounded_full().bg(dot))
-        .child(sans(500, 12.).child(words("halo-log/state", said)))
+        .child(sans(500, SECONDARY).child(words("halo-log/state", said)))
 }
 
 pub(in crate::shell) fn appearing(
@@ -80,7 +80,7 @@ pub(in crate::shell) fn appearing(
 }
 
 pub(in crate::shell) fn beginning(ink: &Ink, t: Tongue) -> Div {
-    sans(400, 12.)
+    sans(400, SECONDARY)
         .px(px(12.))
         .py(px(4.))
         .text_color(ink.muted)
@@ -100,7 +100,7 @@ fn reading_said(asked: &Asked, t: Tongue) -> Words {
 /// Above the first line, while the ones before it are being read.
 pub(in crate::shell) fn reading(read: &Reader, ink: &Ink, t: Tongue) -> Option<Div> {
     read.reads_above().then(|| {
-        sans(500, 12.)
+        sans(500, SECONDARY)
             .flex()
             .flex_none()
             .items_center()
@@ -164,7 +164,7 @@ pub(in crate::shell) fn over(
                 .items_center()
                 .justify_center()
                 .child(
-                    sans(400, 13.)
+                    sans(400, SECONDARY)
                         .text_color(ink.muted)
                         .child(words("halo-log/instead", said)),
                 )
@@ -185,7 +185,7 @@ fn back(newer: usize, reader: Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
         count => say!(t, new_lines, count),
     };
     let button = crate::a11y::keyboard(
-        sans(500, 12.)
+        sans(500, SECONDARY)
             .id("halo-log/newest")
             .control(Role::Button, label.clone()),
         ink.ink,

@@ -7,9 +7,10 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{
     DialogShown, Forgets, NetworksShown, Overlays, Phase, Session, Windows,
 };
-use crate::shell::ink::{self, Ink, capitals, sans, words};
+use crate::shell::ink::{self, BODY, Ink, SECONDARY, TITLE, capitals, sans, words};
 use crate::shell::layers::sheet::{Answers, forgetting};
 use crate::shell::layers::teardown;
+use design::type_scale::Step;
 use ducktape_host::backend::{NetworkPlace, RecentEndpoint};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::menus::ProgramRow;
@@ -143,7 +144,7 @@ impl OverlayLayer {
         let back = {
             let (overlays, hover) = (self.overlays.clone(), ink.ink);
             crate::a11y::keyboard(
-                ink::reaching(sans(500, 13.))
+                ink::reaching(sans(500, SECONDARY))
                     .id("settings/networks/back")
                     .control(Role::Button, say!(t, back_to_networks_list))
                     .cursor_pointer()
@@ -177,7 +178,7 @@ impl OverlayLayer {
             .child(
                 titled(
                     crate::a11y::heading(
-                        name(20., 600, ink).id("settings/network/title"),
+                        name(TITLE, 600, ink).id("settings/network/title"),
                         2,
                         Words::as_is(network.label()),
                     ),
@@ -207,17 +208,12 @@ impl OverlayLayer {
                         .border_b_1()
                         .border_color(ink.line)
                         .hover(move |style| style.bg(hover))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(sans(500, design::type_scale::BODY as f32).child(name))
-                                .children(about.map(|about| {
-                                    sans(400, design::type_scale::SECONDARY as f32)
-                                        .text_color(ink.muted)
-                                        .child(about)
-                                })),
-                        )
-                        .child(sans(400, 18.).text_color(ink.muted).child("›"))
+                        .child(div().flex_1().child(sans(500, BODY).child(name)).children(
+                            about.map(|about| {
+                                sans(400, SECONDARY).text_color(ink.muted).child(about)
+                            }),
+                        ))
+                        .child(sans(400, TITLE).text_color(ink.muted).child("›"))
                         .on_click(move |_, _, cx| open(cx)),
                     ink.ink,
                 ))
@@ -370,7 +366,7 @@ fn mark(network: &KnownNetwork, ink: &Ink) -> Div {
         .take(1)
         .flat_map(char::to_uppercase)
         .collect();
-    sans(500, design::type_scale::BODY as f32)
+    sans(500, BODY)
         .size(side)
         .flex_none()
         .flex()
@@ -424,13 +420,13 @@ fn listed(
                     open(cx)
                 })
                 .child(titled(
-                    name(15., 500, ink).child(label.clone()),
+                    name(BODY, 500, ink).child(label.clone()),
                     network.current(),
                     ink,
                     t,
                 ))
                 .child(
-                    sans(400, 13.)
+                    sans(400, SECONDARY)
                         .text_color(ink.muted)
                         .min_w_0()
                         .truncate()
@@ -455,7 +451,7 @@ fn listed(
             .child(mark(network, ink))
             .child(named)
             .child(crate::a11y::said_otherwise(
-                sans(400, 18.).text_color(ink.muted).child("›"),
+                sans(400, TITLE).text_color(ink.muted).child("›"),
             )),
     )
 }
@@ -512,7 +508,7 @@ fn node_row(
         .border_b_1()
         .border_color(ink.line)
         .child(
-            sans(400, 14.)
+            sans(400, BODY)
                 .text_color(ink.ink)
                 .flex_1()
                 .min_w_0()
@@ -522,8 +518,8 @@ fn node_row(
         .children(actions)
 }
 
-fn name(size: f32, weight: u16, ink: &Ink) -> Div {
-    sans(weight, size).text_color(ink.ink).min_w_0().truncate()
+fn name(step: Step, weight: u16, ink: &Ink) -> Div {
+    sans(weight, step).text_color(ink.ink).min_w_0().truncate()
 }
 
 fn titled(name: impl IntoElement, current: bool, ink: &Ink, t: Tongue) -> Div {
@@ -540,7 +536,7 @@ fn section(title: Words, rows: impl IntoIterator<Item = Div>, ink: &Ink) -> Div 
 }
 
 pub(super) fn eyebrow(title: Words, ink: &Ink) -> Div {
-    sans(600, 11.)
+    sans(600, SECONDARY)
         .text_color(ink.muted)
         .pt(px(24.))
         .pb(px(8.))

@@ -388,7 +388,7 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
         .debug_selector(|| "network/unreached".to_owned());
     let alert = a11y::live(alert, Role::Alert, Live::Assertive, said.clone()).child(said);
     palette
-        .text(look::CAPTION, FontWeight::NORMAL, palette.danger())
+        .text(look::SECONDARY, FontWeight::NORMAL, palette.danger())
         .child(alert)
 }
 
@@ -406,7 +406,7 @@ fn leads_there(lead: &Lead, palette: Palette, cx: &Context<Root>) -> Div {
     .copies(t)
     .on_press(cx.listener(move |root, _, _, cx| root.copy(&link, cx)));
     let said = palette
-        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+        .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
         .px(px(look::GUTTER))
         .py(px(look::gap::LG))
         .border_b_1()

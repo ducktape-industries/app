@@ -122,7 +122,7 @@ pub fn title_row(
 ) -> Div {
     let name = palette
         .in_a_bar()
-        .line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
+        .line(look::TITLE, FontWeight::MEDIUM, palette.foreground())
         .flex_1()
         .min_w_0()
         .px(px(look::gap::SM))

@@ -43,17 +43,14 @@ pub(super) fn mode_switch(
     let side = |id: &'static str, name: Words, to: SpotlightMode| {
         let on = mode == to;
         let (spotlight, input) = (spotlight.clone(), input.clone());
-        let drawn = sans(
-            if on { 500 } else { 400 },
-            design::type_scale::SECONDARY as f32,
-        )
-        .h(px(design::height::AVATAR as f32 - 2.))
-        .px(px(design::spacing::MD as f32))
-        .flex()
-        .items_center()
-        .when(on, |side| side.bg(ink.raised).text_color(ink.ink))
-        .when(!on, |side| side.text_color(ink.muted))
-        .child(name);
+        let drawn = sans(if on { 500 } else { 400 }, SECONDARY)
+            .h(px(design::height::AVATAR as f32 - 2.))
+            .px(px(design::spacing::MD as f32))
+            .flex()
+            .items_center()
+            .when(on, |side| side.bg(ink.raised).text_color(ink.ink))
+            .when(!on, |side| side.text_color(ink.muted))
+            .child(name);
         let side = div()
             .id(id)
             .control(Role::Button, mode_said(to, t))
@@ -191,7 +188,7 @@ fn chip(
     let (spotlight, input) = (spotlight.clone(), input.clone());
     crate::a11y::Patch::default()
         .has_popup(accesskit::HasPopup::Listbox)
-        .on(sans(500, design::type_scale::SECONDARY as f32).id("spotlight/agent"))
+        .on(sans(500, SECONDARY).id("spotlight/agent"))
         .control(Role::Button, sends_to(ask, t))
         .aria_expanded(choosing)
         .flex()
@@ -204,11 +201,7 @@ fn chip(
         .cursor_pointer()
         .child("\u{2726}")
         .child(words)
-        .child(
-            sans(400, design::type_scale::CAPTION as f32)
-                .text_color(ink.muted)
-                .child("\u{25be}"),
-        )
+        .child(sans(400, SECONDARY).text_color(ink.muted).child("\u{25be}"))
         .on_click(move |_, window, cx| {
             spotlight.update(cx, |spotlight, cx| spotlight.choose(!choosing, cx));
             input.update(cx, |field, cx| field.focus(window, cx));

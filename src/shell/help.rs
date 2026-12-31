@@ -32,7 +32,7 @@ pub(super) fn help_view(
     let ink = Ink::of(look, dark);
     let section = |id: &str, title: Words| {
         let id = SharedString::from(id.to_owned());
-        mono(400, 12.)
+        mono(400, SECONDARY)
             .text_color(ink.muted)
             .pt(px(28.))
             .pb(px(8.))
@@ -122,20 +122,19 @@ pub(super) fn help_view(
         div()
             .flex()
             .items_start()
-            .line_height(px(13. * 1.55))
             .gap(px(16.))
             .py(px(6.))
             .border_b_1()
             .border_color(ink.line)
             .child(
-                mono(400, 12.)
+                mono(400, SECONDARY)
                     .w(px(128.))
                     .flex_shrink_0()
                     .text_color(ink.ink)
                     .child(words(SharedString::from(format!("keys/{n}/chord")), chord)),
             )
             .child(
-                sans(400, 13.)
+                sans(400, BODY)
                     .flex_1()
                     .min_w_0()
                     .text_color(ink.ink)

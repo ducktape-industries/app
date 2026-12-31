@@ -78,7 +78,7 @@ impl OverlayLayer {
                     say!(t, add_device),
                     ink.ink,
                 );
-                let title = sans(500, 20.)
+                let title = sans(500, TITLE)
                     .min_w_0()
                     .child(ink::words("approve-title", step.title));
                 let head = div()
@@ -121,7 +121,7 @@ impl OverlayLayer {
                 tall: MIDDLING,
             };
         };
-        let step = |id: &'static str, said: Words| sans(500, 14.).child(ink::words(id, said));
+        let step = |id: &'static str, said: Words| sans(500, BODY).child(ink::words(id, said));
         let opens = stacked()
             .gap(px(14.))
             .child(step("approve/opens", say!(t, open_this_on_new_device)))
@@ -201,7 +201,7 @@ impl OverlayLayer {
             hint: None,
             private: false,
             error: failed,
-            size: 15.,
+            step: BODY,
         };
         let code = self.approve_code.input("approve-code", field, cx);
         let focused = self.approve_code.focused(window, cx);
@@ -311,7 +311,7 @@ impl OverlayLayer {
             .border_t_1()
             .border_b_1()
             .border_color(ink.line)
-            .child(sans(500, 15.).child(waiting))
+            .child(sans(500, BODY).child(waiting))
             .child(ink::spinner("approve-waiting-spinner", ink.ink));
         let body = stacked()
             .child(ink::note(
@@ -403,7 +403,7 @@ fn acts() -> Div {
 
 fn print(fingerprint: &str) -> impl IntoElement {
     crate::a11y::whole(
-        mono(400, 28.)
+        mono(400, LARGE)
             .id("approve-fingerprint")
             .control(Role::Label, Words::as_is(fingerprint.to_owned()))
             .child(fingerprint.to_owned()),

@@ -2,12 +2,12 @@
 //! here and nothing else is open there; either answer is kept, so it is not asked again.
 use super::{DIALOG_EDGE, OverlayLayer};
 use crate::a11y::Control as _;
-use crate::shell::ink::{self, Ink, sans};
+use crate::shell::ink::{self, Ink, SECONDARY, TITLE, sans};
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::LocalNodes;
 use gpui_kit::*;
 
-const TITLE: Phrase = crate::sentences::open_ducktape_when_you_log;
+const ASKED: Phrase = crate::sentences::open_ducktape_when_you_log;
 const SAID: Phrase = crate::sentences::your_node_runs_apart_from;
 
 impl OverlayLayer {
@@ -40,7 +40,7 @@ impl OverlayLayer {
         );
         let card = div()
             .id("open-at-login")
-            .control(Role::Dialog, TITLE.said(t))
+            .control(Role::Dialog, ASKED.said(t))
             .occlude()
             .flex()
             .flex_col()
@@ -54,20 +54,19 @@ impl OverlayLayer {
             .border_1()
             .border_color(ink.line)
             .child(crate::a11y::heading(
-                sans(600, 16.).id("open-at-login/title"),
+                sans(600, TITLE).id("open-at-login/title"),
                 2,
-                TITLE.said(t),
+                ASKED.said(t),
             ))
             .child(
                 crate::a11y::scrolls(
                     div().id("open-at-login/body").min_h_0().overflow_y_scroll(),
                     Role::Group,
-                    TITLE.said(t),
+                    ASKED.said(t),
                     ink.ink,
                 )
                 .child(
-                    sans(400, 13.)
-                        .line_height(px(13. * 1.5))
+                    sans(400, SECONDARY)
                         .text_color(ink.muted)
                         .child(ink::words("open-at-login/said", SAID.said(t))),
                 ),

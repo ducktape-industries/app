@@ -126,6 +126,10 @@ pub(crate) mod zoom;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "what a view sends has whatever size it was given"
+)]
 mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
@@ -1110,8 +1114,13 @@ impl Render for ViewTree {
         };
         let text_scale = self.text_scale;
         let whole = || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the text size chosen, which every word of the view is a multiple of"
+            )]
+            let scaled = |node: Div, by| node.text_size(gpui_kit::rems(by));
             div()
-                .when_some(text_scale, |node, by| node.text_size(gpui_kit::rems(by)))
+                .when_some(text_scale, scaled)
                 .relative()
                 .size_full()
                 .min_w_0()

@@ -6,24 +6,16 @@ use super::{Card, Fact};
 use crate::a11y::Control as _;
 use crate::fonts::{FAMILY_MONO, FAMILY_UI};
 use crate::haptics::Pressed as _;
+use crate::letters::Lettered as _;
 use crate::locale::{InEach, Tongue, Words};
 use crate::theme::hsla as color;
+use design::type_scale::{Set, Step};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
     div, px, relative, svg,
 };
-
-/// A size and its line height.
-#[derive(Clone, Copy)]
-struct Type(f64, f64);
-
-impl Type {
-    fn grown(self, by: f64) -> Self {
-        Self(self.0 * by, self.1 * by)
-    }
-}
 
 /// What a person answers the card with.
 #[derive(Clone, Copy)]
@@ -39,10 +31,9 @@ pub enum Hand {
 #[derive(Clone, Copy)]
 struct Sizes {
     inset: f64,
-    head: Type,
-    body: Type,
-    small: Type,
-    fact: Type,
+    head: Set,
+    body: Set,
+    small: Set,
     /// Above and below a fact.
     row: f64,
     button: f64,
@@ -54,29 +45,24 @@ struct Sizes {
 
 const POINTER: Sizes = Sizes {
     inset: design::spacing::XL,
-    head: Type(design::type_scale::TITLE, 22.),
-    body: Type(design::type_scale::BODY, 20.),
-    small: Type(design::type_scale::SECONDARY, 17.),
-    fact: Type(design::type_scale::BODY, 18.),
+    head: Step::Title.pointer(),
+    body: Step::Body.pointer(),
+    small: Step::Secondary.pointer(),
     row: design::spacing::SM,
     button: design::height::CONTROL,
     spread: false,
     stacked: false,
 };
 
-const FINGER: Sizes = {
-    use design::type_scale::touch;
-    Sizes {
-        inset: design::spacing::BLOCK,
-        head: Type(touch::TITLE, 24.),
-        body: Type(touch::BODY, touch::BODY_LINE),
-        small: Type(touch::SECONDARY, touch::SECONDARY_LINE),
-        fact: Type(touch::SMALL, touch::SMALL_LINE),
-        row: design::spacing::LG,
-        button: design::height::touch::CONTROL,
-        spread: true,
-        stacked: false,
-    }
+const FINGER: Sizes = Sizes {
+    inset: design::spacing::BLOCK,
+    head: Step::Title.touch(),
+    body: Step::Body.touch(),
+    small: Step::Secondary.touch(),
+    row: design::spacing::LG,
+    button: design::height::touch::CONTROL,
+    spread: true,
+    stacked: false,
 };
 
 impl Sizes {
@@ -86,10 +72,9 @@ impl Sizes {
         };
         let by = f64::from(letters).max(1.);
         Self {
-            head: FINGER.head.grown(by),
-            body: FINGER.body.grown(by),
-            small: FINGER.small.grown(by),
-            fact: FINGER.fact.grown(by),
+            head: FINGER.head.times(by),
+            body: FINGER.body.times(by),
+            small: FINGER.small.times(by),
             stacked: crate::session::stacked(letters),
             ..FINGER
         }
@@ -140,7 +125,7 @@ impl RenderOnce for Exact {
             false => "icons/chevron-right.svg",
         };
         let muted = color(palette.muted);
-        let line = face(sizes.fact, design::weight::MEDIUM, false)
+        let line = face(sizes.body, design::weight::MEDIUM, false)
             .id("consent-exact")
             .control(Role::Button, called.clone())
             .aria_expanded(is_open)
@@ -164,7 +149,7 @@ impl RenderOnce for Exact {
                 svg()
                     .path(icon)
                     .flex_none()
-                    .size(px(sizes.fact.0 as f32))
+                    .size(px(sizes.body.size as f32))
                     .text_color(muted),
             );
         let values = (values.into_iter().enumerate()).filter(|_| is_open);
@@ -194,8 +179,8 @@ pub fn card(
     let (said, t) = (said.said(t).clone(), t.asking());
     let sizes = Sizes::of(hand);
     let inset = px(sizes.inset as f32);
-    let line = |id: &'static str, size: Type, tone: design::Color, text: Words| {
-        face(size, design::weight::REGULAR, false)
+    let line = |id: &'static str, set: Set, tone: design::Color, text: Words| {
+        face(set, design::weight::REGULAR, false)
             .text_color(color(tone))
             .child(crate::a11y::words(id, text))
     };
@@ -287,15 +272,14 @@ pub fn card(
         .child(buttons)
 }
 
-fn face(Type(size, line): Type, weight: f64, mono: bool) -> Div {
+fn face(set: Set, weight: f64, mono: bool) -> Div {
     div()
         .font_family(match mono {
             true => FAMILY_MONO,
             false => FAMILY_UI,
         })
         .font_weight(FontWeight(weight as f32))
-        .text_size(px(size as f32))
-        .line_height(px(line as f32))
+        .set_in(set)
 }
 
 /// A fact, read as one: its value next to its label.
@@ -313,7 +297,7 @@ fn row(id: &str, at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette)
         .border_t_1()
         .border_color(color(palette.border))
         .child(
-            face(sizes.fact, regular, false)
+            face(sizes.body, regular, false)
                 .when(!sizes.stacked, |label| {
                     label.w(px(design::width::LABEL as f32))
                 })
@@ -322,7 +306,7 @@ fn row(id: &str, at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette)
                 .child(fact.label),
         )
         .child(
-            face(sizes.fact, regular, fact.mono)
+            face(sizes.body, regular, fact.mono)
                 .flex_1()
                 .min_w_0()
                 .text_color(color(palette.foreground))

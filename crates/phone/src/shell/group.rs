@@ -81,7 +81,7 @@ pub fn page(
     let bar = palette.in_a_bar();
     let t = Tongue::of(cx);
     let header = look::header("group/back", back, palette, t).child(
-        bar.line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
+        bar.line(look::TITLE, FontWeight::MEDIUM, palette.foreground())
             .flex_1()
             .min_w_0()
             .heads("group/title", 1, group_said(members, t)),

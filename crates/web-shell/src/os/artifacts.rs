@@ -60,13 +60,14 @@ async fn pairing(node: Option<String>) -> Result<String, Phrase> {
 }
 
 fn said_in_place(why: &Phrase) -> String {
+    let fonts = design::type_scale::browser_css();
     let escaped = why
         .said(super::tongue())
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     format!(
-        "<!doctype html><meta charset=\"utf-8\"><body style=\"margin:0;padding:16px;font:14px system-ui,sans-serif;color:#666\">{escaped}</body>"
+        "<!doctype html><meta charset=\"utf-8\"><style>{fonts}</style><body style=\"margin:0;padding:16px;font:var(--type-body) system-ui,sans-serif;color:#666\">{escaped}</body>"
     )
 }
 

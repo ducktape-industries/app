@@ -2,7 +2,9 @@
 //! with its honest name/source label.
 
 use super::*;
+use crate::letters::{Lettered as _, under_this_hand};
 use crate::locale::{Tongue, Words};
+use design::type_scale::Step;
 
 fn label(link: &str, t: Tongue) -> (Words, Words) {
     let address = link
@@ -120,16 +122,6 @@ fn launcher(
     let ink = crate::theme::hsla(palette.foreground);
     let muted = crate::theme::hsla(palette.muted);
     let touch = crate::contract::os().facts().touch_first;
-    let secondary = if touch {
-        design::type_scale::touch::SECONDARY
-    } else {
-        design::type_scale::SECONDARY
-    };
-    let body = if touch {
-        design::type_scale::touch::BODY
-    } else {
-        design::type_scale::BODY
-    };
     let icon = if touch {
         design::height::touch::ICON
     } else {
@@ -154,7 +146,7 @@ fn launcher(
         .border_color(border)
         .bg(surface)
         .text_color(ink)
-        .text_size(px(body as f32))
+        .set_in(under_this_hand(Step::Body))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, crate::render::ripple::takes_presses(cx))
         .hover(move |style| style.bg(raised))
@@ -191,7 +183,7 @@ fn launcher(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(secondary as f32))
+                        .set_in(under_this_hand(Step::Secondary))
                         .text_color(muted)
                         .child(source),
                 ),

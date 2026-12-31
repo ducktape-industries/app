@@ -21,22 +21,21 @@
       /* tokens */
       body { overflow: hidden; width: 100vw; height: 100vh; background: var(--background); }
       body > canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
-      #loading { position: fixed; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding: var(--ring); background: var(--background); color: var(--foreground); font: var(--body)/1.5 system-ui, sans-serif; }
+      #loading { position: fixed; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding: var(--ring); background: var(--background); color: var(--foreground); font: var(--type-body) system-ui, sans-serif; }
       #now { display: flex; gap: var(--inset); align-items: baseline; width: 100%; max-width: 320px; padding-bottom: var(--gap); font-weight: 500; background: linear-gradient(var(--foreground) 0 0) 0 100% / var(--here, 0%) 2px no-repeat, linear-gradient(var(--border) 0 0) 0 100% / 100% 1px no-repeat; }
       #step { flex: 1; min-width: 0; }
       #much { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
       #much:empty { align-self: center; width: var(--circle); height: var(--circle); border: var(--ring-width) solid var(--border); border-top-color: var(--muted); border-radius: var(--pill); animation: turning 1s linear infinite; }
-      @media (pointer: coarse) { #loading { font-size: var(--text); } }
       @media (prefers-reduced-motion: reduce) { #much:empty { animation: none; } }
       @keyframes turning { to { transform: rotate(1turn); } }
-      #unread { position: fixed; inset: 0; display: flex; flex-direction: column; gap: var(--inset); align-items: center; justify-content: center; padding: var(--ring); text-align: center; background: var(--background); color: var(--foreground); font: var(--text)/1.5 system-ui, sans-serif; }
-      #unread h1 { font-size: var(--title); font-weight: 600; }
-      #unread small { color: var(--muted); font-size: var(--note); }
+      #unread { position: fixed; inset: 0; display: flex; flex-direction: column; gap: var(--inset); align-items: center; justify-content: center; padding: var(--ring); text-align: center; background: var(--background); color: var(--foreground); font: var(--type-body) system-ui, sans-serif; }
+      #unread h1 { font: 600 var(--type-heading) system-ui, sans-serif; }
+      #unread small { color: var(--muted); font: var(--type-secondary) system-ui, sans-serif; }
       #unread button { margin-top: var(--inset); padding: var(--inset) var(--ring); border: 0; background: var(--foreground); color: var(--background); font: inherit; cursor: pointer; }
-      #reader { position: fixed; top: var(--inset); left: var(--inset); z-index: 1; padding: var(--inset) var(--ring); border: 0; background: var(--foreground); color: var(--background); font: var(--text)/1.5 system-ui, sans-serif; }
+      #reader { position: fixed; top: var(--inset); left: var(--inset); z-index: 1; padding: var(--inset) var(--ring); border: 0; background: var(--foreground); color: var(--background); font: var(--type-body) system-ui, sans-serif; }
       #reader-said { position: fixed; top: 0; left: 0; }
       #reader:not(:focus-visible), #reader-said { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-      #stopped { position: fixed; left: 0; right: 0; bottom: 0; padding: var(--inset); max-height: 50vh; overflow: auto; white-space: pre-wrap; background: var(--danger-soft); color: var(--danger); font: var(--mono) ui-monospace, monospace; z-index: 1; }
+      #stopped { position: fixed; left: 0; right: 0; bottom: 0; padding: var(--inset); max-height: 50vh; overflow: auto; white-space: pre-wrap; background: var(--danger-soft); color: var(--danger); font: var(--type-secondary) ui-monospace, monospace; z-index: 1; }
     </style>
   </head>
   <body>

@@ -15,6 +15,16 @@ use gpui_kit::*;
 
 use crate::{Leave, PageState};
 
+/// The words of a bar the app lays over a page.
+fn in_a_bar<E: Styled>(bar: E) -> E {
+    let set = design::type_scale::Step::Secondary.pointer();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a step of the scale is what gives the size"
+    )]
+    bar.text_size(px(set.size as f32))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Refusal {
     Private,
@@ -486,7 +496,7 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
         .gap_1()
         .px_2()
         .py_1()
-        .text_sm()
+        .map(in_a_bar)
         .bg(colors.popover)
         .text_color(colors.popover_foreground)
         .border_t_1()
@@ -1156,7 +1166,7 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         .gap_2()
         .px_2()
         .py_1()
-        .text_sm()
+        .map(in_a_bar)
         .bg(colors.popover)
         .text_color(colors.popover_foreground)
         .border_b_1()
@@ -1233,7 +1243,7 @@ fn ask_bar(asked: Words, cx: &mut Context<Page>) -> AnyElement {
         .gap_2()
         .px_2()
         .py_1()
-        .text_sm()
+        .map(in_a_bar)
         .bg(colors.popover)
         .text_color(colors.popover_foreground)
         .border_b_1()

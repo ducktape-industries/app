@@ -3,7 +3,9 @@
 
 use super::asking::Closed;
 use super::{Asking, Ended, Left};
+use crate::letters::{Lettered as _, under_this_hand};
 use crate::locale::Tongue;
+use design::type_scale::Step;
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -72,7 +74,7 @@ impl Render for LastTime {
         let says = say!(Tongue::of(cx), something_went_wrong_in_ducktape);
         let title = div()
             .id("last-time-title")
-            .text_size(px(13.5))
+            .set_in(under_this_hand(Step::Body))
             .font_weight(FontWeight::MEDIUM);
         let title = crate::a11y::live(title, Role::Status, Live::Polite, says.clone()).child(says);
         div()

@@ -5,7 +5,7 @@
 
 use super::super::super::PaneMessage;
 use super::super::super::entities::{Popover, StripDrawn, TabDrawn};
-use super::super::super::ink::{self, Ink, sans};
+use super::super::super::ink::{self, BODY, Ink, sans};
 use super::super::super::shortcuts::{self, Does};
 use super::super::carried::mixed;
 use super::menus::opener;
@@ -258,7 +258,7 @@ impl Strip {
             false => (400, ink.muted),
         };
         let (over, lit) = (mixed(ink.bg, ink.surface, 0.55), ink.ink);
-        let cell = sans(weight, 13.)
+        let cell = sans(weight, BODY)
             .id(("cell", instance))
             .group(group)
             .flex()
@@ -359,7 +359,7 @@ impl Strip {
                 cx.stop_propagation();
                 this.toggle(menu, cx);
             }))
-            .child(crate::a11y::said_otherwise(sans(500, 13.)).child(format!("+{left_out}")))
+            .child(crate::a11y::said_otherwise(sans(500, BODY)).child(format!("+{left_out}")))
             .child(Icon::new(IconName::ChevronDown).size(px(13.)));
         let list = (shown.open == Some(menu)).then(|| {
             let rows = (0..shown.tabs.len()).map(|nth| self.listed(shown, nth, ink, cx));

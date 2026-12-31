@@ -101,7 +101,7 @@ impl Root {
                     .gap(px(look::gap::SM))
                     .text_center()
                     .child(link)
-                    .child(about(look::CAPTION, lead.does(t)));
+                    .child(about(look::SECONDARY, lead.does(t)));
                 let ids = ["leads-in/copy", "leads-in/share"];
                 let part = part
                     .child(scanned("leads-in/code", &lead.to, CODE, palette))

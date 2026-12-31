@@ -76,7 +76,7 @@ fn row(
             .text_color(ink)
     });
     let heading = palette.line(look::BODY, FontWeight::MEDIUM, ink);
-    let caption = palette.text(look::CAPTION, FontWeight::NORMAL, ink);
+    let caption = palette.text(look::SECONDARY, FontWeight::NORMAL, ink);
     let words = div()
         .min_w_0()
         .child(heading.child(title.clone()))

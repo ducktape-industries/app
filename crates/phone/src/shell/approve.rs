@@ -273,13 +273,13 @@ fn boxed(fingerprint: String, palette: Palette, t: Tongue) -> Stateful<Div> {
         .border_color(palette.border_strong())
         .child(
             palette
-                .text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
+                .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .child(drawn),
         )
         .child(
             palette
-                .text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
+                .text(look::LARGE, FontWeight::MEDIUM, palette.foreground())
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .child(fingerprint),
         )

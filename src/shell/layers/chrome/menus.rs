@@ -9,7 +9,7 @@ use crate::runtime::menus::ProgramRow;
 use crate::shell::entities::{
     Account, ChromeDrawn, MenuStates, NodeStates, Overlay, Popover, Session,
 };
-use crate::shell::ink::{Ink, mono, sans, words};
+use crate::shell::ink::{BODY, Ink, SECONDARY, TITLE, mono, sans, words};
 use crate::shell::status_bar::pulse;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{KnownNetwork, Link, NetworkAction, Standing, Surface, switcher_tail};
@@ -38,7 +38,7 @@ impl Chrome {
         let now = crate::runtime::notify::wall();
         let heard = states.heard.map(|heard| {
             div().px(px(16.)).pb(px(10.)).child(
-                sans(400, 13.)
+                sans(400, SECONDARY)
                     .text_color(ink.muted)
                     .child(words("last-heard", last_heard(now - heard, t))),
             )
@@ -83,9 +83,11 @@ impl Chrome {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(sans(500, 15.).child(words("sync", how_the_node_is(&states, t))))
                             .child(
-                                mono(400, 12.)
+                                sans(500, BODY).child(words("sync", how_the_node_is(&states, t))),
+                            )
+                            .child(
+                                mono(400, SECONDARY)
                                     .text_color(ink.muted)
                                     .child(words("node", Words::as_is(placed))),
                             ),
@@ -228,14 +230,14 @@ impl Chrome {
                     .pt(px(10.))
                     .px(px(16.))
                     .pb(px(12.))
-                    .child(sans(500, 16.).child(words("name", Words::as_is(name))))
+                    .child(sans(500, TITLE).child(words("name", Words::as_is(name))))
                     .child(
-                        mono(400, 12.)
+                        mono(400, SECONDARY)
                             .text_color(ink.muted)
                             .child(words("detail", detail)),
                     )
                     .child(
-                        sans(400, 13.)
+                        sans(400, SECONDARY)
                             .text_color(ink.muted)
                             .child(words("key", say!(t, signed_in_with_this_devices_key))),
                     ),
@@ -330,18 +332,22 @@ impl Chrome {
                         .flex_col()
                         .gap(px(2.))
                         .child(
-                            sans(500, 15.)
+                            sans(500, BODY)
                                 .text_color(ink.ink)
                                 .truncate()
                                 .child(network.name.clone()),
                         )
                         .when_some(network.chain_told_apart(), |column, chain| {
-                            column
-                                .child(sans(400, 12.).text_color(ink.muted).truncate().child(chain))
+                            column.child(
+                                sans(400, SECONDARY)
+                                    .text_color(ink.muted)
+                                    .truncate()
+                                    .child(chain),
+                            )
                         }),
                 )
                 .child(
-                    mono(400, 13.)
+                    mono(400, SECONDARY)
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -349,7 +355,7 @@ impl Chrome {
                         .child(node.host()),
                 )
                 .child(
-                    mono(400, 12.)
+                    mono(400, SECONDARY)
                         .text_color(ink.muted)
                         .children(current.then(|| say!(t, current))),
                 )
@@ -367,7 +373,7 @@ impl Chrome {
                 Box::new(self.on_network(action)),
             )
             .child(
-                sans(500, 14.)
+                sans(500, BODY)
                     .h(px(36.))
                     .px(px(18.))
                     .flex()
@@ -388,7 +394,7 @@ impl Chrome {
             .border_t_1()
             .border_color(ink.line)
             .child(
-                mono(400, 12.)
+                mono(400, SECONDARY)
                     .px(px(16.))
                     .py(px(12.))
                     .text_color(ink.muted)

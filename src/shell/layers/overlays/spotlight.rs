@@ -140,7 +140,7 @@ fn stopped(
         .items_start()
         .gap(px(design::spacing::XXS as f32))
         .child(
-            sans(500, design::type_scale::BODY as f32)
+            sans(500, BODY)
                 .text_color(ink.ink)
                 .child(status("spotlight/stopped", title)),
         )
@@ -249,8 +249,7 @@ impl OverlayLayer {
         };
         let sends_to = ask.as_ref().map(|ask| ask::sends_to(ask, t));
         let role = Role::EditableComboBox;
-        let size = design::type_scale::TITLE as f32;
-        let field = fields::bare("spotlight", &input, size, role, None)
+        let field = fields::bare("spotlight", &input, TITLE, role, None)
             .role_named_by_id(role)
             .aria_label(field_said.clone())
             .when_some(sends_to, |field, agent| field.aria_description(agent))
@@ -278,11 +277,7 @@ impl OverlayLayer {
             })
             .gap(px(12.))
             .when(asks, |header| {
-                header.child(
-                    sans(400, design::type_scale::BODY as f32)
-                        .text_color(ink.muted)
-                        .child("\u{2726}"),
-                )
+                header.child(sans(400, BODY).text_color(ink.muted).child("\u{2726}"))
             })
             .child(div().flex_1().child(field))
             .when(!narrow, |header| {
@@ -638,7 +633,7 @@ impl OverlayLayer {
             .when(picked, |row| row.aria_active_descendant_of(&typed))
             .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| pressed(false, cx));
-        let line = sans(400, design::type_scale::BODY as f32)
+        let line = sans(400, BODY)
             .id(("spotlight/seen", nth))
             .debug_selector(|| "spotlight-row".into())
             .flex()
@@ -666,17 +661,14 @@ impl OverlayLayer {
                     .child(lead),
             )
             .child(
-                sans(
-                    if picked { 500 } else { 400 },
-                    design::type_scale::BODY as f32,
-                )
-                .min_w_0()
-                .truncate()
-                .text_color(ink.ink)
-                .child(row.title),
+                sans(if picked { 500 } else { 400 }, BODY)
+                    .min_w_0()
+                    .truncate()
+                    .text_color(ink.ink)
+                    .child(row.title),
             )
             .child(
-                sans(400, design::type_scale::SECONDARY as f32)
+                sans(400, SECONDARY)
                     .debug_selector(|| "spotlight-meta".into())
                     .flex_1()
                     .min_w_0()
@@ -686,7 +678,7 @@ impl OverlayLayer {
             )
             .when(held, |line| {
                 line.child(
-                    sans(500, 11.)
+                    sans(500, SECONDARY)
                         .flex_none()
                         .px(px(6.))
                         .border_1()
@@ -701,7 +693,7 @@ impl OverlayLayer {
             .children(named.map(|network| chip(&ink, network)))
             .when(!narrow, |line| {
                 line.child(
-                    sans(400, design::type_scale::CAPTION as f32)
+                    sans(400, SECONDARY)
                         .flex_none()
                         .text_color(ink.muted)
                         .child(row.kind.said(t)),
@@ -743,7 +735,7 @@ fn fit_window(asked: std::rc::Rc<std::cell::Cell<Option<Pixels>>>, edge: f32) ->
 }
 
 fn keycap(ink: &Ink, label: impl Into<SharedString>) -> Div {
-    crate::a11y::said_otherwise(mono(400, design::type_scale::CAPTION as f32))
+    crate::a11y::said_otherwise(mono(400, SECONDARY))
         .flex_none()
         .h(px(design::height::AVATAR as f32))
         .min_w(px(design::height::AVATAR as f32))
@@ -781,7 +773,7 @@ fn footer(ink: &Ink, network: Option<(String, bool)>, verbs: Vec<(Words, Vec<Cap
                 .items_center()
                 .gap(px(design::spacing::XXS as f32))
                 .child(
-                    sans(500, design::type_scale::SECONDARY as f32)
+                    sans(500, SECONDARY)
                         .mr(px(design::spacing::XXS as f32))
                         .text_color(ink.ink)
                         .child(verb),
@@ -789,7 +781,7 @@ fn footer(ink: &Ink, network: Option<(String, bool)>, verbs: Vec<(Words, Vec<Cap
                 .children(keys.into_iter().map(|key| keycap(ink, key.drawn()))),
         );
     }
-    sans(400, design::type_scale::CAPTION as f32)
+    sans(400, SECONDARY)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -830,7 +822,7 @@ fn connection(ink: &Ink, network: Option<(String, bool)>) -> Div {
 }
 
 fn chip(ink: &Ink, label: Words) -> Div {
-    sans(400, design::type_scale::CAPTION as f32)
+    sans(400, SECONDARY)
         .flex_none()
         .h(px(design::height::AVATAR as f32))
         .px(px(design::spacing::XS as f32))

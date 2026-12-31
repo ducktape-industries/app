@@ -18,6 +18,7 @@ use super::super::spin::Spin;
 use super::super::{WindowKey, WindowKind, WindowRoot};
 use crate::a11y::{Control as _, Named as _};
 use crate::runtime::{ProgramList, RailRow, Ships};
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::render::Landing;
 use ducktape_host::session::{Down, Link};
@@ -288,7 +289,7 @@ impl EmptyPane {
             .gap(px(20.))
             .child(Spin::shown(spin))
             .child(match message {
-                Some(message) => ink::mono(400, 12.)
+                Some(message) => ink::mono(400, ink::SECONDARY)
                     .text_center()
                     .text_color(ink.muted)
                     .child(ink::words("empty-desk/message", message))
@@ -371,9 +372,9 @@ impl EmptyPane {
             .flex()
             .flex_col()
             .items_center()
-            .child(ink::sans(500, 15.).text_color(ink.ink).child(why))
+            .child(ink::sans(500, ink::BODY).text_color(ink.ink).child(why))
             .child(
-                ink::sans(400, 13.)
+                ink::sans(400, ink::SECONDARY)
                     .pt(px(6.))
                     .text_color(ink.muted)
                     .child(next),
@@ -436,7 +437,7 @@ impl EmptyPane {
             .child(
                 div().flex_1().min_w_0().child(match focused {
                     true => command_field(&field, !picks.is_empty(), cx),
-                    false => sans(400, 17.)
+                    false => sans(400, TITLE)
                         .text_color(ink.muted)
                         .child(words("empty-window/unfocused", say!(t, open_program)))
                         .into_any_element(),
@@ -458,7 +459,7 @@ impl EmptyPane {
         let lines = programs.chain(searches).enumerate();
         let list = lines.map(|(nth, (id, name, note, opens))| {
             let picked = focused && nth == pick;
-            sans(400, 15.)
+            sans(400, BODY)
                 .id(SharedString::from(id))
                 .control(Role::ListBoxOption, name.clone())
                 .aria_selected(picked)
@@ -476,18 +477,18 @@ impl EmptyPane {
                 }))
                 .child(div().text_color(ink.ink).child(name))
                 .child(
-                    sans(400, 13.)
+                    sans(400, SECONDARY)
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
                         .children(note),
                 )
-                .child(
-                    mono(400, 12.)
-                        .text_color(ink.muted)
-                        .child(if picked { "↵" } else { "" }),
-                )
+                .child(mono(400, SECONDARY).text_color(ink.muted).child(if picked {
+                    "↵"
+                } else {
+                    ""
+                }))
         });
         let none_by_that_name = read && !found;
         let search = (shortcuts::label(Does::Search, cx)).zip(shortcuts::aloud(Does::Search, cx));
@@ -521,7 +522,7 @@ impl EmptyPane {
             .border_color(ink.line)
             .when(none_by_that_name, |rows| {
                 rows.child(
-                    sans(400, 13.)
+                    sans(400, SECONDARY)
                         .px(px(16.))
                         .py(px(12.))
                         .text_color(ink.muted)
@@ -578,7 +579,7 @@ impl EmptyPane {
                             .child(rows),
                     )
                     .child(
-                        mono(400, 12.)
+                        mono(400, SECONDARY)
                             .flex_shrink_0()
                             .pt(px(12.))
                             .flex()
@@ -637,7 +638,7 @@ fn desk_button(
     use ink::*;
     let hover = ink.surface;
     let (name, chord) = (does.name().said(Tongue::of(cx)), shortcuts::label(does, cx));
-    let button = sans(500, 14.)
+    let button = sans(500, BODY)
         .id(id)
         .control(Role::Button, name.clone())
         .h(px(tall(34.)))
@@ -655,7 +656,7 @@ fn desk_button(
             window.dispatch_action(action(), cx);
         })
         .children(chord.clone().map(|chord| {
-            crate::a11y::said_otherwise(mono(400, 12.))
+            crate::a11y::said_otherwise(mono(400, SECONDARY))
                 .text_color(ink.muted)
                 .child(chord)
         }))
@@ -669,7 +670,7 @@ fn command_field(field: &Entity<InputState>, lists: bool, cx: &App) -> AnyElemen
     let label = say!(Tongue::of(cx), open_program);
     let input = Input::new(field)
         .appearance(false)
-        .text_size(px(ink::fit(17.)))
+        .set_in(ink::TITLE.pointer())
         .line_height(relative(1.4))
         .py_0()
         .px_0();

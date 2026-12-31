@@ -1922,6 +1922,10 @@ fn bound_within(keystroke: &Keystroke, stack: &[KeyContext], cx: &App) -> bool {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "what a view sends has whatever size it was given"
+)]
 mod tests {
     use super::{MarkColors, field_rows, indent, mark_style, reported, wire};
     use gpui_kit::{Styled as _, TextStyle, div, px, rems};

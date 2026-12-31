@@ -122,8 +122,9 @@ fn landing(t: Tongue) -> String {
     let (light, dark) = (palette(&design::LIGHT), palette(&design::DARK));
     let (title, close) = (say!(t, back_in_ducktape), say!(t, you_can_close_this_tab));
     let lang = t.language();
+    let fonts = design::type_scale::browser_css();
     format!(
-        "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title><style>:root{{{light}}}@media (prefers-color-scheme:dark){{:root{{{dark}}}}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}}main{{width:min(420px,100% - 48px);display:flex;flex-direction:column;gap:14px}}main>svg{{width:56px;height:56px;margin-left:-6px}}h1{{margin:0;font-size:28px;font-weight:500}}p{{margin:0;color:var(--muted)}}</style><main>{MARK}<h1>{title}</h1><p>{close}</p></main></html>"
+        "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title><style>{fonts}:root{{{light}}}@media (prefers-color-scheme:dark){{:root{{{dark}}}}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font:var(--type-body) -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}}main{{width:min(420px,100% - 48px);display:flex;flex-direction:column;gap:14px}}main>svg{{width:56px;height:56px;margin-left:-6px}}h1{{margin:0;font:500 var(--type-large) -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}}p{{margin:0;color:var(--muted)}}</style><main>{MARK}<h1>{title}</h1><p>{close}</p></main></html>"
     )
 }
 

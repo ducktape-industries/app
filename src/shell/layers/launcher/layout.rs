@@ -135,19 +135,14 @@ impl LauncherLayer {
                 .on_click(move |_, _, cx| pick(layout, cx))
                 .child(thumbnail(layout, ink))
                 .child(
-                    sans(400, 15.)
+                    sans(400, BODY)
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(radio(on, ink))
                         .child(name),
                 )
-                .child(
-                    sans(400, 13.)
-                        .line_height(px(13. * 1.5))
-                        .text_color(ink.muted)
-                        .child(line),
-                );
+                .child(sans(400, SECONDARY).text_color(ink.muted).child(line));
             crate::a11y::roving_item(card, stop, ink.ink)
         });
         let cards: Vec<_> = cards.collect();

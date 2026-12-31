@@ -3,7 +3,8 @@
 use super::super::super::fields::TextField;
 use super::super::OverlayLayer;
 use super::abreast;
-use crate::shell::ink::{self, Ink, sans, words};
+use crate::shell::ink::{self, BODY, Ink, SECONDARY, sans, words};
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::Tongue;
 use ducktape_host::session::{DYNAMIC_TYPE_BODY, TextSize, text_size_typed};
 use gpui_kit::*;
@@ -91,7 +92,7 @@ impl OverlayLayer {
                     private: false,
                     hint: Some(hint(t)),
                     error: refused.map(|refused| refused.said(t)),
-                    size: 13.,
+                    step: ink::BODY,
                 },
                 cx,
             )
@@ -182,19 +183,18 @@ impl OverlayLayer {
             ink::Press::Ready,
             ink,
         );
-        let usual = ink::fit(TextSize::default().points() as f32);
-        let sample = sans(400, 13.)
-            .text_size(px(usual * drawn.scale() / window.zoom()))
+        let usual = ink::BODY
+            .pointer()
+            .times((drawn.scale() / window.zoom()).into());
+        let sample = sans(400, BODY)
+            .set_in(usual)
             .flex_1()
             .min_w_0()
             .child(words("text-size/shown", say!(t, rooms_and_pages_read_at)));
-        let system = sans(400, 13.)
-            .line_height(px(13. * 1.5))
-            .text_color(ink.muted)
-            .child(words(
-                "text-size/system",
-                say!(t, your_computer_asks_for_this),
-            ));
+        let system = sans(400, SECONDARY).text_color(ink.muted).child(words(
+            "text-size/system",
+            say!(t, your_computer_asks_for_this),
+        ));
         let hovered = self.text_size_hovered.clone();
         let row = div()
             .id("text-size/row")

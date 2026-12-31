@@ -6,7 +6,7 @@
 use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
-use crate::shell::ink::{Ink, mono, sans};
+use crate::shell::ink::{BODY, Ink, SECONDARY, mono, sans};
 use crate::shell::shortcuts::{self, Does};
 use crate::shell::spoken;
 use ducktape_host::locale::{Tongue, Words};
@@ -53,7 +53,7 @@ struct DraggedTile {
 
 impl Render for DraggedTile {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        sans(500, 13.)
+        sans(500, BODY)
             .size(px(TILE))
             .flex()
             .items_center()
@@ -86,7 +86,7 @@ pub(super) fn worn(network: &KnownNetwork, ink: &Ink) -> Div {
     let initial = crate::a11y::said_otherwise(div())
         .bg(ink.ink)
         .child(letter_of(&network.name));
-    sans(500, 13.)
+    sans(500, BODY)
         .size(px(TILE))
         .flex()
         .items_center()
@@ -329,7 +329,7 @@ impl Chrome {
             glyph,
         };
         let face = crate::a11y::keyboard(
-            sans(500, 13.)
+            sans(500, BODY)
                 .id(SharedString::from(format!("network-rail/{node}")))
                 .control(Role::Button, name)
                 .aria_description(host.clone())
@@ -434,7 +434,7 @@ impl Chrome {
                 .group_hover(group.clone(), |style| style.visible()),
         };
         let badge = unread.map(|unread| {
-            crate::a11y::said_otherwise(sans(500, 11.))
+            crate::a11y::said_otherwise(sans(500, SECONDARY))
                 .absolute()
                 .right(px(MARK))
                 .top(px(-MARK))
@@ -466,13 +466,13 @@ impl Chrome {
                 .border_1()
                 .border_color(ink.line)
                 .child(
-                    sans(500, 13.)
+                    sans(500, BODY)
                         .text_color(ink.ink)
                         .whitespace_nowrap()
                         .child(label),
                 )
                 .child(
-                    mono(400, 12.)
+                    mono(400, SECONDARY)
                         .text_color(ink.muted)
                         .whitespace_nowrap()
                         .child(host),
@@ -528,7 +528,7 @@ impl Chrome {
         let run = self.on_network(action);
         let surface = ink.surface;
         crate::a11y::keyboard(
-            sans(500, 13.)
+            sans(500, BODY)
                 .id(id)
                 .control(Role::Button, name)
                 .size(px(TILE))
@@ -572,7 +572,7 @@ impl Chrome {
                 };
                 let run = self.on_network(action);
                 let overlays = self.overlays.clone();
-                let row = sans(400, 13.)
+                let row = sans(400, BODY)
                     .id(SharedString::from(format!("network-tile-menu/{id}")))
                     .control(Role::MenuItem, words.clone())
                     .h(px(MENU_ROW))

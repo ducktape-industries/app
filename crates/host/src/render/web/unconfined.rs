@@ -2,7 +2,9 @@
 //! said once on this device that they read it.
 
 use super::*;
+use crate::letters::Lettered as _;
 use crate::locale::Tongue;
+use design::type_scale::Step;
 
 pub(super) fn beside(page: Entity<ducktape_web::Page>, cx: &App) -> AnyElement {
     if !ducktape_web::owes_unconfined() {
@@ -58,7 +60,7 @@ fn bar(
         .border_color(color(palette.border))
         .bg(color(palette.warning_soft))
         .text_color(color(palette.foreground))
-        .text_size(px(design::type_scale::SECONDARY as f32))
+        .set_in(Step::Secondary.pointer())
         .child(
             div()
                 .flex_1()

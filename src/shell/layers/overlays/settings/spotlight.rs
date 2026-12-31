@@ -1,7 +1,7 @@
 //! Settings › Spotlight: the view that lays ⌘K's list out, the app's own or one a network the
 //! person is in offers. Picking a network's asks first, since it is then shown what is typed and
 //! what every network found; going back to the app's own asks nothing.
-use super::super::super::super::ink::{self, Ink, note, sans};
+use super::super::super::super::ink::{self, BODY, Ink, SECONDARY, note, sans};
 use super::{OverlayLayer, heading, kept, labelled, parted};
 use crate::a11y::Control as _;
 use crate::shell::entities::{DialogShown, Hindered, SpotlightChoice};
@@ -120,9 +120,9 @@ impl OverlayLayer {
             .flex_wrap()
             .items_baseline()
             .gap_x(px(12.))
-            .child(sans(500, 14.).child(ink::words(id(""), name)))
+            .child(sans(500, BODY).child(ink::words(id(""), name)))
             .children(tag.map(|tag| {
-                sans(400, 12.)
+                sans(400, SECONDARY)
                     .text_color(ink.muted)
                     .child(ink::words(id("/tag"), tag))
             }));

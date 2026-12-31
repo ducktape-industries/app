@@ -45,10 +45,9 @@ pub(super) fn names(made: &[Made], at: usize, ink: &Ink, t: Tongue) -> Option<An
     let name = |(nth, one): &(usize, &Made)| {
         let opens_with_the_duck = at > made.len();
         let lit = opens_with_the_duck || at == nth + 1;
-        sans(600, 14.)
+        sans(600, BODY)
             .max_w_full()
             .truncate()
-            .line_height(relative(1.4))
             .text_color(if lit { ink.ink } else { ink.muted })
             .child(words(("made", *nth), one.name.clone()))
             .with_animation(("made/comes", *nth), comes(), |name, now| name.opacity(now))

@@ -1,13 +1,11 @@
-//! The Expo build's look, for the chrome the host draws on a phone: its type
-//! roles, fixed sizes and palette (mobile `src/design/theme.ts`,
-//! `src/design/tokens.gen.ts`, dev 6f23151; the palette is the `design`
-//! crate's, which the Expo tokens are generated from). Screens the Expo app
-//! has are ported to these numbers exactly; screens it lacks (Home, Open,
-//! a program's title row) are drawn with them (design `fidelity/TARGET.md`).
+//! The chrome the host draws on a phone. Its palette and the steps of its
+//! text scale come from `design`, just as they do for the views it holds.
 
+use design::type_scale::{Set, Step};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::fonts::FAMILY_UI;
 use ducktape_host::haptics::Pressed as _;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
     App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -16,75 +14,37 @@ use gpui_kit::{
 };
 use view_wire::manifest::Tint;
 
-/// A text role: size and line height in points (theme.ts `type`).
+/// A text role: a step of the scale every view is set on too ([`design::type_scale`]), as a finger
+/// has it.
 #[derive(Clone, Copy)]
-pub struct Role {
-    size: f32,
-    line: f32,
-}
+pub struct Role(Step);
 
 impl Role {
+    fn set(self) -> Set {
+        self.0.touch()
+    }
+
     /// Its size in points.
     pub fn size(self) -> f32 {
-        self.size
+        self.set().size as f32
     }
 
     /// The height of one of its lines in points.
     pub fn line(self) -> f32 {
-        self.line
+        self.set().tall() as f32
     }
 }
 
-/// body 15 / 21
-pub const BODY: Role = Role {
-    size: 15.,
-    line: 21.,
-};
-/// secondary 13 / 18
-pub const SECONDARY: Role = Role {
-    size: 13.,
-    line: 18.,
-};
-/// small 14 / 19: a notice's words
-pub const SMALL: Role = Role {
-    size: 14.,
-    line: 19.,
-};
-/// caption 12 / 16
-pub const CAPTION: Role = Role {
-    size: 12.,
-    line: 16.,
-};
-/// tiny 11 / 14: tab labels
-pub const TINY: Role = Role {
-    size: 11.,
-    line: 14.,
-};
-/// a detail head's name, 20 / 24
-pub const HEADING: Role = Role {
-    size: 20.,
-    line: 24.,
-};
-/// a module root's header, 22 / 27
-pub const BIG_TITLE: Role = Role {
-    size: 22.,
-    line: 27.,
-};
-/// a header's title, 17 / 21
-pub const TITLE: Role = Role {
-    size: 17.,
-    line: 21.,
-};
-/// eyebrow 11 / 14, mono, upper case: the code box's label
-pub const EYEBROW: Role = Role {
-    size: 11.,
-    line: 14.,
-};
-/// the join code, 36 / 44, mono
-pub const DISPLAY: Role = Role {
-    size: 36.,
-    line: 44.,
-};
+/// a code that is read off the screen
+pub const LARGE: Role = Role(Step::Large);
+/// a root's header, the name of the one thing a page is about
+pub const HEADING: Role = Role(Step::Heading);
+/// a header's title, a sheet's
+pub const TITLE: Role = Role(Step::Title);
+/// what is read, typed and pressed
+pub const BODY: Role = Role(Step::Body);
+/// what stands under or beside the body: a caption, a count, a tab's label
+pub const SECONDARY: Role = Role(Step::Secondary);
 
 /// The header (theme.ts `size.header`).
 pub const HEADER: f32 = 56.;
@@ -318,8 +278,8 @@ pub struct Letters {
 
 /// The least a word shrinks to, in points: the least iOS's text styles go to.
 const LEAST: f32 = 11.;
-/// The most words grow in a header: its two lines, 27 and 16, are 56 there.
-const IN_A_BAR: f32 = 1.3;
+/// The most words grow in a header: its two lines, 28 and 18, are 55 there.
+const IN_A_BAR: f32 = 1.2;
 
 impl Letters {
     #[cfg(not(target_arch = "wasm32"))]
@@ -339,10 +299,14 @@ impl Letters {
         self.by
     }
 
-    /// `role`'s size and the height of its lines.
-    pub fn of(self, role: Role) -> [Pixels; 2] {
-        let by = self.by.max(LEAST / role.size);
-        [px(role.size * by), px(role.line * by)]
+    /// `role` in these letters.
+    pub fn of(self, role: Role) -> Set {
+        role.set().times(self.by.max(LEAST / role.size()).into())
+    }
+
+    /// The height of `role`'s lines in them.
+    pub fn line(self, role: Role) -> Pixels {
+        px(self.of(role).tall() as f32)
     }
 }
 
@@ -373,11 +337,9 @@ impl Palette {
 
     /// Words in `role`, `weight`, `ink`, in the app's face and at the text size chosen.
     pub fn text(self, role: Role, weight: FontWeight, ink: Hsla) -> Div {
-        let [size, line] = self.letters.of(role);
         div()
             .font_family(FAMILY_UI)
-            .text_size(size)
-            .line_height(line)
+            .set_in(self.letters.of(role))
             .font_weight(weight)
             .text_color(ink)
     }
@@ -520,8 +482,8 @@ mod tests {
             },
             ..LIGHT
         };
-        let [_, title] = largest.in_a_bar().letters().of(BIG_TITLE);
-        let [_, caption] = largest.in_a_bar().letters().of(CAPTION);
+        let title = largest.in_a_bar().letters().line(HEADING);
+        let caption = largest.in_a_bar().letters().line(SECONDARY);
         assert!(title + caption <= px(HEADER), "{title:?} and {caption:?}");
         assert!(largest.stacked());
         assert!(!largest.in_a_bar().larger());
@@ -533,10 +495,8 @@ mod tests {
             by: 14. / 17.,
             held: false,
         };
-        for role in [BODY, SECONDARY, CAPTION, TINY] {
-            assert!(smallest.of(role)[0] >= px(LEAST));
-        }
-        assert_eq!(smallest.of(TINY), Letters::DEFAULT.of(TINY));
+        assert!(smallest.of(BODY).size > smallest.of(SECONDARY).size);
+        assert_eq!(smallest.of(SECONDARY).size as f32, LEAST);
     }
 
     #[test]

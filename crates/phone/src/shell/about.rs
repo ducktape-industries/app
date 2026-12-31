@@ -135,7 +135,7 @@ pub(super) fn section(
     let heading = id.to_string();
     let counted = count.map(|count| {
         palette
-            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .says(SharedString::from(format!("{id}/count")), count)
     });
     div()
@@ -148,7 +148,7 @@ pub(super) fn section(
         .px(px(look::GUTTER))
         .child(
             palette
-                .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
                 .min_w_0()
                 .heads(id, 2, label)
                 .debug_selector(move || heading),
@@ -158,7 +158,7 @@ pub(super) fn section(
 
 fn fact(id: String, label: Words, value: Words, mono: bool, palette: Palette) -> Stateful<Div> {
     let mut shown = palette
-        .text(look::SMALL, FontWeight::NORMAL, palette.foreground())
+        .text(look::BODY, FontWeight::NORMAL, palette.foreground())
         .flex_1()
         .min_w_0();
     if mono {
@@ -179,7 +179,7 @@ fn fact(id: String, label: Words, value: Words, mono: bool, palette: Palette) ->
         .border_color(palette.border())
         .child(
             palette
-                .text(look::SMALL, FontWeight::NORMAL, palette.muted())
+                .text(look::BODY, FontWeight::NORMAL, palette.muted())
                 .when(!palette.stacked(), |label| label.w(px(96.)))
                 .flex_none()
                 .child(label),

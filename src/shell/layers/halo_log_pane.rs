@@ -3,7 +3,7 @@
 use super::super::entities::{Derived, Entities, Observed};
 use super::super::halo_log::drawn::{self, Tint, marked};
 use super::super::halo_log::{Asked, Least, Reader, SearchLeft, fields, said, written};
-use super::super::ink::{self, Ink, mono, sans, words};
+use super::super::ink::{self, Ink, SECONDARY, mono, sans, words};
 use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
 use crate::clock::{day_and_second, local_day, second_of_day};
@@ -151,7 +151,7 @@ impl HaloLogPane {
                 hint: None,
                 private: false,
                 error: None,
-                size: 13.,
+                step: ink::BODY,
             },
             cx,
         );
@@ -178,7 +178,7 @@ impl HaloLogPane {
                 false => (ink.bg, ink.ink),
             };
             crate::a11y::keyboard(
-                sans(500, 12.)
+                sans(500, SECONDARY)
                     .id(id)
                     .control(Role::RadioButton, said.clone())
                     .aria_toggled(on.into()),
@@ -326,7 +326,7 @@ fn row(
     let (reader, place) = (reader.clone(), *place);
     let named = format!("{at} {level} {text}");
     crate::a11y::keyboard(
-        mono(400, 12.)
+        mono(400, SECONDARY)
             .id(("halo-log/line", place))
             .control(Role::Button, Words::as_is(named))
             .aria_expanded(opened),
@@ -385,14 +385,14 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
             .flex()
             .gap(px(12.))
             .child(
-                sans(600, 12.)
+                sans(600, SECONDARY)
                     .flex_none()
                     .w(px(120.))
                     .truncate()
                     .child(words(("halo-log/name", n), name)),
             )
             .child(
-                mono(400, 12.)
+                mono(400, SECONDARY)
                     .flex_1()
                     .min_w_0()
                     .child(words(("halo-log/value", n), Words::as_is(value))),

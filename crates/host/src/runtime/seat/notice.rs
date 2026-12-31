@@ -1,6 +1,8 @@
 //! What a seat says over the view it draws: a newer version of it that
 //! did not load and is not asked for again by itself, and a view drawn from the developer's override.
 use super::*;
+use crate::letters::{Lettered as _, under_this_hand};
+use design::type_scale::Step;
 use ducktape_locale::Tongue;
 
 /// What the pane says over its drawn view: why a newer version of it is
@@ -30,7 +32,7 @@ impl Notice {
         use gpui_kit::component::button::Button;
         use gpui_kit::{
             InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-            StatefulInteractiveElement as _, Styled as _, div, px,
+            StatefulInteractiveElement as _, Styled as _, div,
         };
         let seat = entity.read(cx);
         let network = seat.network();
@@ -52,7 +54,7 @@ impl Notice {
                 .py_1()
                 .bg(ground)
                 .text_color(ink)
-                .text_size(px(12.))
+                .set_in(under_this_hand(Step::Secondary))
         };
         let outdated = self.outdated.as_ref().map(|outdated| {
             const RETRY: &str = "view-update-retry";

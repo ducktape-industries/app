@@ -141,12 +141,12 @@ impl Render for BusyView {
             .p(px(24.))
             .bg(ink.bg)
             .text_color(ink.ink)
-            .child(ink::sans(500, 17.).child(ink::words(
+            .child(ink::sans(500, ink::TITLE).child(ink::words(
                 "busy/why",
                 say!(t, another_ducktape_is_using_this),
             )))
             .child(
-                ink::sans(400, 13.)
+                ink::sans(400, ink::SECONDARY)
                     .text_color(ink.muted)
                     .child(ink::words("busy/next", said)),
             )

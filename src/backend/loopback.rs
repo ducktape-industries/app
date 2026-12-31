@@ -75,15 +75,16 @@ impl LastPage {
 
     fn html(&self, t: Tongue) -> String {
         let (title, what) = (self.title.said(t), self.what.said(t));
+        let fonts = design::type_scale::browser_css();
         let (lang, passkey) = (t.language(), say!(t, passkey));
         format!(
             "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\">\
              <meta name=\"viewport\" content=\"width=device-width\">\
              <meta name=\"color-scheme\" content=\"light dark\">\
-             <title>{title} · Ducktape</title>\
-             <body style=\"font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem\">\
+             <title>{title} · Ducktape</title><style>{fonts}</style>\
+             <body style=\"font:var(--type-body) system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem\">\
              <p style=\"opacity:.6;margin:0\">{passkey}</p>\
-             <h1 style=\"margin:.25rem 0 1rem\">{title}</h1><p>{what}</p></body></html>"
+             <h1 style=\"font:500 var(--type-large) system-ui,sans-serif;margin:.25rem 0 1rem\">{title}</h1><p>{what}</p></body></html>"
         )
     }
 }

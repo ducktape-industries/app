@@ -36,7 +36,7 @@ impl Sheet {
                     .flex_col()
                     .gap(px(6.))
                     .child(crate::a11y::heading(
-                        sans(600, 20.).id(SharedString::from(format!("{id}-title"))),
+                        sans(600, TITLE).id(SharedString::from(format!("{id}-title"))),
                         2,
                         title,
                     ))

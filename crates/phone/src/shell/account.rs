@@ -14,6 +14,7 @@ use ducktape_host::backend::app_log::Launches;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{Haptics, Pressed as _};
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::pages::Named;
@@ -404,11 +405,11 @@ pub fn tab(
                 .flex_col()
                 .justify_center()
                 .child(
-                    bar.line(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    bar.line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                         .heads("account/title", 1, name),
                 )
                 .child(
-                    bar.line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    bar.line(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                         .font_family(ducktape_host::fonts::FAMILY_MONO)
                         .says("account/under", home::caption(&heading, under, t)),
                 ),
@@ -686,7 +687,8 @@ fn stepper(
     palette: Palette,
     t: Tongue,
 ) -> Div {
-    let [size, line] = palette.letters().of(look::BODY);
+    let number = palette.letters().of(look::BODY);
+    let line = px(number.tall() as f32);
     let tall = px(look::SMALL_BUTTON).max(line + px(look::gap::LG));
     let pressed_in = px(look::HIT).max(tall);
     let steps = |step: Step| {
@@ -713,7 +715,7 @@ fn stepper(
         let is_at_its_end = step(drawn) == drawn;
         let mark = gpui_kit::svg()
             .path(icon)
-            .size(px(look::ICON_ROW).max(size))
+            .size(px(look::ICON_ROW).max(px(number.size as f32)))
             .text_color(palette.foreground())
             .when(is_at_its_end, |mark| mark.opacity(look::PREPARING));
         let steps = steps(step);
@@ -765,8 +767,7 @@ fn stepper(
             cell()
                 .border_x_0()
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
-                .text_size(size)
-                .line_height(line)
+                .set_in(number)
                 .text_color(palette.foreground())
                 .child(Words::as_is(drawn.points().to_string())),
         );
@@ -801,8 +802,7 @@ fn text_size(
     let drawn = prefs.drawn_text_size();
     let chosen = prefs.text_size.is_some();
     let system_size = !chosen && !drawn.is_default();
-    let points = drawn.points() as f32;
-    let [_, line] = palette.letters().of(look::SECONDARY);
+    let line = palette.letters().line(look::SECONDARY);
     let reset = div()
         .id("account/text-size/reset")
         .control(Role::Button, say!(t, reset_text_size))
@@ -839,10 +839,8 @@ fn text_size(
         )
         .child(place.keeps(stepper(shared, drawn, stop, palette, t)))
         .child(
-            div()
-                .text_size(px(points))
-                .line_height(px(points * 1.4))
-                .text_color(palette.foreground())
+            palette
+                .text(look::BODY, FontWeight::NORMAL, palette.foreground())
                 .says("account/text-size/sample", say!(t, rooms_and_pages_read_at)),
         )
         .when(system_size, |column| {
@@ -1052,7 +1050,7 @@ fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<
         false => palette.primary(),
     };
     let original = say!(t, reset_to_original);
-    let [_, line] = palette.letters().of(look::SECONDARY);
+    let line = palette.letters().line(look::SECONDARY);
     let reset = div()
         .id("look/reset")
         .control(Role::Button, original.clone())
@@ -1263,7 +1261,7 @@ fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> V
 }
 
 fn caption(palette: Palette) -> Div {
-    palette.text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+    palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
 }
 
 fn words(storage: &KeyStorage, t: Tongue) -> Words {

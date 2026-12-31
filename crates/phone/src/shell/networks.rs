@@ -71,7 +71,7 @@ pub(super) fn under_the_name(heading: &Heading, t: Tongue) -> Words {
 const AFTER_THE_MARK: f32 = look::gap::SM + look::gap::SM + look::SMALL_BUTTON;
 
 fn under_the_title() -> f32 {
-    (look::HEADER + look::TITLE.line() - look::CAPTION.line()) / 2.
+    (look::HEADER + look::TITLE.line() - look::SECONDARY.line()) / 2.
 }
 
 /// The header as the bar a view's title row rises into: after the network's mark, the title.
@@ -105,7 +105,7 @@ fn down(size: f32, color: Hsla) -> Svg {
 fn network_and_reader(network: &str, reader: &Words, reached_for: bool, palette: Palette) -> Div {
     let words = || {
         palette
-            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .truncate()
     };
     let reader = (!reader.is_empty()).then(|| Words::as_is(format!(" · {reader}")));
@@ -127,7 +127,7 @@ fn network_and_reader(network: &str, reader: &Words, reached_for: bool, palette:
         .gap(px(look::gap::XXS))
         .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
         .child(both)
-        .child(down(look::CAPTION.line(), palette.muted()))
+        .child(down(look::SECONDARY.line(), palette.muted()))
 }
 
 /// `risen` is where the title row of the view under it stands, when that view has one that rises
@@ -166,7 +166,7 @@ pub(super) fn header(
         .gap(px(look::gap::XXS))
         .child(
             palette
-                .line(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                .line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                 .min_w_0()
                 .child(name.clone()),
         )
@@ -217,7 +217,7 @@ pub(super) fn header(
             .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
             .child(
                 palette
-                    .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .min_w_0()
                     .when(!heading.connecting, |text| text.truncate())
                     .child(caption.clone()),
@@ -559,7 +559,7 @@ impl Root {
             .child(
                 palette
                     .in_a_bar()
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .flex_1()
                     .min_w_0()
                     .heads("networks/title", 1, say!(t, networks)),
@@ -731,7 +731,7 @@ fn network_row(
                 .when(!caption.is_empty(), |words| {
                     words.child(
                         palette
-                            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                             .child(caption),
                     )
                 }),
@@ -797,7 +797,7 @@ fn leads_in_row(shown: &LeadsIn, palette: Palette, cx: &mut Context<Root>) -> An
                 )
                 .child(
                     palette
-                        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                        .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                         .child(to),
                 ),
         )

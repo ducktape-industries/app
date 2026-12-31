@@ -97,10 +97,15 @@ fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Statef
                     .flex()
                     .items_baseline()
                     .gap(px(12.))
-                    .child(sans(weight, 15.).child(on_the_line(mark)))
-                    .child(sans(weight, 15.).text_color(color).child(name)),
+                    .child(sans(weight, BODY).child(on_the_line(mark)))
+                    .child(sans(weight, BODY).text_color(color).child(name)),
             )
-            .children(now.map(|now| sans(400, 13.).pl(px(28.)).text_color(ink.muted).child(now)))
+            .children(now.map(|now| {
+                sans(400, SECONDARY)
+                    .pl(px(28.))
+                    .text_color(ink.muted)
+                    .child(now)
+            }))
     });
     div()
         .id("flow")
@@ -142,7 +147,7 @@ fn progress(label: Words, steps: &[Step], ink: &Ink, t: Tongue) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(sans(500, 13.).child(status("progress/said", said)))
+        .child(sans(500, BODY).child(status("progress/said", said)))
         .child(
             div()
                 .h(px(4.))
@@ -161,7 +166,7 @@ fn named(progress: Progress, ink: &Ink) -> (Hsla, u16) {
     }
 }
 
-fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
+fn progress_mark(progress: Progress, ink: &Ink) -> Div {
     let lit = match progress {
         Progress::Done => ink.ok,
         Progress::Running => ink.ink,
@@ -174,7 +179,7 @@ fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
         Progress::Waiting => icon("icons/circle.svg", lit).into_any_element(),
         Progress::Failed => icon("icons/circle-x.svg", lit).into_any_element(),
     };
-    sans(400, size).child(on_the_line(mark))
+    sans(400, BODY).child(on_the_line(mark))
 }
 
 /// Where a step stands, which its mark alone draws.
@@ -209,7 +214,7 @@ fn step_rows<'a>(
             .border_b_1()
             .border_color(ink.line)
             .child(
-                progress_mark(step.progress, 15., ink)
+                progress_mark(step.progress, ink)
                     .debug_selector(move || format!("step/{nth}/mark")),
             )
             .child(
@@ -218,13 +223,13 @@ fn step_rows<'a>(
                     .flex_col()
                     .gap(px(2.))
                     .child(
-                        sans(weight, 15.)
+                        sans(weight, BODY)
                             .debug_selector(move || format!("step/{nth}/label"))
                             .text_color(color)
                             .child(step.title.clone()),
                     )
                     .children((!step.caption.is_empty()).then(|| {
-                        sans(400, 13.)
+                        sans(400, SECONDARY)
                             .text_color(ink.muted)
                             .child(step.caption.clone())
                     })),
@@ -258,7 +263,7 @@ impl Footer {
             button_named(key, shown, text, Kind::Secondary, run, ink)
         });
         let nudge = nudge.map(|nudge| {
-            sans(400, 13.)
+            sans(400, SECONDARY)
                 .text_color(ink.muted)
                 .child(words("nudge", nudge))
         });
@@ -814,7 +819,7 @@ impl LauncherLayer {
                 .pl(px(lights))
                 .border_b_1()
                 .border_color(ink.line)
-                .child((sans(500, 13.).text_color(ink.ink)).child(ink::words(
+                .child((sans(500, BODY).text_color(ink.ink)).child(ink::words(
                     "launcher-titlebar/name",
                     Words::as_is("Ducktape"),
                 )))
@@ -845,7 +850,7 @@ impl LauncherLayer {
             )
             .children(walked)
             .child(match caption.as_str().is_empty() {
-                true => ink::mono(400, 12.).child(caption),
+                true => ink::mono(400, ink::SECONDARY).child(caption),
                 false => tag("caption", caption, &ink),
             });
         let column = div()

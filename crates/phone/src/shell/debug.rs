@@ -185,7 +185,7 @@ pub fn costs(
     let t = Tongue::of(cx);
     let mono = |text: Words| {
         palette
-            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .font_family(ducktape_host::fonts::FAMILY_MONO)
             .child(text)
     };
@@ -228,7 +228,7 @@ pub fn costs(
                 .pt(px(look::gap::SM))
                 .child(
                     palette
-                        .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                        .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
                         .child(name),
                 )
                 .children(lines.into_iter().map(mono))

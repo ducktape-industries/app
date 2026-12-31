@@ -4,7 +4,7 @@
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, Entities, Observed, Windows};
-use super::super::ink::{Ink, Kind, button, h1, mono, sans, words};
+use super::super::ink::{BODY, Ink, Kind, SECONDARY, button, h1, mono, sans, words};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
 use gpui_kit::*;
@@ -125,14 +125,14 @@ fn page(
     t: Tongue,
 ) -> AnyElement {
     let section = |id: &str, title: Words| {
-        mono(400, 12.)
+        mono(400, SECONDARY)
             .text_color(ink.muted)
             .pt(px(24.))
             .pb(px(8.))
             .child(words(SharedString::from(id.to_owned()), title))
     };
     let said = |id: &str, text: Words| {
-        sans(400, 13.)
+        sans(400, SECONDARY)
             .text_color(ink.muted)
             .py(px(5.))
             .child(words(SharedString::from(id.to_owned()), text))
@@ -146,14 +146,14 @@ fn page(
             .border_b_1()
             .border_color(ink.line)
             .child(
-                sans(400, 13.)
+                sans(400, BODY)
                     .flex_1()
                     .min_w_0()
                     .text_color(ink.ink)
                     .child(words(SharedString::from(format!("{id}/name")), name)),
             )
             .child(
-                mono(400, 12.)
+                mono(400, SECONDARY)
                     .flex_shrink_0()
                     .text_color(ink.ink)
                     .child(words(SharedString::from(format!("{id}/value")), value)),

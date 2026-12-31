@@ -64,12 +64,8 @@ fn worker(template: &str) -> String {
 }
 
 fn tokens() -> String {
+    let fonts = design::type_scale::browser_css();
     let sizes = [
-        ("mono", design::type_scale::MONO),
-        ("body", design::type_scale::BODY),
-        ("title", design::type_scale::touch::BIG_TITLE),
-        ("text", design::type_scale::touch::BODY),
-        ("note", design::type_scale::touch::SECONDARY),
         ("gap", design::spacing::SM),
         ("inset", design::spacing::LG),
         ("circle", design::spacing::BLOCK),
@@ -80,7 +76,7 @@ fn tokens() -> String {
     .map(|(name, pixels)| format!("--{name}: {pixels}px;"))
     .join(" ");
     format!(
-        ":root {{ {sizes} {} }}\n      @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}",
+        "{fonts}:root {{ {sizes} {} }}\n      @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}",
         colours(&design::LIGHT),
         colours(&design::DARK)
     )
@@ -131,6 +127,12 @@ mod tests {
             "the tokens are not filled in"
         );
         assert!(!page.contains(super::WORDS), "the words are not filled in");
+        let (pointer, touch) = page.split_once("@media(pointer:coarse)").unwrap();
+        assert!(pointer.contains("--type-body:13px/"));
+        assert!(touch.contains("--type-body:15px/21px;"));
+        assert!(page.contains("font: var(--type-body) system-ui"));
+        assert!(page.contains("font: 600 var(--type-heading) system-ui"));
+        assert!(page.contains("font: var(--type-secondary) ui-monospace"));
         for palette in [&design::LIGHT, &design::DARK] {
             let background = format!("--background: {};", design::css(palette.background));
             assert!(

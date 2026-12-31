@@ -2,7 +2,7 @@
 //! arrows and taken back.
 use super::*;
 use ducktape_host::session::{DYNAMIC_TYPE_BODY, TextSize};
-use gpui_kit::size;
+use gpui_kit::{Pixels, size};
 
 const SMALLER: &str = "account/text-size/smaller";
 const NUMBER: &str = "account/text-size";
@@ -116,4 +116,30 @@ fn the_arrows_step_the_number_and_reset_gives_it_the_keys_as_it_goes(cx: &mut Te
     assert_eq!(chosen, None);
     assert!(cx.debug_bounds(RESET).is_none());
     assert_eq!(told::with_the_keys(cx), "Slider Text size");
+}
+
+/// How tall the sample's words stand, and how tall a line of what is read here is.
+fn sample_and_a_read_line(cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    const SAMPLE: &str = "Rooms and pages read at this size.";
+    cx.update(ducktape_host::render::draw_frame);
+    cx.update(|window, cx| {
+        let (_, at) = (window.painted_words())
+            .find(|(words, _)| *words == SAMPLE)
+            .expect(SAMPLE);
+        (at.size.height, look::Letters::chosen(cx).line(look::BODY))
+    })
+}
+
+#[gpui_kit::test]
+fn the_sample_is_set_as_what_is_read_is(cx: &mut TestAppContext) {
+    let (root, cx) = settings(cx);
+    chooses(17, &root, cx);
+    scrolls_the_number_to_the_middle(&root, cx);
+    for points in [17, 19] {
+        assert_eq!(drawn(&root, cx), points);
+        let (sample, line) = sample_and_a_read_line(cx);
+        let same = (sample - line).abs() < px(1.);
+        assert!(same, "at {points}, {sample:?} for a line of {line:?}");
+        click(LARGER, cx);
+    }
 }

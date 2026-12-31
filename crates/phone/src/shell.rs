@@ -3316,7 +3316,7 @@ impl Root {
                     )
                     .child(
                         palette
-                            .text(look::SMALL, FontWeight::NORMAL, palette.muted())
+                            .text(look::BODY, FontWeight::NORMAL, palette.muted())
                             .says("alert/said", said),
                     ),
             )
@@ -3386,7 +3386,7 @@ impl Root {
                         )
                         .child(
                             palette
-                                .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                                .line(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                                 .says("sheet/network", say!(t, program_network, network)),
                         ),
                 ),
@@ -4010,6 +4010,10 @@ mod tests {
     mod pages;
     mod person_back;
     mod pressed;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "what a view sends has whatever size it was given"
+    )]
     mod rising_title;
     mod screens;
     mod tab_history;

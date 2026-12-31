@@ -11,7 +11,7 @@
 //! What can be carried says so itself: a node of a view by its address, a pane by its strip. Where
 //! it may land is the layout's (`Layout::offer`), and opening it is `Windows::open_link_at`'s.
 use super::super::entities::{Derived, Desk, Entities, Overlay, Overlays, WindowEntities, Windows};
-use super::super::ink::{Ink, sans};
+use super::super::ink::{BODY, Ink, sans};
 use super::super::{PaneMessage, WindowKey, WindowRoot, layout};
 use super::panes::Rows;
 use crate::render::pointer::{Carried, Hand, LetGo, Load};
@@ -345,10 +345,6 @@ fn drawn_place(place: Place, t: Tongue, ink: &Ink) -> Div {
         (Becomes::Tab { .. }, false) => say!(t, open_it_as_tab),
         (Becomes::Tab { .. }, true) => say!(t, move_it_here_as_tab),
     };
-    let size = match becomes.is_on_a_strip() {
-        true => 13.,
-        false => 15.,
-    };
     framed(at)
         .debug_selector(|| "carried/place".into())
         .bg(mixed(ink.bg, ink.ink, 0.1 + 0.06 * lit).opacity(0.84))
@@ -359,7 +355,7 @@ fn drawn_place(place: Place, t: Tongue, ink: &Ink) -> Div {
         .justify_center()
         .overflow_hidden()
         .child(
-            sans(600, size)
+            sans(600, BODY)
                 .text_color(mixed(ink.muted, ink.ink, lit))
                 .child(words),
         )
@@ -416,7 +412,7 @@ fn chip(carried: &Carried, ink: &Ink) -> impl IntoElement {
         .text_color(ink.ink)
         .children(carried.glyph(px(16.)))
         .child(
-            sans(400, 13.)
+            sans(400, BODY)
                 .min_w_0()
                 .truncate()
                 .child(carried.words.clone()),

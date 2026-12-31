@@ -80,7 +80,7 @@ impl Line {
 
     fn drawn(self, id: &'static str, palette: Palette) -> Div {
         let words = self.words.clone();
-        let line = palette.text(look::CAPTION, FontWeight::NORMAL, self.ink);
+        let line = palette.text(look::SECONDARY, FontWeight::NORMAL, self.ink);
         let line = match self.selector {
             Some(selector) => line.debug_selector(move || selector.clone()),
             None => line,
@@ -277,7 +277,7 @@ pub fn badge(label: Words, palette: Palette) -> Div {
         .bg(palette.success_soft())
         .child(
             palette
-                .text(look::TINY, FontWeight::MEDIUM, palette.success())
+                .text(look::SECONDARY, FontWeight::MEDIUM, palette.success())
                 .child(label),
         )
 }

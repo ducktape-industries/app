@@ -12,6 +12,10 @@ pub(super) mod links;
 pub(super) use light::Lighting;
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "what a view sends has whatever size it was given"
+)]
 mod tests;
 
 thread_local! {

@@ -461,7 +461,7 @@ impl Join {
         let network = &self.shared.session.read(cx).get().network;
         let [title, said] = ducktape_host::session::link_ended(network, Tongue::of(cx));
         let title = palette
-            .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+            .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
             .text_center()
             .heads("join/link-ended", 1, title)
             .debug_selector(|| "join/link-ended".to_owned());
@@ -532,7 +532,7 @@ impl Join {
             .gap(px(look::gap::LG))
             .children(title.map(|title| {
                 palette
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .mt(px(look::gap::XL))
                     .heads("join/title", 1, title)
             }))
@@ -614,7 +614,7 @@ impl Join {
                     )
                     .child(
                         palette
-                            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                             .child(trusts),
                     ),
             )
@@ -653,7 +653,7 @@ impl Join {
                     .px(px(look::GUTTER))
                     .child(
                         palette
-                            .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                            .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
                             .heads("join/recents", 2, say!(t, recent)),
                     ),
             );
@@ -738,14 +738,14 @@ impl Join {
                     )
                     .children(caption.map(|caption| {
                         palette
-                            .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                            .line(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                             .font_family(ducktape_host::fonts::FAMILY_MONO)
                             .child(caption)
                     })),
             )
             .children(current.clone().map(|current| {
                 palette
-                    .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .child(current)
             }))
             .on_press(cx.listener(move |this, _, _, cx| {
@@ -863,7 +863,7 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(
                 palette
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .heads("join/title", 1, uninvited.title),
             )
             .child(
@@ -939,7 +939,7 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(
                 palette
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .heads("join/title", 1, title),
             )
             .child(
@@ -1059,14 +1059,14 @@ impl Join {
         });
         let code = match code {
             Some(code) => palette
-                .text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
+                .text(look::LARGE, FontWeight::MEDIUM, palette.foreground())
                 .id("join/code")
                 .label(Words::as_is(code.clone()))
                 .aria_description(look::spelled(&code))
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .child(code),
             None => palette
-                .text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
+                .text(look::LARGE, FontWeight::MEDIUM, palette.foreground())
                 .id("join/no-code")
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .child("…"),
@@ -1082,7 +1082,7 @@ impl Join {
             .map(|row| look::apart(row, palette))
             .child(
                 palette
-                    .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .child(fingerprint_named),
             )
             .child(
@@ -1100,7 +1100,7 @@ impl Join {
             .border_color(palette.border_strong())
             .child(
                 palette
-                    .text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
+                    .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
                     .font_family(ducktape_host::fonts::FAMILY_MONO)
                     .says("join/code/title", say!(t, this_phones_code)),
             )
@@ -1124,7 +1124,7 @@ impl Join {
             .p(px(look::GUTTER))
             .child(
                 palette
-                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
                     .heads("join/title", 1, title.clone()),
             )
             .child(
@@ -1242,7 +1242,7 @@ fn header(session: &SessionState, palette: Palette, cx: &Context<Join>) -> Div {
             )
             .children(has_address(&session.connected_rpc).then(|| {
                 palette
-                    .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .line(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .says(
                         "join/network/host",
                         Words::as_is(host_of(&session.connected_rpc).to_owned()),

@@ -91,7 +91,7 @@ impl LauncherLayer {
                 hint: None,
                 private: false,
                 error: note.clone(),
-                size: 15.,
+                step: BODY,
             },
             cx,
         );
@@ -162,13 +162,18 @@ impl LauncherLayer {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(sans(500, 15.).truncate().child(name))
+                        .child(sans(500, BODY).truncate().child(name))
                         .when_some(network.chain_told_apart(), |cell, chain| {
-                            cell.child(sans(400, 12.).text_color(ink.muted).truncate().child(chain))
+                            cell.child(
+                                sans(400, SECONDARY)
+                                    .text_color(ink.muted)
+                                    .truncate()
+                                    .child(chain),
+                            )
                         }),
                 )
                 .child(
-                    mono(400, 13.)
+                    mono(400, SECONDARY)
                         .debug_selector({
                             let url = entry.url.clone();
                             move || format!("recent-address/{url}")
@@ -189,7 +194,7 @@ impl LauncherLayer {
                 )
                 .cursor_pointer()
                 .flex_shrink_0()
-                .child(sans(400, 15.).child(on_the_line(
+                .child(sans(400, BODY).child(on_the_line(
                     icon("icons/x.svg", ink.muted).hover(move |style| style.text_color(danger)),
                 )))
                 .on_click(cx.listener(move |this, _, _, cx| {

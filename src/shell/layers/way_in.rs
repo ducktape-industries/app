@@ -1,6 +1,6 @@
 //! A row that says whom somebody can bring to the network, and opens where that is done.
 
-use crate::shell::ink::{self, Ink, Kind, button, sans, words};
+use crate::shell::ink::{self, BODY, Ink, Kind, button, sans, words};
 use ducktape_host::locale::Words;
 use gpui_kit::*;
 
@@ -21,7 +21,7 @@ pub(super) fn way_in(
         .flex_wrap()
         .items_baseline()
         .gap_x(px(12.))
-        .child(sans(500, 14.).child(words(part("who"), who)))
+        .child(sans(500, BODY).child(words(part("who"), who)))
         .children(how);
     div()
         .flex()

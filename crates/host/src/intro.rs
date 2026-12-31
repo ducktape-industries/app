@@ -30,6 +30,7 @@ use rt::time::Instant;
 
 use crate::a11y::{self, Control as _, Patch};
 use crate::haptics::Pressed as _;
+use crate::letters::Lettered as _;
 use crate::locale::{Languages, Tongue, Words};
 use crate::motion;
 use crate::session::{Prefs, Screen, Slice};
@@ -626,8 +627,7 @@ impl Intro {
         let [x, wide] = self.layout.column;
         let name = placed("intro-name", rect(x, self.layout.top, 120., 22.))
             .font_family(says::SANS)
-            .text_size(px(17.))
-            .line_height(px(22.))
+            .set_in(design::type_scale::Step::Title.touch())
             .text_color(ink);
         let name = a11y::heading(name, 1, Words::as_is(says::NAME));
         let rule = rect(x, self.layout.rule, wide, 2.);

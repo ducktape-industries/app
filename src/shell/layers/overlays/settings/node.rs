@@ -4,7 +4,7 @@
 //! open the app at login.
 use super::networks::eyebrow;
 use super::setting;
-use crate::shell::ink::{self, Ink, sans};
+use crate::shell::ink::{self, BODY, Ink, SECONDARY, sans};
 use ducktape_host::contract::{Door, LOCAL_NETWORK_ON_A_MAC};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{Down, LocalNodes, LocalNodesShown, NodeRun, StopWhy};
@@ -108,7 +108,7 @@ pub(super) fn section(
                 .items_center()
                 .gap(px(6.))
                 .child(
-                    sans(500, 14.)
+                    sans(500, BODY)
                         .text_color(color)
                         .child(ink::status("settings/node/state", title)),
                 )
@@ -116,7 +116,7 @@ pub(super) fn section(
         )
         .children(detail.map(|detail| {
             let detail = ink::words("settings/node/detail", detail);
-            sans(400, 13.).text_color(ink.muted).child(detail)
+            sans(400, SECONDARY).text_color(ink.muted).child(detail)
         }))
         .children(match run {
             NodeRun::Running { address, .. } => Some(answers_at(address, ink, t)),
@@ -153,7 +153,10 @@ pub(super) fn section(
     let more = more.into_iter().enumerate();
     rows.extend(more.map(|(nth, more)| {
         let more = ink::words(("settings/node/more", nth), more);
-        sans(400, 13.).text_color(ink.muted).py(px(8.)).child(more)
+        sans(400, SECONDARY)
+            .text_color(ink.muted)
+            .py(px(8.))
+            .child(more)
     }));
     rows.extend(door.map(|door| way_in(door, ink, t)));
     let is_kept_from_beside = door.is_some_and(|door| door.kept_from_beside);
@@ -165,7 +168,7 @@ fn answers_at(address: &str, ink: &Ink, t: Tongue) -> Div {
     let host = host_of(address);
     let name = say!(t, copy_address_of_this_computers, host);
     let host = Words::as_is(host.to_owned());
-    sans(400, 13.)
+    sans(400, SECONDARY)
         .text_color(ink.muted)
         .min_w_0()
         .flex()
@@ -186,7 +189,7 @@ fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
     };
     let (title, details) = said_of(door, t);
     let line = |(nth, said): (usize, Words)| {
-        sans(400, 13.)
+        sans(400, SECONDARY)
             .text_color(ink.muted)
             .child(ink::words(("settings/node/way-in", nth), said))
     };
@@ -196,7 +199,7 @@ fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
         .gap(px(2.))
         .py(px(12.))
         .child(
-            sans(500, 14.)
+            sans(500, BODY)
                 .text_color(color)
                 .child(ink::status("settings/node/door", title)),
         )
@@ -213,12 +216,12 @@ fn kept_from_beside(ink: &Ink, t: Tongue) -> Div {
         .min_w_0()
         .gap(px(2.))
         .child(
-            sans(500, 14.)
+            sans(500, BODY)
                 .text_color(ink.ink)
                 .child(ink::status("settings/node/beside", title)),
         )
         .child(
-            sans(400, 13.)
+            sans(400, SECONDARY)
                 .text_color(ink.muted)
                 .child(ink::words("settings/node/allow", allow)),
         );

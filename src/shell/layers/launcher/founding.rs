@@ -194,7 +194,7 @@ impl LauncherLayer {
                 hint: None,
                 private: false,
                 error: refused.as_ref().map(|(_, why)| why.clone()),
-                size: 15.,
+                step: BODY,
             },
             cx,
         );
@@ -1112,11 +1112,11 @@ impl LauncherLayer {
                 hint: None,
                 private: false,
                 error: None,
-                size: 15.,
+                step: BODY,
             },
             cx,
         );
-        let row = sans(400, 15.)
+        let row = sans(400, BODY)
             .text_color(ink.ink)
             .h(px(CHOICE_H))
             .flex_shrink_0()
@@ -1212,7 +1212,7 @@ fn under_way(id: &'static str, said: Words, ink: &Ink) -> AnyElement {
     let status = div().id(id).flex().items_center().gap(px(10.));
     crate::a11y::live(status, Role::Status, accesskit::Live::Polite, said.clone())
         .child(spinner(id, ink.muted))
-        .child(sans(400, 14.).min_w_0().text_color(ink.muted).child(said))
+        .child(sans(400, BODY).min_w_0().text_color(ink.muted).child(said))
         .into_any_element()
 }
 
@@ -1273,13 +1273,13 @@ fn product_row(offered: &Choice, pick: impl Fn(&mut App) + 'static, ink: &Ink) -
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, _, cx| pick(cx))
         .child(
-            sans(600, 15.)
+            sans(600, BODY)
                 .min_w_0()
                 .truncate()
                 .child(offered.title.clone()),
         )
         .child(
-            sans(400, 12.)
+            sans(400, SECONDARY)
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -1315,15 +1315,15 @@ fn choice_row(
         .when(picked, |row| row.bg(ink.surface))
         .cursor_pointer()
         .on_click(move |_, _, cx| pick(cx))
-        .children(mark.map(|mark| sans(500, 14.).child(on_the_line(icon(mark, lit)))))
+        .children(mark.map(|mark| sans(500, BODY).child(on_the_line(icon(mark, lit)))))
         .child(
-            sans(weight, 14.)
+            sans(weight, BODY)
                 .min_w_0()
                 .truncate()
                 .child(offered.title.clone()),
         )
         .child(
-            sans(400, 12.)
+            sans(400, SECONDARY)
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -1344,7 +1344,7 @@ fn option(
         false => (ink.line, "icons/square.svg"),
     };
     let id = SharedString::from(format!("founding-option/{}", offered.id));
-    let tick = sans(500, 14.).child(on_the_line(icon(mark, ink.ink)));
+    let tick = sans(500, BODY).child(on_the_line(icon(mark, ink.ink)));
     let ticked = id.clone();
     let option = div()
         .id(id)
@@ -1362,7 +1362,7 @@ fn option(
         .cursor_pointer()
         .on_click(move |_, _, cx| pick(cx))
         .child(tick.debug_selector(move || format!("{ticked}/tick")))
-        .child(sans(500, 14.).min_w_0().child(offered.title.clone()));
+        .child(sans(500, BODY).min_w_0().child(offered.title.clone()));
     crate::a11y::keyboard(option, ink.ink).into_any_element()
 }
 

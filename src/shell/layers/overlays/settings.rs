@@ -1,7 +1,7 @@
 //! Settings, in a window of its own: the app's own pages, one flat list. What
 //! is the account's on a network is the account menu's (`chrome/menus.rs`).
 
-use super::super::super::ink::{self, Ink, mono, sans, words};
+use super::super::super::ink::{self, BODY, Ink, SECONDARY, TITLE, mono, sans, words};
 use super::super::Inset;
 use super::super::fields::TextField;
 use super::{DIALOG_EDGE, OverlayLayer, dialog_fit, scrim};
@@ -10,6 +10,7 @@ use crate::shell::entities::{
     DialogShown, DialogStates, Overlay, Overlays, Prefs, SettingsPage, Slice,
 };
 use ducktape_host::contract;
+use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::devices;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -148,7 +149,7 @@ impl OverlayLayer {
             let on = shown == page;
             nav.push(
                 crate::a11y::roving_item(
-                    sans(400, 14.)
+                    sans(400, BODY)
                         .id(id)
                         .control(Role::Tab, label.clone())
                         .aria_selected(on)
@@ -258,7 +259,7 @@ impl OverlayLayer {
             .min_h_0()
             .flex()
             .when(narrow, |body| body.flex_col())
-            .text_size(px(ink::fit(14.)))
+            .set_in(BODY.pointer())
             .child(held)
             .child(tabs)
             .child(
@@ -349,7 +350,7 @@ impl OverlayLayer {
                 }),
             )
             .child(grip)
-            .child(sans(500, 13.).child(say!(t, settings)))
+            .child(sans(500, BODY).child(say!(t, settings)))
             .child(crate::a11y::keyboard(
                 div()
                     .id("settings-close")
@@ -631,7 +632,7 @@ impl OverlayLayer {
                 private: false,
                 hint: Some(hint),
                 error: refused.map(|refused| refused.said(Tongue::of(cx))),
-                size: 13.,
+                step: ink::BODY,
             },
             cx,
         );
@@ -877,11 +878,11 @@ impl OverlayLayer {
                             .flex()
                             .items_baseline()
                             .gap(px(12.))
-                            .child(sans(500, 14.).child(words(
+                            .child(sans(500, BODY).child(words(
                                 SharedString::from(format!("notify/view/{at}/name")),
                                 name,
                             )))
-                            .child(sans(400, 13.).text_color(ink.muted).child(words(
+                            .child(sans(400, SECONDARY).text_color(ink.muted).child(words(
                                 SharedString::from(format!("notify/view/{at}/week")),
                                 hint,
                             ))),
@@ -1010,7 +1011,7 @@ impl OverlayLayer {
         .children(choices.into_iter().zip(swatches).enumerate().map(
             |(nth, ((label, on), swatch))| {
                 let picks = picks.clone();
-                let drawn = sans(if on { 500 } else { 400 }, 13.)
+                let drawn = sans(if on { 500 } else { 400 }, BODY)
                     .h(px(ink::tall(26.)))
                     .px(px(10.))
                     .flex()
@@ -1063,15 +1064,14 @@ impl OverlayLayer {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(sans(500, 14.).child(words("Status", say!(t, status))))
+                        .child(sans(500, BODY).child(words("Status", say!(t, status))))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    sans(400, 13.)
-                                        .line_height(px(13. * 1.5))
+                                    sans(400, SECONDARY)
                                         .text_color(ink.muted)
                                         .child(ink::status("Status/value", said)),
                                 )
@@ -1097,8 +1097,7 @@ impl OverlayLayer {
                                     ),
                                 )
                                 .child(
-                                    sans(400, 13.)
-                                        .line_height(px(13. * 1.5))
+                                    sans(400, SECONDARY)
                                         .text_color(ink.muted)
                                         .child(words("Status/progress", said)),
                                 )
@@ -1150,7 +1149,7 @@ impl OverlayLayer {
             ink,
         );
         let button = |id: &'static str, label: Words| {
-            sans(500, 14.)
+            sans(500, BODY)
                 .id(id)
                 .control(Role::Button, label.clone())
                 .px(px(12.))
@@ -1249,7 +1248,7 @@ fn preset_name(preset: design::look::Preset, t: Tongue) -> Words {
 fn heading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     let id = SharedString::from(text.clone());
-    let title = sans(600, 20.).id(id).text_color(ink.ink).pb(px(8.));
+    let title = sans(600, TITLE).id(id).text_color(ink.ink).pb(px(8.));
     div().child(crate::a11y::heading(title, 2, text))
 }
 
@@ -1289,7 +1288,7 @@ fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
         .items_center()
         .gap(px(12.))
         .child(
-            mono(400, 13.)
+            mono(400, SECONDARY)
                 .flex_1()
                 .min_w_0()
                 .text_color(ink.ink)
@@ -1304,7 +1303,7 @@ fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
 fn subheading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     let id = SharedString::from(text.clone());
-    let title = sans(600, 15.).id(id).text_color(ink.ink);
+    let title = sans(600, BODY).id(id).text_color(ink.ink);
     div()
         .pt(px(8.))
         .pb(px(4.))
@@ -1320,7 +1319,7 @@ fn copyable(id: &'static str, text: String, label: Words, name: Words, ink: &Ink
         .items_start()
         .gap(px(12.))
         .child(
-            mono(400, 12.)
+            mono(400, SECONDARY)
                 .flex_1()
                 .min_w_0()
                 .px(px(12.))
@@ -1413,11 +1412,10 @@ fn abreast(
                 .flex_col()
                 .gap(px(4.))
                 .child(
-                    sans(500, 14.).child(words(SharedString::from(label.clone()), label.clone())),
+                    sans(500, BODY).child(words(SharedString::from(label.clone()), label.clone())),
                 )
                 .children((!hint.is_empty()).then(|| {
-                    sans(400, 13.)
-                        .line_height(px(13. * 1.5))
+                    sans(400, SECONDARY)
                         .text_color(ink.muted)
                         .child(words(SharedString::from(format!("{label}/hint")), hint))
                 })),
@@ -1445,11 +1443,10 @@ fn below(
                 .flex_col()
                 .gap(px(4.))
                 .child(
-                    sans(500, 14.).child(words(SharedString::from(label.clone()), label.clone())),
+                    sans(500, BODY).child(words(SharedString::from(label.clone()), label.clone())),
                 )
                 .child(
-                    sans(400, 13.)
-                        .line_height(px(13. * 1.5))
+                    sans(400, SECONDARY)
                         .text_color(ink.muted)
                         .child(words(SharedString::from(format!("{label}/hint")), hint)),
                 ),
@@ -1479,13 +1476,16 @@ fn line_of(key: Words, value: impl gpui_kit::IntoElement, ink: &Ink) -> gpui_kit
     (div().flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.)))
         .py(px(8.))
         .child(
-            sans(400, 14.)
+            sans(400, BODY)
                 .w(px(120.))
                 .text_color(ink.muted)
                 .child(words(SharedString::from(key.clone()), key.clone())),
         )
         .child(labelled(
-            mono(400, 13.).text_color(ink.muted).flex().child(value),
+            mono(400, SECONDARY)
+                .text_color(ink.muted)
+                .flex()
+                .child(value),
         ))
 }
 
@@ -1519,12 +1519,12 @@ impl OverlayLayer {
                             .flex()
                             .items_baseline()
                             .gap(px(12.))
-                            .child(sans(500, 15.).flex_1().min_w_0().truncate().child(words(
+                            .child(sans(500, BODY).flex_1().min_w_0().truncate().child(words(
                                 SharedString::from(format!("settings/session/{id}")),
                                 Words::as_is(grant.session.clone()),
                             )))
                             .child(crate::a11y::keyboard(
-                                sans(400, 14.)
+                                sans(400, BODY)
                                     .id(SharedString::from(format!("settings/revoke/{id}")))
                                     .control(
                                         Role::Button,
@@ -1582,13 +1582,13 @@ impl OverlayLayer {
             (div().flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.)))
                 .py(px(6.))
                 .child(
-                    sans(500, 14.)
+                    sans(500, BODY)
                         .w(px(160.))
                         .flex_shrink_0()
                         .child(words(named, name)),
                 )
                 .child(labelled(
-                    sans(400, 13.)
+                    sans(400, SECONDARY)
                         .text_color(muted)
                         .child(words(said_under, said)),
                 ))
@@ -1645,7 +1645,7 @@ impl OverlayLayer {
                         .flex_1()
                         .min_w_0()
                         .child(
-                            sans(500, 15.)
+                            sans(500, BODY)
                                 .truncate()
                                 .child(words(named, Words::as_is(screen))),
                         )
@@ -1680,7 +1680,7 @@ impl OverlayLayer {
         let log = Some(line(log, say!(t, browsers_console), ink));
         let mut rows = vec![
             heading(say!(t, about), ink),
-            sans(400, 22.)
+            sans(400, TITLE)
                 .pb(px(12.))
                 .child(words("product", Words::as_is("Ducktape"))),
             div().py(px(8.)).child(ink::link_running(
@@ -1729,10 +1729,15 @@ impl OverlayLayer {
                 switch,
                 ink,
             ));
-            rows.push(sans(400, 13.).pt(px(8.)).text_color(ink.muted).child(words(
-                "about/openh264/hint",
-                say!(t, video_in_calls_and_most),
-            )));
+            rows.push(
+                sans(400, SECONDARY)
+                    .pt(px(8.))
+                    .text_color(ink.muted)
+                    .child(words(
+                        "about/openh264/hint",
+                        say!(t, video_in_calls_and_most),
+                    )),
+            );
             rows.push(copied_line(
                 say!(t, h_264_licence),
                 openh264::license_path(),

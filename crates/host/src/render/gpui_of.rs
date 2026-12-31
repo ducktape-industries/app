@@ -603,6 +603,10 @@ pub(crate) mod from_app {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "what a view sends has whatever size it was given"
+    )]
     fn a_style_crosses_both_ways_unchanged() {
         use gpui_kit::Styled as _;
         let drawn = kit::div()
