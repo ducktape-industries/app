@@ -441,8 +441,8 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
 ) {
     use crate::runtime::Roster;
     use crate::shell::layers::tests::{open_app, set_motion};
-    use ducktape_host::render::KeptPicture;
-    use ducktape_host::session::Wearer;
+    use ducktape_host::render::{KeptPicture, opens_covered};
+    use ducktape_host::session::{Wearer, read_once};
     const HERE: [u8; 32] = [1; 32];
     let mut seed = sidebar(&[], &[]);
     seed.roster = Default::default();
@@ -467,7 +467,11 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
                 .collect()
         })
     };
+    let is_covered = |native: &mut VisualTestContext| {
+        native.update(|_, cx| read_once(|reads| opens_covered(&app, reads), cx))
+    };
     assert!(logos(&mut native).is_empty(), "it is still read");
+    assert!(is_covered(&mut native), "by nothing yet");
 
     let with_logo = |shade| {
         let mut known = known.clone();
@@ -478,9 +482,11 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
     app.known
         .update(&mut native, |it, cx| it.seed(with_logo(1), cx));
     assert!(logos(&mut native).contains(&88), "over the window");
+    assert!(is_covered(&mut native));
     (app.rail).update(&mut native, |rail, cx| {
         rail.read_off(Roster::unlisted("no route"), cx)
     });
+    assert!(!is_covered(&mut native), "its screen shows from here on");
     for _ in 0..12 {
         assert!(!logos(&mut native).is_empty(), "on its way to the middle");
     }

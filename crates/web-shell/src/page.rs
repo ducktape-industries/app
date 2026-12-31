@@ -304,7 +304,7 @@ fn launch(
             opened
         }
     };
-    crate::opening::follow(window, has_answered.then(|| shared.clone()), shell, cx);
+    crate::opening::follow(window, has_answered.then(|| shared.clone()), cx);
     crate::os::hear(inbound.clone());
     crate::tab_history::hear(inbound.clone());
     if !reads_only {

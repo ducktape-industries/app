@@ -3,7 +3,6 @@
 //! window only when what is on screen changes.
 use super::{Root, join};
 use ducktape_host::locale::Phrase;
-use ducktape_host::render::Worn;
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::runtime::menus::Placed;
 use ducktape_host::runtime::{ProgramList, RailRow};
@@ -182,12 +181,6 @@ fn heading(shared: &Shared, reads: &Reads) -> Heading {
 
 fn joining(shared: &Shared, reads: &Reads) -> bool {
     join::step(*reads.read(&shared.screen).get()).is_some()
-}
-
-/// Whether the phone's window opens with nothing to show yet: past the join it opens under the mark of its network
-/// ([`ducktape_host::render::OpeningMark`]), whose picture this phone is still reading.
-pub fn opens_bare(shared: &Shared, reads: &Reads) -> bool {
-    !joining(shared, reads) && heading(shared, reads).mark == Worn::Unread
 }
 
 fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {

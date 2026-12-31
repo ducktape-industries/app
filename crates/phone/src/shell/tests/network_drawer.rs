@@ -118,7 +118,8 @@ fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestA
 fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
     cx: &mut TestAppContext,
 ) {
-    use ducktape_host::render::KeptPicture;
+    use ducktape_host::render::{KeptPicture, opens_covered};
+    use ducktape_host::session::read_once;
     let (root, _, cx) = phone(cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));
     let shared = seeded(&root, cx);
@@ -164,13 +165,19 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
         root.opening = Some(OpeningMark::new(root.landing.clone()));
         cx.notify();
     });
+    let is_covered = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| read_once(|reads| opens_covered(&shared, reads), cx))
+    };
     assert!(logos(cx).is_empty(), "it is still read");
+    assert!(is_covered(cx), "by nothing yet");
     wears(Some(1), cx);
     assert!(logos(cx).contains(&88.), "over the window");
+    assert!(is_covered(cx));
 
     shared.rail.update(cx, |rail, cx| {
         rail.read_off(Roster::unlisted("no route"), cx)
     });
+    assert!(!is_covered(cx), "its screen shows from here on");
     for _ in 0..12 {
         assert!(!logos(cx).is_empty(), "on its way to the middle");
     }

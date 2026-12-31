@@ -83,7 +83,7 @@ pub use kept_picture::{KeptPicture, Worn};
 mod network_mark;
 pub use network_mark::network_mark;
 mod opening;
-pub use opening::{Landing, MarkStands, OpeningMark};
+pub use opening::{Landing, MarkStands, OpeningMark, opens_covered};
 mod page_motion;
 mod picture_resources;
 mod pictures;

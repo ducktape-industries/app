@@ -65,7 +65,6 @@ mod steady;
 mod strip;
 pub mod swipe;
 
-pub use drawn::opens_bare;
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::Launches;

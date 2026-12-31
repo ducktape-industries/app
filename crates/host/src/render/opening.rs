@@ -4,6 +4,7 @@
 use super::Worn;
 use super::app_mark::ABOVE_THE_MIDDLE;
 use crate::motion::{self, Curve, Part};
+use crate::session::{Reads, Screen, Shared};
 use gpui_kit::{
     AnyElement, App, Bounds, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Styled as _, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px,
@@ -35,6 +36,15 @@ pub enum MarkStands {
     InItsPlace,
     /// Nowhere: the screen has no place for it.
     Nowhere,
+}
+
+/// Whether the window the app opens with shows nothing of its first screen yet: this device reads what it kept of the
+/// network, and the mark stands over it all ([`MarkStands::OverTheWindow`]), or nothing where its logo is still read.
+pub fn opens_covered(shared: &Shared, reads: &Reads) -> bool {
+    let session = reads.read(&shared.session).get();
+    let is_logo_read = reads.read(&shared.known).get().worn_in(session) != Worn::Unread;
+    let is_read = is_logo_read && !reads.read(&shared.rail).recalls();
+    *reads.read(&shared.screen).get() == Screen::Desk && !is_read
 }
 
 /// Where the mark stands in the screen a window draws, said by what wears it there as it is laid out.

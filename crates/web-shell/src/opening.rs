@@ -1,10 +1,10 @@
 //! The page's own words over the canvas while Ducktape opens (`www/index.html`, `#loading`): the document names the
 //! steps up to this script's start, and from then on each is the app's (`FirstStep`), until the first screen a person is
 //! on is drawn under them. A step's right slot turns until the next, since nobody knows how long one takes.
-use crate::shell::Shell;
 use ducktape_host::locale::Words;
+use ducktape_host::render::opens_covered;
 use ducktape_host::session::{Derived, FirstStep, Shared, Slice};
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity};
 
 fn part(id: &str) -> Option<web_sys::Element> {
     crate::node::page().document()?.get_element_by_id(id)
@@ -28,58 +28,66 @@ pub(crate) fn says(words: &Words) {
     }
 }
 
-/// Whether the app's window shows its first picture, which the browser takes a while to draw once the window opened.
-/// What is asked for at the next frame comes before that one is drawn, so the second is the first with a picture up.
-pub(crate) fn window(cx: &mut App) -> Entity<Slice<bool>> {
-    let shows = cx.new(|_| Slice::new(false));
-    let opened = shows.clone();
-    cx.observe_new(move |_: &mut gpui_kit::component::Root, window, _| {
+/// The app's window, once it opened.
+pub(crate) fn window(cx: &mut App) -> Entity<Slice<Option<AnyWindowHandle>>> {
+    let window = cx.new(|_| Slice::new(None));
+    let opened = window.clone();
+    cx.observe_new(move |_: &mut gpui_kit::component::Root, window, cx| {
         let Some(window) = window else { return };
-        let shows = opened.clone();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |_, cx| {
-                shows.update(cx, |shows, cx| shows.set(true, cx));
-            });
-        });
+        let handle = window.window_handle();
+        opened.update(cx, |opened, cx| opened.set(Some(handle), cx));
     })
     .detach();
-    shows
+    window
 }
 
-#[derive(PartialEq)]
+/// Takes the row away once `window` shows what it draws next. What is asked for at the next frame comes before that
+/// one is drawn, so the second is the first with its picture up.
+fn is_over_with_the_next_picture(window: AnyWindowHandle, cx: &mut App) {
+    let _ = window.update(cx, |_, window, _| {
+        window.on_next_frame(|window, _| window.on_next_frame(|_, _| is_over()));
+    });
+}
+
+#[derive(Clone, PartialEq)]
 enum Now {
     /// Before the app's first step is known, and until its window has something to show, what was said last goes on.
     Starts,
     At(FirstStep),
-    Over,
+    Over(AnyWindowHandle),
 }
 
 /// Says each step of `app` until its first screen shows in `window`. `app` is none where the node it goes to may never
 /// answer: the way to another is in the screens, so they stand from the window on.
-pub(crate) fn follow(window: Entity<Slice<bool>>, app: Option<Shared>, shell: Shell, cx: &mut App) {
+pub(crate) fn follow(
+    window: Entity<Slice<Option<AnyWindowHandle>>>,
+    app: Option<Shared>,
+    cx: &mut App,
+) {
     let now = cx.new(|cx| {
         Derived::new(
             move |reads| {
-                let step = app.as_ref().and_then(|app| FirstStep::of(app, reads));
-                let opens_bare = |app| ducktape_phone::shell::opens_bare(app, reads);
-                let is_bare = shell == Shell::Phone && app.as_ref().is_some_and(opens_bare);
-                match (step, *reads.read(&window).get() && !is_bare) {
+                let app = app.as_ref();
+                let step = app.and_then(|app| FirstStep::of(app, reads));
+                let is_covered = app.is_some_and(|app| opens_covered(app, reads));
+                match (step, *reads.read(&window).get()) {
                     (Some(step), _) => Now::At(step),
-                    (None, false) => Now::Starts,
-                    (None, true) => Now::Over,
+                    (None, Some(window)) if !is_covered => Now::Over(window),
+                    (None, _) => Now::Starts,
                 }
             },
             cx,
         )
     });
     let told = now.clone();
-    let tell = move |cx: &App| {
+    let tell = move |cx: &mut App| {
         let t = crate::page::tongue();
-        match told.read(cx).get() {
+        let now = told.read(cx).get().clone();
+        match now {
             Now::Starts => {}
             Now::At(FirstStep::Connecting(host)) => says(&say!(t, connecting_to_host, host)),
             Now::At(FirstStep::SigningIn) => says(&say!(t, signing_in)),
-            Now::Over => is_over(),
+            Now::Over(window) => is_over_with_the_next_picture(window, cx),
         }
     };
     tell(cx);
