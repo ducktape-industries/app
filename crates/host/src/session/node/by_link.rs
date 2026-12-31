@@ -26,14 +26,14 @@ fn names_a_computer(now: &Reaching) -> bool {
 
 /// Why the way of a device that an account let in goes on only once its person asks: the network's computers turned it
 /// down, or it never began.
-fn ended(now: &Reaching, network: &Phrase) -> Option<Phrase> {
+fn ended(now: &Reaching, network: &Phrase, url: &str) -> Option<Phrase> {
     let is_turned_down = match now {
         Reaching::Named => true,
         Reaching::Unmet(steps) => steps.iter().any(|(_, step)| *step == Unmet::Declined),
-        Reaching::Unstarted(_) => return Some(reach::unreached(now, network)),
+        Reaching::Unstarted(_) => return Some(reach::unreached(now, network, url)),
         _ => false,
     };
-    is_turned_down.then_some(phrase!(node_turned_this_device_down))
+    is_turned_down.then(|| reach::turned_down(url))
 }
 
 impl Session {
@@ -62,7 +62,7 @@ impl Session {
                 return self.leads_nowhere(origin, by_link::leads_elsewhere(origin), cx);
             }
             Some(Told::Nothing) => {
-                let why = reach::unreached(now, &self.network_at(origin, cx));
+                let why = reach::unreached(now, &self.network_at(origin, cx), origin);
                 if !why.is_empty() {
                     self.leads_nowhere(origin, why, cx);
                 }
@@ -152,7 +152,7 @@ impl Session {
         if is_let_in {
             return self.comes_nearer(now, cx);
         }
-        let why = reach::unreached(now, &self.network_at(&url, cx));
+        let why = reach::unreached(now, &self.network_at(&url, cx), &url);
         let link = match why.is_empty() {
             true => Link::Connected,
             false => Link::Unled(why),
@@ -167,11 +167,11 @@ impl Session {
             return self.comes_inside(cx);
         }
         let network = self.network_at(&self.state.connected_rpc, cx);
-        if let Some(why) = ended(now, &network) {
+        if let Some(why) = ended(now, &network, &self.state.connected_rpc) {
             self.stands(Link::Unled(why.clone()), None, cx);
             return self.network.out_of_reach(why);
         }
-        let direct = Direct::of(now, &network);
+        let direct = Direct::of(now, &network, &self.state.connected_rpc);
         let link = match &direct {
             Direct::Opening if self.state.link.silence().is_none() => Link::Unheard,
             Direct::Offline => Link::Away(Silence::Offline),
@@ -180,7 +180,8 @@ impl Session {
         let is_under_way = direct == Direct::Opening;
         self.stands(link, Some(direct), cx);
         if !is_under_way {
-            self.network.out_of_reach(reach::unreached(now, &network));
+            self.network
+                .out_of_reach(reach::unreached(now, &network, &self.state.connected_rpc));
         }
     }
 
@@ -331,7 +332,7 @@ impl Session {
         let holds_it_already = (self.letting_in.as_ref())
             .is_some_and(|letting_in| matches!(letting_in.asked, Asked::Held));
         if holds_it_already {
-            let why = phrase!(node_turned_this_device_down);
+            let why = reach::turned_down(&self.state.connected_rpc);
             self.edit(|state| state.direct = Some(Direct::Failed(why)), cx);
             return;
         }

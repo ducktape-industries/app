@@ -89,7 +89,7 @@ pub enum Direct {
 
 #[cfg(feature = "reach")]
 impl Direct {
-    pub(super) fn of(reaching: &Reaching, network: &Phrase) -> Self {
+    pub(super) fn of(reaching: &Reaching, network: &Phrase, url: &str) -> Self {
         let steps: &[(String, Unmet)] = match reaching {
             Reaching::Seeking | Reaching::Named | Reaching::Carried => return Self::Opening,
             Reaching::Linked => return Self::Open,
@@ -104,7 +104,7 @@ impl Direct {
         let inside = came_to(Unmet::Undialed { inside: true });
         let own_words = came_to(Unmet::Declined) || (inside && asks_leave);
         if own_words {
-            return Self::Failed(backend::reach::unreached(reaching, network));
+            return Self::Failed(backend::reach::unreached(reaching, network, url));
         }
         let met = inside || came_to(Unmet::Undialed { inside: false });
         let is_unanswered =
@@ -113,7 +113,7 @@ impl Direct {
             (true, _) => Self::Barred,
             (false, true) => Self::Absent,
             (false, false) if is_unanswered => Self::Unlisted,
-            (false, false) => Self::Failed(backend::reach::unreached(reaching, network)),
+            (false, false) => Self::Failed(backend::reach::unreached(reaching, network, url)),
         }
     }
 }
@@ -1491,7 +1491,7 @@ impl Session {
                 }
             }
         });
-        let unreached = backend::reach::unreached(&now, &self.network_at(origin, cx));
+        let unreached = backend::reach::unreached(&now, &self.network_at(origin, cx), origin);
         self.edit(|state| state.unreached = unreached, cx);
         if let Some(tried) = &mut self.tried {
             tried.heard = Some(heard);
@@ -1514,7 +1514,7 @@ impl Session {
             false => Way::Shut,
         };
         let origin = tried.origin.clone();
-        let unreached = backend::reach::unreached(now, &self.network_at(&origin, cx));
+        let unreached = backend::reach::unreached(now, &self.network_at(&origin, cx), &origin);
         self.edit(|state| state.unreached = unreached, cx);
         if backend::by_link::told(&origin).is_some() {
             return self.looked_up(&origin, now, cx);
@@ -2148,7 +2148,7 @@ impl Session {
             return self.turned_out(cx);
         }
         let network = self.network_at(&self.state.connected_rpc, cx);
-        let direct = Some(Direct::of(now, &network));
+        let direct = Some(Direct::of(now, &network, &self.state.connected_rpc));
         let moved = self.edit(|state| state.direct = direct, cx);
         let is_explained_by_it =
             matches!(&self.state.link, Link::Away(known) if *known != Silence::Offline);

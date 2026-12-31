@@ -350,9 +350,9 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
         ("second.example:9100".into(), Unmet::Declined),
     ]);
     let turned_down = missed(true, &turned_down, cx);
-    let refusals = turned_down.matches("turned this device down").count();
+    let refusals = turned_down.matches("isn't signed in").count();
     assert_eq!(refusals, 1, "{turned_down}");
-    assert!(turned_down.contains("ask for a new one"), "{turned_down}");
+    assert!(turned_down.contains("for an invite"), "{turned_down}");
     assert!(!turned_down.contains("introduced"), "{turned_down}");
 }
 
@@ -365,7 +365,7 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     let of = |steps: &[Unmet]| {
         let at = |step: &Unmet| ("meet.example:9100".to_owned(), *step);
         let steps = steps.iter().map(at).collect();
-        Direct::of(&Reaching::Unmet(steps), &Phrase::as_is("home-net"))
+        Direct::of(&Reaching::Unmet(steps), &Phrase::as_is("home-net"), ORIGIN)
     };
     let failed = |steps: &[Unmet]| match of(steps) {
         Direct::Failed(why) => why.english().to_string(),
@@ -378,9 +378,9 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     let at_home = failed(&[outside, inside]);
     assert!(at_home.contains("Local Network"), "{at_home}");
     assert!(at_home.contains("Ducktape node"), "{at_home}");
-    assert!(failed(&[outside, Unmet::Declined]).contains("turned this device down"));
+    assert!(failed(&[outside, Unmet::Declined]).contains("isn't signed in"));
     assert_eq!(of(&[Unmet::Unreached, Unmet::Unreached]), Direct::Unlisted);
-    let direct = |reaching| Direct::of(&reaching, &Phrase::as_is("home-net"));
+    let direct = |reaching| Direct::of(&reaching, &Phrase::as_is("home-net"), ORIGIN);
     assert_eq!(direct(Reaching::Offline), Direct::Offline);
     assert_eq!(
         direct(Reaching::Nowhere(Nowhere::Unasked)),
@@ -388,7 +388,78 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
     );
     assert_eq!(direct(Reaching::Nowhere(Nowhere::Away)), Direct::Absent);
     let one_answered = failed(&[Unmet::Unreached, Unmet::Declined]);
-    assert!(one_answered.contains("turned this device down"));
+    assert!(one_answered.contains("isn't signed in"));
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_refused_link_is_said_by_what_the_person_pasted(cx: &mut TestAppContext) {
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    use node_seal::reach::Pass;
+    cx.executor().allow_parking();
+    let session = cx.update(session);
+    let (heard, _heard) = events(&session, cx);
+    let pastes = |pass: &Pass, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.set_endpoint(pasted(pass), cx);
+            match session.typed(cx) {
+                Some(Typed::Node(origin)) => origin,
+                _ => panic!("access info was refused"),
+            }
+        })
+    };
+    let refused = |origin: &str, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.connect_through(origin.to_owned(), unanswered(), cx);
+            session.waits_for_its_way(false, cx);
+            let declined = ("meet.example:9100".to_owned(), Unmet::Declined);
+            session.reach_moves(&Reaching::Unmet(vec![declined]), cx);
+        });
+        cx.run_until_parked();
+        said(&heard)
+    };
+    let signed_out = "This computer isn't signed in to this network. To get in, ask";
+    let of_invite = "That invite didn't let this computer in. An invite that was";
+    let invite = access_to(8);
+    let plain = Pass {
+        invite: None,
+        ..invite.clone()
+    };
+
+    let origin = pastes(&invite, cx);
+    let why = refused(&origin, cx);
+    assert!(why.starts_with(of_invite), "{why}");
+
+    assert_eq!(pastes(&plain, cx), origin);
+    let mut held = crate::backend::held_access().into_iter();
+    let held = held.find(|held| held.url == origin).unwrap();
+    assert!(
+        held.pass.invite.is_some(),
+        "the invite stays beside the link"
+    );
+    let why = refused(&origin, cx);
+    assert!(why.starts_with(signed_out), "{why}");
+    assert!(!why.contains("used"), "{why}");
+    assert!(!why.contains("withdrawn"), "{why}");
+
+    pastes(&invite, cx);
+    crate::backend::spend_invite(&origin);
+    let why = refused(&origin, cx);
+    assert!(why.starts_with(signed_out), "{why}");
+
+    let known = crate::backend::open_access(access_to(9));
+    let why = refused(&known, cx);
+    assert!(why.starts_with(signed_out), "{why}");
+    let korean = not_reached(&heard).said(Tongue::brought("ko")).to_string();
+    let signed_out = "이 컴퓨터에서는 이 네트워크에 로그인되어 있지 않습니다.";
+    assert!(korean.starts_with(signed_out), "{korean}");
+
+    pastes(&access_to(9), cx);
+    refused(&known, cx);
+    let korean = not_reached(&heard).said(Tongue::brought("ko")).to_string();
+    let of_invite = "이 초대장으로는 이 컴퓨터에서 들어갈 수 없습니다.";
+    assert!(korean.starts_with(of_invite), "{korean}");
 }
 
 #[cfg(feature = "reach")]

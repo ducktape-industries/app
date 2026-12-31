@@ -171,6 +171,25 @@ fn a_network_of_the_invited_alone_hears_nothing_until_the_person_says_how_they_c
 }
 
 #[gpui_kit::test]
+fn a_network_link_turned_down_is_said_by_what_it_brought(cx: &mut TestAppContext) {
+    let invited = (link(Lets::Invited([5; 32])), "That invite didn't let this");
+    let alone = (typed(), "This computer isn't signed in to this network.");
+    for (pasted, starts) in [invited, alone] {
+        let brought = backend::brought(&pasted.to_string()).expect("a network's link");
+        let url = brought.and_then(backend::Brought::opened).unwrap();
+        found(card(false));
+        let device = Device::opens(&url, cx);
+        device.comes_to(Reaching::Named, cx);
+        let declined = vec![(introducer().at, Unmet::Declined)];
+        let why = match device.comes_to(Reaching::Unmet(declined), cx).link {
+            Link::Unled(why) => why.english().to_string(),
+            other => panic!("nothing says why: {other:?}"),
+        };
+        assert!(why.starts_with(starts), "{why}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_link_is_looked_up_first_and_says_what_became_of_that(cx: &mut TestAppContext) {
     let url = open_link(&link(Lets::Invited([5; 32]))).unwrap();
     let device = Device::opens(&url, cx);
@@ -324,7 +343,11 @@ fn a_device_is_inside_once_it_is_let_in_and_linked_and_asks_from_outside_once_it
     let offline = device.comes_to(Reaching::Offline, cx);
     assert_eq!(offline.link, Link::Away(Silence::Offline));
     assert_eq!(programs(), ProgramList::Unreached);
-    let turned_down = Link::Unled(phrase!(node_turned_this_device_down));
+    let device_noun = crate::contract::os().facts().device_noun;
+    let turned_down = Link::Unled(phrase!(
+        this_device_is_not_signed_in_there,
+        device = device_noun
+    ));
     let declined = Reaching::Unmet(vec![(introducer().at, Unmet::Declined)]);
     let why = Phrase::as_is("no socket");
     let never_began = Reaching::Unstarted(why.clone());

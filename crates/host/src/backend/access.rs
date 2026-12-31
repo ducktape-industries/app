@@ -179,6 +179,7 @@ fn inviting(records: &[NetworkRecord], url: &str, now: Option<Pass>) -> Option<(
 
 /// The invite the node at `url` was opened with is spent: only its access info stays.
 pub fn spend_invite(url: &str) {
+    super::reach::note_invited(url, false);
     let url = url.to_owned();
     edit_networks(move |records| {
         by_link::spend_invite(records, &url);

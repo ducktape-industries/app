@@ -1,11 +1,11 @@
 //! What a person opens a network with, however it came to this device: typed, pasted, scanned or pressed.
 
-use ducklink::{ChainId, NetworkLink};
+use ducklink::{ChainId, Lets, NetworkLink};
 use ducktape_locale::Phrase;
 use node_seal::reach::{Pass, Unread};
 use publisher::LINKS;
 
-use super::{by_link, open_access};
+use super::{by_link, open_access, reach};
 
 const SCHEME: &str = "duck://";
 /// What a page in a browser, or the system, hands a link to this app under.
@@ -20,9 +20,21 @@ pub enum Brought {
 impl Brought {
     /// The URL of the node to reach.
     pub fn opened(self) -> Result<String, Phrase> {
+        let invited = self.invites();
+        let url = match self {
+            Self::Link(link) => by_link::open_link(&link)?,
+            Self::Access(pass) => open_access(pass),
+        };
+        reach::note_invited(&url, invited);
+        Ok(url)
+    }
+
+    fn invites(&self) -> bool {
         match self {
-            Self::Link(link) => by_link::open_link(&link),
-            Self::Access(pass) => Ok(open_access(pass)),
+            Self::Link(link) => {
+                (link.brings.as_ref()).is_some_and(|brings| matches!(brings.lets, Lets::Invited(_)))
+            }
+            Self::Access(pass) => pass.invite.is_some(),
         }
     }
 }

@@ -979,10 +979,6 @@
     "The node on this computer isn’t running yet",
     "이 컴퓨터의 노드가 아직 켜지지 않았습니다"
   ],
-  "node_turned_this_device_down": [
-    "The node turned this device down. An invite that was already used, was withdrawn or ran out no longer opens it: ask for a new one, or make one on a device that is signed in there.",
-    "노드에서 이 기기의 연결을 거부했습니다. 이미 사용했거나, 철회됐거나, 기간이 지난 초대장으로는 연결할 수 없습니다. 초대한 사람에게 새 초대장을 받거나, 해당 네트워크에 로그인한 기기에서 초대장을 새로 만드세요."
-  ],
   "nodes_answer_left_this_programs": [
     "the node's answer left this program's code out",
     "노드의 답에 이 프로그램의 코드가 빠져 있었습니다"
@@ -1463,6 +1459,10 @@
     "That authenticator already holds a passkey for this account.",
     "그 인증기에는 이미 이 계정의 패스키가 있습니다."
   ],
+  "that_invite_did_not_let_this_device_in": [
+    "That invite didn't let this {device} in. An invite that was already used, was withdrawn or ran out no longer works: ask someone on the network for a new one, or add this {device} from a device that's already signed in.",
+    "이 초대장으로는 이 {device}에서 들어갈 수 없습니다. 이미 사용했거나, 철회됐거나, 기간이 지난 초대장은 쓸 수 없습니다. 네트워크 구성원에게 새 초대장을 받거나, 이미 로그인한 기기에서 이 {device}도 추가하세요."
+  ],
   "that_passkey_belongs_to_another": [
     "That passkey belongs to another network. Choose one for {network}.",
     "다른 네트워크의 패스키입니다. {network}의 패스키를 고르세요."
@@ -1626,6 +1626,10 @@
   "this_device_is_linked_to": [
     "This {device} is linked to {who}, but no answer came over the link: {why}.",
     "이 {device}에서 {who}까지 연결됐지만 그 연결로 답이 오지 않았습니다: {why}."
+  ],
+  "this_device_is_not_signed_in_there": [
+    "This {device} isn't signed in to this network. To get in, ask someone on the network for an invite, or add this {device} from a device that's already signed in.",
+    "이 {device}에서는 이 네트워크에 로그인되어 있지 않습니다. 들어가려면 네트워크 구성원에게 초대장을 받거나, 이미 로그인한 기기에서 이 {device}도 추가하세요."
   ],
   "this_device_is_offline": [
     "this device is offline",

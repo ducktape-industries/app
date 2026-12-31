@@ -10,7 +10,7 @@ use noded_client::hex::hex_encode;
 use noded_client::programs::{Host as _, Unanswered};
 use noded_client::wire::LaneCall;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use ducktape_reach::{Finding, Network, Node, Nowhere, Reach, Shown, Unmet};
@@ -66,11 +66,13 @@ fn leads(led: &Led) -> bool {
     }
 }
 
-/// Each node by its base, and each network opened by its link by what it is known as.
+/// Each node by its base, each network opened by its link by what it is known as, and each base a person last brought
+/// an invite for.
 #[derive(Default)]
 struct Reached {
     nodes: HashMap<String, Tended>,
     networks: HashMap<String, Led>,
+    invited: HashSet<String>,
     #[cfg(any(test, feature = "test-support"))]
     played: HashMap<String, watch::Sender<Reaching>>,
 }
@@ -378,10 +380,27 @@ pub async fn vouched_for(
     Ok(proof.write())
 }
 
-/// What a person reads of `reaching` a node of `network`: the node's own refusal alone where one came, whichever
-/// coordinator brought it; else each coordinator's step that failed, and only what that coordinator
+pub fn note_invited(url: &str, invited: bool) {
+    let mut tended = tended();
+    match invited {
+        true => tended.invited.insert(url.to_owned()),
+        false => tended.invited.remove(url),
+    };
+}
+
+pub fn turned_down(url: &str) -> Phrase {
+    let device = crate::contract::os().facts().device_noun;
+    let invited = tended().invited.contains(url);
+    match invited {
+        true => phrase!(that_invite_did_not_let_this_device_in, device),
+        false => phrase!(this_device_is_not_signed_in_there, device),
+    }
+}
+
+/// What a person reads of `reaching` the node at `url` of `network`: the node's own refusal alone where one came,
+/// whichever coordinator brought it; else each coordinator's step that failed, and only what that coordinator
 /// said (spec page 1795990001); nothing while the node is sought or a link leads to it.
-pub fn unreached(reaching: &Reaching, network: &Phrase) -> Phrase {
+pub fn unreached(reaching: &Reaching, network: &Phrase, url: &str) -> Phrase {
     match reaching {
         Reaching::Seeking | Reaching::Linked | Reaching::Named | Reaching::Carried => {
             Phrase::default()
@@ -402,7 +421,7 @@ pub fn unreached(reaching: &Reaching, network: &Phrase) -> Phrase {
             let said = telling.iter().map(|(at, unmet)| match unmet {
                 Unmet::Unreached => phrase!(could_not_reach_at, at),
                 Unmet::Unlinked => phrase!(at_answered_but_this_nodes, at),
-                Unmet::Declined => phrase!(node_turned_this_device_down),
+                Unmet::Declined => turned_down(url),
                 Unmet::Undialed { inside } => {
                     phrase!(at_introduced_this_device_but, at, why = shut(*inside))
                 }
@@ -421,7 +440,7 @@ pub fn why_unreached(url: &str) -> Phrase {
     let mut records = super::networks().into_iter();
     let network = records.find(|record| record.holds(url));
     let network = Phrase::as_is(network.map(|record| record.network).unwrap_or_default());
-    unreached(&reaching.borrow(), &network)
+    unreached(&reaching.borrow(), &network, url)
 }
 
 fn nowhere(why: Nowhere, network: &Phrase) -> Phrase {
